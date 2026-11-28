@@ -66,11 +66,18 @@ async fn lost_startup_request_keeps_real_lock_and_root_until_actual_worker_drain
         assert!(root.is_dir());
         assert!(DataDirectoryLock::acquire(&root).is_err(), "{phase}");
         probe.release.add_permits(1);
-        if core.is_some() {
-            // Both paths can finish App construction before the orphan is
-            // noticed. App closes admission before Outbox/Core drains; requiring
-            // Core to close first would deadlock on this deliberately held job.
-            until(|| probe.stop.lock().unwrap().as_ref().is_some_and(|stop| stop.is_cancelled())).await;
+        if let Some(core) = &core {
+            if phase == "core" {
+                // Abandonment is noticed only after the real Core open settled.
+                // Partial startup drains it without building/starting an App.
+                tokio::time::timeout(Duration::from_secs(15), async {
+                    while core.ingest().with_metadata(|| ()).await.is_ok() { tokio::task::yield_now().await; }
+                }).await.unwrap();
+                assert!(probe.stop.lock().unwrap().is_none());
+            } else {
+                // A completed App closes admission before its Outbox/Core drain.
+                until(|| probe.stop.lock().unwrap().as_ref().is_some_and(|stop| stop.is_cancelled())).await;
+            }
             assert!(root.is_dir(), "shutdown still owes the actual ingest worker");
             assert!(DataDirectoryLock::acquire(&root).is_err(), "{phase}: lock released before drain");
         }

@@ -15,8 +15,9 @@ impl Owner {
     async fn shutdown(self) {
         match self {
             Self::Core(core, directory) => {
-                let _directory = directory;
                 core.shutdown().await;
+                drop(core);
+                drop(directory);
             }
             Self::App(app) => app.shutdown().await,
         }
@@ -54,7 +55,7 @@ fn begin(
     let (send, receive) = oneshot::channel();
     // Deliberately detached from the requesting task, just like App teardown.
     tokio::spawn(async move {
-        let result = owned(config, demo, account, #[cfg(test)] probe.clone()).await;
+        let result = owned(config, demo, account, &send, #[cfg(test)] probe.clone()).await;
         // Keep the real owner IN the channel too: send success does not mean
         // the requester polled its result before being cancelled.
         let _ = send.send(result);
@@ -68,11 +69,13 @@ async fn owned(
     mut config: CoreConfig,
     demo: Option<TempDir>,
     account: Option<NewAccount>,
+    send: &oneshot::Sender<Startup<Opening>>,
     #[cfg(test)] probe: Option<Arc<tests::Probe>>,
 ) -> Startup<Opening> {
     let directory = (Arc::new(DataDirectoryLock::acquire(&config.data_dir)?), demo.map(Arc::new));
     #[cfg(test)]
     if let Some(p) = &probe { p.wait("locked").await; }
+    require_request(send)?;
     config.autostart = false;
     let core = Arc::new(Core::open(config).await?);
     let mut opening = Opening(Some(Owner::Core(core.clone(), directory.clone())));
@@ -82,13 +85,16 @@ async fn owned(
             *p.core.lock().unwrap() = Arc::downgrade(&core);
             p.wait("core").await;
         }
+        require_request(send)?;
         #[cfg(target_os = "linux")]
         directory.0.check_for(core.data_dir())?;
         let app = App::assemble(core, directory).await?;
         opening.0 = Some(Owner::App(Box::new(app)));
         let Some(Owner::App(app)) = &opening.0 else { unreachable!() };
+        require_request(send)?;
         app.outbox.start()?;
         app.core.accounts().start_wanted().await?;
+        require_request(send)?;
         if let Some(account) = account {
             app.core.accounts().add(account).await?;
         }
@@ -104,6 +110,14 @@ async fn owned(
         return Err(error);
     }
     Ok(opening)
+}
+
+// Caller loss is only a negative admission check at settled startup boundaries;
+// never cancel an in-flight Core/DB/native worker to synthesize its completion.
+fn require_request(send: &oneshot::Sender<Startup<Opening>>) -> Startup<()> {
+    if send.is_closed() {
+        Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "application startup was abandoned").into())
+    } else { Ok(()) }
 }
 
 #[cfg(test)]
