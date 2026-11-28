@@ -1,5 +1,6 @@
 //! One desktop or development-server session over the Rust core.
 mod bridge;
+mod startup;
 mod actions;
 mod polls;
 mod reactions;
@@ -138,28 +139,21 @@ impl App {
                 .env
                 .insert(key.into(), dir.to_string_lossy().into_owned());
         }
-        let app = Self::open(config, Some(temp)).await?;
         let account = NewAccount::new("fake")
             .label("Demo")
             .settings(json!({"start_state":"connected","seed":7}));
-        if let Err(e) = app.core.accounts().add(account).await {
-            app.shutdown().await;
-            return Err(e.into());
-        }
-        Ok(app)
+        startup::open(config, Some(temp), Some(account), #[cfg(test)] None).await
     }
 
-    async fn open(mut config: CoreConfig, demo: Option<TempDir>) -> Startup<Self> {
-        let directory_lock=DataDirectoryLock::acquire(&config.data_dir)?;
-        config.autostart = false;
-        let core = Arc::new(Core::open(config).await?);
-        #[cfg(target_os="linux")]
-        if let Err(error)=directory_lock.check_for(core.data_dir()) {
-            core.shutdown().await;
-            return Err(error.into());
-        }
+    async fn open(config: CoreConfig, demo: Option<TempDir>) -> Startup<Self> {
+        startup::open(config, demo, None, #[cfg(test)] None).await
+    }
+
+    async fn assemble(core: Arc<Core>, directory: DirectoryLifetime) -> Startup<Self> {
         let c = core.clone();
+        let initialization_directory = directory.clone();
         let (db, search) = tokio::task::spawn_blocking(move || -> Startup<_> {
+            let _directory = initialization_directory;
             Ok((c.open_db()?, Search::from_core(&c)?))
         })
         .await??;
@@ -169,10 +163,11 @@ impl App {
         let steps = Steps::default();
         let stop = CancellationToken::new();
         let db = Arc::new(Mutex::new(db));
-        let directory = (Arc::new(directory_lock), demo.map(Arc::new));
         let media = media::MediaJobs::new(core.clone(), db.clone(), changes.clone(), directory.clone())?;
         let reactions = Arc::new(reactions::Service::new()?);
         let ingress = ingress::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone()).await?;
+        let chat_flags = Arc::new(chat_flags::Service::new()?);
+        let text_admissions = text_admission::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone(), directory.clone());
         let pump = tokio::spawn(events::pump(
             core.subscribe(),
             outbox.subscribe(),
@@ -183,14 +178,13 @@ impl App {
             changes.clone(),
             stop.clone(),
         ));
-        let text_admissions = text_admission::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone(), directory.clone());
         let app = Self {
             core,
             text_admissions,
             ingress,
             media,
             reactions,
-            chat_flags: Arc::new(chat_flags::Service::new()?),
+            chat_flags,
             history,
             outbox,
             search,
@@ -204,14 +198,6 @@ impl App {
             _lock: directory.0,
             _demo: directory.1,
         };
-        if let Err(e) = app.outbox.start() {
-            app.shutdown().await;
-            return Err(e.into());
-        }
-        if let Err(e) = app.core.accounts().start_wanted().await {
-            app.shutdown().await;
-            return Err(e.into());
-        }
         Ok(app)
     }
 
