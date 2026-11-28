@@ -130,12 +130,19 @@ pub struct ManagedBackfill {
     pub coverage: ManagedCoverage,
 }
 
-/// Current literal-index coverage. These constant-sized probes use the state index.
+/// Current literal-index coverage, including all seven known format markers.
+/// Inspect at most eight marker rows and the known primary keys; dirty/blocked
+/// probes use the state index. Missing or unsupported markers never mean complete.
+/// Completeness remains metadata only, not a filesystem/alias or release proof.
 pub fn managed_reference_coverage(conn: &Connection) -> Result<ManagedCoverage> {
     Ok(conn.query_row(
-        "SELECT NOT EXISTS(SELECT 1 FROM managed_ref_coverage WHERE complete=0),
+        "SELECT (SELECT count(*) FROM (SELECT 1 FROM managed_ref_coverage LIMIT ?1))=?2
+          AND (SELECT count(*) FROM managed_ref_coverage WHERE consumer_kind IN
+            ('message','message_version','outbox','media_file','conversation','platform_handle','plugin')
+            AND format_version=1 AND complete=1)=?2,
           EXISTS(SELECT 1 FROM managed_ref_row WHERE state='dirty'),
-          EXISTS(SELECT 1 FROM managed_ref_row WHERE state='blocked')", [],
+          EXISTS(SELECT 1 FROM managed_ref_row WHERE state='blocked')",
+        params![(CONSUMERS.len()+1) as i64,CONSUMERS.len() as i64],
         |r| Ok(ManagedCoverage { complete:r.get(0)?,dirty:r.get(1)?,blocked:r.get(2)? }))?)
 }
 

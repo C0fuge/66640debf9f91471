@@ -389,3 +389,33 @@ fn oversized_text_keys_advance_inside_sql_and_owner_hints_never_escape_read_boun
     assert_eq!(state(db.conn(),"message",db.conn().last_insert_rowid()),"blocked");
     assert!(managed_references(db.conn(),source).unwrap().entries.is_empty());
 }
+
+#[test]
+fn coverage_requires_every_known_marker_and_supported_format_without_vacuous_completion() {
+    let db=database();assert!(drain(&db).complete);
+    for consumer in ["message","message_version","outbox","media_file","conversation","platform_handle","plugin"] {
+        db.conn().execute_batch("SAVEPOINT missing_marker").unwrap();
+        db.conn().execute("DELETE FROM managed_ref_coverage WHERE consumer_kind=?1",[consumer]).unwrap();
+        assert!(!managed_reference_coverage(db.conn()).unwrap().complete,"missing {consumer}");
+        assert!(backfill_managed_references(db.conn()).is_err(),"missing marker must not be silently certified");
+        db.conn().execute_batch("ROLLBACK TO missing_marker; RELEASE missing_marker").unwrap();
+        assert!(managed_reference_coverage(db.conn()).unwrap().complete);
+    }
+    db.conn().execute_batch("SAVEPOINT malformed_markers; DELETE FROM managed_ref_coverage;").unwrap();
+    assert!(!managed_reference_coverage(db.conn()).unwrap().complete,"zero markers is not a completed scan");
+    db.conn().execute_batch("ROLLBACK TO malformed_markers; RELEASE malformed_markers;
+        SAVEPOINT replaced_marker; DELETE FROM managed_ref_coverage WHERE consumer_kind='plugin';
+        INSERT INTO managed_ref_coverage(consumer_kind,complete) VALUES('unsupported_consumer',1);").unwrap();
+    assert!(!managed_reference_coverage(db.conn()).unwrap().complete,"seven rows with a wrong consumer is incomplete");
+    db.conn().execute_batch("ROLLBACK TO replaced_marker; RELEASE replaced_marker;
+        SAVEPOINT extra_marker; INSERT INTO managed_ref_coverage(consumer_kind,complete) VALUES('unsupported_consumer',1);").unwrap();
+    assert!(!managed_reference_coverage(db.conn()).unwrap().complete,"extra marker cannot be accepted by an older reader");
+    db.conn().execute_batch("ROLLBACK TO extra_marker; RELEASE extra_marker;
+        PRAGMA ignore_check_constraints=ON;
+        UPDATE managed_ref_coverage SET format_version=2 WHERE consumer_kind='message';
+        PRAGMA ignore_check_constraints=OFF;").unwrap();
+    assert!(!managed_reference_coverage(db.conn()).unwrap().complete,"unsupported extraction format is not current coverage");
+    assert!(backfill_managed_references(db.conn()).is_err());
+    db.conn().execute("UPDATE managed_ref_coverage SET format_version=1 WHERE consumer_kind='message'",[]).unwrap();
+    assert!(managed_reference_coverage(db.conn()).unwrap().complete,"original healthy markers stay supported");
+}
