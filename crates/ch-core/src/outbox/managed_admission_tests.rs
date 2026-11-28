@@ -1551,3 +1551,57 @@ async fn ready_discard_precheck_vetoes_dirty_null_source_extension_and_inode_ind
     assert_eq!(f.count("managed_ready_retirement"),0);assert_eq!(f.count("managed_stage_publication"),1);
     f.assert_no_wire();drop(proof);drop(binding);f.close().await;
 }
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn actual_native_observation_survives_canonical_sql_refusal_without_replay_or_helper_closure() {
+    for mode in ["early","old-peer"] {
+        let f=Fixture::with_mode(true,Some(mode)).await;
+        let claim=f.claim().await;
+        f.core.open_db().unwrap().conn().execute_batch("CREATE TRIGGER refuse_native_projection_insert
+            BEFORE INSERT ON message WHEN NEW.message_id='remote-file'
+            BEGIN SELECT RAISE(ABORT,'synthetic canonical projection refusal'); END;
+            CREATE TRIGGER refuse_native_projection_update BEFORE UPDATE OF message_id,media_json ON message
+            WHEN NEW.message_id='remote-file'
+            BEGIN SELECT RAISE(ABORT,'synthetic canonical projection refusal'); END;").unwrap();
+        let item=f.outbox.enqueue_managed_file_checked(claim).await.unwrap();f.outbox.start().unwrap();
+        tokio::time::timeout(Duration::from_secs(5),async {
+            while !f.temp.path().join("wire").exists() {tokio::time::sleep(Duration::from_millis(10)).await;}
+        }).await.unwrap();
+        if mode=="early" {
+            assert!(!f.temp.path().join("wire.closed").exists(),"actual native source reader is still open");
+            assert_eq!(f.core.open_db().unwrap().conn().query_row(
+                "SELECT count(*) FROM managed_source WHERE settled_dispatch_id IS NOT NULL",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+            std::fs::write(f.temp.path().join("wire.release"),b"release actual source reader").unwrap();
+        }
+        tokio::time::timeout(Duration::from_secs(20),async {
+            loop {
+                let done:bool=f.core.open_db().unwrap().conn().query_row(
+                    "SELECT EXISTS(SELECT 1 FROM managed_dispatch WHERE result_ids_json IS NOT NULL AND response_digest IS NOT NULL)",
+                    [],|r|r.get(0)).unwrap();
+                if done {break;}tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+        wait_native_state(&f,item.id,OutboxState::Failed).await;
+        let db=f.core.open_db().unwrap();
+        let (state,ids,digest,settled):(String,String,String,Option<i64>)=db.conn().query_row(
+            "SELECT d.state,d.result_ids_json,d.response_digest,s.settled_dispatch_id FROM managed_dispatch d
+             JOIN managed_source s ON s.id=d.source_id",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+        assert_eq!(state,if mode=="early" {"positive"} else {"unknown"});
+        assert_eq!(ids,"[\"remote-file\"]");assert_eq!(digest.len(),64);assert_eq!(settled.is_some(),mode=="early");
+        let failed=f.outbox.get(item.id).unwrap();let error=failed.last_error.as_ref().unwrap();
+        assert_eq!(error.message,"Delivery status is incomplete. Reload before trying again.");
+        assert_eq!(serde_json::to_value(error).unwrap()["data"]["reason"],"outcome_unknown");
+        let echo=ch_db::get_message_by_id(db.conn(),item.echo_message_id.unwrap()).unwrap().unwrap();
+        assert_eq!(echo.message_id,format!("local:{}",item.client_id));assert_eq!(echo.delivery.as_deref(),Some("failed"));
+        assert_eq!(f.count("message"),1,"the rejected projection is rolled back");
+        assert_eq!(db.conn().query_row("SELECT state FROM managed_producer",[],|r|r.get::<_,String>(0)).unwrap(),"unresolved");
+        assert_eq!(std::fs::read_to_string(f.temp.path().join("wire.closed")).unwrap(),"True");
+        assert_eq!(std::fs::read(f.stage().join("bytes")).unwrap(),b"synthetic bytes");
+        let before=std::fs::read(f.temp.path().join("wire")).unwrap();
+        db.conn().execute_batch("DROP TRIGGER refuse_native_projection_insert; DROP TRIGGER refuse_native_projection_update;").unwrap();
+        f.outbox.start().unwrap();tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(std::fs::read(f.temp.path().join("wire")).unwrap(),before);assert_eq!(f.count("managed_dispatch"),1);
+        assert!(matches!(f.outbox.retry(item.id),Err(OutboxError::ManagedUnavailable)));
+        f.close().await;
+    }
+}

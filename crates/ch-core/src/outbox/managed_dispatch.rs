@@ -182,24 +182,43 @@ fn settle(scope:&ManagedProofTransaction<'_,'_>,attempt:&Attempt,message:&ch_pro
         let Some(conversation)=ch_db::get_conversation_by_id(tx,echo.conversation_id)? else {return Ok(vec![]);};
         if conversation.account_id!=row.account_id || conversation.chat_id!=row.chat_id
             || echo.topic_id!=row.topic_id || conversation.is_gone {return Ok(vec![]);}
-        let mut applied=Applied {account_id:row.account_id.clone(),event:"local.send_file".into(),..Default::default()};
-        if echo.message_id==format!("local:{}",row.client_id) {
-            if ch_db::get_message(tx,conversation.id,&message.id)?.is_some() {
-                scope.ingest().delete_messages(tx,&row.account_id,Some(&row.chat_id),&[echo.message_id],
-                    "me",false,now_millis(),&mut applied)?;
-            } else {
-                echo.message_id.clone_from(&message.id);ch_db::update_message(tx,&echo)?;
+        if echo.message_id!=format!("local:{}",row.client_id) && echo.message_id!=message.id {return Ok(vec![]);}
+        let original_echo=echo.clone();
+        tx.execute_batch("SAVEPOINT managed_native_projection").map_err(ch_db::Error::from)?;
+        let projected=(||->Result<Vec<OutboxChange>> {
+            let mut projected=Vec::new();
+            let mut applied=Applied {account_id:row.account_id.clone(),event:"local.send_file".into(),..Default::default()};
+            if echo.message_id==format!("local:{}",row.client_id) {
+                if ch_db::get_message(tx,conversation.id,&message.id)?.is_some() {
+                    scope.ingest().delete_messages(tx,&row.account_id,Some(&row.chat_id),&[echo.message_id],
+                        "me",false,now_millis(),&mut applied)?;
+                } else {
+                    echo.message_id.clone_from(&message.id);ch_db::update_message(tx,&echo)?;
+                }
             }
-        } else if echo.message_id!=message.id {return Ok(vec![]);}
-        scope.ingest().upsert_messages(tx,&attempt.owner.plugin_id,&row.account_id,std::slice::from_ref(message),
-            now_millis(),&mut applied)?;
-        let remote=ch_db::get_message(tx,conversation.id,&message.id)?.ok_or(OutboxError::AdmissionConflict)?;
-        ch_db::set_outbox_echo(tx,row.id,Some(remote.id))?;
-        ch_db::set_outbox_sent(tx,row.id,&ids)?;
-        let updated=ch_db::get_outbox(tx,row.id)?.ok_or(OutboxError::AdmissionConflict)?;
-        changes.push(OutboxChange::Ingested(applied));
-        if let Some(delivery)=Inner::set_echo_delivery_in(tx,&updated,"sent")? {changes.push(OutboxChange::Ingested(delivery));}
-        changes.push(OutboxChange::Item(OutboxItem::from_row(&updated)));
+            scope.ingest().upsert_messages(tx,&attempt.owner.plugin_id,&row.account_id,std::slice::from_ref(message),
+                now_millis(),&mut applied)?;
+            let remote=ch_db::get_message(tx,conversation.id,&message.id)?.ok_or(OutboxError::AdmissionConflict)?;
+            ch_db::set_outbox_echo(tx,row.id,Some(remote.id))?;
+            ch_db::set_outbox_sent(tx,row.id,&ids)?;
+            let updated=ch_db::get_outbox(tx,row.id)?.ok_or(OutboxError::AdmissionConflict)?;
+            projected.push(OutboxChange::Ingested(applied));
+            if let Some(delivery)=Inner::set_echo_delivery_in(tx,&updated,"sent")? {projected.push(OutboxChange::Ingested(delivery));}
+            projected.push(OutboxChange::Item(OutboxItem::from_row(&updated)));
+            Ok(projected)
+        })();
+        match projected {
+            Ok(projected)=> {
+                tx.execute_batch("RELEASE managed_native_projection").map_err(ch_db::Error::from)?;
+                changes=projected;
+            },
+            Err(error)=> {
+                tx.execute_batch("ROLLBACK TO managed_native_projection; RELEASE managed_native_projection")
+                    .map_err(ch_db::Error::from)?;
+                tracing::warn!(error=%error,"canonical native projection refused; preserving scoped observation");
+                changes=projection_unavailable(tx,&row,&original_echo)?;
+            },
+        }
     } else {return Ok(vec![]);}
     // Delivery is independent of physical source closure. Older live peers may
     // send successfully without promising that all source readers have settled.
@@ -212,6 +231,35 @@ fn settle(scope:&ManagedProofTransaction<'_,'_>,attempt:&Attempt,message:&ch_pro
     }
     if attempt.origin.is_revoked() {return Err(OutboxError::AdmissionConflict);}
     Ok(changes)
+}
+
+
+// A failed consumer projection does not erase a previously authenticated native
+// observation. These scoped status writes never rewrite media/ref-bearing slots.
+fn projection_unavailable(tx:&rusqlite::Connection,row:&OutboxRow,echo:&ch_db::MessageRow)
+    ->Result<Vec<OutboxChange>> {
+    let error=serde_json::to_string(&ErrorObject::new(ErrorCode::Internal,
+        "Delivery status is incomplete. Reload before trying again.")
+        .with_data(|data|data.reason=Some("outcome_unknown".into())))?;
+    let now=now_millis();
+    let changed=tx.execute("UPDATE outbox SET state='failed',last_error_json=?2,updated_at=?3
+        WHERE id=?1 AND client_id=?4 AND account_id=?5",
+        rusqlite::params![row.id,error,now,row.client_id,row.account_id]).map_err(ch_db::Error::from)?;
+    if changed!=1 {return Err(OutboxError::AdmissionConflict);}
+    let delivery=tx.execute("UPDATE message SET delivery='failed',updated_at=?2
+        WHERE id=?1 AND conversation_id=?3 AND message_id=?4 AND topic_id IS ?7
+        AND (delivery IS NULL OR delivery IN ('sending','failed'))
+        AND EXISTS(SELECT 1 FROM conversation c WHERE c.id=?3 AND c.account_id=?5 AND c.chat_id=?6 AND c.is_gone=0)",
+        rusqlite::params![echo.id,now,echo.conversation_id,echo.message_id,row.account_id,row.chat_id,row.topic_id])
+        .map_err(ch_db::Error::from)?;
+    let mut changes=Vec::new();
+    if delivery!=0 {changes.push(OutboxChange::Ingested(Applied {
+        account_id:row.account_id.clone(),event:"local.delivery_failed".into(),
+        changes:vec![Change::MessagesUpserted {chat_id:row.chat_id.clone(),created:vec![],updated:vec![echo.message_id.clone()]}],
+        ..Default::default()
+    }));}
+    let updated=ch_db::get_outbox(tx,row.id)?.ok_or(OutboxError::AdmissionConflict)?;
+    changes.push(OutboxChange::Item(OutboxItem::from_row(&updated)));Ok(changes)
 }
 
 fn matching_attempt(conn:&rusqlite::Connection,attempt:&Attempt)->Result<Option<OutboxRow>> {
