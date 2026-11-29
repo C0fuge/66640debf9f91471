@@ -10,13 +10,14 @@ use std::{path::Path,sync::Arc};
 pub enum ReadyDiscard { Fresh(ClosedReadySelection), Historical, Retained }
 /// Produced only by this actual consuming retirement after known FULL completion.
 /// Contains metadata only, with neither Clone/serde nor a public constructor.
-pub struct ClosedReadySelection {catalog:Arc<PrivateByteCatalog>,manifest:Manifest,path:std::path::PathBuf,
+pub struct ClosedReadySelection {state:Box<ClosedSelectionState>}
+struct ClosedSelectionState {catalog:Arc<PrivateByteCatalog>,manifest:Manifest,path:std::path::PathBuf,
     original:crate::runtime::AccountStorageObservation}
 impl ClosedReadySelection {
     pub fn validate_original(self,owner:&AccountStorageBinding,manifest:&Manifest,path:&Path)->Result<()> {
-        if !Arc::ptr_eq(&self.catalog,&owner.stage_mutations()?.catalog)
-            || owner.observation()!=self.original
-            || self.manifest!=*manifest || self.path!=path
+        if !Arc::ptr_eq(&self.state.catalog,&owner.stage_mutations()?.catalog)
+            || owner.observation()!=self.state.original
+            || self.state.manifest!=*manifest || self.state.path!=path
             || owner.owner().account_id!=manifest.scope.account
             || owner.owner().plugin_id!=manifest.scope.plugin || owner.owner().created_at!=manifest.scope.account_created
         {return Err(Error::TargetChanged);}
@@ -115,7 +116,9 @@ impl StagePublisher {
                 // receipt if exact live settlement failed. Never downgrade this
                 // to a retryable Busy/Integrity that could silently free quota.
                 if settlement.is_err() {return Err(Error::Unknown);}
-                Ok(ReadyDiscard::Fresh(ClosedReadySelection {catalog,manifest,path,original:owner.observation()}))
+                Ok(ReadyDiscard::Fresh(ClosedReadySelection {state:Box::new(ClosedSelectionState {
+                    catalog,manifest,path,original:owner.observation(),
+                })}))
             }
             Err(_)=>{
                 // Known-negative bookkeeping, never a fake closure or Source
