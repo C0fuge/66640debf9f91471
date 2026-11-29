@@ -107,7 +107,7 @@ fn fence_upgrade_reapply_reopen_and_account_metadata_cascade_preserve_old_rows()
     let before=snapshot(db.conn());db.migrate_to(8).unwrap();
     let sql=migrations::MIGRATIONS.iter().find(|m|m.version==8).unwrap().sql;
     db.conn().execute_batch(sql).unwrap();db.conn().execute_batch(sql).unwrap();drop(db);
-    let db=Db::open(&path).unwrap();assert_eq!(db.schema_version().unwrap(),8);
+    let db=Db::open(&path).unwrap();assert_eq!(db.schema_version().unwrap(),migrations::LATEST);
     assert_eq!(snapshot(db.conn()),before);
     refused(db.conn(),"UPDATE plugin SET icon_path='/outside/reopened' WHERE plugin_id='fixture'");
     db.conn().execute("DELETE FROM account WHERE account_id='owner'",[]).unwrap();

@@ -1614,3 +1614,6 @@ mod directory_tests;
 
 #[path = "managed_reader_window_tests.rs"]
 mod reader_window_tests;
+
+#[path = "managed_retained_tests.rs"]
+mod retained_tests;

@@ -61,6 +61,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "0008_ready_reference_fence",
         sql: include_str!("../migrations/0008_ready_reference_fence.sql"),
     },
+    Migration {
+        version: 9,
+        name: "0009_ready_retained",
+        sql: include_str!("../migrations/0009_ready_retained.sql"),
+    },
 ];
 
 /// The newest schema version this build knows.
