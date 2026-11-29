@@ -1,0 +1,136 @@
+# ADR0023: actual end-to-end retirement of a consumed successful Source
+
+Status: root reviewed before isolated implementation, 2026-11-29. Base45e41f1
+contains verified logical history plus capacity/clock changes still in gate.
+Production remains50428c4/App36. Activate only after all prerequisite/full Source
+gates and actual artifacts. No RPC/SDK/frontend operation/type additions.
+
+## Original live observations, never descriptive factories
+
+Only the actual correlated native response, its original current promised
+on_success producer and known matching FULL canonical Sent settlement can supply
+the existing opaque NativeSourceObservation. Extend its private descriptive
+payload with bounded actual canonical message media and owned full media_file
+metadata read back in that settlement; do not infer them from a later receipt.
+Unpromised/failed/projection-failed/late revoked/cold SQL/history never constructs
+this observation. Logical delivery history stays independent and truthful.
+
+An actual bounded automatic Core cleanup worker fairly selects that registry
+observation through an opaque one-use reservation. Resolve Accounts' binding for
+its ORIGINAL captured observation before queueing FS work; a new same-label Gate
+cannot adopt it. Before durable intent, a temporary veto may restore that same
+observation for local cleanup consideration, never send retry. Once intent may
+have committed, any error permanently retains negative uncertainty. No Source,
+reader, closed, absent or cleanup authority is reconstructed from IDs/bools/JSON.
+Counted jobs and original bindings live through lost waiters/interrupted drains;
+idle wakeups carry descriptive keys only and do not retain Core/Accounts cycles.
+
+Actual Ready->Claimed->Consumed phase publication replaces manifest inodes.
+Capture a private phase-owned metadata close observation only in that actual
+publisher: original held namespace/metadata, real replace, nlink0, sync/readback,
+and actual explicit drop of previous and temporary metadata descriptors. Preserve
+bounded original negative inode history. This describes those actual owned FD
+drops only; it neither closes other readers nor permits pruning. Source retirement
+can consume matching phase observations only together with genuine current
+reader/kernel exclusion and its actual final consuming ClosedSource outcome.
+Missing/foreign/ambiguous history vetoes; no cold SQL recreation or key-list prune.
+
+## Current ownership, coverage and exact canonical references
+
+The actual worker reserves its real inline FULL slot before the exclusive
+reference writer, then holds genuine Core/kernel/current reader exclusion,
+original owner binding, stage flock, independently verified Consumed manifest,
+original Source identity/intent/namespace, full hash/EOF and actual file metadata.
+Require one exact original promised settled attempt, immutable Sent history,
+protected linked birth and current registry observation. A phase label or process
+exit is never reader closure. All existing semantic/coverage/backfill/alias and
+revocation checks remain necessary; bounded scans use stable key cursors.
+
+Normal native ingest creates THREE deliberate Source references: canonical Sent
+outbox.params.path, confirmed message.media.path and its full media_file row.
+Derive only these exact owned slots from the original actual native observation
+and fresh exclusive DB snapshot. Require unchanged canonical media/owner/message
+identity, exact current path/consumer revisions and matching owned cache metadata;
+cache last access and delivery/text-only updates cannot loosen media identity.
+Any extra message/version/extension/cache/alias, malformed consumer, incomplete
+coverage or ambiguity vetoes. No caller exception lists or arbitrary JSON scrubs.
+
+Atomically detach only these exact terminal owned references and create Source
+intent under the real exclusive FULL writer. Preserve remote attachment metadata
+so on-demand download still works; immutable Sent status/idempotency survives.
+Publish the actual message/outbox changes through the existing bus only after
+known FULL completion. A failed consumer projection never supplies these slots.
+
+## Durable journal, actual FD close and exact final settlement
+
+Append schema0011 (earlier migrations unchanged) for immutable Source journal
+identity, monotonic intent/marked/bytes_absent/stage_absent descriptions and
+immutable retained uncertainty. Guard exact original Source/birth/dispatch/
+producer/Sent lineage and bounded metadata. Reference fences block new/ambiguous
+path writes while a Source journal is pending. Actual critical FULL error probing
+includes this journal: stop ingress/Host visibly on ambiguous pending durability.
+
+Use concrete consuming FS typestates, not result-provider traits: real mark,
+unlink, file/directory sync, held inode/nlink/fingerprint/name checks, exact
+metadata/stage removal and actual drop of ALL original byte/metadata/flock/stage
+reader descriptors. Only this actual close forms private ClosedSource. Retain
+actual parent anchors for final absence/root checks; no parsed phase/receipt or
+NotFound branch may manufacture it. Keep actual current owner/stop checks at
+physical and FULL edges. Any failure drops real FDs before negative handoff.
+
+After actual close, known FULL stage_absent still retains active Source/birth/
+journal/charge. Settle original catalog byte/current metadata plus matching actual
+phase metadata observations FIRST, with real ClosedSource and a fresh excluded
+scan. Then known final FULL compaction may remove only exact active lineage,
+birth/attempt/journal, preserving Sent history. Registry settlement also consumes
+the actual original close outcome. No logical broadcast frees a replacement
+selection; capacity comes only from the real completed chain/current negative
+checks. Catalog/final FULL/registry uncertainty remains conservative. Empty
+producer metadata can compact only with no remaining attempts, without claiming
+process drain or forgetting any unpromised/unknown source.
+
+Locked pre-Host cold startup atomically hands ANY pending Source journal into
+retained uncertainty and keeps its original Source/birth/charge. It never resumes
+physical work or reconstructs observations. Unbound/foreign/malformed startup
+vetoes. The actual Core directory owner remains alive through every real FD and
+unknown startup worker result. Capacity includes Source pending/retained negatives;
+missing named files never free their charge, live or cold.
+
+Active outbox rows use implicit ROWIDs today. Before compaction, include an
+indexed historical-aware checked allocator in actual insertion so new operations
+cannot reuse old status IDs. Preserve older migration seed behavior when history
+schema is absent. No fake queued row or active Source reconstruction from history.
+
+## Required actual verification
+
+Real promised native readers and all local descriptors must close before success;
+exercise300 send/retire cycles, all three canonical refs, extra history/aliases,
+changed canonical media, response before local Consumed completion, unpromised/
+failed/malformed/revoked/cold results, lost callers, owner/root ABA and interrupted
+drains. Actual physical/FULL/catalog/registry failure edges and cold handoff at
+every phase must retain uncertainty and capacity. Verify stable Sent status,
+historical ID allocation, actual App16 limits/caption/text/no repeat and unchanged
+browser gates. Test probes may pause or fail real work only, never supply a fake
+successful FD/closure/catalog result. Heavy builds and tests only in Actions.
+
+## Metadata cohort refinement reviewed before code
+
+Atomic replacement's old unlinked manifest inode can be reused by a subsequent
+copy while its Source is still pending. Preserve atomic publication. Join actual
+owned metadata descriptor-close observation with an opaque genuine reader-
+quiescence event emitted only by the real scoped guard's drop, after all earlier
+tracked readers closed and while actual kernel ownership still exists. Later
+scopes cannot reopen that unlinked metadata through supported ordinary paths;
+Native Source operations receive bytes only. Unbound/unknown cohorts remain
+inert. This actual joined ClosedPhaseMetadata may settle only its exact old
+metadata origin before final Source close. It never closes a native reader or
+releases Source bytes/stage/charge. New allocation refuses unresolved cohorts
+before inode reuse; no caller bool/setter, parsed epoch, receipt or key-list prune.
+Final Source close retains every other original prerequisite above. Actual held
+old metadata reader and overlapping copy tests are mandatory.
+
+Initial implementation checkpoint contains actual phase-owned metadata close,
+genuine reader-quiescence events, bounded exact metadata-origin settlement and
+actual canonical message/cache snapshots in known native settlement. Its cloud
+gate precedes implementation of Source reservation/journal/detachment/physical
+close/final settlement. No Source bytes/stage/charge reclamation is active yet.

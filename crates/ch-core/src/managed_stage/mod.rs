@@ -4,6 +4,7 @@ pub mod manifest;
 mod fd;
 mod verify;
 mod claim;
+mod phase_metadata;
 mod identity;
 mod account_root;
 pub(crate) use account_root::{AccountRootAnchor, AccountRootIdentity};

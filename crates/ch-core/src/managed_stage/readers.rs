@@ -1,6 +1,6 @@
 //! Negative descriptor accounting only. No path/read/closure/cleanup authority.
 use super::{Error,Result};
-use std::{path::{Path,PathBuf},sync::{Arc,Mutex,Weak}};
+use std::{path::{Path,PathBuf},sync::{Arc,Mutex,Weak,atomic::{AtomicU64,Ordering}}};
 use crate::runtime::DataDirectoryLock;
 use tokio::sync::{OwnedRwLockReadGuard,RwLock};
 use tokio_util::sync::CancellationToken;
@@ -14,9 +14,47 @@ pub struct StageReadScope {
     _directory:Option<Arc<DataDirectoryLock>>,
 }
 enum ReadGuard {
-    Shared {_guard:OwnedRwLockReadGuard<()>},
+    Shared {_guard:CountedRead},
     Excluded {_guard:Arc<StageExclusion>},
 }
+// A genuine historical quiescence event, not a Source/FD/IO grant. Its sole
+// constructor is CountedRead::drop after dropping the actual read guard and
+// acquiring the real empty-reader write guard while kernel ownership is alive.
+struct QuiescentEpoch {through:u64}
+struct Epochs {issued:AtomicU64,latest:Mutex<Option<Arc<QuiescentEpoch>>>}
+struct CountedRead {guard:Option<OwnedRwLockReadGuard<()>>,gate:Arc<RwLock<()>>,
+    epochs:Arc<Epochs>,directory:Option<(Weak<DataDirectoryLock>,PathBuf)>,closed:CancellationToken,issued:u64}
+impl Drop for CountedRead {
+    fn drop(&mut self) {
+        drop(self.guard.take());
+        if self.closed.is_cancelled() {return;}
+        let Some((directory,root))=&self.directory else {return;};
+        let Some(directory)=directory.upgrade() else {return;};
+        let Ok(_quiescent)=self.gate.clone().try_write_owned() else {return;};
+        if directory.check_for(root).is_err() || self.closed.is_cancelled() {return;}
+        let through=self.epochs.issued.load(Ordering::Acquire);
+        *self.epochs.latest.lock().unwrap_or_else(std::sync::PoisonError::into_inner)=Some(Arc::new(QuiescentEpoch {through}));
+    }
+}
+// Metadata only, containing neither a descriptor nor a strong directory owner.
+// A later actual phase-owned FD-close fact must still be joined with its event.
+pub(in crate::managed_stage) struct ReadCohort {epochs:Arc<Epochs>,issued:u64}
+pub(in crate::managed_stage) struct ClosedReadCohort {_event:Arc<QuiescentEpoch>}
+impl StageReadScope {
+    pub(in crate::managed_stage) fn cohort(&self)->Option<ReadCohort> {
+        match &self._guard {
+            ReadGuard::Shared {_guard:guard} if guard.directory.is_some()=>Some(ReadCohort {epochs:guard.epochs.clone(),issued:guard.issued}),
+            _=>None,
+        }
+    }
+}
+impl ReadCohort {
+    pub(in crate::managed_stage) fn closed(&self)->Option<ClosedReadCohort> {
+        self.epochs.latest.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()
+            .filter(|event|event.through>=self.issued).map(|event|ClosedReadCohort {_event:event.clone()})
+    }
+}
+
 pub(crate) struct StageExclusion {
     _guard:tokio::sync::OwnedRwLockWriteGuard<()>,
     issuer:Arc<()>,directory:Arc<DataDirectoryLock>,root:PathBuf,closed:CancellationToken,
@@ -31,27 +69,31 @@ impl StageExclusion {
 }
 struct Directory { lock:Weak<DataDirectoryLock>,root:PathBuf }
 pub(super) struct ReaderSet {
-    gate:Arc<RwLock<()>>,closed:CancellationToken,directory:Mutex<Option<Directory>>,
+    gate:Arc<RwLock<()>>,closed:CancellationToken,directory:Mutex<Option<Directory>>,epochs:Arc<Epochs>,
 }
 impl ReaderSet {
-    pub(super) fn new()->Self {Self {gate:Arc::new(RwLock::new(())),closed:CancellationToken::new(),directory:Mutex::new(None)}}
+    pub(super) fn new()->Self {Self {gate:Arc::new(RwLock::new(())),closed:CancellationToken::new(),directory:Mutex::new(None),epochs:Arc::new(Epochs {issued:AtomicU64::new(0),latest:Mutex::new(None)})}}
     pub(super) fn enter(&self)->Result<StageReadScope> {
         if self.closed.is_cancelled() {return Err(Error::Cancelled);}
         let guard=self.gate.clone().try_read_owned().map_err(|_|Error::Busy)?;
         if self.closed.is_cancelled() {return Err(Error::Cancelled);}
-        let directory={
+        let (directory,root)={
             let bound=self.directory.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             match bound.as_ref() {
-                None=>None, // Existing unbound embedding; no retirement authority.
+                None=>(None,None), // Existing unbound embedding; no retirement authority.
                 Some(bound)=>{
                     let actual=bound.lock.upgrade().ok_or(Error::TargetChanged)?;
                     actual.check_for(&bound.root).map_err(|_|Error::TargetChanged)?;
-                    Some(actual)
+                    (Some(actual),Some(bound.root.clone()))
                 }
             }
         };
         if self.closed.is_cancelled() {return Err(Error::Cancelled);}
-        Ok(StageReadScope {_guard:ReadGuard::Shared {_guard:guard},_directory:directory})
+        let issued=self.epochs.issued.fetch_update(Ordering::AcqRel,Ordering::Acquire,|old|old.checked_add(1))
+            .map_err(|_|{self.closed.cancel();Error::Integrity})?+1;
+        let bound=directory.as_ref().zip(root).map(|(actual,root)|(Arc::downgrade(actual),root));
+        Ok(StageReadScope {_guard:ReadGuard::Shared {_guard:CountedRead {guard:Some(guard),gate:self.gate.clone(),
+            epochs:self.epochs.clone(),directory:bound,closed:self.closed.clone(),issued}},_directory:directory})
     }
     pub(super) fn bind_directory(&self,actual:&Arc<DataDirectoryLock>,root:&Path,issuer:&Arc<()>)->Result<()> {
         if self.closed.is_cancelled() {return Err(Error::Cancelled);}

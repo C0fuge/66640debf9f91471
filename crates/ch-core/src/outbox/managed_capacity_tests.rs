@@ -46,10 +46,14 @@ async fn missing_original_named_ready_or_source_remains_charged_across_cold_star
 }
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn named_claimed_source_is_counted_without_forgetting_replaced_manifest_inodes() {
- let f=Fixture::new(true).await;let owner=f.core.accounts().storage_binding_for("owner").await.unwrap();
+ let f=Fixture::new(true).await;
+ let directory=Arc::new(crate::runtime::DataDirectoryLock::acquire(f.temp.path()).unwrap());
+ f.core.bind_data_directory_lock(&directory).unwrap();
+ let owner=f.core.accounts().storage_binding_for("owner").await.unwrap();
  f.core.stage_publisher().check_capacity(&owner,1).await.unwrap();
  let claim=f.claim().await;
- f.core.stage_publisher().check_capacity(&owner,1).await.unwrap();
+ assert!(matches!(f.core.stage_publisher().check_capacity(&owner,1).await,Err(crate::managed_stage::Error::Busy)),
+     "the actual live claim still owns the reader cohort");
  let item=f.outbox.enqueue_managed_file_checked(claim).await.unwrap();
  f.core.stage_publisher().check_capacity(&owner,1).await.unwrap();
  assert_eq!(f.outbox.get(item.id).unwrap().state,OutboxState::Queued);assert_eq!(f.count("managed_source"),1);

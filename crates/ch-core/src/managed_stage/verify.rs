@@ -23,6 +23,7 @@ pub struct VerifiedStageBinding {
 }
 
 impl VerifiedStageBinding {
+    pub(super) fn phase_cohort(&self)->Option<super::readers::ReadCohort> {self._readers.cohort()}
     /// Verify a Ready stage derived solely from an Accounts-issued storage binding.
     /// This is not a local-admission, dispatch-settlement or unlink certificate.
     pub fn verify_ready(

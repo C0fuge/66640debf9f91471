@@ -77,7 +77,8 @@ pub(crate) struct Completion {
     producer:NativeProducer,target:crate::managed_sources::OwnerBarriers,
 }
 #[derive(Debug)]
-struct MatchingNativeReceipt {source:i64,dispatch:i64,nonce:String,digest:String,message:String}
+struct MatchingNativeReceipt {source:i64,dispatch:i64,nonce:String,digest:String,message:String,
+    canonical:Option<super::native_canonical::NativeCanonicalRefs>}
 #[derive(Debug)]
 struct Settlement {changes:Vec<OutboxChange>,matched:Option<MatchingNativeReceipt>}
 impl Settlement {fn unchanged()->Self {Self {changes:vec![],matched:None}}}
@@ -117,7 +118,7 @@ impl Completion {
                             let observed=super::NativeSourceObservation {
                                 stage:original.stage,source:matched.source,dispatch:matched.dispatch,
                                 dispatch_nonce:matched.nonce,fingerprint:original.fingerprint,client:original.row.client_id,
-                                producer,response_digest:matched.digest,message:matched.message,
+                                producer,response_digest:matched.digest,message:matched.message,canonical:matched.canonical,
                             };
                             let _=target.observe_native(observed);
                     }
@@ -268,7 +269,8 @@ fn settle(scope:&ManagedProofTransaction<'_,'_>,attempt:&Attempt,message:&ch_pro
             .map_err(ch_db::Error::from)?;
         if exact && current.state==outbox_state::SENT && current.result_message_ids.as_ref()==Some(&ids) {
             Some(MatchingNativeReceipt {source:attempt.source,dispatch:attempt.id,nonce:attempt.nonce.clone(),
-                digest:digest.into(),message:message.id.clone()})
+                digest:digest.into(),message:message.id.clone(),
+                canonical:super::native_canonical::capture(tx,&current,&message.id)?})
         } else {None}
     } else {None};
     Ok(Settlement {changes,matched})

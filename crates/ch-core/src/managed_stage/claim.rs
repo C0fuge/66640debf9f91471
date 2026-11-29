@@ -40,6 +40,7 @@ impl VerifiedStageBinding {
         check_layout(&self.dir)?;
         let (current, previous) = read_manifest_file(&self.dir)?;
         if current != self.manifest { return Err(Error::StageChanged); }
+        let previous=super::phase_metadata::PhaseMetadata::capture(self,previous,current.clone())?;
         let claiming = match (&current.phase, &next.phase) {
             (Phase::Ready, Phase::Claimed(_)) => true,
             (Phase::Claimed(old), Phase::Consumed(new)) if old == new => false,
@@ -57,7 +58,7 @@ impl VerifiedStageBinding {
         let replaced = (|| {
             if claiming { self.check_bytes()?; }
             self.dir.bind(c".next", &temp)?;
-            self.dir.bind(c"manifest.json", &previous)?;
+            previous.check_original(self)?;
             fd::replace(&self.dir, c".next", c"manifest.json")
         })();
         if replaced.is_err() { fd::unlink(&self.dir, c".next", fd::id(&temp)?, false)?; }
@@ -65,7 +66,9 @@ impl VerifiedStageBinding {
         // Replacement may already be durable. No subsequent failure grants a live claim.
         sync(&self.dir.file, true).map_err(|_| Error::Unknown)?;
         self.dir.bind(c"manifest.json", &temp).map_err(|_| Error::Unknown)?;
+        let closed=previous.close(self,temp,next.clone()).map_err(|_|Error::Unknown)?;
         self.manifest = next;
+        self.owner.stage_mutations()?.catalog.observe_phase_close(closed).map_err(|_|Error::Unknown)?;
         Ok(())
     }
 }

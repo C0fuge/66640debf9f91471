@@ -1657,3 +1657,6 @@ mod sent_history_tests;
 
 #[path = "managed_capacity_tests.rs"]
 mod capacity_tests;
+
+#[path = "managed_phase_metadata_tests.rs"]
+mod phase_metadata_tests;

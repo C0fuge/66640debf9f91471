@@ -6,6 +6,7 @@ use crate::{host::NativeProducer,managed_stage::StageIdentity,runtime::AccountSt
 pub(crate) struct NativeSourceObservation {
     pub(super) stage:String,pub(super) source:i64,pub(super) dispatch:i64,
     pub(super) dispatch_nonce:String,pub(super) fingerprint:String,pub(super) client:String,
+    pub(super) canonical:Option<super::native_canonical::NativeCanonicalRefs>,
     pub(super) producer:NativeProducer,pub(super) response_digest:String,pub(super) message:String,
 }
 impl NativeSourceObservation {
@@ -23,5 +24,6 @@ impl NativeSourceObservation {
             && owner.owner().account_id==m.scope.account && owner.owner().plugin_id==m.scope.plugin
             && owner.owner().created_at==m.scope.account_created && !owner.is_revoked()
             && identity.to_persisted_json().is_ok_and(|json|json==self.fingerprint)
+            && self.canonical.as_ref().is_none_or(|canonical|canonical.consistent(identity))
     }
 }

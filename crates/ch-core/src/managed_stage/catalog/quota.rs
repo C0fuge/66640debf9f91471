@@ -19,7 +19,7 @@ impl PrivateByteCatalog {
         #[cfg(test)]
         let scanned=super::scan::walk_with_probe(&self.data_dir,None);
         let state=self.lock();
-        if !scanned.complete || scanned.charges.len()!=scanned.stages.len() || state.closed || state.poisoned
+        if !scanned.complete || scanned.charges.len()!=scanned.stages.len() || state.closed || state.poisoned || state.phases.any_pending()
             || state.active!=0 || state.epoch!=view.epoch() || !state.complete || state.root!=scanned.root
         {return Err(Error::Busy);}
         for (key,old) in &state.stages {

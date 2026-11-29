@@ -6,6 +6,7 @@
 //! proves legacy physical readers closed;
 //! stable unproved stage evidence and old inode negatives survive later absence.
 mod origins;
+mod phases;
 mod scan;
 mod inputs;
 mod retirement;
@@ -101,6 +102,7 @@ struct State {
     closed: bool,
     inodes: BTreeSet<Inode>,
     origins:origins::Origins,
+    phases:phases::History,
     stages: BTreeMap<StageKey, LegacyCandidate>,
     root: Option<Inode>,
 }
@@ -250,6 +252,9 @@ impl PrivateByteCatalog {
         let mut state = self.lock();
         // Partial negative evidence remains useful, even when publication is refused.
         let mut complete = scanned.complete;
+        if complete && state.epoch==epoch && state.active==0 && !state.closed && !state.poisoned {
+            phases::settle(&mut state,&scanned);
+        }
         for inode in scanned.inodes {
             if !state.inodes.contains(&inode) && state.inodes.len() == MAX_INODES {
                 // This negative cannot be retained. A later smaller scan must
@@ -257,6 +262,11 @@ impl PrivateByteCatalog {
                 state.poisoned=true;complete=false;continue;
             }
             state.inodes.insert(inode);
+            if state.phases.pending(inode) && state.origins.get(&inode)!=scanned.origins.get(&inode) {
+                // Keep the original negative until its actual metadata cohort
+                // closes. Never turn a transient overlap into lost origin data.
+                complete=false;continue;
+            }
             if state.origins.record(inode,scanned.origins.get(&inode).cloned()) {
                 state.poisoned=true;complete=false;
             }
