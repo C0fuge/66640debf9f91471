@@ -345,7 +345,7 @@ impl Service {
                     // must not claim an active outbox row still exists.
                     let present:bool=lock(&self.db).conn().query_row("SELECT EXISTS(SELECT 1 FROM outbox
                         WHERE id=?1 AND client_id=?2 AND account_id=?3 AND chat_id=?4 AND topic_id IS ?5)",
-                        rusqlite::params![item.id,item.client_id,item.account_id,item.chat_id,item.topic_id],|r|r.get(0))
+                        ch_db::rusqlite::params![item.id,item.client_id,item.account_id,item.chat_id,item.topic_id],|r|r.get(0))
                         .map_err(ch_db::Error::from)?;
                     Ok(Some(present))
                 }
