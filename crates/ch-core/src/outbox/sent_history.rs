@@ -98,7 +98,7 @@ pub(super) fn read(conn:&rusqlite::Connection,client:&str)->Result<Option<Receip
     request.validate()?;
     if item.state!=OutboxState::Sent || item.kind!=OutboxKind::SendFile || item.client_id!=client
         || Some(item.id)!=values[0].as_i64() || item.account_id!=string(1)? || item.chat_id.as_str()!=string(4)?
-        || item.topic_id.as_ref().map(String::as_str)!=values[5].as_str() || item.result_message_ids.as_ref()!=Some(&ids)
+        || item.topic_id.as_deref()!=values[5].as_str() || item.result_message_ids.as_ref()!=Some(&ids)
         || ids.len()!=1 || ids[0].is_empty() || ids[0].len()>4096 || ids[0].starts_with("local:")
         || Some(item.created_at)!=values[12].as_i64() || Some(item.updated_at)!=values[13].as_i64()
         || request.params(&item.account_id,client)!=params || request.chat_id()!=&item.chat_id
