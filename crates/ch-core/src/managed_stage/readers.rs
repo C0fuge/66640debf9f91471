@@ -89,8 +89,13 @@ impl ReaderSet {
             }
         };
         if self.closed.is_cancelled() {return Err(Error::Cancelled);}
-        let issued=self.epochs.issued.fetch_update(Ordering::AcqRel,Ordering::Acquire,|old|old.checked_add(1))
-            .map_err(|_|{self.closed.cancel();Error::Integrity})?+1;
+        let mut previous=self.epochs.issued.load(Ordering::Acquire);
+        let issued=loop {
+            let Some(next)=previous.checked_add(1) else {self.closed.cancel();return Err(Error::Integrity);};
+            match self.epochs.issued.compare_exchange_weak(previous,next,Ordering::AcqRel,Ordering::Acquire) {
+                Ok(_)=>break next,Err(current)=>previous=current,
+            }
+        };
         let bound=directory.as_ref().zip(root).map(|(actual,root)|(Arc::downgrade(actual),root));
         Ok(StageReadScope {_guard:ReadGuard::Shared {_guard:CountedRead {guard:Some(guard),gate:self.gate.clone(),
             epochs:self.epochs.clone(),directory:bound,closed:self.closed.clone(),issued}},_directory:directory})

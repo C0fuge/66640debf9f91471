@@ -14,8 +14,11 @@ impl PhaseMetadata {
     pub(super) fn capture(proof:&VerifiedStageBinding,previous:File,before:Manifest)->Result<Self> {
         proof.dir.bind(c"manifest.json",&previous)?;
         if proof.manifest()!=&before || proof.owner.is_revoked() {return Err(Error::StageChanged);}
-        let fingerprint=Fingerprint::from(previous.metadata()?);
-        if fingerprint.mode!=(libc::S_IFREG|0o600) || fingerprint.uid!=fd::uid() || fingerprint.links!=1 {return Err(Error::Integrity);}
+        let metadata=previous.metadata()?;
+        if !metadata.is_file() || metadata.mode()&0o7777!=0o600 || metadata.uid()!=fd::uid() || metadata.nlink()!=1 {
+            return Err(Error::Integrity);
+        }
+        let fingerprint=Fingerprint::from(metadata);
         let mut namespace=proof.dir.ancestry_identity().into_iter().take(5).map(|(_,id)|id).collect::<Vec<_>>();
         if namespace.len()!=5 {return Err(Error::Integrity);}namespace.reverse();
         let account=proof.owner.observation().namespace().file_name().ok_or(Error::Integrity)?.as_bytes().to_vec();
