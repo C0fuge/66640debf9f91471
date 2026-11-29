@@ -390,3 +390,37 @@ parent group. Missing names stay unknown; names/rank/usernames are literal text.
 No admin/member actions, IO or profile/navigation authority is created, and drafts
 remain independent. This layer may be verified with the media layer in one full
 functional gate; neither is promoted on a partial result.
+
+## Actual cached forum topics (ADR0030)
+
+Two reads bring CoreOperations to43. `listChatTopics({thread,source,limit,cursor})`
+uses a whole-chat parent, cache|remote source, limit1..100 and required nullable
+opaque source/parent/original-owner cursor. Return `{thread,source,items,nextCursor}`.
+`getChatTopic({thread})` addresses one actual cached topic and returns TopicSummary
+or failure. Neither accepts a Topic DTO or writable rights. ChatSummary adds
+required nullable isForum. Cache/Get work offline/disabled for existing known
+ordinary forums, without native capability. Remote needs current topics run/caps.
+
+TopicSummary has actual topic thread, literal title; required nullable iconEmoji,
+iconCustomEmojiId, RGB iconColor, signed decimal lastMessageAt and literal
+lastMessagePreview;
+isGeneral/pinned/closed/hidden booleans and nonnegative decimal cached counters.
+No draft/ext/path/hash/History context is exposed. Counters are cached values,
+including creation defaults, never a complete fresh native inventory claim.
+Bounded SQL keysets preserve null/tie ordering. Remote pages validate all rows and
+DB integer ranges, strip draft/ext and use the actual owned Core partial-ingest
+transaction before returning selectable cached rows in native page order. Original
+owner/run/caps/stop/parent checks occur inside transaction and before commit;
+unseen topics and drafts survive, no complete:true or preview Message ingest.
+Actual shared four-job/Host/metadata lifetime and shutdown settlement remain.
+
+Committed topic changes emit App `{kind:"topics",accountId,chatId}`. It refreshes
+cached/history metadata while preserving strict lifecycle invalidation; a remote
+page does not discard its own reply merely because its commit notified the cache.
+The picker starts with cached rows, explicitly refreshes remote, bounds review to
+eight pages/256 rows, and offers Whole chat. Selection remains separate from the
+parent list and is revalidated by getChatTopic; missing/gone/non-forum returns to
+parent. Unknown verification disables sending; parent denial/closed topic also
+disables it. Otherwise nullable parent canPost is retained. Existing full-thread
+text/reply/file drafts stay independent; selecting real topics uses ordinary
+History/composer. Opening picker issues no receipt/typing/draft sync or icon IO.

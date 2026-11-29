@@ -26,6 +26,7 @@ function step(accountId: string, kind: string, stepId: string) {
 const unused = async () => { throw new Error("Unexpected thread operation"); };
 const client: CoreClient = {
   getOwnProfile: unused, getSenderProfile: unused,
+  listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,
   searchMedia: unused,
   listPinnedMessages: unused,

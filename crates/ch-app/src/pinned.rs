@@ -1,4 +1,4 @@
-//! Bounded original-owner remote previews. No cache, reference or receipt writes.
+//! Bounded original-owner reads, with narrowly guarded partial topic metadata.
 use crate::{DirectoryLifetime, projection, wire::{Failure,Result,Span,Thread}};
 use ch_core::{runtime::{AccountStorageBinding,AccountStorageObservation,Core}};
 use ch_db::{Db,ConversationRow,TopicRow};
@@ -19,9 +19,12 @@ struct State {closed:bool,tasks:Vec<JoinHandle<()>>}
 pub(crate) struct Service {
     core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,
     slots:Arc<Semaphore>,state:Mutex<State>,stop:CancellationToken,
+    topic_cursors:Mutex<topic_picker::Cursors>,
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    Topics {thread:Thread,source:TopicSource,limit:u32,cursor:Option<String>},
+    GetTopic {thread:Thread},
     Pinned {thread:Thread,limit:u32,cursor:Option<String>},
     OwnProfile {account_id:String},
     Members {thread:Thread,filter:ch_protocol::methods::MemberFilter,limit:u32,cursor:Option<String>},
@@ -65,11 +68,12 @@ fn previews(scope:&Thread,messages:Vec<ch_protocol::dto::Message>)->Result<Vec<V
 }
 impl Service {
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime)->Arc<Self> {
-        Arc::new(Self {core,db,directory,slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),
+        Arc::new(Self {core,db,directory,slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),
             #[cfg(test)] checkpoint:Arc::default()})
     }
     pub(crate) fn close(&self) {
         self.state.lock().unwrap_or_else(|e|e.into_inner()).closed=true;self.stop.cancel();
+        self.topic_cursors.lock().unwrap_or_else(|e|e.into_inner()).clear();
     }
     pub(crate) async fn drain(&self) {
         self.close();let tasks=std::mem::take(&mut self.state.lock().unwrap_or_else(|e|e.into_inner()).tasks);
@@ -92,6 +96,8 @@ impl Service {
             state.tasks.retain(|task|!task.is_finished());
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
+                    Job::Topics {thread,source,limit,cursor}=>service.topics_work(thread,source,limit,cursor,life).await,
+                    Job::GetTopic {thread}=>service.get_topic_work(thread,life).await,
                     Job::Pinned {thread,limit,cursor}=>service.work(thread,limit,cursor,life).await,
                     Job::Media {thread,kind,query,limit,cursor}=>service.media_work(thread,kind,query,limit,cursor,life).await,
                     Job::OwnProfile {account_id}=>service.own_profile_work(account_id,life).await,
@@ -105,6 +111,10 @@ impl Service {
         receive.await.map_err(|_|Failure::Unavailable)?
     }
     async fn read<T:Send+'static>(&self,_phase:&'static str,life:Arc<Life>,binding:AccountStorageBinding,
+        f:impl FnOnce(&Db)->Result<T>+Send+'static)->Result<T> {
+        self.read_with_enabled(_phase,life,binding,true,f).await
+    }
+    async fn read_with_enabled<T:Send+'static>(&self,_phase:&'static str,life:Arc<Life>,binding:AccountStorageBinding,require_enabled:bool,
         f:impl FnOnce(&Db)->Result<T>+Send+'static)->Result<T> {
         let db=self.db.clone();let stopped=self.stop.clone();
         #[cfg(test)] let checkpoint=self.checkpoint.clone();
@@ -120,7 +130,7 @@ impl Service {
                 let owner=binding.owner();
                 if stopped.is_cancelled() || binding.is_revoked()
                     || !ch_db::get_account(db.conn(),&owner.account_id)?.is_some_and(|row|
-                        row.enabled && row.plugin_id==owner.plugin_id && row.created_at==owner.created_at) {return Err(Failure::Unavailable);}
+                        (!require_enabled || row.enabled) && row.plugin_id==owner.plugin_id && row.created_at==owner.created_at) {return Err(Failure::Unavailable);}
                 Ok(())
             };
             check()?;let value=f(&db)?;
@@ -128,6 +138,7 @@ impl Service {
                 if _phase=="projection" {hook("projected");}
                 if _phase=="profile_projection" {hook("profile_projected");}
                 if _phase=="media_projection" {hook("media_projected");}
+                if _phase=="topics_cache" {hook("topics_projected");}
             }
             check()?;tx.commit().map_err(ch_db::Error::from)?;Ok(value)
         }).await
@@ -192,3 +203,7 @@ mod shared_media;
 
 #[path="members.rs"]
 mod members;
+
+#[path="topic_picker.rs"]
+mod topic_picker;
+pub(crate) use topic_picker::Source as TopicSource;

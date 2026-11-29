@@ -172,3 +172,15 @@
 .member-preview-list dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .members-panel .message-action-buttons { flex-wrap: wrap; }
 .members-panel .message-action-buttons button { max-width: 100%; white-space: normal; }
+
+.topic-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 18px; border-bottom: 1px solid var(--border); min-width: 0; }
+.topic-navigation span { min-width: 0; overflow-wrap: anywhere; color: var(--muted); font-size: .8rem; }
+.topic-navigation button { padding: 5px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text); }
+.topic-picker { max-height: min(85dvh,760px); overflow: auto; }
+.topic-picker select { width: 100%; min-width: 0; padding: 8px; background: var(--canvas); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
+.topic-preview-list { list-style: none; margin: 12px 0; padding: 0; }
+.topic-preview-list li { border-bottom: 1px solid var(--border); }
+.topic-choice { display: grid; gap: 5px; width: 100%; text-align: start; padding: 12px 5px; background: transparent; color: var(--text); border: 0; overflow-wrap: anywhere; }
+.topic-choice span { font-size: .8rem; color: var(--muted); white-space: pre-wrap; }
+.topic-picker .message-action-buttons { flex-wrap: wrap; }
+.topic-picker .message-action-buttons button { max-width: 100%; white-space: normal; }

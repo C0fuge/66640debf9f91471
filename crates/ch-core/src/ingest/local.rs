@@ -595,6 +595,57 @@ impl Ingest {
             .0)
     }
 
+    /// Apply one partial topic page under the caller's genuine original binding.
+    /// `check` is repeated inside the write transaction immediately before commit.
+    /// The caller retains its actual read/job ownership through this invocation.
+    pub fn apply_topics_page_owned(
+        &self, owner:&crate::runtime::AccountStorageObservation,
+        stop:&tokio_util::sync::CancellationToken,parent:&ConversationRow,topics:&[Topic],
+        check:impl Fn(&Connection)->Result<()>,
+    )->Result<(Applied,Vec<TopicRow>)> {
+        use ch_protocol::common::is_valid_id;
+        let account=&owner.owner().account_id;
+        self.local_tx(account,"local.topics_page",|conn,out,now| {
+            let authority=||->Result<()> {
+                check_history_authority(conn,Some(owner),Some(stop))?;
+                let acc=self.check_account(conn,&owner.owner().plugin_id,account)?;
+                let current=ch_db::get_conversation(conn,account,&parent.chat_id)?
+                    .ok_or_else(||ch_db::Error::Invalid("topic parent disappeared".into()))?;
+                if !acc.enabled || parent.account_id!=*account || current.id!=parent.id || current.created_at!=parent.created_at
+                    || current.kind!="group" || current.kind!=parent.kind || parent.is_forum!=Some(true) || current.is_forum!=Some(true) || current.is_gone {
+                    return Err(ch_db::Error::Invalid("topic parent changed".into()).into());
+                }
+                check(conn)
+            };
+            authority()?;
+            if topics.len()>100 {return Err(ch_db::Error::Invalid("topic page is excessive".into()).into());}
+            let mut ids=std::collections::BTreeSet::new();
+            let mut validated=Vec::with_capacity(topics.len());
+            for topic in topics {
+                if topic.chat_id!=parent.chat_id || !is_valid_id(&topic.id) || topic.id.starts_with("local:") || !ids.insert(topic.id.clone())
+                    || topic.title.len()>32768 || topic.icon_emoji.as_ref().is_some_and(|v|v.len()>32768)
+                    || topic.last_message_preview.as_ref().is_some_and(|v|v.len()>32768)
+                    || topic.icon_custom_emoji_id.as_deref().is_some_and(|id|!is_valid_id(id) || id.starts_with("local:"))
+                    || topic.read_inbox_max_id.as_deref().is_some_and(|id|!is_valid_id(id) || id.starts_with("local:"))
+                    || topic.icon_color.is_some_and(|v|v>0xffffff)
+                    || [topic.unread_count,topic.unread_mentions,topic.unread_reactions].into_iter().flatten().any(|v|v>i64::MAX as u64) {
+                    return Err(ch_db::Error::Invalid("invalid or overflowing topic page".into()).into());
+                }
+                let mut topic=topic.clone();topic.draft=None;topic.ext=None;validated.push(topic);
+            }
+            self.upsert_topics(conn,account,&parent.chat_id,&validated,false,now,out)?;
+            let rows=validated.iter().map(|topic| {
+                let row=ch_db::get_topic(conn,parent.id,&topic.id)?.ok_or_else(||ch_db::Error::Invalid("topic was not materialized".into()))?;
+                if row.unread_count<0 || row.unread_mentions<0 || row.unread_reactions<0 || row.is_gone {
+                    return Err(ch_db::Error::Invalid("invalid stored topic observations".into()));
+                }
+                Ok(row)
+            }).collect::<ch_db::Result<Vec<_>>>()?;
+            authority()?;
+            Ok(rows)
+        })
+    }
+
     /// `members.list` result: replace what the core knows about a chat's members.
     pub fn apply_members(
         &self,

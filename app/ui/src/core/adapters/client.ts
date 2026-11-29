@@ -20,7 +20,9 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 
 export function isChange(value: unknown): value is CoreChange {
   return isObject(value) && (value.kind === "storageUnavailable" || value.kind === "reset" || value.kind === "inventory" ||
-    (value.kind === "account" && typeof value.accountId === "string"));
+    (value.kind === "account" && typeof value.accountId === "string") ||
+    (value.kind === "topics" && typeof value.accountId === "string" && value.accountId.length > 0 && new TextEncoder().encode(value.accountId).length <= 256
+      && typeof value.chatId === "string" && value.chatId.length > 0 && new TextEncoder().encode(value.chatId).length <= 256));
 }
 
 function unpack(reply: unknown, mutation: boolean): unknown {
@@ -60,6 +62,8 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     inventory: method("inventory"),
     listChats: method("listChats"),
     history: method("history"),
+    listChatTopics: method("listChatTopics"),
+    getChatTopic: method("getChatTopic"),
     listChatMembers: method("listChatMembers"),
     searchMedia: method("searchMedia"),
     listPinnedMessages: method("listPinnedMessages"),

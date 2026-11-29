@@ -105,6 +105,7 @@ export interface ChatSummary {
   pinned: boolean | null;
   muted: boolean | null;
   canPost: boolean | null;
+  isForum: boolean | null;
   unreadCount: number;
   markedUnread: boolean | null;
   lastMessageAt: Millis | null;
@@ -224,6 +225,15 @@ export interface MemberPreview {
 }
 export interface MemberPage { thread: ThreadKey; filter: MemberFilter; items: MemberPreview[]; nextCursor: string | null; total: string | null }
 
+export type TopicSource = "cache" | "remote";
+export interface TopicSummary {
+  thread: ThreadKey; title: string; iconEmoji: string | null; iconCustomEmojiId: string | null; iconColor: number | null;
+  isGeneral: boolean; pinned: boolean; closed: boolean; hidden: boolean;
+  unreadCount: string; unreadMentions: string; unreadReactions: string;
+  lastMessageAt: Millis | null; lastMessagePreview: string | null;
+}
+export interface TopicPage { thread: ThreadKey; source: TopicSource; items: TopicSummary[]; nextCursor: string | null }
+
 export interface ReplyOwnerContext { accountId: string; sessionId: string; contextToken: string }
 export interface ReplySelection { messageId: string; rowKey: string; ownerContext: ReplyOwnerContext }
 
@@ -277,7 +287,8 @@ export type CoreChange =
   | { kind: "storageUnavailable" }
   | { kind: "reset" }
   | { kind: "inventory" }
-  | { kind: "account"; accountId: string };
+  | { kind: "account"; accountId: string }
+  | { kind: "topics"; accountId: string; chatId: string };
 
 export interface CoreFailure {
   code: "invalid_request" | "not_found" | "unsupported" | "conflict"
@@ -309,6 +320,8 @@ export interface CoreOperations {
   inventory(params: Record<string, never>): Promise<Inventory>;
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;
+  listChatTopics(params: InThread & { source: TopicSource; limit: number; cursor: string | null }): Promise<TopicPage>;
+  getChatTopic(params: InThread): Promise<TopicSummary>;
   listChatMembers(params: InThread & { filter: MemberFilter; limit: number; cursor: string | null }): Promise<MemberPage>;
   searchMedia(params: InThread & { kind: MediaSearchKind; query: string | null; limit: number; cursor: string | null }): Promise<MediaSearchPage>;
   listPinnedMessages(params: InThread & { limit: number; cursor: string | null }): Promise<PinnedPage>;

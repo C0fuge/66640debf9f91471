@@ -23,7 +23,7 @@ for (const account of accounts) records.set(account.accountId, [false, true].map
 })));
 function chat(accountId: string): ChatSummary {
   return { thread: { accountId, chatId: "chat", topicId: null }, title: accountId + " chat", kind: "group", archived: false, pinned: false,
-    muted: false, canPost: true, unreadCount: 0, markedUnread: false, lastMessageAt: "0", lastMessagePreview: "Synthetic polls", lastMessageKind: null };
+    muted: false, isForum: null, canPost: true, unreadCount: 0, markedUnread: false, lastMessageAt: "0", lastMessagePreview: "Synthetic polls", lastMessageKind: null };
 }
 function target(thread: ThreadKey, id: string) {
   const row = records.get(thread.accountId)!.find(row => row.messageId === id)!;
@@ -45,6 +45,7 @@ async function pollCall(request: CoreRequest) {
 }
 const client: CoreClient = {
   getOwnProfile: unused, getSenderProfile: unused,
+  listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,
   searchMedia: unused,
   listPinnedMessages: unused,

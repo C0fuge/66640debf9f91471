@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, LogIn, MessagesSquare, PanelsTopLeft, Plus, Settings, UserRound } from "lucide-react";
-import type { AccountSummary, ChatSummary, CoreClient } from "./core";
+import type { AccountSummary, ChatSummary, CoreClient, TopicSummary } from "./core";
 import { ChatListPane, initials } from "./components/ChatListPane";
 import { ThreadPane } from "./components/ThreadPane";
 import { Composer } from "./components/Composer";
@@ -8,6 +8,9 @@ import { useSnapshot } from "./components/useSnapshot";
 import { AddAccount, EditSettings } from "./components/accounts/AccountSettings";
 import { SignIn, supportsSignIn } from "./components/accounts/SignIn";
 import { ProfileCard, profileAvailable } from "./components/profiles/ProfileCard";
+import { TopicPicker } from "./components/thread/TopicPicker";
+import { topicChat, validTopic, watchSelectedTopic } from "./components/thread/topics";
+import { failureCode, threadId } from "./components/thread/shared";
 import "./components/accounts/accounts.css";
 
 type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile"; id: string };
@@ -34,6 +37,11 @@ export function App({ client, missingToken = false }: { client: CoreClient; miss
   const { data: inventory, error, retry } = useSnapshot(client, read, anyChange, failed);
   const [chosenAccount, setChosenAccount] = useState<string | null>(null);
   const [selection, setSelection] = useState<ChatSummary | null>(null);
+  const [selectedTopic, setSelectedTopic] = useState<TopicSummary | null>(null);
+  const [topicChecked, setTopicChecked] = useState(false);
+  const [topicNotice, setTopicNotice] = useState("");
+  const [topicAttempt, setTopicAttempt] = useState(0);
+  const [topicsOpen, setTopicsOpen] = useState(false);
   const [showThread, setShowThread] = useState(false);
   const [panel, setPanel] = useState<AccountPanel | null>(null);
   useEffect(() => {
@@ -49,10 +57,26 @@ export function App({ client, missingToken = false }: { client: CoreClient; miss
   const account = inventory?.accounts.find(a => a.accountId === chosenAccount) ?? inventory?.accounts[0];
   const accountId = account?.accountId ?? null;
   const platform = inventory?.plugins.find(p => p.pluginId === account?.pluginId);
-  const chat = selection?.thread.accountId === accountId ? selection : null;
+  const parent = selection?.thread.accountId === accountId ? selection : null;
+  const hasTopics = parent?.kind === "group" && parent.isForum === true && typeof client.listChatTopics === "function" && typeof client.getChatTopic === "function";
+  const topic = hasTopics && selectedTopic && validTopic(selectedTopic,parent.thread) ? selectedTopic : null;
+  const topicKey = topic ? threadId(topic.thread) : "";
+  const chat = parent && topic ? topicChat(parent,topic,topicChecked) : parent;
+  const remoteTopics = hasTopics && account?.enabled === true && account.phase === "running" && account.state === "connected"
+    && !account.reconnecting && platform?.phase === "running" && platform.capabilities?.topics === true;
+  useEffect(() => {
+    if (!topic) { setTopicChecked(false); return; }
+    return watchSelectedTopic(client,topic.thread,value=>{setSelectedTopic(value);setTopicChecked(true);setTopicNotice("");},cause=>{
+      setTopicChecked(false);
+      if (failureCode(cause) === "not_found" || failureCode(cause) === "unsupported") {setSelectedTopic(null);setTopicNotice("The topic is unavailable. Showing the whole chat.");}
+      else setTopicNotice("Could not verify this cached topic. Recheck before sending.");
+    },()=>{setTopicChecked(false);setTopicNotice("Checking cached topic…");});
+  },[client,topicKey,topicAttempt]);
+  useEffect(() => { if (!hasTopics) {setSelectedTopic(null);setTopicsOpen(false);setTopicNotice("");} },[hasTopics]);
   const status = account ? accountStatus(account) : "";
   useEffect(() => {
     setChosenAccount(accountId);
+    setSelectedTopic(null); setTopicsOpen(false); setTopicNotice("");
     setPanel(open => open && open.kind !== "add" && open.id !== accountId ? null : open);
     setSelection(prev => prev?.thread.accountId === accountId ? prev : null);
   }, [accountId]);
@@ -76,6 +100,7 @@ export function App({ client, missingToken = false }: { client: CoreClient; miss
   }, [accountId]);
   const selectChat = useCallback((row: ChatSummary) => {
     setSelection(row);
+    setSelectedTopic(null); setTopicsOpen(false); setTopicNotice("");
     setShowThread(true);
   }, []);
 
@@ -107,7 +132,7 @@ export function App({ client, missingToken = false }: { client: CoreClient; miss
             onClick={() => {
               if (!current) {
                 setChosenAccount(a.accountId);
-                setSelection(null);
+                setSelection(null); setSelectedTopic(null); setTopicsOpen(false); setTopicNotice("");
               }
               setShowThread(false);
             }}>
@@ -140,10 +165,21 @@ export function App({ client, missingToken = false }: { client: CoreClient; miss
       </div>
       <div className="thread-column">
         {chat && <button className="back-to-chats" onClick={() => setShowThread(false)}><ArrowLeft size={16} />Chats</button>}
+        {hasTopics && <nav className="topic-navigation" aria-label="Forum navigation">
+          <button type="button" onClick={()=>setTopicsOpen(true)}>Topics</button>
+          {topic && <><button type="button" onClick={()=>{setSelectedTopic(null);setTopicNotice("");}}>Whole chat</button>
+            <span dir="auto">{parent?.title||"Forum"} · {topic.title||"Unnamed topic"}{topic.closed?" · Closed":""}</span></>}
+        </nav>}
+        {topicNotice && <div className="thread-status" role="status"><span>{topicNotice}</span>
+          {topic && <button type="button" onClick={()=>setTopicAttempt(value=>value+1)}>Recheck topic</button>}</div>}
         <ThreadPane client={client} chat={chat} plugin={platform} account={account} mediaAccess={inventory?.mediaAccess} />
         <Composer client={client} chat={chat} />
       </div>
     </div>
+    {topicsOpen && hasTopics && parent && <TopicPicker key={threadId(parent.thread)} client={client} thread={{...parent.thread,topicId:null}}
+      account={account} plugin={platform} title={parent.title} remoteAvailable={remoteTopics} close={()=>setTopicsOpen(false)}
+      whole={()=>{setSelectedTopic(null);setTopicNotice("");setTopicsOpen(false);}}
+      select={value=>{setSelectedTopic(value);setTopicChecked(false);setTopicNotice("Checking cached topic…");setTopicsOpen(false);setShowThread(true);}} />}
     {panel?.kind === "add" && inventory && <AddAccount client={client} plugins={inventory.plugins} close={closePanel}
       added={id => { setChosenAccount(id); setSelection(null); setShowThread(false); closePanel(); retry(); }} />}
     {account && platform && panel?.kind === "settings" && panel.id === accountId &&

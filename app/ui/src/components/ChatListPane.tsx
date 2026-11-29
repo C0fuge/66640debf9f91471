@@ -54,7 +54,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, cli
   const read = useCallback(() => client.listChats({ accountId, archived: null }), [client, accountId]);
   const relevant = useCallback((e: CoreChange) => {
     if (e.kind === "reset") { setMenu(null); return true; }
-    return e.kind === "account" && e.accountId === accountId;
+    return (e.kind === "account" || e.kind === "topics") && e.accountId === accountId;
   }, [accountId]);
   const { data, error, retry } = useSnapshot(client, read, relevant);
   const [query, setQuery] = useState("");

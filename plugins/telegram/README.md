@@ -34,8 +34,8 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | `pin`, `unpin` | `messages.pin`, `messages.unpin` | Silent and personal private-chat pins, one-message or all-message unpinning, including paged unpin acknowledgements. |
 | `read_receipts`, `typing`, `drafts.sync` | `read.send_receipt`, `typing.send`, `drafts.save` | Explicit chat/topic receipts and supported typing actions; formatted chat drafts and explicit clearing. Topic draft writes are rejected until their clearing semantics are verified. Server timestamps are authoritative. |
 | `mentions.unread` | `mentions.list_unread`, `mentions.read` | One bounded oldest-first incoming mention-ID batch and explicit whole-group or verified-topic read-all. Acknowledged continuation is bounded; ambiguous writes are never replayed. Ordinary groups/megagroups only. |
-| `members` | `members.list` | Candidate: bounded native channel participant pages and version-bound complete basic-group roster paging. No name search or member mutations; cloud gate pending. |
-| `media.search` | `media.search` | Candidate: eight explicit native filters, literal optional query, bounded newest-first pages and signed original-run continuation; combined cloud verification pending. |
+| `members` | `members.list` | Verified: bounded native channel participant pages and version-bound complete basic-group roster paging. No name search or member mutations; verified in46324321750. |
+| `media.search` | `media.search` | Verified: eight explicit native filters, literal optional query, bounded newest-first pages and signed original-run continuation; verified in46324321750. |
 | `media.download`, `avatars` | `media.download`, `avatars.download` | MTProto photo/document full files and static thumbnails, plus small/big user/chat avatars. Private atomic cache writes, cancellation cleanup, per-account download queue (larger priorities first), 2 GiB attachment and 16 MiB avatar limits. External web-document URL downloads are rejected. |
 | `send.file`, `send.as_file`, `send.spoiler`, `send.voice`, `send.ttl` | `messages.send_file` | Validated local regular files up to 2 GiB, JPEG/PNG photos, and voice notes with supplied duration. Literal captions with explicit UTF-16 entities, MIME/name overrides for documents, replies/topics, silent delivery, spoilers and TTL fields. Automatic mode selects JPEG/PNG photos and sends other files as documents. Video/video-note uploads and scheduling are rejected. |
 | `send.album` | `messages.send_album` | Two to ten photos or documents, with per-item captions/entities/spoilers/file flags, optional first-item caption, replies/topics and silent delivery. Whole-batch validation precedes upload. Mixed photo/document albums, voice/video items, conflicting first-item captions/entities and scheduling are rejected. |
@@ -68,7 +68,7 @@ Scoped requests verify a full matching peer using the locked `channel.forum` or 
 
 `reactions.read` sends only [readReactions](https://core.telegram.org/method/messages.readReactions), without also marking messages or mentions read. Success requires a real `messages.AffectedHistory` with zero remaining offset. A positive [affected-history offset](https://core.telegram.org/constructor/messages.affectedHistory) triggers another same-scope call only after that confirmed continuation, with a hard budget of **128 total read requests including the initial request**. A still-positive offset at that budget, nondecreasing/invalid acknowledgement, timeout, cancellation or other failure after dispatch becomes `NETWORK` with `outcome: "unknown"` and `retry_safe: false`; no completion is claimed and no write is automatically replayed. Read-only peer lookup and parameter validation before dispatch retain their original error classification. Cancellation releases the account's reaction lock, and no local reaction array, personal choice, or unread counter is reset from a guessed outcome. The same locked 1.46.0/layer-233 artifact cited below supplies both request constructors.
 
-## Read-only media search candidate
+## Read-only media search
 
 The explicit `media.search.kinds` list advertises all eight frozen kinds, rather
 than `true`/default (which promises only six). The locked filters are Photos,
@@ -97,11 +97,11 @@ Search emits no receipts, history/message upserts, media I/O or mutation request
 
 Native constructor/BinaryReader regressions and schema-checked SDK wire fixtures
 cover all eight filters, page progress, signed scope/run boundaries, held-read
-admission, cancellation, deadline and redacted failures. They await the following
-combined cloud gate; no real-account search has been exercised.
+admission, cancellation, deadline and redacted failures. They passed full
+cloud run46324321750; no real-account search has been exercised.
 [Locked native search](https://core.telegram.org/method/messages.search).
 
-## Read-only members candidate
+## Read-only members
 
 `members.list` implements the exact `members` capability. `members.search`,
 member bans, admin changes and invitations remain absent. Every non-null query,
@@ -137,8 +137,8 @@ registry 120-second whole-method deadline and per-await client/run checks. Signe
 cursors bind the exact account/chat/filter/null-query and run; start, reconnect
 and stop revoke them. Selected metadata is bounded to 4 MiB and auxiliary vectors
 to 1024. Reads emit no receipt, event, file I/O, cache write or member mutation.
-The native constructor and SDK wire regressions await the next combined cloud
-gate; no real-account participant reads have been performed.
+The native constructor and SDK wire regressions passed full cloud run46324321750;
+no real-account participant reads have been performed.
 [Native participants](https://core.telegram.org/method/channels.getParticipants).
 
 ## Ordinary forum topic pages
@@ -175,7 +175,7 @@ rechecks the original client/run; start/reconnect/stop revoke old cursors and
 pending replies. Auxiliary vectors are capped1024, selected text32768 UTF-8 bytes
 and the whole projected result4MiB. No upsert/complete event, receipt, typing,
 cache/media IO or mutation is issued. Native serialized constructor and SDK/schema
-wire regressions await cloud validation; no real forum/account was used.
+wire regressions passed full cloud run46324321750; no real forum/account was used.
 [Topic pagination](https://core.telegram.org/method/messages.getForumTopics),
 [ordering mode](https://core.telegram.org/constructor/messages.forumTopics),
 [full versus short information](https://core.telegram.org/constructor/forumTopic).
@@ -268,12 +268,12 @@ Constructors and custom-stream behavior were inspected in the locked
 Telethon 1.46.0/layer 233 artifact cited below. Synthetic tests exercise real TL
 serialization, model projection, stale/foreign/evicted receipts, whole-response
 budgets, malformed/NotModified data, bounded waiters, static thumbnails,
-cancellation and schema-checked stdio. These new tests await remote CI; no live
+cancellation and schema-checked stdio. These tests passed full cloud verification; no live
 Telegram catalog/download or actual sticker rendering has been exercised.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers46/120; the combined media.search/members.list/topics.list candidate implements49/120, pending its full cloud gate. The71 core-to-plugin methods below remain unimplemented. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers49/120 after full cloud run46324321750. The71 core-to-plugin methods below remain unimplemented. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -378,7 +378,7 @@ entire lookup/full read uses the registered60-second deadline; actual start,
 reconnect attempt and stop invalidate older work. Selected results and auxiliary
 vectors have explicit local bounds and fail honestly when exceeded. Invalid,
 foreign or unavailable target data never becomes an empty successful profile.
-These additions await the parent's combined cloud gate; matching App profile
-and contact-card controls remain separate reviewed work.
+These reads and matching App self/sender cards passed full run46324321750.
+Profile editing and other contact-management controls remain separate work.
 [Get full user](https://core.telegram.org/method/users.getFullUser) ·
 [User full](https://core.telegram.org/constructor/userFull).

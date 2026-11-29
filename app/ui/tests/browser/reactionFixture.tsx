@@ -46,7 +46,7 @@ function proof(params: { thread: ThreadKey; messageId: string; sessionId: string
 }
 function chat(accountId: string): ChatSummary {
   return { thread: { accountId, chatId: "same-chat", topicId: null }, title: `${accountId} reactions`, kind: "group", archived: false,
-    pinned: false, muted: false, canPost: true, unreadCount: 0, markedUnread: false, lastMessageAt: "0", lastMessagePreview: "Synthetic reactions", lastMessageKind: null };
+    pinned: false, muted: false, isForum: null, canPost: true, unreadCount: 0, markedUnread: false, lastMessageAt: "0", lastMessagePreview: "Synthetic reactions", lastMessageKind: null };
 }
 function records(accountId: string): Message[] {
   const emojis = ["❤️", "❤", "👍", "👎", "😀", "🎉", "🔥", "🙏", "👀", "✅", "💯", "🤔"];
@@ -62,6 +62,7 @@ function records(accountId: string): Message[] {
 const unused = async () => { throw new Error("Unexpected fixture operation"); };
 const client: CoreClient = {
   getOwnProfile: unused, getSenderProfile: unused,
+  listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,
   searchMedia: unused,
   listPinnedMessages: unused,

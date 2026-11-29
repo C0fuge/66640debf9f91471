@@ -58,3 +58,12 @@ mobile. Existing frozen Telegram members.list is implemented in a separate nativ
 agent branch, with no members.search capability and no silent filtering of banned
 non-user peers. Required dependency/Rust/browser verification stays in Actions;
 no real account/session/data or local heavy/system power/VPN changes.
+
+## Combined verification
+
+Integrated source93b37ab/public679fdc2 passed Verify46324321750: workspace685,
+private native portal/no-default/strict Clippy/fake integrations/builds and
+conformance145/0/71, UI127 SDK89 fake9 MAX272 Telegram497 and eight Chromium
+scenarios. Exact571 sources matched. Downloaded actual executable ELF archive,
+summaries and36 compared screenshots checked; desktop/mobile new panels inspected.
+This accepts this layer's scoped checkpoint, not whole-application readiness.

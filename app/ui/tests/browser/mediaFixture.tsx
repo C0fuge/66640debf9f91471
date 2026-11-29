@@ -17,7 +17,7 @@ function attachment(values: Partial<Attachment> = {}): Attachment {
 }
 function chat(accountId: string): ChatSummary {
   return { thread: { accountId, chatId: "same-chat", topicId: null }, title: `${accountId} media chat`, kind: "group",
-    archived: false, pinned: false, muted: false, canPost: true, unreadCount: 0, markedUnread: false,
+    archived: false, pinned: false, muted: false, isForum: null, canPost: true, unreadCount: 0, markedUnread: false,
     lastMessageAt: "0", lastMessagePreview: "Synthetic media", lastMessageKind: "document" };
 }
 function records(accountId: string): Message[] {
@@ -40,6 +40,7 @@ function records(accountId: string): Message[] {
 const unused = async () => { throw new Error("Unexpected fixture mutation"); };
 const client: CoreClient = {
   getOwnProfile: unused, getSenderProfile: unused,
+  listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,
   searchMedia: unused,
   listPinnedMessages: unused,

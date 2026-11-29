@@ -154,6 +154,8 @@ impl App {
             }
             Request::EnqueueText { thread, text, entities, reply_to } => self.enqueue_text(thread,text,entities,reply_to).await,
             Request::SearchMedia {thread,kind,query,limit,cursor}=>self.pinned.search_media(thread,kind,query,limit,cursor).await,
+            Request::ListChatTopics {thread,source,limit,cursor}=>self.pinned.topics(thread,source,limit,cursor).await,
+            Request::GetChatTopic {thread}=>self.pinned.get_topic(thread).await,
             Request::ListChatMembers {thread,filter,limit,cursor}=>self.pinned.list_members(thread,filter,limit,cursor).await,
             Request::GetOwnProfile {account_id}=>self.pinned.own_profile(account_id).await,
             Request::GetSenderProfile {thread,selection}=>{

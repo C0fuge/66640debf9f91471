@@ -22,7 +22,7 @@ const equalThread = (a: ThreadKey, b: ThreadKey) => a.accountId === b.accountId 
 const emit = (accountId: string) => listeners.forEach(listener => listener({ kind: "account", accountId }));
 function chat(accountId: string): ChatSummary {
   return { thread: { accountId, chatId: "same-chat", topicId: null }, title: `${accountId} attachments`, kind: "group",
-    archived: false, pinned: false, muted: false, canPost: true, unreadCount: 0, markedUnread: false,
+    archived: false, pinned: false, muted: false, isForum: null, canPost: true, unreadCount: 0, markedUnread: false,
     lastMessageAt: "0", lastMessagePreview: "Synthetic attachment", lastMessageKind: "document" };
 }
 function records(accountId: string): Message[] {
@@ -47,6 +47,7 @@ function reserve(params: MediaStart, kind: "download" | "save"): MediaJob {
 const unused = async () => { throw new Error("Unexpected fixture mutation"); };
 const client: CoreClient = {
   getOwnProfile: unused, getSenderProfile: unused,
+  listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,
   searchMedia: unused,
   listPinnedMessages: unused,

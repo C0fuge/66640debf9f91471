@@ -29,11 +29,12 @@ case "${1:-}" in
     (cd app/ui && npm ci --no-audit --no-fund && npm run build)
     cargo metadata --locked --no-deps --format-version 1 >/dev/null
     cargo build --locked -p ch-plugin-sdk --example echo
+    # Fail compile/lint mistakes before the expensive native/resource suites.
+    cargo clippy --locked --workspace --all-targets -- -D warnings
     # A blocked native test must fail with its log instead of consuming the full job.
     timeout --signal=TERM --kill-after=30s 15m cargo test --locked --workspace --no-fail-fast
     dbus-run-session -- env CH_NATIVE_PORTAL_TEST_BUS=1 cargo test --locked -p contact-hub native_portal_private_bus_transport -- --ignored --test-threads=1
     cargo test --locked -p ch-core --no-default-features
-    cargo clippy --locked --workspace --all-targets -- -D warnings
     # The CLI's fake conformance needs the isolated synthetic Python environment.
     (cd plugins/fake && uv sync --locked)
     cargo test --locked -p ch-core --test host_fake --test runtime_fake -- --ignored

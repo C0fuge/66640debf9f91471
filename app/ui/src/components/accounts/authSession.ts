@@ -62,7 +62,7 @@ export function openAuthSession(client: AuthClient, accountId: string, publish: 
     reading = false;
   }
   void client.subscribe(event => {
-    if (event.kind === "reset" || (event.kind === "account" && event.accountId === accountId)) void refresh();
+    if (event.kind === "reset" || ((event.kind === "account" || event.kind === "topics") && event.accountId === accountId)) void refresh();
   }).then(stop => {
     if (closed) { stop(); return; }
     listen = stop;

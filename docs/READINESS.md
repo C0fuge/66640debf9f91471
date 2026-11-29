@@ -4,19 +4,19 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `e5bde7b`, public `4e2824e`,
-[Verify46316723398](https://github.com/C0fuge/66640debf9f91471/actions/runs/46316723398).
-655 workspace tests and all required gates passed; exact545 sources, actual
-binaries/summaries and29 images checked (seven changed/new images inspected).
-App37 includes read-only pinned previews. Telegram46/120 (74 pending) and MAX
-have verified fresh self/contact profile reads. The combined candidate adds App41 profile/media/member UI and Telegram49/120
-with media/member/topic reads. It is not production: quick/browser passed for
-the profile layer, but a blocked native test required checkpoint-harness repair
-and a complete combined rerun. Pinned navigation
-and preview media IO remain pending. Folder semantics need a precise amendment;
-no partial metadata list is advertised as complete membership. Basic text replies
-and the managed Source/Ready lifecycle remain verified. The full application is
-unfinished; a method count is not a completion percentage.
+Latest verified production source: `93b37ab`, public `679fdc2`,
+[Verify46324321750](https://github.com/C0fuge/66640debf9f91471/actions/runs/46324321750).
+685 workspace tests and all required native/no-default/Clippy/build/conformance
+checks passed; exact571 sources, actual ELF binaries/summaries and36 screenshots
+compared/checked. UI127 SDK89 fake9 MAX272 Telegram497 and eight browser scenarios
+passed. App41 integrates own/sender profiles, pinned/shared-media discovery and
+member lists; Telegram49/120 (71 pending). Native topic listing is verified; its
+usable cache/picker App43 remains a separately reviewed candidate. App45 global
+appearance/RU-EN preferences are in an isolated following batch, not production.
+Pinned navigation, remote preview media IO and member management/search remain
+pending. Folder matching still needs its precise amendment. Basic replies and
+managed file lifecycle remain verified. The whole application is unfinished;
+method/operation counts do not express a completion percentage.
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 
 | Area | Release status | Required result |

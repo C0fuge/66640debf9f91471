@@ -20,11 +20,12 @@ const equal = (a: ThreadKey, b: ThreadKey) => JSON.stringify(a) === JSON.stringi
 const emit = (accountId: string) => listeners.forEach(l => l({ kind: "account", accountId }));
 function chat(accountId: string): ChatSummary {
   return { thread: { accountId, chatId: "chat", topicId: "42" }, title: `${accountId} files`, kind: "group", archived: false,
-    pinned: false, muted: false, canPost: true, unreadCount: 0, markedUnread: false, lastMessageAt: "0", lastMessagePreview: null, lastMessageKind: null };
+    pinned: false, muted: false, isForum: null, canPost: true, unreadCount: 0, markedUnread: false, lastMessageAt: "0", lastMessagePreview: null, lastMessageKind: null };
 }
 const unused = async () => { throw { code: "unsupported" }; };
 const client: CoreClient = {
   getOwnProfile: unused, getSenderProfile: unused,
+  listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,
   searchMedia: unused,
   listPinnedMessages: unused,

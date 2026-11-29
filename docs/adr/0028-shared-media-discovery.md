@@ -80,3 +80,12 @@ are corrected, with same-result refresh/text/entity regressions and malformed-ca
 unit/browser coverage. New remote previews still do not supply cached row or file
 permission. Only static checks ran locally; complete dependency/browser/Rust and
 artifact checks remain prerequisites for promotion.
+
+## Combined verification
+
+Integrated source93b37ab/public679fdc2 passed Verify46324321750: workspace685,
+private native portal/no-default/strict Clippy/fake integrations/builds and
+conformance145/0/71, UI127 SDK89 fake9 MAX272 Telegram497 and eight Chromium
+scenarios. Exact571 sources matched. Downloaded actual executable ELF archive,
+summaries and36 compared screenshots checked; desktop/mobile new panels inspected.
+This accepts this layer's scoped checkpoint, not whole-application readiness.

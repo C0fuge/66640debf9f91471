@@ -80,7 +80,7 @@ export function EditSettings({ client, account, plugin, close }: {
 }) {
   const accountId = account.accountId;
   const read = useCallback(() => client.getSettings({ accountId }), [client, accountId]);
-  const relevant = useCallback((event: CoreChange) => event.kind === "reset" || event.kind === "account" && event.accountId === accountId, [accountId]);
+  const relevant = useCallback((event: CoreChange) => event.kind === "reset" || (event.kind === "account" || event.kind === "topics") && event.accountId === accountId, [accountId]);
   const { data, error, retry } = useSnapshot(client, read, relevant);
   const restart = account.phase !== "stopped";
   return <AccountDialog title="Account settings" subtitle={account.label || accountId} close={close}>

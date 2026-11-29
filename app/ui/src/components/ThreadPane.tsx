@@ -285,7 +285,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
     <header className={'thread-header' + (hasMembers || hasMediaSearch || plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" ? ' thread-header-with-pins' : '')}>
       <span className="thread-avatar" aria-hidden="true">{initials || "#"}</span>
       <div className="thread-heading"><h2 dir="auto">{title}</h2>
-        <span>{chatKind(chat.kind)}{thread.topicId !== null && " · Topic " + thread.topicId}</span>
+        <span>{chatKind(chat.kind)}{thread.topicId !== null && " · Topic"}</span>
       </div>
       {hasMembers && <button type="button" className="thread-action" disabled={!canReadMembers} onClick={() => setMembersOpen(true)}>Members</button>}
       {hasMediaSearch && <button type="button" className="thread-action" disabled={!canSearchMedia} onClick={() => setSharedMediaOpen(true)}>Shared media</button>}

@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
-import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey } from "../../src/core";
+import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary } from "../../src/core";
 import "../../src/styles.css";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
@@ -13,6 +13,16 @@ const heldSubscriptions: {resolve:()=>void;reject:(cause:unknown)=>void}[] = [];
 const calls: CoreRequest[] = [];
 const sends: CoreRequest[] = [];
 const pinnedCalls: CoreRequest[] = [];
+const topicCalls:CoreRequest[]=[];const getTopicCalls:CoreRequest[]=[];const topicHistoryCalls:ThreadKey[]=[];
+const forumPosting=new Map<string,boolean|null>();const forums=new Set<string>();const topicCache=new Map<string,TopicSummary[]>();
+let nextTopics:"normal"|"hold"|"error"|"foreign"|"empty"="normal",releaseTopics:(()=>void)|undefined;
+let nextTopicGet:"normal"|"hold"|"error"="normal",releaseTopicGet:(()=>void)|undefined;
+function topic(accountId:string,id:string,title:string,closed=false):TopicSummary{
+  return {thread:{accountId,chatId:"chat",topicId:id},title,iconEmoji:"💬",iconCustomEmojiId:null,iconColor:0,
+    isGeneral:false,pinned:false,closed,hidden:false,unreadCount:"9223372036854775807",unreadMentions:"0",unreadReactions:"0",
+    lastMessageAt:"0",lastMessagePreview:"Literal <topic preview>"};
+}
+function publishTopics(accountId:string){listeners.forEach(listener=>listener({kind:"topics",accountId,chatId:"chat"}));}
 const memberCalls: CoreRequest[] = [];
 let nextMembers:"normal"|"hold"|"error"|"foreign"|"empty"|"short"|"many"="normal";
 let releaseMembers:(()=>void)|undefined;
@@ -55,7 +65,7 @@ for (const account of accounts) {
 function publish(accountId: string) { listeners.forEach(listener => listener({ kind: "account", accountId })); }
 function chat(accountId: string): ChatSummary {
   return { thread: { accountId, chatId: "chat", topicId: chatScopes.get(accountId)?.topicId??null }, title: accountId + " chat", kind: chatScopes.get(accountId)?.kind??"group", archived: false, pinned: false, muted: false,
-    canPost: true, unreadCount: 0, markedUnread: false, lastMessageAt: "0", lastMessagePreview: "Synthetic conversation", lastMessageKind: null };
+    isForum: forums.has(accountId)?true:null, canPost: forumPosting.has(accountId)?forumPosting.get(accountId)!:true, unreadCount: 0, markedUnread: false, lastMessageAt: "0", lastMessagePreview: "Synthetic conversation", lastMessageKind: null };
 }
 async function mutate(request: CoreRequest, effect: () => void) {
   calls.push(structuredClone(request));
@@ -88,6 +98,35 @@ function pinnedPage(thread: ThreadKey, cursor: string | null): PinnedPage {
   return {thread:structuredClone(thread),items:[message],nextCursor:cursor===null?next:null};
 }
 const client: CoreClient = {
+  listChatTopics:async params=>{
+    topicCalls.push(structuredClone({method:"listChatTopics",params}));
+    if(!forums.has(params.thread.accountId)||params.thread.topicId!==null)throw {code:"unsupported"};
+    const mode=nextTopics;nextTopics="normal";
+    const index=params.cursor===null?0:JSON.parse(params.cursor)[2];
+    if(params.cursor!==null&&params.cursor!==JSON.stringify([params.thread,params.source,index]))throw {code:"invalid_request"};
+    const rows=params.source==="cache"?topicCache.get(params.thread.accountId)!:[topic(params.thread.accountId,"forum-remote",params.thread.accountId+" Remote <topic>")];
+    const items=rows.slice(index,index+1),nextCursor=index+1<rows.length?JSON.stringify([params.thread,params.source,index+1]):null;
+    const result:TopicPage={thread:structuredClone(params.thread),source:params.source,items:structuredClone(items),nextCursor};
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseTopics=resolve;});
+    if(mode==="error")throw {code:"unavailable",message:"sensitive topic fixture"};
+    if(mode==="foreign")return {...result,source:params.source==="cache"?"remote":"cache"};
+    if(mode==="empty")return {...result,items:[],nextCursor:null};
+    if(params.source==="remote"){
+      const cached=topicCache.get(params.thread.accountId)!;
+      for(const item of items)if(!cached.some(row=>row.thread.topicId===item.thread.topicId))cached.push(structuredClone(item));
+      publishTopics(params.thread.accountId); // Actual commit notification precedes remote response.
+    }
+    return result;
+  },
+  getChatTopic:async params=>{
+    getTopicCalls.push(structuredClone({method:"getChatTopic",params}));
+    const mode=nextTopicGet;nextTopicGet="normal";
+    const result=topicCache.get(params.thread.accountId)?.find(row=>row.thread.topicId===params.thread.topicId);
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseTopicGet=resolve;});
+    if(mode==="error")throw {code:"unavailable"};
+    if(!forums.has(params.thread.accountId))throw {code:"unsupported"};if(!result)throw {code:"not_found"};
+    return structuredClone(result);
+  },
   listChatMembers: async params=>{
     memberCalls.push(structuredClone({method:"listChatMembers",params}));
     if(params.thread.topicId!==null)throw {code:"invalid_request"};
@@ -150,7 +189,11 @@ const client: CoreClient = {
     return page;
   },
   startFileSelection: async () => { throw { code: "unsupported" }; },
-  listFileStages: async () => ({ sessionId: "0".repeat(32), items: [], nextCursor: null, remainingRequestKeys: 4096 }),
+  listFileStages: async ({thread}) => {
+    const stage:FileStage={stageId:(thread.topicId===null?"1":thread.topicId==="forum-open"?"2":"3").repeat(32),sessionId:"0".repeat(32),requestKey:null,
+      thread:structuredClone(thread),state:"ready",name:"Prepared draft file.txt",bytes:"12",format:"other",copiedBytes:"12",outboxId:null,outboxRow:null,error:null};
+    return {sessionId:"0".repeat(32),items:forums.has(thread.accountId)?[stage]:[],nextCursor:null,remainingRequestKeys:4096};
+  },
   cancelFileSelection: async () => { throw { code: "unsupported" }; },
   enqueueFile: async () => { throw { code: "unsupported" }; },
   refreshChatFlags: unused, setChatFlag: unused,
@@ -168,7 +211,12 @@ const client: CoreClient = {
   listChats: async ({ accountId }) => [chat(accountId)],
   history: async ({ thread }) => {
     if (!historyAvailable) throw { code: "unavailable" };
-    return { items: structuredClone(records.get(thread.accountId)!).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false,
+    if(forums.has(thread.accountId)) {
+      topicHistoryCalls.push(structuredClone(thread));
+      if(thread.topicId!==null&&!topicCache.get(thread.accountId)?.some(row=>row.thread.topicId===thread.topicId))throw {code:"not_found"};
+    }
+    const rows=forums.has(thread.accountId)&&thread.topicId!==null?records.get(thread.accountId)!.filter(row=>row.topicId===thread.topicId):records.get(thread.accountId)!;
+    return { items: structuredClone(rows).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false,
       ownerContext: {accountId:thread.accountId,sessionId:"a".repeat(32),contextToken:(thread.accountId==="Alpha"?"b":"c").repeat(32)} };
   },
   listOutbox: async () => [],
@@ -205,6 +253,20 @@ Object.assign(window, { actionFixture: {
     subscriptionMode="normal";
     for(const held of heldSubscriptions.splice(0)) {if(reject)held.reject(Error("late sensitive subscription"));else held.resolve();}
   },
+  topicCalls:()=>topicCalls,getTopicCalls:()=>getTopicCalls,topicHistoryCalls:()=>topicHistoryCalls,
+  nextTopics(mode:typeof nextTopics){nextTopics=mode;},releaseTopics(){releaseTopics?.();releaseTopics=undefined;},
+  nextTopicGet(mode:typeof nextTopicGet){nextTopicGet=mode;},releaseTopicGet(){releaseTopicGet?.();releaseTopicGet=undefined;},
+  enableForum(accountId:string){
+    forums.add(accountId);chatScopes.set(accountId,{kind:"group",topicId:null});
+    topicCache.set(accountId,[topic(accountId,"forum-open",accountId+" Open <topic>"),topic(accountId,"forum-closed",accountId+" Closed <topic>",true)]);
+    for(const [index,id] of ["forum-open","forum-closed","forum-remote"].entries())records.get(accountId)!.push({rowKey:String(401+index),messageId:"topic-message-"+index,
+      topicId:id,direction:"in",senderName:"Topic sender",sentAt:"4",text:accountId+" real topic message "+index,entities:[],mediaKind:null,edited:false,deleted:false,delivery:null,replyTo:null});
+    publish(accountId);
+  },
+  changeTopic(accountId:string,id:string,title:string,closed=false){const row=topicCache.get(accountId)!.find(item=>item.thread.topicId===id)!;row.title=title;row.closed=closed;publishTopics(accountId);},
+  removeTopic(accountId:string,id:string){topicCache.set(accountId,topicCache.get(accountId)!.filter(row=>row.thread.topicId!==id));publishTopics(accountId);},
+  refreshParent(accountId:string){publish(accountId);},
+  parentPosting(accountId:string,value:boolean|null){forumPosting.set(accountId,value);publish(accountId);},
   memberCalls:()=>memberCalls,nextMembers(mode:typeof nextMembers){nextMembers=mode;},
   releaseMembers(){releaseMembers?.();releaseMembers=undefined;},
   chatScope(accountId:string,kind:string,topicId:string|null){chatScopes.set(accountId,{kind,topicId});publish(accountId);},

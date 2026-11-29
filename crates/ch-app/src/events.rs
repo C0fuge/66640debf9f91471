@@ -22,6 +22,7 @@ pub enum Invalidation {
     Reset,
     Inventory,
     Account { account_id: String },
+    Topics { account_id:String,chat_id:String },
 }
 pub(crate) type Steps = Arc<Mutex<BTreeMap<String, (String, AuthStep)>>>;
 
@@ -29,6 +30,19 @@ pub(crate) fn notify(tx: &broadcast::Sender<Invalidation>, id: &str) {
     let _ = tx.send(Invalidation::Account {
         account_id: id.into(),
     });
+}
+
+fn notify_applied(tx:&broadcast::Sender<Invalidation>,a:&Applied,notify_empty:bool) {
+    let mut topics=std::collections::BTreeSet::new();let mut account=notify_empty && a.changes.is_empty();
+    for change in &a.changes {
+        match change {
+            Change::TopicsUpserted {chat_id,..}=>{topics.insert(chat_id.clone());},
+            Change::TransferProgress(_)=>{if notify_empty {account=true;}},
+            _=>account=true,
+        }
+    }
+    for chat_id in topics {let _=tx.send(Invalidation::Topics {account_id:a.account_id.clone(),chat_id});}
+    if account {notify(tx,&a.account_id);}
 }
 
 fn applied(steps: &Steps, plugin: &str, a: &Applied) {
@@ -78,9 +92,9 @@ pub(crate) async fn pump(
                 }
                 Ok(CoreChange::Ingested{plugin_id,applied:a})=>{
                     media.applied(&plugin_id,&a);applied(&steps,&plugin_id,&a);
-                    if a.changes.iter().any(|c|!matches!(c,Change::TransferProgress(_))) {notify(&tx,&a.account_id);}
+                    notify_applied(&tx,&a,false);
                 }
-                Ok(CoreChange::Local{applied,..})=>notify(&tx,&applied.account_id),
+                Ok(CoreChange::Local{applied,..})=>notify_applied(&tx,&applied,applied.event!="local.topics_page"),
                 Ok(CoreChange::Host(StateChange::Account(a)))=>{
                     ingress.inventory_changed();
                     if matches!(a.phase,AccountPhase::Stopped|AccountPhase::Stopping) {
@@ -127,5 +141,24 @@ pub(crate) async fn pump(
                 Err(RecvError::Closed)=>break,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod topic_events_tests {
+    use super::*;
+    #[test]
+    fn topic_cache_changes_do_not_replace_true_account_lifecycle_invalidations() {
+        let (send,mut receive)=broadcast::channel(8);
+        let mut value=Applied {account_id:"owner".into(),event:"local.topics_page".into(),changes:vec![Change::TopicsUpserted {
+            chat_id:"forum".into(),created:vec!["topic".into()],updated:vec![],gone:vec![]}],..Default::default()};
+        notify_applied(&send,&value,false);
+        assert!(matches!(receive.try_recv().unwrap(),Invalidation::Topics {account_id,chat_id} if account_id=="owner" && chat_id=="forum"));
+        assert!(receive.try_recv().is_err());
+        value.changes.push(Change::AccountStatus {state:"connected".into(),detail:None,reconnecting:false,me:None});
+        notify_applied(&send,&value,false);
+        assert!(matches!(receive.try_recv().unwrap(),Invalidation::Topics {..}));
+        assert!(matches!(receive.try_recv().unwrap(),Invalidation::Account {account_id} if account_id=="owner"));
+        value.changes.clear();notify_applied(&send,&value,false);assert!(receive.try_recv().is_err());
     }
 }

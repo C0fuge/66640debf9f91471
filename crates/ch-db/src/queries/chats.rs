@@ -695,6 +695,24 @@ pub fn update_topic(conn: &Connection, t: &TopicRow) -> Result<bool> {
     Ok(changes(conn) > 0)
 }
 
+/// An exact local topic-list boundary. This is ordering metadata, never authority.
+#[derive(Debug,Clone)]
+pub struct TopicPageKey {pub pinned:bool,pub last_message_at:Option<i64>,pub row_id:i64}
+
+/// Bounded local keyset page: pinned, dated before null, newest date, rowid ties.
+pub fn list_topics_page(conn:&Connection,conversation_id:i64,after:Option<&TopicPageKey>,limit:u32)->Result<Vec<TopicRow>> {
+    if !(1..=101).contains(&limit) {return Err(crate::Error::Invalid("invalid topic page size".into()));}
+    let pinned=after.map(|key|key.pinned);
+    let at=after.and_then(|key|key.last_message_at);
+    let row=after.map(|key|key.row_id);
+    collect(conn,&format!("SELECT {TOPIC_COLS} FROM topic WHERE conversation_id=?1 AND is_gone=0
+        AND (?2 IS NULL OR pinned<?2 OR (pinned=?2 AND (
+            (?3 IS NOT NULL AND (last_message_at<?3 OR last_message_at IS NULL))
+            OR ((last_message_at=?3 OR (last_message_at IS NULL AND ?3 IS NULL)) AND id>?4))))
+        ORDER BY pinned DESC,(last_message_at IS NULL) ASC,last_message_at DESC,id ASC LIMIT ?5"),
+        &[&conversation_id,&pinned,&at,&row,&limit],topic_from_row)
+}
+
 /// Topics of a chat (not gone), pinned first.
 pub fn list_topics(conn: &Connection, conversation_id: i64) -> Result<Vec<TopicRow>> {
     collect(

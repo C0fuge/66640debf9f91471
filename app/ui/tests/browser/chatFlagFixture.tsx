@@ -18,6 +18,7 @@ const current = (t: ThreadKey) => flags.get(JSON.stringify(t)) ?? { pinned: fals
 const unused = async () => { throw Error("Unexpected fixture operation"); };
 const client: CoreClient = {
   getOwnProfile: unused, getSenderProfile: unused,
+  listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,
   searchMedia: unused,
   listPinnedMessages: unused,
@@ -26,7 +27,7 @@ const client: CoreClient = {
   listChats: async ({ accountId }) => Array.from({ length: 101 }, (_, i): ChatSummary => ({
     thread: { accountId, chatId: String(i), topicId: null }, title: `${accountId} dialog ${i}`,
     ...current({ accountId, chatId: String(i), topicId: null }),
-    kind: "channel", canPost: false, muted: null, unreadCount: 7,
+    kind: "channel", isForum: null, canPost: false, muted: null, unreadCount: 7,
     lastMessageAt: null, lastMessagePreview: null, lastMessageKind: null })),
   refreshChatFlags: async params => {
     requests.push({ method: "refreshChatFlags", params });
