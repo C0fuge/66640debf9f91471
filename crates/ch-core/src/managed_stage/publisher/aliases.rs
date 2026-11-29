@@ -140,6 +140,12 @@ impl StagePublisher {
                 entries.push(Reference {cursor:[value(0)?,value(1)?,value(2)?,value(3)?],path:value(4)?});
             }
             Ok(Page {revision:current,entries})
-        })).map_err(|_|Error::Unknown)?
+        })).map_err(|error|match error {
+            super::ManagedProofError::Busy=>Error::Busy,
+            super::ManagedProofError::Closed=>Error::Cancelled,
+            super::ManagedProofError::DurabilityUnavailable|super::ManagedProofError::Database(_)
+                |super::ManagedProofError::ActiveTransaction=>Error::Storage,
+            _=>Error::Unknown,
+        })?
     }
 }

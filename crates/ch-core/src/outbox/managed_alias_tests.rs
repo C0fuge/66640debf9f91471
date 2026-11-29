@@ -41,9 +41,11 @@ async fn every_indexed_page_is_probed_and_stale_outside_label_cannot_hide_a_reta
     let alias=f.temp.path().join("alias");symlink(&ordinary,&alias).unwrap();
     std::fs::metadata(&alias).unwrap();
     let db=f.core.open_db().unwrap();
-    let conversation=ch_db::get_conversation(db.conn(),"owner","chat").unwrap().unwrap().id;
-    db.conn().execute("UPDATE conversation SET wallpaper=?1 WHERE id=?2",
-        rusqlite::params![alias.to_str(),conversation]).unwrap();
+    // The last actual PK key sorts after the duplicate outside paths, so a
+    // truncated/global-cap walk cannot accidentally pass the alias regression.
+    let row:i64=db.conn().query_row("SELECT id FROM message ORDER BY CAST(id AS TEXT) DESC LIMIT 1",[],|r|r.get(0)).unwrap();
+    db.conn().execute("UPDATE message SET ext_json=?1 WHERE id=?2",
+        rusqlite::params![serde_json::json!({"nested":{"attachment_path":alias}}).to_string(),row]).unwrap();
     let outside=std::fs::metadata(&ordinary).unwrap();
     db.conn().execute("UPDATE managed_ref SET classification='outside',resolved_dev=?1,resolved_ino=?2,
         identity_json='{}' WHERE path=?3",rusqlite::params![i64::try_from(outside.dev()).unwrap(),
@@ -57,7 +59,9 @@ async fn every_indexed_page_is_probed_and_stale_outside_label_cannot_hide_a_reta
     std::fs::remove_file(&alias).unwrap();symlink(f.stage().join("bytes"),&alias).unwrap();
     std::fs::metadata(&alias).unwrap();
     assert_eq!(db.conn().query_row("SELECT revision FROM managed_ref_clock",[],|r|r.get::<_,i64>(0)).unwrap(),revision);
+    pages.store(0,std::sync::atomic::Ordering::SeqCst);
     assert!(matches!(check(&f).await,Err(crate::managed_stage::Error::Busy)));
+    assert!(pages.load(std::sync::atomic::Ordering::SeqCst)>=5,"the alias is beyond the first256 slots");
     unchanged(&f,&manifest);f.close().await;
 }
 
