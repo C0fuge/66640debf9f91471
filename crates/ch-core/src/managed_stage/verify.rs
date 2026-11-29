@@ -174,7 +174,7 @@ impl VerifiedStageBinding {
     }
 }
 
-fn open_stage(owner: &AccountStorageBinding, id: &str) -> Result<Arc<Dir>> {
+pub(super) fn open_stage(owner: &AccountStorageBinding, id: &str) -> Result<Arc<Dir>> {
     let uploads=open_uploads(owner,false)?;
     let dir=uploads.child(&fd::cname(id.as_bytes())?,Policy::Private)?;
     if dir.identity.mount!=uploads.identity.mount {return Err(Error::Integrity);}

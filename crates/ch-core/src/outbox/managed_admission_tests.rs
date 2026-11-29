@@ -1605,3 +1605,6 @@ async fn actual_native_observation_survives_canonical_sql_refusal_without_replay
         f.close().await;
     }
 }
+
+#[path = "managed_alias_tests.rs"]
+mod alias_tests;

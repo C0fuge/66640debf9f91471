@@ -4,16 +4,23 @@ use crate::{runtime::{AccountStorageBinding,HostStorageView,ManagedProofWriter,M
     managed_sources::OwnedJobs,host::ProtectedInputs};
 use std::sync::Arc;
 
+mod aliases;
+#[cfg(test)]
+type AliasCheckpoint=Arc<dyn Fn(&str)+Send+Sync>;
+
 /// Copying service issued by the actual Core. Caller loss cannot release the
 /// actual worker's input descriptor, binding or bounded drain reservation.
 /// Protected publication never substitutes a live verifier or reader closure.
 #[derive(Clone)]
-pub struct StagePublisher { issuer:HostStorageView,jobs:Arc<OwnedJobs>,proofs:ManagedProofWriter,protection:ProtectedInputs }
+pub struct StagePublisher {
+    issuer:HostStorageView,jobs:Arc<OwnedJobs>,proofs:ManagedProofWriter,protection:ProtectedInputs,
+    #[cfg(test)] alias_checkpoint:Arc<std::sync::Mutex<Option<AliasCheckpoint>>>,
+}
 
 pub(super) enum PublicationWriteError {Refused(Error),Unknown}
 impl StagePublisher {
     pub(crate) fn for_core(issuer:HostStorageView,jobs:Arc<OwnedJobs>,proofs:ManagedProofWriter,protection:ProtectedInputs)->Self {
-        Self {issuer,jobs,proofs,protection}
+        Self {issuer,jobs,proofs,protection,#[cfg(test)] alias_checkpoint:Default::default()}
     }
 
     pub(crate) fn close(&self) {self.jobs.close();}
@@ -109,7 +116,9 @@ impl StagePublisher {
 
     /// Necessary protected-birth check for existing Ready discard. The caller
     /// holds the real independently verified byte inode/flock, not parsed JSON.
-    /// No descriptor or reusable permission escapes this DB-only lookup. The
+    /// Indexed DB callbacks are bounded and DB-only; a counted worker also probes
+    /// current indexed aliases with real metadata descriptors. No descriptor or
+    /// reusable nonalias/cleanup permission escapes this negative check. The
     /// caller must still recheck its exact Ready/flock and all stored references
     /// under its writer lock through destructive settlement. Existing literal
     /// and inode-index hits also veto; their absence proves neither complete
@@ -118,6 +127,7 @@ impl StagePublisher {
         if !self.issuer.current(&proof.owner.observation()) {return Err(Error::TargetChanged);}
         self.protection.check(&proof.owner)?;proof.recheck_ready()?;
         let identity=super::PublicationIdentity::capture(&proof.owner,&proof.dir,proof.manifest())?;
+        let aliases=identity.clone();
         let observed=proof.owner.observation();let issuer=self.issuer.clone();let stopped=self.jobs.stopped();
         self.proofs.with_transaction(move|scope| {
             let tx=scope.transaction();
@@ -125,17 +135,11 @@ impl StagePublisher {
             // Include pre-admission NULL-source slots and every consumer/column
             // extracted by the existing general ledger. Even a stale or dirty
             // hit is a negative veto, never a positive alias/read/cleanup grant.
-            let fingerprint=&identity.manifest().fingerprint;
-            let dev=i64::try_from(fingerprint.dev).map_err(|_|Error::Integrity)?;
-            let ino=i64::try_from(fingerprint.ino).map_err(|_|Error::Integrity)?;
-            let referenced:bool=tx.query_row("SELECT
-                EXISTS(SELECT 1 FROM managed_ref WHERE path=?1)
-                OR EXISTS(SELECT 1 FROM managed_ref WHERE resolved_dev=?2 AND resolved_ino=?3)",
-                rusqlite::params![identity.path().to_str(),dev,ino],|r|r.get(0)).map_err(|_|Error::Storage)?;
-            if referenced {return Err(Error::Busy);}
+            check_indexed_veto(tx,&identity)?;
             Ok(())
         })
             .await.map_err(|_|Error::Unknown)??;
+        self.check_indexed_aliases(proof.owner.retain_binding(),aliases).await?;
         proof.recheck_ready()
     }
 
@@ -202,4 +206,16 @@ fn check_unadmitted(tx:&rusqlite::Connection,issuer:&HostStorageView,
     if referenced {return Err(Error::Integrity);}
     issuer.check_in(tx,observed).map_err(|_|Error::TargetChanged)?;
     Ok(())
+}
+
+// A stale/dirty indexed hit is still a veto. Absence remains no permission.
+fn check_indexed_veto(tx:&rusqlite::Connection,identity:&super::PublicationIdentity)->Result<()> {
+    let fingerprint=&identity.manifest().fingerprint;
+    let dev=i64::try_from(fingerprint.dev).map_err(|_|Error::Integrity)?;
+    let ino=i64::try_from(fingerprint.ino).map_err(|_|Error::Integrity)?;
+    let referenced:bool=tx.query_row("SELECT
+        EXISTS(SELECT 1 FROM managed_ref WHERE path=?1)
+        OR EXISTS(SELECT 1 FROM managed_ref WHERE resolved_dev=?2 AND resolved_ino=?3)",
+        rusqlite::params![identity.path().to_str(),dev,ino],|r|r.get(0)).map_err(|_|Error::Storage)?;
+    if referenced {Err(Error::Busy)} else {Ok(())}
 }
