@@ -697,7 +697,14 @@ pub fn update_topic(conn: &Connection, t: &TopicRow) -> Result<bool> {
 
 /// An exact local topic-list boundary. This is ordering metadata, never authority.
 #[derive(Debug,Clone)]
-pub struct TopicPageKey {pub pinned:bool,pub last_message_at:Option<i64>,pub row_id:i64}
+pub struct TopicPageKey {
+    /// Whether the boundary topic is pinned.
+    pub pinned: bool,
+    /// Last message timestamp, with undated topics ordered after dated ones.
+    pub last_message_at: Option<i64>,
+    /// Local topic row id used to break ties.
+    pub row_id: i64,
+}
 
 /// Bounded local keyset page: pinned, dated before null, newest date, rowid ties.
 pub fn list_topics_page(conn:&Connection,conversation_id:i64,after:Option<&TopicPageKey>,limit:u32)->Result<Vec<TopicRow>> {
