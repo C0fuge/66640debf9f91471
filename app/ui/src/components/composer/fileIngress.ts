@@ -118,6 +118,8 @@ export function fileAccess(inventory: Inventory | null, thread: ThreadKey) {
     canChoose: inventory?.composerAccess?.chooseFile === true, maxBytes, asFile: enabled("send.as_file"), spoiler: enabled("send.spoiler") };
 }
 export function stageNotice(s: FileStage) {
+  if (s.state === "failed" && s.error?.reason === "storage" && s.error.outcomeUnknown)
+    return "File storage changes could not be confirmed. This copy remains counted. Reload file status; another selection is unavailable.";
   if (s.state === "admissionUnknown") return "Could not confirm whether this file was added to the outbox. Check its status; sending again could duplicate it.";
   if (s.state === "enqueued" && s.outboxRow === "missing") return "Added to outbox. Delivery record unavailable.";
   if (s.state === "enqueued" && s.outboxRow === "unchecked") return "Added to outbox. Delivery status could not be checked.";

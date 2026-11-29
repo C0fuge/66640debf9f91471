@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
 import { draftFor } from "../../src/components/composer/drafts";
+import { fileDraft } from "../../src/components/composer/fileIngress";
 import type { ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, OutboxItem, ThreadKey } from "../../src/core";
 import "../../src/styles.css";
 
@@ -14,7 +15,7 @@ const accounts = ["Alpha", "Beta"].map(accountId => ({ accountId, pluginId: "fix
 const listeners = new Set<(c: CoreChange) => void>();
 const requests: CoreRequest[] = [];
 const stages: FileStage[] = [];
-let serial = 2, mode: "unknown" | "consumed" = "unknown", hold = false, release: (() => void) | null = null;
+let serial = 2, mode: "unknown" | "consumed" = "unknown", hold = false, removalUnknown = false, release: (() => void) | null = null;
 const equal = (a: ThreadKey, b: ThreadKey) => JSON.stringify(a) === JSON.stringify(b);
 const emit = (accountId: string) => listeners.forEach(l => l({ kind: "account", accountId }));
 function chat(accountId: string): ChatSummary {
@@ -64,6 +65,10 @@ const client: CoreClient = {
     requests.push(structuredClone({ method: "cancelFileSelection", params }));
     const stage = stages.find(s => s.stageId === params.stageId && equal(s.thread, params.thread));
     if (!stage || !["ready", "copying", "choosing"].includes(stage.state)) throw { code: "conflict" };
+    if (removalUnknown) {
+      removalUnknown = false;stage.state = "failed";stage.error = { code: "unavailable", reason: "storage", outcomeUnknown: true };
+      emit(stage.thread.accountId);throw { code: "unavailable", outcomeUnknown: true };
+    }
     stage.state = "cancelled"; emit(stage.thread.accountId); return structuredClone(stage);
   },
   retryOutbox: unused, cancelOutbox: unused,
@@ -75,9 +80,13 @@ const client: CoreClient = {
 };
 declare global { interface Window { fileFixture: {
   requests(): CoreRequest[]; ready(account: string): void; mode(value: "unknown" | "consumed"): void;
-  hold(): void; release(): void; capacity(): void; storageFailure(): void; reset(): void; draft(): string;
+  hold(): void; release(): void; capacity(): void; removalUnknown(): void; removalCaption(): string; clearRemovalFixture(): void; storageFailure(): void; reset(): void; draft(): string;
 } } }
 window.fileFixture = {
+  removalUnknown() { removalUnknown = true; },
+  removalCaption() { const stage = stages.find(s => s.state === "failed" && s.error?.reason === "storage"); return stage ? fileDraft(client, stage).caption : ""; },
+  // A separate synthetic scenario starts after the retained-removal assertions.
+  clearRemovalFixture() { const n = stages.findIndex(s => s.state === "failed" && s.error?.reason === "storage"); if (n >= 0) stages.splice(n, 1);emit("Alpha"); },
   storageFailure() { listeners.forEach(listener => listener({ kind: "storageUnavailable" })); },
   reset() { listeners.forEach(listener => listener({ kind: "reset" })); },
   draft: () => draftFor(client, chat("Alpha").thread).snapshot().text,

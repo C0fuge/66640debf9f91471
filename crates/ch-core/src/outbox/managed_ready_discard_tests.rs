@@ -11,9 +11,15 @@ async fn bound(f:&Fixture)->(Arc<DataDirectoryLock>,crate::runtime::AccountStora
     let manifest=VerifiedStageBinding::verify_ready(&binding,STAGE,1024,|_|Ok(())).unwrap().manifest().clone();
     (directory,binding,manifest)
 }
-fn handles(dev:u64,ino:u64)->usize {
-    std::fs::read_dir("/proc/self/fd").unwrap().filter_map(|entry|std::fs::metadata(entry.ok()?.path()).ok())
-        .filter(|m|m.dev()==dev&&m.ino()==ino).count()
+fn handles(path:&std::path::Path,dev:u64,ino:u64)->usize {
+    // A closed inode can immediately be reused by a different parallel fixture.
+    // Count actual original-name descriptions, including its unlinked form.
+    let deleted=std::path::PathBuf::from(format!("{} (deleted)",path.display()));
+    std::fs::read_dir("/proc/self/fd").unwrap().filter_map(|entry| {
+        let fd=entry.ok()?.path();let name=std::fs::read_link(&fd).ok()?;
+        if name!=path && name!=deleted {return None;}
+        std::fs::metadata(fd).ok()
+    }).filter(|m|m.dev()==dev&&m.ino()==ino).count()
 }
 
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
@@ -33,7 +39,7 @@ async fn three_hundred_real_disposals_reclaim_exact_origins_and_births_but_prese
         let result=publisher.discard_ready(&binding,manifest.clone()).await.unwrap();
         let ReadyDiscard::Fresh(closed)=result else {panic!("fresh actual disposal at {n}");};
         closed.validate_original(&binding,&manifest,&path).unwrap();
-        assert!(!path.parent().unwrap().exists());assert_eq!(handles(inode.dev(),inode.ino()),0);
+        assert!(!path.parent().unwrap().exists());assert_eq!(handles(&path,inode.dev(),inode.ino()),0);
         assert_eq!(f.count("managed_stage_publication"),1);assert_eq!(f.count("managed_ready_retirement"),0);
         assert_eq!(f.core.managed_sources().catalog().view().inode_count(),2);
         assert_eq!(f.core.managed_sources().catalog().legacy_candidates().len(),1);
@@ -70,7 +76,7 @@ async fn every_physical_edge_failure_retains_negative_identity_and_no_quota_or_s
         let publisher=f.core.stage_publisher();
         publisher.retirement_checkpoint_for_test(Arc::new(move|point|if point==phase {Err(Error::Storage)} else {Ok(())}));
         assert!(matches!(publisher.discard_ready(&binding,manifest.clone()).await.unwrap(),ReadyDiscard::Retained),"{phase}");
-        assert_eq!(handles(inode.dev(),inode.ino()),0,"{phase}");assert_eq!(handles(metadata.dev(),metadata.ino()),0,"{phase}");
+        assert_eq!(handles(&f.stage().join("bytes"),inode.dev(),inode.ino()),0,"{phase}");assert_eq!(handles(&f.stage().join("manifest.json"),metadata.dev(),metadata.ino()),0,"{phase}");
         assert_eq!(f.count("managed_ready_retained"),1,"{phase}");assert_eq!(f.count("managed_ready_retirement"),0);
         assert_eq!(f.count("managed_ready_receipt"),0);assert_eq!(f.count("managed_stage_publication"),1);
         assert_eq!(f.core.managed_sources().census().2,1);assert!(!f.core.storage_failed());
@@ -109,9 +115,9 @@ async fn lost_discard_waiter_and_interrupted_shutdown_do_not_release_actual_desc
     f.core.stage_publisher().retirement_checkpoint_for_test(Arc::new(move|point| {hold(point);Ok(())}));
     let core=f.core.clone();let request=tokio::spawn(async move {core.stage_publisher().discard_ready(&binding,manifest).await});
     tokio::time::timeout(Duration::from_secs(5),reached).await.unwrap().unwrap();
-    assert_eq!(handles(inode.dev(),inode.ino()),1);assert!(catalog.exclude_readers_for_test().is_err());
+    assert_eq!(handles(&f.stage().join("bytes"),inode.dev(),inode.ino()),1);assert!(catalog.exclude_readers_for_test().is_err());
     request.abort();assert!(matches!(request.await,Err(error) if error.is_cancelled()));drop(directory);
-    assert!(DataDirectoryLock::acquire(f.temp.path()).is_err());assert_eq!(handles(inode.dev(),inode.ino()),1);
+    assert!(DataDirectoryLock::acquire(f.temp.path()).is_err());assert_eq!(handles(&f.stage().join("bytes"),inode.dev(),inode.ino()),1);
     let core=f.core.clone();let first=tokio::spawn(async move {core.shutdown().await;});
     tokio::time::timeout(Duration::from_secs(5),async {
         while !matches!(f.core.stage_mutations().read_scope(),Err(Error::Cancelled)) {tokio::task::yield_now().await;}
@@ -119,9 +125,9 @@ async fn lost_discard_waiter_and_interrupted_shutdown_do_not_release_actual_desc
     first.abort();assert!(first.await.unwrap_err().is_cancelled());
     let mut second=Box::pin(f.core.shutdown());
     assert!(tokio::time::timeout(Duration::from_millis(20),&mut second).await.is_err());
-    assert_eq!(handles(inode.dev(),inode.ino()),1);assert!(DataDirectoryLock::acquire(f.temp.path()).is_err());
+    assert_eq!(handles(&f.stage().join("bytes"),inode.dev(),inode.ino()),1);assert!(DataDirectoryLock::acquire(f.temp.path()).is_err());
     release.release();tokio::time::timeout(Duration::from_secs(5),second).await.unwrap();
-    assert_eq!(handles(inode.dev(),inode.ino()),0);assert_eq!(f.count("managed_ready_receipt"),0);
+    assert_eq!(handles(&f.stage().join("bytes"),inode.dev(),inode.ino()),0);assert_eq!(f.count("managed_ready_receipt"),0);
     assert_eq!(f.count("managed_ready_retained"),1);assert_eq!(f.count("managed_ready_retirement"),0);
     f.assert_no_admission();f.assert_no_wire();drop(catalog);f.close().await;
 }
@@ -186,8 +192,12 @@ async fn disposal_checks_all_reference_pages_including_a_late_live_alias() {
     // Same more-than256 references become admissible only after the CURRENT
     // actual alias points outside; the old stored 'outside' label is irrelevant.
     std::fs::remove_file(&alias).unwrap();std::fs::write(&alias,b"outside again").unwrap();
-    let _warm=std::fs::metadata(&alias).unwrap();
-    assert!(matches!(f.core.stage_publisher().discard_ready(&binding,manifest).await.unwrap(),ReadyDiscard::Fresh(_)));
+    let warm=std::fs::File::open(&alias).unwrap();assert!(warm.metadata().unwrap().is_file());drop(warm);
+    let phases=Arc::new(Mutex::new(Vec::new()));let trace=phases.clone();
+    f.core.stage_publisher().retirement_checkpoint_for_test(Arc::new(move|point| {trace.lock().unwrap().push(point.to_owned());Ok(())}));
+    let result=f.core.stage_publisher().discard_ready(&binding,manifest).await;
+    assert!(matches!(result,Ok(ReadyDiscard::Fresh(_))),"positive alias disposal failed; phases={:?}; coverage={:?}; error={:?}",
+        phases.lock().unwrap(),ch_db::managed_reference_coverage(db.conn()),result.err());
     assert_eq!(f.count("managed_ready_receipt"),1);assert_eq!(f.count("managed_stage_publication"),0);
     f.assert_no_wire();drop(binding);f.close().await;drop(directory);
 }
@@ -258,7 +268,7 @@ async fn every_failed_full_edge_stops_at_earned_physical_state_without_a_fresh_r
 
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn malformed_typed_zero_reference_rows_beyond_256_are_not_erased_by_clean_index_coverage() {
-    for mode in ["outbox","media","preview","oversized"] {
+    for mode in ["outbox","media","mediaArray","preview","oversized"] {
         let f=Fixture::new(false).await;let (directory,binding,manifest)=bound(&f).await;
         let db=f.core.open_db().unwrap();let conversation=ch_db::get_conversation(db.conn(),"owner","chat").unwrap().unwrap().id;
         let tx=db.transaction().unwrap();let mut last=0;
@@ -270,6 +280,7 @@ async fn malformed_typed_zero_reference_rows_beyond_256_are_not_erased_by_clean_
             "outbox"=>{tx.execute("INSERT INTO outbox(account_id,chat_id,client_id,kind,method,params_json,state,created_at,updated_at)
                 VALUES('owner','chat','malformed','send_file','messages.send_file','{}','failed',0,0)",[]).unwrap();},
             "media"=>{tx.execute("UPDATE message SET media_json='{}' WHERE id=?1",[last]).unwrap();},
+            "mediaArray"=>{tx.execute("UPDATE message SET media_json='[\"document\"]' WHERE id=?1",[last]).unwrap();},
             "preview"=>{tx.execute("UPDATE message SET link_preview_json='[]' WHERE id=?1",[last]).unwrap();},
             _=>{tx.execute("UPDATE message SET ext_json=?1 WHERE id=?2",rusqlite::params![
                 serde_json::json!({"description":"x".repeat(70_000)}).to_string(),last]).unwrap();},

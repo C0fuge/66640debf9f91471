@@ -48,8 +48,8 @@ pub(super) fn check(writer:&ExclusiveProof<'_>)->Result<()> {
                 for ((_,shape),raw) in columns.iter().zip(row.values) {
                     let Some(raw)=raw else {if matches!(shape,Shape::Outbox) {return Err(Error::Busy);}continue;};
                     let valid=match shape {
-                        Shape::Media=>serde_json::from_str::<Media>(&raw).is_ok(),
-                        Shape::Preview=>serde_json::from_str::<LinkPreview>(&raw).is_ok(),
+                        Shape::Media=>raw.trim_start().starts_with('{') && serde_json::from_str::<Media>(&raw).is_ok(),
+                        Shape::Preview=>raw.trim_start().starts_with('{') && serde_json::from_str::<LinkPreview>(&raw).is_ok(),
                         Shape::Json=>serde_json::from_str::<serde_json::Value>(&raw).is_ok(),
                         Shape::Outbox=>row.outbox.as_ref().is_some_and(|(kind,method)|valid_outbox(kind,method,&raw)),
                     };
@@ -63,6 +63,7 @@ pub(super) fn check(writer:&ExclusiveProof<'_>)->Result<()> {
 }
 fn valid_outbox(kind:&str,method:&str,raw:&str)->bool {
     use crate::outbox::OutboxKind;
+    if !raw.trim_start().starts_with('{') {return false;}
     let Some(kind)=OutboxKind::parse(kind) else {return false;};
     if method!=kind.method() {return false;}
     match kind {

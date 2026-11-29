@@ -69,10 +69,15 @@ impl StagePublisher {
         }).map_err(proof_error)??;
         let coverage=if !coverage.complete || coverage.dirty {writer.backfill_step().map_err(proof_error)?.coverage} else {coverage};
         if !coverage.complete || coverage.dirty || coverage.blocked {return Err(Error::Busy);}
+        live("coverage_checked")?;
         consumers::check(&writer)?;
+        live("consumers_checked")?;
         self.check_aliases_excluded(&writer,owner.retain_binding(),identity.clone(),&excluded)?;
+        live("aliases_checked")?;
         catalog.refresh_excluded(&excluded)?;
+        live("catalog_refreshed")?;
         let files=files::Files::open(proof)?;
+        live("files_open")?;
         let ticket=catalog.prepare_discard(files.proof(),files.metadata())?;
         live("before_intent")?;
         let nonce=crate::host::managed_nonce().ok_or(Error::Storage)?;

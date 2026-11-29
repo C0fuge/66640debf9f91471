@@ -81,8 +81,9 @@ export function FileComposer({ client, chat }: { client: CoreClient; chat: ChatS
   const access = fileAccess(inventory, thread);
   const starts = pendingFileStarts(client, thread);
   const hasActive = page?.items.some(fileInProgress) ?? false;
+  const unsettled = page?.items.some(s => s.state === "failed" && s.error?.reason === "storage" && s.error.outcomeUnknown) ?? false;
   const choose = access.canChoose && access.canSend && chat.canPost !== false && page !== null && page.remainingRequestKeys > 0
-    && starts.length === 0 && !hasActive && reads.subscribed && !reads.busy && !reads.error;
+    && starts.length === 0 && !hasActive && !unsettled && reads.subscribed && !reads.busy && !reads.error;
   function begin() {
     if (!choose || !page) return;
     setNotice(null); setOpen(true);
