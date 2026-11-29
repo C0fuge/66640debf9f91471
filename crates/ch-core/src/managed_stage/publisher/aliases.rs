@@ -75,13 +75,20 @@ impl StagePublisher {
 
     pub(super) async fn check_indexed_aliases(&self,owner:AccountStorageBinding,identity:PublicationIdentity)->Result<()> {
         let publisher=self.clone();
-        self.jobs.run(move||publisher.alias_walk(owner,identity)).await.map_err(|error|match error {
+        self.jobs.run_scoped(move|work|publisher.alias_walk(owner,identity,&work)).await.map_err(|error|match error {
             crate::managed_sources::Error::Closed=>Error::Cancelled,
             crate::managed_sources::Error::Busy=>Error::Busy,
             _=>Error::Unknown,
         })?
     }
-    fn alias_walk(&self,owner:AccountStorageBinding,identity:PublicationIdentity)->Result<()> {
+    fn alias_walk(&self,owner:AccountStorageBinding,identity:PublicationIdentity,
+        work:&crate::managed_sources::BlockingWork<'_>)->Result<()> {
+        // This actual owned worker reserves a FULL slot before the real metadata
+        // writer. Its descriptors below close before that writer is released.
+        let writer=self.proofs.reserve_exclusive(&self.jobs,work).map_err(proof_error)?;
+        if self.jobs.stopped().is_cancelled() || !self.issuer.current(&owner.observation()) {
+            return Err(Error::TargetChanged);
+        }
         self.protection.check(&owner)?;
         let pinned=Pinned::open(owner,identity)?;
         self.alias_at("pinned");
@@ -90,7 +97,7 @@ impl StagePublisher {
             if self.jobs.stopped().is_cancelled() {return Err(Error::Cancelled);}
             if !self.issuer.current(&pinned.owner.observation()) {return Err(Error::TargetChanged);}
             pinned.check()?;
-            let page=self.alias_page(&pinned,revision,cursor.take())?;
+            let page=self.alias_page(&writer,&pinned,revision,cursor.take())?;
             revision=Some(page.revision);
             if page.entries.is_empty() {break;}
             self.alias_at("page");
@@ -116,10 +123,11 @@ impl StagePublisher {
         // No result is cached/persisted as outside, complete, closed or safe.
         Ok(())
     }
-    fn alias_page(&self,pinned:&Pinned,revision:Option<i64>,cursor:Option<Cursor>)->Result<Page> {
+    fn alias_page(&self,writer:&crate::runtime::ExclusiveProof<'_>,pinned:&Pinned,
+        revision:Option<i64>,cursor:Option<Cursor>)->Result<Page> {
         let observed=pinned.owner.observation();let identity=pinned.expected.clone();
         let issuer=self.issuer.clone();let stopped=self.jobs.stopped();
-        tokio::runtime::Handle::current().block_on(self.proofs.with_transaction(move|scope|->Result<Page> {
+        writer.with_transaction(move|scope|->Result<Page> {
             let tx=scope.transaction();
             check_unadmitted(tx,&issuer,&observed,&stopped,&identity)?;
             check_indexed_veto(tx,&identity)?;
@@ -142,12 +150,14 @@ impl StagePublisher {
                 entries.push(Reference {cursor:[value(0)?,value(1)?,value(2)?,value(3)?],path:value(4)?});
             }
             Ok(Page {revision:current,entries})
-        })).map_err(|error|match error {
-            super::ManagedProofError::Busy=>Error::Busy,
-            super::ManagedProofError::Closed=>Error::Cancelled,
-            super::ManagedProofError::DurabilityUnavailable|super::ManagedProofError::Database(_)
-                |super::ManagedProofError::ActiveTransaction=>Error::Storage,
-            _=>Error::Unknown,
-        })?
+        }).map_err(proof_error)?
     }
 }
+
+fn proof_error(error:super::ManagedProofError)->Error {match error {
+    super::ManagedProofError::Busy=>Error::Busy,
+    super::ManagedProofError::Closed=>Error::Cancelled,
+    super::ManagedProofError::DurabilityUnavailable|super::ManagedProofError::Database(_)
+        |super::ManagedProofError::ActiveTransaction=>Error::Storage,
+    _=>Error::Unknown,
+}}

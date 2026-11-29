@@ -142,3 +142,65 @@ async fn lost_alias_caller_retains_actual_descriptors_scope_and_owner_until_core
     assert!(catalog.exclude_readers_for_test().is_ok());
     unchanged(&f,&original);f.close().await;
 }
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn actual_alias_writer_reuses_reserved_full_slot_while_all_other_metadata_jobs_wait() {
+    use std::sync::atomic::{AtomicBool,AtomicUsize,Ordering};
+    for lose_caller in [false,true] {
+    let f=Fixture::new(false).await;
+    f.core.drain_initial_references_for_test().await;
+    let original=std::fs::read(f.stage().join("manifest.json")).unwrap();
+    let path=f.temp.path().join("ordinary");std::fs::write(&path,b"ordinary").unwrap();reference(&f,"ref",&path);
+    let queue=f.core.ingest().reference_queue();
+    let (release,hold,reached)=pause("pinned");
+    let pages=Arc::new(AtomicUsize::new(0));let visited=pages.clone();
+    f.core.stage_publisher().alias_checkpoint_for_test(Arc::new(move|phase| {
+        hold(phase);if phase=="page" {visited.fetch_add(1,Ordering::Release);}
+    }));
+    let pending=request(&f);tokio::time::timeout(Duration::from_secs(5),reached).await.unwrap().unwrap();
+    let mut full=Vec::new();
+    for n in 0..3 {
+        let core=f.core.clone();full.push(tokio::spawn(async move {
+            core.managed_proofs().with_transaction(move|scope|->rusqlite::Result<()> {
+                scope.transaction().execute("INSERT INTO settings(key,value_json,updated_at) VALUES(?1,'true',0)",
+                    [format!("alias-queued-full-{n}")])?;Ok(())
+            }).await
+        }));
+    }
+    let core=f.core.clone();let normal=tokio::spawn(async move {
+        core.ingest().with_ingest(|ing|ing.db().conn().execute(
+            "INSERT INTO settings(key,value_json,updated_at) VALUES('alias-queued-normal','true',0)",[])).await
+    });
+    let core=f.core.clone();let accounts=tokio::spawn(async move {core.accounts().list().await});
+    tokio::time::timeout(Duration::from_secs(5),async {
+        while queue.waiting_for_test()<5 {tokio::task::yield_now().await;}
+    }).await.unwrap();
+    let db=f.core.open_db().unwrap();
+    let written=||db.conn().query_row("SELECT count(*) FROM settings WHERE key LIKE 'alias-queued-%'",[],|r|r.get::<_,i64>(0)).unwrap();
+    assert_eq!(written(),0);assert!(!normal.is_finished());assert!(!accounts.is_finished());
+    assert!(full.iter().all(|job|!job.is_finished()));
+    let called=Arc::new(AtomicBool::new(false));let observed=called.clone();
+    assert!(matches!(f.core.managed_proofs().with_transaction(move|_|->std::result::Result<(),()> {
+        observed.store(true,Ordering::Release);Ok(())
+    }).await,Err(crate::runtime::ManagedProofError::Busy)));
+    assert!(!called.load(Ordering::Acquire),"all four real FULL slots are occupied");
+    // Lose every actual requester. Accepted jobs, the real writer and original
+    // descriptors still belong to their workers, rather than these waiters.
+    let response=if lose_caller {
+        pending.abort();assert!(pending.await.unwrap_err().is_cancelled());None
+    } else {Some(pending)};
+    for job in &full {job.abort();}normal.abort();accounts.abort();
+    for job in full {assert!(job.await.unwrap_err().is_cancelled());}
+    assert!(normal.await.unwrap_err().is_cancelled());assert!(accounts.await.unwrap_err().is_cancelled());
+    assert_eq!(written(),0);
+    release.release();
+    if let Some(response)=response {
+        tokio::time::timeout(Duration::from_secs(5),response).await.unwrap().unwrap().unwrap();
+    }
+    tokio::time::timeout(Duration::from_secs(5),async {
+        while written()!=4 || queue.waiting_for_test()!=0 {tokio::task::yield_now().await;}
+    }).await.unwrap();
+    assert_eq!(written(),4);assert!(pages.load(Ordering::Acquire)>0,"actual inline DB page completed");
+    unchanged(&f,&original);f.close().await;
+    }
+}

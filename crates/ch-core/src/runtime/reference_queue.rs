@@ -2,6 +2,16 @@
 use std::sync::Arc;
 use tokio::sync::{RwLock,RwLockReadGuard};
 
+#[cfg(target_os="linux")]
+pub(crate) struct ExclusiveReferences {
+    gate:Arc<RwLock<()>>,
+    _guard:tokio::sync::OwnedRwLockWriteGuard<()>,
+}
+#[cfg(target_os="linux")]
+impl ExclusiveReferences {
+    pub(crate) fn belongs_to(&self,queue:&ReferenceQueue)->bool {Arc::ptr_eq(&self.gate,&queue.gate)}
+}
+
 #[derive(Clone)]
 pub(crate) struct ReferenceQueue {
     gate:Arc<RwLock<()>>,
@@ -21,7 +31,21 @@ impl ReferenceQueue {
         self.gate.blocking_read()
     }
 
-    // No production exclusive/retirement factory is enabled by this foundation.
+    // Called only by the FULL writer's actual owned blocking reservation, after
+    // reserving its DB slot. No SQLite mutex/transaction is held while waiting.
+    #[cfg(target_os="linux")]
+    pub(super) fn write_blocking(&self,stopped:&tokio_util::sync::CancellationToken)->Option<ExclusiveReferences> {
+        let guard=tokio::runtime::Handle::current().block_on(async {
+            tokio::select! {
+                biased;
+                _=stopped.cancelled()=>None,
+                guard=self.gate.clone().write_owned()=>Some(guard),
+            }
+        })?;
+        Some(ExclusiveReferences {gate:self.gate.clone(),_guard:guard})
+    }
+
+    // Test-only direct scheduling hold; never a filesystem/closure permission.
     #[cfg(all(test,target_os="linux"))]
     pub(crate) async fn exclusive_for_test(&self)->tokio::sync::OwnedRwLockWriteGuard<()> {
         self.gate.clone().write_owned().await

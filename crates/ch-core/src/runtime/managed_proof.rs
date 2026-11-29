@@ -110,7 +110,49 @@ pub struct ManagedProofWriter {
 #[derive(Clone)]
 pub(crate) struct NativeProofTicket { _slot:Arc<OwnedSemaphorePermit>,issuer:Arc<()> }
 
+// A borrowed, actual blocking worker reservation. This only schedules bounded
+// DB-only callbacks; no callback result is filesystem or reader-closure evidence.
+#[cfg(target_os="linux")]
+pub(crate) struct ExclusiveProof<'writer> {
+    inner:&'writer Inner,
+    thread:std::thread::ThreadId,
+    references:super::reference_queue::ExclusiveReferences,
+    _slot:OwnedSemaphorePermit,
+}
+#[cfg(target_os="linux")]
+impl ExclusiveProof<'_> {
+    pub(crate) fn with_transaction<R,E>(&self,
+        work:impl FnOnce(&ManagedProofTransaction<'_,'_>)->Result<R,E>)
+        ->Result<Result<R,E>,ManagedProofError> {
+        if self.thread!=std::thread::current().id() || !self.references.belongs_to(&self.inner.references) {
+            return Err(ManagedProofError::TaskFailed);
+        }
+        self.inner.run_reserved(work)
+    }
+}
+
 impl ManagedProofWriter {
+    // The caller must already be this service's actual counted blocking job.
+    // Reserve BEFORE waiting on metadata exclusion, and reuse that slot for each
+    // inline FULL page: queued ordinary writers may occupy every remaining slot.
+    #[cfg(target_os="linux")]
+    pub(crate) fn reserve_exclusive<'writer>(&'writer self,
+        jobs:&crate::managed_sources::OwnedJobs,work:&crate::managed_sources::BlockingWork<'_>)
+        ->Result<ExclusiveProof<'writer>,ManagedProofError> {
+        jobs.check(work).map_err(|_|ManagedProofError::TaskFailed)?;
+        let slot={
+            let state=self.inner.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.closed {return Err(ManagedProofError::Closed);}
+            self.inner.slots.clone().try_acquire_owned().map_err(|_|ManagedProofError::Busy)?
+        };
+        let stopped=jobs.stopped();
+        let references=self.inner.references.write_blocking(&stopped).ok_or(ManagedProofError::Closed)?;
+        if stopped.is_cancelled() || self.inner.state.lock().unwrap_or_else(PoisonError::into_inner).closed {
+            return Err(ManagedProofError::Closed);
+        }
+        Ok(ExclusiveProof {inner:&self.inner,thread:std::thread::current().id(),references,_slot:slot})
+    }
+
     pub(super) fn new(ingest: Arc<Mutex<Ingest>>, db: Option<Db>,references:super::reference_queue::ReferenceQueue) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -234,9 +276,16 @@ impl Inner {
         &self,
         f: impl FnOnce(&ManagedProofTransaction<'_, '_>) -> Result<R, E>,
     ) -> Result<Result<R, E>, ManagedProofError> {
-        // The global order is ingest -> private FULL connection. No async work or
-        // source registry/FS locks are permitted inside this writer reservation.
+        // Ordinary work always acquires the actual shared scheduling scope.
         let _references=self.references.read();
+        self.run_reserved(f)
+    }
+
+    // Only run() with its actual shared guard, or ExclusiveProof with its actual
+    // matching writer, may enter. No FS/network IO belongs in the callback.
+    fn run_reserved<R,E>(&self,f:impl FnOnce(&ManagedProofTransaction<'_,'_>)->Result<R,E>)
+        ->Result<Result<R,E>,ManagedProofError> {
+        // Global order: reference queue -> ingest -> private FULL connection.
         let ingest = self.ingest.lock().unwrap_or_else(PoisonError::into_inner);
         if !ingest.db().conn().is_autocommit() {
             return Err(ManagedProofError::ActiveTransaction);
