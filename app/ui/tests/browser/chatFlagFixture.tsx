@@ -17,6 +17,7 @@ const flags = new Map<string, { pinned: boolean; markedUnread: boolean; archived
 const current = (t: ThreadKey) => flags.get(JSON.stringify(t)) ?? { pinned: false, markedUnread: false, archived: t.chatId === "100" };
 const unused = async () => { throw Error("Unexpected fixture operation"); };
 const client: CoreClient = {
+  listPinnedMessages: unused,
   subscribe: async cb => { listeners.add(cb); return () => { listeners.delete(cb); }; },
   inventory: async () => structuredClone({ accounts, plugins: [plugin], composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false } }),
   listChats: async ({ accountId }) => Array.from({ length: 101 }, (_, i): ChatSummary => ({

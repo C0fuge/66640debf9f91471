@@ -196,6 +196,13 @@ export interface HistoryPage {
   moreNewer: boolean;
 }
 
+export interface PinnedPreview {
+  messageId: string; topicId: string | null; direction: "in" | "out"; sentAt: Millis;
+  senderName: string | null; text: string | null; entities: TextEntity[];
+  mediaKind: string | null; attachment: Attachment | null;
+}
+export interface PinnedPage { thread: ThreadKey; items: PinnedPreview[]; nextCursor: string | null }
+
 export interface ReplyOwnerContext { accountId: string; sessionId: string; contextToken: string }
 export interface ReplySelection { messageId: string; rowKey: string; ownerContext: ReplyOwnerContext }
 
@@ -279,6 +286,7 @@ export interface CoreOperations {
   inventory(params: Record<string, never>): Promise<Inventory>;
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;
+  listPinnedMessages(params: InThread & { limit: number; cursor: string | null }): Promise<PinnedPage>;
   fillGap(params: InThread & { gapId: string }): Promise<{ closed: boolean }>;
   enqueueText(params: InThread & { text: string; entities?: TextEntity[]; replyTo?: ReplySelection | null }): Promise<OutboxItem>;
   editText(params: InThread & { messageId: string; text: string; entities: TextEntity[] }): Promise<null>;

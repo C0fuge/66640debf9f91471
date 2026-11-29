@@ -1,0 +1,155 @@
+//! Bounded original-owner remote previews. No cache, reference or receipt writes.
+use crate::{DirectoryLifetime, projection, wire::{Failure,Result,Span,Thread}};
+use ch_core::{runtime::{AccountStorageBinding,AccountStorageObservation,Core}};
+use ch_db::{Db,ConversationRow,TopicRow};
+use ch_protocol::{Capabilities,common::is_valid_id,methods::{PinsListParams,PinsListResult}};
+use futures_util::FutureExt;
+use serde_json::{Value,json};
+use std::{collections::BTreeSet,panic::AssertUnwindSafe,sync::{Arc,Mutex}};
+use tokio::{sync::{Semaphore,OwnedSemaphorePermit,oneshot},task::JoinHandle};
+use tokio_util::sync::CancellationToken;
+
+const JOBS:u32=4;
+const JS_MAX:u64=(1<<53)-1;
+#[cfg(test)]
+type Checkpoint=dyn Fn(&str)+Send+Sync;
+struct Life {_slot:OwnedSemaphorePermit,_directory:DirectoryLifetime}
+#[derive(Default)]
+struct State {closed:bool,tasks:Vec<JoinHandle<()>>}
+pub(crate) struct Service {
+    core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,
+    slots:Arc<Semaphore>,state:Mutex<State>,stop:CancellationToken,
+    #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
+}
+struct Target {chat:ConversationRow,topic:Option<TopicRow>}
+impl Target {
+    fn capture(db:&Db,thread:&Thread)->Result<Self> {
+        let chat=ch_db::get_conversation(db.conn(),&thread.account_id,&thread.chat_id)?
+            .filter(|row|!row.is_gone).ok_or(Failure::Missing)?;
+        let topic=thread.topic_id.as_ref().map(|id|ch_db::get_topic(db.conn(),chat.id,id)).transpose()?.flatten();
+        if thread.topic_id.is_some() && topic.as_ref().is_none_or(|row|row.is_gone) {return Err(Failure::Missing);}
+        Ok(Self {chat,topic})
+    }
+    fn check(&self,db:&Db,thread:&Thread)->Result<()> {
+        let current=Self::capture(db,thread)?;
+        if current.chat.id!=self.chat.id || current.chat.created_at!=self.chat.created_at || current.chat.kind!=self.chat.kind
+            || current.topic.as_ref().map(|row|(row.id,row.created_at))!=self.topic.as_ref().map(|row|(row.id,row.created_at)) {
+            return Err(Failure::Conflict);
+        }Ok(())
+    }
+}
+impl Service {
+    pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime)->Arc<Self> {
+        Arc::new(Self {core,db,directory,slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),
+            #[cfg(test)] checkpoint:Arc::default()})
+    }
+    pub(crate) fn close(&self) {
+        self.state.lock().unwrap_or_else(|e|e.into_inner()).closed=true;self.stop.cancel();
+    }
+    pub(crate) async fn drain(&self) {
+        self.close();let tasks=std::mem::take(&mut self.state.lock().unwrap_or_else(|e|e.into_inner()).tasks);
+        for task in tasks {let _=task.await;}
+        let _actual=self.slots.clone().acquire_many_owned(JOBS).await;
+    }
+    pub(crate) async fn list(self:&Arc<Self>,thread:Thread,limit:u32,cursor:Option<String>)->Result<Value> {
+        if !is_valid_id(&thread.account_id) || !is_valid_id(&thread.chat_id)
+            || thread.topic_id.as_deref().is_some_and(|id|!is_valid_id(id)) || !(1..=100).contains(&limit)
+            || cursor.as_ref().is_some_and(|value|value.is_empty() || value.len()>4096) {return Err(Failure::Invalid);}
+        let (send,receive)=oneshot::channel();
+        {
+            let mut state=self.state.lock().unwrap_or_else(|e|e.into_inner());
+            if state.closed {return Err(Failure::Unavailable);}
+            let slot=self.slots.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;
+            let life=Arc::new(Life {_slot:slot,_directory:self.directory.clone()});let service=self.clone();
+            state.tasks.retain(|task|!task.is_finished());
+            state.tasks.push(tokio::spawn(async move {
+                let result=AssertUnwindSafe(service.work(thread,limit,cursor,life)).catch_unwind().await.unwrap_or(Err(Failure::Internal));
+                let _=send.send(result);
+            }));
+        }
+        receive.await.map_err(|_|Failure::Unavailable)?
+    }
+    async fn read<T:Send+'static>(&self,_phase:&'static str,life:Arc<Life>,binding:AccountStorageBinding,
+        f:impl FnOnce(&Db)->Result<T>+Send+'static)->Result<T> {
+        let db=self.db.clone();let stopped=self.stop.clone();
+        #[cfg(test)] let checkpoint=self.checkpoint.clone();
+        projection::blocking(move|| {
+            let (_life,binding)=(life,binding);
+            #[cfg(test)] let hook=checkpoint.lock().unwrap_or_else(|e|e.into_inner()).clone();
+            #[cfg(test)] {
+                if let Some(hook)=&hook {hook(_phase);}
+            }
+            let db=db.lock().unwrap_or_else(|e|e.into_inner());
+            let tx=db.conn().unchecked_transaction().map_err(ch_db::Error::from)?;
+            let check=||->Result<()> {
+                let owner=binding.owner();
+                if stopped.is_cancelled() || binding.is_revoked()
+                    || !ch_db::get_account(db.conn(),&owner.account_id)?.is_some_and(|row|
+                        row.enabled && row.plugin_id==owner.plugin_id && row.created_at==owner.created_at) {return Err(Failure::Unavailable);}
+                Ok(())
+            };
+            check()?;let value=f(&db)?;
+            #[cfg(test)] if _phase=="projection" && let Some(hook)=&hook {hook("projected");}
+            check()?;tx.commit().map_err(ch_db::Error::from)?;Ok(value)
+        }).await
+    }
+    fn live(&self,owner:&AccountStorageObservation,run:&CancellationToken,caps:&Arc<Capabilities>)->Result<()> {
+        if self.stop.is_cancelled() || owner.is_revoked() || run.is_cancelled()
+            || !self.core.host().plugin_state(&owner.owner().plugin_id).and_then(|state|state.capabilities().cloned())
+                .is_some_and(|current|Arc::ptr_eq(&current,caps) && current.has("pins.list")) {return Err(Failure::Unavailable);}
+        Ok(())
+    }
+    async fn work(&self,thread:Thread,limit:u32,cursor:Option<String>,life:Arc<Life>)->Result<Value> {
+        let owner=self.core.accounts().storage_observation_for(&thread.account_id).await?;
+        let plugin=owner.owner().plugin_id.clone();
+        let caps=self.core.host().plugin_state(&plugin).and_then(|state|state.capabilities().cloned()).ok_or(Failure::Unavailable)?;
+        if !caps.has("pins.list") {return Err(Failure::Unsupported);}
+        let run=self.core.host().running_account_token(&plugin,&thread.account_id).ok_or(Failure::Unavailable)?;
+        self.live(&owner,&run,&caps)?;
+        let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;
+        let scope=thread.clone();let target=self.read("capture",life.clone(),binding,move|db|Target::capture(db,&scope)).await?;
+        self.live(&owner,&run,&caps)?;
+        let params=PinsListParams {account_id:thread.account_id.clone(),chat_id:thread.chat_id.clone(),topic_id:thread.topic_id.clone(),limit,cursor};
+        let cancel=run.child_token();
+        let request=self.core.host().call_raw(&plugin,"pins.list",serde_json::to_value(params).map_err(|_|Failure::Invalid)?,Some(cancel.clone()));
+        tokio::pin!(request);
+        let raw=tokio::select! {biased;
+            // Cancel is a request, not transport settlement. Keep the actual
+            // Host waiter, permit and directory until its real reply/timeout.
+            _=self.stop.cancelled()=>{cancel.cancel();request.as_mut().await},
+            result=request.as_mut()=>result,
+        }.map_err(|error|Failure::from(&error))?;
+        #[cfg(test)] self.at("reply");
+        self.live(&owner,&run,&caps)?;
+        let page:PinsListResult=serde_json::from_value(raw).map_err(|_|Failure::Internal)?;
+        if page.messages.len()>limit as usize || page.next_cursor.as_ref().is_some_and(|value|value.is_empty() || value.len()>4096) {return Err(Failure::Internal);}
+        let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;let scope=thread.clone();
+        let value=self.read("projection",life,binding,move|db| {
+            target.check(db,&scope)?;let mut ids=BTreeSet::new();let mut items=Vec::with_capacity(page.messages.len());
+            for message in page.messages {
+                if !is_valid_id(&message.id) || message.id.starts_with("local:") || !ids.insert(message.id.clone())
+                    || !matches!(&message.direction,ch_protocol::dto::Direction::In|ch_protocol::dto::Direction::Out)
+                    || message.topic_id.as_deref().is_some_and(|id|!is_valid_id(id))
+                    || message.chat_id!=scope.chat_id || scope.topic_id.is_some() && message.topic_id!=scope.topic_id {return Err(Failure::Internal);}
+                let attachment=message.media.as_ref().map(|media|json!({"kind":media.kind.as_str(),"name":media.filename,
+                    "mime":media.mime,"bytes":media.bytes.map(|value|value.to_string()),"width":media.width.filter(|value|*value<=JS_MAX),"height":media.height.filter(|value|*value<=JS_MAX),
+                    "durationSeconds":media.duration.filter(|value|*value<=JS_MAX),"hasSpoiler":media.has_spoiler}));
+                let entities=message.entities.unwrap_or_default().into_iter().filter(|span|span.offset<=JS_MAX && span.length<=JS_MAX).map(Span::from).collect::<Vec<_>>();
+                items.push(json!({"messageId":message.id,"topicId":message.topic_id,"direction":message.direction,
+                    "sentAt":message.sent_at.unix_millis().to_string(),"senderName":message.sender_name.or(message.sender_title),
+                    "text":message.text,"entities":entities,"mediaKind":message.media.map(|media|media.kind),"attachment":attachment}));
+            }
+            Ok(json!({"thread":scope,"items":items,"nextCursor":page.next_cursor}))
+        }).await?;
+        self.live(&owner,&run,&caps)?;Ok(value)
+    }
+    #[cfg(test)]
+    fn at(&self,phase:&str) {
+        let hook=self.checkpoint.lock().unwrap_or_else(|e|e.into_inner()).clone();
+        if let Some(hook)=hook {hook(phase);}
+    }
+}
+
+#[cfg(test)]
+#[path="pinned_tests.rs"]
+mod tests;

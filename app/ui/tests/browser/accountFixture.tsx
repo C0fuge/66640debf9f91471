@@ -25,6 +25,7 @@ function step(accountId: string, kind: string, stepId: string) {
 }
 const unused = async () => { throw new Error("Unexpected thread operation"); };
 const client: CoreClient = {
+  listPinnedMessages: unused,
   startFileSelection: async () => { throw { code: "unsupported" }; },
   listFileStages: async () => ({ sessionId: "0".repeat(32), items: [], nextCursor: null, remainingRequestKeys: 4096 }),
   cancelFileSelection: async () => { throw { code: "unsupported" }; },

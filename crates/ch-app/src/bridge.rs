@@ -153,6 +153,7 @@ impl App {
                 blocking(move || Ok(projection::search(s.search(&req)?))).await
             }
             Request::EnqueueText { thread, text, entities, reply_to } => self.enqueue_text(thread,text,entities,reply_to).await,
+            Request::ListPinnedMessages {thread,limit,cursor}=>self.pinned.list(thread,limit,cursor).await,
             Request::ListOutbox { thread } => {
                 self.thread(&thread).await?;
                 let outbox = self.outbox.clone();

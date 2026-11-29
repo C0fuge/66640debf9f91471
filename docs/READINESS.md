@@ -4,16 +4,18 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `ffa29cb`, public `00e8002`,
-[Verify46311138543](https://github.com/C0fuge/66640debf9f91471/actions/runs/46311138543).
-646 workspace tests and all native/no-default/Clippy/conformance/build/Python/UI/
-browser gates passed. Exact533 sources, actual binary archive and26 images checked.
-Basic text replies are integrated: original History generation context, atomic
-selected-target validation, offline admission, safe stored reply rendering and
-per-thread revision-aware drafts. The previous verified Source/Ready lifecycle
-remains integrated, including300 native cycles and17 App file cycles beyond16.
-App36; Telegram43/120. Pinned-message paging is isolated WIP under ADR0025;
-matching App list/navigation remains pending. The full application is unfinished.
+Latest verified production source: `5639acb`, public `c4d3ad5`,
+[Verify46313636422](https://github.com/C0fuge/66640debf9f91471/actions/runs/46313636422).
+646 workspace tests and all required gates passed; exact535 sources, actual
+binaries/summaries and26 images checked. Telegram pinned-message paging is
+integrated with original-run cursors, bounded native reads and honest short-page
+continuation. App36; Telegram44/120 (76 pending). The matching App37 preview panel
+and Telegram/MAX profile/contact read pairs form the current isolated cloud
+candidate, with delegated backend/UI work, independent reviews and one combined
+push/CI. These additions are not production until the complete gate passes. Folder semantics need a precise
+amendment; no partial metadata list is advertised as complete membership.
+Basic text replies and the managed Source/Ready lifecycle remain verified.
+The full application remains unfinished.
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 
 | Area | Release status | Required result |

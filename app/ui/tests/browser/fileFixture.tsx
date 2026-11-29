@@ -24,6 +24,7 @@ function chat(accountId: string): ChatSummary {
 }
 const unused = async () => { throw { code: "unsupported" }; };
 const client: CoreClient = {
+  listPinnedMessages: unused,
   subscribe: async listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   inventory: async () => {
     if (new URLSearchParams(location.search).has("storageFailed")) throw { code: "unavailable", reason: "storageUnavailable" };

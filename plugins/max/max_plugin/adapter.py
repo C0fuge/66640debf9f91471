@@ -14,7 +14,7 @@ from typing import Any
 
 from contact_hub_sdk import AuthRequired, Forbidden, NotFound, NotSupported, PluginError, Unavailable
 
-from . import mapping
+from . import mapping, profiles
 from .discovery import drain_chat_pages, marker
 from .editing import EditPolicy, EditTarget, plain_message, writable_chat
 
@@ -92,8 +92,12 @@ class PyMaxAdapter:
         self._chat_marker: int | None = None
         self.edit_policy = EditPolicy(clock)
         self._editing_active = False
+        self._profile_epoch = 0
+        self._profile_active = False
 
     async def connect(self, mode: str, interactive: bool) -> None:
+        self._profile_epoch += 1
+        self._profile_active = False
         from pymax import Client, WebClient
         from pymax.config import ExtraConfig
         from pymax.api.session.payloads import MobileUserAgentPayload
@@ -221,6 +225,7 @@ class PyMaxAdapter:
         self.me = self.client.me.contact.id
         for kind, raw in pending:
             await deliver(kind, raw)
+        self._profile_active = True
 
     async def snapshot(self) -> tuple[Any, list, list, list]:
         me = mapping.contact(self.client.me.contact)
@@ -243,10 +248,34 @@ class PyMaxAdapter:
         await self.client._connection.wait_closed()
 
     async def close(self) -> None:
+        self._profile_epoch += 1
+        self._profile_active = False
         self._editing_active = False
         self.edit_policy.reset()
         if self.client is not None:
             await self.client.close()
+
+    async def profile(self, user_id: int) -> Any:
+        from pymax.api.response import require_payload_dict
+        from pymax.api.users.payloads import FetchContactsPayload
+        from pymax.protocol import Opcode
+        if type(self.me) is not int or not 0 < self.me < 2**63:
+            raise AuthRequired("MAX account identity is unavailable")
+        if type(user_id) is not int or not 0 < user_id < 2**63:
+            raise PluginError("MAX profile identity is invalid")
+        client, epoch, me = self.client, self._profile_epoch, self.me
+        if client is None or not self._profile_active or self._fatal is not None:
+            raise Unavailable("MAX profile connection is unavailable")
+        response = await client._app.invoke(Opcode.CONTACT_INFO, FetchContactsPayload(contact_ids=[user_id]).to_payload())
+        if (not self._profile_active or self._fatal is not None or self.client is not client
+                or self._profile_epoch != epoch or type(self.me) is not int or self.me != me):
+            raise Unavailable("MAX profile connection changed during the read")
+        rows = require_payload_dict(response).get("contacts")
+        if rows == []:
+            raise NotFound(kind="user")
+        if not isinstance(rows, list) or len(rows) != 1:
+            raise PluginError("MAX did not return one full profile record")
+        return profiles.project(rows[0], user_id)
 
     async def edit_preflight(self, chat_id: int, message_id: int) -> EditTarget:
         from pymax.api.chats.payloads import GetChatInfoPayload

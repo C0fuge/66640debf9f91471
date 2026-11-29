@@ -65,8 +65,10 @@ class Stub:
             self._lost.set_result(None)
         self.session.close()
 
-    async def get_me(self):
-        return tl.User(100, first_name="Owner", is_self=True) if self.authorized else None
+    async def get_me(self, input_peer=False):
+        if not self.authorized:
+            return None
+        return tl.InputPeerUser(100, 0) if input_peer else tl.User(100, first_name="Owner", is_self=True)
 
     async def send_code_request(self, phone):
         if phone != "+19995550000":
@@ -103,7 +105,7 @@ class Stub:
             asyncio.get_running_loop().call_later(.15, self._lost.set_result, None)
 
     async def get_input_entity(self, chat):
-        if chat in (tl.PeerUser(17), tl.PeerUser(18)):
+        if chat in (tl.PeerUser(17), tl.PeerUser(18), tl.PeerUser(100), tl.PeerUser(2**40)):
             return tl.InputPeerUser(chat.user_id, 0)
         if chat == tl.PeerChannel(8):
             return tl.InputPeerChannel(8, 0)
@@ -177,6 +179,15 @@ class Stub:
 
     async def __call__(self, req):
         target = tl.InputDialogPeer(tl.InputPeerUser(17, 0))
+        if isinstance(req, functions.users.GetFullUserRequest):
+            assert isinstance(req.id, (tl.InputUser, tl.InputUserSelf))
+            user_id = 100 if isinstance(req.id, tl.InputUserSelf) else req.id.user_id
+            user = tl.User(user_id, first_name="Owner" if user_id == 100 else "Sample", is_self=user_id == 100,
+                           contact=user_id != 100, premium=True, access_hash=987654321,
+                           status=tl.UserStatusRecently())
+            full = tl.UserFull(user_id, tl.PeerSettings(), tl.PeerNotifySettings(), 2,
+                              about=f"Literal <profile> 😀 · fixture {self.mode}", birthday=tl.Birthday(29, 2), profile_photo=tl.PhotoEmpty(1))
+            return tl.users.UserFull(full, [], [user])
         if isinstance(req, functions.messages.GetPeerDialogsRequest):
             assert req.peers == [target]
             raw = tl.Dialog(PEER, 10, 2, 4, 0, 0, 0, 0, tl.PeerNotifySettings(), **self.dialog_flags)

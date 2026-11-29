@@ -21,6 +21,7 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | --- | --- | --- |
 | SDK lifecycle | `initialize`, `ping`, `account.start`, `account.stop`, `shutdown` | Background connection, sign-in state, bounded network reconnect, initial sync, per-account stop and EOF cleanup. A failed initial sync reports a status error or retry. |
 | `auth.interactive` | `auth.begin`, `auth.submit`, `auth.cancel` | Phone/code and QR login, including rejected input, expiring QR tokens, and Telegram's optional two-step password challenge. |
+| `contacts.info`, `profile` | `contacts.info`, `profile.get` | Exact full-user and authenticated own-profile metadata. Bounded original-run reads, no photo download; cloud verification pending for this batch. |
 | `chat.sync`, `contacts.list` | `chats.sync`, `contacts.list` | Dialog metadata, preview messages, full chat membership snapshot and contacts. Bulk sync waits for host acknowledgements. |
 | Required history, `history.jump_to_date`, `history.fill_gap` | `messages.fetch_recent`, `history.around`, `history.fill_gap` | Newest-first recent, older and date-centered pages, oldest-first gap pages with exclusive endpoints. Cursors encode direction and account/chat/topic scope. |
 | Required text send, `send.entities`, `send.silent`, `send.no_webpage` | `messages.send` | Plain or formatted text, replies, topic root, silent delivery and preview suppression. A supplied client ID determines the MTProto random ID. A successful acknowledgement echoes the client ID in the returned message and a message upsert. |
@@ -28,7 +29,7 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | `delete`, `delete.for_me`, `forward`, `forward.drop_author` | `messages.delete`, `messages.forward` | Batch deletion and forwarding with complete chat validation before mutation; silent forwarding and author/caption removal. Channel deletion only for me is rejected. Scheduling is unsupported. |
 | `chat.get` | `chats.get` | Reads one ordinary dialog and returns its ID, kind, pin, manual unread mark and archive state. The caller receives the observation in the response. |
 | `chat.flags`, `chat.pin`, `chat.mark_unread`, `chat.archive` | `chats.set_flags` | Pins, manual unread marks and archive moves on ordinary dialogs. A single-dialog observation confirms the requested flags. A partial or interrupted write can require a refresh. |
-| `pins.list` | `pins.list` | Bounded newest-first pinned-message search with exact topic and original-run continuation. Short slices retain continuation. Cloud verification pending for this addition. |
+| `pins.list` | `pins.list` | Bounded newest-first pinned-message search with exact topic and original-run continuation. Short slices retain continuation. Verified in cloud run46313636422. |
 | `pin`, `unpin` | `messages.pin`, `messages.unpin` | Silent and personal private-chat pins, one-message or all-message unpinning, including paged unpin acknowledgements. |
 | `read_receipts`, `typing`, `drafts.sync` | `read.send_receipt`, `typing.send`, `drafts.save` | Explicit chat/topic receipts and supported typing actions; formatted chat drafts and explicit clearing. Topic draft writes are rejected until their clearing semantics are verified. Server timestamps are authoritative. |
 | `mentions.unread` | `mentions.list_unread`, `mentions.read` | One bounded oldest-first incoming mention-ID batch and explicit whole-group or verified-topic read-all. Acknowledged continuation is bounded; ambiguous writes are never replayed. Ordinary groups/megagroups only. |
@@ -157,7 +158,7 @@ Telegram catalog/download or actual sticker rendering has been exercised.
 
 ## Remaining method groups
 
-The registry contains 122 methods. The table above covers 44 core-to-plugin methods. The 76 core-to-plugin methods below remain unimplemented. The final two, `secrets.set` and `secrets.delete`, are host services for plugin callers. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods. The table above covers 46 core-to-plugin methods. The 74 core-to-plugin methods below remain unimplemented. The final two, `secrets.set` and `secrets.delete`, are host services for plugin callers. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -169,7 +170,7 @@ The registry contains 122 methods. The table above covers 44 core-to-plugin meth
 | Replies and forums | `replies.list`, `topics.list`, `topics.create`, `topics.edit`, `topics.pin` |
 | Chat settings and folders | Mute fields of `chats.set_flags`, `chats.clear_history`, `chats.leave`, `chats.set_auto_delete`, `chats.reorder_pinned`, `folders.list`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
 | Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.list`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
-| Contacts, profile, privacy and sessions | `lookup.username`, `lookup.phone`, `contacts.set`, `contacts.info`, `contacts.common_chats`, `blocked.list`, `blocked.set`, `profile.get`, `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `sessions.list`, `sessions.terminate`, `ghost.apply`, `account.sign_out` |
+| Contacts, profile, privacy and sessions | `lookup.username`, `lookup.phone`, `contacts.set`, `contacts.common_chats`, `blocked.list`, `blocked.set`, `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `sessions.list`, `sessions.terminate`, `ghost.apply`, `account.sign_out` |
 | Stickers, GIFs and emoji | `stickers.favorites`, `stickers.search`, `stickers.install`, `stickers.set_favorite`, `stickers.clip`, `stickers.send`, `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 
 ## Verification boundary
@@ -236,6 +237,34 @@ the exclusive offset. Verified General topic scope supplies its omitted header.
 A short/inexact sliced result retains continuation; count is never an exhaustion
 proof. Full Messages, an actual empty slice or minimum positive message ID1 is
 terminal. Unavailable/foreign/nonprogressing rows fail honestly. This plugin
-addition awaits cloud verification; a matching application list/navigation
-surface remains pending. [Search](https://core.telegram.org/method/messages.search)
+addition passed [Verify46313636422](https://github.com/C0fuge/66640debf9f91471/actions/runs/46313636422)
+at source5639acb/publicc4d3ad5; a matching application list/navigation surface
+remains separate work. [Search](https://core.telegram.org/method/messages.search)
 · [Pinned filter](https://core.telegram.org/constructor/inputMessagesFilterPinned).
+
+
+## Read-only profiles
+
+contacts.info requires the existing contacts.info capability and returns the
+specified user's full card; profile.get requires profile and returns only the
+authenticated client's own card. Both use the locked users.GetFullUserRequest.
+User IDs retain their positive64-bit native range inside this adapter, while the
+public/core ID remains an opaque string. The exact full-user and non-minimal
+user identities must match the requested or independently captured self ID.
+
+Names, optional phone/about, flags, common-chat count, valid birthday and observed
+presence are projected without raw native extras or access hashes. A hidden
+birthday year stays hidden, and an empty last-seen value does not manufacture a
+hidden/long-ago status. Avatar paths are absent: this batch does not download
+photos or substitute a native photo ID for a local path. No receipt, profile
+mutation, event/upsert or cache write occurs.
+
+At most four reads are admitted per original account/client connection. The
+entire lookup/full read uses the registered60-second deadline; actual start,
+reconnect attempt and stop invalidate older work. Selected results and auxiliary
+vectors have explicit local bounds and fail honestly when exceeded. Invalid,
+foreign or unavailable target data never becomes an empty successful profile.
+These additions await the parent's combined cloud gate; matching App profile
+and contact-card controls remain separate reviewed work.
+[Get full user](https://core.telegram.org/method/users.getFullUser) ·
+[User full](https://core.telegram.org/constructor/userFull).

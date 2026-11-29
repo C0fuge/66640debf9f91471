@@ -140,3 +140,13 @@
 .poll-panel { max-width: min(36rem, 95vw); }
 .poll-panel fieldset { display: grid; gap: .6rem; margin-block: 1rem; }
 .poll-panel label { display: flex; align-items: baseline; gap: .4rem; overflow-wrap: anywhere; }
+.pinned-panel { max-height: min(80vh, 720px); overflow: auto; }
+.pinned-preview-list { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
+.pinned-preview-list > li { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.pinned-panel .message-action-buttons { flex-wrap: wrap; }
+.pinned-panel .message-action-buttons button { max-width: 100%; white-space: normal; }
+.pinned-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .thread-header-with-pins { flex-wrap: wrap; }
+  .thread-header-with-pins .thread-heading { flex-basis: calc(100% - 50px); }
+}

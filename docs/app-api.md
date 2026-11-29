@@ -284,3 +284,32 @@ nondeleted/nonscheduled same-conversation/topic target and destination rights.
 Basic replies do not require quote_reply or a running account. Failure/unknown
 acceptance preserves the draft/selection and never causes automatic re-enqueue.
 Successful validated acceptance clears only the submitted draft revision.
+
+## Pinned-message previews (ADR0026, isolated implementation)
+
+`listPinnedMessages({thread, limit, cursor})` is a read, bringing CoreOperations
+to37. Limit is1..100; cursor is null or a bounded opaque plugin continuation.
+The result is `{thread, items: PinnedPreview[], nextCursor: string | null}`.
+Each preview has messageId/topicId, in/out direction, decimal-millisecond sentAt,
+nullable senderName/text/mediaKind/attachment and entities. Attachment uses the
+existing safe Attachment fields. There is no rowKey, raw path, owner token or
+cached-message action authority. Unknown directions, foreign/duplicate IDs and
+malformed pages refuse rather than return a successful empty list.
+
+The App requires the exact `pins.list` capability and original running account.
+One owned service admits four jobs. It captures the actual Accounts generation
+before network, retains no storage lease across RPC, and reacquires only that
+original binding for projection and destination identity checks. Actual worker
+permits/directory ownership survive caller loss. Shutdown cancels network but
+still awaits the original Host reply/timeout, then drains actual metadata work
+before Core teardown. This operation sends no receipt and performs no cache,
+reference, folder or outbox write. Ghost mode does not prohibit this read.
+
+The panel requests32 rows, with at most eight pages/256 previews per review.
+Refresh and Load more are explicit. A short page with a cursor is not exhaustion;
+the review cap reports that more messages may exist. Account/run unavailability
+clears previews and invalidates late replies. Caption text is escaped rich text;
+spoiler attachment names/details need an explicit Reveal, reset on metadata,
+scope, account or panel changes. Text/file drafts remain independent.
+Jump-to-message navigation and media download/save from this remote-only preview
+are separately reviewed future work. The new panel awaits combined cloud gates.

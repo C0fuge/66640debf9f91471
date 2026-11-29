@@ -45,10 +45,11 @@ host; pytest execution belongs to CI. No real-server behavior has been verified.
 | Local send journal | A supplied `client_id` binds to the exact chat/text/reply payload. Confirmed retries return and re-emit the stored message. Authoritative results/upserts preserve the exact ID in `ext.max.client_id`, including an empty ID. Pending/unknown retries fail without sending again, across restart | Does **not** claim server deduplication or exactly-once delivery. No `client_id` means no durable local replay protection. Journal is capped at 10,000 entries; every private state file has a 64 MiB limit. New keyed sends are refused when full |
 | Delete | Fresh chat-scoped message preflight, one delete request, exact chat/ID acknowledgment, then scoped `messages.deleted` and `{}` success. `revoke=false` supports incoming messages; `revoke=true` requires outgoing sender identity | At most 100 input IDs, duplicates normalized; regular `USER` messages only. Comments, scheduled/service messages, admin deletion of others' messages and automatic replay are unsupported. Server permissions still apply |
 | Edit | Fresh single-message and single-chat preflight; literal plain text; one request with unchanged attachments omitted; required exact returned edited message | Saved Messages and explicitly writable ordinary member groups only. Observed per-run server timeout, strict message age and no-edit flags are required; no media/formatting/links, channels, other DMs, scheduled/comments/service messages or replay |
+| Profiles | Fresh single-user `CONTACT_INFO` read for `profile.get` and `contacts.info`; exact current owner/runtime and original `ONEME` names | No cached login/custom-name fallback, avatar download/path, inferred username/status/flags/birthday or profile mutations; cloud verification pending for this addition |
 | Recent history | Request a newest page, deduplicate IDs and sort by timestamp/numeric ID descending; bounded limit 1–200 | Continuation is unsupported; even short/empty pages cannot falsely close history |
 
-Only `auth.interactive`, `delete`, `delete.for_me`, `edit` and `send.entities:{types:[]}`
-are advertised. Optional `chat.sync`, `contacts.list`,
+Only `auth.interactive`, `delete`, `delete.for_me`, `edit`, `send.entities:{types:[]}`,
+`profile` and `contacts.info` are advertised. Optional `chat.sync`, `contacts.list`,
 `history.fill_gap`, `history.jump_to_date`, attachments, search and other
 capabilities remain absent. Account ghost mode and unsupported request parameters
 are rejected explicitly. Auto-download has no effect while media is unsupported.
@@ -219,3 +220,30 @@ session models, and LICENSE are byte-identical between those two source snapshot
 No GPL code or third-party history implementation was copied. All MAX server
 acceptance, cursor semantics, source completeness, device acceptance, QR behavior,
 and send deduplication remain unverified against a real account.
+
+
+## Fresh profile cards
+
+`profile.get` uses the authenticated adapter identity only as the target of a new
+single-user read; no field is taken from the cached LOGIN contact or account
+label. `contacts.info` accepts one positive canonical user ID and uses the same
+bounded native read. The locked PyMax `FetchContactsPayload` binds
+`CONTACT_INFO`32 to `contactIds`. Cache-first `get_user/get_users` are deliberately
+not used. The first-party pinned web source binds32 to the complete contact
+record with required id/updateTime/names and selects original `ONEME` first/last
+names, separate from `CUSTOM` address-book labels.
+
+Exactly one full matching card and one original nonempty name are required.
+Observed first/last name, literal description and positive numeric phone are
+projected; absent optional fields stay absent. Empty bio is preserved and zero
+phone is omitted. No avatar URL becomes a local path, and links, birthdays,
+contact/account flags and presence are not assigned unproved Profile meanings.
+A missing/partial/foreign/duplicate card never produces a fabricated name.
+
+One native call is made per request, with at most four admitted card reads per
+account Runtime and the configured request timeout. Original adapter/client,
+authenticated self identity and epoch/generation are rechecked after awaits;
+stop/reconnect/replacement or cancellation cannot return an older owner's card.
+No receipt, send, profile/contact mutation or cache upsert is emitted. Name and
+bio output sizes are bounded. This addition awaits the shared cloud gate; no
+live-server profile/account was read during development.

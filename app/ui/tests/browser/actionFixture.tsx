@@ -1,15 +1,19 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
-import type { ChatSummary, CoreChange, CoreClient, CoreRequest, Message, PluginSummary, ThreadKey } from "../../src/core";
+import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, Message, PinnedPage, PinnedPreview, PluginSummary, ThreadKey } from "../../src/core";
 import "../../src/styles.css";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
   capabilities: { edit: true, "send.entities": true, delete: true, "delete.for_me": false, pin: true, unpin: true } };
-const accounts = ["Alpha", "Beta"].map(accountId => ({ accountId, label: accountId, pluginId: "fixture", enabled: true, phase: "running" as const, state: "connected", reconnecting: false }));
+const accounts: AccountSummary[] = ["Alpha", "Beta"].map(accountId => ({ accountId, label: accountId, pluginId: "fixture", enabled: true, phase: "running" as const, state: "connected", reconnecting: false }));
 const listeners = new Set<(event: CoreChange) => void>();
 const calls: CoreRequest[] = [];
 const sends: CoreRequest[] = [];
+const pinnedCalls: CoreRequest[] = [];
+const pinnedAttachments = new Map<string, Attachment>();
+let nextPinned: "normal" | "hold" | "error" | "foreign" | "empty" = "normal";
+let releasePinned: (() => void) | undefined;
 let next: "normal" | "unknown" | "hold" = "normal";
 let release: (() => void) | undefined;
 let historyAvailable = true;
@@ -42,7 +46,31 @@ function target(thread: ThreadKey, messageId: string) {
   return message;
 }
 const unused = async () => { throw new Error("Unexpected fixture operation"); };
+function pinnedPage(thread: ThreadKey, cursor: string | null): PinnedPage {
+  const next = JSON.stringify([thread.accountId, thread.chatId, thread.topicId, "pins-next"]);
+  if (cursor !== null && cursor !== next) throw {code:"invalid_request"};
+  const message: PinnedPreview = {messageId:thread.accountId+(cursor===null?"-pin-first":"-pin-last"),
+    topicId:thread.topicId, direction:"in", sentAt:"0", senderName:"Pinned sender", entities:[],
+    text:cursor===null?thread.accountId+" pinned <script> & literal 😀":null,
+    mediaKind:cursor===null?null:"document",attachment:cursor===null?null:{kind:"document",name:"report <pin>.txt",
+      mime:"text/plain",bytes:"7",width:null,height:null,durationSeconds:null,hasSpoiler:false}};
+  if (cursor === null && pinnedAttachments.has(thread.accountId)) {
+    message.attachment=structuredClone(pinnedAttachments.get(thread.accountId)!);
+    message.mediaKind=message.attachment.kind;
+  }
+  return {thread:structuredClone(thread),items:[message],nextCursor:cursor===null?next:null};
+}
 const client: CoreClient = {
+  listPinnedMessages: async params => {
+    pinnedCalls.push(structuredClone({method:"listPinnedMessages",params}));
+    const mode=nextPinned;nextPinned="normal";
+    const page=pinnedPage(params.thread,params.cursor);
+    if(mode==="hold")await new Promise<void>(resolve=>{releasePinned=resolve;});
+    if(mode==="error")throw {code:"unavailable",message:"sensitive pinned fixture"};
+    if(mode==="foreign")return {...page,thread:{...page.thread,accountId:"foreign"}};
+    if(mode==="empty")return {...page,items:[],nextCursor:null};
+    return page;
+  },
   startFileSelection: async () => { throw { code: "unsupported" }; },
   listFileStages: async () => ({ sessionId: "0".repeat(32), items: [], nextCursor: null, remainingRequestKeys: 4096 }),
   cancelFileSelection: async () => { throw { code: "unsupported" }; },
@@ -88,6 +116,17 @@ const client: CoreClient = {
 };
 Object.assign(window, { actionFixture: {
   calls: () => calls, sends:()=>sends, next(mode: typeof next) { next = mode; }, release() { release?.(); release = undefined; },
+  pinnedCalls:()=>pinnedCalls, nextPinned(mode:typeof nextPinned) {nextPinned=mode;},
+  pinnedAttachment(accountId:string,name:string,hasSpoiler:boolean,bytes="7") {
+    pinnedAttachments.set(accountId,{kind:"document",name,mime:"text/plain",bytes,width:null,height:null,
+      durationSeconds:null,hasSpoiler});
+  },
+  releasePinned() {releasePinned?.();releasePinned=undefined;},
+  accountPhase(accountId:string,phase:"running"|"stopped") {
+    const account=accounts.find(item=>item.accountId===accountId)!;
+    account.phase=phase;account.state=phase==="running"?"connected":"disconnected";
+    listeners.forEach(listener=>listener({kind:"inventory"}));
+  },
   historyAvailable(value: boolean) { historyAvailable = value; },
   capability(key: string, value: boolean) { plugin.capabilities![key] = value; listeners.forEach(listener => listener({ kind: "inventory" })); },
 } });

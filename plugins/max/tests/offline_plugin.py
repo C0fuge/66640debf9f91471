@@ -17,6 +17,7 @@ class OfflineClient:
         self.account, self.store, self.event = account, store, event
         self.closed = asyncio.Event()
         self.scenario = os.environ.get("CH_MAX_TEST_SCENARIO", "normal")
+        self.me = 1
 
     async def connect(self, mode, interactive):
         self.store.identity["attempts"] = self.store.identity.get("attempts", 0) + 1
@@ -76,6 +77,19 @@ class OfflineClient:
         if chat_id == 99:
             return []
         return [self.msg("20", "old"), self.msg("22", "new"), self.msg("21", "middle")][:limit]
+
+    async def profile(self, user_id):
+        self.store.identity["profile_reads"] = self.store.identity.get("profile_reads", 0) + 1
+        self.store.save_identity()
+        if self.scenario == "profile-pending":
+            await asyncio.Event().wait()
+        if self.scenario == "profile-network":
+            raise ConnectionError("synthetic-private-profile-marker")
+        if self.scenario == "profile-generation":
+            self.account.data["max"].generation += 1
+        return T.Profile(user_id=str(user_id + 1 if self.scenario == "profile-foreign" else user_id),
+                         display_name="Original <name> 😀", first_name="Original", last_name="<name> 😀",
+                         bio="Literal profile <bio>", phone="15550000001")
 
     async def send(self, chat_id, text, reply_to):
         count = self.store.identity.get("send_count", 0) + 1
@@ -158,4 +172,9 @@ class OfflineClient:
                          edited=True)
 
 
-MaxPlugin(OfflineClient, retry_delay=0.01).run()
+plugin = MaxPlugin(OfflineClient, retry_delay=0.01)
+scenario = os.environ.get("CH_MAX_TEST_SCENARIO")
+if scenario in {"without-profile", "without-contacts.info"}:
+    omitted = scenario.removeprefix("without-")
+    plugin.capabilities = {key: value for key, value in plugin.capabilities.items() if key != omitted}
+plugin.run()

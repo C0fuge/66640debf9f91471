@@ -45,3 +45,16 @@ capability spelling. Registry174 and generated SDK both require `pins.list`.
 Correct the implementation/advertisement/tests to that existing exact key;
 change no frozen registry, schema or SDK and keep the rejecting wire checks.
 All direct page/TL tests passed in the same gate; no paging check is weakened.
+
+
+## Complete gate and primary integration review
+
+Source5639acb/publicc4d3ad5 passed full Verify46313636422: workspace646, Telegram273,
+all required native/no-default/Clippy/conformance/build/Python/UI/browser gates.
+Exact535 build-source/mode inventory, actual binaries, summaries and26 images
+checked. Primary review confirms actual search/filter and scope, positive exclusive
+progress, original-run cursor invalidation and bounded real read admission. No
+count/short-length exhaustion inference, cache write, receipt or physical grant.
+The unchanged frozen pins.list capability is enforced by schema-checked wire
+coverage. Integrate the plugin slice; matched App preview/navigation remain
+separately reviewed work. This does not complete pinned UX or the application.

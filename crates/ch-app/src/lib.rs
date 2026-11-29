@@ -7,6 +7,7 @@ mod reactions;
 mod chat_flags;
 mod text_admission;
 mod replies;
+mod pinned;
 mod cache_file;
 mod save_file;
 mod media;
@@ -55,6 +56,7 @@ pub struct App {
     reactions: Arc<reactions::Service>,
     chat_flags: Arc<chat_flags::Service>,
     text_admissions: Arc<text_admission::Service>,
+    pinned:Arc<pinned::Service>,
     history: History,
     search: Search,
     db: Arc<Mutex<ch_db::Db>>,
@@ -169,6 +171,7 @@ impl App {
         let ingress = ingress::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone()).await?;
         let chat_flags = Arc::new(chat_flags::Service::new()?);
         let text_admissions = text_admission::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone(), directory.clone());
+        let pinned=pinned::Service::new(core.clone(),db.clone(),directory.clone());
         let pump = tokio::spawn(events::pump(
             core.subscribe(),
             outbox.subscribe(),
@@ -182,6 +185,7 @@ impl App {
         let app = Self {
             core,
             text_admissions,
+            pinned,
             ingress,
             media,
             reactions,
@@ -241,6 +245,8 @@ impl App {
             self.chat_flags.close();
             self.history.close();
             self.text_admissions.close();
+            self.pinned.close();
+            let pinned=self.pinned.clone();
             let text_admissions = self.text_admissions.clone();
             let chat_flags = self.chat_flags.clone();
             let history = self.history.clone();
@@ -252,6 +258,7 @@ impl App {
                 let _directory = directory;
                 ingress.drain().await;
                 text_admissions.drain().await;
+                pinned.drain().await;
                 history.drain().await;
                 outbox.shutdown().await;
                 core.shutdown().await;

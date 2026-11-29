@@ -58,6 +58,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     inventory: method("inventory"),
     listChats: method("listChats"),
     history: method("history"),
+    listPinnedMessages: method("listPinnedMessages"),
     fillGap: method("fillGap"),
     enqueueText: method("enqueueText"),
     editText: method("editText"),

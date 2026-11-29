@@ -3,7 +3,7 @@ import asyncio
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, chat_flags, downloads, history, mentions, pins, polls, reactions, sticker_thumbs, stickers, sync, unread_reactions, uploads
+from . import actions, activity, chat_flags, downloads, history, mentions, pins, polls, profiles, reactions, sticker_thumbs, stickers, sync, unread_reactions, uploads
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -27,6 +27,7 @@ class TelegramPlugin(Plugin):
         "reactions.unread": True,
         "mentions.unread": True,
         "pins.list": True,
+        "contacts.info": True, "profile": True,
         "stickers": True,
     }
 
@@ -36,6 +37,7 @@ class TelegramPlugin(Plugin):
 
     async def on_account_start(self, account):
         account.data.pop("pin_pages", None)
+        account.data.pop("profile_work", None)
         config = options(account)
         with platform_errors():
             path = session_path(account.state_dir)
@@ -57,6 +59,9 @@ class TelegramPlugin(Plugin):
         live = False
         backoff = 1
         while True:
+            # A response from before reconnect/auth recovery cannot attach to
+            # the next authenticated connection, even with the same client.
+            account.data.pop("profile_work", None)
             try:
                 await client.connect()
                 me = await client.get_me()
@@ -107,6 +112,7 @@ class TelegramPlugin(Plugin):
 
     async def on_account_stop(self, account):
         account.data.pop("sticker_catalog", None)
+        account.data.pop("profile_work", None)
         with platform_errors():
             await disconnect(account.data["client"])
 
@@ -135,6 +141,18 @@ class TelegramPlugin(Plugin):
     async def sticker_recent(self, account, params):
         with platform_errors():
             return await stickers.recent(account, self.ready(account), params)
+
+    @method("contacts.info")
+    async def contact_info(self, account, params):
+        with platform_errors():
+            async with asyncio.timeout(METHODS["contacts.info"].timeout_seconds):
+                return await profiles.info(account, self.ready(account), params)
+
+    @method("profile.get")
+    async def own_profile(self, account, params):
+        with platform_errors():
+            async with asyncio.timeout(METHODS["profile.get"].timeout_seconds):
+                return await profiles.own(account, self.ready(account))
 
     @method("stickers.packs")
     async def sticker_packs(self, account, params):

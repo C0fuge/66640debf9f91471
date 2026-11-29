@@ -81,6 +81,7 @@ class Runtime:
     generation: int = 0
     fatal: PluginError | None = None
     fatal_event: asyncio.Event = field(default_factory=asyncio.Event)
+    profile_reads: int = 0
 
 
 class MaxPlugin(Plugin):
@@ -88,7 +89,8 @@ class MaxPlugin(Plugin):
     # Required send/recent/auth have handlers. Full chat/history reconciliation
     # cannot be promised from timestamp-only library pages; those caps stay absent.
     capabilities: dict[str, Any] = {"auth.interactive": True, "delete": True, "delete.for_me": True,
-                                    "edit": True, "send.entities": {"types": []}}
+                                    "edit": True, "send.entities": {"types": []},
+                                    "profile": True, "contacts.info": True}
 
     def __init__(self, adapter_factory: Callable = PyMaxAdapter, *, retry_delay: float = 1):
         self.adapter_factory = adapter_factory
@@ -322,6 +324,49 @@ class MaxPlugin(Plugin):
                 raise AuthRequired()
             raise Unavailable()
         return state
+
+    async def _profile_read(self, account: Account, user_id: int | None) -> dict:
+        state = self._ready(account)
+        adapter, generation = state.adapter, state.generation
+        me = getattr(adapter, "me", None)
+        if adapter is None or type(me) is not int or not 0 < me < 2**63:
+            raise AuthRequired("MAX profile owner is unavailable")
+        target = me if user_id is None else user_id
+        if state.profile_reads >= 4:
+            raise Unavailable("Too many MAX profile reads are active")
+        state.profile_reads += 1
+
+        def current() -> None:
+            if (account.data.get("max") is not state or not account.running or account.state != "connected"
+                    or not state.ready or state.revoked or state.fatal is not None
+                    or state.adapter is not adapter or state.generation != generation
+                    or type(getattr(adapter, "me", None)) is not int or adapter.me != me):
+                raise Unavailable("MAX profile account changed during the read")
+
+        try:
+            current()
+            async with asyncio.timeout(state.settings.request_timeout):
+                profile = await adapter.profile(target)
+            current()
+            if (not isinstance(profile, T.Profile) or profile.user_id != str(target)
+                    or not isinstance(profile.display_name, str) or not profile.display_name.strip()):
+                raise PluginError("MAX did not confirm the requested profile")
+            return {"profile": profile}
+        except Exception as exc:
+            raise failure(exc) from None
+        finally:
+            state.profile_reads -= 1
+
+    @method("profile.get")
+    async def profile(self, account: Account, params: T.ProfileGetParams) -> dict:
+        return await self._profile_read(account, None)
+
+    @method("contacts.info")
+    async def contact_info(self, account: Account, params: T.ContactsInfoParams) -> dict:
+        user = numeric_id(params.user_id, "user_id")
+        if user <= 0:
+            raise InvalidParams("MAX user identifiers must be positive", field="user_id")
+        return await self._profile_read(account, user)
 
     @method("messages.edit")
     async def edit(self, account: Account, params: T.MessagesEditParams) -> dict:

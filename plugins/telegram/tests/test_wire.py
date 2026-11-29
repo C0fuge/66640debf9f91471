@@ -38,6 +38,8 @@ elif sys.argv[1] == 'without-mentions':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'mentions.unread'}
 elif sys.argv[1] == 'without-pins':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'pins.list'}
+elif sys.argv[1] == 'without-profile-reads':
+    plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k not in ('profile', 'contacts.info')}
 elif sys.argv[1] == 'source-close':
     from contextlib import contextmanager
     from contact_hub_sdk import plugin as sdk_plugin, types as dto
@@ -579,6 +581,40 @@ def test_archive_false_requires_the_same_capability_and_preflights_mixed_changes
         assert error["data"] == {"code": "NOT_SUPPORTED", "capability": "chat.archive"}
     assert len(core.all_events) == before
     assert core.call("chats.get", {"account_id": "a", "chat_id": "17"})["conversation"]["pinned"] is False
+    assert core.shutdown() == 0
+
+
+def test_profile_reads_use_exact_user_and_self_identity_without_paths_events_or_receipts(core):
+    caps = core.initialize()["capabilities"]
+    assert caps["contacts.info"] is True and caps["profile"] is True
+    start(core, name="a")
+    start(core, mode=13, name="b")
+    before = len(core.all_events)
+    for account, mode in (("a", 1), ("b", 13)):
+        card = core.call("contacts.info", {"account_id": account, "user_id": "17"})["profile"]
+        assert card["user_id"] == "17" and card["display_name"] == "Sample"
+        assert card["bio"] == f"Literal <profile> 😀 · fixture {mode}" and card["birthday"] == "--02-29"
+        assert card["is_contact"] is True and card["is_premium"] is True and card["is_blocked"] is False
+        assert card["status"] == {"state": "recently"} and card["common_chats_count"] == 2
+        assert "avatar_path" not in card and "ext" not in card and "access_hash" not in str(card)
+        own = core.call("profile.get", {"account_id": account})["profile"]
+        assert own["user_id"] == "100" and own["display_name"] == "Owner" and own["is_contact"] is False
+        assert "phone" not in own and "avatar_path" not in own
+    large = core.call("contacts.info", {"account_id": "a", "user_id": str(2**40)})["profile"]
+    assert large["user_id"] == str(2**40)
+    assert core.error("contacts.info", {"account_id": "a", "user_id": "-1000000000008"})["data"]["code"] == "INVALID_PARAMS"
+    assert len(core.all_events) == before, "profile reads never emit receipts, cache upserts or other events"
+    assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("core", ["without-profile-reads"], indirect=True)
+def test_absent_profile_capabilities_refuse_before_owner_or_native_lookup(core):
+    caps = core.initialize()["capabilities"]
+    assert not caps.get("profile") and not caps.get("contacts.info")
+    for method, capability, params in [("contacts.info", "contacts.info", {"user_id": "invalid"}),
+                                        ("profile.get", "profile", {})]:
+        assert core.error(method, {"account_id": "missing", **params})["data"] == {
+            "code": "NOT_SUPPORTED", "capability": capability}
     assert core.shutdown() == 0
 
 
