@@ -38,15 +38,14 @@ async fn every_indexed_page_is_probed_and_stale_outside_label_cannot_hide_a_reta
     let ordinary=f.temp.path().join("ordinary");std::fs::write(&ordinary,b"ordinary").unwrap();
     // More than256 references, with duplicate literal paths crossing PK pages.
     for n in 0..300 {reference(&f,&format!("ref-{n}"),&ordinary);}
-    let alias=f.temp.path().join("alias");symlink(&ordinary,&alias).unwrap();
-    std::fs::metadata(&alias).unwrap();
+    let alias=f.temp.path().join("alias");std::fs::write(&alias,b"independent outside file").unwrap();
     let db=f.core.open_db().unwrap();
     // The last actual PK key sorts after the duplicate outside paths, so a
     // truncated/global-cap walk cannot accidentally pass the alias regression.
     let row:i64=db.conn().query_row("SELECT id FROM message ORDER BY CAST(id AS TEXT) DESC LIMIT 1",[],|r|r.get(0)).unwrap();
     db.conn().execute("UPDATE message SET ext_json=?1 WHERE id=?2",
         rusqlite::params![serde_json::json!({"nested":{"attachment_path":alias}}).to_string(),row]).unwrap();
-    let outside=std::fs::metadata(&ordinary).unwrap();
+    let outside=std::fs::metadata(&alias).unwrap();
     db.conn().execute("UPDATE managed_ref SET classification='outside',resolved_dev=?1,resolved_ino=?2,
         identity_json='{}' WHERE path=?3",rusqlite::params![i64::try_from(outside.dev()).unwrap(),
         i64::try_from(outside.ino()).unwrap(),alias.to_str()]).unwrap();
@@ -72,7 +71,9 @@ async fn actual_literal_rebind_sql_revision_and_original_namespace_changes_refus
         let original=std::fs::read(f.stage().join("manifest.json")).unwrap();
         let first=f.temp.path().join("first");let second=f.temp.path().join("second");
         std::fs::write(&first,b"first").unwrap();std::fs::write(&second,b"second").unwrap();
-        let alias=f.temp.path().join("alias");symlink(&first,&alias).unwrap();std::fs::metadata(&alias).unwrap();
+        // A regular cached target reaches the first real O_PATH checkpoint.
+        // Linux need not resolve even a warm symlink with RESOLVE_CACHED.
+        let alias=f.temp.path().join("alias");std::fs::write(&alias,b"first literal target").unwrap();
         let row=reference(&f,"ref",&alias);
         let (release,hook,reached)=pause("probe");f.core.stage_publisher().alias_checkpoint_for_test(hook);
         let pending=request(&f);tokio::time::timeout(Duration::from_secs(5),reached).await.unwrap().unwrap();
