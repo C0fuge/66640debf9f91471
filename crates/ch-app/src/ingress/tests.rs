@@ -339,6 +339,10 @@ async fn claimed_before_core_and_damaged_bytes_recover_without_inserting() {
     let cid = claim.manifest().client_id.clone();
     drop(claim);
     std::fs::remove_file(stage.managed_path()).unwrap();
+    // A process crash closes its real stage/flock descriptors. Reproduce that
+    // before reopening: a live old stage now correctly retains kernel ownership.
+    drop(stage);
+    drop(store);
     app.shutdown().await;
     drop(app);
     let app = f.reopen().await;

@@ -254,7 +254,10 @@ impl CacheRead {
     fn open(core:&Core, directory:crate::DirectoryLifetime, root:&std::path::Path, path:&std::path::Path)
         -> std::result::Result<Self,CacheFileError> {
         #[cfg(target_os="linux")]
-        let read_scope=core.stage_mutations().read_scope().map_err(|_|CacheFileError::Cancelled)?;
+        let read_scope=core.stage_mutations().read_scope().map_err(|error|match error {
+            ch_core::managed_stage::Error::TargetChanged=>CacheFileError::Changed,
+            _=>CacheFileError::Cancelled,
+        })?;
         #[cfg(not(target_os="linux"))]
         let _=core;
         #[cfg(target_os="linux")]
