@@ -82,10 +82,12 @@ impl ManagedSources {
                         // until known FULL result delivery; lost waiters cannot
                         // drop it before the real transaction completes.
                         match sources.proofs.with_transaction(move|scope|->std::result::Result<_,ch_db::Error> {
-                            let clock=scope.transaction().query_row("SELECT revision FROM managed_ref_clock WHERE singleton=1",[],|r|r.get::<_,i64>(0))?;
+                            let clock=scope.transaction().query_row("SELECT revision FROM managed_ref_clock WHERE singleton=1",[],|r|r.get::<_,i64>(0));
+                            // A failed SELECT must keep the actual owner until
+                            // transaction completion too, not drop it at `?`.
                             Ok((clock,readers))
                         }).await {
-                            Ok(Ok((clock,readers)))=>{drop(readers);Some(clock)},
+                            Ok(Ok((clock,readers)))=>{drop(readers);match clock {Ok(clock)=>Some(clock),Err(_)=>continue}},
                             _=>continue,
                         }
                     } else {None};
