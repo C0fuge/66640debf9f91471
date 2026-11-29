@@ -52,7 +52,7 @@ impl Service {
     pub(crate) async fn sender_profile(self:&Arc<Self>,thread:Thread,selection:Selection,owner:AccountStorageObservation)->Result<Value> {
         if !is_valid_id(&thread.account_id) || !is_valid_id(&thread.chat_id)
             || thread.topic_id.as_deref().is_some_and(|id|!is_valid_id(id)) {return Err(Failure::Invalid);}
-        self.admit(Job::SenderProfile {thread,selection,owner}).await
+        self.admit(Job::SenderProfile {thread,selection,owner:Box::new(owner)}).await
     }
     pub(super) async fn own_profile_work(&self,account_id:String,life:Arc<Life>)->Result<Value> {
         // Capture the genuine Accounts generation before consulting any other metadata.

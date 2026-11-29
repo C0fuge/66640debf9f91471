@@ -26,7 +26,7 @@ enum Job {
     OwnProfile {account_id:String},
     Members {thread:Thread,filter:ch_protocol::methods::MemberFilter,limit:u32,cursor:Option<String>},
     Media {thread:Thread,kind:ch_protocol::methods::MediaSearchKind,query:Option<String>,limit:u32,cursor:Option<String>},
-    SenderProfile {thread:Thread,selection:crate::replies::Selection,owner:AccountStorageObservation},
+    SenderProfile {thread:Thread,selection:crate::replies::Selection,owner:Box<AccountStorageObservation>},
 }
 struct Target {chat:ConversationRow,topic:Option<TopicRow>}
 impl Target {
@@ -96,7 +96,7 @@ impl Service {
                     Job::Media {thread,kind,query,limit,cursor}=>service.media_work(thread,kind,query,limit,cursor,life).await,
                     Job::OwnProfile {account_id}=>service.own_profile_work(account_id,life).await,
                     Job::Members {thread,filter,limit,cursor}=>service.members_work(thread,filter,limit,cursor,life).await,
-                    Job::SenderProfile {thread,selection,owner}=>service.sender_profile_work(thread,selection,owner,life).await,
+                    Job::SenderProfile {thread,selection,owner}=>service.sender_profile_work(thread,selection,*owner,life).await,
                 }};
                 let result=AssertUnwindSafe(work).catch_unwind().await.unwrap_or(Err(Failure::Internal));
                 let _=send.send(result);
