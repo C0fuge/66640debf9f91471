@@ -264,3 +264,14 @@ through the existing DB writer instead. It is a valid typed consumer which must
 reach the live inode-alias veto; deleting only that real snapshot permits the
 same original native observation to progress. Keep every resource/history/FD
 assertion. No production check or gate is removed.
+
+### Actual App composer integration gate
+
+The existing native App fixture now reports API1.2 only when it explicitly
+advertises the supported on_success promise; its actual file read still closes
+before every reply. Older/unpromised fixtures remain unchanged. Exercise17 real
+App choose/copy/claim/enqueue/native-send/GC cycles: actual capacity must reopen
+past16, inventory slots must actually disappear, exact literal captions/copied
+bytes remain, missing active rows resolve through immutable Sent history, repeated
+accepted intent never opens/resends, and changed caption conflicts. This uses
+existing public operations and adds no runtime operation, type or source factory.

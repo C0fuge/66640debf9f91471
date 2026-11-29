@@ -105,7 +105,8 @@ impl Fixture {
         let dir = root.path().join("plugins/ingress_fixture");
         std::fs::create_dir_all(&dir).unwrap();
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ingress_plugin.py");
-        std::fs::write(dir.join("plugin.json"),json!({"id":"ingress_fixture","name":"Ingress fixture","version":"0.0.1","api_version":"1.0.0","entry":["python3","-B","-s",script],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
+        let api=if caps["send.file"]["source_release"]=="on_success" {"1.2.0"} else {"1.0.0"};
+        std::fs::write(dir.join("plugin.json"),json!({"id":"ingress_fixture","name":"Ingress fixture","version":"0.0.1","api_version":api,"entry":["python3","-B","-s",script],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
         std::fs::write(root.path().join("caps"), caps.to_string()).unwrap();
         let mut f = Self {
             root,
@@ -1124,4 +1125,41 @@ async fn missing_protected_copy_does_not_free_a_new_selection_on_reopen() {
         "named inventory alone would falsely offer another slot");
     assert!(f.root.path().join("retained-original-stage/bytes").exists());
     assert_eq!(f.calls().len(),0);app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn application_file_composer_keeps_exact_history_and_caption_while_real_gc_releases_the_sixteen_file_limit() {
+    let mut capabilities=caps();capabilities["send.file"]["source_release"]=json!("on_success");
+    let (f,app)=Fixture::new(capabilities).await;
+    let mut first=None;
+    for n in 0..17u32 {
+        let key=format!("collected-{n}");assert_eq!(f.start(&app,&key).await["ok"],true);
+        let ready=f.state(&app,&key,"ready").await;let stage=ready["stageId"].as_str().unwrap().to_owned();
+        let params=f.enqueue(&app,&stage);assert_eq!(call(&app,"enqueueFile",params.clone()).await["ok"],true);
+        let accepted=f.state(&app,&key,"enqueued").await;let client=accepted["outboxId"].as_str().unwrap().to_owned();
+        tokio::time::timeout(Duration::from_secs(10),async {
+            loop {
+                let db=app.core.open_db().unwrap();let source:bool=db.conn().query_row("SELECT EXISTS(SELECT 1 FROM managed_source WHERE stage_id=?1)",[&stage],|r|r.get(0)).unwrap();drop(db);
+                if !source {
+                    let owner=app.core.accounts().storage_binding_for("fixture").await.unwrap();
+                    if app.core.stage_publisher().check_capacity(&owner,14).await.is_ok() {break;}
+                }
+                assert!(!app.core.storage_failed());tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        let resolved=f.state(&app,&key,"enqueued").await;assert_eq!(resolved["outboxRow"],"missing");
+        assert_eq!(app.outbox.get_by_client_id(&client).unwrap().unwrap().state,ch_core::outbox::OutboxState::Sent);
+        assert_eq!(app.ingress.store().unwrap().inventory().total.slots,0);
+        assert!(!app.core.host().config().upload_dir("fixture").join(&stage).exists());
+        assert_eq!(call(&app,"enqueueFile",params.clone()).await["ok"],true,"a repeated accepted intent reads history without reopening or resending");
+        assert_eq!(f.calls().len(),n as usize+1);
+        if first.is_none() {first=Some((key,stage,params));}
+    }
+    let (key,stage,params)=first.unwrap();
+    assert_eq!(f.start(&app,&key).await["value"]["stageId"],stage);
+    let mut changed=params;changed["caption"]=json!("different intent");
+    assert_eq!(call(&app,"enqueueFile",changed).await["error"]["code"],"conflict");
+    assert_eq!(f.calls().len(),17);
+    assert!(f.calls().iter().all(|call|call["caption"]==" literal  " && call["body"]=="reviewed bytes"));
+    app.shutdown().await;
 }

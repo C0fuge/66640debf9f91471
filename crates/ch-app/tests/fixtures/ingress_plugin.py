@@ -20,8 +20,11 @@ for line in sys.stdin:
     key = frame.get("id")
     p = frame.get("params", {})
     if method == "initialize":
-        write({"id": key, "result": {"api_version": "1.0.0", "plugin_version": "0.0.1",
-               "capabilities": json.loads(os.environ["CH_FIXTURE_CAPS"])}})
+        capabilities = json.loads(os.environ["CH_FIXTURE_CAPS"])
+        file_capability = capabilities.get("send.file")
+        promised = isinstance(file_capability, dict) and file_capability.get("source_release") == "on_success"
+        write({"id": key, "result": {"api_version": "1.2.0" if promised else "1.0.0", "plugin_version": "0.0.1",
+               "capabilities": capabilities}})
     elif method == "account.start":
         roots[p["account_id"]] = Path(p["state_dir"]).parent / "uploads"
         write({"id": key, "result": {}})
