@@ -65,7 +65,7 @@ async fn lost_copy_waiter_keeps_the_real_allocation_guard_until_actual_worker_se
  let caller=tokio::spawn(async move {publisher.copy(binding,description,memory_copy(b"x"),move|n| {
      if n==1 {hook("capacity-copy");}Ok(())
  }).await});
- entered.await.unwrap();caller.abort();assert!(caller.await.unwrap_err().is_cancelled());
+ entered.await.unwrap();caller.abort();assert!(matches!(caller.await,Err(error) if error.is_cancelled()));
  assert!(matches!(f.core.stage_publisher().check_capacity(&owner,1).await,Err(crate::managed_stage::Error::Busy)));
  release.release();
  tokio::time::timeout(Duration::from_secs(5),async {
