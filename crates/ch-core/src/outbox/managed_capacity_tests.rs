@@ -28,17 +28,21 @@ async fn mixed_legacy_and_protected_copies_share_the_actual_sixteen_slot_boundar
  assert!(!f.core.host().config().upload_dir("owner").join("b".repeat(32)).exists());f.close().await;
 }
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
-async fn missing_protected_ready_bytes_remain_charged_across_cold_start() {
- let f=Fixture::new(false).await;let owner=f.core.accounts().storage_binding_for("owner").await.unwrap();
+async fn missing_original_named_ready_or_source_remains_charged_across_cold_start() {
+ for admitted in [false,true] {
+ let f=Fixture::new(admitted).await;let owner=f.core.accounts().storage_binding_for("owner").await.unwrap();
+ if admitted {let item=f.outbox.enqueue_managed_file_checked(f.claim().await).await.unwrap();
+     assert_eq!(f.outbox.get(item.id).unwrap().state,OutboxState::Queued);}
  f.core.stage_publisher().check_capacity(&owner,1).await.unwrap();
- std::fs::rename(f.stage().join("bytes"),f.temp.path().join("moved-original")).unwrap();
+ std::fs::rename(f.stage(),f.temp.path().join("moved-original-stage")).unwrap();
  assert!(matches!(f.core.stage_publisher().check_capacity(&owner,1).await,Err(crate::managed_stage::Error::Busy)));
  assert_eq!(f.count("managed_stage_publication"),1);drop(owner);f.core.shutdown().await;
  let mut config=CoreConfig::new(f.temp.path(),f.secrets.clone());config.host=f.core.host().config().clone();config.autostart=false;
  let cold=Core::open(config).await.unwrap();let owner=cold.accounts().storage_binding_for("owner").await.unwrap();
  assert!(matches!(cold.stage_publisher().check_capacity(&owner,1).await,Err(crate::managed_stage::Error::Busy)));
- assert_eq!(std::fs::read(f.temp.path().join("moved-original")).unwrap(),b"synthetic bytes");
+ assert_eq!(std::fs::read(f.temp.path().join("moved-original-stage/bytes")).unwrap(),b"synthetic bytes");
  drop(owner);cold.shutdown().await;f.close().await;
+ }
 }
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn named_claimed_source_is_counted_without_forgetting_replaced_manifest_inodes() {
@@ -51,7 +55,7 @@ async fn named_claimed_source_is_counted_without_forgetting_replaced_manifest_in
  assert_eq!(f.outbox.get(item.id).unwrap().state,OutboxState::Queued);assert_eq!(f.count("managed_source"),1);
  std::fs::rename(f.stage(),f.temp.path().join("moved-stage")).unwrap();
  assert!(matches!(f.core.stage_publisher().check_capacity(&owner,1).await,Err(crate::managed_stage::Error::Busy)));
- assert_eq!(f.count("managed_source"),1);f.close().await;
+ assert_eq!(f.count("managed_source"),1);drop(owner);f.close().await;
 }
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn lost_copy_waiter_keeps_the_real_allocation_guard_until_actual_worker_settlement() {
@@ -70,5 +74,5 @@ async fn lost_copy_waiter_keeps_the_real_allocation_guard_until_actual_worker_se
  }).await.unwrap();
  assert_eq!(f.count("managed_stage_publication"),2);
  assert_eq!(std::fs::read(f.core.host().config().upload_dir("owner").join("c".repeat(32)).join("bytes")).unwrap(),b"x");
- f.close().await;
+ drop(owner);f.close().await;
 }

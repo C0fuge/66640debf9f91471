@@ -1116,9 +1116,12 @@ async fn missing_protected_copy_does_not_free_a_new_selection_on_reopen() {
     f.start(&app,"original-charge").await;let original=f.state(&app,"original-charge","ready").await;
     let stage=app.core.host().config().upload_dir("fixture").join(original["stageId"].as_str().unwrap());
     app.shutdown().await;drop(app);
-    std::fs::rename(stage.join("bytes"),f.root.path().join("retained-original-bytes")).unwrap();
+    std::fs::rename(stage,f.root.path().join("retained-original-stage")).unwrap();
     let app=f.reopen().await;
     assert_eq!(f.start(&app,"false-free-slot").await["error"]["code"],"conflict");
-    assert!(f.root.path().join("retained-original-bytes").exists());
+    assert!(app.ingress.store().unwrap().inventory().complete);
+    assert_eq!(app.ingress.store().unwrap().inventory().total.slots,0,
+        "named inventory alone would falsely offer another slot");
+    assert!(f.root.path().join("retained-original-stage/bytes").exists());
     assert_eq!(f.calls().len(),0);app.shutdown().await;
 }
