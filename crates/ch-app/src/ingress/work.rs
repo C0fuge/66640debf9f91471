@@ -612,7 +612,7 @@ impl Job {
             Ok(ch_core::managed_stage::ReadyDiscard::Historical|ch_core::managed_stage::ReadyDiscard::Retained)
                 | Err(fs::Error::Unknown)=>{
                 lock(&self.s.ledger).unsettled_charge=true;
-                return Err(Problem::unknown());
+                return Err(fs::Error::Unknown.into());
             }
             Err(error)=>return Err(error.into()),
         };
@@ -620,7 +620,7 @@ impl Job {
         // freshly earned actual close result consumes its exact original binding.
         if closed.validate_original(binding,&original.manifest,&original.path).is_err() {
             lock(&self.s.ledger).unsettled_charge=true;
-            return Err(Problem::unknown());
+            return Err(fs::Error::Unknown.into());
         }
         #[cfg(test)]
         if let Err(error)=self.s.at("discard-settlement") {

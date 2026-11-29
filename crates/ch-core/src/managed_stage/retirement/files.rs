@@ -40,9 +40,10 @@ impl Files<Ready> {
         self.proof.recheck_ready()?;self.bound_metadata()?;live("before_mark")?;
         let mut discarded=self.footprint.manifest.clone();discarded.phase=Phase::Discarded;
         let json=serde_json::to_vec(&discarded).map_err(|_|Error::Integrity)?;
-        self.writer.seek(SeekFrom::Start(0))?;self.writer.set_len(0)?;
-        self.writer.write_all(&json)?;self.writer.flush()?;self.writer.sync_all()?;
-        self.proof.dir.file.sync_all()?;self.bound_metadata()?;
+        self.writer.seek(SeekFrom::Start(0))?;live("before_manifest_truncate")?;self.writer.set_len(0)?;
+        live("before_manifest_write")?;self.writer.write_all(&json)?;self.writer.flush()?;
+        live("before_manifest_sync")?;self.writer.sync_all()?;
+        live("before_marked_directory_sync")?;self.proof.dir.file.sync_all()?;self.bound_metadata()?;
         if verify::read_manifest_file(&self.proof.dir)?.0!=discarded {return Err(Error::StageChanged);}
         self.proof.check_bytes()?;live("marked")?;
         Ok(self.next())
@@ -86,7 +87,7 @@ impl Files<Marked> {
         let unlinked=Fingerprint::from(self.proof.bytes.metadata()?);
         if !unlinked.same_unlinked_contents(&self.footprint.manifest.fingerprint) {return Err(Error::StageChanged);}
         self.unlinked=Some(unlinked);
-        absent(&self.proof.dir,c"bytes")?;self.proof.dir.file.sync_all()?;
+        absent(&self.proof.dir,c"bytes")?;live("before_bytes_directory_sync")?;self.proof.dir.file.sync_all()?;
         self.check_unlinked_bytes()?;self.discarded()?;live("bytes_absent")?;
         Ok(self.next())
     }
@@ -99,11 +100,11 @@ impl Files<BytesAbsent> {
         let m=self.metadata.metadata()?;
         if m.nlink()!=0 || fd::id(&self.metadata)?!=self.footprint.metadata {return Err(Error::StageChanged);}
         self.metadata_unlinked=Some(Fingerprint::from(m));
-        absent(&self.proof.dir,c"manifest.json")?;self.proof.dir.file.sync_all()?;
+        absent(&self.proof.dir,c"manifest.json")?;live("before_metadata_directory_sync")?;self.proof.dir.file.sync_all()?;
         self.check_unlinked_bytes()?;live("before_stage_unlink")?;
         // Check the original anchor immediately before removing its name.
         fd::unlink(&self.parent,&self.name,self.footprint.namespace[4],true)?;
-        self.parent.file.sync_all()?;self.removed()?;live("removed")?;
+        live("before_parent_sync")?;self.parent.file.sync_all()?;self.removed()?;live("removed")?;
         Ok(self.next())
     }
 }

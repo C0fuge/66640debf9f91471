@@ -199,19 +199,25 @@ impl Fixture {
             .clone()
     }
     async fn state(&self, app: &App, key: &str, want: &str) -> Value {
-        tokio::time::timeout(Duration::from_secs(10), async {
+        let mut last=Value::Null;
+        let result=tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 let s = self.page(app, Some(key)).await["items"][0].clone();
+                last=s.clone();
                 if s["state"] == want {
                     return s;
                 }
                 assert_ne!(s["state"], "failed", "stage failed before {want}: {s}");
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
+        }).await;
+        result.unwrap_or_else(|_| {
+            let db=app.core.open_db().unwrap();
+            let coverage=ch_db::managed_reference_coverage(db.conn());
+            panic!("stage {key} did not reach {want}: last={last}; coverage={coverage:?}")
         })
-        .await
-        .unwrap()
     }
+
 }
 struct Fixed(PathBuf);
 impl OpenFileDialog for Fixed {

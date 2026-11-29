@@ -61,8 +61,10 @@ async fn historical_receipt_does_not_open_or_remove_a_same_name_replacement() {
 
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn every_physical_edge_failure_retains_negative_identity_and_no_quota_or_source_grant() {
-    for phase in ["intent","before_mark","marked","marked_commit","before_bytes_unlink","bytes_absent",
-        "bytes_commit","before_metadata_unlink","before_stage_unlink","removed","before_close","closed","stage_commit"] {
+    for phase in ["intent","before_mark","before_manifest_truncate","before_manifest_write","before_manifest_sync",
+        "before_marked_directory_sync","marked","marked_commit","before_bytes_unlink","before_bytes_directory_sync","bytes_absent",
+        "bytes_commit","before_metadata_unlink","before_metadata_directory_sync","before_stage_unlink","before_parent_sync",
+        "removed","before_close","closed","stage_commit"] {
         let f=Fixture::new(false).await;let (directory,binding,manifest)=bound(&f).await;
         let inode=std::fs::metadata(f.stage().join("bytes")).unwrap();let metadata=std::fs::metadata(f.stage().join("manifest.json")).unwrap();
         let publisher=f.core.stage_publisher();
@@ -194,11 +196,62 @@ async fn disposal_checks_all_reference_pages_including_a_late_live_alias() {
 async fn a_known_compact_receipt_without_current_catalog_settlement_never_returns_a_fresh_charge_grant() {
     let f=Fixture::new(false).await;let (directory,binding,manifest)=bound(&f).await;
     let publisher=f.core.stage_publisher();
-    publisher.retirement_checkpoint_for_test(Arc::new(|point|if point=="before_settle" {Err(Error::Storage)} else {Ok(())}));
+    let mutations=f.core.stage_mutations();
+    publisher.retirement_checkpoint_for_test(Arc::new(move|point| {
+        if point=="before_settle" {drop(mutations.begin()?);}
+        Ok(())
+    }));
     assert!(matches!(publisher.discard_ready(&binding,manifest.clone()).await,Err(Error::Unknown)));
     assert_eq!(f.count("managed_ready_receipt"),1);assert_eq!(f.count("managed_stage_publication"),0);
     assert!(!f.stage().exists());
     assert_eq!(f.core.managed_sources().catalog().view().inode_count(),2,"failed settlement retains original negative evidence");
     assert!(matches!(publisher.discard_ready(&binding,manifest).await.unwrap(),ReadyDiscard::Historical));
     f.assert_no_admission();f.assert_no_wire();drop(binding);f.close().await;drop(directory);
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn locked_restart_after_actual_partial_removal_preserves_unknown_without_repair_or_replay() {
+    for phase in ["before_manifest_write","before_metadata_unlink","closed"] {
+        let f=Fixture::new(false).await;let (directory,binding,manifest)=bound(&f).await;
+        f.core.stage_publisher().retirement_checkpoint_for_test(Arc::new(move|point|if point==phase {Err(Error::Storage)} else {Ok(())}));
+        assert!(matches!(f.core.stage_publisher().discard_ready(&binding,manifest).await.unwrap(),ReadyDiscard::Retained));
+        let bytes=std::fs::read(f.stage().join("bytes")).ok();let metadata=std::fs::read(f.stage().join("manifest.json")).ok();
+        drop(binding);f.outbox.shutdown().await;f.core.shutdown().await;drop(directory);
+        let directory=Arc::new(DataDirectoryLock::acquire(f.temp.path()).unwrap());
+        let mut config=CoreConfig::new(f.temp.path(),f.secrets.clone());config.host=f.core.host().config().clone();
+        config.autostart=false;config.directory_lock=Some(directory);
+        let core=Core::open(config).await.unwrap();
+        assert_eq!(core.managed_sources().census(),(0,0,1));
+        assert_eq!(std::fs::read(f.stage().join("bytes")).ok(),bytes);
+        assert_eq!(std::fs::read(f.stage().join("manifest.json")).ok(),metadata);
+        assert_eq!(f.count("managed_ready_retained"),1);assert_eq!(f.count("managed_ready_receipt"),0);
+        f.assert_no_admission();f.assert_no_wire();core.shutdown().await;drop(core);f.close().await;
+    }
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn every_failed_full_edge_stops_at_earned_physical_state_without_a_fresh_result() {
+    for edge in ["intent","bytes_absent","stage_absent","compact"] {
+        let f=Fixture::new(false).await;let (directory,binding,manifest)=bound(&f).await;
+        let sql=match edge {
+            "intent"=>"CREATE TRIGGER fail_disposal_full AFTER INSERT ON managed_ready_retirement BEGIN INSERT INTO edge_deferred_fault VALUES('missing-owner'); END;".to_owned(),
+            "compact"=>"CREATE TRIGGER fail_disposal_full AFTER INSERT ON managed_ready_receipt BEGIN INSERT INTO edge_deferred_fault VALUES('missing-owner'); END;".to_owned(),
+            phase=>format!("CREATE TRIGGER fail_disposal_full AFTER UPDATE OF phase ON managed_ready_retirement WHEN NEW.phase='{phase}' BEGIN INSERT INTO edge_deferred_fault VALUES('missing-owner'); END;"),
+        };
+        f.core.open_db().unwrap().conn().execute_batch("CREATE TABLE edge_deferred_fault(owner TEXT REFERENCES account(account_id) DEFERRABLE INITIALLY DEFERRED)").unwrap();
+        f.core.open_db().unwrap().conn().execute_batch(&sql).unwrap();
+        let original=std::fs::read(f.stage().join("manifest.json")).unwrap();
+        assert!(!matches!(f.core.stage_publisher().discard_ready(&binding,manifest).await,Ok(ReadyDiscard::Fresh(_))),"{edge}");
+        assert_eq!(f.count("managed_ready_receipt"),0,"{edge}");
+        if edge=="intent" {
+            assert_eq!(std::fs::read(f.stage().join("manifest.json")).unwrap(),original);
+            assert_eq!(std::fs::read(f.stage().join("bytes")).unwrap(),b"synthetic bytes");
+        } else {
+            assert!(f.core.storage_failed(),"{edge}");
+            assert!(!f.stage().join("bytes").exists());
+            if edge=="bytes_absent" {assert!(f.stage().join("manifest.json").exists());}
+            else {assert!(!f.stage().exists());}
+        }
+        f.assert_no_admission();f.assert_no_wire();drop(binding);f.close().await;drop(directory);
+    }
 }

@@ -7,6 +7,13 @@ use std::path::Path;
 
 pub(super) fn history(tx:&Connection,issuer:&HostStorageView,owner:&AccountStorageBinding,m:&Manifest,path:&Path)->Result<Option<ReadyDiscard>> {
     issuer.check_in(tx,&owner.observation()).map_err(|_|Error::TargetChanged)?;
+    // The actual writer is exclusive: an older live journal cannot belong to
+    // another currently progressing retirement here. Do not leave its global
+    // reference fence silently active. This negative refusal triggers the real
+    // critical-failure control; locked cold startup alone may retain it safely.
+    let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM managed_ready_retirement LIMIT 1)",[],|r|r.get(0))
+        .map_err(|_|Error::Storage)?;
+    if pending {return Err(Error::Unknown);}
     let account=owner.owner();
     if account.account_id!=m.scope.account || account.plugin_id!=m.scope.plugin || account.created_at!=m.scope.account_created {
         return Err(Error::TargetChanged);
@@ -24,12 +31,10 @@ pub(super) fn history(tx:&Connection,issuer:&HostStorageView,owner:&AccountStora
             || !hex(&bn,32) || !hex(&rn,32) || version!=1 || created<0 || settled<created {return Err(Error::Integrity);}
         return Ok(Some(ReadyDiscard::Historical));
     }
-    // Pending work is never resumed using its phase. Read only bounded identity
+    // Retained work is never resumed using its phase. Read only bounded identity
     // text, and return unknown without opening the current or an old stage.
     let identity=tx.query_row("SELECT CASE WHEN length(CAST(identity_json AS BLOB))<=65536 THEN identity_json END
-        FROM managed_ready_retained WHERE stage_id=?1 OR client_id=?2 OR path=?3
-        UNION ALL SELECT CASE WHEN length(CAST(identity_json AS BLOB))<=65536 THEN identity_json END
-        FROM managed_ready_retirement WHERE stage_id=?1 OR client_id=?2 OR path=?3 LIMIT 1",
+        FROM managed_ready_retained WHERE stage_id=?1 OR client_id=?2 OR path=?3 LIMIT 1",
         params![m.stage_id,m.client_id,path.to_str()],|r|r.get::<_,Option<String>>(0)).optional().map_err(|_|Error::Storage)?;
     if let Some(identity)=identity {
         let identity=PublicationIdentity::from_persisted_json(&identity.ok_or(Error::Integrity)?)?;

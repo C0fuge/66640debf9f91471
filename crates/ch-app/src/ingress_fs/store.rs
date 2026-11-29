@@ -364,7 +364,7 @@ impl Stage {
         Ok(Self {dir,manifest,#[cfg(test)] mutations,_readers:readers})
     }
     pub(super) fn load(dir: Arc<Dir>, owner: &Owner, stage_id: &str,
-        mutations: Option<ch_core::managed_stage::StageMutations>,
+        _mutations: Option<ch_core::managed_stage::StageMutations>,
         readers:Option<Arc<ch_core::managed_stage::StageReadScope>>) -> Result<Self> {
         if dir.identity.mount != dir.parent().ok_or(Error::Integrity)?.identity.mount {
             return Err(Error::Integrity);
@@ -373,7 +373,7 @@ impl Stage {
         if manifest.stage_id != stage_id || !owner.matches(&manifest.scope) {
             return Err(Error::Integrity);
         }
-        let stage = Self { dir, manifest,#[cfg(test)] mutations,_readers:readers };
+        let stage = Self { dir, manifest,#[cfg(test)] mutations:_mutations,_readers:readers };
         if stage.manifest.phase == Phase::Ready {
             stage.check_layout()?;
             stage.check_bytes_metadata()?;
