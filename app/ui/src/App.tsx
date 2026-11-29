@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, LogIn, MessagesSquare, PanelsTopLeft, Plus, Settings } from "lucide-react";
+import { ArrowLeft, LogIn, MessagesSquare, PanelsTopLeft, Plus, Settings, UserRound } from "lucide-react";
 import type { AccountSummary, ChatSummary, CoreClient } from "./core";
 import { ChatListPane, initials } from "./components/ChatListPane";
 import { ThreadPane } from "./components/ThreadPane";
@@ -7,9 +7,10 @@ import { Composer } from "./components/Composer";
 import { useSnapshot } from "./components/useSnapshot";
 import { AddAccount, EditSettings } from "./components/accounts/AccountSettings";
 import { SignIn, supportsSignIn } from "./components/accounts/SignIn";
+import { ProfileCard, profileAvailable } from "./components/profiles/ProfileCard";
 import "./components/accounts/accounts.css";
 
-type AccountPanel = { kind: "add" } | { kind: "settings" | "auth"; id: string };
+type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile"; id: string };
 const anyChange = () => true;
 
 function accountStatus(account: AccountSummary) {
@@ -120,6 +121,9 @@ export function App({ client, missingToken = false }: { client: CoreClient; miss
           {account && platform && <>
             <button disabled={!!error} onClick={() => setPanel({ kind: "settings", id: account.accountId })} aria-label="Account settings">
               <Settings size={17} />Settings</button>
+            {platform.capabilities?.profile === true && typeof client.getOwnProfile === "function" &&
+              <button disabled={!!error || !profileAvailable(account, platform, "profile")}
+                onClick={() => setPanel({ kind: "profile", id: account.accountId })} aria-label="My profile"><UserRound size={17} />Profile</button>}
             {account.enabled && account.phase === "running" && account.state === "auth_required" && supportsSignIn(platform) &&
               <button disabled={!!error} onClick={() => setPanel({ kind: "auth", id: account.accountId })}><LogIn size={17} />Sign in</button>}
           </>}
@@ -144,6 +148,9 @@ export function App({ client, missingToken = false }: { client: CoreClient; miss
       added={id => { setChosenAccount(id); setSelection(null); setShowThread(false); closePanel(); retry(); }} />}
     {account && platform && panel?.kind === "settings" && panel.id === accountId &&
       <EditSettings key={accountId} client={client} account={account} plugin={platform} close={closePanel} />}
+    {account && platform && panel?.kind === "profile" && panel.id === accountId &&
+      <ProfileCard key={accountId} client={client} target={{ kind: "own", accountId: account.accountId }} account={account} plugin={platform}
+        available={!error && profileAvailable(account, platform, "profile")} close={closePanel} />}
     {account && platform && panel?.kind === "auth" && panel.id === accountId &&
       <SignIn key={accountId} client={client} account={account} plugin={platform} close={closePanel} />}
   </main>;

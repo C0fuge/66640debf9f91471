@@ -122,7 +122,7 @@
   vertical-align: baseline;
 }
 .thread-spoiler > span { visibility: hidden; }
-.thread-message-actions { display: flex; gap: 8px; margin-top: 5px; }
+.thread-message-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 5px; }
 .thread-message-actions button { color: var(--accent); background: transparent; border: 0; padding: 3px 5px; font-size: 12px; cursor: pointer; }
 .thread-message-actions button:disabled { color: var(--muted); cursor: default; opacity: .6; }
 .thread-message-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

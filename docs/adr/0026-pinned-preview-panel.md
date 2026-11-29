@@ -57,3 +57,13 @@ Telegram and MAX profile/contact reads were independently checked against frozen
 schemas and pinned native constructors/opcodes. No contract expansion beyond this
 App read. Light AST/Node syntax/diff checks passed; complete Rust, dependency,
 browser and build execution remains for the combined cloud batch.
+
+## Verification
+
+Integrated sourcee5bde7b/public4e2824e passed full Verify46316723398:
+655 workspace tests, native D-Bus/no-default/strict Clippy/builds/conformance,
+UI104 SDK89 fake9 MAX253 Telegram320 and eight Chromium scenarios. Exact545
+build sources matched; actual CLI/Tauri archive and success summaries checked.
+All29 screenshots compared, seven changed/new images inspected including mobile
+and concealed spoiler metadata. This accepts the preview checkpoint only; full
+pinned navigation/media actions remain pending.

@@ -46,6 +46,7 @@ function reserve(params: MediaStart, kind: "download" | "save"): MediaJob {
 }
 const unused = async () => { throw new Error("Unexpected fixture mutation"); };
 const client: CoreClient = {
+  getOwnProfile: unused, getSenderProfile: unused,
   listPinnedMessages: unused,
   startFileSelection: async () => { throw { code: "unsupported" }; },
   listFileStages: async () => ({ sessionId: "0".repeat(32), items: [], nextCursor: null, remainingRequestKeys: 4096 }),

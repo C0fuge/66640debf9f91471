@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import type { AccountSummary, ChatSummary, CoreClient, HistoryItem, HistoryPage, MediaAccess, Message, PluginSummary, ReplyOwnerContext, ThreadKey, ThreadPaneProps } from "../core";
+import type { AccountSummary, ChatSummary, CoreClient, HistoryItem, HistoryPage, MediaAccess, Message, PluginSummary, ReplyOwnerContext, ReplySelection, ThreadKey, ThreadPaneProps } from "../core";
 import { draftFor, replySelection } from "./composer/drafts";
 import { distinctItems, historyKey, messageDate, pageSize, prependPage } from "./thread/history";
 import { RichText } from "./thread/RichText";
@@ -14,6 +14,8 @@ import { PollPanel, PollSummary, type PollSelection } from "./thread/PollCard";
 import { AttachmentActions, MediaJobsPanel, type MediaSelection } from "./thread/MediaJobsPanel";
 import { ReactionPanel, ReactionSummary, type ReactionSelection } from "./thread/ReactionPanel";
 import { PinnedPanel } from "./thread/PinnedPanel";
+import { ProfileCard, profileAvailable } from "./profiles/ProfileCard";
+import { senderSelection } from "./profiles/profileRead";
 import "./thread.css";
 
 function chatKind(kind: string) {
@@ -25,14 +27,16 @@ function chatKind(kind: string) {
   }
 }
 
-function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext }: {
+function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile }: {
   thread: ThreadKey; message: Message; date: ReturnType<typeof messageDate>; showSender: boolean;
   client: CoreClient; plugin?: PluginSummary | null; disabled: boolean; select: (action: ActionSelection) => void; selectPoll: (poll: PollSelection) => void;
   mediaAccess?: MediaAccess; selectMedia: (media: MediaSelection) => void;
   selectReactions: (selection: ReactionSelection) => void;
-  ownerContext: ReplyOwnerContext | null;
+  ownerContext: ReplyOwnerContext | null; profileOwnerContext: ReplyOwnerContext | null;
+  selectProfile?: (selection: ReplySelection) => void;
 }) {
   const sender = message.direction === "out" ? "You" : message.senderName;
+  const profile = senderSelection(thread, message, profileOwnerContext);
   const reply = replySelection(thread, message, ownerContext);
   const draft = draftFor(client, thread);
   return <article className={'thread-bubble thread-bubble-' + message.direction} aria-label={sender || "Incoming message"}>
@@ -55,7 +59,8 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
       {date ? <time dateTime={date.iso}>{date.time}</time> : <span>Unknown time</span>}
       {message.direction === "out" && message.delivery && <span>{message.delivery}</span>}
     </footer>
-    <MessageActionButtons client={client} plugin={plugin} message={message} disabled={disabled} select={select} reply={reply ? () => {
+    <MessageActionButtons client={client} plugin={plugin} message={message} disabled={disabled} select={select}
+      profile={profile && selectProfile ? () => selectProfile(profile) : undefined} reply={reply ? () => {
       const current = draft.snapshot();
       if (!current.pending && !current.uncertain) draft.update({ reply, error: null });
     } : undefined} />
@@ -69,6 +74,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
 }) {
   const { thread } = chat;
   const [page, setPage] = useState<HistoryPage | null>(null);
+  const [profile, setProfile] = useState<ReplySelection | null>(null);
   const [pinned, setPinned] = useState(false);
   const latestLimit = useRef(pageSize);
   const [notice, setNotice] = useState("");
@@ -245,6 +251,12 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   }
 
   const title = chat.title || thread.chatId;
+  const canReadProfile = typeof client.getSenderProfile === "function" && profileAvailable(account, plugin, "contacts.info");
+  const profileMessage = profile && page?.items.find(item => item.kind === "message" && item.message.rowKey === profile.rowKey
+    && item.message.messageId === profile.messageId);
+  const profileCurrent = !!(profile && profileMessage?.kind === "message"
+    && senderSelection(thread, profileMessage.message, page?.ownerContext ?? null)
+    && JSON.stringify(page?.ownerContext) === JSON.stringify(profile.ownerContext));
   const canReadPins = typeof client.listPinnedMessages === "function" && plugin?.capabilities?.["pins.list"] === true
     && plugin.phase === "running" && account?.phase === "running" && account.state === "connected" && !account.reconnecting;
   const currentMedia = media?.message && page?.items.find(item => item.kind === "message" && item.message.messageId === media.message?.messageId
@@ -292,6 +304,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
                   onClick={() => { if (row.item.kind === "gap") fillGap(row.item.gapId); }}>Load missing messages</button>
                 : <>{row.day && <div className="thread-day">{row.day}</div>}
                   <Bubble thread={thread} message={row.item.message} date={row.date} showSender={row.showSender} client={client} plugin={plugin} mediaAccess={mediaAccess}
+                    profileOwnerContext={page?.ownerContext ?? null}
+                    selectProfile={canReadProfile ? setProfile : undefined}
                     ownerContext={chat.canPost === false ? null : page?.ownerContext ?? null}
                     disabled={reads.busy || !reads.subscribed || actionBusy || reloadRequired} select={setAction} selectPoll={setPoll} selectMedia={setMedia} selectReactions={setReaction} /></>}
             </div>;
@@ -305,6 +319,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
         virtual.scrollToIndex(rows.length - 1 + leading, { align: "end" });
       }}>Latest ↓</button>}
     </div>
+    {profile && <ProfileCard client={client} target={{ kind: "sender", thread, selection: profile }} account={account} plugin={plugin}
+      available={canReadProfile && profileCurrent && reads.subscribed} close={() => setProfile(null)} />}
     {pinned && <PinnedPanel client={client} thread={thread} available={canReadPins} close={() => setPinned(false)} />}
     {poll && <PollPanel selection={poll} client={client} plugin={plugin} close={() => setPoll(null)} />}
     {media && <MediaJobsPanel selection={media} client={client} plugin={plugin} account={account} mediaAccess={mediaAccess}

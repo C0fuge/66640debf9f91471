@@ -348,8 +348,16 @@ class PyMaxAdapter:
         return mapping.message(Message.model_validate(row), self.me, target.chat_id)
 
     async def recent(self, chat_id: int, limit: int) -> list:
-        rows = await self.client.fetch_history(chat_id, backward=limit)
-        return [mapping.message(row, self.me, chat_id) for row in rows]
+        # The same lifecycle epoch changes on every connect/close; retaining it
+        # prevents an old native reply from borrowing a later identity.
+        client, epoch, me = self.client, self._profile_epoch, self.me
+        if client is None or self._fatal is not None:
+            raise Unavailable("MAX history connection is unavailable")
+        rows = await client.fetch_history(chat_id, backward=limit)
+        if (self.client is not client or self._profile_epoch != epoch or self._fatal is not None
+                or type(self.me) is not type(me) or self.me != me):
+            raise Unavailable("MAX history connection changed during the read")
+        return [mapping.message(row, me, chat_id) for row in rows]
 
     async def send(self, chat_id: int, text: str, reply_to: int | None) -> Any:
         # send_message() interprets Markdown and generates a hidden cid. Use its

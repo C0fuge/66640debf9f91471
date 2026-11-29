@@ -203,6 +203,16 @@ export interface PinnedPreview {
 }
 export interface PinnedPage { thread: ThreadKey; items: PinnedPreview[]; nextCursor: string | null }
 
+export interface ProfileSummary {
+  userId: string; displayName: string;
+  firstName: string | null; lastName: string | null; username: string | null;
+  phone: string | null; bio: string | null; birthday: string | null;
+  isBlocked: boolean | null; isContact: boolean | null; isPremium: boolean | null;
+  commonChatsCount: string | null;
+  status: { state: string; lastSeenAt: Millis | null; until: Millis | null } | null;
+}
+export interface ProfileView { accountId: string; profile: ProfileSummary }
+
 export interface ReplyOwnerContext { accountId: string; sessionId: string; contextToken: string }
 export interface ReplySelection { messageId: string; rowKey: string; ownerContext: ReplyOwnerContext }
 
@@ -283,6 +293,8 @@ export interface ChatFlagContext extends InThread {
 export interface CoreOperations {
   refreshChatFlags(params: InThread): Promise<ChatFlagContext>;
   setChatFlag(params: InThread & { sessionId: string; contextToken: string; flag: ChatFlag; value: boolean }): Promise<null>;
+  getOwnProfile(params: Account): Promise<ProfileView>;
+  getSenderProfile(params: InThread & { selection: ReplySelection }): Promise<ProfileView>;
   inventory(params: Record<string, never>): Promise<Inventory>;
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;

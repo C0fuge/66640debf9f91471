@@ -219,6 +219,8 @@ pub(crate) enum Request {
         #[serde(default)]
         reply_to: Option<crate::replies::Selection>,
     },
+    GetOwnProfile {account_id:String},
+    GetSenderProfile {thread:Thread,selection:crate::replies::Selection},
     ListPinnedMessages {thread:Thread,limit:u32,cursor:Option<String>},
     EditText { thread: Thread, message_id: String, text: String, entities: Vec<Span> },
     DeleteMessages { thread: Thread, message_ids: Vec<String>, revoke: bool },

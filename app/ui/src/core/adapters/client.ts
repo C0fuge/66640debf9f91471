@@ -55,6 +55,8 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     };
   }
   return {
+    getOwnProfile: method("getOwnProfile"),
+    getSenderProfile: method("getSenderProfile"),
     inventory: method("inventory"),
     listChats: method("listChats"),
     history: method("history"),

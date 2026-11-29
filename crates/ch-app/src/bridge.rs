@@ -153,6 +153,11 @@ impl App {
                 blocking(move || Ok(projection::search(s.search(&req)?))).await
             }
             Request::EnqueueText { thread, text, entities, reply_to } => self.enqueue_text(thread,text,entities,reply_to).await,
+            Request::GetOwnProfile {account_id}=>self.pinned.own_profile(account_id).await,
+            Request::GetSenderProfile {thread,selection}=>{
+                let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
+                self.pinned.sender_profile(thread,selection,owner).await
+            },
             Request::ListPinnedMessages {thread,limit,cursor}=>self.pinned.list(thread,limit,cursor).await,
             Request::ListOutbox { thread } => {
                 self.thread(&thread).await?;

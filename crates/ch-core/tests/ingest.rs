@@ -1045,3 +1045,67 @@ fn history_page_records_cursor_and_start() {
     .unwrap();
     assert_eq!(hits.len(), 1);
 }
+
+
+#[test]
+fn folders_wholesale_omitted_or_empty_chat_ids_clear_only_their_explicit_source() {
+    for replacement in [
+        json!({"id": "f1", "title": "Work"}),
+        json!({"id": "f1", "title": "Work", "chat_ids": []}),
+    ] {
+        let ing = ingest_with_accounts(
+            &[("fake", "fake"), ("second", "fake")],
+            IngestOptions::default(),
+        );
+        let db = ing.db();
+        let initial = json!({"account_id": "fake", "folders": [
+            {"id": "f1", "title": "Work", "chat_ids": ["folder_only", "shared"]},
+            {"id": "f2", "title": "Other", "chat_ids": ["folder_only"]},
+        ]});
+        ing.apply("fake", ev("folders.synced", initial)).unwrap();
+        ing.apply("fake", ev("folders.synced", json!({"account_id": "second", "folders": [
+            {"id": "f1", "title": "Work", "chat_ids": ["folder_only"]},
+        ]}))).unwrap();
+        ing.apply("fake", ev("conversations.upsert", json!({"account_id": "fake", "conversations": [
+            conv("shared", json!({"folder_ids": ["f1"]})),
+            conv("chat_only", json!({"folder_ids": ["f1"]})),
+        ]}))).unwrap();
+        for chat in ["shared", "local_only"] {
+            ch_db::set_folder_chat(db.conn(), "fake", "f1", "fake", chat, true).unwrap();
+        }
+        let snapshot = json!({"account_id": "fake", "folders": [
+            replacement,
+            {"id": "f2", "title": "Other", "chat_ids": ["folder_only"]},
+        ]});
+        let applied = ing.apply("fake", ev("folders.synced", snapshot.clone())).unwrap();
+        assert_eq!(applied.changes, vec![Change::FoldersSynced {
+            folder_ids: vec!["f1".into(), "f2".into()],
+            removed: 0,
+        }]);
+        assert!(ch_db::folder_chats(db.conn(), "fake", "f1").unwrap().is_empty());
+        assert_eq!(ch_db::folder_members(db.conn(), "fake", "f1").unwrap(), vec![
+            ("fake".into(), "chat_only".into()),
+            ("fake".into(), "local_only".into()),
+            ("fake".into(), "shared".into()),
+        ]);
+        assert_eq!(ch_db::folder_chats(db.conn(), "fake", "f2").unwrap(), vec![
+            ("fake".into(), "folder_only".into()),
+        ]);
+        assert_eq!(ch_db::folder_chats(db.conn(), "second", "f1").unwrap(), vec![
+            ("second".into(), "folder_only".into()),
+        ]);
+
+        let before = dump(db);
+        assert!(ing.apply("fake", ev("folders.synced", snapshot)).unwrap().is_noop());
+        assert_eq!(dump(db), before, "reapplying the replacement is idempotent");
+
+        // Removing one surviving source must not reveal a stale folder contribution
+        // or mask an accidentally deleted overlapping local contribution.
+        ch_db::set_chat_platform_folders(db.conn(), "fake", "shared", &[]).unwrap();
+        assert!(ch_db::folder_members(db.conn(), "fake", "f1").unwrap()
+            .contains(&("fake".into(), "shared".into())));
+        ch_db::set_folder_chat(db.conn(), "fake", "f1", "fake", "shared", false).unwrap();
+        assert!(!ch_db::folder_members(db.conn(), "fake", "f1").unwrap()
+            .contains(&("fake".into(), "shared".into())));
+    }
+}

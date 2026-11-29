@@ -312,4 +312,30 @@ clears previews and invalidates late replies. Caption text is escaped rich text;
 spoiler attachment names/details need an explicit Reveal, reset on metadata,
 scope, account or panel changes. Text/file drafts remain independent.
 Jump-to-message navigation and media download/save from this remote-only preview
-are separately reviewed future work. The new panel awaits combined cloud gates.
+are separately reviewed future work. The preview panel passed the combined cloud gate46316723398.
+
+## Observed own and sender profiles (ADR0027)
+
+Two reads bring CoreOperations to39: `getOwnProfile({accountId})` requires
+`profile` and calls `profile.get`; `getSenderProfile({thread,selection})` requires
+`contacts.info` and calls `contacts.info`. Selection is the strict existing
+`{messageId,rowKey,ownerContext}` History selection. The sender ID comes only from
+the exact confirmed stored row under its original Accounts observation; frontend
+user IDs/names are not accepted. The row, sender, topic and generation are checked
+again after RPC. A whole-chat selection may refer to its actual topic message.
+
+Both return `{accountId,profile:ProfileSummary}` with required non-null profile.
+Summary has required userId/displayName (observed name may be empty), plus required
+nullable firstName/lastName/username/phone/bio/birthday/isBlocked/isContact/isPremium,
+commonChatsCount and status. Count is an unsigned u64 decimal string; status is
+`{state,lastSeenAt,until}|null` with signed i64 decimal-millisecond times or null.
+Only safe observations are projected; avatar paths, ext, hashes and write tokens
+are excluded. Missing or unsupported profiles fail instead of returning null.
+
+These reads share the pinned service's actual four-job pool, original Host run
+and capabilities, short metadata leases and real cancellation/shutdown settlement.
+They perform no profile/cache/outbox writes or receipts. Ghost mode allows reads.
+Cards offer explicit Refresh/Close, show literal observed text, preserve drafts
+and invalidate on account/run/History/target changes. Anonymous/channel senders
+may be unavailable; there is no inferred group fallback or photo IO. Subscription
+registration must succeed before initial or manual reads are admitted.

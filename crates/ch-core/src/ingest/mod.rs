@@ -1061,17 +1061,20 @@ impl Ingest {
                     changed = true;
                 }
             }
-            if let Some(chats) = &f.chat_ids {
-                let mut want: Vec<(String, String)> = chats
-                    .iter()
-                    .map(|c| (account_id.to_owned(), c.clone()))
-                    .collect();
-                want.sort();
-                want.dedup();
-                if ch_db::folder_chats(conn, account_id, &f.id)? != want {
-                    ch_db::set_folder_chats(conn, account_id, &f.id, &want)?;
-                    changed = true;
-                }
+            // Folder is a whole snapshot: omitted chat_ids defaults to an empty list.
+            // set_folder_chats replaces only source=folder, preserving chat/local rows.
+            let mut want: Vec<(String, String)> = f
+                .chat_ids
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(|c| (account_id.to_owned(), c.clone()))
+                .collect();
+            want.sort();
+            want.dedup();
+            if ch_db::folder_chats(conn, account_id, &f.id)? != want {
+                ch_db::set_folder_chats(conn, account_id, &f.id, &want)?;
+                changed = true;
             }
             ids.push(f.id.clone());
         }

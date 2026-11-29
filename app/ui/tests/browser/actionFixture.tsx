@@ -1,16 +1,35 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
-import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, Message, PinnedPage, PinnedPreview, PluginSummary, ThreadKey } from "../../src/core";
+import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey } from "../../src/core";
 import "../../src/styles.css";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
   capabilities: { edit: true, "send.entities": true, delete: true, "delete.for_me": false, pin: true, unpin: true } };
 const accounts: AccountSummary[] = ["Alpha", "Beta"].map(accountId => ({ accountId, label: accountId, pluginId: "fixture", enabled: true, phase: "running" as const, state: "connected", reconnecting: false }));
 const listeners = new Set<(event: CoreChange) => void>();
+let subscriptionMode: "normal" | "hold" | "error" = "normal";
+const heldSubscriptions: {resolve:()=>void;reject:(cause:unknown)=>void}[] = [];
 const calls: CoreRequest[] = [];
 const sends: CoreRequest[] = [];
 const pinnedCalls: CoreRequest[] = [];
+const profileCalls: CoreRequest[] = [];
+let nextProfile: "normal" | "hold" | "error" | "foreign" | "nullable" | "null" = "normal";
+let releaseProfile: (() => void) | undefined;
+async function profileRead(request: CoreRequest, accountId: string, kind: "owner" | "sender"): Promise<ProfileView> {
+  profileCalls.push(structuredClone(request));
+  const mode = nextProfile; nextProfile = "normal";
+  const profile: ProfileSummary = { userId: kind + "-private-id", displayName: accountId + " " + kind + " <profile>",
+    firstName: accountId, lastName: null, username: "fixture_user", phone: "+70000000000", bio: "Literal <script>alert('bio')</script> & 😀",
+    birthday: "--02-29", isBlocked: false, isContact: true, isPremium: null,
+    commonChatsCount: "18446744073709551615", status: {state:"offline",lastSeenAt:"0",until:null} };
+  if (mode === "nullable") Object.assign(profile, { displayName: "", firstName:null, username:null, phone:null, bio:null,
+    birthday:null, isBlocked:null, isContact:null, commonChatsCount:null, status:null });
+  if (mode === "hold") await new Promise<void>(resolve => { releaseProfile = resolve; });
+  if (mode === "error") throw {code:"unsupported",message:"sensitive profile fixture"};
+  if (mode === "null") return {accountId,profile:null} as unknown as ProfileView;
+  return {accountId:mode === "foreign" ? "foreign" : accountId,profile};
+}
 const pinnedAttachments = new Map<string, Attachment>();
 let nextPinned: "normal" | "hold" | "error" | "foreign" | "empty" = "normal";
 let releasePinned: (() => void) | undefined;
@@ -61,6 +80,16 @@ function pinnedPage(thread: ThreadKey, cursor: string | null): PinnedPage {
   return {thread:structuredClone(thread),items:[message],nextCursor:cursor===null?next:null};
 }
 const client: CoreClient = {
+  getOwnProfile: params => profileRead({method:"getOwnProfile",params}, params.accountId, "owner"),
+  getSenderProfile: params => {
+    const message = records.get(params.thread.accountId)?.find(row => row.rowKey === params.selection.rowKey
+      && row.messageId === params.selection.messageId);
+    if (!message || message.deleted || message.messageId.startsWith("local:")
+      || params.selection.ownerContext.accountId !== params.thread.accountId
+      || params.selection.ownerContext.sessionId !== "a".repeat(32)
+      || params.selection.ownerContext.contextToken !== (params.thread.accountId === "Alpha" ? "b" : "c").repeat(32)) throw {code:"conflict"};
+    return profileRead({method:"getSenderProfile",params}, params.thread.accountId, "sender");
+  },
   listPinnedMessages: async params => {
     pinnedCalls.push(structuredClone({method:"listPinnedMessages",params}));
     const mode=nextPinned;nextPinned="normal";
@@ -80,7 +109,12 @@ const client: CoreClient = {
   startMediaDownload: unused, startMediaSave: unused, cancelMediaJob: unused,
   listMediaJobs: async () => ({ sessionId: "fixture-session", jobs: [], nextCursor: null, remainingRequestKeys: 4096 }),
   votePoll: unused, closePoll: unused, refreshPoll: unused,
-  subscribe: async listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  subscribe: async listener => {
+    const mode=subscriptionMode;
+    if(mode === "hold") await new Promise<void>((resolve,reject)=>{heldSubscriptions.push({resolve,reject});});
+    if(mode === "error") throw Error("sensitive subscription fixture");
+    listeners.add(listener); return () => { listeners.delete(listener); };
+  },
   inventory: async () => structuredClone({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts }),
   listChats: async ({ accountId }) => [chat(accountId)],
   history: async ({ thread }) => {
@@ -116,6 +150,18 @@ const client: CoreClient = {
 };
 Object.assign(window, { actionFixture: {
   calls: () => calls, sends:()=>sends, next(mode: typeof next) { next = mode; }, release() { release?.(); release = undefined; },
+  subscriptionMode(mode:typeof subscriptionMode) {subscriptionMode=mode;},
+  pendingSubscriptions:()=>heldSubscriptions.length,
+  releaseSubscriptions(reject=false) {
+    subscriptionMode="normal";
+    for(const held of heldSubscriptions.splice(0)) {if(reject)held.reject(Error("late sensitive subscription"));else held.resolve();}
+  },
+  profileCalls:()=>profileCalls, nextProfile(mode:typeof nextProfile) {nextProfile=mode;},
+  releaseProfile() {releaseProfile?.();releaseProfile=undefined;},
+  invalidateSender(accountId:string) {
+    const message=records.get(accountId)!.find(row=>row.messageId==="outgoing")!;
+    message.deleted=true; publish(accountId);
+  },
   pinnedCalls:()=>pinnedCalls, nextPinned(mode:typeof nextPinned) {nextPinned=mode;},
   pinnedAttachment(accountId:string,name:string,hasSpoiler:boolean,bytes="7") {
     pinnedAttachments.set(accountId,{kind:"document",name,mime:"text/plain",bytes,width:null,height:null,

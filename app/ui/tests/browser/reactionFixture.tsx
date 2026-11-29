@@ -61,6 +61,7 @@ function records(accountId: string): Message[] {
 }
 const unused = async () => { throw new Error("Unexpected fixture operation"); };
 const client: CoreClient = {
+  getOwnProfile: unused, getSenderProfile: unused,
   listPinnedMessages: unused,
   startFileSelection: async () => { throw { code: "unsupported" }; },
   listFileStages: async () => ({ sessionId: "0".repeat(32), items: [], nextCursor: null, remainingRequestKeys: 4096 }),

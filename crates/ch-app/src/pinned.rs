@@ -21,6 +21,11 @@ pub(crate) struct Service {
     slots:Arc<Semaphore>,state:Mutex<State>,stop:CancellationToken,
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
+enum Job {
+    Pinned {thread:Thread,limit:u32,cursor:Option<String>},
+    OwnProfile {account_id:String},
+    SenderProfile {thread:Thread,selection:crate::replies::Selection,owner:AccountStorageObservation},
+}
 struct Target {chat:ConversationRow,topic:Option<TopicRow>}
 impl Target {
     fn capture(db:&Db,thread:&Thread)->Result<Self> {
@@ -55,6 +60,9 @@ impl Service {
         if !is_valid_id(&thread.account_id) || !is_valid_id(&thread.chat_id)
             || thread.topic_id.as_deref().is_some_and(|id|!is_valid_id(id)) || !(1..=100).contains(&limit)
             || cursor.as_ref().is_some_and(|value|value.is_empty() || value.len()>4096) {return Err(Failure::Invalid);}
+        self.admit(Job::Pinned {thread,limit,cursor}).await
+    }
+    async fn admit(self:&Arc<Self>,job:Job)->Result<Value> {
         let (send,receive)=oneshot::channel();
         {
             let mut state=self.state.lock().unwrap_or_else(|e|e.into_inner());
@@ -63,7 +71,12 @@ impl Service {
             let life=Arc::new(Life {_slot:slot,_directory:self.directory.clone()});let service=self.clone();
             state.tasks.retain(|task|!task.is_finished());
             state.tasks.push(tokio::spawn(async move {
-                let result=AssertUnwindSafe(service.work(thread,limit,cursor,life)).catch_unwind().await.unwrap_or(Err(Failure::Internal));
+                let work=async {match job {
+                    Job::Pinned {thread,limit,cursor}=>service.work(thread,limit,cursor,life).await,
+                    Job::OwnProfile {account_id}=>service.own_profile_work(account_id,life).await,
+                    Job::SenderProfile {thread,selection,owner}=>service.sender_profile_work(thread,selection,owner,life).await,
+                }};
+                let result=AssertUnwindSafe(work).catch_unwind().await.unwrap_or(Err(Failure::Internal));
                 let _=send.send(result);
             }));
         }
@@ -89,29 +102,22 @@ impl Service {
                 Ok(())
             };
             check()?;let value=f(&db)?;
-            #[cfg(test)] if _phase=="projection" && let Some(hook)=&hook {hook("projected");}
+            #[cfg(test)] if let Some(hook)=&hook {
+                if _phase=="projection" {hook("projected");}
+                if _phase=="profile_projection" {hook("profile_projected");}
+            }
             check()?;tx.commit().map_err(ch_db::Error::from)?;Ok(value)
         }).await
     }
-    fn live(&self,owner:&AccountStorageObservation,run:&CancellationToken,caps:&Arc<Capabilities>)->Result<()> {
+    fn live(&self,owner:&AccountStorageObservation,run:&CancellationToken,caps:&Arc<Capabilities>,capability:&str)->Result<()> {
         if self.stop.is_cancelled() || owner.is_revoked() || run.is_cancelled()
             || !self.core.host().plugin_state(&owner.owner().plugin_id).and_then(|state|state.capabilities().cloned())
-                .is_some_and(|current|Arc::ptr_eq(&current,caps) && current.has("pins.list")) {return Err(Failure::Unavailable);}
+                .is_some_and(|current|Arc::ptr_eq(&current,caps) && current.has(capability)) {return Err(Failure::Unavailable);}
         Ok(())
     }
-    async fn work(&self,thread:Thread,limit:u32,cursor:Option<String>,life:Arc<Life>)->Result<Value> {
-        let owner=self.core.accounts().storage_observation_for(&thread.account_id).await?;
-        let plugin=owner.owner().plugin_id.clone();
-        let caps=self.core.host().plugin_state(&plugin).and_then(|state|state.capabilities().cloned()).ok_or(Failure::Unavailable)?;
-        if !caps.has("pins.list") {return Err(Failure::Unsupported);}
-        let run=self.core.host().running_account_token(&plugin,&thread.account_id).ok_or(Failure::Unavailable)?;
-        self.live(&owner,&run,&caps)?;
-        let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;
-        let scope=thread.clone();let target=self.read("capture",life.clone(),binding,move|db|Target::capture(db,&scope)).await?;
-        self.live(&owner,&run,&caps)?;
-        let params=PinsListParams {account_id:thread.account_id.clone(),chat_id:thread.chat_id.clone(),topic_id:thread.topic_id.clone(),limit,cursor};
+    async fn call_read(&self,plugin:&str,method:&'static str,params:Value,run:&CancellationToken)->Result<Value> {
         let cancel=run.child_token();
-        let request=self.core.host().call_raw(&plugin,"pins.list",serde_json::to_value(params).map_err(|_|Failure::Invalid)?,Some(cancel.clone()));
+        let request=self.core.host().call_raw(plugin,method,params,Some(cancel.clone()));
         tokio::pin!(request);
         let raw=tokio::select! {biased;
             // Cancel is a request, not transport settlement. Keep the actual
@@ -119,8 +125,22 @@ impl Service {
             _=self.stop.cancelled()=>{cancel.cancel();request.as_mut().await},
             result=request.as_mut()=>result,
         }.map_err(|error|Failure::from(&error))?;
+        Ok(raw)
+    }
+    async fn work(&self,thread:Thread,limit:u32,cursor:Option<String>,life:Arc<Life>)->Result<Value> {
+        let owner=self.core.accounts().storage_observation_for(&thread.account_id).await?;
+        let plugin=owner.owner().plugin_id.clone();
+        let caps=self.core.host().plugin_state(&plugin).and_then(|state|state.capabilities().cloned()).ok_or(Failure::Unavailable)?;
+        if !caps.has("pins.list") {return Err(Failure::Unsupported);}
+        let run=self.core.host().running_account_token(&plugin,&thread.account_id).ok_or(Failure::Unavailable)?;
+        self.live(&owner,&run,&caps,"pins.list")?;
+        let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;
+        let scope=thread.clone();let target=self.read("capture",life.clone(),binding,move|db|Target::capture(db,&scope)).await?;
+        self.live(&owner,&run,&caps,"pins.list")?;
+        let params=PinsListParams {account_id:thread.account_id.clone(),chat_id:thread.chat_id.clone(),topic_id:thread.topic_id.clone(),limit,cursor};
+        let raw=self.call_read(&plugin,"pins.list",serde_json::to_value(params).map_err(|_|Failure::Invalid)?,&run).await?;
         #[cfg(test)] self.at("reply");
-        self.live(&owner,&run,&caps)?;
+        self.live(&owner,&run,&caps,"pins.list")?;
         let page:PinsListResult=serde_json::from_value(raw).map_err(|_|Failure::Internal)?;
         if page.messages.len()>limit as usize || page.next_cursor.as_ref().is_some_and(|value|value.is_empty() || value.len()>4096) {return Err(Failure::Internal);}
         let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;let scope=thread.clone();
@@ -141,7 +161,7 @@ impl Service {
             }
             Ok(json!({"thread":scope,"items":items,"nextCursor":page.next_cursor}))
         }).await?;
-        self.live(&owner,&run,&caps)?;Ok(value)
+        self.live(&owner,&run,&caps,"pins.list")?;Ok(value)
     }
     #[cfg(test)]
     fn at(&self,phase:&str) {
@@ -153,3 +173,6 @@ impl Service {
 #[cfg(test)]
 #[path="pinned_tests.rs"]
 mod tests;
+
+#[path="profile_cards.rs"]
+mod profile_cards;

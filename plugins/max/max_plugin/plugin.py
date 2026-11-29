@@ -445,6 +445,8 @@ class MaxPlugin(Plugin):
     @method("messages.fetch_recent")
     async def recent(self, account: Account, params: T.MessagesFetchRecentParams) -> dict:
         state = self._ready(account)
+        adapter, generation = state.adapter, state.generation
+        me = getattr(adapter, "me", None)
         chat = numeric_id(params.chat_id, "chat_id")
         if params.topic_id is not None:
             raise NotSupported("MAX topic history is not implemented")
@@ -456,8 +458,17 @@ class MaxPlugin(Plugin):
             if params.cursor != cursor:
                 raise InvalidParams("Cursor does not belong to this MAX account and chat", field="cursor")
             raise NotSupported("MAX history continuation cannot be proven from timestamp-only pages; gap remains open")
+        def current() -> None:
+            if (account.data.get("max") is not state or not account.running or account.state != "connected"
+                    or not state.ready or state.revoked or state.fatal is not None
+                    or adapter is None or state.adapter is not adapter or state.generation != generation
+                    or type(getattr(adapter, "me", None)) is not type(me) or adapter.me != me):
+                raise Unavailable("MAX history account changed during the read")
+
         try:
-            rows = await state.adapter.recent(chat, params.limit)
+            current()
+            rows = await adapter.recent(chat, params.limit)
+            current()
         except Exception as exc:
             raise failure(exc) from None
         if any(row.chat_id != params.chat_id for row in rows):

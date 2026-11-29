@@ -1,0 +1,8 @@
+.profile-card { overflow: auto; }
+.profile-card h3 { font-size: 1.1rem; overflow-wrap: anywhere; }
+.profile-context { color: var(--muted); overflow-wrap: anywhere; }
+.profile-fields { margin: 0; }
+.profile-fields > div { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.profile-fields dt { font-size: .8rem; color: var(--muted); }
+.profile-fields dd { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.profile-card footer { display: flex; gap: 8px; flex-wrap: wrap; padding: 15px 22px; }

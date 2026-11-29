@@ -4,18 +4,17 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `5639acb`, public `c4d3ad5`,
-[Verify46313636422](https://github.com/C0fuge/66640debf9f91471/actions/runs/46313636422).
-646 workspace tests and all required gates passed; exact535 sources, actual
-binaries/summaries and26 images checked. Telegram pinned-message paging is
-integrated with original-run cursors, bounded native reads and honest short-page
-continuation. App36; Telegram44/120 (76 pending). The matching App37 preview panel
-and Telegram/MAX profile/contact read pairs form the current isolated cloud
-candidate, with delegated backend/UI work, independent reviews and one combined
-push/CI. These additions are not production until the complete gate passes. Folder semantics need a precise
-amendment; no partial metadata list is advertised as complete membership.
-Basic text replies and the managed Source/Ready lifecycle remain verified.
-The full application remains unfinished.
+Latest verified production source: `e5bde7b`, public `4e2824e`,
+[Verify46316723398](https://github.com/C0fuge/66640debf9f91471/actions/runs/46316723398).
+655 workspace tests and all required gates passed; exact545 sources, actual
+binaries/summaries and29 images checked (seven changed/new images inspected).
+App37 includes read-only pinned previews. Telegram46/120 (74 pending) and MAX
+have verified fresh self/contact profile reads. Matching App39 profile cards are
+under isolated implementation and cross-review, not production. Pinned navigation
+and preview media IO remain pending. Folder semantics need a precise amendment;
+no partial metadata list is advertised as complete membership. Basic text replies
+and the managed Source/Ready lifecycle remain verified. The full application is
+unfinished; a method count is not a completion percentage.
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 
 | Area | Release status | Required result |

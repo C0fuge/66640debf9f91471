@@ -74,6 +74,8 @@ class OfflineClient:
         self.closed.set()
 
     async def recent(self, chat_id, limit):
+        if self.scenario == "recent-generation":
+            self.account.data["max"].generation += 1
         if chat_id == 99:
             return []
         return [self.msg("20", "old"), self.msg("22", "new"), self.msg("21", "middle")][:limit]
