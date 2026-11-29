@@ -66,3 +66,11 @@ original namespace/stage remains independently named and charged. Never forget
 that metadata inode. Missing/moved byte origins and ambiguous origins always
 veto; a missing original stage also vetoes, including its old manifest negatives.
 This does not solve later Source catalog settlement or free any old inode.
+
+Gate46298243488 exposed two older regression assumptions. Preserve the four-job
+reservation bound with one actual allocator and three real scoped FD readers;
+fifth allocation still refuses before input checkpoint or a new stage. Input
+Drop now probes /proc to require all actual output descriptors closed, verifies
+its own outer accounting is still alive, then closes admission and preserves the
+known Ready receipt. These align stricter serialization/input lifetime without
+weakening no-allocation, real FD closure or known-commit checks.

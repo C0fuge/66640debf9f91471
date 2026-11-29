@@ -264,26 +264,33 @@ async fn actual_core_copy_reservations_bound_real_workers_before_allocating_more
     let f=Fixture::new(false).await;
     let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
     let original:Manifest=serde_json::from_slice(&std::fs::read(f.stage().join("manifest.json")).unwrap()).unwrap();
-    let mut callers=Vec::new();let mut releases=Vec::new();
-    for index in 10..14 {
-        let description=crate::managed_stage::CopyDescription {stage_id:format!("{index:032x}"),scope:original.scope.clone(),
-            created:1,name:"new.bin".into(),size:5,limit:1024};
-        let (release,hook,entered)=pause("copied");releases.push(release);
-        let publisher=f.core.stage_publisher().clone();let owner=binding.retain_binding();
-        callers.push(tokio::spawn(async move {
-            publisher.copy(owner,description,memory_copy(b"exact"),move|count| {
-                if count==5 {hook("copied");}Ok(())
-            }).await
-        }));
+    let mut releases=Vec::new();let mut readers=Vec::new();
+    let description=crate::managed_stage::CopyDescription {stage_id:format!("{:032x}",10),scope:original.scope.clone(),
+        created:1,name:"new.bin".into(),size:5,limit:1024};
+    let (release,hook,entered)=pause("copied");releases.push(release);
+    let publisher=f.core.stage_publisher().clone();let owner=binding.retain_binding();
+    let caller=tokio::spawn(async move {publisher.copy(owner,description,memory_copy(b"exact"),move|count| {
+        if count==5 {hook("copied");}Ok(())
+    }).await});
+    entered.await.unwrap();
+    // The global capacity snapshot permits one actual allocator. Three other
+    // real counted FD readers occupy the remaining existing owned-job slots.
+    for _ in 0..3 {
+        let jobs=f.core.managed_sources().copy_jobs();let mutations=f.core.stage_mutations();let path=f.stage().join("bytes");
+        let (release,hook,entered)=pause("reader");releases.push(release);
+        readers.push(tokio::spawn(async move {jobs.run(move|| {
+            let _readers=mutations.read_scope().unwrap();let file=std::fs::File::open(path).unwrap();
+            hook("reader");drop(file);
+        }).await}));
         entered.await.unwrap();
     }
     let description=crate::managed_stage::CopyDescription {stage_id:"f".repeat(32),scope:original.scope,
         created:1,name:"overflow.bin".into(),size:5,limit:1024};
-    assert!(matches!(f.core.stage_publisher().copy(binding.retain_binding(),description,memory_copy(b"exact"),|_|Ok(())).await,
-        Err(crate::managed_stage::Error::Busy)));
+    assert!(matches!(f.core.stage_publisher().copy(binding.retain_binding(),description,memory_copy(b"exact"),
+        |_|panic!("full reservations must refuse before allocation")).await,Err(crate::managed_stage::Error::Busy)));
     assert!(!f.core.host().config().upload_dir("owner").join("f".repeat(32)).exists());
     for release in releases {release.release();}
-    for caller in callers {caller.await.unwrap().unwrap();}
+    caller.await.unwrap().unwrap();for reader in readers {reader.await.unwrap().unwrap();}
     drop(binding);f.close().await;
 }
 
@@ -1468,6 +1475,7 @@ async fn cancelled_catalog_waiter_and_interrupted_drain_keep_actual_metadata_fd_
 }
 
 struct CloseAfterActualCopy {
+    output:std::path::PathBuf,
     input:MemoryCopy,
     sources:Arc<crate::managed_sources::ManagedSources>,
 }
@@ -1483,7 +1491,11 @@ impl Drop for CloseAfterActualCopy {
         // Real input ownership ends AFTER the actual Core copy body returned.
         // Its output descriptors must already be closed; no synthetic success
         // or caller-supplied closure flag can substitute this native gate check.
-        assert!(self.sources.catalog().exclude_readers_for_test().is_ok());
+        assert!(std::fs::read_dir("/proc/self/fd").unwrap().filter_map(|entry|
+            std::fs::read_link(entry.ok()?.path()).ok()).all(|path|!path.starts_with(&self.output)),
+            "all actual output byte/metadata/stage/flock descriptions must already be closed");
+        assert!(self.sources.catalog().exclude_readers_for_test().is_err(),
+            "outer actual input accounting must survive through this destructor");
         self.sources.close();
     }
 }
@@ -1495,7 +1507,7 @@ async fn known_copy_receipt_survives_reader_admission_closing_after_actual_outpu
         chat:"chat".into(),topic:None};
     let result=f.core.stage_publisher().copy(binding,crate::managed_stage::CopyDescription {
         stage_id:STAGE.into(),scope,created:1,name:"known.bin".into(),size:15,limit:1024,
-    },CloseAfterActualCopy {input:memory_copy(b"synthetic bytes"),sources:f.core.managed_sources()},|_|Ok(())).await.unwrap();
+    },CloseAfterActualCopy {output:f.stage(),input:memory_copy(b"synthetic bytes"),sources:f.core.managed_sources()},|_|Ok(())).await.unwrap();
     assert_eq!(result.stage_id,STAGE);assert!(result.phase==Phase::Ready);
     assert!(matches!(f.core.stage_mutations().read_scope(),Err(crate::managed_stage::Error::Cancelled)));
     assert_eq!(std::fs::read(f.stage().join("bytes")).unwrap(),b"synthetic bytes");
