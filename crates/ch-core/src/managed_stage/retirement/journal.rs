@@ -11,7 +11,7 @@ pub(super) fn history(tx:&Connection,issuer:&HostStorageView,owner:&AccountStora
     // another currently progressing retirement here. Do not leave its global
     // reference fence silently active. This negative refusal triggers the real
     // critical-failure control; locked cold startup alone may retain it safely.
-    let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM managed_ready_retirement LIMIT 1)",[],|r|r.get(0))
+    let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM managed_ready_retirement LIMIT 1) OR EXISTS(SELECT 1 FROM managed_source_retirement LIMIT 1)",[],|r|r.get(0))
         .map_err(|_|Error::Storage)?;
     if pending {return Err(Error::Unknown);}
     let account=owner.owner();

@@ -186,3 +186,13 @@ Source records veto capacity and account removal; critical FULL failure probes
 include pending Source journals. Actual native fixture tests exercise each cold
 phase and normal-durability/foreign-owner/budget refusal. Source cleanup worker
 and resource release remain inactive.
+
+### Root review: historical-aware active outbox IDs
+
+Before active-row compaction, actual insert_outbox must choose a checked positive
+ID above both indexed active outbox IDs and immutable Sent-history outbox IDs
+inside its existing reference-write savepoint. Caller IDs stay ignored. Earlier
+schema versions without history retain ordinary insertion; missing history in a
+version that requires it refuses insertion. Exhausted signed IDs refuse without
+a queued row or reference residue. This changes no public API shape or logical
+Sent lookup and never recreates an active operation from historical JSON.

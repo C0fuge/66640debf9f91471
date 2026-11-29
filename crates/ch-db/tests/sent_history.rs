@@ -79,3 +79,35 @@ fn sent_history_upgrade_reapply_and_failed_upgrade_are_atomic() {
  assert!(bad.migrate_to(10).is_err());assert_eq!(bad.schema_version().unwrap(),9);
  assert_eq!(bad.conn().query_row("SELECT count(*) FROM sqlite_master WHERE name='managed_sent_lineage'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
 }
+
+fn queued(client:&str)->ch_db::OutboxRow {
+ ch_db::OutboxRow {id:999,account_id:"owner".into(),chat_id:"chat".into(),client_id:client.into(),
+ kind:"send_text".into(),method:"messages.send".into(),params:serde_json::json!({"text":"synthetic"}),..Default::default()}
+}
+#[test]
+fn actual_insertion_skips_compacted_history_ids_and_preserves_old_schema_behavior() {
+ let db=Db::open_in_memory().unwrap();let c=db.conn();setup(c);
+ for n in 1..=300 {seed(c,n);insert(c,n,None).unwrap();}
+ c.execute("DELETE FROM outbox",[]).unwrap();
+ let next=ch_db::insert_outbox(c,&queued("new-operation")).unwrap();assert_eq!(next,301);
+ assert!(ch_db::get_outbox(c,300).unwrap().is_none());assert_eq!(ch_db::get_outbox(c,next).unwrap().unwrap().client_id,"new-operation");
+ assert_eq!(c.query_row("SELECT count(*) FROM managed_sent_receipt",[],|r|r.get::<_,i64>(0)).unwrap(),300);
+ assert_eq!(ch_db::insert_outbox(c,&queued("following-operation")).unwrap(),302);
+ let tmp=tempfile::tempdir().unwrap();let old=Db::open_unmigrated(tmp.path().join("old.db")).unwrap();old.migrate_to(9).unwrap();setup(old.conn());
+ assert_eq!(ch_db::insert_outbox(old.conn(),&queued("old-schema")).unwrap(),1);
+}
+#[test]
+fn exhausted_or_unavailable_history_refuses_without_new_active_rows_or_dirty_reference_state() {
+ for mode in ["exhausted","missing"] {
+  let db=Db::open_in_memory().unwrap();let c=db.conn();setup(c);seed(c,1);insert(c,1,None).unwrap();c.execute("DELETE FROM outbox",[]).unwrap();
+  if mode=="exhausted" {
+   // Corrupt only isolated descriptive metadata to exercise the numeric bound.
+   c.execute_batch("DROP TRIGGER managed_sent_immutable;").unwrap();
+   c.execute("UPDATE managed_sent_receipt SET outbox_id=?1",[i64::MAX]).unwrap();
+  } else {c.execute("DROP TABLE managed_sent_receipt",[]).unwrap();}
+  let before=ch_db::managed_reference_coverage(c).unwrap();
+  assert!(ch_db::insert_outbox(c,&queued("refused-operation")).is_err(),"{mode}");
+  assert_eq!(c.query_row("SELECT count(*) FROM outbox",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+  assert_eq!(ch_db::managed_reference_coverage(c).unwrap(),before);assert!(c.is_autocommit());
+ }
+}

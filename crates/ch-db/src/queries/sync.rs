@@ -44,10 +44,11 @@ fn outbox_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OutboxRow> {
 /// Enqueue an item (`id` ignored; `state` forced to `queued`). Returns the rowid.
 pub fn insert_outbox(conn: &Connection, o: &OutboxRow) -> Result<i64> {
     let write = RefWrite::begin(conn)?;
+    let allocated = next_outbox_id(conn)?;
     conn.prepare_cached(
-        "INSERT INTO outbox (account_id, chat_id, topic_id, client_id, kind, method, params_json, state, attempts,
+        "INSERT INTO outbox (id, account_id, chat_id, topic_id, client_id, kind, method, params_json, state, attempts,
             next_attempt_at, echo_message_id, created_at, updated_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,0,?9,?10,?11,?11)",
+         VALUES (?12,?1,?2,?3,?4,?5,?6,?7,?8,0,?9,?10,?11,?11)",
     )?
     .execute(params![
         o.account_id,
@@ -60,11 +61,29 @@ pub fn insert_outbox(conn: &Connection, o: &OutboxRow) -> Result<i64> {
         outbox_state::QUEUED,
         o.next_attempt_at,
         o.echo_message_id,
-        o.created_at
+        o.created_at,
+        allocated
     ])?;
     let id = conn.last_insert_rowid();
     write.finish(RefConsumer::Outbox, id)?;
     Ok(id)
+}
+
+// The existing savepoint keeps the indexed maxima and insertion in the same
+// snapshot. Concurrent writers may refuse Busy; no random ROWID fallback or
+// historical item can become a new queued operation.
+fn next_outbox_id(conn:&Connection)->Result<i64> {
+    let active:Option<i64>=conn.query_row("SELECT max(id) FROM outbox",[],|r|r.get(0))?;
+    let history:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='managed_sent_receipt')",[],|r|r.get(0))?;
+    let historical=if history {
+        conn.query_row("SELECT max(outbox_id) FROM managed_sent_receipt",[],|r|r.get::<_,Option<i64>>(0))?.unwrap_or(0)
+    } else {
+        let version:i64=conn.query_row("PRAGMA user_version",[],|r|r.get(0))?;
+        if version>=10 {return Err(crate::Error::Invalid("required Sent history is unavailable".into()));}
+        0
+    };
+    active.unwrap_or(0).max(historical).max(0).checked_add(1)
+        .ok_or_else(||crate::Error::Invalid("outbox operation IDs exhausted".into()))
 }
 
 /// One item.
