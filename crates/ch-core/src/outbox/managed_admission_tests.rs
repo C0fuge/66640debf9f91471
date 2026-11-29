@@ -1602,6 +1602,7 @@ async fn actual_native_observation_survives_canonical_sql_refusal_without_replay
         let echo=ch_db::get_message_by_id(db.conn(),item.echo_message_id.unwrap()).unwrap().unwrap();
         assert_eq!(echo.message_id,format!("local:{}",item.client_id));assert_eq!(echo.delivery.as_deref(),Some("failed"));
         assert_eq!(f.count("message"),1,"the rejected projection is rolled back");
+        assert_eq!(f.count("managed_sent_receipt"),0,"failed canonical projection is not Sent history");
         assert_eq!(db.conn().query_row("SELECT state FROM managed_producer",[],|r|r.get::<_,String>(0)).unwrap(),"unresolved");
         assert_eq!(std::fs::read_to_string(f.temp.path().join("wire.closed")).unwrap(),"True");
         assert_eq!(std::fs::read(f.stage().join("bytes")).unwrap(),b"synthetic bytes");

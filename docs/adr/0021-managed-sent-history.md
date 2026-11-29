@@ -75,3 +75,17 @@ or native observation. SQLite-only schema tests exercise exact lineage, immutabl
 history/collisions/owner cascade, >256 independent logical receipts, bounded
 malformed reads and upgrade/reapply/failure. Real data and sessions remain out of
 all tests; heavy checks run only in Actions. Full gates/artifacts before promotion.
+
+The version1 DTO requires every nullable field to be present (explicit null is
+preserved), and the reader rejects non-object roots and unknown fields. Indexed
+SQL CASE bounds apply before text allocation. The outbox-ID collision guard also
+blocks automatic rowid reuse after future compaction: that later collector must
+pair removal with a separately reviewed historical-aware allocator. This scope
+never deletes active outbox rows in production, so allocation behavior is unchanged.
+
+Initial gate46293735703 passed all new Core/DB history cases and UI/Python/browser
+checks. It found two existing App regressions, fixed without weakening their
+assertions: logical history is not an active outbox row, and the historical
+identity guard must allow actual no-op extraction updates used by bounded
+reference backfill. Real identity changes still refuse. Existing16-file Ready
+removal assertions remain unchanged; add a direct SQL no-op regression check.

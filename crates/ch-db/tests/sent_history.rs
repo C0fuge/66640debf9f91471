@@ -40,6 +40,7 @@ fn sent_metadata_requires_exact_lineage_and_preserves_immutable_identity() {
  assert!(insert(c,1,Some((col,value))).is_err(),"{col}");
  }
  insert(c,1,None).unwrap();
+ assert_eq!(c.execute("UPDATE outbox SET params_json=params_json",[]).unwrap(),1,"bounded reference backfill must retain its real no-op extraction write");
  assert!(c.execute("UPDATE managed_sent_receipt SET settled_at=settled_at",[]).is_err());
  assert!(c.execute("DELETE FROM managed_sent_receipt",[]).is_err());
  assert!(c.execute("UPDATE outbox SET client_id='replacement'",[]).is_err());

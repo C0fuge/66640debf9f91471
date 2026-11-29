@@ -338,6 +338,17 @@ impl Service {
                 self.outbox
                     .get_matching_admission(owner, &b.manifest.client_id, &r)
                     .map_err(Failure::from)
+            }).and_then(|item|match item {
+                None=>Ok(None),
+                Some(item)=>{
+                    // Logical immutable delivery history proves admission, but
+                    // must not claim an active outbox row still exists.
+                    let present:bool=lock(&self.db).conn().query_row("SELECT EXISTS(SELECT 1 FROM outbox
+                        WHERE id=?1 AND client_id=?2 AND account_id=?3 AND chat_id=?4 AND topic_id IS ?5)",
+                        rusqlite::params![item.id,item.client_id,item.account_id,item.chat_id,item.topic_id],|r|r.get(0))
+                        .map_err(ch_db::Error::from)?;
+                    Ok(Some(present))
+                }
             });
         let mut l = lock(&self.ledger);
         let Some(current) = l.entries.get_mut(&n).filter(|r| {
@@ -346,9 +357,9 @@ impl Service {
             return;
         };
         let reason = match matching {
-            Ok(Some(_)) => {
+            Ok(Some(present)) => {
                 current.proven = true;
-                current.outbox_row = Some("present");
+                current.outbox_row = Some(if present {"present"} else {"missing"});
                 None
             }
             Ok(None) => {

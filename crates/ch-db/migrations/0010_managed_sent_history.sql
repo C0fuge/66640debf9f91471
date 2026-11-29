@@ -66,4 +66,7 @@ WHEN EXISTS(SELECT 1 FROM managed_sent_receipt WHERE client_id=NEW.client_id OR 
 BEGIN SELECT RAISE(ABORT,'Sent history excludes outbox reuse'); END;
 CREATE TRIGGER IF NOT EXISTS managed_sent_outbox_identity BEFORE UPDATE OF client_id,account_id,chat_id,topic_id,kind,method,params_json,id ON outbox
 WHEN EXISTS(SELECT 1 FROM managed_sent_receipt WHERE client_id=OLD.client_id OR outbox_id=OLD.id OR client_id=NEW.client_id OR outbox_id=NEW.id)
+ AND (OLD.client_id IS NOT NEW.client_id OR OLD.account_id IS NOT NEW.account_id OR OLD.chat_id IS NOT NEW.chat_id
+ OR OLD.topic_id IS NOT NEW.topic_id OR OLD.kind IS NOT NEW.kind OR OLD.method IS NOT NEW.method
+ OR OLD.params_json IS NOT NEW.params_json OR OLD.id IS NOT NEW.id)
 BEGIN SELECT RAISE(ABORT,'Sent history excludes outbox identity replacement'); END;

@@ -317,6 +317,8 @@ async fn explicit_claim_sends_only_reviewed_bytes_and_recovery_survives_row_dele
     let recovered = f.page(&app, None).await;
     assert_eq!(recovered["items"][0]["state"], "enqueued");
     assert_eq!(recovered["items"][0]["outboxRow"], "missing");
+    assert_eq!(app.outbox.get_by_client_id(cid).unwrap().unwrap().state,ch_core::outbox::OutboxState::Sent,
+        "missing active row preserves actual logical delivery history");
     assert!(recovered["items"][0]["requestKey"].is_null());
     assert_eq!(f.calls().len(), 1);
     app.shutdown().await;

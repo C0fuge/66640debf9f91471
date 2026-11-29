@@ -8,21 +8,29 @@ struct SentV1 {
     id:i64,
     account_id:String,
     chat_id:Id,
+    #[serde(deserialize_with="Deserialize::deserialize")]
     topic_id:Option<Id>,
     client_id:String,
     kind:OutboxKind,
     state:OutboxState,
     attempts:u32,
+    #[serde(deserialize_with="Deserialize::deserialize")]
     next_attempt_at:Option<Millis>,
+    #[serde(deserialize_with="Deserialize::deserialize")]
     last_error:Option<ErrorObject>,
+    #[serde(deserialize_with="Deserialize::deserialize")]
     echo_message_id:Option<i64>,
+    #[serde(deserialize_with="Deserialize::deserialize")]
     result_message_ids:Option<Vec<Id>>,
+    #[serde(deserialize_with="Deserialize::deserialize")]
     done_bytes:Option<i64>,
+    #[serde(deserialize_with="Deserialize::deserialize")]
     total_bytes:Option<i64>,
     created_at:Millis,
     updated_at:Millis,
 }
 impl SentV1 {
+    #[cfg(target_os="linux")]
     fn capture(item:OutboxItem)->Self {Self {version:1,
         id:item.id,
         account_id:item.account_id,
@@ -79,7 +87,9 @@ pub(super) fn read(conn:&rusqlite::Connection,client:&str)->Result<Option<Receip
     let Some(raw)=raw else {return Ok(None);};
     let values:serde_json::Value=serde_json::from_str(&raw.ok_or(OutboxError::AdmissionConflict)?)?;
     let string=|i:usize|values[i].as_str().ok_or(OutboxError::AdmissionConflict);
-    let snapshot:SentV1=serde_json::from_str(string(11)?)?;
+    let snapshot_value:serde_json::Value=serde_json::from_str(string(11)?)?;
+    if !snapshot_value.is_object() {return Err(OutboxError::AdmissionConflict);}
+    let snapshot:SentV1=serde_json::from_value(snapshot_value)?;
     if snapshot.version!=1 {return Err(OutboxError::AdmissionConflict);}
     let item=snapshot.item();
     let params:serde_json::Value=serde_json::from_str(string(8)?)?;

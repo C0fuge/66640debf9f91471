@@ -46,7 +46,8 @@ async fn malformed_or_oversized_history_never_becomes_absence_or_fresh_admission
  let original:String=db.conn().query_row("SELECT item_json FROM managed_sent_receipt",[],|r|r.get(0)).unwrap();
  // Damage only isolated descriptive SQL, never manufacture a successful callback.
  db.conn().execute_batch("DROP TRIGGER managed_sent_immutable; PRAGMA ignore_check_constraints=ON;").unwrap();
- for bad in ["{}".to_owned(),"[]".to_owned()," ".repeat(131073),
+ let mut missing:serde_json::Value=serde_json::from_str(&original).unwrap();missing.as_object_mut().unwrap().remove("last_error");
+ for bad in ["{}".to_owned(),"[]".to_owned()," ".repeat(131073),missing.to_string(),
      original.replace("\"version\":1","\"version\":2"),original.replace("\"state\":\"sent\"","\"state\":\"queued\"")] {
      db.conn().execute("UPDATE managed_sent_receipt SET item_json=?1",[bad]).unwrap();
      assert!(f.outbox.get_by_client_id(&f.client).is_err());

@@ -109,7 +109,8 @@ impl StagePublisher {
                 OR EXISTS(SELECT 1 FROM managed_source WHERE stage_id=?1 OR path=?2)
                 OR EXISTS(SELECT 1 FROM managed_ready_receipt WHERE stage_id=?1 OR path=?2)
                 OR EXISTS(SELECT 1 FROM managed_ready_retirement WHERE stage_id=?1 OR path=?2)
-                OR EXISTS(SELECT 1 FROM managed_ready_retained WHERE stage_id=?1 OR path=?2)",
+                OR EXISTS(SELECT 1 FROM managed_ready_retained WHERE stage_id=?1 OR path=?2)
+                OR EXISTS(SELECT 1 FROM managed_sent_receipt WHERE stage_id=?1 OR path=?2)",
                 rusqlite::params![stage,path.to_str()],|r|r.get(0)).map_err(|_|Error::Storage)?;
             if previous {return Err(Error::Integrity);}
             issuer.check_in(tx,&observed).map_err(|_|Error::TargetChanged)?;
@@ -177,7 +178,8 @@ impl StagePublisher {
             let historical:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM managed_source WHERE stage_id=?1 OR path=?2 OR client_id=?3)
                 OR EXISTS(SELECT 1 FROM managed_ready_receipt WHERE stage_id=?1 OR path=?2 OR client_id=?3)
                 OR EXISTS(SELECT 1 FROM managed_ready_retirement WHERE stage_id=?1 OR path=?2 OR client_id=?3)
-                OR EXISTS(SELECT 1 FROM managed_ready_retained WHERE stage_id=?1 OR path=?2 OR client_id=?3)",
+                OR EXISTS(SELECT 1 FROM managed_ready_retained WHERE stage_id=?1 OR path=?2 OR client_id=?3)
+                OR EXISTS(SELECT 1 FROM managed_sent_receipt WHERE stage_id=?1 OR path=?2 OR client_id=?3)",
                 rusqlite::params![m.stage_id,identity.path().to_str(),m.client_id],|row|row.get(0)).map_err(|_|Error::Storage)?;
             if historical {return Err(Error::Integrity);}
             tx.execute("INSERT INTO managed_stage_publication(stage_id,nonce,client_id,account_id,plugin_id,
