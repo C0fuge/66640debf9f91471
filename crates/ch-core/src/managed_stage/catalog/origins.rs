@@ -45,8 +45,15 @@ impl Origins {
         self.bytes=self.bytes-old+observed.charge().expect("bounded ambiguity record");
         self.entries.insert(inode,observed);lost
     }
-    #[cfg(test)]
     pub(super) fn get(&self,inode:&Inode)->Option<&Observation> {self.entries.get(inode)}
+    pub(super) fn for_stage<'a>(&'a self,key:&'a StageKey)->impl Iterator<Item=(&'a Inode,&'a Observation)> {
+        self.entries.iter().filter(move|(_,entry)|matches!(entry,Observation::At(location) if &location.key==key))
+    }
+    pub(super) fn settle_exact(&mut self,inode:Inode,expected:&Observation)->bool {
+        if self.entries.get(&inode)!=Some(expected) {return false;}
+        let removed=self.entries.remove(&inode).expect("matched original observation");
+        self.bytes-=removed.charge().expect("bounded recorded observation");true
+    }
     #[cfg(test)]
     pub(super) fn len(&self)->usize {self.entries.len()}
 }

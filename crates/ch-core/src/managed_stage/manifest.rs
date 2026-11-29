@@ -106,6 +106,11 @@ impl From<Metadata> for Fingerprint {
     }
 }
 impl Fingerprint {
+    pub(super) fn same_unlinked_contents(&self, original:&Self)->bool {
+        self.dev==original.dev && self.ino==original.ino && self.mode==original.mode
+            && self.uid==original.uid && self.gid==original.gid && self.links==0
+            && self.size==original.size && self.mtime==original.mtime && self.mtime_nsec==original.mtime_nsec
+    }
     pub fn staged(&self) -> bool {
         self.mode == libc::S_IFREG | 0o400
             && self.uid == uid()

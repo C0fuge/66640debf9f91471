@@ -131,6 +131,10 @@ impl Dir {
     pub fn fd(&self) -> RawFd {
         self.file.as_raw_fd()
     }
+    // Actual parent anchor only; private to this namespace implementation.
+    pub(super) fn parent_anchor(&self) -> Result<(Arc<Dir>, CString)> {
+        self.parent.clone().ok_or(Error::Integrity)
+    }
     pub fn child(self: &Arc<Self>, name: &CStr, policy: Policy) -> io::Result<Arc<Self>> {
         let access = if matches!(policy, Policy::Any) {
             libc::O_PATH

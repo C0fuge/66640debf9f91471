@@ -1623,3 +1623,6 @@ mod startup_retained_tests;
 
 #[path = "managed_storage_failure_tests.rs"]
 mod storage_failure_tests;
+
+#[path = "managed_ready_discard_tests.rs"]
+mod ready_discard_tests;

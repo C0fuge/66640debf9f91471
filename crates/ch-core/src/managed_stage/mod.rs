@@ -14,6 +14,8 @@ pub use readers::StageReadScope;
 mod copy;
 pub use copy::{CopyDescription,CopyInput};
 mod publisher;
+mod retirement;
+pub use retirement::{ReadyDiscard,ClosedReadySelection};
 pub use publisher::StagePublisher;
 pub use mutations::{StageMutations, StageMutation};
 pub(crate) use claim::PreparedStageClaim;

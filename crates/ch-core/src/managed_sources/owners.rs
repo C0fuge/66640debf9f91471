@@ -33,6 +33,18 @@ struct Closing { original:AccountStorageObservation, anchor:Option<AccountRootId
 pub(crate) struct OwnerBarriers(Arc<Mutex<State>>,Arc<PrivateByteCatalog>);
 
 impl OwnerBarriers {
+    // Negative-only handoff from actual owned retirement. Never removes a Source
+    // or authorizes reads/dispatch, and overflow closes rather than loses denies.
+    pub(crate) fn retain_unknown(&self,binding:&crate::runtime::AccountStorageBinding,stage:&str) {
+        let mut state=self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let root=binding.observation().namespace().to_owned();
+        if !crate::managed_stage::manifest::hex(stage,32)
+            || state.recovered.get(stage).is_some_and(|old|old!=&root)
+            || (!state.recovered.contains_key(stage)
+                && state.pending.len()+state.records.len()+state.recovered.len()>=RECORDS)
+        {state.stopped=true;return;}
+        state.recovered.insert(stage.to_owned(),root);
+    }
     pub(super) fn new(catalog:Arc<PrivateByteCatalog>) -> Self { Self(Arc::new(Mutex::new(State::default())),catalog) }
     pub(crate) fn take_dispatch(&self,client:&str) -> Result<SourceInput,Error> {
         let mut state=self.0.lock().unwrap_or_else(PoisonError::into_inner);

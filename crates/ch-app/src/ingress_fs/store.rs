@@ -523,28 +523,16 @@ impl Stage {
         if proof.manifest() != &self.manifest { return Err(Error::StageChanged); }
         Ok(Verified { stage: self.clone(), handles: Verification::Core(Box::new(proof)) })
     }
-    /// Production Ready discard first verifies actual protected birth through
-    /// this Core's publisher. Legacy Ready without that fact remains retained.
-    pub fn discard_bound_ready(&self,owner:&ch_core::runtime::AccountStorageBinding,
-        publisher:&ch_core::managed_stage::StagePublisher,
-        unreferenced:impl FnOnce(&Manifest,&Path)->Result<bool>)->Result<()> {
-        let verified=self.verify_bound(owner,super::MAX_BYTES,|_|Ok(()))?;
-        let Verification::Core(proof)=&verified.handles else {return Err(Error::Integrity);};
-        tokio::runtime::Handle::current().block_on(publisher.check_unadmitted_ready(proof))?;
-        self.current()?;
-        drop(verified);
-        // Reacquire the actual flock and recheck the original manifest/inode.
-        // Any intervening Ready -> Claimed transition causes this to refuse.
-        self.discard_ready(unreferenced)
-    }
     /// proof must check absence of the fixed outbox row AND rule out other
     /// stored references under the single-writer invariant. Ambiguity retains.
+    #[cfg(test)]
     pub fn discard_ready(
         &self,
         proof: impl FnOnce(&Manifest, &Path) -> Result<bool>,
     ) -> Result<()> {
         self.discard_ready_with(proof, |file, _| file.sync_all())
     }
+    #[cfg(test)]
     pub(super) fn discard_ready_with(
         &self,
         proof: impl FnOnce(&Manifest, &Path) -> Result<bool>,

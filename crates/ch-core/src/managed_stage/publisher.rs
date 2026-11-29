@@ -8,20 +8,24 @@ mod aliases;
 mod retirement_check;
 #[cfg(test)]
 type AliasCheckpoint=Arc<dyn Fn(&str)+Send+Sync>;
+#[cfg(test)]
+pub(super) type RetirementCheckpoint=Arc<dyn Fn(&str)->Result<()>+Send+Sync>;
 
 /// Copying service issued by the actual Core. Caller loss cannot release the
 /// actual worker's input descriptor, binding or bounded drain reservation.
 /// Protected publication never substitutes a live verifier or reader closure.
 #[derive(Clone)]
 pub struct StagePublisher {
-    issuer:HostStorageView,jobs:Arc<OwnedJobs>,proofs:ManagedProofWriter,protection:ProtectedInputs,
+    pub(super) issuer:HostStorageView,pub(super) jobs:Arc<OwnedJobs>,pub(super) proofs:ManagedProofWriter,pub(super) protection:ProtectedInputs,
     #[cfg(test)] alias_checkpoint:Arc<std::sync::Mutex<Option<AliasCheckpoint>>>,
+    #[cfg(test)] pub(super) retirement_checkpoint:Arc<std::sync::Mutex<Option<RetirementCheckpoint>>>,
 }
 
 pub(super) enum PublicationWriteError {Refused(Error),Unknown}
 impl StagePublisher {
     pub(crate) fn for_core(issuer:HostStorageView,jobs:Arc<OwnedJobs>,proofs:ManagedProofWriter,protection:ProtectedInputs)->Self {
-        Self {issuer,jobs,proofs,protection,#[cfg(test)] alias_checkpoint:Default::default()}
+        Self {issuer,jobs,proofs,protection,#[cfg(test)] alias_checkpoint:Default::default(),
+            #[cfg(test)] retirement_checkpoint:Default::default()}
     }
 
     pub(crate) fn close(&self) {self.jobs.close();}
@@ -195,7 +199,7 @@ impl StagePublisher {
 
 }
 
-fn check_unadmitted(tx:&rusqlite::Connection,issuer:&HostStorageView,
+pub(super) fn check_unadmitted(tx:&rusqlite::Connection,issuer:&HostStorageView,
     observed:&crate::runtime::AccountStorageObservation,stopped:&tokio_util::sync::CancellationToken,
     identity:&super::PublicationIdentity)->Result<()> {
     issuer.check_in(tx,observed).map_err(|_|Error::TargetChanged)?;
@@ -212,7 +216,7 @@ fn check_unadmitted(tx:&rusqlite::Connection,issuer:&HostStorageView,
 }
 
 // A stale/dirty indexed hit is still a veto. Absence remains no permission.
-fn check_indexed_veto(tx:&rusqlite::Connection,identity:&super::PublicationIdentity)->Result<()> {
+pub(super) fn check_indexed_veto(tx:&rusqlite::Connection,identity:&super::PublicationIdentity)->Result<()> {
     let fingerprint=&identity.manifest().fingerprint;
     let dev=i64::try_from(fingerprint.dev).map_err(|_|Error::Integrity)?;
     let ino=i64::try_from(fingerprint.ino).map_err(|_|Error::Integrity)?;

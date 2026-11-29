@@ -96,7 +96,7 @@ impl StagePublisher {
         let pinned=Pinned::open(owner,identity)?;
         self.alias_walk_pinned(&writer,pinned)
     }
-    pub(super) fn check_aliases_excluded(&self,writer:&crate::runtime::ExclusiveProof<'_>,
+    pub(in crate::managed_stage) fn check_aliases_excluded(&self,writer:&crate::runtime::ExclusiveProof<'_>,
         owner:AccountStorageBinding,identity:PublicationIdentity,excluded:&Arc<stage::readers::StageExclusion>)->Result<()> {
         let readers=owner.stage_mutations()?.catalog.read_excluded(excluded)?;
         self.alias_walk_pinned(writer,Pinned::open_counted(owner,identity,readers)?)

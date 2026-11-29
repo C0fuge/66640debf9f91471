@@ -123,6 +123,20 @@ pub(crate) struct ExclusiveProof<'writer> {
 }
 #[cfg(target_os="linux")]
 impl ExclusiveProof<'_> {
+    // Fixed bounded metadata repair on this SAME reserved FULL connection. The
+    // helper owns its transaction; never call it inside with_transaction.
+    pub(crate) fn backfill_step(&self)->Result<ch_db::ManagedBackfill,ManagedProofError> {
+        if self.thread!=std::thread::current().id() || !self.references.belongs_to(&self.inner.references) {
+            return Err(ManagedProofError::TaskFailed);
+        }
+        let ingest=self.inner.ingest.lock().unwrap_or_else(PoisonError::into_inner);
+        if !ingest.db().conn().is_autocommit() {return Err(ManagedProofError::ActiveTransaction);}
+        let connection=self.inner.db.lock().unwrap_or_else(PoisonError::into_inner);
+        let db=connection.as_ref().ok_or(ManagedProofError::DurabilityUnavailable)?;
+        if !db.conn().is_autocommit() {return Err(ManagedProofError::ActiveTransaction);}
+        db.require_full_sync()?;
+        Ok(ch_db::backfill_managed_references(db.conn())?)
+    }
     pub(crate) fn belongs_to(&self,queue:&super::reference_queue::ReferenceQueue)->bool {
         self.thread==std::thread::current().id() && self.references.belongs_to(queue)
     }

@@ -8,6 +8,7 @@
 mod origins;
 mod scan;
 mod inputs;
+mod retirement;
 pub(crate) use inputs::ExternalInputs;
 #[cfg(test)]
 mod tests;
@@ -30,7 +31,7 @@ struct StageKey { account: Vec<u8>, stage: Vec<u8> }
 pub(crate) enum StageKind { Ready, Claimed, Consumed, Discarded, Unknown }
 
 /// Negative close-owner evidence, not a declaration that any reader has settled.
-#[derive(Clone)]
+#[derive(Clone,PartialEq,Eq)]
 pub(crate) struct LegacyCandidate {
     key: StageKey,
     directory: Option<Inode>,
@@ -224,7 +225,13 @@ impl PrivateByteCatalog {
     }
 
     fn refresh_with(&self, before_scan: impl FnOnce(), after_scan: impl FnOnce()) -> Result<CatalogView> {
-        let _readers=self.read_scope()?;
+        self.refresh_counted(self.read_scope()?,before_scan,after_scan)
+    }
+    pub(super) fn refresh_excluded(&self,excluded:&Arc<super::readers::StageExclusion>)->Result<CatalogView> {
+        self.refresh_counted(self.read_excluded(excluded)?,||{},||{})
+    }
+    fn refresh_counted(&self,_readers:super::StageReadScope,
+        before_scan:impl FnOnce(),after_scan:impl FnOnce())->Result<CatalogView> {
         let epoch = {
             let mut state = self.lock();
             if state.closed { return Err(Error::Cancelled); }

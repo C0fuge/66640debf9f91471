@@ -14,6 +14,9 @@ impl InputScope {
 #[derive(Clone)]
 pub(crate) struct ProtectedInputs(crate::managed_sources::OwnerBarriers);
 impl ProtectedInputs {
+    pub(crate) fn retain_unknown(&self,binding:&crate::runtime::AccountStorageBinding,stage:&str) {
+        self.0.retain_unknown(binding,stage);
+    }
     pub(super) fn attached(barriers:crate::managed_sources::OwnerBarriers)->Self {Self(barriers)}
     pub(crate) fn check(&self,binding:&crate::runtime::AccountStorageBinding)->crate::managed_stage::Result<()> {
         self.0.check_creation(binding).map_err(|_|crate::managed_stage::Error::TargetChanged)

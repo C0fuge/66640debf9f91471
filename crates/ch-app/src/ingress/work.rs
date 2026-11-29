@@ -1,4 +1,4 @@
-use super::storage::{budget, unreferenced};
+use super::storage::budget;
 use super::*;
 use crate::SaveDialogError;
 use futures_util::FutureExt;
@@ -413,14 +413,16 @@ impl Job {
             let _slot = slot;
             j.check(&life)?;
             j.check(&current)?;
-            let store = j.s.store()?;
-            let a = j.s.fs_owner(&j.owner);
             match action {
                 Action::Choose(_) => {
+                    let store=j.s.store()?;let a=j.s.fs_owner(&j.owner);
                     j.copy(&store, &a, source.ok_or(fs::Error::UnsafeSource)?, &life, binding)
                 }
-                Action::Send(i) => j.admit(&store, &a, &i, &life, &binding),
-                Action::Discard => j.discard(&store, &a, &life, &binding),
+                Action::Send(i) => {
+                    let store=j.s.store()?;let a=j.s.fs_owner(&j.owner);
+                    j.admit(&store, &a, &i, &life, &binding)
+                },
+                Action::Discard => j.discard(&life, &binding),
             }
         })
         .await
@@ -598,45 +600,32 @@ impl Job {
         });
         Ok(())
     }
-    fn discard(&self, store: &fs::Store, owner: &fs::Owner, life: &CancellationToken,
+    fn discard(&self, life: &CancellationToken,
         binding:&ch_core::runtime::AccountStorageBinding) -> Work<()> {
         self.check(life)?;
-        // Veto an already-live reader before opening this worker's own Stage.
-        // This point inspection is no later cleanup/closure permission: all
-        // existing final Ready/reference/FS checks remain below.
-        tokio::runtime::Handle::current().block_on(self.s.core.stage_publisher()
-            .check_retirement_window(binding,self.stage.clone()))?;
-        self.check(life)?;
-        let stage = self.stage(store, owner)?;
-        let db = self.s.core.open_db().map_err(|_| fs::Error::Storage)?;
-        let mut tx = None;
-        let mut refused = false;
-        let result = stage.discard_bound_ready(binding,self.s.core.stage_publisher(),|m, path| {
-            self.check(life)?;
-            self.s
-                .current_owner(&self.owner)
-                .map_err(|_| fs::Error::TargetChanged)?;
-            tx = Some(db.transaction().map_err(|_| fs::Error::Storage)?);
-            let safe = unreferenced(&db, m, path)?;
-            refused = !safe;
-            Ok(safe)
-        });
-        drop(tx);
-        #[cfg(test)]
-        let result = result.and_then(|()| self.s.at("discard-settlement"));
+        let original=self.entry().bound.ok_or(fs::Error::Integrity)?;
+        let result=tokio::runtime::Handle::current().block_on(self.s.core.stage_publisher()
+            .discard_ready(binding,original.manifest.clone()));
         self.s.inventory_changed();
-        if matches!(result, Err(fs::Error::Unknown)) {
-            lock(&self.s.ledger).unsettled_charge = true;
+        let closed=match result {
+            Ok(ch_core::managed_stage::ReadyDiscard::Fresh(closed))=>closed,
+            Ok(ch_core::managed_stage::ReadyDiscard::Historical|ch_core::managed_stage::ReadyDiscard::Retained)
+                | Err(fs::Error::Unknown)=>{
+                lock(&self.s.ledger).unsettled_charge=true;
+                return Err(Problem::unknown());
+            }
+            Err(error)=>return Err(error.into()),
+        };
+        // Even successful logical history cannot free this selection. Only the
+        // freshly earned actual close result consumes its exact original binding.
+        closed.validate_original(binding,&original.manifest,&original.path)?;
+        #[cfg(test)]
+        if let Err(error)=self.s.at("discard-settlement") {
+            lock(&self.s.ledger).unsettled_charge=true;
+            return Err(error.into());
         }
-        if refused {
-            return Err(Problem::new("conflict", "unavailable"));
-        }
-        result?;
         self.update(|e| {
-            e.state = State::Cancelled;
-            e.problem = None;
-            e.bound = None;
-            e.intent = None;
+            e.state = State::Cancelled;e.problem = None;e.bound = None;e.intent = None;
         });
         Ok(())
     }
