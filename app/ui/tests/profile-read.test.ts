@@ -64,7 +64,7 @@ test("profile reads wait for active subscription, including explicit Refresh whi
   let subscribed!:(stop:()=>void)=>void, listener!:Parameters<CoreClient["subscribe"]>[0], calls=0, stopped=0;
   const client={getOwnProfile:async()=>{++calls;return view();},subscribe:(accept:typeof listener)=>{
     listener=accept;return new Promise<()=>void>(resolve=>{subscribed=resolve;});
-  }} as CoreClient;
+  }} as unknown as CoreClient;
   const session=profileRead(client,target);
   const watch=watchProfile(client,target,session,()=>{},()=>true);
   await watch.read();assert.equal(calls,0);assert.equal(watch.snapshot().watching,false);
@@ -88,7 +88,7 @@ test("rejected profile subscription disables initial and explicit reads without 
 test("disposed profile watch ignores late rejection and unsubscribes late successful setup",async()=>{
   for(const rejectLate of [true,false]) {
     let settle!:(stop:()=>void)=>void,reject!:(cause:unknown)=>void,calls=0,changes=0,stops=0;
-    const client={getOwnProfile:async()=>{++calls;return view();},subscribe:()=>new Promise<()=>void>((resolve,fail)=>{settle=resolve;reject=fail;})} as CoreClient;
+    const client={getOwnProfile:async()=>{++calls;return view();},subscribe:()=>new Promise<()=>void>((resolve,fail)=>{settle=resolve;reject=fail;})} as unknown as CoreClient;
     const session=profileRead(client,target),watch=watchProfile(client,target,session,()=>{++changes;},()=>true);
     watch.dispose();const before=changes;
     if(rejectLate)reject(Error("late old subscription"));else settle(()=>{++stops;});
