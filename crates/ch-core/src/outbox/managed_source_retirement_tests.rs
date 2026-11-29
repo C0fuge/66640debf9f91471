@@ -159,7 +159,9 @@ async fn another_actual_consumer_slot_vetoes_cleanup_until_it_is_really_removed(
  assert_eq!(f.count("managed_source"),1);assert_eq!(f.count("managed_source_retirement"),0);
  assert_eq!(std::fs::read(f.stage().join("bytes")).unwrap(),b"synthetic bytes");
  let scans=hashing.load(std::sync::atomic::Ordering::Acquire);assert!(scans>0);
+ let revision:i64=db.conn().query_row("SELECT revision FROM managed_ref_clock WHERE singleton=1",[],|r|r.get(0)).unwrap();
  tokio::time::sleep(Duration::from_millis(600)).await;
+ assert_eq!(db.conn().query_row("SELECT revision FROM managed_ref_clock WHERE singleton=1",[],|r|r.get::<_,i64>(0)).unwrap(),revision,"this interval must actually have unchanged reference metadata");
  assert_eq!(hashing.load(std::sync::atomic::Ordering::Acquire),scans,"unchanged veto metadata must not rehash the file on scheduler ticks");
  db.conn().execute("DELETE FROM message_version WHERE id=?1",[version]).unwrap();drop(db);cleaned(&f,STAGE).await;
  assert_eq!(f.count("managed_sent_receipt"),1);f.close().await;drop(directory);

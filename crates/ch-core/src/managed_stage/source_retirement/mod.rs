@@ -49,7 +49,7 @@ impl StagePublisher {
             let coverage=if !coverage.complete || coverage.dirty {writer.backfill_step().map_err(proof_error)?.coverage} else {coverage};
             if !coverage.complete || coverage.dirty || coverage.blocked {return Err(Error::Busy);}
             super::retirement::consumers::check(&writer)?;live("consumers_checked")?;
-            let revision=refs::aliases(&writer,&original,&proof,live)?;
+            let revision=refs::aliases(&writer,&original,&proof,&mut retry_revision,live)?;
             catalog.refresh_excluded(&excluded)?;live("catalog_refreshed")?;
             let files=files::Files::open(proof,&original)?;
             let ticket=catalog.prepare_source(files.proof(),files.metadata())?;

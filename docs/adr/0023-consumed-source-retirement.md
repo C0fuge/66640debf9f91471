@@ -304,3 +304,13 @@ formats remain unchanged; no new tables, grants, DTOs or operations. Actual
 rollback rolls back the clock too. Test11->12 upgrade/reapply, real typed version
 removal, rollback and preservation of other reference rows. This revision remains
 a negative scheduling/consistency hint, never closure or resource authority.
+
+### Actual deferred-hash regression gate
+
+Gate46308141734 passed every functional case except the new unchanged-graph
+hash-count assertion (four callbacks instead of two). Early canonical metadata
+can predate reference backfill; remember the actual known inspected alias-page
+revision even when a physical alias veto returns Busy. This is a negative-only
+scheduling output, never a scan/reader/closure grant. Preserve the same live
+walk and all per-page revision checks. The regression also independently checks
+that the reference clock really remained unchanged during its observed interval.

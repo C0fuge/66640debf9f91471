@@ -56,7 +56,7 @@ pub(super) fn check(conn:&Connection,original:&NativeRetirement)->Result<()> {
 }
 
 pub(super) fn aliases(writer:&ExclusiveProof<'_>,original:&NativeRetirement,proof:&VerifiedStageBinding,
-    mut live:impl FnMut(&str)->Result<()>)->Result<i64> {
+    observed_revision:&mut Option<i64>,mut live:impl FnMut(&str)->Result<()>)->Result<i64> {
     let (manifest,metadata)=super::super::verify::read_manifest_file(&proof.dir)?;
     if manifest!=*proof.manifest() {return Err(Error::StageChanged);}
     let metadata_id=super::super::fd::id(&metadata)?;
@@ -82,7 +82,9 @@ pub(super) fn aliases(writer:&ExclusiveProof<'_>,original:&NativeRetirement,proo
             }
             Ok((current,rows))
         }).map_err(proof_error)??;
-        revision=Some(current);if rows.is_empty() {break;}
+        // Negative retry scheduling remembers the actual inspected page,
+        // including a later alias veto; early metadata may predate backfill.
+        revision=Some(current);*observed_revision=Some(current);if rows.is_empty() {break;}
         for entry in rows {
             live("alias_probe")?;
             if !owned(original,&entry)? {
