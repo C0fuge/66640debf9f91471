@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CoreClient, HistoryItem, Message, OutboxItem, ThreadKey } from "../src/core";
-import { changeOutbox, draftFor, checkAcceptance, sendDraft } from "../src/components/composer/drafts";
+import { changeOutbox, draftFor, checkAcceptance, sendDraft, replySelection } from "../src/components/composer/drafts";
 import { distinctItems, messageDate, prependPage } from "../src/components/thread/history";
 import { watchLocalHistory } from "../src/components/thread/historySignal";
 
@@ -14,14 +14,54 @@ function item(target: ThreadKey): OutboxItem {
 function msg(rowKey: string, messageId = rowKey): HistoryItem {
   const message: Message = {
     rowKey, messageId, topicId: null, direction: "out", senderName: null,
-    sentAt: "0", text: null, entities: [], mediaKind: null, edited: false, deleted: false, delivery: null,
+    sentAt: "0", text: null, entities: [], mediaKind: null, edited: false, deleted: false, delivery: null, replyTo: null,
   };
   return { kind: "message", message };
 }
 
+const ownerContext = { accountId: thread.accountId, sessionId: "a".repeat(32), contextToken: "b".repeat(32) };
+function selectedReply() {
+  const row = msg("1");
+  assert.equal(row.kind, "message");
+  if (row.kind !== "message") throw new Error("Expected fixture message");
+  return replySelection(thread, row.message, ownerContext)!;
+}
+test("reply selection requires an exact topic and original history context", () => {
+  const row=msg("1");if(row.kind!=="message")throw new Error("fixture");
+  assert.ok(selectedReply());
+  for (const message of [{...row.message,topicId:"other"},{...row.message,deleted:true},
+    {...row.message,messageId:"local:echo"},{...row.message,delivery:"sending"}]) {
+    assert.equal(replySelection(thread,message,ownerContext),null);
+  }
+  assert.equal(replySelection(thread,row.message,null),null);
+  assert.equal(replySelection(thread,row.message,{...ownerContext,accountId:"other"}),null);
+});
+test("reply admission sends only selected identity and preserves edits after a delayed receipt", async () => {
+  let accept!:(value:OutboxItem)=>void;
+  const core=client({enqueueText:params=>{
+    assert.deepEqual(params.replyTo,{messageId:"1",rowKey:"1",ownerContext});
+    assert.equal("preview" in params.replyTo!,false);
+    return new Promise(resolve=>{accept=resolve;});
+  }});
+  const entry=draftFor(core,thread);entry.update({text:"body",reply:selectedReply()});
+  const pending=sendDraft(entry,core,thread,async()=>assert.fail("unexpected reconcile"));
+  entry.update({text:"body changed"});entry.update({text:"body"});
+  accept(item(thread));await pending;
+  assert.equal(entry.snapshot().text,"body");assert.ok(entry.snapshot().reply);
+  entry.update({reply:null});assert.equal(entry.snapshot().text,"body");
+});
+test("unknown reply acceptance retains target and draft without automatic replay", async () => {
+  let sends=0;const core=client({enqueueText:async()=>{++sends;throw {code:"unavailable",outcomeUnknown:true};}});
+  const entry=draftFor(core,thread);entry.update({text:"body",reply:selectedReply()});
+  await sendDraft(entry,core,thread,async()=>{entry.update({uncertain:"review"});});
+  await sendDraft(entry,core,thread,async()=>assert.fail("must not replay"));
+  assert.equal(sends,1);assert.equal(entry.snapshot().text,"body");assert.ok(entry.snapshot().reply);
+  assert.equal(draftFor(core,topic).snapshot().reply,null);
+});
+
 test("prepend removes a crossed gap and adopts the current ID for an overlapping local row", () => {
   const gap: HistoryItem = { kind: "gap", gapId: "1" };
-  const items = prependPage({ items: [msg("1"), msg("2", "final")], moreOlder: false, moreNewer: true },
+  const items = prependPage({ items: [msg("1"), msg("2", "final")], moreOlder: false, moreNewer: true, ownerContext: null },
     [gap, msg("2", "provisional"), msg("3")]);
   assert.deepEqual(items, [msg("1"), msg("2", "final"), msg("3")]);
   assert.deepEqual(distinctItems([gap, gap, msg("1")]), [gap, msg("1")]);
@@ -67,7 +107,7 @@ test("a lost reply requires successful cached reads and a separate choice before
       ++reads;
       assert.deepEqual(p.window, { kind: "latest" });
       if (!available) throw { code: "unavailable" };
-      return { items: [], moreOlder: false, moreNewer: false };
+      return { items: [], moreOlder: false, moreNewer: false, ownerContext: null };
     },
   });
   const stop = watchLocalHistory(core, thread, () => { notifications++; });
@@ -135,7 +175,7 @@ test("malformed or foreign text acceptance retains the draft and never automatic
     const core = client({
       enqueueText: async () => { sends++; return acceptance as unknown as OutboxItem; },
       listOutbox: async () => [],
-      history: async () => ({ items: [], moreOlder: false, moreNewer: false }),
+      history: async () => ({ items: [], moreOlder: false, moreNewer: false, ownerContext: null }),
     });
     const draft = draftFor(core, thread);
     draft.update({ text: "keep the exact body" });
@@ -167,7 +207,7 @@ test("explicit unknown admission with an internal code blocks duplicate clicks t
   const core = client({
     enqueueText: async () => { sends++; throw { code: "internal", outcomeUnknown: true, message: "sensitive fixture" }; },
     listOutbox: async () => { reads++; await reading; return []; },
-    history: async () => ({ items: [], moreOlder: false, moreNewer: false }),
+    history: async () => ({ items: [], moreOlder: false, moreNewer: false, ownerContext: null }),
   });
   const draft = draftFor(core, thread);
   draft.update({ text: "keep" });

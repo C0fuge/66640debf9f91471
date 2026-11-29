@@ -10,7 +10,7 @@ const receipt: MediaJob = { id: "job", sessionId: "session", requestKey: "intent
 const page: MediaJobPage = { sessionId: "session", jobs: [], nextCursor: null, remainingRequestKeys: 4096 };
 const message: Message = { rowKey: "1", messageId: "same-message", topicId: "42", direction: "out", senderName: null,
   sentAt: "0", text: "Caption", entities: [], mediaKind: "document", attachment: { kind: "document", name: "fixture.bin",
-    mime: null, bytes: "7", width: null, height: null, durationSeconds: null, hasSpoiler: false }, edited: false, deleted: false, delivery: null };
+    mime: null, bytes: "7", width: null, height: null, durationSeconds: null, hasSpoiler: false }, edited: false, deleted: false, delivery: null, replyTo: null };
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", capabilities: { "media.download": true }, authMethods: [], settingsSchema: null };
 const account: AccountSummary = { accountId: "a", pluginId: "fixture", label: null, enabled: true, phase: "running", state: "connected", reconnecting: false };
 const core = (methods: Partial<CoreClient>) => methods as CoreClient;
@@ -112,7 +112,7 @@ test("offline native saving is separate from downloading; provider false and pro
   const client = core({ startMediaDownload: async () => receipt, startMediaSave: async () => ({ ...receipt, kind: "save" }) });
   assert.deepEqual(mediaPermissions(client, plugin, account, { saveCopy: false }, message), { download: true, save: false });
   assert.deepEqual(mediaPermissions(client, { ...plugin, phase: "stopped", capabilities: null }, { ...account, phase: "stopped" }, { saveCopy: true }, message), { download: false, save: true });
-  for (const value of [{ ...message, deleted: true }, { ...message, messageId: "local:echo" }, { ...message, delivery: "failed" },
+  for (const value of [{ ...message, deleted: true }, { ...message, messageId: "local:echo" }, { ...message, delivery: "failed", replyTo: null },
     { ...message, attachment: { ...message.attachment!, bytes: "2147483649" } }]) {
     assert.deepEqual(mediaPermissions(client, plugin, account, { saveCopy: true }, value), { download: false, save: false });
   }

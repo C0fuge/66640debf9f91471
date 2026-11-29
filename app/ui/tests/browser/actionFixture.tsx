@@ -9,15 +9,16 @@ const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor
 const accounts = ["Alpha", "Beta"].map(accountId => ({ accountId, label: accountId, pluginId: "fixture", enabled: true, phase: "running" as const, state: "connected", reconnecting: false }));
 const listeners = new Set<(event: CoreChange) => void>();
 const calls: CoreRequest[] = [];
+const sends: CoreRequest[] = [];
 let next: "normal" | "unknown" | "hold" = "normal";
 let release: (() => void) | undefined;
 let historyAvailable = true;
 const records = new Map<string, Message[]>();
 for (const account of accounts) {
   records.set(account.accountId, [
-    { rowKey: "1", messageId: "outgoing", topicId: null, direction: "out", senderName: null, sentAt: "0", text: account.accountId + " original 😀", entities: [{ type: "bold", offset: 0, length: 5 }], mediaKind: null, edited: false, deleted: false, delivery: "sent" },
-    { rowKey: "2", messageId: "incoming", topicId: "topic-1", direction: "in", senderName: "Fixture sender", sentAt: "1", text: account.accountId + " incoming", entities: [], mediaKind: null, edited: false, deleted: false, delivery: null },
-    { rowKey: "3", messageId: "local:fixture", topicId: null, direction: "out", senderName: null, sentAt: "2", text: "Provisional", entities: [], mediaKind: null, edited: false, deleted: false, delivery: "sending" },
+    { rowKey: "1", messageId: "outgoing", topicId: null, direction: "out", senderName: null, sentAt: "0", text: account.accountId + " original 😀", entities: [{ type: "bold", offset: 0, length: 5 }], mediaKind: null, edited: false, deleted: false, delivery: "sent", replyTo: null },
+    { rowKey: "2", messageId: "incoming", topicId: "topic-1", direction: "in", senderName: "Fixture sender", sentAt: "1", text: account.accountId + " incoming", entities: [], mediaKind: null, edited: false, deleted: false, delivery: null, replyTo: null },
+    { rowKey: "3", messageId: "local:fixture", topicId: null, direction: "out", senderName: null, sentAt: "2", text: "Provisional", entities: [], mediaKind: null, edited: false, deleted: false, delivery: "sending", replyTo: null },
   ]);
 }
 function publish(accountId: string) { listeners.forEach(listener => listener({ kind: "account", accountId })); }
@@ -56,7 +57,8 @@ const client: CoreClient = {
   listChats: async ({ accountId }) => [chat(accountId)],
   history: async ({ thread }) => {
     if (!historyAvailable) throw { code: "unavailable" };
-    return { items: structuredClone(records.get(thread.accountId)!).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false };
+    return { items: structuredClone(records.get(thread.accountId)!).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false,
+      ownerContext: {accountId:thread.accountId,sessionId:"a".repeat(32),contextToken:(thread.accountId==="Alpha"?"b":"c").repeat(32)} };
   },
   listOutbox: async () => [],
   editText: params => mutate({ method: "editText", params }, () => {
@@ -68,11 +70,24 @@ const client: CoreClient = {
   }),
   pinMessage: params => mutate({ method: "pinMessage", params }, () => { target(params.thread, params.messageId).isPinned = true; }),
   unpinMessage: params => mutate({ method: "unpinMessage", params }, () => { target(params.thread, params.messageId).isPinned = false; }),
-  fillGap: unused, enqueueText: unused, cancelOutbox: unused, retryOutbox: unused, search: unused, addAccount: unused,
+  enqueueText: async params => {
+    sends.push(structuredClone({method:"enqueueText",params}));
+    const mode=next;next="normal";
+    if(mode==="hold")await new Promise<void>(resolve=>{release=resolve;});
+    const rows=records.get(params.thread.accountId)!;
+    rows.push({rowKey:String(100+sends.length),messageId:"reply-"+sends.length,topicId:params.thread.topicId,
+      direction:"out",sentAt:"3",senderName:null,text:params.text,entities:[],mediaKind:null,edited:false,deleted:false,delivery:"sent",
+      replyTo:params.replyTo?{messageId:params.replyTo.messageId,chatId:null}:null});
+    publish(params.thread.accountId);
+    if(mode==="unknown")throw {code:"unavailable",outcomeUnknown:true};
+    return {thread:params.thread,id:String(sends.length),kind:"sendText",state:"sent",doneBytes:null,totalBytes:null,
+      outcomeUnknown:false,echoRowKey:null,nextAttemptAt:null};
+  },
+  fillGap: unused, cancelOutbox: unused, retryOutbox: unused, search: unused, addAccount: unused,
   getSettings: unused, saveSettings: unused, getAuthStep: unused, beginAuth: unused, submitAuth: unused, cancelAuth: unused,
 };
 Object.assign(window, { actionFixture: {
-  calls: () => calls, next(mode: typeof next) { next = mode; }, release() { release?.(); release = undefined; },
+  calls: () => calls, sends:()=>sends, next(mode: typeof next) { next = mode; }, release() { release?.(); release = undefined; },
   historyAvailable(value: boolean) { historyAvailable = value; },
   capability(key: string, value: boolean) { plugin.capabilities![key] = value; listeners.forEach(listener => listener({ kind: "inventory" })); },
 } });

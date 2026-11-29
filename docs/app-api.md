@@ -259,3 +259,28 @@ targeted refresh reports a poll. Cached reloads cannot release that block. The u
 reviews the reported state before choosing another action. Pending responses cannot
 update a different account or a panel that has unmounted. Creation controls and a
 new outbox representation are outside this slice.
+
+
+## Basic text replies (ADR0024, isolated implementation)
+
+No new operation or plugin API method is added. HistoryPage returns required
+nullable ownerContext `{accountId, sessionId, contextToken}` from its original
+History account generation. The App retains at most128 live generations, without
+leases or persisted tokens. Context remains stable across pages and ordinary
+stop/start; revocation/account replacement permanently invalidates it. A null
+context disables new reply selections without affecting ordinary history.
+
+Message adds required nullable replyTo `{messageId, chatId: string | null}` from
+stored safe reply metadata. The renderer does not route to another chat or
+fetch a preview. An outbox echo describes the requested reply, not independent
+platform acknowledgement.
+
+enqueueText optionally accepts replyTo `{messageId, rowKey, ownerContext}`.
+Null/omitted keeps plain text behavior. Both nested objects reject unknown fields;
+quoted text/chat overrides are not accepted. The original generation is resolved
+before the existing bounded owned job and its matching lease is held through the
+actual writer. The same transaction as enqueue/echo checks the exact confirmed,
+nondeleted/nonscheduled same-conversation/topic target and destination rights.
+Basic replies do not require quote_reply or a running account. Failure/unknown
+acceptance preserves the draft/selection and never causes automatic re-enqueue.
+Successful validated acceptance clears only the submitted draft revision.

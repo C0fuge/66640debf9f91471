@@ -29,7 +29,7 @@ fn fixture() -> (Outbox, TextAdmissionTarget, MessagesSendParams, TextAdmissionL
     }).unwrap();
     let target = TextAdmissionTarget {
         owner, conversation: ch_db::get_conversation(db.conn(), "a", "chat").unwrap().unwrap(),
-        topic:ch_db::get_topic(db.conn(), id, "topic").unwrap(),
+        topic:ch_db::get_topic(db.conn(), id, "topic").unwrap(), reply:None,
     };
     let params = MessagesSendParams { account_id:"a".into(), chat_id:"chat".into(), topic_id:Some("topic".into()), text:" original  😀 ".into(), ..Default::default() };
     let (events, _) = broadcast::channel(1);
@@ -41,6 +41,54 @@ fn counts(outbox: &Outbox) -> (i64,i64) {
     let conn = g.db().conn();
     (conn.query_row("SELECT count(*) FROM outbox", [], |r|r.get(0)).unwrap(),
      conn.query_row("SELECT count(*) FROM message", [], |r|r.get(0)).unwrap())
+}
+
+fn select_reply(outbox:&Outbox, target:&mut TextAdmissionTarget, params:&mut MessagesSendParams) {
+    let ingest=outbox.inner.ingest();let conn=ingest.db().conn();
+    ch_db::insert_message(conn,&ch_db::MessageRow {
+        conversation_id:target.conversation.id,message_id:"confirmed".into(),topic_id:params.topic_id.clone(),
+        direction:"in".into(),sent_at:10,created_at:11,updated_at:11,text:Some("Parent".into()),..Default::default()
+    }).unwrap();
+    target.reply=ch_db::get_message(conn,target.conversation.id,"confirmed").unwrap();
+    params.reply_to=Some(ch_protocol::methods::ReplyTarget {message_id:"confirmed".into(),..Default::default()});
+}
+
+#[tokio::test]
+async fn checked_reply_preserves_literal_body_and_exact_parent_in_queue_and_echo() {
+    let (outbox,mut target,mut params,lifetime)=fixture();
+    select_reply(&outbox,&mut target,&mut params);
+    let item=outbox.enqueue_text_checked(&target,params.clone(),&lifetime,None).unwrap();
+    {
+        let ingest=outbox.inner.ingest();let conn=ingest.db().conn();
+        let row=ch_db::get_outbox(conn,item.id).unwrap().unwrap();
+        assert_eq!(row.params["reply_to"]["message_id"],"confirmed");
+        assert_eq!(row.params["text"],params.text);
+        let echo=ch_db::get_message_by_id(conn,row.echo_message_id.unwrap()).unwrap().unwrap();
+        assert_eq!(echo.reply_to.unwrap().message_id,"confirmed");
+    }
+    assert_eq!(counts(&outbox),(1,2));outbox.shutdown().await;
+}
+
+#[tokio::test]
+async fn checked_reply_revalidates_the_actual_target_without_echo_on_rejection() {
+    for sql in ["UPDATE message SET deleted_at=12", "UPDATE message SET is_scheduled=1",
+        "UPDATE message SET delivery='failed'", "UPDATE message SET delivery='sending'",
+        "UPDATE message SET topic_id=NULL", "UPDATE message SET created_at=created_at+1",
+        "UPDATE message SET sent_at=sent_at+1", "UPDATE message SET message_id='other'", "DELETE FROM message"] {
+        let (outbox,mut target,mut params,lifetime)=fixture();
+        select_reply(&outbox,&mut target,&mut params);
+        outbox.inner.ingest().db().conn().execute(sql,[]).unwrap();
+        let before=counts(&outbox);
+        assert!(outbox.enqueue_text_checked(&target,params,&lifetime,None).is_err(),"{sql}");
+        assert_eq!(counts(&outbox),before);outbox.shutdown().await;
+    }
+    let (outbox,mut target,mut params,lifetime)=fixture();
+    select_reply(&outbox,&mut target,&mut params);
+    params.reply_to.as_mut().unwrap().quote_text=Some("unapproved quote".into());
+    assert!(outbox.enqueue_text_checked(&target,params.clone(),&lifetime,None).is_err());
+    params.reply_to=None;
+    assert!(outbox.enqueue_text_checked(&target,params,&lifetime,None).is_err());
+    assert_eq!(counts(&outbox),(0,1));outbox.shutdown().await;
 }
 
 #[tokio::test]

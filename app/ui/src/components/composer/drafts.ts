@@ -1,9 +1,11 @@
-import type { CoreClient, OutboxItem, ThreadKey } from "../../core";
+import type { CoreClient, Message, OutboxItem, ReplyOwnerContext, ReplySelection, ThreadKey } from "../../core";
 import { failureCode, failureText, threadId } from "../thread/shared";
 import { outcomeUnknown } from "../thread/actions";
 import { notifyLocalHistory } from "../thread/historySignal";
 
 interface Draft {
+  reply: (ReplySelection & { preview: string }) | null;
+  revision: number;
   text: string;
   pending: boolean;
   uncertain: "checking" | "unverified" | "review" | null;
@@ -13,7 +15,7 @@ interface Draft {
 }
 
 export class DraftEntry {
-  private state: Draft = { text: "", pending: false, uncertain: null, error: null, outboxPhase: null, outboxNotice: null };
+  private state: Draft = { reply: null, revision: 0, text: "", pending: false, uncertain: null, error: null, outboxPhase: null, outboxNotice: null };
   private readonly listeners = new Set<() => void>();
   snapshot = () => this.state;
   subscribe = (listener: () => void) => {
@@ -21,9 +23,20 @@ export class DraftEntry {
     return () => { this.listeners.delete(listener); };
   };
   update(change: Partial<Draft>) {
-    this.state = { ...this.state, ...change };
+    const edited = "text" in change || "reply" in change;
+    this.state = { ...this.state, ...change, revision: this.state.revision + (edited ? 1 : 0) };
     this.listeners.forEach(listener => listener());
   }
+}
+
+export function replySelection(thread: ThreadKey, message: Message, context: ReplyOwnerContext | null | undefined) {
+  if (!context || context.accountId !== thread.accountId || typeof context.sessionId !== "string"
+    || typeof context.contextToken !== "string" || !/^[a-f0-9]{32}$/.test(context.sessionId)
+    || !/^[a-f0-9]{32}$/.test(context.contextToken) || message.topicId !== thread.topicId
+    || message.deleted || message.messageId.startsWith("local:") || !message.messageId
+    || !/^[1-9]\d{0,18}$/.test(message.rowKey) || ["sending", "failed"].includes(message.delivery ?? "")) return null;
+  return { messageId: message.messageId, rowKey: message.rowKey, ownerContext: context,
+    preview: (message.text || message.mediaKind || "Message").slice(0, 180) };
 }
 
 const stores = new WeakMap<CoreClient, Map<string, DraftEntry>>();
@@ -76,14 +89,15 @@ export async function checkAcceptance(entry: DraftEntry, client: CoreClient, thr
 // switches conversations or the composer is unmounted before the reply arrives.
 export async function sendDraft(entry: DraftEntry, client: CoreClient, thread: ThreadKey,
   recover: Recover, duplicateConfirmed = false) {
-  const { text, pending, uncertain, outboxPhase } = entry.snapshot();
+  const { text, reply, revision, pending, uncertain, outboxPhase } = entry.snapshot();
   if (outboxPhase === "reconcile") return;
   if (pending || !text.trim() || (uncertain && !(duplicateConfirmed && uncertain === "review"))) return;
   entry.update({ pending: true, uncertain: null, error: null });
   try {
-    const acceptance = await client.enqueueText({ thread, text });
+    const replyTo = reply ? { messageId: reply.messageId, rowKey: reply.rowKey, ownerContext: reply.ownerContext } : undefined;
+    const acceptance = await client.enqueueText({ thread, text, ...(replyTo ? { replyTo } : {}) });
     if (!textAcceptance(acceptance, thread)) throw { code: "unavailable", outcomeUnknown: true };
-    entry.update({ text: entry.snapshot().text === text ? "" : entry.snapshot().text });
+    if (entry.snapshot().revision === revision) entry.update({ text: "", reply: null });
   } catch (cause) {
     const code = failureCode(cause);
     if (outcomeUnknown(cause) || code === "unavailable" || code === undefined) {

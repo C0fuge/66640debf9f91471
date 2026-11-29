@@ -54,9 +54,9 @@ function records(accountId: string): Message[] {
   const cached = current ? current.items.length ? { items: current.items.map(item => ({ ...item, mine: null })) } : null
     : { items: emojis.map((emoji, index) => ({ key: { kind: "emoji" as const, emoji }, count: index === 0 ? "9007199254740993" : null, mine: null })) };
   const base: Message = { rowKey: "1", messageId: "same-id", topicId: "42", direction: "out", senderName: null, sentAt: "0",
-    text: `${accountId} reaction caption`, entities: [], mediaKind: null, edited: false, deleted: false, delivery: null, reactions: cached };
+    text: `${accountId} reaction caption`, entities: [], mediaKind: null, edited: false, deleted: false, delivery: null, replyTo: null, reactions: cached };
   return [base, { ...base, rowKey: "2", messageId: "other-id", topicId: "84", direction: "in", senderName: "Other sender", text: "Other topic caption", reactions: null },
-    { ...base, rowKey: "3", messageId: "local:pending", delivery: "sending", text: "Pending reaction caption" },
+    { ...base, rowKey: "3", messageId: "local:pending", delivery: "sending", replyTo: null, text: "Pending reaction caption" },
     { ...base, rowKey: "4", messageId: "deleted", deleted: true, text: "Deleted reaction caption" }];
 }
 const unused = async () => { throw new Error("Unexpected fixture operation"); };
@@ -68,7 +68,7 @@ const client: CoreClient = {
   subscribe: async listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   inventory: async () => structuredClone({ plugins: [plugin], accounts, composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false } }),
   listChats: async ({ accountId }) => [chat(accountId)],
-  history: async ({ thread }) => ({ items: records(thread.accountId).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false }),
+  history: async ({ thread }) => ({ items: records(thread.accountId).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false, ownerContext: null }),
   listOutbox: async () => [],
   refreshChatFlags: unused, setChatFlag: unused,
   refreshMessageReactions: async params => {

@@ -38,6 +38,63 @@ async fn seed(app:&App,thread:&Thread) {
     }).await.unwrap();
 }
 async fn send(app:&App,thread:&Thread)->Value { app.request(json!({"method":"enqueueText","params":{"thread":thread,"text":" original 😀 "}})).await }
+async fn reply_request(app:&App,thread:&Thread)->Value {
+    let scope=thread.clone();
+    let row=app.read(move|db| {
+        let conversation=ch_db::get_conversation(db.conn(),&scope.account_id,&scope.chat_id)?.unwrap();
+        Ok(ch_db::insert_message(db.conn(),&ch_db::MessageRow {conversation_id:conversation.id,
+            message_id:"parent".into(),topic_id:scope.topic_id,direction:"in".into(),sent_at:1,
+            created_at:1,updated_at:1,text:Some("Parent message".into()),..Default::default()})?)
+    }).await.unwrap();
+    let history=app.request(json!({"method":"history","params":{"thread":thread,"window":{"kind":"latest"},"limit":32}})).await;
+    assert_eq!(history["ok"],true,"{history}");
+    assert!(history["value"]["ownerContext"].is_object(),"{history}");
+    json!({"method":"enqueueText","params":{"thread":thread,"text":" literal reply 😀 ","replyTo":{
+        "messageId":"parent","rowKey":row.to_string(),"ownerContext":history["value"]["ownerContext"]}}})
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn history_owner_context_admits_offline_reply_and_rejects_foreign_or_extended_selection() {
+    let (_root,app,thread)=fixture().await;let request=reply_request(&app,&thread).await;
+    for path in ["rowKey","messageId","ownerContext"] {
+        let mut bad=request.clone();
+        if path=="ownerContext" {bad["params"]["replyTo"][path]["contextToken"]=json!("foreign");}
+        else {bad["params"]["replyTo"][path]=json!("999");}
+        assert_eq!(app.request(bad).await["ok"],false);
+    }
+    let mut bad=request.clone();bad["params"]["replyTo"]["quoteText"]=json!("hidden quote");
+    assert_eq!(app.request(bad).await["ok"],false);
+    let mut bad=request.clone();bad["params"]["replyTo"]["ownerContext"]["chatId"]=json!("override");
+    assert_eq!(app.request(bad).await["ok"],false);
+    assert_eq!(counts(&app).await,(0,1));
+    let result=app.request(request.clone()).await;assert_eq!(result["ok"],true,"{result}");
+    assert_eq!(counts(&app).await,(1,2));
+    let owner=thread.account_id.clone();
+    app.read(move|db| {
+        let queued=ch_db::list_outbox(db.conn(),&owner,None)?;assert_eq!(queued.len(),1);
+        assert_eq!(queued[0].params["reply_to"]["message_id"],"parent");
+        assert_eq!(queued[0].params["text"]," literal reply 😀 ");Ok(())
+    }).await.unwrap();
+    let again=app.request(json!({"method":"history","params":{"thread":thread,"window":{"kind":"latest"},"limit":32}})).await;
+    assert_eq!(again["value"]["ownerContext"],request["params"]["replyTo"]["ownerContext"]);
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn old_reply_context_cannot_adopt_a_recreated_account_with_equal_creation_time() {
+    let (_root,app,thread)=fixture().await;let request=reply_request(&app,&thread).await;
+    let old=app.core.accounts().storage_observation_for(&thread.account_id).await.unwrap();
+    let created=old.owner().created_at;
+    app.core.accounts().remove(&thread.account_id).await.unwrap();
+    app.core.accounts().add(NewAccount::new("text_fixture").id(&thread.account_id).no_start()).await.unwrap();
+    let id=thread.account_id.clone();app.read(move|db| {
+        db.conn().execute("UPDATE account SET created_at=?1 WHERE account_id=?2",rusqlite::params![created,id]).map_err(ch_db::Error::from)?;Ok(())
+    }).await.unwrap();
+    seed(&app,&thread).await;let fresh=reply_request(&app,&thread).await;
+    assert!(old.is_revoked());assert_ne!(request["params"]["replyTo"]["ownerContext"],fresh["params"]["replyTo"]["ownerContext"]);
+    assert_eq!(app.request(request).await["ok"],false);assert_eq!(counts(&app).await,(0,1));
+    assert_eq!(app.request(fresh).await["ok"],true);app.shutdown().await;
+}
 fn pending(app:Arc<App>,thread:Thread)->JoinHandle<Value> { tokio::spawn(async move{send(&app,&thread).await}) }
 async fn counts(app:&App)->(i64,i64) {
     app.read(|db| Ok((db.conn().query_row("SELECT count(*) FROM outbox",[],|r|r.get(0)).map_err(ch_db::Error::from)?,

@@ -22,7 +22,7 @@ function chat(accountId: string): ChatSummary {
 }
 function records(accountId: string): Message[] {
   const base: Message = { rowKey: "1", messageId: "same-id", topicId: null, direction: "in", senderName: "Media sender",
-    sentAt: "0", text: "Photo caption", entities: [], mediaKind: "photo", edited: false, deleted: false, delivery: null };
+    sentAt: "0", text: "Photo caption", entities: [], mediaKind: "photo", edited: false, deleted: false, delivery: null, replyTo: null };
   return [
     { ...base, attachment: attachment({ kind: "photo", name: "photo.jpg", mime: "image/jpeg", bytes: "2048", width: 640, height: 480 }) },
     { ...base, rowKey: "2", messageId: "same-secret-id", topicId: "same-topic", direction: "out", senderName: null,
@@ -31,7 +31,7 @@ function records(accountId: string): Message[] {
       attachment: attachment({ name: "Second hidden name", hasSpoiler: true }) },
     { ...base, rowKey: "4", messageId: "deleted", deleted: true, text: "Deleted caption", mediaKind: "document",
       attachment: attachment({ name: "Deleted hidden name", mime: "Deleted hidden MIME" }) },
-    { ...base, rowKey: "5", messageId: "local:fixture", delivery: "sending", text: "Pending caption", mediaKind: "document",
+    { ...base, rowKey: "5", messageId: "local:fixture", delivery: "sending", replyTo: null, text: "Pending caption", mediaKind: "document",
       attachment: attachment({ name: "Local upload private filename", mime: "Local hidden MIME" }) },
     { ...base, rowKey: "6", messageId: "voice", text: "Voice caption", mediaKind: "voice",
       attachment: attachment({ kind: "voice", mime: "audio/ogg", durationSeconds: 65 }) },
@@ -51,7 +51,7 @@ const client: CoreClient = {
   subscribe: async listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   inventory: async () => { requests.push("inventory"); return { composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts }; },
   listChats: async ({ accountId }) => { requests.push("listChats"); return [chat(accountId)]; },
-  history: async ({ thread }) => { requests.push("history"); return { items: records(thread.accountId).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false }; },
+  history: async ({ thread }) => { requests.push("history"); return { items: records(thread.accountId).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false, ownerContext: null }; },
   listOutbox: async () => { requests.push("listOutbox"); return []; },
   fillGap: unused, enqueueText: unused, editText: unused, deleteMessages: unused, pinMessage: unused,
   unpinMessage: unused, cancelOutbox: unused, retryOutbox: unused, search: unused, addAccount: unused,

@@ -19,7 +19,7 @@ const account: AccountSummary = { accountId: "Alpha", pluginId: "fixture", label
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running",
   capabilities: { "messages.get": true, "reactions.set": { max: 16 }, "reactions.custom": true, "reactions.who": true }, authMethods: [], settingsSchema: null };
 const message: Message = { rowKey: "1", messageId: "same-id", topicId: "42", direction: "out", sentAt: "0", senderName: null,
-  text: "Caption <svg/onload=fixture>", entities: [], mediaKind: null, edited: false, deleted: false, delivery: null, reactions: original };
+  text: "Caption <svg/onload=fixture>", entities: [], mediaKind: null, edited: false, deleted: false, delivery: null, replyTo: null, reactions: original };
 
 test("cached component chips are bounded/inert and mounting the real panel makes no reaction RPC", () => {
   let calls = 0;
@@ -33,7 +33,7 @@ test("cached component chips are bounded/inert and mounting the real panel makes
   const panel = renderToStaticMarkup(createElement(ReactionPanel, { selection: { thread, message }, client, plugin, account, unavailable: false, close: () => {} }));
   assert.match(panel, /Caption &lt;svg/); assert.match(panel, /refresh required/); assert.doesNotMatch(panel, /<svg|checked|reorder|chosen.order/i);
   assert.equal(calls, 0);
-  for (const value of [{ ...message, deleted: true }, { ...message, messageId: "local:echo" }, { ...message, delivery: "failed" }]) {
+  for (const value of [{ ...message, deleted: true }, { ...message, messageId: "local:echo" }, { ...message, delivery: "failed", replyTo: null }]) {
     assert.equal(renderToStaticMarkup(createElement(ReactionSummary, { client, thread, message: value, plugin, disabled: false, select: () => {} })), "");
   }
 });

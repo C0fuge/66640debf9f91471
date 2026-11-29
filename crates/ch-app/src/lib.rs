@@ -6,6 +6,7 @@ mod polls;
 mod reactions;
 mod chat_flags;
 mod text_admission;
+mod replies;
 mod cache_file;
 mod save_file;
 mod media;

@@ -74,3 +74,5 @@
 .composer-file-review > label:first-child { flex-basis: 100%; }
 .composer-file-review textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; resize: vertical; min-height: 52px; max-height: 100px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; padding: 6px; }
 .composer-file-review input { accent-color: var(--accent); }
+.composer-reply { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-left: 3px solid var(--accent); }
+.composer-reply > div { min-width: 0; overflow-wrap: anywhere; }

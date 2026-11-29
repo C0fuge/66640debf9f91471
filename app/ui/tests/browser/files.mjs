@@ -88,7 +88,7 @@ try {
   await page.getByRole("button", { name: "Choose file", exact: true }).click();
   await files().getByText("Copying file…", { exact: true }).waitFor();
   await page.evaluate(() => { window.fileFixture.ready("Alpha"); window.fileFixture.capacity(); });
-  await files().getByText(/Sent files are retained/).waitFor();
+  await files().getByText(/Some copies still count toward storage/).waitFor();
   await snapshot("files-retained-capacity.png");
   assert.equal(await count("enqueueFile"), 2);
   await page.setViewportSize({ width: 390, height: 844 });

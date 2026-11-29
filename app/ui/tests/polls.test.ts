@@ -9,7 +9,7 @@ import { pollPermissions, pollSession } from "../src/components/thread/polls";
 import { PollSummary } from "../src/components/thread/PollCard";
 const thread = { accountId: "synthetic", chatId: "chat", topicId: "older-topic" };
 const poll: PollSnapshot = { id: "poll", question: "<script>literal</script>", options: [{ id: "opaque", text: "<b>answer</b>", votes: null, chosen: null, correct: null }], totalVoters: null, closed: false, multiple: false, quiz: true, anonymous: false, closeAt: null, solution: null, solutionEntities: [] };
-const message: Message = { rowKey: "1", messageId: "older", topicId: "older-topic", direction: "out", senderName: null, sentAt: "0", text: null, entities: [], mediaKind: null, edited: false, deleted: false, delivery: "sent", poll };
+const message: Message = { rowKey: "1", messageId: "older", topicId: "older-topic", direction: "out", senderName: null, sentAt: "0", text: null, entities: [], mediaKind: null, edited: false, deleted: false, delivery: "sent", replyTo: null, poll };
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", phase: "running", brandColor: null, authMethods: [], settingsSchema: null, capabilities: { "polls.vote": true, "polls.close": true, "messages.get": true } };
 
 test("poll session only explicit scoped refresh releases uncertainty; null never invents votes", async () => {

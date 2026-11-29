@@ -314,3 +314,18 @@ revision even when a physical alias veto returns Busy. This is a negative-only
 scheduling output, never a scan/reader/closure grant. Preserve the same live
 walk and all per-page revision checks. The regression also independently checks
 that the reference clock really remained unchanged during its observed interval.
+
+
+### Final primary review and complete gate
+
+Source dc39f63/public514a5d8 passed full Verify46309224099, workspace642 and all
+required remote gates. Exact532 source/mode inventory, downloaded summaries,
+actual CLI/Tauri binary archive and24 images were checked. Primary review of the
+complete chain found no remaining integration blocker: actual native and
+original account authority are required; real descriptor/exclusion lifetimes
+survive caller loss; actual catalog settlement precedes final FULL compaction;
+unknown results stop/fence and retain charges; parsed history/clock/deadlines
+cannot manufacture close or dispatch. Actual300 cycles,17 App cycles, physical
+and FULL failure edges, alias veto/deletion, replacement/restart and lost-caller
+checks passed. Promote the complete chain together, preserving immutable Sent
+history and conservative retained unknowns. This is not whole-app readiness.

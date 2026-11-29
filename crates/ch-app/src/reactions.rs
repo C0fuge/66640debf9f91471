@@ -92,7 +92,7 @@ impl App {
     pub(crate) async fn project_reaction_history(&self,page:ch_core::history::Page)->Result<Value>{
         let owner=page.owner_observation().cloned().ok_or(Failure::Unavailable)?;
         let lease=self.history.projection_lease(&owner).await?;
-        let value=self.read(move|db|{
+        let mut value=self.read(move|db|{
             lease.check(db.conn())?;
             let mut cached=BTreeMap::new();
             for message in page.messages(){cached.insert(message.id.to_string(),cached_snapshot(db,message)?);}
@@ -101,6 +101,8 @@ impl App {
             lease.check(db.conn())?;
             Ok(value)
         }).await?;
+        if owner.is_revoked(){return Err(Failure::Unavailable);}
+        value["ownerContext"]=serde_json::to_value(self.text_admissions.replies.register(owner.clone())).map_err(|_|Failure::Internal)?;
         if owner.is_revoked(){return Err(Failure::Unavailable);}
         Ok(value)
     }

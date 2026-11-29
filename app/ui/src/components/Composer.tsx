@@ -106,12 +106,16 @@ function SelectedComposer({ client, chat }: { client: CoreClient; chat: ChatSumm
       {draft.uncertain === "unverified" && <button type="button" onClick={() => void recover()}>Check history and outbox</button>}
       {draft.uncertain === "review" && <div>
         <button type="button" disabled={!canSend || outbox.busy || !!outbox.error} onClick={() => send(true)}>Send again anyway</button>
-        <button type="button" onClick={() => entry.update({ uncertain: null, error: null, text: "" })}>Discard draft</button>
+        <button type="button" onClick={() => entry.update({ uncertain: null, error: null, text: "", reply: null })}>Discard draft</button>
       </div>}
     </div>}
     {draft.error && <div className="composer-status" role="alert">{draft.error}</div>}
     {restricted && <div className="composer-status">This conversation is read-only.</div>}
     <FileComposer client={client} chat={chat} />
+    {draft.reply && <div className="composer-reply" aria-label="Selected reply">
+      <div><strong>Reply to message</strong><div dir="auto">{draft.reply.preview}</div></div>
+      <button type="button" disabled={draft.pending || draft.uncertain !== null} onClick={() => entry.update({ reply: null })}>Remove reply</button>
+    </div>}
     <form className="composer-form" onSubmit={event => { event.preventDefault(); send(); }}>
       <textarea ref={textarea} rows={1} aria-label="Message" placeholder={restricted ? "Read-only conversation" : "Write a message…"}
         disabled={restricted} readOnly={draft.pending || draft.uncertain !== null}

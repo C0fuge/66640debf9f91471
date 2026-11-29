@@ -19,7 +19,7 @@ function snapshot(quiz: boolean): PollSnapshot {
 const records = new Map<string, Message[]>();
 for (const account of accounts) records.set(account.accountId, [false, true].map((quiz, index) => ({
   rowKey: String(index + 1), messageId: quiz ? "quiz" : "older", topicId: "topic-1", direction: "out", senderName: null,
-  sentAt: String(index), text: null, entities: [], mediaKind: null, poll: snapshot(quiz), edited: false, deleted: false, delivery: "sent",
+  sentAt: String(index), text: null, entities: [], mediaKind: null, poll: snapshot(quiz), edited: false, deleted: false, delivery: "sent", replyTo: null,
 })));
 function chat(accountId: string): ChatSummary {
   return { thread: { accountId, chatId: "chat", topicId: null }, title: accountId + " chat", kind: "group", archived: false, pinned: false,
@@ -54,7 +54,7 @@ const client: CoreClient = {
   listMediaJobs: async () => ({ sessionId: "fixture-session", jobs: [], nextCursor: null, remainingRequestKeys: 4096 }),
   subscribe: async listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   inventory: async () => structuredClone({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts }), listChats: async ({ accountId }) => [chat(accountId)],
-  history: async ({ thread }) => ({ items: structuredClone(records.get(thread.accountId)!).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false }),
+  history: async ({ thread }) => ({ items: structuredClone(records.get(thread.accountId)!).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false, ownerContext: null }),
   listOutbox: async () => [],
   votePoll: params => pollCall({ method: "votePoll", params }), closePoll: params => pollCall({ method: "closePoll", params }), refreshPoll: params => pollCall({ method: "refreshPoll", params }),
   editText: unused, deleteMessages: unused, pinMessage: unused, unpinMessage: unused, fillGap: unused, enqueueText: unused, cancelOutbox: unused, retryOutbox: unused,

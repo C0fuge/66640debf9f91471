@@ -1,6 +1,6 @@
 //! Atomic admission of an existing application text destination, without creating stubs.
 use super::*;
-use ch_db::{ConversationRow, TopicRow};
+use ch_db::{ConversationRow, MessageRow, TopicRow};
 use ch_protocol::common::is_valid_id;
 
 /// Persisted destination identities captured while the caller retains its owner storage lease.
@@ -12,6 +12,8 @@ pub struct TextAdmissionTarget {
     pub conversation: ConversationRow,
     /// Existing topic row when sending into a topic.
     pub topic: Option<TopicRow>,
+    /// Previously selected confirmed message, rechecked inside admission.
+    pub reply: Option<MessageRow>,
 }
 
 /// Revocation authorities held by the owned application job through actual settlement.
@@ -44,7 +46,7 @@ impl TextAdmissionTarget {
             || params.topic_id.as_deref().is_some_and(|id| !is_valid_id(id))
             || params.account_id != owner.account_id || expected.account_id != owner.account_id
             || params.chat_id != expected.chat_id || params.text.trim().is_empty()
-            || params.reply_to.is_some() || params.comment_to.is_some() || params.silent.is_some()
+            || params.comment_to.is_some() || params.silent.is_some()
             || params.schedule_at.is_some() || params.no_webpage.is_some() || params.effect_id.is_some()
         {
             return Err(OutboxError::InvalidRequest("invalid checked text destination or options".into()));
@@ -63,6 +65,23 @@ impl TextAdmissionTarget {
             (Some(expected), Some(id)) if expected.conversation_id == current.id && &expected.topic_id == id => {
                 if !ch_db::get_topic(conn, current.id, id)?.is_some_and(|t|
                     !t.is_gone && !t.closed && t.id == expected.id && t.created_at == expected.created_at)
+                { return Err(OutboxError::AdmissionConflict); }
+            }
+            _ => return Err(OutboxError::AdmissionConflict),
+        }
+        match (&self.reply, &params.reply_to) {
+            (None, None) => {}
+            (Some(selected), Some(reply)) if reply.quote_text.is_none() && reply.quote_offset.is_none()
+                && reply.message_id == selected.message_id && is_valid_id(&reply.message_id)
+                && !reply.message_id.starts_with("local:") => {
+                let message = ch_db::get_message(conn, current.id, &reply.message_id)?
+                    .ok_or(OutboxError::AdmissionConflict)?;
+                if selected.conversation_id != current.id || selected.topic_id != params.topic_id
+                    || message.id != selected.id || message.created_at != selected.created_at
+                    || message.sent_at != selected.sent_at || message.sender_id != selected.sender_id
+                    || message.direction != selected.direction || message.topic_id != params.topic_id
+                    || message.deleted_at.is_some() || message.is_scheduled
+                    || matches!(message.delivery.as_deref(), Some("sending" | "failed"))
                 { return Err(OutboxError::AdmissionConflict); }
             }
             _ => return Err(OutboxError::AdmissionConflict),

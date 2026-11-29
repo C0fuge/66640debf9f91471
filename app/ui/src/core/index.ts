@@ -166,6 +166,7 @@ export interface ReactionContext {
 export interface ReactorItem { userId: string; key: OrdinaryReactionKey; name: string | null; at: Millis | null }
 
 export interface Message {
+  replyTo: { messageId: string; chatId: string | null } | null;
   rowKey: string;
   messageId: string;
   topicId: string | null;
@@ -189,10 +190,14 @@ export type HistoryItem =
   | { kind: "gap"; gapId: string };
 
 export interface HistoryPage {
+  ownerContext: ReplyOwnerContext | null;
   items: HistoryItem[];
   moreOlder: boolean;
   moreNewer: boolean;
 }
+
+export interface ReplyOwnerContext { accountId: string; sessionId: string; contextToken: string }
+export interface ReplySelection { messageId: string; rowKey: string; ownerContext: ReplyOwnerContext }
 
 export type HistoryWindow =
   | { kind: "latest" }
@@ -275,7 +280,7 @@ export interface CoreOperations {
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;
   fillGap(params: InThread & { gapId: string }): Promise<{ closed: boolean }>;
-  enqueueText(params: InThread & { text: string; entities?: TextEntity[] }): Promise<OutboxItem>;
+  enqueueText(params: InThread & { text: string; entities?: TextEntity[]; replyTo?: ReplySelection | null }): Promise<OutboxItem>;
   editText(params: InThread & { messageId: string; text: string; entities: TextEntity[] }): Promise<null>;
   deleteMessages(params: InThread & { messageIds: string[]; revoke: boolean }): Promise<null>;
   pinMessage(params: InThread & { messageId: string; silent: boolean }): Promise<null>;

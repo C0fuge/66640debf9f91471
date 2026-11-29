@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import type { AccountSummary, ChatSummary, CoreClient, HistoryItem, HistoryPage, MediaAccess, Message, PluginSummary, ThreadKey, ThreadPaneProps } from "../core";
+import type { AccountSummary, ChatSummary, CoreClient, HistoryItem, HistoryPage, MediaAccess, Message, PluginSummary, ReplyOwnerContext, ThreadKey, ThreadPaneProps } from "../core";
+import { draftFor, replySelection } from "./composer/drafts";
 import { distinctItems, historyKey, messageDate, pageSize, prependPage } from "./thread/history";
 import { RichText } from "./thread/RichText";
 import { watchLocalHistory } from "./thread/historySignal";
@@ -23,16 +24,20 @@ function chatKind(kind: string) {
   }
 }
 
-function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions }: {
+function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext }: {
   thread: ThreadKey; message: Message; date: ReturnType<typeof messageDate>; showSender: boolean;
   client: CoreClient; plugin?: PluginSummary | null; disabled: boolean; select: (action: ActionSelection) => void; selectPoll: (poll: PollSelection) => void;
   mediaAccess?: MediaAccess; selectMedia: (media: MediaSelection) => void;
   selectReactions: (selection: ReactionSelection) => void;
+  ownerContext: ReplyOwnerContext | null;
 }) {
   const sender = message.direction === "out" ? "You" : message.senderName;
+  const reply = replySelection(thread, message, ownerContext);
+  const draft = draftFor(client, thread);
   return <article className={'thread-bubble thread-bubble-' + message.direction} aria-label={sender || "Incoming message"}>
     {showSender && sender && <div className="thread-sender" dir="auto">{sender}</div>}
     {message.deleted ? <span className="thread-secondary">Deleted message</span> : <>
+      {message.replyTo && <div className="thread-secondary">Reply to message {message.replyTo.messageId}</div>}
       <AttachmentSummary thread={thread} message={message}>
         <AttachmentActions thread={thread} message={message} client={client} plugin={plugin} mediaAccess={mediaAccess} disabled={disabled} select={selectMedia} />
       </AttachmentSummary>
@@ -50,6 +55,10 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
       {message.direction === "out" && message.delivery && <span>{message.delivery}</span>}
     </footer>
     <MessageActionButtons client={client} plugin={plugin} message={message} disabled={disabled} select={select} />
+    {reply && <button type="button" disabled={disabled} onClick={() => {
+      const current = draft.snapshot();
+      if (!current.pending && !current.uncertain) draft.update({ reply, error: null });
+    }}>Reply</button>}
   </article>;
 }
 
@@ -278,6 +287,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
                   onClick={() => { if (row.item.kind === "gap") fillGap(row.item.gapId); }}>Load missing messages</button>
                 : <>{row.day && <div className="thread-day">{row.day}</div>}
                   <Bubble thread={thread} message={row.item.message} date={row.date} showSender={row.showSender} client={client} plugin={plugin} mediaAccess={mediaAccess}
+                    ownerContext={page?.ownerContext ?? null}
                     disabled={reads.busy || !reads.subscribed || actionBusy || reloadRequired} select={setAction} selectPoll={setPoll} selectMedia={setMedia} selectReactions={setReaction} /></>}
             </div>;
           })}

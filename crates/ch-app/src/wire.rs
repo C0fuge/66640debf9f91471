@@ -216,6 +216,8 @@ pub(crate) enum Request {
         text: String,
         #[serde(default)]
         entities: Vec<Span>,
+        #[serde(default)]
+        reply_to: Option<crate::replies::Selection>,
     },
     EditText { thread: Thread, message_id: String, text: String, entities: Vec<Span> },
     DeleteMessages { thread: Thread, message_ids: Vec<String>, revoke: bool },

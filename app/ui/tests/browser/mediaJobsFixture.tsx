@@ -27,10 +27,10 @@ function chat(accountId: string): ChatSummary {
 }
 function records(accountId: string): Message[] {
   const message: Message = { rowKey: "1", messageId: "same-message", topicId: "42", direction: "out", senderName: null,
-    sentAt: "0", text: `${accountId} download caption`, entities: [], mediaKind: "document", edited: false, deleted: deleted.has(accountId), delivery: null,
+    sentAt: "0", text: `${accountId} download caption`, entities: [], mediaKind: "document", edited: false, deleted: deleted.has(accountId), delivery: null, replyTo: null,
     attachment: { kind: "document", name: "spoiler-fixture.bin", mime: "application/octet-stream", bytes: "7",
       width: null, height: null, durationSeconds: null, hasSpoiler: true } };
-  return [message, { ...message, rowKey: "2", messageId: "local:pending", topicId: null, text: "Pending attachment", deleted: false, delivery: "sending" },
+  return [message, { ...message, rowKey: "2", messageId: "local:pending", topicId: null, text: "Pending attachment", deleted: false, delivery: "sending", replyTo: null },
     { ...message, rowKey: "3", messageId: "deleted-id", topicId: "42", deleted: true, text: "Deleted attachment" },
     { ...message, rowKey: "4", messageId: "last", topicId: null, direction: "in", senderName: "Fixture sender", deleted: false,
       text: "Last caption", attachment: { ...message.attachment!, hasSpoiler: false } }];
@@ -55,7 +55,7 @@ const client: CoreClient = {
   subscribe: async listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   inventory: async () => structuredClone({ plugins: [plugin], accounts, composerAccess: { chooseFile: false }, mediaAccess: { saveCopy } }),
   listChats: async ({ accountId }) => [chat(accountId)],
-  history: async ({ thread }) => ({ items: records(thread.accountId).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false }),
+  history: async ({ thread }) => ({ items: records(thread.accountId).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false, ownerContext: null }),
   listOutbox: async () => [],
   listMediaJobs: async params => {
     requests.push(structuredClone({ method: "listMediaJobs", params }));

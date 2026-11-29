@@ -18,6 +18,7 @@ struct State { closed: bool, jobs: Vec<JoinHandle<()>> }
 type Checkpoint = dyn Fn(&str) + Send + Sync;
 
 pub(crate) struct Service {
+    pub(crate) replies:crate::replies::Contexts,
     core: Arc<Core>,
     db: Arc<Mutex<Db>>,
     outbox: Outbox,
@@ -33,10 +34,10 @@ impl Service {
     pub(crate) fn new(core: Arc<Core>, db: Arc<Mutex<Db>>, outbox: Outbox,
         changes: broadcast::Sender<events::Invalidation>, directory: Directory) -> Arc<Self>
     {
-        Arc::new(Self { core, db, outbox, changes, directory, slots:Arc::new(Semaphore::new(JOBS as usize)),
+        Arc::new(Self { replies:Default::default(), core, db, outbox, changes, directory, slots:Arc::new(Semaphore::new(JOBS as usize)),
             state:Mutex::default(), stop:CancellationToken::new(), #[cfg(test)] checkpoint:Mutex::default() })
     }
-    pub(crate) fn close(&self) { let mut state=lock(&self.state); state.closed=true; self.stop.cancel(); }
+    pub(crate) fn close(&self) { let mut state=lock(&self.state); state.closed=true; self.stop.cancel(); self.replies.close(); }
     pub(crate) async fn drain(&self) {
         let jobs=std::mem::take(&mut lock(&self.state).jobs);
         for job in jobs { let _=job.await; }
@@ -49,10 +50,11 @@ impl Service {
         let db=self.db.clone();
         tokio::task::spawn_blocking(move|| { let _life=life; f(&lock(&db)) }).await.map_err(|_|Failure::Internal)?
     }
-    pub(crate) async fn enqueue(self:&Arc<Self>, thread:Thread, text:String, spans:Vec<Span>)->Result<Value> {
+    pub(crate) async fn enqueue(self:&Arc<Self>, thread:Thread, text:String, spans:Vec<Span>, reply:Option<crate::replies::Selection>)->Result<Value> {
         if !is_valid_id(&thread.account_id) || !is_valid_id(&thread.chat_id)
             || thread.topic_id.as_deref().is_some_and(|id|!is_valid_id(id)) || text.trim().is_empty()
         { return Err(Failure::Invalid); }
+        let original=reply.as_ref().map(|selection|self.replies.resolve(&thread.account_id,selection)).transpose()?;
         let (tx,rx)=oneshot::channel();
         {
             let mut state=lock(&self.state);
@@ -63,7 +65,7 @@ impl Service {
             let service=self.clone();
             state.jobs.push(tokio::spawn(async move {
                 let account=thread.account_id.clone();
-                let result=AssertUnwindSafe(service.work(thread,text,spans,life)).catch_unwind().await
+                let result=AssertUnwindSafe(service.work(thread,text,spans,reply,original,life)).catch_unwind().await
                     .unwrap_or(Err(Failure::OutcomeUnknown));
                 if result.is_ok() || matches!(result,Err(Failure::OutcomeUnknown)) { events::notify(&service.changes,&account); }
                 let _=tx.send(result);
@@ -71,10 +73,15 @@ impl Service {
         }
         rx.await.map_err(|_|Failure::OutcomeUnknown)?
     }
-    async fn work(self:&Arc<Self>, thread:Thread, text:String, spans:Vec<Span>, life:Arc<Lifetime>)->Result<Value> {
+    async fn work(self:&Arc<Self>, thread:Thread, text:String, spans:Vec<Span>, reply:Option<crate::replies::Selection>,
+        original:Option<ch_core::runtime::AccountStorageObservation>,life:Arc<Lifetime>)->Result<Value> {
         if self.stop.is_cancelled() { return Err(Failure::Unavailable); }
-        let (owner,owner_revoked,guard)=self.core.accounts().storage_lease_for(&thread.account_id).await?;
-        let guard=Arc::new(guard);
+        let binding=match original {
+            Some(owner)=>self.core.accounts().storage_binding_for_observation(&owner).await?,
+            None=>self.core.accounts().storage_binding_for(&thread.account_id).await?,
+        };
+        let owner=binding.owner().clone();let owner_revoked=binding.revocation();let guard=Arc::new(binding);
+        let selected=reply.clone();
         let lease=guard.clone(); let captured=owner.clone(); let scope=thread.clone();
         let target=self.read(life.clone(),move|db| {
             let _lease=lease;
@@ -84,7 +91,14 @@ impl Service {
                 .transpose()?.flatten();
             if scope.topic_id.is_some() && topic.as_ref().is_none_or(|row|row.is_gone) { return Err(Failure::Missing); }
             if conversation.can_post==Some(false) || topic.as_ref().is_some_and(|row|row.closed) { return Err(Failure::Conflict); }
-            Ok(TextAdmissionTarget { owner:captured, conversation, topic })
+            let reply=selected.map(|selection|->Result<_> {
+                ch_db::get_message(db.conn(),conversation.id,&selection.message_id)?
+                    .filter(|message|message.id.to_string()==selection.row_key && message.topic_id==scope.topic_id
+                        && message.deleted_at.is_none() && !message.is_scheduled
+                        && !matches!(message.delivery.as_deref(),Some("sending"|"failed")))
+                    .ok_or(Failure::Conflict)
+            }).transpose()?;
+            Ok(TextAdmissionTarget { owner:captured, conversation, topic, reply })
         }).await?;
         let entities=if spans.is_empty() { None } else {
             let state=self.core.host().plugin_state(&owner.plugin_id).ok_or(Failure::Unavailable)?;
@@ -93,7 +107,7 @@ impl Service {
             validate_spans(&text,&entities)?; Some(entities)
         };
         let params=MessagesSendParams { account_id:thread.account_id, chat_id:thread.chat_id, topic_id:thread.topic_id,
-            text, entities, ..Default::default() };
+            text, entities, reply_to:reply.map(|selection|ch_protocol::methods::ReplyTarget {message_id:selection.message_id,..Default::default()}), ..Default::default() };
         let lifetime=TextAdmissionLifetime { owner_revoked, app_closed:self.stop.clone() };
         let service=self.clone();
         let sink=self.core.ingest().clone();
@@ -114,8 +128,8 @@ impl Service {
 }
 
 impl App {
-    pub(crate) async fn enqueue_text(&self, thread:Thread, text:String, entities:Vec<Span>)->Result<Value> {
-        self.text_admissions.enqueue(thread,text,entities).await
+    pub(crate) async fn enqueue_text(&self, thread:Thread, text:String, entities:Vec<Span>,reply:Option<crate::replies::Selection>)->Result<Value> {
+        self.text_admissions.enqueue(thread,text,entities,reply).await
     }
 }
 

@@ -38,7 +38,7 @@ const client: CoreClient = {
     if (lose) { lose = false; throw { code: "unavailable", outcomeUnknown: true }; }
     return null;
   },
-  history: async () => ({ items: [], moreOlder: false, moreNewer: false }), listOutbox: async () => [],
+  history: async () => ({ items: [], moreOlder: false, moreNewer: false, ownerContext: null }), listOutbox: async () => [],
   listFileStages: async () => ({ sessionId: "run", items: [], nextCursor: null, remainingRequestKeys: 4096 }),
   listMediaJobs: async () => ({ sessionId: "run", jobs: [], nextCursor: null, remainingRequestKeys: 4096 }),
   startFileSelection: unused, cancelFileSelection: unused, enqueueFile: unused, startMediaDownload: unused, startMediaSave: unused,

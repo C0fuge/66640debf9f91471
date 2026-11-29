@@ -11,7 +11,7 @@ import { draftFor } from "../src/components/composer/drafts";
 
 const thread: ThreadKey = { accountId: "fixture-account", chatId: "chat", topicId: null };
 const message: Message = { rowKey: "1", messageId: "confirmed", topicId: null, direction: "out", sentAt: "0", senderName: null,
-  text: "original 😀", entities: [{ type: "bold", offset: 9, length: 2 }], mediaKind: null, edited: false, deleted: false, delivery: "sent" };
+  text: "original 😀", entities: [{ type: "bold", offset: 9, length: 2 }], mediaKind: null, edited: false, deleted: false, delivery: "sent", replyTo: null };
 const plugin: PluginSummary = { pluginId: "fake", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
   capabilities: { edit: true, "send.entities": true, delete: true, "delete.for_me": true, pin: true, unpin: true } };
 const mutations: MessageAction[] = [
@@ -141,7 +141,7 @@ test("visible action buttons respect live capabilities and disable provisional I
   assert.match(markup(message), />Edit</); assert.match(markup(message), />Delete</); assert.match(markup(message), />Pin</);
   assert.match(markup({ ...message, isPinned: true }), />Unpin</);
   assert.doesNotMatch(markup({ ...message, direction: "in" }), />Edit</);
-  const provisional = markup({ ...message, messageId: "local:fixture", delivery: "sending" });
+  const provisional = markup({ ...message, messageId: "local:fixture", delivery: "sending", replyTo: null });
   assert.equal((provisional.match(/disabled=""/g) ?? []).length, 3);
   assert.doesNotMatch(markup(message, { ...plugin, capabilities: { edit: true, "send.entities": false } }), />Edit</);
   assert.doesNotMatch(markup(message, { ...plugin, phase: "stopped" }), /<button/);

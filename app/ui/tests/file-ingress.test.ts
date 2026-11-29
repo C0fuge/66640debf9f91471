@@ -96,7 +96,7 @@ test("file retry is denied even through the shared action helper; text retry kee
 test("admission uncertainty and proven local acceptance with a missing row have distinct messages", () => {
   assert.match(stageNotice({ ...ready, state: "admissionUnknown" })!, /could duplicate/);
   assert.equal(stageNotice({ ...ready, state: "enqueued", outboxRow: "missing" }), "Added to outbox. Delivery record unavailable.");
-  assert.match(stageNotice({ ...ready, error: { code: "conflict", reason: "capacity", outcomeUnknown: false } })!, /Sent files are retained/);
+  assert.match(stageNotice({ ...ready, error: { code: "conflict", reason: "capacity", outcomeUnknown: false } })!, /Some copies still count toward storage/);
 });
 
 test("capabilities fail closed on malformed limits and retain exact literal caption limits", () => {

@@ -124,7 +124,7 @@ export function stageNotice(s: FileStage) {
   if (s.state === "enqueued" && s.outboxRow === "missing") return "Added to outbox. Delivery record unavailable.";
   if (s.state === "enqueued" && s.outboxRow === "unchecked") return "Added to outbox. Delivery status could not be checked.";
   const messages: Record<string, string> = {
-    capacity: "File storage is full. Sent files are retained, so removing an unsent file may not free enough space.",
+    capacity: "File storage is full. Some copies still count toward storage. Removing an unsent file may not free enough space.",
     chooserUncertain: "The file dialog did not confirm completion. Close it before restarting the app to choose another file.",
     unsafeSource: "This file location cannot be used. Choose a regular local file outside application data.",
     sourceChanged: "The original file changed while it was copied. Choose it again when it is no longer changing.",

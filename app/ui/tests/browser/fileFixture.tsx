@@ -30,7 +30,7 @@ const client: CoreClient = {
     return structuredClone({ plugins: [plugin], accounts, mediaAccess: { saveCopy: false }, composerAccess: { chooseFile: true } });
   },
   listChats: async ({ accountId }) => [chat(accountId)],
-  history: async () => ({ items: [], moreOlder: false, moreNewer: false }),
+  history: async () => ({ items: [], moreOlder: false, moreNewer: false, ownerContext: null }),
   listOutbox: async ({ thread }): Promise<OutboxItem[]> => [
     { kind: "sendFile", id: "previous-file", thread, state: "sending", doneBytes: "5", totalBytes: "12", echoRowKey: null, nextAttemptAt: null, outcomeUnknown: false },
     { kind: "sendFile", id: "failed-file", thread, state: "failed", doneBytes: null, totalBytes: null, echoRowKey: null, nextAttemptAt: null, outcomeUnknown: true },

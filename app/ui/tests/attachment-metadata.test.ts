@@ -11,7 +11,7 @@ const attachment: Attachment = { kind: "document", name: "fixture.txt", mime: "t
   width: null, height: null, durationSeconds: null, hasSpoiler: false };
 const message: Message = { rowKey: "1", messageId: "same-id", topicId: null, direction: "in", sentAt: "0",
   senderName: null, text: "Caption stays 😀", entities: [], mediaKind: "document", attachment,
-  edited: false, deleted: false, delivery: null };
+  edited: false, deleted: false, delivery: null, replyTo: null };
 function render(value: Message) {
   return renderToStaticMarkup(createElement(AttachmentSummary, { thread, message: value }));
 }
@@ -46,7 +46,7 @@ test("spoilers, deleted messages and local echoes withhold details; old mediaKin
   assert.match(hidden, /Reveal attachment details/);
   assert.doesNotMatch(hidden, /Secret filename|text\/plain|1,024/);
   assert.equal(render({ ...message, deleted: true }), "");
-  for (const value of [{ ...message, messageId: "local:fixture" }, { ...message, delivery: "sending" }, { ...message, delivery: "failed" }]) {
+  for (const value of [{ ...message, messageId: "local:fixture" }, { ...message, delivery: "sending", replyTo: null }, { ...message, delivery: "failed", replyTo: null }]) {
     assert.equal(render(value), '<div class="thread-media">Attachment</div>');
   }
   assert.match(render({ ...message, attachment: undefined, mediaKind: "photo" }), /Photo attachment/);
