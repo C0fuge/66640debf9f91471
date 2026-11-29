@@ -1,6 +1,7 @@
 //! Actual owned Ready disposal. Metadata and phase labels never manufacture Closed.
 pub(super) mod files;
 mod journal;
+mod consumers;
 use super::{Error,Result,StagePublisher,PublicationIdentity,VerifiedStageBinding,manifest::{Manifest,Phase},catalog::PrivateByteCatalog};
 use crate::runtime::{AccountStorageBinding,ManagedProofError};
 use std::{path::Path,sync::Arc};
@@ -68,6 +69,7 @@ impl StagePublisher {
         }).map_err(proof_error)??;
         let coverage=if !coverage.complete || coverage.dirty {writer.backfill_step().map_err(proof_error)?.coverage} else {coverage};
         if !coverage.complete || coverage.dirty || coverage.blocked {return Err(Error::Busy);}
+        consumers::check(&writer)?;
         self.check_aliases_excluded(&writer,owner.retain_binding(),identity.clone(),&excluded)?;
         catalog.refresh_excluded(&excluded)?;
         let files=files::Files::open(proof)?;

@@ -255,3 +255,35 @@ async fn every_failed_full_edge_stops_at_earned_physical_state_without_a_fresh_r
         f.assert_no_admission();f.assert_no_wire();drop(binding);f.close().await;drop(directory);
     }
 }
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn malformed_typed_zero_reference_rows_beyond_256_are_not_erased_by_clean_index_coverage() {
+    for mode in ["outbox","media","preview","oversized"] {
+        let f=Fixture::new(false).await;let (directory,binding,manifest)=bound(&f).await;
+        let db=f.core.open_db().unwrap();let conversation=ch_db::get_conversation(db.conn(),"owner","chat").unwrap().unwrap().id;
+        let tx=db.transaction().unwrap();let mut last=0;
+        for n in 0..300 {
+            last=ch_db::insert_message(&tx,&ch_db::MessageRow {conversation_id:conversation,message_id:format!("semantic-{n}"),
+                direction:"in".into(),text:Some("ordinary".into()),sent_at:1,..Default::default()}).unwrap();
+        }
+        match mode {
+            "outbox"=>{tx.execute("INSERT INTO outbox(account_id,chat_id,client_id,kind,method,params_json,state,created_at,updated_at)
+                VALUES('owner','chat','malformed','send_file','messages.send_file','{}','failed',0,0)",[]).unwrap();},
+            "media"=>{tx.execute("UPDATE message SET media_json='{}' WHERE id=?1",[last]).unwrap();},
+            "preview"=>{tx.execute("UPDATE message SET link_preview_json='[]' WHERE id=?1",[last]).unwrap();},
+            _=>{tx.execute("UPDATE message SET ext_json=?1 WHERE id=?2",rusqlite::params![
+                serde_json::json!({"description":"x".repeat(70_000)}).to_string(),last]).unwrap();},
+        }
+        tx.commit().unwrap();
+        loop {let step=ch_db::backfill_managed_references(db.conn()).unwrap();if step.coverage.complete&&!step.coverage.dirty {break;}}
+        assert_eq!(f.count("managed_ref"),0);
+        let before=std::fs::read(f.stage().join("manifest.json")).unwrap();
+        assert!(matches!(f.core.stage_publisher().discard_ready(&binding,manifest.clone()).await,Err(Error::Busy)),"{mode}");
+        assert_eq!(std::fs::read(f.stage().join("manifest.json")).unwrap(),before);assert_eq!(f.count("managed_ready_retirement"),0);
+        assert_eq!(f.count("managed_ready_receipt"),0);assert_eq!(f.count("managed_source"),0);
+        db.conn().execute("DELETE FROM outbox WHERE client_id='malformed'",[]).unwrap();
+        db.conn().execute("UPDATE message SET media_json=NULL,link_preview_json=NULL,ext_json=NULL WHERE id=?1",[last]).unwrap();
+        assert!(matches!(f.core.stage_publisher().discard_ready(&binding,manifest).await.unwrap(),ReadyDiscard::Fresh(_)),"{mode}");
+        assert_eq!(f.count("managed_ready_receipt"),1);f.assert_no_wire();drop(binding);f.close().await;drop(directory);
+    }
+}
