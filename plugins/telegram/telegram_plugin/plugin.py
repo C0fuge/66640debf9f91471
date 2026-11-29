@@ -26,7 +26,7 @@ class TelegramPlugin(Plugin):
         "reactions.set": {"max": reactions.MAX_SELECTION}, "reactions.custom": True, "reactions.who": True,
         "reactions.unread": True,
         "mentions.unread": True,
-        "pins": True,
+        "pins.list": True,
         "stickers": True,
     }
 

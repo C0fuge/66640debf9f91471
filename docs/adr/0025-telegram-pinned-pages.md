@@ -1,7 +1,7 @@
 # ADR 0025: bounded Telegram pinned-message pages
 
 Status: primary review accepted for isolated implementation, 2026-11-30.
-Implements existing pins.list/pins/PagedMessagesResult; no schema, SDK, App
+Implements existing pins.list method/capability and PagedMessagesResult; no schema, SDK, App
 operation or migration change. Matching App list/navigation remains separate.
 
 Use locked Telethon1.46.0/layer233 messages.SearchRequest with empty query,
@@ -36,3 +36,12 @@ Evidence: pinned SearchRequest constructor0x29ee847a and _MessagesIter source;
 [search](https://core.telegram.org/method/messages.search) and
 [pinned filter](https://core.telegram.org/constructor/inputMessagesFilterPinned).
 Live documentation's displayed layer does not replace the locked source.
+
+
+## Frozen capability correction
+
+The schema-checked wire gate correctly rejected the initial mistaken `pins`
+capability spelling. Registry174 and generated SDK both require `pins.list`.
+Correct the implementation/advertisement/tests to that existing exact key;
+change no frozen registry, schema or SDK and keep the rejecting wire checks.
+All direct page/TL tests passed in the same gate; no paging check is weakened.

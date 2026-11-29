@@ -37,7 +37,7 @@ elif sys.argv[1] == 'without-archive':
 elif sys.argv[1] == 'without-mentions':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'mentions.unread'}
 elif sys.argv[1] == 'without-pins':
-    plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'pins'}
+    plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'pins.list'}
 elif sys.argv[1] == 'source-close':
     from contextlib import contextmanager
     from contact_hub_sdk import plugin as sdk_plugin, types as dto
@@ -583,7 +583,7 @@ def test_archive_false_requires_the_same_capability_and_preflights_mixed_changes
 
 
 def test_pinned_pages_use_real_schema_scope_and_reject_old_run_cursor(core):
-    assert core.initialize()["capabilities"]["pins"] is True
+    assert core.initialize()["capabilities"]["pins.list"] is True
     start(core, name="a")
     start(core, name="b")
     p = {"account_id": "a", "chat_id": "-1000000000008", "topic_id": "42", "limit": 2}
@@ -605,9 +605,9 @@ def test_pinned_pages_use_real_schema_scope_and_reject_old_run_cursor(core):
 
 @pytest.mark.parametrize("core", ["without-pins"], indirect=True)
 def test_missing_pins_capability_refuses_before_account_or_cursor_lookup(core):
-    assert not core.initialize()["capabilities"].get("pins")
+    assert not core.initialize()["capabilities"].get("pins.list")
     assert core.error("pins.list", {"account_id": "missing", "chat_id": "invalid", "limit": 2,
-                                    "cursor": "invalid"})["data"] == {"code": "NOT_SUPPORTED", "capability": "pins"}
+                                    "cursor": "invalid"})["data"] == {"code": "NOT_SUPPORTED", "capability": "pins.list"}
     assert core.shutdown() == 0
 
 

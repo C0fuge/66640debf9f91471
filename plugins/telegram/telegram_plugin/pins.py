@@ -63,7 +63,7 @@ async def list_pinned(account, client, p):
         raise rpc.InvalidParams(field="limit")
     with admission(account, client) as work:
         offset = boundary(p, work)
-        peer, topic = await scope(client, p, capability="pins")
+        peer, topic = await scope(client, p, capability="pins.list")
         live(account, client, work)
         limit = min(p.limit, 100)
         result = await client(functions.messages.SearchRequest(peer=peer, q="", filter=tl.InputMessagesFilterPinned(),
