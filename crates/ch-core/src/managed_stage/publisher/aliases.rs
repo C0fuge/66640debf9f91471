@@ -44,8 +44,10 @@ impl Pinned {
 // Real metadata-only O_PATH opens. Ordinary symlinks may resolve, magic links
 // cannot. A cache miss or unavailable/nonregular target is an unknown veto.
 fn target(path:&str)->Result<File> {
-    fd::parts(std::path::Path::new(path))?;
-    let path=CString::new(path).map_err(|_|Error::Integrity)?;
+    // Ambiguity belongs to an external reference, not the verified Ready file.
+    // Retain a retryable veto rather than marking the original stage corrupt.
+    fd::parts(std::path::Path::new(path)).map_err(|_|Error::Busy)?;
+    let path=CString::new(path).map_err(|_|Error::Busy)?;
     // SAFETY: reserved fields are zero, pointers live through the syscall.
     let mut how:libc::open_how=unsafe {std::mem::zeroed()};
     how.flags=(libc::O_PATH|libc::O_CLOEXEC) as u64;
@@ -54,7 +56,7 @@ fn target(path:&str)->Result<File> {
     if raw<0 {return Err(Error::Busy);}
     // SAFETY: the successful syscall transfers one new owned descriptor.
     let file=unsafe {File::from_raw_fd(raw as i32)};
-    if !file.metadata()?.is_file() {return Err(Error::Busy);}
+    if !file.metadata().map_err(|_|Error::Busy)?.is_file() {return Err(Error::Busy);}
     Ok(file)
 }
 
@@ -95,12 +97,12 @@ impl StagePublisher {
             for entry in page.entries {
                 if self.jobs.stopped().is_cancelled() {return Err(Error::Cancelled);}
                 let file=target(&entry.path)?;
-                let observed=file.metadata()?;
+                let observed=file.metadata().map_err(|_|Error::Busy)?;
                 let original=pinned.bytes.metadata()?;
                 if (observed.dev(),observed.ino())==(original.dev(),original.ino()) {return Err(Error::Busy);}
                 self.alias_at("probe");
                 let current=target(&entry.path)?;
-                let current=current.metadata()?;
+                let current=current.metadata().map_err(|_|Error::Busy)?;
                 if (current.dev(),current.ino())!=(observed.dev(),observed.ino()) {return Err(Error::Busy);}
                 // First handle remains held until the actual current-name check.
                 drop(file);
@@ -136,7 +138,7 @@ impl StagePublisher {
             let mut rows=statement.query(params.as_slice()).map_err(|_|Error::Storage)?;
             let mut entries=Vec::new();
             while let Some(row)=rows.next().map_err(|_|Error::Storage)? {
-                let value=|index|->Result<String> {row.get::<_,Option<String>>(index).map_err(|_|Error::Integrity)?.ok_or(Error::Integrity)};
+                let value=|index|->Result<String> {row.get::<_,Option<String>>(index).map_err(|_|Error::Busy)?.ok_or(Error::Busy)};
                 entries.push(Reference {cursor:[value(0)?,value(1)?,value(2)?,value(3)?],path:value(4)?});
             }
             Ok(Page {revision:current,entries})

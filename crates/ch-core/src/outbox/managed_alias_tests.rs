@@ -108,7 +108,15 @@ async fn unavailable_fifo_and_oversized_index_fields_veto_without_payload_reads(
         db.conn().execute(&format!("UPDATE managed_ref SET {column}=?1 WHERE consumer_kind='message' AND consumer_key=?2"),
             rusqlite::params!["x".repeat(1024*1024),row.to_string()]).unwrap();
         db.conn().execute_batch("PRAGMA ignore_check_constraints=OFF").unwrap();
-        assert!(matches!(check(&f).await,Err(crate::managed_stage::Error::Integrity)),"{column}");
+        assert!(matches!(check(&f).await,Err(crate::managed_stage::Error::Busy)),"{column}");
+        db.conn().execute("UPDATE message SET media_json=media_json WHERE id=?1",[row]).unwrap();
+    }
+    check(&f).await.unwrap();
+    // Reference ambiguity must retain a valid Ready file, not label it corrupt.
+    for literal in ["relative", "/tmp/../ambiguous", "/tmp/./ambiguous", "/tmp/zero\0suffix", ""] {
+        db.conn().execute("UPDATE managed_ref SET path=?1 WHERE consumer_kind='message' AND consumer_key=?2",
+            rusqlite::params![literal,row.to_string()]).unwrap();
+        assert!(matches!(check(&f).await,Err(crate::managed_stage::Error::Busy)),"{literal:?}");
         db.conn().execute("UPDATE message SET media_json=media_json WHERE id=?1",[row]).unwrap();
     }
     check(&f).await.unwrap();unchanged(&f,&original);f.close().await;
