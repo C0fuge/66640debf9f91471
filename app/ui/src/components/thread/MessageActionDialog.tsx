@@ -4,12 +4,14 @@ import { messageActions, type MessageAction } from "./actions";
 
 export type ActionSelection = { kind: "edit" | "delete" | "pin" | "unpin"; message: Message; deleteForMe: boolean };
 
-export function MessageActionButtons({ client, plugin, message, disabled, select }: {
+export function MessageActionButtons({ client, plugin, message, disabled, select, reply }: {
   client: CoreClient; plugin?: PluginSummary | null; message: Message; disabled: boolean; select: (action: ActionSelection) => void;
+  reply?: () => void;
 }) {
   const actions = messageActions(client, plugin, message);
   const choose = (kind: ActionSelection["kind"]) => select({ kind, message, deleteForMe: actions.deleteForMe });
   return <div className="thread-message-actions" aria-label="Message actions">
+    {reply && <button type="button" disabled={disabled} onClick={reply}>Reply</button>}
     {actions.showEdit && <button type="button" disabled={disabled || !actions.edit} onClick={() => choose("edit")}>Edit</button>}
     {actions.showDelete && <button type="button" disabled={disabled || !actions.delete} onClick={() => choose("delete")}>Delete</button>}
     {message.isPinned ? actions.showUnpin && <button type="button" disabled={disabled || !actions.unpin} onClick={() => choose("unpin")}>Unpin</button>

@@ -54,11 +54,10 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
       {date ? <time dateTime={date.iso}>{date.time}</time> : <span>Unknown time</span>}
       {message.direction === "out" && message.delivery && <span>{message.delivery}</span>}
     </footer>
-    <MessageActionButtons client={client} plugin={plugin} message={message} disabled={disabled} select={select} />
-    {reply && <button type="button" disabled={disabled} onClick={() => {
+    <MessageActionButtons client={client} plugin={plugin} message={message} disabled={disabled} select={select} reply={reply ? () => {
       const current = draft.snapshot();
       if (!current.pending && !current.uncertain) draft.update({ reply, error: null });
-    }}>Reply</button>}
+    } : undefined} />
   </article>;
 }
 
@@ -287,7 +286,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
                   onClick={() => { if (row.item.kind === "gap") fillGap(row.item.gapId); }}>Load missing messages</button>
                 : <>{row.day && <div className="thread-day">{row.day}</div>}
                   <Bubble thread={thread} message={row.item.message} date={row.date} showSender={row.showSender} client={client} plugin={plugin} mediaAccess={mediaAccess}
-                    ownerContext={page?.ownerContext ?? null}
+                    ownerContext={chat.canPost === false ? null : page?.ownerContext ?? null}
                     disabled={reads.busy || !reads.subscribed || actionBusy || reloadRequired} select={setAction} selectPoll={setPoll} selectMedia={setMedia} selectReactions={setReaction} /></>}
             </div>;
           })}

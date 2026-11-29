@@ -112,6 +112,12 @@ try {
   await outgoing().getByRole("button", {name:"Reply",exact:true}).click();
   await composer.fill("Reply body <safe> 😀");
   if(screenshotDir)await page.screenshot({path:join(screenshotDir,"message-reply-selected.png"),fullPage:true});
+  await page.setViewportSize({width:390,height:844});
+  await page.getByLabel("Selected reply",{exact:true}).waitFor();
+  assert.equal(await composer.inputValue(),"Reply body <safe> 😀");
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+  if(screenshotDir)await page.screenshot({path:join(screenshotDir,"message-reply-selected-mobile.png"),fullPage:true});
+  await page.setViewportSize({width:1280,height:900});
   await button("Send").click();
   await page.waitForFunction(()=>document.querySelector('[aria-label="Message"]').value==="");
   await page.getByText("Reply to message outgoing",{exact:true}).waitFor();

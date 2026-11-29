@@ -56,10 +56,13 @@ impl Contexts {
         {return Err(Failure::Invalid);}
         let mut store=self.0.lock().unwrap_or_else(|e|e.into_inner());
         store.entries.retain(|_,entry|!entry.owner.is_revoked());
-        if store.closed || store.session.as_deref()!=Some(&selection.owner_context.session_id) {return Err(Failure::Unavailable);}
+        if store.closed {return Err(Failure::Unavailable);}
+        // A stale selection is a definite pre-admission conflict. Preserve an
+        // editable draft rather than misclassifying it as an unknown send.
+        if store.session.as_deref()!=Some(&selection.owner_context.session_id) {return Err(Failure::Conflict);}
         let entry=store.entries.get(account).filter(|entry|entry.token==selection.owner_context.context_token)
-            .ok_or(Failure::Unavailable)?;
-        if entry.owner.is_revoked() {return Err(Failure::Unavailable);}
+            .ok_or(Failure::Conflict)?;
+        if entry.owner.is_revoked() {return Err(Failure::Conflict);}
         Ok(entry.owner.clone())
     }
 }

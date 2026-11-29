@@ -88,7 +88,7 @@ async fn old_reply_context_cannot_adopt_a_recreated_account_with_equal_creation_
     app.core.accounts().remove(&thread.account_id).await.unwrap();
     app.core.accounts().add(NewAccount::new("text_fixture").id(&thread.account_id).no_start()).await.unwrap();
     let id=thread.account_id.clone();app.read(move|db| {
-        db.conn().execute("UPDATE account SET created_at=?1 WHERE account_id=?2",rusqlite::params![created,id]).map_err(ch_db::Error::from)?;Ok(())
+        db.conn().execute("UPDATE account SET created_at=?1 WHERE account_id=?2",(created,id)).map_err(ch_db::Error::from)?;Ok(())
     }).await.unwrap();
     seed(&app,&thread).await;let fresh=reply_request(&app,&thread).await;
     assert!(old.is_revoked());assert_ne!(request["params"]["replyTo"]["ownerContext"],fresh["params"]["replyTo"]["ownerContext"]);
@@ -155,11 +155,15 @@ async fn final_writer_checks_reject_changes_without_recreating_a_stub_or_local_e
 
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn removal_revokes_and_waits_for_actual_admission_work_before_same_id_reuse() {
-    for phase in ["before-writer","committed"] {
+    for (phase,reply) in [("before-writer",false),("committed",false),("before-writer",true),("committed",true)] {
         let (_root,app,thread)=fixture().await;
+        let reply=if reply {Some(reply_request(&app,&thread).await)} else {None};
         let owner=app.core.accounts().get(&thread.account_id).await.unwrap().unwrap();
         let (revoked,guard)=app.core.accounts().storage_lease(&owner).await.unwrap(); drop(guard);
-        let gate=checkpoint(&app,phase); let request=pending(app.clone(),thread.clone()); gate.reached(1).await;
+        let gate=checkpoint(&app,phase);
+        let request=if let Some(reply)=reply {let app=app.clone();tokio::spawn(async move{app.request(reply).await})}
+            else {pending(app.clone(),thread.clone())};
+        gate.reached(1).await;
         let removing={let app=app.clone();let id=thread.account_id.clone();tokio::spawn(async move{app.core.accounts().remove(&id).await})};
         tokio::time::timeout(Duration::from_secs(5),revoked.cancelled()).await.unwrap();
         assert!(!removing.is_finished(),"the blocking worker still holds the old storage reader");

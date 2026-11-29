@@ -58,6 +58,13 @@ test("unknown reply acceptance retains target and draft without automatic replay
   assert.equal(sends,1);assert.equal(entry.snapshot().text,"body");assert.ok(entry.snapshot().reply);
   assert.equal(draftFor(core,topic).snapshot().reply,null);
 });
+test("a definite stale-selection refusal keeps an editable draft and removable reply", async () => {
+  const core=client({enqueueText:async()=>{throw {code:"conflict"};}});
+  const entry=draftFor(core,thread);entry.update({text:"body",reply:selectedReply()});
+  await sendDraft(entry,core,thread,async()=>assert.fail("no unknown admission"));
+  assert.equal(entry.snapshot().uncertain,null);assert.equal(entry.snapshot().text,"body");
+  assert.ok(entry.snapshot().reply);entry.update({reply:null});assert.equal(entry.snapshot().text,"body");
+});
 
 test("prepend removes a crossed gap and adopts the current ID for an overlapping local row", () => {
   const gap: HistoryItem = { kind: "gap", gapId: "1" };
