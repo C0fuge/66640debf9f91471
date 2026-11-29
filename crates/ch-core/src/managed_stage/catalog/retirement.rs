@@ -9,6 +9,12 @@ pub(in crate::managed_stage) struct CatalogRetirement {
 }
 impl PrivateByteCatalog {
     pub(in crate::managed_stage) fn prepare_discard(self:&Arc<Self>,proof:&VerifiedStageBinding,metadata:&File)->Result<CatalogRetirement> {
+        self.prepare(proof,metadata,StageKind::Ready)
+    }
+    pub(in crate::managed_stage) fn prepare_source(self:&Arc<Self>,proof:&VerifiedStageBinding,metadata:&File)->Result<CatalogRetirement> {
+        self.prepare(proof,metadata,StageKind::Consumed)
+    }
+    fn prepare(self:&Arc<Self>,proof:&VerifiedStageBinding,metadata:&File,kind:StageKind)->Result<CatalogRetirement> {
         proof.recheck_ready()?;proof.dir.bind(c"manifest.json",metadata)?;
         let mut chain=proof.dir.ancestry_identity().into_iter().take(5).map(|(_,id)|id).collect::<Vec<_>>();
         if chain.len()!=5 {return Err(Error::Integrity);}chain.reverse();
@@ -29,7 +35,7 @@ impl PrivateByteCatalog {
         if state.origins.for_stage(&key).count()!=2 {return Err(Error::Busy);}
         let candidate=state.stages.get(&key).ok_or(Error::Busy)?.clone();
         if candidate.directory!=Some(Inode {dev:footprint.namespace[4].dev,ino:footprint.namespace[4].ino})
-            || candidate.kind!=StageKind::Ready || candidate.scope.as_ref()!=Some(&footprint.manifest.scope)
+            || candidate.kind!=kind || candidate.scope.as_ref()!=Some(&footprint.manifest.scope)
             || candidate.client.as_ref()!=Some(&footprint.manifest.client_id) {return Err(Error::Busy);}
         // Actual eligibility and its mutation reservation share this one lock.
         let epoch=state.advance()?;state.active+=1;
@@ -39,7 +45,13 @@ impl PrivateByteCatalog {
 }
 impl CatalogRetirement {
     pub(in crate::managed_stage) fn settle(self,closed:&ClosedReadyOutcome)->Result<()> {
-        if closed.footprint()!=&self.footprint {return Err(Error::StageChanged);}
+        self.settle_footprint(closed.footprint())
+    }
+    pub(in crate::managed_stage) fn settle_source(self,closed:&crate::managed_stage::source_retirement::files::ClosedSourceOutcome)->Result<()> {
+        self.settle_footprint(closed.footprint())
+    }
+    fn settle_footprint(self,footprint:&Footprint)->Result<()> {
+        if footprint!=&self.footprint {return Err(Error::StageChanged);}
         let mut state=self.catalog.lock();
         if state.closed || state.poisoned || state.epoch!=self.epoch || state.active!=1
             || state.stages.get(&self.key)!=Some(&self.candidate)

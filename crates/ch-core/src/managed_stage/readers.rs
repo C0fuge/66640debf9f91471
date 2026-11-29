@@ -115,6 +115,13 @@ impl ReaderSet {
         if bound.is_none() {*bound=Some(Directory {lock:Arc::downgrade(actual),root:root.to_owned()});}
         Ok(())
     }
+    // Scheduling veto only. A false result cannot authorize IO; the actual
+    // counted worker must independently acquire/retain exclude_bound.
+    pub(super) fn retirement_unavailable(&self)->bool {
+        if self.closed.is_cancelled() {return true;}
+        let bound=self.directory.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        bound.as_ref().is_none_or(|b|b.lock.upgrade().is_none_or(|actual|actual.check_for(&b.root).is_err()))
+    }
     pub(super) fn close(&self) {self.closed.cancel();}
 
     pub(super) fn exclude_bound(&self,issuer:&Arc<()>)->Result<Arc<StageExclusion>> {

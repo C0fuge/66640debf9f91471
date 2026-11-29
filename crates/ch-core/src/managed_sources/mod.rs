@@ -18,7 +18,7 @@ mod source_negative;
 pub(crate) use source_negative::retain_pending_source;
 pub(crate) use startup::retain_pending_ready;
 pub(crate) use work::{OwnedJobs,BlockingWork};
-pub(crate) use owners::{OwnerBarriers,OwnerClose, Reservation,SourceInput};
+pub(crate) use owners::{OwnerBarriers,OwnerClose, Reservation,SourceInput,NativeRetirement};
 
 #[derive(Debug)]
 pub(crate) enum Error { Closed, Busy, Conflict, Task }
@@ -64,6 +64,23 @@ impl ManagedSources {
             };
             barriers.restore(recovered).map_err(|_|crate::runtime::RuntimeError::ManagedLifetimeRecoveryUnavailable)
         }).await.map_err(|_|crate::runtime::RuntimeError::ManagedLifetimeRecoveryUnavailable)?
+    }
+    pub(crate) fn start_retirement(self:&Arc<Self>,publisher:crate::managed_stage::StagePublisher,
+        bus:crate::runtime::ChangeBus)->tokio::task::JoinHandle<()> {
+        let weak=Arc::downgrade(self);let stopped=self.closed.clone();
+        tokio::spawn(async move {
+            let mut after=0i64;
+            loop {
+                tokio::select! {biased;_=stopped.cancelled()=>break,
+                    _=tokio::time::sleep(std::time::Duration::from_millis(250))=>{}}
+                let original={
+                    let Some(sources)=weak.upgrade() else {break;};
+                    if sources.catalog.retirement_unavailable() {continue;}
+                    match sources.owners.take_retirement(after) {Ok(Some(original))=>original,Ok(None)=>continue,Err(_)=>continue}
+                };
+                after=original.id();publisher.retire_source(original,bus.clone()).await;
+            }
+        })
     }
     pub(crate) fn owner_barriers(&self) -> OwnerBarriers { self.owners.clone() }
     pub(crate) fn owner_jobs(&self) -> Arc<OwnedJobs> { self.owner_jobs.clone() }

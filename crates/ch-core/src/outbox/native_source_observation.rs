@@ -10,6 +10,23 @@ pub(crate) struct NativeSourceObservation {
     pub(super) producer:NativeProducer,pub(super) response_digest:String,pub(super) message:String,
 }
 impl NativeSourceObservation {
+    pub(crate) fn validate_history(&self,conn:&rusqlite::Connection,identity:&StageIdentity)->super::Result<()> {
+        let receipt=super::sent_history::read(conn,&self.client)?.ok_or(super::OutboxError::AdmissionConflict)?;
+        let canonical=self.canonical.as_ref().ok_or(super::OutboxError::AdmissionConflict)?;
+        let m=identity.manifest();
+        if receipt.item.id!=canonical.outbox || receipt.item.echo_message_id!=Some(canonical.message)
+            || receipt.item.result_message_ids.as_deref()!=Some(std::slice::from_ref(&self.message))
+            || receipt.plugin!=m.scope.plugin || receipt.birth!=m.scope.account_created
+            || receipt.params!=identity.request().map_err(|_|super::OutboxError::AdmissionConflict)?.params(&m.scope.account,&m.client_id)
+        {return Err(super::OutboxError::AdmissionConflict);}Ok(())
+    }
+    pub(crate) fn current(&self)->bool {self.producer.live()}
+    pub(crate) fn canonical(&self)->Option<&super::native_canonical::NativeCanonicalRefs> {self.canonical.as_ref()}
+    pub(crate) fn dispatch(&self)->i64 {self.dispatch}
+    pub(crate) fn dispatch_nonce(&self)->&str {&self.dispatch_nonce}
+    pub(crate) fn producer_nonce(&self)->&str {self.producer.nonce()}
+    pub(crate) fn response_digest(&self)->&str {&self.response_digest}
+    pub(crate) fn message(&self)->&str {&self.message}
     pub(crate) fn stage(&self)->&str {&self.stage}
     // A negative consistency predicate only. Neither bool nor this observation
     // can open a source, settle local descriptors, retire files or free quota.

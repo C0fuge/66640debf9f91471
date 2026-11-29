@@ -16,6 +16,7 @@ mod copy;
 pub use copy::{CopyDescription,CopyInput};
 mod publisher;
 mod retirement;
+pub(crate) mod source_retirement;
 pub use retirement::{ReadyDiscard,ClosedReadySelection};
 pub use publisher::StagePublisher;
 pub use mutations::{StageMutations, StageMutation};

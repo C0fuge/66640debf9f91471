@@ -32,7 +32,7 @@ mod managed_dispatch;
 #[cfg(target_os="linux")]
 mod native_source_observation;
 #[cfg(target_os="linux")]
-mod native_canonical;
+pub(crate) mod native_canonical;
 #[cfg(target_os="linux")]
 pub(crate) use native_source_observation::NativeSourceObservation;
 #[cfg(target_os="linux")]

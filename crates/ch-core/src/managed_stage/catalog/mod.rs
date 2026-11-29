@@ -141,6 +141,8 @@ impl PrivateByteCatalog {
     pub(crate) fn bind_directory(&self,actual:&Arc<crate::runtime::DataDirectoryLock>)->Result<()> {
         self.readers.bind_directory(actual,&self.data_dir,&self.issuer)
     }
+    pub(crate) fn retirement_unavailable(&self)->bool {self.readers.retirement_unavailable()}
+
     pub(crate) fn exclude_bound(&self,writer:&crate::runtime::ExclusiveProof<'_>)->Result<Arc<super::readers::StageExclusion>> {
         if !writer.belongs_to(&self.references) {return Err(Error::TargetChanged);}
         self.readers.exclude_bound(&self.issuer)

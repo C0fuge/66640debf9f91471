@@ -20,6 +20,7 @@ pub struct StagePublisher {
     pub(super) allocations:Arc<std::sync::Mutex<()>>,
     pub(super) issuer:HostStorageView,pub(super) jobs:Arc<OwnedJobs>,pub(super) proofs:ManagedProofWriter,pub(super) protection:ProtectedInputs,
     #[cfg(test)] alias_checkpoint:Arc<std::sync::Mutex<Option<AliasCheckpoint>>>,
+    #[cfg(test)] pub(super) source_checkpoint:Arc<std::sync::Mutex<Option<RetirementCheckpoint>>>,
     #[cfg(test)] pub(super) retirement_checkpoint:Arc<std::sync::Mutex<Option<RetirementCheckpoint>>>,
 }
 
@@ -31,7 +32,7 @@ pub(super) enum PublicationWriteError {Refused(Error),Unknown}
 impl StagePublisher {
     pub(crate) fn for_core(issuer:HostStorageView,jobs:Arc<OwnedJobs>,proofs:ManagedProofWriter,protection:ProtectedInputs)->Self {
         Self {allocations:Default::default(),issuer,jobs,proofs,protection,#[cfg(test)] alias_checkpoint:Default::default(),
-            #[cfg(test)] retirement_checkpoint:Default::default()}
+            #[cfg(test)] source_checkpoint:Default::default(),#[cfg(test)] retirement_checkpoint:Default::default()}
     }
 
     pub(crate) fn close(&self) {self.jobs.close();}

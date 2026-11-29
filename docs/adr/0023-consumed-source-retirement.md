@@ -196,3 +196,34 @@ schema versions without history retain ordinary insertion; missing history in a
 version that requires it refuses insertion. Exhausted signed IDs refuse without
 a queued row or reference residue. This changes no public API shape or logical
 Sent lookup and never recreates an active operation from historical JSON.
+
+### Concrete Source coordinator checkpoint (isolated, not yet verified)
+
+The actual Core now composes one bounded automatic scheduler, with Weak Sources
+and the existing weak Accounts issuer. It skips unbound/expired directory owners
+without consuming observations; an actual counted worker independently reserves
+FULL before real reader exclusion and original binding/FS proof. Selection moves
+only the actual private native observation into a nonclone reservation. A
+pre-intent Busy or known rollback can restore that same observation; unknown
+commit, lost worker or physical work cannot restore it.
+
+Canonical slots are independently re-read from current exact outbox/message/cache
+rows and immutable validated history; all seven consumers must have complete,
+clean, unblocked extraction and typed semantic checks. A stable composite-cursor
+walk opens actual targets of every other reference and vetoes aliases to either
+original bytes or metadata. Exact owned reference detachment uses real bounded
+trigger revalidation, then creates the Source journal in one actual FULL commit.
+Only then do concrete consuming Source FD typestates mark/unlink/sync/remove and
+explicitly close both metadata opens, bytes, stage and flock. Its actual original
+exclusion/kernel scope stays last in the closed outcome until parent anchors close.
+
+Known stage_absent retains Source/birth/attempt/charge. Actual close first settles
+exact catalog origins and a fresh excluded scan, then final FULL compacts active
+lineage and unused producer metadata while preserving immutable Sent history.
+Registry removal consumes that actual opaque outcome. Post-intent errors attempt
+negative handoff and trigger actual visible storage-failure control, including
+catalog/registry uncertainty. No schema/API/RPC/SDK/UI surface changes are added
+here. Physical tests include real descriptor probes, 300 native send/GC cycles,
+monotonic historical operation IDs, preserved unrelated Ready data and injected
+physical failures. Full cloud verification and further concurrency/failure review
+are still required before any production promotion.

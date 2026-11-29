@@ -313,6 +313,8 @@ impl Core {
             }));
         }
         #[cfg(target_os="linux")]
+        tasks.push(managed_sources.start_retirement(stage_publisher.clone(),bus.clone()));
+        #[cfg(target_os="linux")]
         let reference_backfill=super::reference_backfill::ReferenceBackfill::start(sink.clone());
         #[cfg(target_os="linux")]
         let storage_failure=super::storage_failure::StorageFailureWatch::start(

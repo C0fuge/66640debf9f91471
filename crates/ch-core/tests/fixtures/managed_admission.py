@@ -9,6 +9,7 @@ import threading
 import time
 
 _output = threading.Lock()
+_wire_log = threading.Lock()
 _source_mode = os.environ.get("CH_TEST_SOURCE_MODE")
 
 
@@ -23,7 +24,7 @@ def managed_file(frame):
     with sqlite3.connect(wire.parent / "hub.db") as db:
         exposure = db.execute("SELECT d.state,p.native_pid,d.source_release,d.nonce "
                               "FROM managed_dispatch d JOIN managed_producer p ON p.id=d.producer_id "
-                              "ORDER BY d.id DESC LIMIT 1").fetchone()
+                              "WHERE d.client_id=? ORDER BY d.id DESC LIMIT 1", (params.get("client_id"),)).fetchone()
     with open(params["path"], "rb") as stream:
         content = stream.read()
         wire.write_text(json.dumps({"request": frame, "exposure": exposure, "pid": os.getpid(),
@@ -38,6 +39,11 @@ def managed_file(frame):
                "direction": "out", "sent_at": "2023-11-14T22:13:20.000Z", "text": params.get("caption"),
                "media": {"kind": params.get("kind", "document"), "bytes": len(content),
                          "filename": params.get("filename")}}
+    if _source_mode == "cycles":
+        message["id"] = "remote-" + params["client_id"]
+        message["media"]["path"] = params["path"]
+        with _wire_log, wire.with_suffix(".events").open("a") as events:
+            events.write(json.dumps({"client": params["client_id"], "closed": stream.closed}) + "\n")
     if _source_mode == "wrong-topic":
         message["topic_id"] = "other-topic"
     result = {} if _source_mode == "malformed" else {"message": message}

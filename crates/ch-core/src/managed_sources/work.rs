@@ -48,6 +48,11 @@ impl OwnedJobs {
 
     pub(crate) async fn run_wait_until<R,F>(&self, revoked:&CancellationToken,work:F) -> Result<R,Error>
     where R:Send+'static,F:FnOnce()->R+Send+'static {
+        self.run_scoped_wait_until(revoked,move |_|work()).await
+    }
+
+    pub(crate) async fn run_scoped_wait_until<R,F>(&self,revoked:&CancellationToken,work:F)->Result<R,Error>
+    where R:Send+'static,F:FnOnce(BlockingWork<'_>)->R+Send+'static {
         if self.state.lock().unwrap_or_else(PoisonError::into_inner).closed { return Err(Error::Closed); }
         let slot=tokio::select! {
             biased;
@@ -58,7 +63,7 @@ impl OwnedJobs {
         let recv={
             let mut state=self.state.lock().unwrap_or_else(PoisonError::into_inner);
             if state.closed || revoked.is_cancelled() { return Err(Error::Closed); }
-            self.spawn(&mut state,slot,move |_|work())
+            self.spawn(&mut state,slot,work)
         };
         recv.await.map_err(|_|Error::Task)
     }

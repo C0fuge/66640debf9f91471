@@ -14,7 +14,7 @@ const MESSAGE:&[(&str,Shape)]=&[("media_json",Shape::Media),("link_preview_json"
     ("dice_json",Shape::Json),("buttons_json",Shape::Json),("action_json",Shape::Json)];
 struct Row {key:i64,values:Vec<Option<String>>,outbox:Option<(String,String)>}
 
-pub(super) fn check(writer:&ExclusiveProof<'_>)->Result<()> {
+pub(in crate::managed_stage) fn check(writer:&ExclusiveProof<'_>)->Result<()> {
     for (table,columns) in [("message",MESSAGE),("message_version",&[("media_json",Shape::Media)][..]),
         ("conversation",&[("ext_json",Shape::Json)][..]),("outbox",&[("params_json",Shape::Outbox)][..])] {
         let mut cursor=None;

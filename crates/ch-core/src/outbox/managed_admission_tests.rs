@@ -1663,3 +1663,6 @@ mod phase_metadata_tests;
 
 #[path = "managed_source_negative_tests.rs"]
 mod source_negative_tests;
+
+#[path = "managed_source_retirement_tests.rs"]
+mod source_retirement_tests;

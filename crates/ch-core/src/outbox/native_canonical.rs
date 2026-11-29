@@ -2,10 +2,12 @@
 use super::*;
 use rusqlite::OptionalExtension;
 
+#[derive(serde::Serialize)]
 pub(crate) struct NativeCanonicalRefs {
     pub(crate) outbox:i64,pub(crate) message:i64,pub(crate) conversation:i64,
     pub(crate) media_json:Option<String>,pub(crate) cache:Option<NativeOwnedCache>,
 }
+#[derive(serde::Serialize)]
 pub(crate) struct NativeOwnedCache {
     pub(crate) path:String,pub(crate) account:String,pub(crate) message:i64,
     pub(crate) media_kind:Option<String>,pub(crate) bytes:Option<i64>,pub(crate) created:i64,

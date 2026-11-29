@@ -39,6 +39,12 @@ impl StageIdentity {
         Ok(identity)
     }
 
+    pub(super) fn matches_closed_source(&self,footprint:&super::retirement::files::Footprint)->bool {
+        let Phase::Claimed(intent)=&self.0.manifest.phase else {return false;};
+        let mut consumed=self.0.manifest.clone();consumed.phase=Phase::Consumed(intent.clone());
+        consumed==footprint.manifest && self.0.namespace.iter().zip(footprint.namespace)
+            .all(|(original,current)|original.dev==current.dev && original.ino==current.ino)
+    }
     pub(crate) fn manifest(&self) -> &Manifest { &self.0.manifest }
     pub(crate) fn path(&self) -> &Path { Path::new(&self.0.path) }
     pub(crate) fn request(&self) -> Result<crate::outbox::OutboxRequest> {

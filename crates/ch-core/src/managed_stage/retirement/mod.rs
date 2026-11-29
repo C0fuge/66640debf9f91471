@@ -1,7 +1,7 @@
 //! Actual owned Ready disposal. Metadata and phase labels never manufacture Closed.
 pub(super) mod files;
 mod journal;
-mod consumers;
+pub(super) mod consumers;
 use super::{Error,Result,StagePublisher,PublicationIdentity,VerifiedStageBinding,manifest::{Manifest,Phase},catalog::PrivateByteCatalog};
 use crate::runtime::{AccountStorageBinding,ManagedProofError};
 use std::{path::Path,sync::Arc};
@@ -24,7 +24,7 @@ impl ClosedReadySelection {
         Ok(())
     }
 }
-fn proof_error(error:ManagedProofError)->Error {match error {
+pub(super) fn proof_error(error:ManagedProofError)->Error {match error {
     ManagedProofError::Busy=>Error::Busy,ManagedProofError::Closed=>Error::Cancelled,
     ManagedProofError::DurabilityUnavailable|ManagedProofError::Database(_)|ManagedProofError::ActiveTransaction=>Error::Storage,
     _=>Error::Unknown,

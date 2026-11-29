@@ -1,0 +1,101 @@
+//! Real native reads, exclusive kernel ownership, actual FS closure and FULLs.
+use super::*;
+use crate::{runtime::DataDirectoryLock,managed_stage::Error};
+use std::os::unix::fs::MetadataExt;
+async fn bound(f:&Fixture)->Arc<DataDirectoryLock> {
+ f.core.drain_initial_references_for_test().await;
+ let directory=Arc::new(DataDirectoryLock::acquire(f.temp.path()).unwrap());f.core.bind_data_directory_lock(&directory).unwrap();directory
+}
+async fn cleaned(f:&Fixture,stage:&str) {
+ tokio::time::timeout(Duration::from_secs(10),async {
+  loop {
+   let db=f.core.open_db().unwrap();let exists:bool=db.conn().query_row("SELECT EXISTS(SELECT 1 FROM managed_source WHERE stage_id=?1)",[stage],|r|r.get(0)).unwrap();
+   if !exists && f.core.managed_sources().census().1==0 {break;}
+   assert!(!f.core.storage_failed(),"actual Source cleanup entered negative control state");tokio::time::sleep(Duration::from_millis(5)).await;
+  }
+ }).await.unwrap();
+}
+fn handles(path:&std::path::Path,dev:u64,ino:u64)->usize {
+ let deleted=std::path::PathBuf::from(format!("{} (deleted)",path.display()));
+ std::fs::read_dir("/proc/self/fd").unwrap().filter_map(|entry| {
+  let fd=entry.ok()?.path();let name=std::fs::read_link(&fd).ok()?;if name!=path && name!=deleted {return None;}
+  std::fs::metadata(fd).ok()
+ }).filter(|m|m.dev()==dev && m.ino()==ino).count()
+}
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn actual_automatic_source_cleanup_detaches_only_owned_slots_closes_fds_and_preserves_native_sent_history() {
+ let f=Fixture::with_mode(true,Some("cycles")).await;let directory=bound(&f).await;
+ let inode=std::fs::metadata(f.stage().join("bytes")).unwrap();let metadata=std::fs::metadata(f.stage().join("manifest.json")).unwrap();
+ let held_metadata=Arc::new(Mutex::new(None));let observed=held_metadata.clone();let stage=f.stage();
+ let original_byte=(inode.dev(),inode.ino());
+ f.core.stage_publisher().source_checkpoint_for_test(Arc::new(move|phase| {
+  if phase=="before_mark" {
+   let m=std::fs::metadata(stage.join("manifest.json")).unwrap();
+   assert!(handles(&stage.join("manifest.json"),m.dev(),m.ino())>=2);
+   *observed.lock().unwrap()=Some((m.dev(),m.ino()));
+  }
+  if phase=="closed" {
+   let (dev,ino)=observed.lock().unwrap().unwrap();assert_eq!(handles(&stage.join("manifest.json"),dev,ino),0);
+   assert_eq!(handles(&stage.join("bytes"),original_byte.0,original_byte.1),0);
+  }
+  Ok(())
+ }));
+ let item=f.outbox.enqueue_managed_file_checked(f.claim().await).await.unwrap();f.outbox.start().unwrap();
+ wait_native_state(&f,item.id,OutboxState::Sent).await;cleaned(&f,STAGE).await;
+ assert!(held_metadata.lock().unwrap().is_some());
+ assert!(!f.stage().exists());assert_eq!(handles(&f.stage().join("bytes"),inode.dev(),inode.ino()),0);
+ assert_eq!(handles(&f.stage().join("manifest.json"),metadata.dev(),metadata.ino()),0);
+ for table in ["managed_source","managed_dispatch","managed_producer","managed_stage_publication","managed_source_retirement","managed_source_retained","outbox","media_file"] {assert_eq!(f.count(table),0,"{table}");}
+ assert_eq!(f.count("managed_sent_receipt"),1);assert_eq!(f.count("message"),1);
+ assert_eq!(f.outbox.get_by_client_id(&f.client).unwrap().unwrap().state,OutboxState::Sent);
+ let db=f.core.open_db().unwrap();let media:serde_json::Value=serde_json::from_str(&db.conn().query_row("SELECT media_json FROM message",[],|r|r.get::<_,String>(0)).unwrap()).unwrap();
+ assert!(media.get("path").is_none());assert_eq!(media["kind"],"document");assert_eq!(media["bytes"],15);
+ assert_eq!(f.core.managed_sources().census(),(0,0,0));assert_eq!(f.core.managed_sources().catalog().view().inode_count(),0);
+ assert_eq!(std::fs::read_to_string(f.temp.path().join("wire.closed")).unwrap(),"True");
+ drop(db);f.close().await;drop(directory);
+}
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn three_hundred_actual_native_send_and_gc_cycles_bound_active_resources_without_reusing_logical_ids() {
+ let f=Fixture::with_mode(true,Some("cycles")).await;let directory=bound(&f).await;
+ let legacy:Manifest=serde_json::from_slice(&std::fs::read(f.stage().join("manifest.json")).unwrap()).unwrap();
+ let old_bytes=std::fs::read(f.stage().join("bytes")).unwrap();let mut last=0i64;
+ for n in 0..300u32 {
+  let stage=format!("{n:032x}");let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
+  let manifest=f.core.stage_publisher().copy(binding,crate::managed_stage::CopyDescription {
+   stage_id:stage.clone(),scope:legacy.scope.clone(),created:1,name:"cycle.bin".into(),size:15,limit:1024,
+  },memory_copy(b"synthetic bytes"),|_|Ok(())).await.unwrap();
+  let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
+  let claim=VerifiedStageBinding::verify_ready(&binding,&stage,1024,|_|Ok(())).unwrap()
+   .claim(Intent {caption:" literal cycle caption ".into(),as_file:true,spoiler:false}).unwrap();drop(binding);
+  let path=f.core.host().config().upload_dir("owner").join(&stage).join("bytes");let inode=std::fs::metadata(&path).unwrap();
+  let item=f.outbox.enqueue_managed_file_checked(claim).await.unwrap();assert!(item.id>last);last=item.id;
+  wait_native_state(&f,item.id,OutboxState::Sent).await;cleaned(&f,&stage).await;
+  assert!(!path.parent().unwrap().exists());assert_eq!(handles(&path,inode.dev(),inode.ino()),0);
+  assert_eq!(f.outbox.get_by_client_id(&manifest.client_id).unwrap().unwrap().id,item.id);
+  for table in ["managed_source","managed_dispatch","managed_producer","managed_source_retirement","managed_source_retained","outbox","media_file"] {assert_eq!(f.count(table),0,"{table} at {n}");}
+  assert_eq!(f.count("managed_stage_publication"),1);assert_eq!(f.count("managed_sent_receipt"),i64::from(n)+1);
+  assert_eq!(f.core.managed_sources().catalog().view().inode_count(),2);assert_eq!(f.core.managed_sources().census(),(0,0,0));
+ }
+ let wire=std::fs::read_to_string(f.temp.path().join("wire.events")).unwrap();assert_eq!(wire.lines().count(),300);
+ assert!(wire.lines().all(|line|serde_json::from_str::<serde_json::Value>(line).unwrap()["closed"]==true));
+ assert_eq!(std::fs::read(f.stage().join("bytes")).unwrap(),old_bytes);assert_eq!(f.count("message"),300);
+ f.close().await;drop(directory);
+}
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn actual_source_physical_failures_keep_original_negative_lineage_and_all_real_payload_handles_close() {
+ for phase in ["intent","before_manifest_write","marked_commit","bytes_commit","before_stage_unlink","closed","stage_commit","before_settle"] {
+  let f=Fixture::with_mode(true,Some("cycles")).await;let directory=bound(&f).await;
+  let byte=std::fs::metadata(f.stage().join("bytes")).unwrap();
+  f.core.stage_publisher().source_checkpoint_for_test(Arc::new(move|at|if at==phase {Err(Error::Storage)} else {Ok(())}));
+  let item=f.outbox.enqueue_managed_file_checked(f.claim().await).await.unwrap();f.outbox.start().unwrap();wait_native_state(&f,item.id,OutboxState::Sent).await;
+  tokio::time::timeout(Duration::from_secs(10),async {while !f.core.storage_failed() {tokio::task::yield_now().await;}}).await.unwrap();
+  // The failure signal follows the actual negative handoff, after physical
+  // owners have dropped, independently of the async scheduler's waiter.
+  assert_eq!(handles(&f.stage().join("bytes"),byte.dev(),byte.ino()),0,"{phase}");
+  assert_eq!(f.count("managed_source"),1);assert_eq!(f.count("managed_source_retained"),1);assert_eq!(f.count("managed_source_retirement"),0);
+  assert_eq!(f.count("managed_sent_receipt"),1);assert_eq!(f.count("managed_stage_publication"),1);
+  assert_eq!(f.outbox.get_by_client_id(&f.client).unwrap().unwrap().state,OutboxState::Sent);
+  assert!(matches!(f.outbox.retry(item.id),Err(OutboxError::ManagedUnavailable)|Err(OutboxError::NotFound(_))));
+  f.close().await;drop(directory);
+ }
+}

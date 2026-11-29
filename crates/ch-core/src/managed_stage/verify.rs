@@ -23,6 +23,12 @@ pub struct VerifiedStageBinding {
 }
 
 impl VerifiedStageBinding {
+    // Actual consuming close for Source's remaining parent anchors. The
+    // original exclusion/kernel scope outlives all payload and stage opens.
+    pub(super) fn close_source_descriptors(self)->super::StageReadScope {
+        let Self {dir,manifest:_,bytes,_stage_lock,owner,_readers}=self;
+        drop(bytes);drop(_stage_lock);drop(dir);drop(owner);_readers
+    }
     pub(super) fn phase_cohort(&self)->Option<super::readers::ReadCohort> {self._readers.cohort()}
     /// Verify a Ready stage derived solely from an Accounts-issued storage binding.
     /// This is not a local-admission, dispatch-settlement or unlink certificate.
@@ -53,6 +59,12 @@ impl VerifiedStageBinding {
         Self::verify_counted(owner,stage_id,MAX_BYTES,None,readers,checkpoint)
     }
 
+    pub(super) fn verify_source_excluded(owner:&AccountStorageBinding,expected:&super::StageIdentity,
+        excluded:&Arc<super::readers::StageExclusion>,checkpoint:impl FnMut(u64)->Result<()>)->Result<Self> {
+        let readers=owner.stage_mutations()?.catalog.read_excluded(excluded)?;
+        let proof=Self::verify_counted(owner,&expected.manifest().stage_id,MAX_BYTES,Some(expected),readers,checkpoint)?;
+        if !matches!(proof.manifest.phase,Phase::Consumed(_)) {return Err(Error::Integrity);}Ok(proof)
+    }
     fn verify_counted(owner:&AccountStorageBinding,stage_id:&str,limit:u64,
         expected:Option<&super::StageIdentity>,readers:super::StageReadScope,
         checkpoint:impl FnMut(u64)->Result<()>)->Result<Self> {
