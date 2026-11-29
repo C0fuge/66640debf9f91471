@@ -14,7 +14,7 @@ def unknown_read():
                             outcome="unknown", retry_safe=False)
 
 
-async def scope(client, p):
+async def scope(client, p, capability="reactions.unread"):
     topic = identifier(p.topic_id, "topic_id") if p.topic_id is not None else None
     peer = await resolve_chat(client, p.chat_id)
     if topic is None:
@@ -34,7 +34,7 @@ async def scope(client, p):
         raise rpc.Internal("Telegram did not return a matching full forum peer.")
     entity = entities[0]
     if isinstance(entity, tl.Channel) and entity.monoforum:
-        raise rpc.NotSupported("Monoforum peer scopes cannot be used as forum topic IDs.", capability="reactions.unread")
+        raise rpc.NotSupported("Monoforum peer scopes cannot be used as forum topic IDs.", capability=capability)
     forum = entity.forum if isinstance(entity, tl.Channel) else entity.bot and entity.bot_forum_view
     if not forum:
         raise rpc.InvalidParams("This chat does not have forum topics.", field="topic_id")

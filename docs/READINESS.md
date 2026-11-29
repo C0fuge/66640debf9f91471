@@ -4,16 +4,16 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `dc39f63`, public `514a5d8`,
-[Verify46309224099](https://github.com/C0fuge/66640debf9f91471/actions/runs/46309224099).
-The complete Source/Ready lifecycle chain is integrated after642 workspace tests,
-all required native/no-default/Clippy/conformance/build/Python/UI/browser gates,
-exact532-source comparison and actual artifact/image review. Original native
-observations, canonical reference detachment, real FD/reader close, FULL journal
-settlement, negative restart/failure handling and durable logical Sent history
-are verified. Actual300 native cycles and17 App file cycles prove capacity reuse
-beyond16. App36; Telegram43/120. Basic owner-bound text replies are isolated WIP
-under ADR0024, not production. The full application remains unfinished.
+Latest verified production source: `ffa29cb`, public `00e8002`,
+[Verify46311138543](https://github.com/C0fuge/66640debf9f91471/actions/runs/46311138543).
+646 workspace tests and all native/no-default/Clippy/conformance/build/Python/UI/
+browser gates passed. Exact533 sources, actual binary archive and26 images checked.
+Basic text replies are integrated: original History generation context, atomic
+selected-target validation, offline admission, safe stored reply rendering and
+per-thread revision-aware drafts. The previous verified Source/Ready lifecycle
+remains integrated, including300 native cycles and17 App file cycles beyond16.
+App36; Telegram43/120. Pinned-message paging is isolated WIP under ADR0025;
+matching App list/navigation remains pending. The full application is unfinished.
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 
 | Area | Release status | Required result |
@@ -42,8 +42,10 @@ The reference writer with a reserved inline FULL slot and actual bound reader
 exclusion are verified. Point inspection grants no later cleanup permission.
 Schema9 retains exact uncertain journal identity only as negative history; it
 never frees resources or resumes work. Actual locked pre-Host negative startup
-and sticky visible storage-failure fencing are verified in isolation. Actual
-Ready retirement passed full cloud gates with real unlink/fsync/FD closure and
-exact catalog/charge settlement; production activation is still withheld. Admitted/consumed Source cleanup remains separate and pending.
+and sticky visible storage-failure fencing are verified. Actual Ready and
+consumed Source retirement passed full cloud gates with real unlink/fsync/FD
+closure and exact catalog/charge settlement, and are integrated. Unknown delivery,
+missing canonical evidence and cold restored records remain retained; metadata
+alone never authorizes physical cleanup.
 Initial backfill is verified metadata only; it is never filesystem or reader-
 closure authority.

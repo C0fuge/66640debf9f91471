@@ -208,6 +208,14 @@ class Stub:
             return [tl.User(user.user_id, first_name="Forum bot" if user.user_id == 18 else "Sample",
                      bot=True if user.user_id == 18 else None, bot_info_version=1 if user.user_id == 18 else None,
                      bot_forum_view=True if user.user_id == 18 else None) for user in req.id]
+        if isinstance(req, functions.messages.SearchRequest):
+            assert isinstance(req.filter, tl.InputMessagesFilterPinned) and req.q == ""
+            assert req.add_offset == req.hash == req.max_id == req.min_id == 0
+            peer = (tl.PeerUser(req.peer.user_id) if isinstance(req.peer, tl.InputPeerUser) else
+                    tl.PeerChat(req.peer.chat_id) if isinstance(req.peer, tl.InputPeerChat) else tl.PeerChannel(req.peer.channel_id))
+            matches = [mid for mid in (90, 70, 40) if not req.offset_id or mid < req.offset_id][:req.limit]
+            header = tl.MessageReplyHeader(reply_to_msg_id=req.top_msg_id, forum_topic=True) if req.top_msg_id else None
+            return tl.messages.MessagesSlice(500, [row(mid, peer, pinned=True, reply_to=header) for mid in matches], [], [], [], inexact=True)
         if isinstance(req, functions.messages.GetUnreadReactionsRequest):
             assert (req.offset_id, req.add_offset, req.max_id, req.min_id) == (1, -req.limit, 0, 0) and req.saved_peer_id is None
             matches = self.unread_matches(req)

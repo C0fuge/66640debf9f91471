@@ -261,7 +261,7 @@ update a different account or a panel that has unmounted. Creation controls and 
 new outbox representation are outside this slice.
 
 
-## Basic text replies (ADR0024, isolated implementation)
+## Basic text replies (ADR0024, verified)
 
 No new operation or plugin API method is added. HistoryPage returns required
 nullable ownerContext `{accountId, sessionId, contextToken}` from its original

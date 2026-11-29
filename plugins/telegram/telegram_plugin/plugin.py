@@ -3,7 +3,7 @@ import asyncio
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, chat_flags, downloads, history, mentions, polls, reactions, sticker_thumbs, stickers, sync, unread_reactions, uploads
+from . import actions, activity, chat_flags, downloads, history, mentions, pins, polls, reactions, sticker_thumbs, stickers, sync, unread_reactions, uploads
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -26,6 +26,7 @@ class TelegramPlugin(Plugin):
         "reactions.set": {"max": reactions.MAX_SELECTION}, "reactions.custom": True, "reactions.who": True,
         "reactions.unread": True,
         "mentions.unread": True,
+        "pins": True,
         "stickers": True,
     }
 
@@ -34,6 +35,7 @@ class TelegramPlugin(Plugin):
         self.factory = factory
 
     async def on_account_start(self, account):
+        account.data.pop("pin_pages", None)
         config = options(account)
         with platform_errors():
             path = session_path(account.state_dir)
@@ -320,6 +322,12 @@ class TelegramPlugin(Plugin):
         with platform_errors():
             async with asyncio.timeout(METHODS["mentions.list_unread"].timeout_seconds):
                 return await mentions.list_unread(account, self.ready(account), params)
+
+    @method("pins.list")
+    async def pinned_messages(self, account, params):
+        with platform_errors():
+            async with asyncio.timeout(METHODS["pins.list"].timeout_seconds):
+                return await pins.list_pinned(account, self.ready(account), params)
 
     @method("mentions.read")
     async def read_mentions(self, account, params):

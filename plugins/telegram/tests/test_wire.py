@@ -36,6 +36,8 @@ elif sys.argv[1] == 'without-archive':
     plugin.capabilities = {**plugin.capabilities, 'chat.archive': False}
 elif sys.argv[1] == 'without-mentions':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'mentions.unread'}
+elif sys.argv[1] == 'without-pins':
+    plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'pins'}
 elif sys.argv[1] == 'source-close':
     from contextlib import contextmanager
     from contact_hub_sdk import plugin as sdk_plugin, types as dto
@@ -577,6 +579,35 @@ def test_archive_false_requires_the_same_capability_and_preflights_mixed_changes
         assert error["data"] == {"code": "NOT_SUPPORTED", "capability": "chat.archive"}
     assert len(core.all_events) == before
     assert core.call("chats.get", {"account_id": "a", "chat_id": "17"})["conversation"]["pinned"] is False
+    assert core.shutdown() == 0
+
+
+def test_pinned_pages_use_real_schema_scope_and_reject_old_run_cursor(core):
+    assert core.initialize()["capabilities"]["pins"] is True
+    start(core, name="a")
+    start(core, name="b")
+    p = {"account_id": "a", "chat_id": "-1000000000008", "topic_id": "42", "limit": 2}
+    before = len(core.all_events)
+    first = core.call("pins.list", p)
+    assert [m["id"] for m in first["messages"]] == ["90", "70"]
+    assert all(m["chat_id"] == p["chat_id"] and m["topic_id"] == "42" and m["is_pinned"] is True for m in first["messages"])
+    second = core.call("pins.list", {**p, "cursor": first["next_cursor"]})
+    assert [m["id"] for m in second["messages"]] == ["40"] and second["next_cursor"]
+    assert core.call("pins.list", {**p, "cursor": second["next_cursor"]}) == {"messages": []}
+    for changed in [{"account_id": "b"}, {"topic_id": "43"}]:
+        assert core.error("pins.list", {**p, **changed, "cursor": first["next_cursor"]})["data"]["code"] == "INVALID_PARAMS"
+    assert len(core.all_events) == before
+    core.stop("a")
+    start(core, name="a")
+    assert core.error("pins.list", {**p, "cursor": first["next_cursor"]})["data"]["code"] == "INVALID_PARAMS"
+    assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("core", ["without-pins"], indirect=True)
+def test_missing_pins_capability_refuses_before_account_or_cursor_lookup(core):
+    assert not core.initialize()["capabilities"].get("pins")
+    assert core.error("pins.list", {"account_id": "missing", "chat_id": "invalid", "limit": 2,
+                                    "cursor": "invalid"})["data"] == {"code": "NOT_SUPPORTED", "capability": "pins"}
     assert core.shutdown() == 0
 
 

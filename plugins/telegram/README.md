@@ -28,6 +28,7 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | `delete`, `delete.for_me`, `forward`, `forward.drop_author` | `messages.delete`, `messages.forward` | Batch deletion and forwarding with complete chat validation before mutation; silent forwarding and author/caption removal. Channel deletion only for me is rejected. Scheduling is unsupported. |
 | `chat.get` | `chats.get` | Reads one ordinary dialog and returns its ID, kind, pin, manual unread mark and archive state. The caller receives the observation in the response. |
 | `chat.flags`, `chat.pin`, `chat.mark_unread`, `chat.archive` | `chats.set_flags` | Pins, manual unread marks and archive moves on ordinary dialogs. A single-dialog observation confirms the requested flags. A partial or interrupted write can require a refresh. |
+| `pins` | `pins.list` | Bounded newest-first pinned-message search with exact topic and original-run continuation. Short slices retain continuation. Cloud verification pending for this addition. |
 | `pin`, `unpin` | `messages.pin`, `messages.unpin` | Silent and personal private-chat pins, one-message or all-message unpinning, including paged unpin acknowledgements. |
 | `read_receipts`, `typing`, `drafts.sync` | `read.send_receipt`, `typing.send`, `drafts.save` | Explicit chat/topic receipts and supported typing actions; formatted chat drafts and explicit clearing. Topic draft writes are rejected until their clearing semantics are verified. Server timestamps are authoritative. |
 | `mentions.unread` | `mentions.list_unread`, `mentions.read` | One bounded oldest-first incoming mention-ID batch and explicit whole-group or verified-topic read-all. Acknowledged continuation is bounded; ambiguous writes are never replayed. Ordinary groups/megagroups only. |
@@ -156,7 +157,7 @@ Telegram catalog/download or actual sticker rendering has been exercised.
 
 ## Remaining method groups
 
-The registry contains 122 methods. The table above covers 43 core-to-plugin methods. The 77 core-to-plugin methods below remain unimplemented. The final two, `secrets.set` and `secrets.delete`, are host services for plugin callers. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods. The table above covers 44 core-to-plugin methods. The 76 core-to-plugin methods below remain unimplemented. The final two, `secrets.set` and `secrets.delete`, are host services for plugin callers. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -164,7 +165,6 @@ The registry contains 122 methods. The table above covers 43 core-to-plugin meth
 | Media search | `media.search` |
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.commands`, `bots.press_button` |
-| Pins | `pins.list` |
 | Scheduling | `scheduled.list`, `scheduled.edit`, `scheduled.delete`, `scheduled.send_now` |
 | Replies and forums | `replies.list`, `topics.list`, `topics.create`, `topics.edit`, `topics.pin` |
 | Chat settings and folders | Mute fields of `chats.set_flags`, `chats.clear_history`, `chats.leave`, `chats.set_auto_delete`, `chats.reorder_pinned`, `folders.list`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
@@ -221,3 +221,21 @@ in that state, but this does not implement full Telegram ghost mode or guarantee
 that the platform keeps the account offline. The `ghost_mode` capability remains
 unadvertised. Dependency-backed offline tests and actual server behavior are
 separate verification boundaries; no real account was used for this slice.
+
+
+## Pinned-message pages
+
+The frozen pins.list method uses the locked layer233 SearchRequest with the
+pinned filter and an empty query. One page makes at most one bounded search
+request, with no read receipt or cache mutation. At most four reads are admitted
+per account run. Cursors bind account/chat/topic and the original client run;
+restart invalidates old continuations. No page registry grows with usage.
+
+Returned messages must be available, exact-scope and strictly descending past
+the exclusive offset. Verified General topic scope supplies its omitted header.
+A short/inexact sliced result retains continuation; count is never an exhaustion
+proof. Full Messages, an actual empty slice or minimum positive message ID1 is
+terminal. Unavailable/foreign/nonprogressing rows fail honestly. This plugin
+addition awaits cloud verification; a matching application list/navigation
+surface remains pending. [Search](https://core.telegram.org/method/messages.search)
+· [Pinned filter](https://core.telegram.org/constructor/inputMessagesFilterPinned).

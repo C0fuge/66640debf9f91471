@@ -1,7 +1,6 @@
 # ADR 0024: owner-bound basic text replies
 
-Status: accepted by the primary integration owner for isolated implementation
-and cloud verification, 2026-11-30. This reviews the saved November26 proposal
+Status: verified and integrated after primary review, 2026-11-30. This reviews the saved November26 proposal
 against the actual owner-bound History and owned text-admission implementation.
 Production activation requires the matched backend/UI checks below.
 
@@ -60,3 +59,18 @@ lost/malformed acceptance and preserving the independent file composer. Browser
 coverage checks the action, preview and rendered result without real accounts.
 Retain existing Telegram/MAX independent reply-confirmation tests and all
 required remote regression gates. No local heavy build or real-data operation.
+
+
+## Verification and final primary review
+
+Sourceffa29cb/public00e8002 passed full Verify46311138543: workspace646, all
+required native/no-default/Clippy/conformance/build/Python/UI/browser gates.
+Exact533 source/mode inventory, actual binaries, summaries and26 images checked;
+6 changed/new images visually reviewed, including narrow mobile reply preview.
+Primary review confirms original owner survives projection/selection, exact
+matching lease and final target checks remain inside owned admission, unknown
+results cannot replay automatically, and delayed receipts clear only the submitted
+revision. Real removal/recreation/caller-loss checks and plain-text compatibility
+pass. Stale selection is a definite pre-admission conflict so the draft stays
+editable. File composer is independent. No remaining blocker for this slice;
+advanced quotes/file replies/cross-chat routing and navigation are outside it.
