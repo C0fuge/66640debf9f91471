@@ -21,7 +21,7 @@ impl StagePublisher {
                 return Err(Error::TargetChanged);
             }
             publisher.protection.check(&owner)?;
-            let catalog=owner.stage_mutations()?.catalog;
+            let catalog=owner.stage_mutations()?.catalog.clone();
             // Try only: a chooser or this Core's existing proof may be unclosable.
             // The genuine bound kernel owner is mandatory, even for no readers.
             let excluded=catalog.exclude_bound(&writer)?;
