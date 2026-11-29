@@ -89,3 +89,9 @@ assertions: logical history is not an active outbox row, and the historical
 identity guard must allow actual no-op extraction updates used by bounded
 reference backfill. Real identity changes still refuse. Existing16-file Ready
 removal assertions remain unchanged; add a direct SQL no-op regression check.
+
+Outbox wall-clock timestamps may move backwards. The snapshot preserves exact
+created_at/updated_at and the receipt preserves those same values; settled_at
+must be nonnegative, not artificially ordered after creation. An actual delayed
+native helper test covers a future creation timestamp without changing the host
+clock. Native delivery must not roll back merely because wall time changed.

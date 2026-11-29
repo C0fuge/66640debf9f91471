@@ -57,3 +57,25 @@ async fn malformed_or_oversized_history_never_becomes_absence_or_fresh_admission
  }
  f.close().await;
 }
+
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn actual_native_delivery_history_preserves_timestamps_when_wall_time_moves_backwards() {
+ let f=Fixture::with_mode(true,Some("early")).await;
+ let item=f.outbox.enqueue_managed_file_checked(f.claim().await).await.unwrap();f.outbox.start().unwrap();
+ tokio::time::timeout(Duration::from_secs(5),async {
+     while !f.temp.path().join("wire").exists() {tokio::task::yield_now().await;}
+ }).await.unwrap();
+ let future=now_millis()+60_000;
+ // Isolated metadata models creation before a clock step backwards. Never
+ // change the host clock and never fabricate a successful native result.
+ f.core.open_db().unwrap().conn().execute("UPDATE outbox SET created_at=?1 WHERE id=?2",
+     ch_db::rusqlite::params![future,item.id]).unwrap();
+ std::fs::write(f.temp.path().join("wire.release"),b"close actual promised reader and reply").unwrap();
+ wait_native_state(&f,item.id,OutboxState::Sent).await;
+ let sent=f.outbox.get_by_client_id(&f.client).unwrap().unwrap();
+ assert_eq!(sent.created_at,future);assert!(sent.updated_at<sent.created_at);
+ assert_eq!(f.count("managed_sent_receipt"),1);assert_eq!(f.count("managed_source"),1);
+ f.core.open_db().unwrap().conn().execute("DELETE FROM outbox WHERE id=?1",[item.id]).unwrap();
+ assert_eq!(f.outbox.get_by_client_id(&f.client).unwrap(),Some(sent));f.close().await;
+}

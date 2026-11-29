@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS managed_sent_receipt (
  version INTEGER NOT NULL DEFAULT 1 CHECK(version=1),
  item_json TEXT NOT NULL CHECK(length(CAST(item_json AS BLOB)) BETWEEN 1 AND 131072 AND json_valid(item_json) AND json_type(item_json)='object'),
  created_at INTEGER NOT NULL CHECK(created_at>=0),
- settled_at INTEGER NOT NULL CHECK(settled_at>=created_at)
+ settled_at INTEGER NOT NULL CHECK(settled_at>=0)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS ix_managed_sent_owner ON managed_sent_receipt(account_id,account_created_at,client_id);
 CREATE TRIGGER IF NOT EXISTS managed_sent_lineage BEFORE INSERT ON managed_sent_receipt
