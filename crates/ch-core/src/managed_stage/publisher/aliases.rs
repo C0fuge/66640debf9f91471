@@ -88,7 +88,7 @@ impl StagePublisher {
             if self.jobs.stopped().is_cancelled() {return Err(Error::Cancelled);}
             if !self.issuer.current(&pinned.owner.observation()) {return Err(Error::TargetChanged);}
             pinned.check()?;
-            let page=self.alias_page(&pinned,revision,cursor)?;
+            let page=self.alias_page(&pinned,revision,cursor.take())?;
             revision=Some(page.revision);
             if page.entries.is_empty() {break;}
             self.alias_at("page");
@@ -117,7 +117,7 @@ impl StagePublisher {
     fn alias_page(&self,pinned:&Pinned,revision:Option<i64>,cursor:Option<Cursor>)->Result<Page> {
         let observed=pinned.owner.observation();let identity=pinned.expected.clone();
         let issuer=self.issuer.clone();let stopped=self.jobs.stopped();
-        tokio::runtime::Handle::current().block_on(self.proofs.with_transaction(move|scope| {
+        tokio::runtime::Handle::current().block_on(self.proofs.with_transaction(move|scope|->Result<Page> {
             let tx=scope.transaction();
             check_unadmitted(tx,&issuer,&observed,&stopped,&identity)?;
             check_indexed_veto(tx,&identity)?;

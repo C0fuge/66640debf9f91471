@@ -129,7 +129,7 @@ impl StagePublisher {
         let identity=super::PublicationIdentity::capture(&proof.owner,&proof.dir,proof.manifest())?;
         let aliases=identity.clone();
         let observed=proof.owner.observation();let issuer=self.issuer.clone();let stopped=self.jobs.stopped();
-        self.proofs.with_transaction(move|scope| {
+        self.proofs.with_transaction(move|scope|->Result<()> {
             let tx=scope.transaction();
             check_unadmitted(tx,&issuer,&observed,&stopped,&identity)?;
             // Include pre-admission NULL-source slots and every consumer/column
