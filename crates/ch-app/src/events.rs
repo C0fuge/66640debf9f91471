@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
     rename_all_fields = "camelCase"
 )]
 pub enum Invalidation {
+    StorageUnavailable,
     Reset,
     Inventory,
     Account { account_id: String },
@@ -71,6 +72,10 @@ pub(crate) async fn pump(
             _=stop.cancelled()=>break,
             _=media_tick.tick()=>{media.flush_progress();ingress.flush();},
             event=core.recv()=>match event {
+                Ok(CoreChange::StorageUnavailable)=>{
+                    ingress.close();media.close();reactions.close();
+                    let _=tx.send(Invalidation::StorageUnavailable);
+                }
                 Ok(CoreChange::Ingested{plugin_id,applied:a})=>{
                     media.applied(&plugin_id,&a);applied(&steps,&plugin_id,&a);
                     if a.changes.iter().any(|c|!matches!(c,Change::TransferProgress(_))) {notify(&tx,&a.account_id);}

@@ -92,6 +92,8 @@ struct Inner {
     native_work:Arc<Semaphore>,
     #[cfg(target_os="linux")]
     issuer:Arc<()>,
+    #[cfg(target_os="linux")]
+    failed:tokio_util::sync::CancellationToken,
     state: Mutex<State>,
 }
 
@@ -130,11 +132,15 @@ impl ExclusiveProof<'_> {
         if self.thread!=std::thread::current().id() || !self.references.belongs_to(&self.inner.references) {
             return Err(ManagedProofError::TaskFailed);
         }
-        self.inner.run_reserved(work)
+        let result=self.inner.run_reserved(work);
+        if !matches!(&result,Ok(Ok(_))) && self.inner.possibly_pending_ready() {self.inner.failed.cancel();}
+        result
     }
 }
 
 impl ManagedProofWriter {
+    #[cfg(target_os="linux")]
+    pub(crate) fn failure_signal(&self)->tokio_util::sync::CancellationToken {self.inner.failed.clone()}
     // The caller must already be this service's actual counted blocking job.
     // Reserve BEFORE waiting on metadata exclusion, and reuse that slot for each
     // inline FULL page: queued ordinary writers may occupy every remaining slot.
@@ -169,6 +175,8 @@ impl ManagedProofWriter {
                 native_work:Arc::new(Semaphore::new((NATIVE_LIMIT*2) as usize)),
                 #[cfg(target_os="linux")]
                 issuer:Arc::new(()),
+                #[cfg(target_os="linux")]
+                failed:tokio_util::sync::CancellationToken::new(),
                 state: Mutex::new(State { closed: false,#[cfg(target_os="linux")] native_closed:false, jobs: Vec::new() }),
             }),
         }
@@ -275,6 +283,19 @@ impl ManagedProofWriter {
 }
 
 impl Inner {
+    // Negative failure selection only. An ordinary read is never a durability
+    // fallback or physical permission. Actual writer owns the queue already.
+    #[cfg(target_os="linux")]
+    fn possibly_pending_ready(&self)->bool {
+        {
+            let full=self.db.lock().unwrap_or_else(PoisonError::into_inner);
+            if full.as_ref().is_some_and(|db|!db.conn().is_autocommit()) {return true;}
+        }
+        let ingest=self.ingest.lock().unwrap_or_else(PoisonError::into_inner);
+        if !ingest.db().conn().is_autocommit() {return true;}
+        !matches!(ingest.db().conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM managed_ready_retirement LIMIT 1)",[],|row|row.get::<_,bool>(0)),Ok(false))
+    }
     fn run<R, E>(
         &self,
         f: impl FnOnce(&ManagedProofTransaction<'_, '_>) -> Result<R, E>,

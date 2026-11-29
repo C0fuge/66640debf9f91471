@@ -211,13 +211,16 @@ impl App {
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Invalidation> {
-        self.changes.subscribe()
+        let receiver=self.changes.subscribe();
+        if self.core.storage_failed() {let _=self.changes.send(Invalidation::StorageUnavailable);}
+        receiver
     }
 
     pub async fn request(&self, value: Value) -> Value {
         let Ok(request) = serde_json::from_value::<Request>(value) else {
             return Failure::Invalid.reply();
         };
+        if self.core.storage_failed() {return Failure::StorageUnavailable.reply();}
         if self.stop.is_cancelled() {
             return Failure::Unavailable.reply();
         }

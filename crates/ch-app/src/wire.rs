@@ -22,6 +22,7 @@ pub(crate) enum Failure {
     Unsupported,
     Conflict,
     Unavailable,
+    StorageUnavailable,
     Internal,
     OutcomeUnknown,
 }
@@ -37,10 +38,12 @@ impl Failure {
             ),
             Self::Conflict => ("conflict", "The item changed. Reload its current state."),
             Self::Unavailable => ("unavailable", "The service is currently unavailable."),
+            Self::StorageUnavailable => ("unavailable", "The service is unavailable after a storage error."),
             Self::Internal => ("internal", "The operation could not be completed."),
             Self::OutcomeUnknown => ("unavailable", "The action may have completed. Reload before trying again."),
         };
         let mut reply = json!({"ok":false,"error":{"code":code,"message":message}});
+        if matches!(self,Self::StorageUnavailable) {reply["error"]["reason"]=json!("storageUnavailable");}
         if matches!(self, Self::OutcomeUnknown) {
             reply["error"]["outcomeUnknown"] = json!(true);
         }

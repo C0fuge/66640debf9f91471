@@ -1071,3 +1071,32 @@ async fn cancelled_shutdown_waiters_keep_writer_lock_and_temp_directory_until_io
     .unwrap();
     assert!(f.calls().is_empty());
 }
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn critical_live_journal_refusal_is_sticky_visible_and_never_unlinks_or_accepts_fresh_actions() {
+    let (f,app)=Fixture::new(caps()).await;
+    f.start(&app,"storage-failure").await;
+    let ready=f.state(&app,"storage-failure","ready").await;
+    let id=ready["stageId"].as_str().unwrap();
+    let bytes=app.core.host().config().upload_dir("fixture").join(id).join("bytes");
+    let metadata=bytes.with_file_name("manifest.json");
+    let before=std::fs::read(&metadata).unwrap();
+    app.core.open_db().unwrap().conn().execute("INSERT INTO managed_ready_retirement(stage_id,nonce,birth_nonce,
+        client_id,account_id,plugin_id,account_created_at,path,identity_json,created_at,updated_at)
+        SELECT stage_id,'dddddddddddddddddddddddddddddddd',nonce,client_id,account_id,plugin_id,account_created_at,
+        path,identity_json,0,0 FROM managed_stage_publication WHERE stage_id=?1",[id]).unwrap();
+    let mut events=app.subscribe();let mut cancel=f.scope(&app);cancel["stageId"]=ready["stageId"].clone();
+    assert_eq!(call(&app,"cancelFileSelection",cancel).await["ok"],true);
+    tokio::time::timeout(Duration::from_secs(6),async {
+        loop {if matches!(events.recv().await.unwrap(),crate::Invalidation::StorageUnavailable) {break;}}
+    }).await.unwrap();
+    assert!(app.core.storage_failed());
+    assert_eq!(call(&app,"inventory",json!({})).await["error"]["code"],"unavailable");
+    assert_eq!(call(&app,"inventory",json!({})).await["error"]["reason"],"storageUnavailable");
+    let mut late=app.subscribe();
+    assert!(matches!(tokio::time::timeout(Duration::from_secs(3),late.recv()).await.unwrap().unwrap(),crate::Invalidation::StorageUnavailable));
+    assert_eq!(std::fs::read(bytes).unwrap(),b"reviewed bytes");assert_eq!(std::fs::read(metadata).unwrap(),before);
+    assert!(f.calls().is_empty());
+    assert_eq!(app.core.open_db().unwrap().conn().query_row("SELECT count(*) FROM managed_ready_receipt",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    app.shutdown().await;
+}

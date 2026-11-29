@@ -19,7 +19,7 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 export function isChange(value: unknown): value is CoreChange {
-  return isObject(value) && (value.kind === "reset" || value.kind === "inventory" ||
+  return isObject(value) && (value.kind === "storageUnavailable" || value.kind === "reset" || value.kind === "inventory" ||
     (value.kind === "account" && typeof value.accountId === "string"));
 }
 
@@ -30,7 +30,8 @@ function unpack(reply: unknown, mutation: boolean): unknown {
       const code = reply.error.code;
       if (typeof code === "string" && Object.hasOwn(reasons, code)
         && (!Object.hasOwn(reply.error, "outcomeUnknown") || typeof reply.error.outcomeUnknown === "boolean")) {
-        throw { ...failure(code as CoreFailure["code"]), ...(reply.error.outcomeUnknown === true ? { outcomeUnknown: true } : {}) };
+        throw { ...failure(code as CoreFailure["code"]), ...(reply.error.outcomeUnknown === true ? { outcomeUnknown: true } : {}),
+          ...(code === "unavailable" && reply.error.reason === "storageUnavailable" ? { reason: "storageUnavailable" } : {}) };
       }
     }
   }

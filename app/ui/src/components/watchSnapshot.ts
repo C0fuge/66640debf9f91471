@@ -5,7 +5,7 @@ export function watchSnapshot<T>(
   relevant: (change: CoreChange) => boolean,
   read: () => Promise<T>,
   accept: (value: T) => void,
-  failed: () => void,
+  failed: (cause: unknown) => void,
 ) {
   let stopped = false;
   let listening = false;
@@ -22,8 +22,8 @@ export function watchSnapshot<T>(
     try {
       const value = await read();
       if (!stopped) accept(value);
-    } catch {
-      if (!stopped) failed();
+    } catch (cause) {
+      if (!stopped) failed(cause);
     } finally {
       reading = false;
       if (dirty) invalidate();
@@ -44,8 +44,8 @@ export function watchSnapshot<T>(
     unsubscribe = stop;
     listening = true;
     invalidate();
-  }, () => {
-    if (!stopped) failed();
+  }, cause => {
+    if (!stopped) failed(cause);
   });
 
   return () => {

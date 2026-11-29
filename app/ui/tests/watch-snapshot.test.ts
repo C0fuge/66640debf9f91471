@@ -58,3 +58,20 @@ test("disposal during subscribe immediately releases the later listener", async 
   await setImmediate();
   assert.equal(unlistens, 1);
 });
+
+test("only an active snapshot receives the storage failure reason", async () => {
+  const reason = { code: "unavailable", reason: "storageUnavailable" };
+  for (const disposed of [false, true]) {
+    let reject!: (reason: unknown) => void;
+    const failures: unknown[] = [];
+    const stop = watchSnapshot({ subscribe: async () => () => {} }, () => true,
+      () => new Promise<number>((_resolve, fail) => { reject = fail; }),
+      () => assert.fail("unexpected data"), cause => failures.push(cause));
+    await setImmediate();
+    if (disposed) stop();
+    reject(reason);
+    await setImmediate();
+    assert.deepEqual(failures, disposed ? [] : [reason]);
+    stop();
+  }
+});

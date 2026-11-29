@@ -1620,3 +1620,6 @@ mod retained_tests;
 
 #[path = "managed_startup_retained_tests.rs"]
 mod startup_retained_tests;
+
+#[path = "managed_storage_failure_tests.rs"]
+mod storage_failure_tests;

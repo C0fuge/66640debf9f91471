@@ -241,6 +241,7 @@ export interface AuthStep {
 }
 
 export type CoreChange =
+  | { kind: "storageUnavailable" }
   | { kind: "reset" }
   | { kind: "inventory" }
   | { kind: "account"; accountId: string };
@@ -250,6 +251,7 @@ export interface CoreFailure {
     | "unavailable" | "internal";
   message: string;
   outcomeUnknown?: boolean;
+  reason?: "storageUnavailable";
 }
 
 type Account = { accountId: string };

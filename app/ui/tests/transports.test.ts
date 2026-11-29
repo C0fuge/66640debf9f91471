@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createBrowserClient, takeToken } from "../src/core/adapters/browser";
-import { createClient } from "../src/core/adapters/client";
+import { createClient, isChange } from "../src/core/adapters/client";
 import { createNativeClient } from "../src/core/adapters/native";
 
 class FakeSocket {
@@ -18,6 +18,23 @@ class FakeSocket {
     this.receive({ ready: true });
   }
 }
+
+test("storage failure control is decoded without replaying any action", async () => {
+  assert.equal(isChange({ kind: "storageUnavailable" }), true);
+  assert.equal(isChange({ kind: "storage_unavailable" }), false);
+  assert.equal(isChange({ kind: 42 }), false);
+  const socket = new FakeSocket();
+  const client = createBrowserClient("ephemeral", () => socket as unknown as WebSocket);
+  const seen: string[] = [];
+  const subscription = client.subscribe(change => seen.push(change.kind));
+  socket.authenticate();
+  const stop = await subscription;
+  socket.receive({ change: { kind: "storageUnavailable" } });
+  socket.receive({ change: { kind: "reset" } });
+  assert.deepEqual(seen, ["storageUnavailable", "reset"]);
+  assert.deepEqual(socket.sent, [{ token: "ephemeral" }]);
+  stop(); socket.close();
+});
 
 test("only a loopback fragment supplies the token and it is removed from browser history", () => {
   function read(url: string) {
@@ -228,4 +245,18 @@ test("text admission is a native mutation for lost, malformed and explicit unkno
   await assert.rejects(refused.enqueueText({ thread, text: "draft" }), cause =>
     (cause as { code: string; outcomeUnknown?: boolean }).code === "conflict" &&
     (cause as { outcomeUnknown?: boolean }).outcomeUnknown !== true);
+});
+
+test("only the fixed unavailable storage reason survives sanitized replies", async () => {
+  for (const [code, reason, expected] of [
+    ["unavailable", "storageUnavailable", "storageUnavailable"],
+    ["unavailable", "/private/data", undefined],
+    ["conflict", "storageUnavailable", undefined],
+  ] as const) {
+    const client = createClient(async () => ({ ok: false, error: { code, reason, message: "/private/data" } }), async () => () => {});
+    await assert.rejects(client.inventory({}), cause => {
+      const failure = cause as { reason?: string; message: string };
+      return failure.reason === expected && !failure.message.includes("/private/data");
+    });
+  }
 });

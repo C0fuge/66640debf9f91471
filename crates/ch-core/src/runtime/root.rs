@@ -156,6 +156,8 @@ pub struct Core {
     tasks: Mutex<Vec<JoinHandle<()>>>,
     #[cfg(target_os="linux")]
     _directory:Option<Arc<super::DataDirectoryLock>>,
+    #[cfg(target_os="linux")]
+    storage_failure:super::storage_failure::StorageFailureWatch,
 }
 
 impl std::fmt::Debug for Core {
@@ -168,6 +170,8 @@ impl std::fmt::Debug for Core {
 
 impl Drop for Core {
     fn drop(&mut self) {
+        #[cfg(target_os="linux")]
+        self.storage_failure.stop();
         #[cfg(target_os="linux")]
         self.reference_backfill.stop();
         // Revocation only. Synchronous Drop cannot certify worker settlement;
@@ -251,10 +255,13 @@ impl Core {
         #[cfg(target_os = "linux")]
         let logical_owners = super::LogicalOwners::for_core(references.clone());
         #[cfg(target_os = "linux")]
-        let sink = Arc::new(IngestSink::for_core(Ingest::new(ingest_db, opts),bus.clone(),logical_owners.clone(),references));
+        let mut sink = Arc::new(IngestSink::for_core(Ingest::new(ingest_db, opts),bus.clone(),logical_owners.clone(),references));
         #[cfg(not(target_os = "linux"))]
         let sink = Arc::new(IngestSink::new(Ingest::new(ingest_db, opts), bus.clone()));
         let managed_proofs = ManagedProofWriter::new(sink.shared_ingest(),proof_db,sink.reference_queue());
+        #[cfg(target_os="linux")]
+        Arc::get_mut(&mut sink).expect("private Core sink composition")
+            .bind_storage_failure(managed_proofs.failure_signal());
         #[cfg(target_os = "linux")]
         let managed_sources = crate::managed_sources::ManagedSources::new(managed_proofs.clone(),catalog);
         #[cfg(target_os = "linux")]
@@ -299,6 +306,9 @@ impl Core {
         }
         #[cfg(target_os="linux")]
         let reference_backfill=super::reference_backfill::ReferenceBackfill::start(sink.clone());
+        #[cfg(target_os="linux")]
+        let storage_failure=super::storage_failure::StorageFailureWatch::start(
+            managed_proofs.clone(),sink.clone(),managed_sources.clone(),host.clone(),bus.clone(),directory.as_ref());
         info!(db = %db_path.display(), "core open");
         Ok(Core {
             db_path,
@@ -318,6 +328,8 @@ impl Core {
             tasks: Mutex::new(tasks),
             #[cfg(target_os="linux")]
             _directory:directory,
+            #[cfg(target_os="linux")]
+            storage_failure,
         })
     }
 
@@ -358,6 +370,14 @@ impl Core {
     /// Subscribe to every change from now on.
     pub fn subscribe(&self) -> broadcast::Receiver<CoreChange> {
         self.bus.subscribe()
+    }
+
+    /// Negative control status only; grants no file/read/settlement authority.
+    pub fn storage_failed(&self)->bool {
+        #[cfg(target_os="linux")]
+        {self.managed_proofs.failure_signal().is_cancelled()}
+        #[cfg(not(target_os="linux"))]
+        {false}
     }
 
     #[cfg(all(test, target_os = "linux"))]
@@ -454,6 +474,8 @@ impl Core {
         }
         #[cfg(target_os="linux")]
         if let Err(e)=self.sink.checkpoint_after_close().await {warn!("ingest shutdown/checkpoint: {e}");}
+        #[cfg(target_os="linux")]
+        self.storage_failure.finish().await;
         #[cfg(not(target_os="linux"))]
         {match self.sink.with_ingest(|i| i.db().checkpoint()).await {
             Ok(Ok(())) => {}

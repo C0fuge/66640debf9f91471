@@ -33,6 +33,8 @@ pub struct IngestSink {
     jobs:Arc<crate::managed_sources::OwnedJobs>,
     #[cfg(target_os="linux")]
     closing:tokio::sync::Mutex<CloseState>,
+    #[cfg(target_os="linux")]
+    storage_failure:tokio_util::sync::CancellationToken,
 }
 
 #[cfg(target_os="linux")]
@@ -60,6 +62,8 @@ impl IngestSink {
             jobs:crate::managed_sources::OwnedJobs::new(),
             #[cfg(target_os="linux")]
             closing:tokio::sync::Mutex::new(CloseState::Open),
+            #[cfg(target_os="linux")]
+            storage_failure:tokio_util::sync::CancellationToken::new(),
         }
     }
 
@@ -74,6 +78,8 @@ impl IngestSink {
     }
 
     pub(crate) fn reference_queue(&self)->super::reference_queue::ReferenceQueue {self.references.clone()}
+    #[cfg(target_os="linux")]
+    pub(super) fn bind_storage_failure(&mut self,signal:tokio_util::sync::CancellationToken) {self.storage_failure=signal;}
 
     /// Run `f` with the ingest (the main writer) on a blocking task. Services use it for
     /// core-initiated effects (`apply_*`) and to read through the main connection; publish the
@@ -103,9 +109,13 @@ impl IngestSink {
         let references=self.references.clone();
         #[cfg(target_os="linux")]
         {
+            let failure=self.storage_failure.clone();
+            if failure.is_cancelled() {return Err(super::error::RuntimeError::Task("storage unavailable".into()));}
             self.jobs.run_wait_until(&self.jobs.stopped(),move|| {
-                let _references=references.read();work()
-            }).await.map_err(|_|super::error::RuntimeError::Task("ingest work unavailable".into()))
+                let _references=references.read();
+                if failure.is_cancelled() {return Err(super::error::RuntimeError::Task("storage unavailable".into()));}
+                Ok(work())
+            }).await.map_err(|_|super::error::RuntimeError::Task("ingest work unavailable".into()))?
         }
         #[cfg(not(target_os="linux"))]
         {
@@ -162,6 +172,8 @@ impl IngestSink {
 #[async_trait]
 impl EventSink for IngestSink {
     async fn deliver(&self, plugin_id: &str, event: Event) -> std::result::Result<(), String> {
+        #[cfg(target_os="linux")]
+        if self.storage_failure.is_cancelled() {return Err("storage unavailable".into());}
         if self.owners.is_some() && matches!(&event, Event::Status(_)) {
             return Err("native status provenance required".into());
         }
@@ -211,20 +223,25 @@ impl IngestSink {
 impl crate::host::OwnedEventSink for IngestSink {
     async fn deliver_owned(&self, plugin_id: &str, origin: super::LogicalOwnerObservation,
         event: Event) -> std::result::Result<(), String> {
+        if self.storage_failure.is_cancelled() {return Err("storage unavailable".into());}
         let owners = self.owners.clone().ok_or("native owner issuer unavailable")?;
         let pid = plugin_id.to_owned();
         let name = event.name();
         let checked = origin.clone();
         let domain = owners.clone(); let ingest = self.ingest.clone();
+        let failure=self.storage_failure.clone();
         #[cfg(test)]
         let checkpoint = owners.take_checkpoint("event");
         let r = match owners.run_metadata(&origin, move || {
             #[cfg(test)]
             let _completion = checkpoint.map(|checkpoint| checkpoint.enter());
+            if failure.is_cancelled() {return Err(());}
             let ingest = ingest.lock().unwrap_or_else(PoisonError::into_inner);
-            ingest.apply_owned(&pid, event, &domain, &checked)
+            Ok(ingest.apply_owned(&pid, event, &domain, &checked))
         }).await {
-            Ok(result) => result,
+            Ok(Ok(result)) => result,
+            Ok(Err(()))=>return Err("storage unavailable".into()),
+            Err(crate::managed_sources::Error::Closed) if self.storage_failure.is_cancelled()=>return Err("storage unavailable".into()),
             Err(crate::managed_sources::Error::Closed) => return Ok(()),
             Err(_) => return Err("native metadata worker failed".into()),
         };

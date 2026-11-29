@@ -74,6 +74,23 @@ try {
   assert.equal(await page.getByLabel("Message", { exact: true }).inputValue(), "Preserve this text draft");
   const bounds = await page.getByLabel("Message", { exact: true }).boundingBox();
   assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 844, "message draft stays inside the mobile viewport");
+  await page.evaluate(() => window.fileFixture.storageFailure());
+  await page.getByRole("heading", { name: "Storage is unavailable", exact: true }).waitFor();
+  assert.match(await page.getByRole("alert").textContent(), /Close and reopen/);
+  assert.equal(await page.getByRole("button").count(), 0, "all mutation and resend controls unmount");
+  assert.equal(await page.evaluate(() => window.fileFixture.draft()), "Preserve this text draft");
+  await page.evaluate(() => window.fileFixture.reset());
+  await page.getByRole("heading", { name: "Storage is unavailable", exact: true }).waitFor();
+  assert.equal(await count("enqueueFile"), 2, "reset cannot clear failure or resend files");
+  const errorBounds = await page.getByRole("alert").boundingBox();
+  assert.ok(errorBounds && errorBounds.x >= 0 && errorBounds.x + errorBounds.width <= 390);
+  await snapshot("storage-unavailable-mobile.png");
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await snapshot("storage-unavailable.png");
+  await page.goto(`${server.resolvedUrls.local[0]}?storageFailed=1`);
+  await page.getByRole("heading", { name: "Storage is unavailable", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button").count(), 0, "late window uses the storage failure reply without an event");
+  assert.equal(await count("enqueueFile"), 0);
   assert.deepEqual(errors, []);
   console.log("File composer passed Chromium checks.");
 } finally { await browser?.close(); await server.close(); }

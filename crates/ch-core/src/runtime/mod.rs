@@ -33,6 +33,8 @@ mod error;
 mod directory_lock;
 pub use directory_lock::DataDirectoryLock;
 mod managed_proof;
+#[cfg(target_os="linux")]
+mod storage_failure;
 pub(crate) mod reference_queue;
 #[cfg(target_os="linux")]
 mod reference_backfill;

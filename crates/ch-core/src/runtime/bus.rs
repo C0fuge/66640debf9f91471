@@ -39,12 +39,16 @@ pub enum AccountChange {
 }
 
 /// Something changed in the core. Published after the change is persisted, so a subscriber
-/// that reads the database sees it.
+/// that reads the database sees it. Explicit control failures below are not
+/// claims that any data or resource settlement was persisted.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 // Same trade-off as `StateChange` itself: matching on the variant beats boxing it.
 #[allow(clippy::large_enum_variant)]
 pub enum CoreChange {
+    /// A possibly pending durable file window could not be safely persisted.
+    /// Control signal only: no reader/Source/physical closure is certified.
+    StorageUnavailable,
     /// A plugin event was applied by ingest (no-ops are not published).
     Ingested {
         /// The plugin that sent the event.

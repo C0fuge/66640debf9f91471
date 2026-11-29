@@ -24,12 +24,26 @@ function pluginColor(color: string | null | undefined) {
 }
 
 export function App({ client, missingToken = false }: { client: CoreClient; missingToken?: boolean }) {
+  const [storageUnavailable, setStorageUnavailable] = useState(false);
+  const failed = useCallback((cause: unknown) => {
+    if (cause !== null && typeof cause === "object" && "code" in cause && cause.code === "unavailable"
+      && "reason" in cause && cause.reason === "storageUnavailable") setStorageUnavailable(true);
+  }, []);
   const read = useCallback(() => client.inventory({}), [client]);
-  const { data: inventory, error, retry } = useSnapshot(client, read, anyChange);
+  const { data: inventory, error, retry } = useSnapshot(client, read, anyChange, failed);
   const [chosenAccount, setChosenAccount] = useState<string | null>(null);
   const [selection, setSelection] = useState<ChatSummary | null>(null);
   const [showThread, setShowThread] = useState(false);
   const [panel, setPanel] = useState<AccountPanel | null>(null);
+  useEffect(() => {
+    let disposed = false;
+    let unsubscribe: (() => void) | undefined;
+    setStorageUnavailable(false);
+    void client.subscribe(change => {
+      if (!disposed && change.kind === "storageUnavailable") setStorageUnavailable(true);
+    }).then(stop => { if (disposed) stop(); else unsubscribe = stop; }).catch(() => {});
+    return () => { disposed = true; unsubscribe?.(); };
+  }, [client]);
   const closePanel = useCallback(() => setPanel(null), []);
   const account = inventory?.accounts.find(a => a.accountId === chosenAccount) ?? inventory?.accounts[0];
   const accountId = account?.accountId ?? null;
@@ -63,6 +77,15 @@ export function App({ client, missingToken = false }: { client: CoreClient; miss
     setSelection(row);
     setShowThread(true);
   }, []);
+
+  if (storageUnavailable) return <main className="hub">
+    <header className="app-bar"><div className="app-name"><MessagesSquare size={23} aria-hidden="true" />Contact Hub</div></header>
+    <section className="storage-failure" role="alert">
+      <h1>Storage is unavailable</h1>
+      <p>Contact Hub stopped after a storage error. Close and reopen the app to continue.</p>
+      <p>Files will not be sent again automatically.</p>
+    </section>
+  </main>;
 
   return <main className="hub" data-thread-open={!!chat && showThread}>
     <header className="app-bar">

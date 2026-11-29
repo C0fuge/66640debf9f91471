@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
+import { draftFor } from "../../src/components/composer/drafts";
 import type { ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, OutboxItem, ThreadKey } from "../../src/core";
 import "../../src/styles.css";
 
@@ -23,7 +24,10 @@ function chat(accountId: string): ChatSummary {
 const unused = async () => { throw { code: "unsupported" }; };
 const client: CoreClient = {
   subscribe: async listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-  inventory: async () => structuredClone({ plugins: [plugin], accounts, mediaAccess: { saveCopy: false }, composerAccess: { chooseFile: true } }),
+  inventory: async () => {
+    if (new URLSearchParams(location.search).has("storageFailed")) throw { code: "unavailable", reason: "storageUnavailable" };
+    return structuredClone({ plugins: [plugin], accounts, mediaAccess: { saveCopy: false }, composerAccess: { chooseFile: true } });
+  },
   listChats: async ({ accountId }) => [chat(accountId)],
   history: async () => ({ items: [], moreOlder: false, moreNewer: false }),
   listOutbox: async ({ thread }): Promise<OutboxItem[]> => [
@@ -71,9 +75,12 @@ const client: CoreClient = {
 };
 declare global { interface Window { fileFixture: {
   requests(): CoreRequest[]; ready(account: string): void; mode(value: "unknown" | "consumed"): void;
-  hold(): void; release(): void; capacity(): void;
+  hold(): void; release(): void; capacity(): void; storageFailure(): void; reset(): void; draft(): string;
 } } }
 window.fileFixture = {
+  storageFailure() { listeners.forEach(listener => listener({ kind: "storageUnavailable" })); },
+  reset() { listeners.forEach(listener => listener({ kind: "reset" })); },
+  draft: () => draftFor(client, chat("Alpha").thread).snapshot().text,
   requests: () => structuredClone(requests),
   ready(account) { const s = stages.find(s => s.thread.accountId === account && s.state === "copying"); if (s) { s.state = "ready"; s.copiedBytes = "12"; emit(account); } },
   mode(value) { mode = value; }, hold() { hold = true; }, release() { release?.(); release = null; },

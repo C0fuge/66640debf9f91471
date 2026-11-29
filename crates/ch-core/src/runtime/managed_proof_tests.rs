@@ -352,3 +352,22 @@ async fn cancelled_caller_and_shutdown_still_retain_actual_blocking_work() {
     assert_eq!(count(db.conn(), "managed_ref"), 2);
     core.shutdown().await;
 }
+
+#[cfg(target_os="linux")]
+#[tokio::test]
+async fn unavailable_full_connection_without_a_ready_window_does_not_latch_storage_failure() {
+    let temp=tempfile::tempdir().unwrap();
+    let mut config=CoreConfig::new(temp.path(),Arc::new(MemorySecretStore::new()));config.autostart=false;
+    let core=Core::open(config).await.unwrap();core.drain_initial_references_for_test().await;
+    // The actual production factory's absent dedicated connection is a refusal,
+    // never a normal-durability substitute or a filesystem result provider.
+    let writer=ManagedProofWriter::new(core.ingest().shared_ingest(),None,core.ingest().reference_queue());
+    let failure=writer.failure_signal();let jobs=core.managed_sources().copy_jobs();let owned=jobs.clone();
+    let result=jobs.run_scoped(move|work| {
+        let reserved=writer.reserve_exclusive(&owned,&work).unwrap();
+        reserved.with_transaction(|_|->std::result::Result<(),()> {panic!("no FULL callback may run")})
+    }).await.unwrap();
+    assert!(matches!(result,Err(ManagedProofError::DurabilityUnavailable)));
+    assert!(!failure.is_cancelled());assert!(!core.storage_failed());
+    core.ingest().with_metadata(||()).await.unwrap();core.shutdown().await;
+}
