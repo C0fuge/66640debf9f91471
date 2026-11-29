@@ -308,7 +308,7 @@ impl Inner {
         let ingest=self.ingest.lock().unwrap_or_else(PoisonError::into_inner);
         if !ingest.db().conn().is_autocommit() {return true;}
         !matches!(ingest.db().conn().query_row(
-            "SELECT EXISTS(SELECT 1 FROM managed_ready_retirement LIMIT 1)",[],|row|row.get::<_,bool>(0)),Ok(false))
+            "SELECT EXISTS(SELECT 1 FROM managed_ready_retirement LIMIT 1) OR EXISTS(SELECT 1 FROM managed_source_retirement LIMIT 1)",[],|row|row.get::<_,bool>(0)),Ok(false))
     }
     fn run<R, E>(
         &self,

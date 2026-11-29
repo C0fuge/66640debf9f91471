@@ -41,7 +41,9 @@ fn require_unmanaged_startup(db: &Db) -> Result<()> {
              OR EXISTS(SELECT 1 FROM managed_retirement LIMIT 1)
              OR EXISTS(SELECT 1 FROM managed_stage_publication LIMIT 1)
              OR EXISTS(SELECT 1 FROM managed_ready_retirement LIMIT 1)
-             OR EXISTS(SELECT 1 FROM managed_ready_retained LIMIT 1)",
+             OR EXISTS(SELECT 1 FROM managed_ready_retained LIMIT 1)
+             OR EXISTS(SELECT 1 FROM managed_source_retirement LIMIT 1)
+             OR EXISTS(SELECT 1 FROM managed_source_retained LIMIT 1)",
         [],
         |row| row.get(0),
     ).map_err(ch_db::Error::from)?;
@@ -238,6 +240,12 @@ impl Core {
                     if pending {
                         let full=c.as_ref().ok_or(RuntimeError::ManagedLifetimeRecoveryUnavailable)?;
                         crate::managed_sources::retain_pending_ready(full,&startup_config,directory)?;
+                    }
+                    let source_pending:bool=a.conn().query_row("SELECT EXISTS(SELECT 1 FROM managed_source_retirement LIMIT 1)",
+                        [],|row|row.get(0)).map_err(ch_db::Error::from)?;
+                    if source_pending {
+                        let full=c.as_ref().ok_or(RuntimeError::ManagedLifetimeRecoveryUnavailable)?;
+                        crate::managed_sources::retain_pending_source(full,&startup_config,directory)?;
                     }
                     directory.check_for(&startup_config.data_dir)?;
                 }

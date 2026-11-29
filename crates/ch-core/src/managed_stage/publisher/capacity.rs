@@ -26,6 +26,8 @@ impl StagePublisher {
             if stopped.is_cancelled() {return Err(Error::Cancelled);}
             let uncertain:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM managed_ready_retirement LIMIT 1)
                 OR EXISTS(SELECT 1 FROM managed_ready_retained LIMIT 1)
+                OR EXISTS(SELECT 1 FROM managed_source_retirement LIMIT 1)
+                OR EXISTS(SELECT 1 FROM managed_source_retained LIMIT 1)
                 OR EXISTS(SELECT 1 FROM managed_source s LEFT JOIN managed_stage_publication b ON b.source_id=s.id
                     WHERE b.source_id IS NULL LIMIT 1)",[],|r|r.get(0)).map_err(|_|Error::Storage)?;
             if uncertain {return Err(Error::Busy);}

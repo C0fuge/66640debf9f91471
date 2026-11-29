@@ -172,3 +172,17 @@ canonical already-retained admission. Ready->Claimed continues to require the
 original nonrevoked owner and actual byte checks. Metadata FD identity/content,
 namespace, durable replace, nlink and explicit close checks remain unchanged.
 A revoked phase close never supplies Source/native cleanup permission.
+
+### Negative startup integration checkpoint
+
+Locked pre-Host startup now validates Source journal/retained rows under bounded
+combined metadata limits, original parsed stage/publication identity, current
+account and exact dispatch/producer/immutable Sent lineage. Only the original
+FULL connection may atomically copy exact pending identity into immutable
+retained uncertainty and delete the matching journal. No physical file is opened,
+no native observation is restored, and every phase remains negative. Existing
+Source rows supply the single recovered namespace barrier. Pending/retained
+Source records veto capacity and account removal; critical FULL failure probes
+include pending Source journals. Actual native fixture tests exercise each cold
+phase and normal-durability/foreign-owner/budget refusal. Source cleanup worker
+and resource release remain inactive.

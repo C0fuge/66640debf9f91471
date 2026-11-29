@@ -1660,3 +1660,6 @@ mod capacity_tests;
 
 #[path = "managed_phase_metadata_tests.rs"]
 mod phase_metadata_tests;
+
+#[path = "managed_source_negative_tests.rs"]
+mod source_negative_tests;

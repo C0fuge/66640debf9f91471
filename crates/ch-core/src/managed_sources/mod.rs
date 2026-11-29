@@ -14,6 +14,8 @@ mod work;
 mod owners;
 mod restore;
 mod startup;
+mod source_negative;
+pub(crate) use source_negative::retain_pending_source;
 pub(crate) use startup::retain_pending_ready;
 pub(crate) use work::{OwnedJobs,BlockingWork};
 pub(crate) use owners::{OwnerBarriers,OwnerClose, Reservation,SourceInput};
