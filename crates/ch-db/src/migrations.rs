@@ -66,6 +66,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "0009_ready_retained",
         sql: include_str!("../migrations/0009_ready_retained.sql"),
     },
+    Migration {
+        version: 10,
+        name: "0010_managed_sent_history",
+        sql: include_str!("../migrations/0010_managed_sent_history.sql"),
+    },
 ];
 
 /// The newest schema version this build knows.

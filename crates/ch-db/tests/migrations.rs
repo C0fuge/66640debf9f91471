@@ -17,6 +17,7 @@ fn expected_tables() -> Vec<&'static str> {
         "managed_stage_publication",
         "managed_ready_retirement",
         "managed_ready_receipt",
+        "managed_sent_receipt",
         "member",
         "message",
         "message_fts",

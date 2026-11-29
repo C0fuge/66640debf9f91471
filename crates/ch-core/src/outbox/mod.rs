@@ -21,6 +21,7 @@
 //! ingest effects are also published on the runtime change bus.
 
 mod policy;
+mod sent_history;
 mod transport;
 mod worker;
 mod text_admission;
@@ -653,7 +654,12 @@ fn matching_admission(
         return Err(OutboxError::AdmissionConflict);
     }
     let Some(row) = ch_db::get_outbox_by_client_id(tx, client_id)? else {
-        return Ok(None);
+        let Some(receipt)=sent_history::read(tx,client_id)? else {return Ok(None);};
+        if receipt.item.account_id!=owner.account_id || receipt.plugin!=owner.plugin_id || receipt.birth!=owner.created_at
+            || receipt.item.chat_id!=*request.chat_id() || receipt.item.topic_id.as_ref()!=request.topic_id()
+            || receipt.item.kind!=request.kind() || receipt.params!=request.params(&owner.account_id,client_id)
+        {return Err(OutboxError::AdmissionConflict);}
+        return Ok(Some(receipt.item));
     };
     let kind = request.kind();
     if row.account_id != owner.account_id
@@ -849,7 +855,8 @@ impl Outbox {
     }
 
     /// Admit a predetermined local client ID, or return its identical retained row.
-    /// After row deletion only the caller's durable claim can prevent reinsertion.
+    /// Immutable managed delivery history also reconciles an exact retained result.
+    /// Other deleted rows still require the caller's durable claim to prevent reinsertion.
     /// This ID does not deduplicate file sends at the plugin or platform.
     pub fn enqueue_with_id(
         &self,
@@ -1125,9 +1132,10 @@ impl Outbox {
     /// One item by client id.
     pub fn get_by_client_id(&self, client_id: &str) -> Result<Option<OutboxItem>> {
         let g = self.inner.ingest();
-        Ok(ch_db::get_outbox_by_client_id(g.db().conn(), client_id)?
-            .as_ref()
-            .map(OutboxItem::from_row))
+        if let Some(row)=ch_db::get_outbox_by_client_id(g.db().conn(),client_id)? {
+            return Ok(Some(OutboxItem::from_row(&row)));
+        }
+        Ok(sent_history::read(g.db().conn(),client_id)?.map(|receipt|receipt.item))
     }
 
     /// Every item of an account, oldest first.

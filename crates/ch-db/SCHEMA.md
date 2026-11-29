@@ -71,3 +71,17 @@ The old app's `person`, `category`, `platform_handle`, `conversation` (incl. `is
 `notify_*`, `wallpaper`, per-topic `draft_json`), `message` (incl. `is_deleted` → tombstone),
 `message_version`, `presence_log` and `.env`/QSettings settings all have a direct home above.
 Media and avatar paths go to `media_file` + the row's path columns after copying.
+
+
+## Schema 10: managed_sent_receipt
+
+Immutable version1 logical native file-delivery history, indexed by client ID and
+original owner generation. Captures original Source/publication/dispatch/producer
+identities, canonical params, result IDs/digest and a bounded Sent status snapshot.
+Insertion requires exact existing native settlement and canonical Sent lineage.
+Updates and deletion while its account exists refuse; account deletion cascades
+metadata only. Original client/stage/path and item IDs cannot be reused. There is
+no Source/outbox FK: a future separately verified collector may detach active
+records while preserving exact logical idempotency. History has no total256-row
+budget and never supplies readers, dispatch, filesystem closure/absence or quota
+permission. Actual files, active records and all charges remain retained today.

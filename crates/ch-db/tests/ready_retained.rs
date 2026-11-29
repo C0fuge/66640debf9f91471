@@ -117,7 +117,7 @@ fn retained_upgrade_reapply_reopen_cascade_and_failed_migration_preserve_metadat
     db.migrate_to(9).unwrap();retain(db.conn()).unwrap();db.conn().execute("DELETE FROM managed_ready_retirement",[]).unwrap();
     let sql=migrations::MIGRATIONS.iter().find(|m|m.version==9).unwrap().sql;
     db.conn().execute_batch(sql).unwrap();db.conn().execute_batch(sql).unwrap();drop(db);
-    let db=Db::open(&path).unwrap();assert_eq!(db.schema_version().unwrap(),9);assert_eq!(count(db.conn(),"managed_ready_retained"),1);
+    let db=Db::open(&path).unwrap();assert_eq!(db.schema_version().unwrap(),migrations::LATEST);assert_eq!(count(db.conn(),"managed_ready_retained"),1);
     assert!(db.conn().execute("DELETE FROM managed_stage_publication",[]).is_err());
     db.conn().execute("DELETE FROM account WHERE account_id='owner'",[]).unwrap();
     assert_eq!(count(db.conn(),"managed_ready_retained"),0);assert_eq!(count(db.conn(),"managed_stage_publication"),0);assert!(db.integrity_ok().unwrap());

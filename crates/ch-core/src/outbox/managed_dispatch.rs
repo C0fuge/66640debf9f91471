@@ -255,6 +255,8 @@ fn settle(scope:&ManagedProofTransaction<'_,'_>,attempt:&Attempt,message:&ch_pro
             rusqlite::params![attempt.source,attempt.id,now_millis()]).map_err(ch_db::Error::from)?;
     }
     if attempt.origin.is_revoked() {return Err(OutboxError::AdmissionConflict);}
+    let current=ch_db::get_outbox(tx,row.id)?.ok_or(OutboxError::AdmissionConflict)?;
+    super::sent_history::record(tx,attempt.id,digest,&current)?;
     // Descriptive readback, not a Source/FD-close factory. A successful native
     // observation with failed canonical projection cannot supply this match.
     let matched=if attempt.releases_source {

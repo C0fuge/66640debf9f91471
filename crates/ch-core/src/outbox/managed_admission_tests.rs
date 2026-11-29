@@ -548,6 +548,7 @@ async fn actual_older_and_unpromised_native_peers_deliver_without_a_source_relea
         "SELECT d.source_release,s.settled_dispatch_id FROM managed_dispatch d JOIN managed_source s ON s.id=d.source_id",
         [],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
     assert!(promise.is_none());assert!(settled.is_none());
+    assert_eq!(f.count("managed_sent_receipt"),1,"logical delivery does not require a reader-release promise");
     assert_eq!(db.conn().query_row("SELECT count(*) FROM managed_dispatch WHERE state='positive'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     assert_eq!(f.outbox.get(item.id).unwrap().result_message_ids,Some(vec!["remote-file".into()]));
     assert_eq!(f.count("message"),1);assert_eq!(f.count("managed_dispatch"),1);
@@ -566,6 +567,7 @@ async fn actual_native_wrong_destination_and_malformed_success_never_certify_sou
         let item=f.outbox.enqueue_managed_file_checked(f.claim().await).await.unwrap();
         f.outbox.start().unwrap();wait_native_state(&f,item.id,OutboxState::Failed).await;
         wait_attempt_state(&f,"unknown").await;
+        assert_eq!(f.count("managed_sent_receipt"),0);
         assert_eq!(f.count("message"),1);
         let db=f.core.open_db().unwrap();
         assert_eq!(db.conn().query_row("SELECT count(*) FROM managed_dispatch WHERE state='positive'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
@@ -1636,3 +1638,6 @@ mod ready_discard_tests;
 
 #[path = "managed_native_observation_tests.rs"]
 mod native_observation_tests;
+
+#[path = "managed_sent_history_tests.rs"]
+mod sent_history_tests;
