@@ -77,7 +77,7 @@ def test_terminal_results_do_not_invent_continuation(response):
 
 
 @pytest.mark.parametrize("messages", [rows(90, 90), rows(80, 90), rows(90, 80, 70),
-    [row(90, tl.PeerChannel(9))], [tl.MessageEmpty(90)], rows(0)])
+    [row(90, tl.PeerChannel(9))], [tl.MessageEmpty(id=90, peer_id=None)], rows(0)])
 def test_invalid_or_unavailable_rows_never_become_empty_success(messages):
     async def exercise():
         owner, client, calls = fixture([sliced(messages)])
