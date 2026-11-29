@@ -67,11 +67,11 @@ impl ManagedSources {
     }
     pub(crate) fn start_retirement(self:&Arc<Self>,publisher:crate::managed_stage::StagePublisher,
         bus:crate::runtime::ChangeBus)->tokio::task::JoinHandle<()> {
-        let weak=Arc::downgrade(self);let stopped=self.closed.clone();
+        let weak=Arc::downgrade(self);let stopped=self.closed.clone();let jobs_stopped=self.copy_jobs.stopped();
         tokio::spawn(async move {
             let mut after=0i64;
             loop {
-                tokio::select! {biased;_=stopped.cancelled()=>break,
+                tokio::select! {biased;_=stopped.cancelled()=>break,_=jobs_stopped.cancelled()=>break,
                     _=tokio::time::sleep(std::time::Duration::from_millis(250))=>{}}
                 let original={
                     let Some(sources)=weak.upgrade() else {break;};
