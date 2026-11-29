@@ -21,7 +21,7 @@ impl StagePublisher {
     }
     fn retire_source_owned(&self,mut original:NativeRetirement,owner:AccountStorageBinding,bus:ChangeBus,
         work:&crate::managed_sources::BlockingWork<'_>)->Result<()> {
-        let mut temporary=true;
+        let mut temporary=true;let mut retry_revision=None;
         let result:Result<files::ClosedSourceOutcome>=(|| {
             let writer=self.proofs.reserve_exclusive(&self.jobs,work).map_err(proof_error)?;
             let catalog=owner.stage_mutations()?.catalog.clone();let excluded=catalog.exclude_bound(&writer)?;
@@ -37,6 +37,12 @@ impl StagePublisher {
                 self.protection.check(&owner)?;drop(catalog.read_excluded(&excluded)?);Ok(())
             };
             live("excluded")?;
+            // This is only an earlier metadata veto, not a physical proof.
+            let revision=writer.with_transaction(|scope|->Result<i64> {
+                refs::check(scope.transaction(),&original)?;
+                scope.transaction().query_row("SELECT revision FROM managed_ref_clock WHERE singleton=1",[],|r|r.get(0)).map_err(|_|Error::Storage)
+            }).map_err(proof_error)??;
+            if revision<0 {return Err(Error::Busy);}retry_revision=Some(revision);
             let proof=VerifiedStageBinding::verify_source_excluded(&owner,original.identity(),&excluded,|_|live("verify"))?;
             let coverage=writer.with_transaction(|scope|ch_db::managed_reference_coverage(scope.transaction()))
                 .map_err(proof_error)?.map_err(|_|Error::Storage)?;
@@ -101,7 +107,7 @@ impl StagePublisher {
                 drop(closed);Ok(())
             },
             Err(error)=>{
-                if error==Error::Busy && temporary {let _=original.defer();}
+                if error==Error::Busy && temporary {let _=original.defer(retry_revision);}
                 Err(error)
             },
         }

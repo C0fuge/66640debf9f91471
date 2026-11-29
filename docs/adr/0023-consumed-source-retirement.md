@@ -275,3 +275,32 @@ past16, inventory slots must actually disappear, exact literal captions/copied
 bytes remain, missing active rows resolve through immutable Sent history, repeated
 accepted intent never opens/resends, and changed caption conflicts. This uses
 existing public operations and adds no runtime operation, type or source factory.
+
+### Root review: bounded deferred cleanup work
+
+Before promotion, avoid repeated whole-file hashes for immutable missing canonical
+observations or unchanged vetoed reference graphs. Missing/noncurrent native
+canonical metadata is an idle scheduling veto only. Repeat current canonical
+metadata checks before expensive physical verification, retaining every later
+check. After a pre-intent Busy, remember only the observed reference revision and
+a bounded five-minute retry deadline; these are negative scheduling hints, never
+Source/FD/close/permission objects. Real reference changes wake consideration
+promptly; otherwise avoid rehashing unchanged graphs on the250ms scheduler tick.
+Read the revision under actual counted kernel accounting through the FULL seam,
+retaining that real scope until the actual transaction result settles, including
+lost waiters. Every selected attempt still independently rechecks the original
+native observation/binding, reader exclusion, namespace, full hash, references
+and all durable/physical edges. No parsed clock or deadline can close or release
+anything. Actual-reader Busy before metadata observation remains cheaply retryable.
+
+### Root review: append-only deletion revision fix
+
+Inspection found that the original consumer DELETE triggers remove managed_ref_row
+without advancing managed_ref_clock. Deferred cleanup therefore cannot observe a
+removed veto promptly, and stable range readers cannot distinguish those deletes.
+Append schema0012 with an idempotent AFTER DELETE managed_ref_row trigger advancing
+the existing checked clock in the SAME transaction. Earlier migrations and index
+formats remain unchanged; no new tables, grants, DTOs or operations. Actual
+rollback rolls back the clock too. Test11->12 upgrade/reapply, real typed version
+removal, rollback and preservation of other reference rows. This revision remains
+a negative scheduling/consistency hint, never closure or resource authority.

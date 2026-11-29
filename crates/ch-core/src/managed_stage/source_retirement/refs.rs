@@ -114,10 +114,9 @@ fn target(path:&str)->Result<File> {
 pub(super) fn detach(conn:&Connection,original:&NativeRetirement)->Result<()> {
     check(conn,original)?;
     let refs=canonical(original)?;
-    if own_media(original)? {
-        if conn.execute("UPDATE message SET media_json=json_remove(media_json,'$.path') WHERE id=?1 AND media_json IS ?2",
+    if own_media(original)?
+        && conn.execute("UPDATE message SET media_json=json_remove(media_json,'$.path') WHERE id=?1 AND media_json IS ?2",
             params![refs.message,refs.media_json]).map_err(|_|Error::Storage)?!=1 {return Err(Error::Busy);}
-    }
     if let Some(cache)=&refs.cache
         && !ch_db::delete_media_file(conn,&cache.path).map_err(|_|Error::Storage)? {return Err(Error::Busy);}
     if !ch_db::delete_outbox(conn,refs.outbox).map_err(|_|Error::Storage)? {return Err(Error::Busy);}

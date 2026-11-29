@@ -419,3 +419,22 @@ fn coverage_requires_every_known_marker_and_supported_format_without_vacuous_com
     db.conn().execute("UPDATE managed_ref_coverage SET format_version=1 WHERE consumer_kind='message'",[]).unwrap();
     assert!(managed_reference_coverage(db.conn()).unwrap().complete,"original healthy markers stay supported");
 }
+
+#[test]
+fn upgraded_reference_deletions_change_the_clock_atomically_without_forgetting_other_consumers() {
+    let temp=tempfile::tempdir().unwrap();let db=Db::open_unmigrated(temp.path().join("deletion-clock.db")).unwrap();
+    db.migrate_to(11).unwrap();seed(db.conn());
+    let id=insert_message(db.conn(),&message(SOURCE)).unwrap();let row=get_message_by_id(db.conn(),id).unwrap().unwrap();
+    let version=insert_message_version(db.conn(),&row,1).unwrap();
+    let clock=|conn:&rusqlite::Connection|conn.query_row("SELECT revision FROM managed_ref_clock WHERE singleton=1",[],|r|r.get::<_,i64>(0)).unwrap();
+    let before=clock(db.conn());db.migrate_to(12).unwrap();assert_eq!(clock(db.conn()),before);
+    db.conn().execute_batch(migrations::MIGRATIONS.last().unwrap().sql).unwrap();
+    let tx=db.transaction().unwrap();tx.execute("DELETE FROM message_version WHERE id=?1",[version]).unwrap();
+    assert!(clock(&tx)>before);tx.rollback().unwrap();assert_eq!(clock(db.conn()),before);
+    assert_eq!(db.conn().query_row("SELECT count(*) FROM managed_ref WHERE path=?1",[SOURCE],|r|r.get::<_,i64>(0)).unwrap(),2);
+    db.conn().execute("DELETE FROM message_version WHERE id=?1",[version]).unwrap();assert!(clock(db.conn())>before);
+    assert_eq!(db.conn().query_row("SELECT count(*) FROM managed_ref WHERE path=?1",[SOURCE],|r|r.get::<_,i64>(0)).unwrap(),1);
+    let changed=clock(db.conn());delete_message(db.conn(),id).unwrap();assert!(clock(db.conn())>changed);
+    assert_eq!(db.conn().query_row("SELECT count(*) FROM managed_ref WHERE path=?1",[SOURCE],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert!(db.integrity_ok().unwrap());
+}

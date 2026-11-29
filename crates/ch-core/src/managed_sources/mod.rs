@@ -76,7 +76,20 @@ impl ManagedSources {
                 let original={
                     let Some(sources)=weak.upgrade() else {break;};
                     if sources.catalog.retirement_unavailable() {continue;}
-                    match sources.owners.take_retirement(after) {Ok(Some(original))=>original,Ok(None)=>continue,Err(_)=>continue}
+                    let revision=if sources.owners.deferred_retirement() {
+                        let readers=match sources.catalog.mutations().read_scope() {Ok(readers)=>readers,Err(_)=>continue};
+                        // Return the actual accounting owner with the metadata
+                        // until known FULL result delivery; lost waiters cannot
+                        // drop it before the real transaction completes.
+                        match sources.proofs.with_transaction(move|scope|->std::result::Result<_,ch_db::Error> {
+                            let clock=scope.transaction().query_row("SELECT revision FROM managed_ref_clock WHERE singleton=1",[],|r|r.get::<_,i64>(0))?;
+                            Ok((clock,readers))
+                        }).await {
+                            Ok(Ok((clock,readers)))=>{drop(readers);Some(clock)},
+                            _=>continue,
+                        }
+                    } else {None};
+                    match sources.owners.take_retirement(after,revision) {Ok(Some(original))=>original,Ok(None)=>continue,Err(_)=>continue}
                 };
                 after=original.id();publisher.retire_source(original,bus.clone()).await;
             }

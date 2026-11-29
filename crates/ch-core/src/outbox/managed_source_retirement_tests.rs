@@ -147,7 +147,9 @@ async fn another_actual_consumer_slot_vetoes_cleanup_until_it_is_really_removed(
  assert_eq!(message.media.as_ref().and_then(|media|media.path.as_deref()),f.stage().join("bytes").to_str());
  let version=ch_db::insert_message_version(db.conn(),&message,ch_db::now_millis()).unwrap();
  let (send,seen)=oneshot::channel();let send=Mutex::new(Some(send));
+ let hashing=Arc::new(std::sync::atomic::AtomicUsize::new(0));let actual_hashing=hashing.clone();
  f.core.stage_publisher().source_checkpoint_for_test(Arc::new(move|phase| {
+  if phase=="verify" {actual_hashing.fetch_add(1,std::sync::atomic::Ordering::Release);}
   if phase=="alias_probe" && let Some(send)=send.lock().unwrap().take() {let _=send.send(());}Ok(())
  }));
  drop(held);drop(readers);tokio::time::timeout(Duration::from_secs(10),seen).await.unwrap().unwrap();
@@ -156,6 +158,9 @@ async fn another_actual_consumer_slot_vetoes_cleanup_until_it_is_really_removed(
  native_observation_tests::observed(&f).await;
  assert_eq!(f.count("managed_source"),1);assert_eq!(f.count("managed_source_retirement"),0);
  assert_eq!(std::fs::read(f.stage().join("bytes")).unwrap(),b"synthetic bytes");
+ let scans=hashing.load(std::sync::atomic::Ordering::Acquire);assert!(scans>0);
+ tokio::time::sleep(Duration::from_millis(600)).await;
+ assert_eq!(hashing.load(std::sync::atomic::Ordering::Acquire),scans,"unchanged veto metadata must not rehash the file on scheduler ticks");
  db.conn().execute("DELETE FROM message_version WHERE id=?1",[version]).unwrap();drop(db);cleaned(&f,STAGE).await;
  assert_eq!(f.count("managed_sent_receipt"),1);f.close().await;drop(directory);
 }
@@ -165,7 +170,7 @@ async fn lost_cleanup_waiter_and_cancelled_shutdown_keep_real_kernel_and_fds_unt
  let readers=f.core.stage_mutations().read_scope().unwrap();let held=std::fs::File::open(f.stage().join("bytes")).unwrap();
  let item=f.outbox.enqueue_managed_file_checked(f.claim().await).await.unwrap();wait_native_state(&f,item.id,OutboxState::Sent).await;
  let original=tokio::time::timeout(Duration::from_secs(10),async {
-  loop {if let Ok(Some(original))=f.core.managed_sources().owner_barriers().take_retirement(0) {break original;}tokio::task::yield_now().await;}
+  loop {if let Ok(Some(original))=f.core.managed_sources().owner_barriers().take_retirement(0,None) {break original;}tokio::task::yield_now().await;}
  }).await.unwrap();
  drop(held);drop(readers);
  let (release,hook,reached)=pause("before_bytes_unlink");

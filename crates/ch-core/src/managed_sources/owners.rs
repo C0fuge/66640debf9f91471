@@ -14,6 +14,7 @@ struct Record {
     dispatched: bool,
     native:Option<crate::outbox::NativeSourceObservation>,
     retiring:bool,
+    deferred:Option<(i64,std::time::Instant)>,
 }
 
 #[derive(Default)]
@@ -44,12 +45,18 @@ impl OwnerBarriers {
         {return Err(Error::Conflict);}
         record.native=Some(observed);Ok(())
     }
+    pub(crate) fn deferred_retirement(&self)->bool {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).records.values()
+            .any(|r|!r.retiring && r.native.is_some() && r.deferred.is_some())
+    }
     // Scheduling cursor only: the actual stored observation selects the source.
     // No caller-supplied ID, JSON or boolean can provide this reservation.
-    pub(crate) fn take_retirement(&self,after:i64)->Result<Option<NativeRetirement>,Error> {
+    pub(crate) fn take_retirement(&self,after:i64,revision:Option<i64>)->Result<Option<NativeRetirement>,Error> {
         let mut state=self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if state.stopped {return Err(Error::Closed);}
-        let eligible=|record:&&Record|record.dispatched && !record.retiring && record.native.is_some()
+        let eligible=|record:&&Record|record.dispatched && !record.retiring
+            && record.native.as_ref().is_some_and(|native|native.current() && native.canonical().is_some())
+            && record.deferred.is_none_or(|(old,deadline)|revision.is_some_and(|current|current!=old) || std::time::Instant::now()>=deadline)
             && !record.owner.is_revoked() && !state.closing.contains_key(record.owner.namespace());
         let selected=state.records.values().filter(eligible).filter_map(|r|r.id).filter(|id|*id>after).min()
             .or_else(||state.records.values().filter(eligible).filter_map(|r|r.id).min());
@@ -285,13 +292,13 @@ impl Reservation {
             }
             return Err(Error::Conflict);
         }
-        state.records.insert(self.stage.clone(),Record {owner:self.owner.clone(),id:Some(id),identity:Some(identity),dispatched:false,native:None,retiring:false});
+        state.records.insert(self.stage.clone(),Record {owner:self.owner.clone(),id:Some(id),identity:Some(identity),dispatched:false,native:None,retiring:false,deferred:None});
         self.settled=true;Ok(())
     }
     pub(crate) fn quarantine(&mut self,identity:Option<StageIdentity>) {
         if let Some(shared)=self.state.upgrade() {
             shared.lock().unwrap_or_else(PoisonError::into_inner).records.entry(self.stage.clone())
-                .or_insert_with(||Record {owner:self.owner.clone(),id:None,identity,dispatched:true,native:None,retiring:false});
+                .or_insert_with(||Record {owner:self.owner.clone(),id:None,identity,dispatched:true,native:None,retiring:false,deferred:None});
             self.settled=true;
         }
     }
@@ -304,7 +311,7 @@ impl Drop for Reservation {
             let mut state=shared.lock().unwrap_or_else(PoisonError::into_inner);
             if !self.settled {
                 state.records.entry(self.stage.clone()).or_insert_with(||Record {
-                    owner:self.owner.clone(),id:None,identity:None,dispatched:true,native:None,retiring:false,
+                    owner:self.owner.clone(),id:None,identity:None,dispatched:true,native:None,retiring:false,deferred:None,
                 });
             }
             if state.pending.get(&self.stage)==Some(&self.owner) { state.pending.remove(&self.stage); }
@@ -351,14 +358,15 @@ impl NativeRetirement {
     // A negative one-way boundary before possible intent commitment. It grants
     // neither physical permission nor success and can never be reset by a hint.
     pub(crate) fn intent_started(&mut self) {self.retryable=false;}
-    pub(crate) fn defer(mut self)->Result<(),Error> {
+    pub(crate) fn defer(mut self,revision:Option<i64>)->Result<(),Error> {
         if !self.retryable || !self.current() {return Err(Error::Conflict);}
         let mut state=self.barriers.0.lock().unwrap_or_else(PoisonError::into_inner);
         if state.stopped || state.closing.contains_key(self.owner.namespace()) {return Err(Error::Closed);}
         let record=state.records.get_mut(&self.stage).ok_or(Error::Conflict)?;
         if !record.retiring || record.native.is_some() || record.id!=Some(self.id) || record.owner!=self.owner
             || record.identity.as_ref()!=Some(&self.identity) {return Err(Error::Conflict);}
-        record.native=self.native.take();record.retiring=false;Ok(())
+        record.native=self.native.take();record.retiring=false;
+        record.deferred=revision.map(|clock|(clock,std::time::Instant::now()+std::time::Duration::from_secs(300)));Ok(())
     }
     pub(crate) fn settle(&mut self,closed:&crate::managed_stage::source_retirement::files::ClosedSourceOutcome)->Result<(),Error> {
         let mut state=self.barriers.0.lock().unwrap_or_else(PoisonError::into_inner);

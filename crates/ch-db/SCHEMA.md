@@ -97,3 +97,11 @@ metadata. Pending/retained deletion/reuse and reference-write fences keep unsafe
 work blocked. Neither table supplies IO, native reader closure, absence, resumed
 cleanup or allocation permission. Original runtime/startup readers and actual
 consuming Source close integration remain separately required before activation.
+
+## Schema 12: reference deletions advance the snapshot clock
+
+The idempotent managed_ref_row DELETE trigger advances managed_ref_clock for
+actual consumer deletion/cascades, in the same transaction and rollback. Earlier
+migrations and reference formats are unchanged. Revision comparisons can now
+notice removed vetoes promptly; the clock still grants no IO, FD/native closure,
+cleanup, replay or resource-release permission.
