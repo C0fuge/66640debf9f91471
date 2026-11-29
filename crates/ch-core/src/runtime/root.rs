@@ -130,6 +130,8 @@ pub struct Core {
     managed_sources: Arc<crate::managed_sources::ManagedSources>,
     #[cfg(target_os="linux")]
     stage_publisher:crate::managed_stage::StagePublisher,
+    #[cfg(target_os="linux")]
+    reference_backfill:super::reference_backfill::ReferenceBackfill,
     tasks: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -143,6 +145,8 @@ impl std::fmt::Debug for Core {
 
 impl Drop for Core {
     fn drop(&mut self) {
+        #[cfg(target_os="linux")]
+        self.reference_backfill.stop();
         // Revocation only. Synchronous Drop cannot certify worker settlement;
         // the App-owned shutdown still must await the actual drain above.
         #[cfg(target_os = "linux")]
@@ -240,6 +244,8 @@ impl Core {
                 }
             }));
         }
+        #[cfg(target_os="linux")]
+        let reference_backfill=super::reference_backfill::ReferenceBackfill::start(sink.clone());
         info!(db = %db_path.display(), "core open");
         Ok(Core {
             db_path,
@@ -254,9 +260,16 @@ impl Core {
             managed_sources,
             #[cfg(target_os="linux")]
             stage_publisher,
+            #[cfg(target_os="linux")]
+            reference_backfill,
             tasks: Mutex::new(tasks),
         })
     }
+
+    // Resource-isolation tests settle the genuine startup producer before
+    // measuring a different finite set of actors. No DB/FS completion is forged.
+    #[cfg(all(test,target_os="linux"))]
+    pub(crate) async fn drain_initial_references_for_test(&self) {self.reference_backfill.drain().await;}
 
     /// The plugin host.
     pub fn host(&self) -> &HostHandle {
@@ -330,6 +343,8 @@ impl Core {
     /// WAL. Accounts stay wanted in the database and resume on the next open.
     pub async fn shutdown(&self) {
         #[cfg(target_os="linux")]
+        self.reference_backfill.stop();
+        #[cfg(target_os="linux")]
         self.sink.close_work();
         #[cfg(target_os = "linux")]
         self.managed_sources.close();
@@ -362,6 +377,8 @@ impl Core {
         for t in tasks {
             let _ = t.await;
         }
+        #[cfg(target_os="linux")]
+        self.reference_backfill.drain().await;
         #[cfg(target_os = "linux")]
         if self.managed_sources.drain().await.is_err() {
             warn!("draining managed local admission jobs failed");
@@ -413,3 +430,7 @@ async fn forward_host(
         }
     }
 }
+
+#[cfg(all(test,target_os="linux"))]
+#[path="reference_backfill_tests.rs"]
+mod reference_backfill_tests;

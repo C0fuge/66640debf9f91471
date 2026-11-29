@@ -34,6 +34,8 @@ mod directory_lock;
 pub use directory_lock::DataDirectoryLock;
 mod managed_proof;
 pub(crate) mod reference_queue;
+#[cfg(target_os="linux")]
+mod reference_backfill;
 mod root;
 mod sink;
 

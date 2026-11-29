@@ -213,6 +213,8 @@ async fn shared_ingest() -> Fixture {
     config.autostart = false;
     let core = Core::open(config).await.unwrap();
     core.accounts().add(NewAccount::new("fake").id("acc").no_start()).await.unwrap();
+    #[cfg(target_os="linux")]
+    core.drain_initial_references_for_test().await;
     let ingest = core.ingest().shared_ingest();
     Fixture { core, ingest, _temp:temp }
 }

@@ -653,6 +653,7 @@ mod result_queue_tests {
             }]})).unwrap().unwrap();
             ingest.apply("fixture",event).unwrap()
         };
+        core.drain_initial_references_for_test().await;
         let queue=core.ingest().reference_queue();let guard=queue.exclusive_for_test().await;
         // This is the real result of the committed ordinary ingest above, not a
         // caller-provided completion/reader/filesystem certificate.

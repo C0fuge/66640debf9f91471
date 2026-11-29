@@ -83,6 +83,7 @@ impl Fixture {
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn actual_native_status_waits_for_metadata_queue_then_persists_and_acknowledges() {
     let f=Fixture::new().await;
+    f.core.drain_initial_references_for_test().await;
     let queue=f.core.ingest().reference_queue();let exclusive=queue.exclusive_for_test().await;
     f.pulse("queued", "queued-state");
     tokio::time::timeout(Duration::from_secs(5),async {

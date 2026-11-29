@@ -372,6 +372,7 @@ mod tests {
         let temp=tempfile::tempdir().unwrap();
         let mut config=CoreConfig::new(temp.path(),Arc::new(MemorySecretStore::new()));config.autostart=false;
         let core=Arc::new(Core::open(config).await.unwrap());
+        core.drain_initial_references_for_test().await;
         let queue=core.ingest().reference_queue();let exclusive=queue.exclusive_for_test().await;
         let c=core.clone();let normal=tokio::spawn(async move {
             c.ingest().with_ingest(|ing|ing.db().conn().execute(
