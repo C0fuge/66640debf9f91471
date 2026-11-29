@@ -497,6 +497,9 @@ async fn strict_scope_limits_and_explicit_discard_retain_a_referenced_ready_stag
         .recover(&app.ingress.fs_owner(&a), id)
         .unwrap();
     let path = stage.managed_path();
+    // This regression exercises stored aliases, rather than keeping a live
+    // descriptor which independently vetoes the new reader-window inspection.
+    drop(stage);
     // A generic pre-existing core reference may use a different absolute spelling.
     let alias = f.source.path().join("stage-alias");
     std::os::unix::fs::symlink(path.parent().unwrap(), &alias).unwrap();

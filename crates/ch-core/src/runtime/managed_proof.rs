@@ -121,6 +121,9 @@ pub(crate) struct ExclusiveProof<'writer> {
 }
 #[cfg(target_os="linux")]
 impl ExclusiveProof<'_> {
+    pub(crate) fn belongs_to(&self,queue:&super::reference_queue::ReferenceQueue)->bool {
+        self.thread==std::thread::current().id() && self.references.belongs_to(queue)
+    }
     pub(crate) fn with_transaction<R,E>(&self,
         work:impl FnOnce(&ManagedProofTransaction<'_,'_>)->Result<R,E>)
         ->Result<Result<R,E>,ManagedProofError> {

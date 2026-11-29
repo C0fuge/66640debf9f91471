@@ -600,6 +600,13 @@ impl Job {
     }
     fn discard(&self, store: &fs::Store, owner: &fs::Owner, life: &CancellationToken,
         binding:&ch_core::runtime::AccountStorageBinding) -> Work<()> {
+        self.check(life)?;
+        // Veto an already-live reader before opening this worker's own Stage.
+        // This point inspection is no later cleanup/closure permission: all
+        // existing final Ready/reference/FS checks remain below.
+        tokio::runtime::Handle::current().block_on(self.s.core.stage_publisher()
+            .check_retirement_window(binding,self.stage.clone()))?;
+        self.check(life)?;
         let stage = self.stage(store, owner)?;
         let db = self.s.core.open_db().map_err(|_| fs::Error::Storage)?;
         let mut tx = None;

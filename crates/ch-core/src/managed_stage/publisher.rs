@@ -5,6 +5,7 @@ use crate::{runtime::{AccountStorageBinding,HostStorageView,ManagedProofWriter,M
 use std::sync::Arc;
 
 mod aliases;
+mod retirement_check;
 #[cfg(test)]
 type AliasCheckpoint=Arc<dyn Fn(&str)+Send+Sync>;
 

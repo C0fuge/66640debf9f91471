@@ -9,9 +9,25 @@ use tokio_util::sync::CancellationToken;
 /// enclosing worker/proof must retain this until all its actual descriptors close.
 /// This token cannot designate/open a path or certify any historical reader.
 pub struct StageReadScope {
-    _guard:OwnedRwLockReadGuard<()>,
+    _guard:ReadGuard,
     // Real bound kernel ownership, not a reusable file/read/cleanup permit.
     _directory:Option<Arc<DataDirectoryLock>>,
+}
+enum ReadGuard {
+    Shared {_guard:OwnedRwLockReadGuard<()>},
+    Excluded {_guard:Arc<StageExclusion>},
+}
+pub(crate) struct StageExclusion {
+    _guard:tokio::sync::OwnedRwLockWriteGuard<()>,
+    issuer:Arc<()>,directory:Arc<DataDirectoryLock>,root:PathBuf,closed:CancellationToken,
+}
+impl StageExclusion {
+    pub(super) fn read_scope(self:&Arc<Self>,issuer:&Arc<()>)->Result<StageReadScope> {
+        if self.closed.is_cancelled() {return Err(Error::Cancelled);}
+        if !Arc::ptr_eq(&self.issuer,issuer) {return Err(Error::TargetChanged);}
+        self.directory.check_for(&self.root).map_err(|_|Error::TargetChanged)?;
+        Ok(StageReadScope {_guard:ReadGuard::Excluded {_guard:self.clone()},_directory:Some(self.directory.clone())})
+    }
 }
 struct Directory { lock:Weak<DataDirectoryLock>,root:PathBuf }
 pub(super) struct ReaderSet {
@@ -35,7 +51,7 @@ impl ReaderSet {
             }
         };
         if self.closed.is_cancelled() {return Err(Error::Cancelled);}
-        Ok(StageReadScope {_guard:guard,_directory:directory})
+        Ok(StageReadScope {_guard:ReadGuard::Shared {_guard:guard},_directory:directory})
     }
     pub(super) fn bind_directory(&self,actual:&Arc<DataDirectoryLock>,root:&Path,issuer:&Arc<()>)->Result<()> {
         if self.closed.is_cancelled() {return Err(Error::Cancelled);}
@@ -53,6 +69,17 @@ impl ReaderSet {
         Ok(())
     }
     pub(super) fn close(&self) {self.closed.cancel();}
+
+    pub(super) fn exclude_bound(&self,issuer:&Arc<()>)->Result<Arc<StageExclusion>> {
+        if self.closed.is_cancelled() {return Err(Error::Cancelled);}
+        let guard=self.gate.clone().try_write_owned().map_err(|_|Error::Busy)?;
+        let bound=self.directory.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bound=bound.as_ref().ok_or(Error::TargetChanged)?;
+        let directory=bound.lock.upgrade().ok_or(Error::TargetChanged)?;
+        directory.check_for(&bound.root).map_err(|_|Error::TargetChanged)?;
+        if self.closed.is_cancelled() {return Err(Error::Cancelled);}
+        Ok(Arc::new(StageExclusion {_guard:guard,issuer:issuer.clone(),directory,root:bound.root.clone(),closed:self.closed.clone()}))
+    }
 
     // Test-only exclusion from the same actual gate as production descriptors.
     // No runtime retirement factory is enabled by this accounting foundation.

@@ -190,13 +190,13 @@ impl Core {
         let bus = ChangeBus::new(config.bus_capacity);
         let mut opts = config.ingest;
         #[cfg(target_os="linux")]
-        let catalog=crate::managed_stage::catalog::PrivateByteCatalog::for_core(&host_config);
+        let references=super::reference_queue::ReferenceQueue::new();
+        #[cfg(target_os="linux")]
+        let catalog=crate::managed_stage::catalog::PrivateByteCatalog::for_core(&host_config,references.clone());
         #[cfg(target_os="linux")]
         {opts.path_filter=Some(super::sink::account_path_filter_counted(&host_config,catalog.clone()));}
         #[cfg(not(target_os="linux"))]
         {opts.path_filter = Some(account_path_filter(&host_config));}
-        #[cfg(target_os = "linux")]
-        let references=super::reference_queue::ReferenceQueue::new();
         #[cfg(target_os = "linux")]
         let logical_owners = super::LogicalOwners::for_core(references.clone());
         #[cfg(target_os = "linux")]

@@ -43,6 +43,18 @@ impl VerifiedStageBinding {
     fn verify_stage(owner:&AccountStorageBinding,stage_id:&str,limit:u64,
         expected:Option<&super::StageIdentity>,checkpoint:impl FnMut(u64)->Result<()>) -> Result<Self> {
         let readers=owner.stage_mutations()?.read_scope()?;
+        Self::verify_counted(owner,stage_id,limit,expected,readers,checkpoint)
+    }
+
+    pub(super) fn verify_ready_excluded(owner:&AccountStorageBinding,stage_id:&str,
+        excluded:&Arc<super::readers::StageExclusion>,checkpoint:impl FnMut(u64)->Result<()>)->Result<Self> {
+        let readers=owner.stage_mutations()?.catalog.read_excluded(excluded)?;
+        Self::verify_counted(owner,stage_id,MAX_BYTES,None,readers,checkpoint)
+    }
+
+    fn verify_counted(owner:&AccountStorageBinding,stage_id:&str,limit:u64,
+        expected:Option<&super::StageIdentity>,readers:super::StageReadScope,
+        checkpoint:impl FnMut(u64)->Result<()>)->Result<Self> {
         if owner.is_revoked() { return Err(Error::TargetChanged); }
         if !hex(stage_id, 32) { return Err(Error::Integrity); }
         let dir = open_stage(owner, stage_id)?;

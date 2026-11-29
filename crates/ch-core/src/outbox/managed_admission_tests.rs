@@ -1611,3 +1611,6 @@ mod alias_tests;
 
 #[path = "managed_directory_tests.rs"]
 mod directory_tests;
+
+#[path = "managed_reader_window_tests.rs"]
+mod reader_window_tests;

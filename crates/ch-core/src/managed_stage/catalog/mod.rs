@@ -120,12 +120,14 @@ type Probe=Arc<dyn Fn(&std::fs::Metadata)+Send+Sync>;
 
 pub(crate) struct PrivateByteCatalog {
     data_dir:PathBuf,state:Mutex<State>,issuer:Arc<()>,readers:super::readers::ReaderSet,
+    references:crate::runtime::reference_queue::ReferenceQueue,
     #[cfg(test)] probe:Mutex<Option<Probe>>,
 }
 impl PrivateByteCatalog {
     /// Private Core composition factory; no caller-vouched completeness or inode list.
-    pub(crate) fn for_core(config: &HostConfig) -> Arc<Self> {
+    pub(crate) fn for_core(config: &HostConfig,references:crate::runtime::reference_queue::ReferenceQueue) -> Arc<Self> {
         Arc::new(Self { data_dir: config.data_dir.clone(), state: Mutex::new(State::default()), issuer:Arc::new(()),readers:super::readers::ReaderSet::new(),
+            references,
             #[cfg(test)] probe:Mutex::new(None) })
     }
     pub(crate) fn mutations(self: &Arc<Self>) -> super::StageMutations {
@@ -134,6 +136,13 @@ impl PrivateByteCatalog {
     pub(super) fn read_scope(&self)->Result<super::StageReadScope> {self.readers.enter()}
     pub(crate) fn bind_directory(&self,actual:&Arc<crate::runtime::DataDirectoryLock>)->Result<()> {
         self.readers.bind_directory(actual,&self.data_dir,&self.issuer)
+    }
+    pub(crate) fn exclude_bound(&self,writer:&crate::runtime::ExclusiveProof<'_>)->Result<Arc<super::readers::StageExclusion>> {
+        if !writer.belongs_to(&self.references) {return Err(Error::TargetChanged);}
+        self.readers.exclude_bound(&self.issuer)
+    }
+    pub(crate) fn read_excluded(&self,excluded:&Arc<super::readers::StageExclusion>)->Result<super::StageReadScope> {
+        excluded.read_scope(&self.issuer)
     }
     #[cfg(test)]
     pub(crate) fn probe_for_test(&self,probe:Probe) {

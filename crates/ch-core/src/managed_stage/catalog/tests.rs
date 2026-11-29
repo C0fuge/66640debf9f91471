@@ -15,7 +15,7 @@ impl Fixture {
         let data = temp.path().join("data");
         fs::create_dir(&data).unwrap();
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
-        let catalog = PrivateByteCatalog::for_core(&HostConfig::new(&data));
+        let catalog = PrivateByteCatalog::for_core(&HostConfig::new(&data),crate::runtime::reference_queue::ReferenceQueue::new());
         Self { _temp: temp, data, catalog }
     }
     fn stage(&self, account: &str, stage: &str, client: &str, phase: Phase) -> PathBuf {
@@ -58,7 +58,7 @@ fn outside_observation_is_exact_issuer_bound_and_revoked_by_actual_supported_wri
     let observed=f.catalog.external_inputs(paths.clone()).unwrap();
     assert_eq!(f.catalog.external_frame(&observed,&paths,||19).unwrap(),19);
     assert!(f.catalog.external_frame(&observed,&[private.to_str().unwrap().into()],||()).is_err());
-    let foreign=PrivateByteCatalog::for_core(&HostConfig::new(&f.data));
+    let foreign=PrivateByteCatalog::for_core(&HostConfig::new(&f.data),crate::runtime::reference_queue::ReferenceQueue::new());
     foreign.refresh().unwrap();
     assert!(foreign.external_frame(&observed,&paths,||()).is_err());
     let mutation=f.catalog.mutations().begin().unwrap();

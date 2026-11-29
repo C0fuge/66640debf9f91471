@@ -19,6 +19,9 @@ struct Pinned {
 impl Pinned {
     fn open(owner:AccountStorageBinding,expected:PublicationIdentity)->Result<Self> {
         let readers=owner.stage_mutations()?.read_scope()?;
+        Self::open_counted(owner,expected,readers)
+    }
+    fn open_counted(owner:AccountStorageBinding,expected:PublicationIdentity,readers:StageReadScope)->Result<Self> {
         let dir=stage::verify::open_stage(&owner,&expected.manifest().stage_id)?;
         let (manifest,metadata)=stage::verify::read_manifest_file(&dir)?;
         if manifest!=*expected.manifest()
@@ -91,13 +94,21 @@ impl StagePublisher {
         }
         self.protection.check(&owner)?;
         let pinned=Pinned::open(owner,identity)?;
+        self.alias_walk_pinned(&writer,pinned)
+    }
+    pub(super) fn check_aliases_excluded(&self,writer:&crate::runtime::ExclusiveProof<'_>,
+        owner:AccountStorageBinding,identity:PublicationIdentity,excluded:&Arc<stage::readers::StageExclusion>)->Result<()> {
+        let readers=owner.stage_mutations()?.catalog.read_excluded(excluded)?;
+        self.alias_walk_pinned(writer,Pinned::open_counted(owner,identity,readers)?)
+    }
+    fn alias_walk_pinned(&self,writer:&crate::runtime::ExclusiveProof<'_>,pinned:Pinned)->Result<()> {
         self.alias_at("pinned");
         let mut revision=None;let mut cursor=None;
         loop {
             if self.jobs.stopped().is_cancelled() {return Err(Error::Cancelled);}
             if !self.issuer.current(&pinned.owner.observation()) {return Err(Error::TargetChanged);}
             pinned.check()?;
-            let page=self.alias_page(&writer,&pinned,revision,cursor.take())?;
+            let page=self.alias_page(writer,&pinned,revision,cursor.take())?;
             revision=Some(page.revision);
             if page.entries.is_empty() {break;}
             self.alias_at("page");
@@ -154,7 +165,7 @@ impl StagePublisher {
     }
 }
 
-fn proof_error(error:super::ManagedProofError)->Error {match error {
+pub(super) fn proof_error(error:super::ManagedProofError)->Error {match error {
     super::ManagedProofError::Busy=>Error::Busy,
     super::ManagedProofError::Closed=>Error::Cancelled,
     super::ManagedProofError::DurabilityUnavailable|super::ManagedProofError::Database(_)
