@@ -112,7 +112,7 @@ def test_full_or_id_one_ends_but_channel_slice_does_not(response):
 
 
 @pytest.mark.parametrize("messages", [[hit(90), hit(90)], [hit(80), hit(90)], [hit(90), hit(80), hit(70)],
-    [hit(peer=tl.PeerChannel(9))], [tl.MessageEmpty(90)], [row(90, tl.PeerChannel(8))], [hit(0)],
+    [hit(peer=tl.PeerChannel(9))], [tl.MessageEmpty(id=90, peer_id=None)], [row(90, tl.PeerChannel(8))], [hit(0)],
     [row(90, tl.PeerChannel(8), media=tl.MessageMediaPhoto(photo=tl.PhotoEmpty(1)))]])
 def test_foreign_duplicate_unordered_or_unavailable_hits_fail_whole_page(messages):
     async def exercise():

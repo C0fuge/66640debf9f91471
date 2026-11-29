@@ -79,7 +79,7 @@ The intermediate repeat gate passed quick/browser but stalled one of149 App test
 Cancellation supplied the blocked test name, not the initial failing operation.
 The test guard now releases the actual callback on unwind, with a real blocked
 thread regression, named lifecycle deadlines and separate replacement/run cases.
-The old reply stays paused through equal-birth generation comparison, then is
-released before independent fresh History setup. Product guards and original-
+The old reply stays paused through equal-birth generation comparison, and a valid replacement chat/topic/History context exists before the old reply
+is released. Product guards and original-
 context refusal remain. The whole combined profile/media/member batch must still
 pass native/Rust checks; no success is inferred from the harness repair alone.

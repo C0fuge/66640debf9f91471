@@ -157,17 +157,30 @@ async fn foreign_duplicate_oversized_and_malformed_results_never_become_empty_su
 }
 
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
-async fn original_equal_timestamp_owner_and_run_cannot_adopt_received_media_reply() {
+async fn original_equal_timestamp_owner_cannot_adopt_received_media_reply() {
     let (_root,app,thread)=fixture("good").await;let old=app.core.accounts().storage_observation_for("owner").await.unwrap();let created=old.owner().created_at;
     let gate=checkpoint(&app,"media_reply");let request=pending(app.clone(),thread.clone());gate.reached().await;
     tokio::time::timeout(Duration::from_secs(5),app.core.accounts().remove("owner")).await.unwrap().unwrap();
     app.core.accounts().add(NewAccount::new("media_fixture").id("owner")).await.unwrap();
     app.read(move|db| {db.conn().execute("UPDATE account SET created_at=?1 WHERE account_id='owner'",[created]).map_err(ch_db::Error::from)?;Ok(())}).await.unwrap();
-    seed(&app,&thread).await;let fresh=app.core.accounts().storage_observation_for("owner").await.unwrap();assert_ne!(old,fresh);assert_eq!(old.owner().created_at,fresh.owner().created_at);
+    let fresh=app.core.accounts().storage_observation_for("owner").await.unwrap();assert_ne!(old,fresh);assert_eq!(old.owner().created_at,fresh.owner().created_at);
+    // A valid same-metadata destination must already exist when the old reply
+    // is rejected, so Missing cannot substitute for the original-owner guard.
+    tokio::time::timeout(Duration::from_secs(5),seed(&app,&thread)).await.unwrap();
     gate.release();assert_eq!(request.await.unwrap()["ok"],false);clear_checkpoint(&app);
+    let result=list(&app,&thread).await;assert_eq!(result["ok"],true,"{result}");app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn received_media_reply_cannot_adopt_a_stopped_and_restarted_run() {
+    // Genuine lifecycle restart is independent from deliberate persisted-birth
+    // mutation: that mutation must not authorize a new logical lifecycle owner.
+    let (_root,app,thread)=fixture("good").await;
     let gate=checkpoint(&app,"media_reply");let request=pending(app.clone(),thread.clone());gate.reached().await;
-    app.core.host().stop_account("media_fixture","owner").await.unwrap();app.core.accounts().start("owner").await.unwrap();gate.release();
-    assert_eq!(request.await.unwrap()["ok"],false);clear_checkpoint(&app);assert_eq!(list(&app,&thread).await["ok"],true);app.shutdown().await;
+    tokio::time::timeout(Duration::from_secs(5),app.core.host().stop_account("media_fixture","owner")).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(5),app.core.accounts().start("owner")).await.unwrap().unwrap();
+    gate.release();assert_eq!(request.await.unwrap()["ok"],false);clear_checkpoint(&app);
+    let result=list(&app,&thread).await;assert_eq!(result["ok"],true,"{result}");app.shutdown().await;
 }
 
 #[tokio::test(flavor="multi_thread",worker_threads=3)]

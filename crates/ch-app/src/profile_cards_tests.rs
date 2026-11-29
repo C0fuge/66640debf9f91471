@@ -165,11 +165,11 @@ async fn original_context_cannot_adopt_equal_timestamp_replacement() {
     })).await.unwrap();
     let new=lifecycle_step("observe replacement owner",app.core.accounts().storage_observation_for("owner")).await.unwrap();
     assert_eq!(old.owner().created_at,new.owner().created_at);assert_ne!(old,new);assert!(old.is_revoked());
-    gate.release();assert_eq!(lifecycle_step("reject original reply",request).await.unwrap()["ok"],false);clear(&app);
-    // History registration and the fresh profile call are independent of the
-    // closed old callback. Their failures can now report without trapping it.
+    // Recreate the full valid target before the old reply is checked: absence
+    // must not explain its refusal if original-owner protection ever regresses.
     let fresh=lifecycle_step("seed replacement History context",seed(&app,&thread)).await;
     assert_ne!(selection["ownerContext"],fresh["ownerContext"]);
+    gate.release();assert_eq!(lifecycle_step("reject original reply",request).await.unwrap()["ok"],false);clear(&app);
     let count=calls(&app).len();assert_eq!(lifecycle_step("refuse old History selection",sender(&app,&thread,&selection)).await["ok"],false);
     assert_eq!(calls(&app).len(),count);
     let result=lifecycle_step("read replacement sender",sender(&app,&thread,&fresh)).await;assert_eq!(result["ok"],true,"{result}");
