@@ -132,6 +132,9 @@ impl PrivateByteCatalog {
         super::StageMutations { catalog: self.clone() }
     }
     pub(super) fn read_scope(&self)->Result<super::StageReadScope> {self.readers.enter()}
+    pub(crate) fn bind_directory(&self,actual:&Arc<crate::runtime::DataDirectoryLock>)->Result<()> {
+        self.readers.bind_directory(actual,&self.data_dir,&self.issuer)
+    }
     #[cfg(test)]
     pub(crate) fn probe_for_test(&self,probe:Probe) {
         *self.probe.lock().unwrap_or_else(std::sync::PoisonError::into_inner)=Some(probe);

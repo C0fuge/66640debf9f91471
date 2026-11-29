@@ -271,6 +271,20 @@ impl Core {
     #[cfg(all(test,target_os="linux"))]
     pub(crate) async fn drain_initial_references_for_test(&self) {self.reference_backfill.drain().await;}
 
+    /// Bind genuine application-directory ownership before starting private
+    /// filesystem services. Each later scoped reader retains the actual kernel
+    /// lock. The lock can belong to only one Core; expiry cannot be rearmed.
+    /// The embedding still retains its directory lifetime through normal shutdown;
+    /// active scoped FDs can extend it. This adds no filesystem, historical-reader
+    /// or cleanup permission. Unbound
+    /// embeddings retain their prior non-retirement behavior and must uphold
+    /// exclusive data-directory ownership when sharing persistent storage.
+    #[cfg(target_os="linux")]
+    pub fn bind_data_directory_lock(&self,actual:&Arc<super::DataDirectoryLock>)->std::io::Result<()> {
+        self.managed_sources.bind_directory(actual)
+            .map_err(|_|std::io::Error::other("cannot bind application directory to this Core"))
+    }
+
     /// The plugin host.
     pub fn host(&self) -> &HostHandle {
         &self.host
@@ -434,3 +448,7 @@ async fn forward_host(
 #[cfg(all(test,target_os="linux"))]
 #[path="reference_backfill_tests.rs"]
 mod reference_backfill_tests;
+
+#[cfg(all(test,target_os="linux"))]
+#[path="directory_binding_tests.rs"]
+mod directory_binding_tests;

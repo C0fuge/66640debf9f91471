@@ -87,7 +87,7 @@ async fn owned(
         }
         require_request(send)?;
         #[cfg(target_os = "linux")]
-        directory.0.check_for(core.data_dir())?;
+        core.bind_data_directory_lock(&directory.0)?;
         let app = App::assemble(core, directory).await?;
         opening.0 = Some(Owner::App(Box::new(app)));
         let Some(Owner::App(app)) = &opening.0 else { unreachable!() };

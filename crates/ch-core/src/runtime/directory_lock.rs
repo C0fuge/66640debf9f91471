@@ -1,5 +1,7 @@
 //! Actual application directory lock. Namespace/reader/cleanup proofs are separate.
 use std::{io,path::{Path,PathBuf}};
+#[cfg(target_os="linux")]
+use std::sync::{Arc,OnceLock};
 #[cfg(not(target_os="linux"))]
 use std::fs::{File,OpenOptions};
 #[cfg(target_os="linux")]
@@ -20,6 +22,8 @@ pub struct DataDirectoryLock {
     #[cfg(not(target_os="linux"))]
     _file:File,
     directory:PathBuf,
+    #[cfg(target_os="linux")]
+    owner:OnceLock<Arc<()>>,
 }
 impl DataDirectoryLock {
     /// Acquire the same nontruncating `app.lock` kernel lock as desktop startup.
@@ -34,7 +38,8 @@ impl DataDirectoryLock {
         #[cfg(not(target_os="linux"))]
         file.try_lock().map_err(|_|io::Error::other("cannot lock the application data directory"))?;
         Ok(Self {#[cfg(target_os="linux")] native,
-            #[cfg(not(target_os="linux"))] _file:file,directory:directory.to_owned()})
+            #[cfg(not(target_os="linux"))] _file:file,directory:directory.to_owned(),
+            #[cfg(target_os="linux")] owner:OnceLock::new()})
     }
 
     /// Descriptive configured spelling only. Independent current namespace
@@ -53,6 +58,17 @@ impl DataDirectoryLock {
     /// identity check, not managed namespace/mount, reader or cleanup authority.
     #[cfg(target_os="linux")]
     pub fn check_for(&self,expected:&Path)->io::Result<()> {self.native.check_for(expected)}
+    // Actual Core composition supplies its private issuer, never a caller bool,
+    // path identity or serialized permission. Strong stamp lasts as long as the
+    // real kernel descriptor, even when its original Core is gone.
+    #[cfg(target_os="linux")]
+    pub(crate) fn bind_for(&self,expected:&Path,issuer:&Arc<()>)->io::Result<()> {
+        self.check_for(expected)?;
+        let original=self.owner.get_or_init(||issuer.clone());
+        if !Arc::ptr_eq(original,issuer) {return Err(io::Error::other("application directory belongs to another Core"));}
+        self.check_for(expected)
+    }
+
 }
 
 #[cfg(test)]

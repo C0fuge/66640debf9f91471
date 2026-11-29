@@ -1608,3 +1608,6 @@ async fn actual_native_observation_survives_canonical_sql_refusal_without_replay
 
 #[path = "managed_alias_tests.rs"]
 mod alias_tests;
+
+#[path = "managed_directory_tests.rs"]
+mod directory_tests;

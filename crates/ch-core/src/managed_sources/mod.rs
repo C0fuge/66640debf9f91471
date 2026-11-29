@@ -65,6 +65,9 @@ impl ManagedSources {
     pub(crate) fn copy_jobs(&self)->Arc<OwnedJobs> {self.copy_jobs.clone()}
     pub(crate) fn directory_jobs(&self) -> Arc<OwnedJobs> { self.directory_jobs.clone() }
     pub(crate) fn stage_mutations(&self) -> StageMutations { self.catalog.mutations() }
+    pub(crate) fn bind_directory(&self,actual:&Arc<crate::runtime::DataDirectoryLock>)->crate::managed_stage::Result<()> {
+        self.catalog.bind_directory(actual)
+    }
     #[cfg(test)]
     pub(crate) fn catalog(&self) -> Arc<PrivateByteCatalog> { self.catalog.clone() }
 
