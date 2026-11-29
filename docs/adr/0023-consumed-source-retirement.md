@@ -134,3 +134,41 @@ genuine reader-quiescence events, bounded exact metadata-origin settlement and
 actual canonical message/cache snapshots in known native settlement. Its cloud
 gate precedes implementation of Source reservation/journal/detachment/physical
 close/final settlement. No Source bytes/stage/charge reclamation is active yet.
+
+## Schema0011 shape reviewed before SQL implementation
+
+managed_source_retirement has source_id PK/deferred NO ACTION Source FK, unique
+stage_id/client_id/path/retirement nonce, birth_nonce, dispatch_id/nonce,
+producer_nonce, original account/plugin/birth/chat/topic, version1, original
+fingerprint_json (64KiB), canonical_evidence_json (1MiB), response_digest64,
+phase intent/marked/bytes_absent/stage_absent and nonnegative timestamps. Original
+identity/evidence immutable; phase advances one step. Insert requires exact
+retained Source, protected linked birth, positive original on_success attempt,
+producer/current original owner and immutable Sent history. It rejects legacy
+retirement/Ready/retained conflicts. No phase is a closure grant.
+
+managed_source_retained mirrors that identity/evidence, last_phase and retained_at;
+insert requires the exact still-present journal and original Source/birth/owner.
+It is immutable and preserved while its account exists. Pending journal deletion
+requires exact negative handoff or stage_absent; Source deletion while pending
+before stage_absent or while retained refuses. Account cascade is metadata only;
+runtime removal still needs actual Source/FD barriers. All source resource
+compaction helpers later require actual ClosedSource, never these SQL labels.
+
+Negative reference fences use the same bounded extraction as Ready: pending
+Source journals reject new/updated references and ambiguous consumer rows.
+Admission/birth reuse against pending/retained identities refuses. Indexed bounded
+runtime/startup readers and aggregate256/1MiB budgets are mandatory before runtime
+activation. This append is metadata only until the actual journal/negative startup
+writers and consuming full Source chain are implemented and fully gated.
+
+### Root review: revocation during already-admitted bookkeeping
+
+The actual gate46300902253 exposed a regression in the existing real
+claim/removal/flock test. PhaseMetadata must not add a fresh owner-revocation
+condition to Claimed->Consumed local bookkeeping: the original live storage
+lease prevents account destruction, and consume independently matches the
+canonical already-retained admission. Ready->Claimed continues to require the
+original nonrevoked owner and actual byte checks. Metadata FD identity/content,
+namespace, durable replace, nlink and explicit close checks remain unchanged.
+A revoked phase close never supplies Source/native cleanup permission.

@@ -85,3 +85,15 @@ no Source/outbox FK: a future separately verified collector may detach active
 records while preserving exact logical idempotency. History has no total256-row
 budget and never supplies readers, dispatch, filesystem closure/absence or quota
 permission. Actual files, active records and all charges remain retained today.
+
+
+## Schema 11: negative Source retirement metadata
+
+managed_source_retirement records exact immutable original Source/birth/promised
+positive native dispatch/producer/owner/Sent lineage, bounded evidence and
+one-step progress labels. managed_source_retained is immutable exact negative
+handoff preserving the same Source and its charge; account deletion cascades only
+metadata. Pending/retained deletion/reuse and reference-write fences keep unsafe
+work blocked. Neither table supplies IO, native reader closure, absence, resumed
+cleanup or allocation permission. Original runtime/startup readers and actual
+consuming Source close integration remain separately required before activation.

@@ -1,5 +1,5 @@
 //! Actual owned phase metadata FD drops, never Source/native/byte closure.
-use super::{Error,Result,VerifiedStageBinding,fd,manifest::{Manifest,Fingerprint},readers::{ReadCohort,ClosedReadCohort}};
+use super::{Error,Result,VerifiedStageBinding,fd,manifest::{Manifest,Fingerprint,Phase},readers::{ReadCohort,ClosedReadCohort}};
 use std::{fs::File,io::{Read,Seek,SeekFrom},os::unix::{fs::MetadataExt,ffi::OsStrExt}};
 
 pub(super) struct PhaseMetadata {
@@ -13,7 +13,7 @@ pub(super) struct OwnedPhaseClose {
 impl PhaseMetadata {
     pub(super) fn capture(proof:&VerifiedStageBinding,previous:File,before:Manifest)->Result<Self> {
         proof.dir.bind(c"manifest.json",&previous)?;
-        if proof.manifest()!=&before || proof.owner.is_revoked() {return Err(Error::StageChanged);}
+        if proof.manifest()!=&before || (matches!(before.phase,Phase::Ready) && proof.owner.is_revoked()) {return Err(Error::StageChanged);}
         let metadata=previous.metadata()?;
         if !metadata.is_file() || metadata.mode()&0o7777!=0o600 || metadata.uid()!=fd::uid() || metadata.nlink()!=1 {
             return Err(Error::Integrity);
@@ -35,7 +35,7 @@ impl PhaseMetadata {
         let old=Fingerprint::from(self.previous.metadata()?);let new=current.metadata()?;
         if fd::id(&self.previous)?!=self.metadata || !old.same_unlinked_contents(&self.fingerprint)
             || !new.is_file() || new.uid()!=fd::uid() || new.nlink()!=1 || new.mode()&0o7777!=0o600
-            || read(&self.previous)?!=self.before || read(&current)?!=after || proof.owner.is_revoked()
+            || read(&self.previous)?!=self.before || read(&current)?!=after || (matches!(self.before.phase,Phase::Ready) && proof.owner.is_revoked())
         {return Err(Error::StageChanged);}
         let mut expected=self.before.clone();expected.phase=after.phase.clone();
         if expected!=after {return Err(Error::StageChanged);}

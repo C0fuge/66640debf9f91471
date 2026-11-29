@@ -73,7 +73,7 @@ fn sent_history_upgrade_reapply_and_failed_upgrade_are_atomic() {
  let db=Db::open_unmigrated(&path).unwrap();db.migrate_to(9).unwrap();setup(db.conn());seed(db.conn(),1);
  db.migrate_to(10).unwrap();insert(db.conn(),1,None).unwrap();
  db.conn().execute_batch(migrations::MIGRATIONS.last().unwrap().sql).unwrap();drop(db);
- let db=Db::open(&path).unwrap();assert_eq!(db.schema_version().unwrap(),10);assert!(db.integrity_ok().unwrap());
+ let db=Db::open(&path).unwrap();assert_eq!(db.schema_version().unwrap(),migrations::LATEST);assert!(db.integrity_ok().unwrap());
  let bad=Db::open_unmigrated(tmp.path().join("bad.db")).unwrap();bad.migrate_to(9).unwrap();
  bad.conn().execute("CREATE TABLE managed_sent_receipt(collision TEXT)",[]).unwrap();
  assert!(bad.migrate_to(10).is_err());assert_eq!(bad.schema_version().unwrap(),9);
