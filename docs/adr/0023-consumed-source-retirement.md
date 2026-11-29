@@ -252,3 +252,15 @@ SQL probe currently sees no pending row; no ordinary read becomes a durability
 fallback. Before physical edges, repeat owner/stop/exclusion checks after any
 test pause. Positive native cleanup also asserts the real three-slot graph and
 current metadata FD opens/actual closes, rather than only descriptive counts.
+
+### Actual native cycles and test instrumentation review
+
+Gate46304625090 passed all300 actual native send/GC cycles, real descriptor
+closure, physical failures, four-source batching and lost-waiter/interrupted
+shutdown tests. One extra-consumer test timed out before its requested alias
+probe: its arbitrary extension shape can be rejected by conservative extraction
+earlier. Use an actual message_version snapshot from the confirmed Source media
+through the existing DB writer instead. It is a valid typed consumer which must
+reach the live inode-alias veto; deleting only that real snapshot permits the
+same original native observation to progress. Keep every resource/history/FD
+assertion. No production check or gate is removed.

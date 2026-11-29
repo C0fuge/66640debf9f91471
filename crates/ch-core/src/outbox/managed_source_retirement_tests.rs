@@ -142,7 +142,10 @@ async fn another_actual_consumer_slot_vetoes_cleanup_until_it_is_really_removed(
  let readers=f.core.stage_mutations().read_scope().unwrap();let held=std::fs::File::open(f.stage().join("bytes")).unwrap();
  let item=f.outbox.enqueue_managed_file_checked(f.claim().await).await.unwrap();wait_native_state(&f,item.id,OutboxState::Sent).await;
  let db=f.core.open_db().unwrap();
- db.conn().execute("UPDATE message SET ext_json=json_object('another_path',?1)",[f.stage().join("bytes").to_str()]).unwrap();
+ let row=f.outbox.get(item.id).unwrap().echo_message_id.unwrap();
+ let message=ch_db::get_message_by_id(db.conn(),row).unwrap().unwrap();
+ assert_eq!(message.media.as_ref().and_then(|media|media.path.as_deref()),f.stage().join("bytes").to_str());
+ let version=ch_db::insert_message_version(db.conn(),&message,ch_db::now_millis()).unwrap();
  let (send,seen)=oneshot::channel();let send=Mutex::new(Some(send));
  f.core.stage_publisher().source_checkpoint_for_test(Arc::new(move|phase| {
   if phase=="alias_probe" && let Some(send)=send.lock().unwrap().take() {let _=send.send(());}Ok(())
@@ -153,7 +156,7 @@ async fn another_actual_consumer_slot_vetoes_cleanup_until_it_is_really_removed(
  native_observation_tests::observed(&f).await;
  assert_eq!(f.count("managed_source"),1);assert_eq!(f.count("managed_source_retirement"),0);
  assert_eq!(std::fs::read(f.stage().join("bytes")).unwrap(),b"synthetic bytes");
- db.conn().execute("UPDATE message SET ext_json=NULL",[]).unwrap();drop(db);cleaned(&f,STAGE).await;
+ db.conn().execute("DELETE FROM message_version WHERE id=?1",[version]).unwrap();drop(db);cleaned(&f,STAGE).await;
  assert_eq!(f.count("managed_sent_receipt"),1);f.close().await;drop(directory);
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
@@ -206,4 +209,28 @@ async fn actual_source_full_commit_failures_never_release_charges_or_replay_and_
   assert_eq!(f.outbox.get_by_client_id(&f.client).unwrap().unwrap().state,OutboxState::Sent);
   f.close().await;drop(directory);
  }
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn old_sent_history_never_opens_a_same_name_replacement_or_restores_cleanup_after_restart() {
+ let f=Fixture::with_mode(true,Some("cycles")).await;let directory=bound(&f).await;
+ let claim=f.claim().await;let owner=claim.owner_binding().owner().clone();let request=claim.canonical_request().unwrap();
+ let item=f.outbox.enqueue_managed_file_checked(claim).await.unwrap();wait_native_state(&f,item.id,OutboxState::Sent).await;cleaned(&f,STAGE).await;
+ std::fs::create_dir(f.stage()).unwrap();std::fs::write(f.stage().join("bytes"),b"same-name replacement must remain").unwrap();
+ std::fs::write(f.stage().join("manifest.json"),b"replacement metadata is deliberately invalid").unwrap();
+ let wire=std::fs::read(f.temp.path().join("wire.events")).unwrap();
+ assert_eq!(f.outbox.get_matching_admission(&owner,&f.client,&request).unwrap().unwrap().id,item.id);
+ assert_eq!(f.outbox.enqueue_with_id(&owner,&f.client,request,None).unwrap().state,OutboxState::Sent);
+ assert_eq!(f.count("managed_source"),0);assert_eq!(f.count("managed_stage_publication"),0);
+ assert_eq!(std::fs::read(f.stage().join("bytes")).unwrap(),b"same-name replacement must remain");
+ f.outbox.shutdown().await;f.core.shutdown().await;drop(directory);
+ let next=Arc::new(DataDirectoryLock::acquire(f.temp.path()).unwrap());
+ let mut c=CoreConfig::new(f.temp.path(),f.secrets.clone());c.host=f.core.host().config().clone();c.autostart=false;c.directory_lock=Some(next);
+ let cold=Core::open(c).await.unwrap();let outbox=Outbox::for_core(&cold,OutboxPolicy::default());
+ assert_eq!(outbox.get_by_client_id(&f.client).unwrap().unwrap().state,OutboxState::Sent);
+ assert_eq!(cold.managed_sources().owner_barriers().native_observations_for_test(),0);
+ assert_eq!(std::fs::read(f.stage().join("bytes")).unwrap(),b"same-name replacement must remain");
+ assert_eq!(std::fs::read(f.stage().join("manifest.json")).unwrap(),b"replacement metadata is deliberately invalid");
+ assert_eq!(std::fs::read(f.temp.path().join("wire.events")).unwrap(),wire);
+ outbox.shutdown().await;cold.shutdown().await;drop(cold);f.close().await;
 }

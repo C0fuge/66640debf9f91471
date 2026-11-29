@@ -110,7 +110,7 @@ export function FileComposer({ client, chat }: { client: CoreClient; chat: ChatS
       <button type="button" className="composer-disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>Files{page?.items.length ? ` · ${page.items.length}` : ""} {open ? "▴" : "▾"}</button>
     </div>
     {open && <div className="composer-file-panel" aria-label="Files for this conversation">
-      <p className="composer-file-meta">Choose a file, review it, then send. Sent copies stay in app storage; the current limit is 16 retained files.</p>
+      <p className="composer-file-meta">Choose a file, review it, then send. Each account can hold up to 16 temporary files. Copies with uncertain delivery are kept.</p>
       {!access.canChoose && <p className="composer-status">File selection is available in the desktop app.</p>}
       {page && page.remainingRequestKeys === 0 && <p className="composer-status">The selection limit for this app session was reached.</p>}
       {starts.map(intent => <div key={intent.requestKey} className="composer-warning" role="status">
