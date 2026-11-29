@@ -30,8 +30,13 @@ async fn actual_automatic_source_cleanup_detaches_only_owned_slots_closes_fds_an
  let f=Fixture::with_mode(true,Some("cycles")).await;let directory=bound(&f).await;
  let inode=std::fs::metadata(f.stage().join("bytes")).unwrap();let metadata=std::fs::metadata(f.stage().join("manifest.json")).unwrap();
  let held_metadata=Arc::new(Mutex::new(None));let observed=held_metadata.clone();let stage=f.stage();
- let original_byte=(inode.dev(),inode.ino());
+ let original_byte=(inode.dev(),inode.ino());let db_path=f.core.db_path().to_owned();let source_path=f.stage().join("bytes");
  f.core.stage_publisher().source_checkpoint_for_test(Arc::new(move|phase| {
+  if phase=="before_intent" {
+   let db=ch_db::Db::open(&db_path).unwrap();
+   assert_eq!(db.conn().query_row("SELECT count(*) FROM managed_ref WHERE path=?1",[source_path.to_str()],|r|r.get::<_,i64>(0)).unwrap(),3,
+    "the actual native graph must exercise all three owned reference slots");
+  }
   if phase=="before_mark" {
    let m=std::fs::metadata(stage.join("manifest.json")).unwrap();
    assert!(handles(&stage.join("manifest.json"),m.dev(),m.ino())>=2);
@@ -174,4 +179,31 @@ async fn lost_cleanup_waiter_and_cancelled_shutdown_keep_real_kernel_and_fds_unt
  assert_eq!(f.count("managed_source_retained"),1);assert_eq!(f.count("managed_source"),1);assert_eq!(f.count("managed_sent_receipt"),1);
  assert!(f.stage().join("bytes").exists(),"a stop during the actual paused edge is rechecked before unlink");
  let next=DataDirectoryLock::acquire(f.temp.path()).unwrap();drop(next);f.close().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn actual_source_full_commit_failures_never_release_charges_or_replay_and_payload_fds_drain() {
+ for phase in ["intent","marked","bytes_absent","stage_absent","compact"] {
+  let f=Fixture::with_mode(true,Some("cycles")).await;let directory=bound(&f).await;
+  let byte=std::fs::metadata(f.stage().join("bytes")).unwrap();let db=f.core.open_db().unwrap();
+  db.conn().execute_batch("CREATE TABLE source_deferred_fault(owner TEXT REFERENCES account(account_id) DEFERRABLE INITIALLY DEFERRED)").unwrap();
+  let trigger=match phase {
+   "intent"=>"CREATE TRIGGER fail_source_full AFTER INSERT ON managed_source_retirement BEGIN INSERT INTO source_deferred_fault VALUES('missing-owner');END;".to_owned(),
+   "compact"=>"CREATE TRIGGER fail_source_full AFTER DELETE ON managed_source BEGIN INSERT INTO source_deferred_fault VALUES('missing-owner');END;".to_owned(),
+   other=>format!("CREATE TRIGGER fail_source_full AFTER UPDATE OF phase ON managed_source_retirement WHEN NEW.phase='{other}' BEGIN INSERT INTO source_deferred_fault VALUES('missing-owner');END;"),
+  };
+  db.conn().execute_batch(&trigger).unwrap();drop(db);
+  let item=f.outbox.enqueue_managed_file_checked(f.claim().await).await.unwrap();wait_native_state(&f,item.id,OutboxState::Sent).await;
+  tokio::time::timeout(Duration::from_secs(10),async {while !f.core.storage_failed() {tokio::task::yield_now().await;}}).await.unwrap();
+  // A failure flag is not FD closure. Await the actual owned jobs and their
+  // original bindings/kernel before checking physical handles separately.
+  tokio::time::timeout(Duration::from_secs(10),f.core.shutdown()).await.unwrap();
+  assert_eq!(handles(&f.stage().join("bytes"),byte.dev(),byte.ino()),0,"{phase}");
+  assert_eq!(f.count("managed_source"),1,"{phase}");assert_eq!(f.count("managed_sent_receipt"),1);assert_eq!(f.count("managed_stage_publication"),1);
+  if phase=="intent" {assert_eq!(f.count("managed_source_retained"),0);assert!(f.stage().join("bytes").exists());}
+  else {assert_eq!(f.count("managed_source_retained"),1,"{phase}");}
+  assert_eq!(std::fs::read_to_string(f.temp.path().join("wire.events")).unwrap().lines().count(),1);
+  assert_eq!(f.outbox.get_by_client_id(&f.client).unwrap().unwrap().state,OutboxState::Sent);
+  f.close().await;drop(directory);
+ }
 }

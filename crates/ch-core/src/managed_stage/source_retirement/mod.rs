@@ -52,7 +52,7 @@ impl StagePublisher {
             let journal=match writer.with_transaction(|scope|journal::Journal::intent(scope.transaction(),&original,revision,nonce)) {
                 Ok(Ok(journal))=>{temporary=false;journal},
                 Ok(Err(error))=>return Err(error), // actual known rollback; still before physical mutation
-                Err(error)=>{temporary=false;return Err(proof_error(error));},
+                Err(error)=>{temporary=false;self.proofs.failure_signal().cancel();return Err(proof_error(error));},
             };
             // This one-way negative marker only prevents later deferral. The
             // actual FULL result above, original native observation and real
@@ -92,6 +92,8 @@ impl StagePublisher {
         // Only a pre-intent Busy / actual known rollback can restore the SAME
         // in-process observation. Unknown commit, lost worker or real FS work
         // leaves its original negative charged and can never be retried here.
+        #[cfg(test)]
+        if let Err(error)=&result {eprintln!("Source retirement stopped: {error:?}; pre-intent={temporary}");}
         if !temporary {original.intent_started();}
         match result {
             Ok(closed)=>{

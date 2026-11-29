@@ -240,3 +240,15 @@ Also add actual four-source batching under a held reader, extra-consumer veto,
 lost cleanup waiter/cancelled shutdown and post-pause stop rechecks. Waiting for
 cleanup in tests includes a real capacity observation so a registry read cannot
 pretend the final exclusion/parent descriptors have already closed.
+
+### Concrete FULL-failure extension
+
+Add actual deferred-constraint commit failures at Source intent, marked, bytes
+absence, stage absence and final active compaction. Never treat the storage
+failure signal as FD closure: await real jobs, then independently probe actual
+handles and original retained lineage/history/no replay. An unknown initial
+intent FULL explicitly triggers actual failure control even if the negative
+SQL probe currently sees no pending row; no ordinary read becomes a durability
+fallback. Before physical edges, repeat owner/stop/exclusion checks after any
+test pause. Positive native cleanup also asserts the real three-slot graph and
+current metadata FD opens/actual closes, rather than only descriptive counts.
