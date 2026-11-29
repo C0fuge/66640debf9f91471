@@ -173,13 +173,13 @@ async fn disposal_checks_all_reference_pages_including_a_late_live_alias() {
     let outside=f.temp.path().join("outside");std::fs::write(&outside,b"ordinary").unwrap();
     let alias=f.temp.path().join("alias");std::fs::write(&alias,b"initial outside").unwrap();
     let db=f.core.open_db().unwrap();let conversation=ch_db::get_conversation(db.conn(),"owner","chat").unwrap().unwrap().id;
-    let mut last=0;
     for n in 0..300 {
-        last=ch_db::insert_message(db.conn(),&ch_db::MessageRow {conversation_id:conversation,message_id:format!("page-{n}"),
+        let row=ch_db::insert_message(db.conn(),&ch_db::MessageRow {conversation_id:conversation,message_id:format!("page-{n}"),
             direction:"in".into(),sent_at:1,..Default::default()}).unwrap();
         db.conn().execute("UPDATE message SET media_json=?1 WHERE id=?2",rusqlite::params![
-            serde_json::json!({"kind":"document","path":outside}).to_string(),last]).unwrap();
+            serde_json::json!({"kind":"document","path":outside}).to_string(),row]).unwrap();
     }
+    let last:i64=db.conn().query_row("SELECT id FROM message ORDER BY CAST(id AS TEXT) DESC LIMIT 1",[],|r|r.get(0)).unwrap();
     db.conn().execute("UPDATE message SET ext_json=?1 WHERE id=?2",rusqlite::params![
         serde_json::json!({"nested":{"attachment_path":alias}}).to_string(),last]).unwrap();
     // Actual normal indexed extraction, never a caller-vouched coverage flag.
@@ -189,8 +189,21 @@ async fn disposal_checks_all_reference_pages_including_a_late_live_alias() {
     let _warm=std::fs::metadata(&alias).unwrap();
     assert!(matches!(f.core.stage_publisher().discard_ready(&binding,manifest.clone()).await,Err(Error::Busy)));
     assert_eq!(std::fs::read(f.stage().join("manifest.json")).unwrap(),original);assert_eq!(f.count("managed_ready_retirement"),0);
-    // Same more-than256 references become admissible only after the CURRENT
-    // actual alias points outside; the old stored 'outside' label is irrelevant.
+    // An extension path is deliberately blocked by the frozen index contract,
+    // even while it currently points outside. Repointing cannot cure that deny.
+    std::fs::remove_file(&alias).unwrap();std::fs::write(&alias,b"outside again").unwrap();
+    assert!(matches!(f.core.stage_publisher().discard_ready(&binding,manifest.clone()).await,Err(Error::Busy)));
+    // A real writer replaces the unsupported extension with the known Media.path
+    // slot. Bounded extraction must independently establish healthy coverage.
+    db.conn().execute("UPDATE message SET ext_json=NULL,media_json=?1 WHERE id=?2",rusqlite::params![
+        serde_json::json!({"kind":"document","path":alias}).to_string(),last]).unwrap();
+    let repaired=ch_db::backfill_managed_references(db.conn()).unwrap().coverage;
+    assert!(repaired.complete&&!repaired.dirty&&!repaired.blocked);
+    std::fs::remove_file(&alias).unwrap();symlink(f.stage().join("bytes"),&alias).unwrap();
+    let _warm=std::fs::metadata(&alias).unwrap();
+    assert!(matches!(f.core.stage_publisher().discard_ready(&binding,manifest.clone()).await,Err(Error::Busy)));
+    // The final PK alias is beyond256 valid references. Only changing its actual
+    // CURRENT target outside allows Fresh; there is no global-history cutoff.
     std::fs::remove_file(&alias).unwrap();std::fs::write(&alias,b"outside again").unwrap();
     let warm=std::fs::File::open(&alias).unwrap();assert!(warm.metadata().unwrap().is_file());drop(warm);
     let phases=Arc::new(Mutex::new(Vec::new()));let trace=phases.clone();

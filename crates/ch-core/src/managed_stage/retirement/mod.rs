@@ -17,7 +17,7 @@ impl ClosedReadySelection {
         if !Arc::ptr_eq(&self.catalog,&owner.stage_mutations()?.catalog)
             || owner.observation()!=self.original
             || self.manifest!=*manifest || self.path!=path
-            || !owner.owner().account_id.eq(&manifest.scope.account)
+            || owner.owner().account_id!=manifest.scope.account
             || owner.owner().plugin_id!=manifest.scope.plugin || owner.owner().created_at!=manifest.scope.account_created
         {return Err(Error::TargetChanged);}
         Ok(())
@@ -87,14 +87,14 @@ impl StagePublisher {
         // descriptors drop before the negative handoff below. Never resume FS.
         let physical:Result<files::ClosedReadyOutcome>=(|| {
             live("intent")?;
-            let files=files.mark(&live)?;
+            let files=files.mark(live)?;
             journal.advance(&writer,"intent","marked")?;
             live("marked_commit")?;
-            let files=files.unlink_bytes(&live)?;
+            let files=files.unlink_bytes(live)?;
             journal.advance(&writer,"marked","bytes_absent")?;
             live("bytes_commit")?;
-            let files=files.remove(&live)?;
-            let closed=files.close(&live)?;
+            let files=files.remove(live)?;
+            let closed=files.close(live)?;
             closed.check_absent()?;
             journal.advance(&writer,"bytes_absent","stage_absent")?;
             live("stage_commit")?;closed.check_absent()?;
