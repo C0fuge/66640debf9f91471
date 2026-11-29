@@ -1,14 +1,15 @@
 use super::{
-    CHUNK, Error, Format, Intent, Manifest, Owner, Phase, Result, Source, check_size,
+    Error, Intent, Manifest, Owner, Phase, Result, Source,
     fd::{self, Dir, Policy},
     manifest::{Fingerprint, hex, opaque},
 };
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     ffi::{OsStr, OsString},
     fs::File,
-    io::{self, Read, Write},
+    io::{self, Read},
     os::fd::AsFd,
     os::unix::{
         ffi::OsStrExt,
@@ -21,7 +22,9 @@ use std::{
 #[cfg(test)]
 use std::{fs::Permissions,os::unix::fs::PermissionsExt};
 #[cfg(test)]
-use super::Scope;
+use super::{Scope,CHUNK,Format,check_size};
+#[cfg(test)]
+use std::io::Write;
 
 const MANIFEST_CAP: u64 = 64 * 1024;
 
@@ -270,6 +273,7 @@ impl Store {
 
 // Consume exactly the expected bytes and one bounded EOF probe. A short read
 // need not be EOF; collect the signature across short reads as well.
+#[cfg(test)]
 fn scan(
     reader: &mut impl Read,
     size: u64,
@@ -300,6 +304,7 @@ fn scan(
 pub(crate) struct Stage {
     pub(super) dir: Arc<Dir>,
     manifest: Manifest,
+    #[cfg(test)]
     mutations: Option<ch_core::managed_stage::StageMutations>,
     // Stage clones share actual directory descriptions and their negative scope.
     // Declared last so those handles close before the last reader owner releases.
@@ -311,6 +316,7 @@ pub(crate) struct Verified {
     stage: Stage,
 }
 enum Verification {
+    #[cfg(test)]
     Local { held: File, _lease: File },
     Core(Box<ch_core::managed_stage::VerifiedStageBinding>),
 }
@@ -355,7 +361,7 @@ impl Stage {
     pub(super) fn from_inventory(dir: Arc<Dir>, manifest: Manifest,
         mutations: Option<ch_core::managed_stage::StageMutations>) -> Result<Self> {
         let readers=mutations.as_ref().map(|hook|hook.read_scope().map(Arc::new)).transpose()?;
-        Ok(Self {dir,manifest,mutations,_readers:readers})
+        Ok(Self {dir,manifest,#[cfg(test)] mutations,_readers:readers})
     }
     pub(super) fn load(dir: Arc<Dir>, owner: &Owner, stage_id: &str,
         mutations: Option<ch_core::managed_stage::StageMutations>,
@@ -367,7 +373,7 @@ impl Stage {
         if manifest.stage_id != stage_id || !owner.matches(&manifest.scope) {
             return Err(Error::Integrity);
         }
-        let stage = Self { dir, manifest, mutations,_readers:readers };
+        let stage = Self { dir, manifest,#[cfg(test)] mutations,_readers:readers };
         if stage.manifest.phase == Phase::Ready {
             stage.check_layout()?;
             stage.check_bytes_metadata()?;
@@ -422,6 +428,7 @@ impl Stage {
             .map_err(|_| Error::StageChanged)?;
         self.check_bytes(&probe)
     }
+    #[cfg(test)]
     pub(super) fn open_bytes(&self) -> Result<File> {
         let probe = fd::openat(self.dir.fd(), c"bytes", libc::O_PATH, 0)
             .map_err(|_| Error::StageChanged)?;
@@ -440,6 +447,7 @@ impl Stage {
     ) -> Result<()> {
         self.publish_with(old, next, before, |f, _| f.sync_all())
     }
+    #[cfg(test)]
     pub(super) fn publish_with(
         &self,
         old: Option<&File>,
@@ -480,6 +488,7 @@ impl Stage {
             .bind(c"manifest.json", &temp)
             .map_err(|_| Error::Unknown)
     }
+    #[cfg(test)]
     pub fn verify(
         &self,
         limit: u64,
@@ -586,8 +595,6 @@ impl Verified {
                 stage.manifest = claim.manifest().clone();
                 Ok(LiveClaim { stage, handles: ClaimHandles::Core(Box::new(claim)) })
             }
-            #[cfg(not(test))]
-            Verification::Local { .. } => Err(Error::Integrity),
             #[cfg(test)]
             Verification::Local { held, _lease } => {
                 // Local helper claims exist only in isolated filesystem tests.

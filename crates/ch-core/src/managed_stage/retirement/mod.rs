@@ -98,9 +98,16 @@ impl StagePublisher {
             Ok(closed)=>{
                 // The only catalog settlement input is the opaque actual close
                 // outcome, after independently known compact FULL completion.
-                ticket.settle(&closed)?;
-                drop(closed);
-                catalog.refresh_excluded(&excluded)?;
+                let settlement:Result<()>=(|| {
+                    live("before_settle")?;closed.check_absent()?;
+                    ticket.settle(&closed)?;
+                    drop(closed);
+                    catalog.refresh_excluded(&excluded)?;Ok(())
+                })();
+                // Known physical/logical history is not a current App charge
+                // receipt if exact live settlement failed. Never downgrade this
+                // to a retryable Busy/Integrity that could silently free quota.
+                if settlement.is_err() {return Err(Error::Unknown);}
                 Ok(ReadyDiscard::Fresh(ClosedReadySelection {catalog,manifest,path,original:owner.observation()}))
             }
             Err(_)=>{

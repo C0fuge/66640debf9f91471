@@ -618,7 +618,10 @@ impl Job {
         };
         // Even successful logical history cannot free this selection. Only the
         // freshly earned actual close result consumes its exact original binding.
-        closed.validate_original(binding,&original.manifest,&original.path)?;
+        if closed.validate_original(binding,&original.manifest,&original.path).is_err() {
+            lock(&self.s.ledger).unsettled_charge=true;
+            return Err(Problem::unknown());
+        }
         #[cfg(test)]
         if let Err(error)=self.s.at("discard-settlement") {
             lock(&self.s.ledger).unsettled_charge=true;

@@ -108,7 +108,7 @@ async fn lost_discard_waiter_and_interrupted_shutdown_do_not_release_actual_desc
     let core=f.core.clone();let request=tokio::spawn(async move {core.stage_publisher().discard_ready(&binding,manifest).await});
     tokio::time::timeout(Duration::from_secs(5),reached).await.unwrap().unwrap();
     assert_eq!(handles(inode.dev(),inode.ino()),1);assert!(catalog.exclude_readers_for_test().is_err());
-    request.abort();assert!(request.await.unwrap_err().is_cancelled());drop(directory);
+    request.abort();assert!(matches!(request.await,Err(error) if error.is_cancelled()));drop(directory);
     assert!(DataDirectoryLock::acquire(f.temp.path()).is_err());assert_eq!(handles(inode.dev(),inode.ino()),1);
     let core=f.core.clone();let first=tokio::spawn(async move {core.shutdown().await;});
     tokio::time::timeout(Duration::from_secs(5),async {
@@ -188,4 +188,17 @@ async fn disposal_checks_all_reference_pages_including_a_late_live_alias() {
     assert!(matches!(f.core.stage_publisher().discard_ready(&binding,manifest).await.unwrap(),ReadyDiscard::Fresh(_)));
     assert_eq!(f.count("managed_ready_receipt"),1);assert_eq!(f.count("managed_stage_publication"),0);
     f.assert_no_wire();drop(binding);f.close().await;drop(directory);
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn a_known_compact_receipt_without_current_catalog_settlement_never_returns_a_fresh_charge_grant() {
+    let f=Fixture::new(false).await;let (directory,binding,manifest)=bound(&f).await;
+    let publisher=f.core.stage_publisher();
+    publisher.retirement_checkpoint_for_test(Arc::new(|point|if point=="before_settle" {Err(Error::Storage)} else {Ok(())}));
+    assert!(matches!(publisher.discard_ready(&binding,manifest.clone()).await,Err(Error::Unknown)));
+    assert_eq!(f.count("managed_ready_receipt"),1);assert_eq!(f.count("managed_stage_publication"),0);
+    assert!(!f.stage().exists());
+    assert_eq!(f.core.managed_sources().catalog().view().inode_count(),2,"failed settlement retains original negative evidence");
+    assert!(matches!(publisher.discard_ready(&binding,manifest).await.unwrap(),ReadyDiscard::Historical));
+    f.assert_no_admission();f.assert_no_wire();drop(binding);f.close().await;drop(directory);
 }

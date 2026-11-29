@@ -168,6 +168,7 @@ impl Dir {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub fn lock(&self) -> Result<File> {
         // New open description: concurrent users of the same Dir also contend.
         let f = openat(self.fd(), c".", libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
@@ -191,6 +192,7 @@ impl Dir {
         Ok(())
     }
 }
+#[cfg(test)]
 pub(super) fn temp(dir: &Dir) -> Result<File> {
     Ok(openat(
         dir.fd(),
@@ -199,6 +201,7 @@ pub(super) fn temp(dir: &Dir) -> Result<File> {
         0o600,
     )?)
 }
+#[cfg(test)]
 pub(super) fn link(dir: &Dir, f: &File, name: &CStr) -> Result<()> {
     let source = cname(format!("/proc/self/fd/{}", f.as_raw_fd()).as_bytes())?;
     // SAFETY: link exactly the held, unnamed inode without replacing any name.
@@ -216,6 +219,7 @@ pub(super) fn link(dir: &Dir, f: &File, name: &CStr) -> Result<()> {
     }
     Ok(())
 }
+#[cfg(test)]
 pub(super) fn unlink(dir: &Dir, name: &CStr, expected: Identity, directory: bool) -> Result<()> {
     dir.check()?;
     if named(dir, name)? != expected {
@@ -228,6 +232,7 @@ pub(super) fn unlink(dir: &Dir, name: &CStr, expected: Identity, directory: bool
     }
     Ok(())
 }
+#[cfg(test)]
 pub(super) fn replace(dir: &Dir, from: &CStr, to: &CStr) -> Result<()> {
     // SAFETY: both names are constants under the same held directory.
     if unsafe { libc::renameat(dir.fd(), from.as_ptr(), dir.fd(), to.as_ptr()) } != 0 {

@@ -14,6 +14,7 @@ pub(crate) use store::{LiveClaim, Stage, Store, Verified};
 
 pub(crate) use ch_core::managed_stage::{Error, MAX_BYTES};
 type Result<T> = std::result::Result<T, Error>;
+#[cfg(test)]
 const CHUNK: usize = 64 * 1024;
 
 fn check_size(size: u64, limit: u64) -> Result<()> {
