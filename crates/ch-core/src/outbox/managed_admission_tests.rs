@@ -1617,3 +1617,6 @@ mod reader_window_tests;
 
 #[path = "managed_retained_tests.rs"]
 mod retained_tests;
+
+#[path = "managed_startup_retained_tests.rs"]
+mod startup_retained_tests;

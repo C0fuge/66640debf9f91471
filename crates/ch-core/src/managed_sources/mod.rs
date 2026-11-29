@@ -13,6 +13,8 @@ use crate::runtime::{AccountStorageObservation, ManagedProofWriter};
 mod work;
 mod owners;
 mod restore;
+mod startup;
+pub(crate) use startup::retain_pending_ready;
 pub(crate) use work::{OwnedJobs,BlockingWork};
 pub(crate) use owners::{OwnerBarriers,OwnerClose, Reservation,SourceInput};
 
@@ -50,9 +52,10 @@ impl ManagedSources {
     // Before Host construction/discovery/autostart. The actual bounded metadata
     // worker installs only negative namespace barriers, never fresh storage Gates.
     pub(crate) async fn restore_negative(&self,ingest:Arc<std::sync::Mutex<crate::ingest::Ingest>>,
-        config:&HostConfig) -> Result<(),crate::runtime::RuntimeError> {
+        config:&HostConfig,directory:Option<Arc<crate::runtime::DataDirectoryLock>>) -> Result<(),crate::runtime::RuntimeError> {
         let config=config.clone();let barriers=self.owners.clone();
         self.lookups.run(move|| {
+            let _directory=directory;
             let recovered={
                 let ingest=ingest.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 restore::load(ingest.db().conn(),&config)?

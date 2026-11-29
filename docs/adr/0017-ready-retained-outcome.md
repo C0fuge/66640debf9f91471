@@ -1,7 +1,8 @@
 # ADR0017: retain an uncertain Ready operation without a live physical window
 
 Status: root reviewed for isolated negative metadata foundation, 2026-11-29.
-No runtime journal writer, physical retirement or startup recovery is activated.
+No runtime physical journal writer, unlink or successful retirement is activated.
+Locked startup may now preserve pending journal identity only as uncertainty.
 Schemas0005–0008 remain unchanged. No RPC/SDK operation is added.
 
 ## Problem and boundary
@@ -60,10 +61,18 @@ shutdown path remain required. Neither silently dropping incoming events nor
 parking a writer indefinitely is acceptable. Hardware/DB write failure cannot be
 reported as accepted durable ingest. This migration does not implement that path.
 
-Restricted pre-Host recovery may later choose the same conservative negative
-handoff without further payload IO, preserving partial files and all charges;
-it must own the genuine locked root and recheck exact original lineage. This is
-not automatic continuation of unlink. Retained rows cannot resume physical work.
+Actual App startup supplies its genuine directory lock through Linux
+CoreConfig.directory_lock before Core opens its DB. Core binds that real object
+to its actual catalog issuer; its owned DB worker retains the lock even in an
+unreceived DB result. Before Host it uses the actual WAL/FULL connection to retain
+at most256 pending identities/1MiB with exact birth/owner/nonce/phase readback,
+then independently restores negative barriers. A previous matching retained row
+is idempotent negative reconciliation. Kernel/root checks surround the DB-only
+transaction. No payload is opened/modified and no charge is freed. Without that
+genuine configured owner, the prior pending-journal startup veto remains.
+Unavailable FULL durability, malformed lineage or root mismatch refuses startup;
+there is no NORMAL fallback or automatic continuation of unlink. Retained rows
+cannot resume physical work.
 
 ## Meaningful gates
 

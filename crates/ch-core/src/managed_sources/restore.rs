@@ -76,7 +76,7 @@ pub(super) fn load(conn:&Connection,config:&HostConfig) -> Result<Recovered> {
     Ok(Recovered { roots })
 }
 
-fn publications(conn:&Connection,config:&HostConfig)->Result<()> {
+pub(super) fn publications(conn:&Connection,config:&HostConfig)->Result<()> {
     use crate::managed_stage::{PublicationIdentity,StageIdentity};
     let mut query=conn.prepare_cached("SELECT stage_id,client_id,account_id,plugin_id,account_created_at,path,
         CASE WHEN length(CAST(identity_json AS BLOB))<=65536 THEN identity_json END,source_id
@@ -119,7 +119,7 @@ fn publications(conn:&Connection,config:&HostConfig)->Result<()> {
 
 // Retained uncertainty restores ONLY the same bounded deny barriers as unknown
 // history. No descriptor, source, resume/retry or success result is constructed.
-fn retained(conn:&Connection,config:&HostConfig)->Result<HashMap<String,PathBuf>> {
+pub(super) fn retained(conn:&Connection,config:&HostConfig)->Result<HashMap<String,PathBuf>> {
     let mut query=conn.prepare_cached("SELECT
         CASE WHEN length(CAST(h.stage_id AS BLOB))=32 THEN h.stage_id END,
         CASE WHEN length(CAST(h.account_id AS BLOB)) BETWEEN 1 AND 256 THEN h.account_id END,

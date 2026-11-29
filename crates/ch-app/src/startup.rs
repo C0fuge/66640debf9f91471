@@ -77,6 +77,8 @@ async fn owned(
     if let Some(p) = &probe { p.wait("locked").await; }
     require_request(send)?;
     config.autostart = false;
+    #[cfg(target_os="linux")]
+    {config.directory_lock=Some(directory.0.clone());}
     let core = Arc::new(Core::open(config).await?);
     let mut opening = Opening(Some(Owner::Core(core.clone(), directory.clone())));
     let result: Startup<()> = async {
@@ -86,8 +88,6 @@ async fn owned(
             p.wait("core").await;
         }
         require_request(send)?;
-        #[cfg(target_os = "linux")]
-        core.bind_data_directory_lock(&directory.0)?;
         let app = App::assemble(core, directory).await?;
         opening.0 = Some(Owner::App(Box::new(app)));
         let Some(Owner::App(app)) = &opening.0 else { unreachable!() };

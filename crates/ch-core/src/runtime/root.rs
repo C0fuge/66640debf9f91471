@@ -11,7 +11,6 @@ use tracing::{info, warn};
 use super::accounts::Accounts;
 use super::bus::{ChangeBus, CoreChange};
 use super::error::Result;
-#[cfg(not(target_os="linux"))]
 use super::error::RuntimeError;
 use super::managed_proof::ManagedProofWriter;
 use super::sink::IngestSink;
@@ -22,6 +21,14 @@ use crate::ingest::{Ingest, IngestOptions};
 
 /// The database file inside the data directory.
 pub const DB_FILE: &str = "hub.db";
+
+// Also owns the actual lock while an unreceived blocking-task result still owns
+// SQLite descriptors. Fields close in order; directory ownership drops last.
+struct StartupDatabase {
+    ingest:Db,accounts:Db,proof:Option<Db>,
+    #[cfg(target_os="linux")]
+    _directory:Option<Arc<super::DataDirectoryLock>>,
+}
 
 // Non-Linux legacy composition retains its fail-closed startup boundary. Linux
 // restores bounded negative barriers before Host construction, without replay or
@@ -61,8 +68,17 @@ pub fn default_data_dir() -> Option<PathBuf> {
     non_empty("HOME").map(|h| h.join(".local").join("share").join("contact-hub-ng"))
 }
 
+#[cfg(test)]
+pub(crate) type StartupCheckpoint=Arc<dyn Fn(&str)+Send+Sync>;
 /// How to open a [`Core`].
 pub struct CoreConfig {
+    #[cfg(test)]
+    pub(crate) startup_checkpoint:Option<StartupCheckpoint>,
+    /// Optional genuine directory owner for locked startup. App supplies its
+    /// actual owned lock, never a path/flag. Pending Ready journals may only be
+    /// retained negatively under this owner; no cleanup/replay grant follows.
+    #[cfg(target_os="linux")]
+    pub directory_lock:Option<Arc<super::DataDirectoryLock>>,
     /// The data directory: `hub.db`, `accounts/`, `plugins/`, `logs/`.
     pub data_dir: PathBuf,
     /// Built-in plugins (`<install>/plugins/`).
@@ -86,6 +102,10 @@ impl CoreConfig {
     pub fn new(data_dir: impl Into<PathBuf>, secrets: Arc<dyn SecretStore>) -> Self {
         let data_dir = data_dir.into();
         Self {
+            #[cfg(test)]
+            startup_checkpoint:None,
+            #[cfg(target_os="linux")]
+            directory_lock:None,
             host: HostConfig::new(&data_dir),
             data_dir,
             builtin_plugins_dir: None,
@@ -134,6 +154,8 @@ pub struct Core {
     #[cfg(target_os="linux")]
     reference_backfill:super::reference_backfill::ReferenceBackfill,
     tasks: Mutex<Vec<JoinHandle<()>>>,
+    #[cfg(target_os="linux")]
+    _directory:Option<Arc<super::DataDirectoryLock>>,
 }
 
 impl std::fmt::Debug for Core {
@@ -162,13 +184,32 @@ impl Core {
     /// and (with `autostart`) start every wanted account in the background.
     pub async fn open(config: CoreConfig) -> Result<Core> {
         let host_config = config.host_config()?;
-        tokio::fs::create_dir_all(&host_config.data_dir).await?;
-        tokio::fs::create_dir_all(&host_config.user_plugins_dir).await?;
+        #[cfg(target_os="linux")]
+        let directory=config.directory_lock.clone();
+        #[cfg(target_os="linux")]
+        let references=super::reference_queue::ReferenceQueue::new();
+        #[cfg(target_os="linux")]
+        let catalog=crate::managed_stage::catalog::PrivateByteCatalog::for_core(&host_config,references.clone());
+        #[cfg(target_os="linux")]
+        if let Some(directory)=&directory {catalog.bind_directory(directory)
+            .map_err(|_|RuntimeError::ManagedLifetimeRecoveryUnavailable)?;}
         let db_path = host_config.data_dir.join(DB_FILE);
 
         let p = db_path.clone();
-        let (ingest_db, accounts_db, proof_db) =
-            tokio::task::spawn_blocking(move || -> Result<(Db, Db, Option<Db>)> {
+        let startup_config=host_config.clone();
+        #[cfg(test)]
+        let startup_checkpoint=config.startup_checkpoint.clone();
+        #[cfg(target_os="linux")]
+        let startup_directory=directory.clone();
+        let StartupDatabase {ingest:ingest_db,accounts:accounts_db,proof:proof_db,
+            #[cfg(target_os="linux")] _directory:_database_directory} =
+            tokio::task::spawn_blocking(move || -> Result<StartupDatabase> {
+                // The actual worker retains genuine ownership through all its
+                // directory and DB work, even if its async requester disappears.
+                #[cfg(target_os="linux")]
+                if let Some(directory)=&startup_directory {directory.check_for(&startup_config.data_dir)?;}
+                std::fs::create_dir_all(&startup_config.data_dir)?;
+                std::fs::create_dir_all(&startup_config.user_plugins_dir)?;
                 // The first open migrates; the second finds the schema current.
                 let a = Db::open(&p)?;
                 // Before constructing Host/Accounts or spawning any background task.
@@ -184,16 +225,25 @@ impl Core {
                         None
                     }
                 };
-                Ok((a, b, c))
+                #[cfg(test)]
+                if let Some(checkpoint)=&startup_checkpoint {checkpoint("database");}
+                #[cfg(target_os="linux")]
+                if let Some(directory)=&startup_directory {
+                    let pending:bool=a.conn().query_row("SELECT EXISTS(SELECT 1 FROM managed_ready_retirement LIMIT 1)",
+                        [],|row|row.get(0)).map_err(ch_db::Error::from)?;
+                    if pending {
+                        let full=c.as_ref().ok_or(RuntimeError::ManagedLifetimeRecoveryUnavailable)?;
+                        crate::managed_sources::retain_pending_ready(full,&startup_config,directory)?;
+                    }
+                    directory.check_for(&startup_config.data_dir)?;
+                }
+                Ok(StartupDatabase {ingest:a,accounts:b,proof:c,
+                    #[cfg(target_os="linux")] _directory:startup_directory})
             })
             .await??;
 
         let bus = ChangeBus::new(config.bus_capacity);
         let mut opts = config.ingest;
-        #[cfg(target_os="linux")]
-        let references=super::reference_queue::ReferenceQueue::new();
-        #[cfg(target_os="linux")]
-        let catalog=crate::managed_stage::catalog::PrivateByteCatalog::for_core(&host_config,references.clone());
         #[cfg(target_os="linux")]
         {opts.path_filter=Some(super::sink::account_path_filter_counted(&host_config,catalog.clone()));}
         #[cfg(not(target_os="linux"))]
@@ -208,9 +258,11 @@ impl Core {
         #[cfg(target_os = "linux")]
         let managed_sources = crate::managed_sources::ManagedSources::new(managed_proofs.clone(),catalog);
         #[cfg(target_os = "linux")]
-        managed_sources.restore_negative(sink.shared_ingest(),&host_config).await?;
+        managed_sources.restore_negative(sink.shared_ingest(),&host_config,directory.clone()).await?;
         #[cfg(target_os = "linux")]
         managed_sources.initialize_catalog().await;
+        #[cfg(target_os="linux")]
+        if let Some(directory)=&directory {directory.check_for(&host_config.data_dir)?;}
         #[cfg(target_os = "linux")]
         let host = HostHandle::for_core(host_config, sink.clone(), Arc::clone(&config.secrets),
             &managed_sources);
@@ -264,6 +316,8 @@ impl Core {
             #[cfg(target_os="linux")]
             reference_backfill,
             tasks: Mutex::new(tasks),
+            #[cfg(target_os="linux")]
+            _directory:directory,
         })
     }
 
