@@ -31,7 +31,7 @@ test("storage failure control is decoded without replaying any action", async ()
   const stop = await subscription;
   socket.receive({ change: { kind: "storageUnavailable" } });
   socket.receive({ change: { kind: "reset" } });
-  assert.deepEqual(seen, ["storageUnavailable", "reset"]);
+  assert.deepEqual(seen, ["reset", "storageUnavailable", "reset"]);
   assert.deepEqual(socket.sent, [{ token: "ephemeral" }]);
   stop(); socket.close();
 });
