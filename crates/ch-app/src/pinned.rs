@@ -24,6 +24,8 @@ pub(crate) struct Service {
 enum Job {
     Pinned {thread:Thread,limit:u32,cursor:Option<String>},
     OwnProfile {account_id:String},
+    Members {thread:Thread,filter:ch_protocol::methods::MemberFilter,limit:u32,cursor:Option<String>},
+    Media {thread:Thread,kind:ch_protocol::methods::MediaSearchKind,query:Option<String>,limit:u32,cursor:Option<String>},
     SenderProfile {thread:Thread,selection:crate::replies::Selection,owner:AccountStorageObservation},
 }
 struct Target {chat:ConversationRow,topic:Option<TopicRow>}
@@ -42,6 +44,24 @@ impl Target {
             return Err(Failure::Conflict);
         }Ok(())
     }
+}
+// One bounded safe preview projection; these values never mint cache authority.
+fn previews(scope:&Thread,messages:Vec<ch_protocol::dto::Message>)->Result<Vec<Value>> {
+    let mut ids=BTreeSet::new();let mut items=Vec::with_capacity(messages.len());
+    for message in messages {
+        if !is_valid_id(&message.id) || message.id.starts_with("local:") || !ids.insert(message.id.clone())
+            || !matches!(&message.direction,ch_protocol::dto::Direction::In|ch_protocol::dto::Direction::Out)
+            || message.topic_id.as_deref().is_some_and(|id|!is_valid_id(id))
+            || message.chat_id!=scope.chat_id || scope.topic_id.is_some() && message.topic_id!=scope.topic_id {return Err(Failure::Internal);}
+        let attachment=message.media.as_ref().map(|media|json!({"kind":media.kind.as_str(),"name":media.filename,
+            "mime":media.mime,"bytes":media.bytes.map(|value|value.to_string()),"width":media.width.filter(|value|*value<=JS_MAX),"height":media.height.filter(|value|*value<=JS_MAX),
+            "durationSeconds":media.duration.filter(|value|*value<=JS_MAX),"hasSpoiler":media.has_spoiler}));
+        let entities=message.entities.unwrap_or_default().into_iter().filter(|span|span.offset<=JS_MAX && span.length<=JS_MAX).map(Span::from).collect::<Vec<_>>();
+        items.push(json!({"messageId":message.id,"topicId":message.topic_id,"direction":message.direction,
+            "sentAt":message.sent_at.unix_millis().to_string(),"senderName":message.sender_name.or(message.sender_title),
+            "text":message.text,"entities":entities,"mediaKind":message.media.map(|media|media.kind),"attachment":attachment}));
+    }
+    Ok(items)
 }
 impl Service {
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime)->Arc<Self> {
@@ -73,7 +93,9 @@ impl Service {
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
                     Job::Pinned {thread,limit,cursor}=>service.work(thread,limit,cursor,life).await,
+                    Job::Media {thread,kind,query,limit,cursor}=>service.media_work(thread,kind,query,limit,cursor,life).await,
                     Job::OwnProfile {account_id}=>service.own_profile_work(account_id,life).await,
+                    Job::Members {thread,filter,limit,cursor}=>service.members_work(thread,filter,limit,cursor,life).await,
                     Job::SenderProfile {thread,selection,owner}=>service.sender_profile_work(thread,selection,owner,life).await,
                 }};
                 let result=AssertUnwindSafe(work).catch_unwind().await.unwrap_or(Err(Failure::Internal));
@@ -105,6 +127,7 @@ impl Service {
             #[cfg(test)] if let Some(hook)=&hook {
                 if _phase=="projection" {hook("projected");}
                 if _phase=="profile_projection" {hook("profile_projected");}
+                if _phase=="media_projection" {hook("media_projected");}
             }
             check()?;tx.commit().map_err(ch_db::Error::from)?;Ok(value)
         }).await
@@ -145,20 +168,7 @@ impl Service {
         if page.messages.len()>limit as usize || page.next_cursor.as_ref().is_some_and(|value|value.is_empty() || value.len()>4096) {return Err(Failure::Internal);}
         let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;let scope=thread.clone();
         let value=self.read("projection",life,binding,move|db| {
-            target.check(db,&scope)?;let mut ids=BTreeSet::new();let mut items=Vec::with_capacity(page.messages.len());
-            for message in page.messages {
-                if !is_valid_id(&message.id) || message.id.starts_with("local:") || !ids.insert(message.id.clone())
-                    || !matches!(&message.direction,ch_protocol::dto::Direction::In|ch_protocol::dto::Direction::Out)
-                    || message.topic_id.as_deref().is_some_and(|id|!is_valid_id(id))
-                    || message.chat_id!=scope.chat_id || scope.topic_id.is_some() && message.topic_id!=scope.topic_id {return Err(Failure::Internal);}
-                let attachment=message.media.as_ref().map(|media|json!({"kind":media.kind.as_str(),"name":media.filename,
-                    "mime":media.mime,"bytes":media.bytes.map(|value|value.to_string()),"width":media.width.filter(|value|*value<=JS_MAX),"height":media.height.filter(|value|*value<=JS_MAX),
-                    "durationSeconds":media.duration.filter(|value|*value<=JS_MAX),"hasSpoiler":media.has_spoiler}));
-                let entities=message.entities.unwrap_or_default().into_iter().filter(|span|span.offset<=JS_MAX && span.length<=JS_MAX).map(Span::from).collect::<Vec<_>>();
-                items.push(json!({"messageId":message.id,"topicId":message.topic_id,"direction":message.direction,
-                    "sentAt":message.sent_at.unix_millis().to_string(),"senderName":message.sender_name.or(message.sender_title),
-                    "text":message.text,"entities":entities,"mediaKind":message.media.map(|media|media.kind),"attachment":attachment}));
-            }
+            target.check(db,&scope)?;let items=previews(&scope,page.messages)?;
             Ok(json!({"thread":scope,"items":items,"nextCursor":page.next_cursor}))
         }).await?;
         self.live(&owner,&run,&caps,"pins.list")?;Ok(value)
@@ -176,3 +186,9 @@ mod tests;
 
 #[path="profile_cards.rs"]
 mod profile_cards;
+
+#[path="shared_media.rs"]
+mod shared_media;
+
+#[path="members.rs"]
+mod members;

@@ -153,6 +153,8 @@ impl App {
                 blocking(move || Ok(projection::search(s.search(&req)?))).await
             }
             Request::EnqueueText { thread, text, entities, reply_to } => self.enqueue_text(thread,text,entities,reply_to).await,
+            Request::SearchMedia {thread,kind,query,limit,cursor}=>self.pinned.search_media(thread,kind,query,limit,cursor).await,
+            Request::ListChatMembers {thread,filter,limit,cursor}=>self.pinned.list_members(thread,filter,limit,cursor).await,
             Request::GetOwnProfile {account_id}=>self.pinned.own_profile(account_id).await,
             Request::GetSenderProfile {thread,selection}=>{
                 let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;

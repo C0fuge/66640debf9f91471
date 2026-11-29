@@ -150,3 +150,25 @@
   .thread-header-with-pins { flex-wrap: wrap; }
   .thread-header-with-pins .thread-heading { flex-basis: calc(100% - 50px); }
 }
+
+.shared-media-filters { display: grid; gap: 8px; margin-block: 14px; min-width: 0; }
+.shared-media-filters :is(input,select) { min-width: 0; width: 100%; background: var(--canvas); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+.shared-media-panel .message-action-buttons { flex-wrap: wrap; }
+.shared-media-panel .thread-attachment { overflow-wrap: anywhere; }
+
+.shared-media-panel { max-height: min(85dvh, 760px); overflow: auto; }
+.shared-media-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.shared-media-panel .message-action-buttons button { max-width: 100%; white-space: normal; }
+
+.members-panel { max-height: min(85dvh, 760px); overflow: auto; }
+.members-panel select { width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--canvas); color: var(--text); }
+.member-preview-list { list-style: none; margin: 12px 0; padding: 0; overflow-wrap: anywhere; }
+.member-preview-list > li { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.member-preview-list h3 { margin: 0; font-size: 1rem; }
+.member-preview-list p { margin: 5px 0; }
+.member-preview-list dl { margin: 5px 0; }
+.member-preview-list dl > div { display: grid; grid-template-columns: 75px minmax(0, 1fr); gap: 8px; }
+.member-preview-list dt { color: var(--muted); }
+.member-preview-list dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.members-panel .message-action-buttons { flex-wrap: wrap; }
+.members-panel .message-action-buttons button { max-width: 100%; white-space: normal; }

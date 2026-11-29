@@ -19,7 +19,7 @@ function attachment(value: unknown) {
     && nullableNumber(value.width) && nullableNumber(value.height) && nullableNumber(value.durationSeconds)
     && typeof value.hasSpoiler === "boolean";
 }
-function validPage(value: unknown, thread: ThreadKey): value is PinnedPage {
+export function validPinnedPage(value: unknown, thread: ThreadKey): value is PinnedPage {
   if (!object(value) || !object(value.thread) || value.thread.accountId !== thread.accountId
     || value.thread.chatId !== thread.chatId || value.thread.topicId !== thread.topicId
     || !Array.isArray(value.items) || value.items.length > 32 || !(value.nextCursor === null || typeof value.nextCursor === "string"
@@ -57,7 +57,7 @@ export function pinnedPages(client: CoreClient, thread: ThreadKey) {
       try {
         const page = await client.listPinnedMessages({ thread, limit: 32, cursor: requested });
         if (original !== epoch) return;
-        if (!validPage(page, thread)) throw { code: "internal" };
+        if (!validPinnedPage(page, thread)) throw { code: "internal" };
         const keys = new Set(previous.map(item => item.messageId));
         for (const item of page.items) {
           if (keys.has(item.messageId)) throw { code: "conflict" };

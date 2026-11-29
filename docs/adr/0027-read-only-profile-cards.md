@@ -71,3 +71,15 @@ late subscriptions/rejections cannot authorize or change another card. Native
 original-owner/run, exact sender row, required profile, privacy and real drain
 checks remain in place. Final runtime/browser/Rust verification is the next
 combined cloud batch, not local dependency execution.
+
+## Native test checkpoint repair
+
+The intermediate repeat gate passed quick/browser but stalled one of149 App tests;
+148 completed. Its synchronous checkpoint had no distinct release-on-unwind owner.
+Cancellation supplied the blocked test name, not the initial failing operation.
+The test guard now releases the actual callback on unwind, with a real blocked
+thread regression, named lifecycle deadlines and separate replacement/run cases.
+The old reply stays paused through equal-birth generation comparison, then is
+released before independent fresh History setup. Product guards and original-
+context refusal remain. The whole combined profile/media/member batch must still
+pass native/Rust checks; no success is inferred from the harness repair alone.

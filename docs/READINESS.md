@@ -9,8 +9,10 @@ Latest verified production source: `e5bde7b`, public `4e2824e`,
 655 workspace tests and all required gates passed; exact545 sources, actual
 binaries/summaries and29 images checked (seven changed/new images inspected).
 App37 includes read-only pinned previews. Telegram46/120 (74 pending) and MAX
-have verified fresh self/contact profile reads. Matching App39 profile cards are
-under isolated implementation and cross-review, not production. Pinned navigation
+have verified fresh self/contact profile reads. The combined candidate adds App41 profile/media/member UI and Telegram49/120
+with media/member/topic reads. It is not production: quick/browser passed for
+the profile layer, but a blocked native test required checkpoint-harness repair
+and a complete combined rerun. Pinned navigation
 and preview media IO remain pending. Folder semantics need a precise amendment;
 no partial metadata list is advertised as complete membership. Basic text replies
 and the managed Source/Ready lifecycle remain verified. The full application is

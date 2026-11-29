@@ -19,6 +19,7 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 
 | Capability | Methods | Behavior |
 | --- | --- | --- |
+| `topics` | `topics.list` | Bounded ordinary full supergroup forum pages, exact native triple/mode cursor and safe observed topic/draft metadata; no hydration, cache/upsert or management claim. |
 | SDK lifecycle | `initialize`, `ping`, `account.start`, `account.stop`, `shutdown` | Background connection, sign-in state, bounded network reconnect, initial sync, per-account stop and EOF cleanup. A failed initial sync reports a status error or retry. |
 | `auth.interactive` | `auth.begin`, `auth.submit`, `auth.cancel` | Phone/code and QR login, including rejected input, expiring QR tokens, and Telegram's optional two-step password challenge. |
 | `contacts.info`, `profile` | `contacts.info`, `profile.get` | Exact full-user and authenticated own-profile metadata. Bounded original-run reads, no photo download; verified in combined cloud run46316723398. |
@@ -33,6 +34,8 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | `pin`, `unpin` | `messages.pin`, `messages.unpin` | Silent and personal private-chat pins, one-message or all-message unpinning, including paged unpin acknowledgements. |
 | `read_receipts`, `typing`, `drafts.sync` | `read.send_receipt`, `typing.send`, `drafts.save` | Explicit chat/topic receipts and supported typing actions; formatted chat drafts and explicit clearing. Topic draft writes are rejected until their clearing semantics are verified. Server timestamps are authoritative. |
 | `mentions.unread` | `mentions.list_unread`, `mentions.read` | One bounded oldest-first incoming mention-ID batch and explicit whole-group or verified-topic read-all. Acknowledged continuation is bounded; ambiguous writes are never replayed. Ordinary groups/megagroups only. |
+| `members` | `members.list` | Candidate: bounded native channel participant pages and version-bound complete basic-group roster paging. No name search or member mutations; cloud gate pending. |
+| `media.search` | `media.search` | Candidate: eight explicit native filters, literal optional query, bounded newest-first pages and signed original-run continuation; combined cloud verification pending. |
 | `media.download`, `avatars` | `media.download`, `avatars.download` | MTProto photo/document full files and static thumbnails, plus small/big user/chat avatars. Private atomic cache writes, cancellation cleanup, per-account download queue (larger priorities first), 2 GiB attachment and 16 MiB avatar limits. External web-document URL downloads are rejected. |
 | `send.file`, `send.as_file`, `send.spoiler`, `send.voice`, `send.ttl` | `messages.send_file` | Validated local regular files up to 2 GiB, JPEG/PNG photos, and voice notes with supplied duration. Literal captions with explicit UTF-16 entities, MIME/name overrides for documents, replies/topics, silent delivery, spoilers and TTL fields. Automatic mode selects JPEG/PNG photos and sends other files as documents. Video/video-note uploads and scheduling are rejected. |
 | `send.album` | `messages.send_album` | Two to ten photos or documents, with per-item captions/entities/spoilers/file flags, optional first-item caption, replies/topics and silent delivery. Whole-batch validation precedes upload. Mixed photo/document albums, voice/video items, conflicting first-item captions/entities and scheduling are rejected. |
@@ -64,6 +67,118 @@ Unread listing follows the official Desktop's [initial oldest-batch request](htt
 Scoped requests verify a full matching peer using the locked `channel.forum` or `user.bot_forum_view` flags before dispatch. Basic groups and ordinary private chats cannot receive topic operations. Verified forums' General topic has id `1` and may lack a message topic header; group and bot topics keep their exact IDs. Monoforum peer identities are not silently treated as ordinary topic IDs. [Telegram forum identity and General topic semantics](https://core.telegram.org/api/forum)
 
 `reactions.read` sends only [readReactions](https://core.telegram.org/method/messages.readReactions), without also marking messages or mentions read. Success requires a real `messages.AffectedHistory` with zero remaining offset. A positive [affected-history offset](https://core.telegram.org/constructor/messages.affectedHistory) triggers another same-scope call only after that confirmed continuation, with a hard budget of **128 total read requests including the initial request**. A still-positive offset at that budget, nondecreasing/invalid acknowledgement, timeout, cancellation or other failure after dispatch becomes `NETWORK` with `outcome: "unknown"` and `retry_safe: false`; no completion is claimed and no write is automatically replayed. Read-only peer lookup and parameter validation before dispatch retain their original error classification. Cancellation releases the account's reaction lock, and no local reaction array, personal choice, or unread counter is reset from a guessed outcome. The same locked 1.46.0/layer-233 artifact cited below supplies both request constructors.
+
+## Read-only media search candidate
+
+The explicit `media.search.kinds` list advertises all eight frozen kinds, rather
+than `true`/default (which promises only six). The locked filters are Photos,
+Video, Music, Voice, Document, Url, Gif and RoundVideo respectively. `round` hits
+use the existing `video_note` presentation kind; a link hit stays literal message
+text/entities without inventing a media attachment or downloading a web preview.
+Document-family native filters may overlap; their hits are not silently filtered
+again by the UI media kind. An optional query is passed literally, including
+whitespace and markup, and is bounded to 8192 UTF-8 bytes.
+
+One `messages.SearchRequest` reads newest first in the exact chat and optional
+verified forum topic. Requested limits remain 1–200; each native page is capped
+at 100. A nonempty short/inexact/count-equal slice retains continuation by its last
+exclusive message ID. Full Messages, an empty page or ID 1 ends that traversal;
+the returned server count is never used as proof of exhaustion. Foreign, duplicate,
+unordered, unavailable, malformed or excessive pages fail as a whole. A complete
+selected result is bounded to 4 MiB; auxiliary user/chat/topic vectors to 1024 each.
+
+Signed opaque cursors bind account/chat/topic, exact kind and literal query
+(including null versus empty) to the actual client run. Four active reads are
+admitted without a waiting queue; the registry 120-second deadline covers peer
+lookup, topic verification and search. Every actual awaited lookup checks the
+original account/client/run before another read can proceed. Start, reconnect and
+stop invalidate old cursors and pending results, including reuse of a client.
+Search emits no receipts, history/message upserts, media I/O or mutation requests.
+
+Native constructor/BinaryReader regressions and schema-checked SDK wire fixtures
+cover all eight filters, page progress, signed scope/run boundaries, held-read
+admission, cancellation, deadline and redacted failures. They await the following
+combined cloud gate; no real-account search has been exercised.
+[Locked native search](https://core.telegram.org/method/messages.search).
+
+## Read-only members candidate
+
+`members.list` implements the exact `members` capability. `members.search`,
+member bans, admin changes and invitations remain absent. Every non-null query,
+including empty text, is rejected through the existing `members.search` gate.
+No query is silently ignored or simulated with a partial name filter.
+
+For ordinary supergroups and broadcasts the locked `GetParticipants` filters
+are Recent (all/default), Admins, Kicked (banned), Banned (restricted) and Bots.
+The distinction between banned and restricted follows `view_messages`, not the
+native `left` flag. Creator/admin/member/self/left records retain their observed
+roles, actual rank and proved inviter/join date; a ban timestamp or promoter is
+never relabeled as a join date or inviter. Full matching users yield safe contact
+metadata, while a matching deleted UserEmpty can yield an honest ID-only contact.
+Non-user banned/left peers cannot fit Member.user and reject the whole page.
+No access hashes, native rights, avatar paths or raw extension payloads escape.
+
+Each channel page has at most 100 records (requested limits 1–200), with hash 0.
+Short/count-equal pages retain continuation by the actual native offset; only an
+empty page ends that channel traversal. Native totals describe the requested
+filter, not a guessed full chat inventory. Missing/duplicate/minimal users,
+contradictory filters, exact repeated pages and malformed/oversized results fail
+without dropping rows or returning successful empty placeholders.
+
+Basic groups use one full `GetFullChat` roster, bounded to 512 records, before
+filtering all/admins/bots and local paging. Version plus the whole projected-roster
+digest binds its cursor; a changed roster requires refresh. Forbidden or migrated
+rosters are errors, never total 0. Basic-group banned/restricted rosters, private
+peer lists and monoforums are explicitly unsupported. No permission is inferred
+from a cached admin badge, and hidden/private native errors retain their meaning.
+
+Four actual original-run reads are admitted without a waiting queue, using the
+registry 120-second whole-method deadline and per-await client/run checks. Signed
+cursors bind the exact account/chat/filter/null-query and run; start, reconnect
+and stop revoke them. Selected metadata is bounded to 4 MiB and auxiliary vectors
+to 1024. Reads emit no receipt, event, file I/O, cache write or member mutation.
+The native constructor and SDK wire regressions await the next combined cloud
+gate; no real-account participant reads have been performed.
+[Native participants](https://core.telegram.org/method/channels.getParticipants).
+
+## Ordinary forum topic pages
+
+`topics.list` declares only `topics:true`. It supports an exact full ordinary
+megagroup forum, with explicit refusal for basic groups, broadcasts, private/bot
+forums and monoforums. Only the locked layer233 GetForumTopicsRequest fields are
+sent; there is no topic search or hydration fanout. A short, deleted, title-missing,
+foreign or malformed topic causes whole-page failure rather than fabricated full
+metadata. Literal empty titles, observed zero counters and absent native flags
+(false) on a full constructor are preserved. No icon emoji is guessed; custom
+emoji IDs and 24-bit icon colours are observed values. Read ID0 stays absent.
+
+The default page size is32; limit1–200 is accepted and native pages are capped100.
+Server topic/pinned order is retained. Signed run/chat cursors encode the actual
+(date, top-message ID, topic ID) boundary plus the returned ordering mode and prior
+page fingerprint. Creation-order pages use topic.date; activity-order pages need
+the exact available top message's date. A short page is not exhaustion. Empty
+pages end; an initial unique full page whose validated count equals its size can
+end. Changed mode, repeated page/triple or missing required continuation boundary
+fails explicitly. This is a live paged observation, never a complete snapshot.
+
+Last-message date/preview comes only from a unique same-chat/topic top message in
+the native reply; no related message is ingested or turned into local authority.
+An unavailable preview remains absent. An ordinary bounded text draft may retain
+entities, its actual date and compatible same-peer reply ID. A native empty draft
+is observed empty even when its optional native date is absent. Unrepresentable
+media/rich/effect/suggested-post or foreign/quoted reply drafts are omitted as
+unknown; they are never rewritten or cleared. No current-time timestamp is made up.
+
+Four actual reads are admitted without a waiter queue. The registry60-second
+deadline covers lookup, forum verification, request and projection. Each await
+rechecks the original client/run; start/reconnect/stop revoke old cursors and
+pending replies. Auxiliary vectors are capped1024, selected text32768 UTF-8 bytes
+and the whole projected result4MiB. No upsert/complete event, receipt, typing,
+cache/media IO or mutation is issued. Native serialized constructor and SDK/schema
+wire regressions await cloud validation; no real forum/account was used.
+[Topic pagination](https://core.telegram.org/method/messages.getForumTopics),
+[ordering mode](https://core.telegram.org/constructor/messages.forumTopics),
+[full versus short information](https://core.telegram.org/constructor/forumTopic).
 
 ## Dialog archive
 
@@ -158,18 +273,17 @@ Telegram catalog/download or actual sticker rendering has been exercised.
 
 ## Remaining method groups
 
-The registry contains 122 methods. The table above covers 46 core-to-plugin methods. The 74 core-to-plugin methods below remain unimplemented. The final two, `secrets.set` and `secrets.delete`, are host services for plugin callers. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers46/120; the combined media.search/members.list/topics.list candidate implements49/120, pending its full cloud gate. The71 core-to-plugin methods below remain unimplemented. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
 | Message extras | `messages.seen_by`, `messages.translate`, `messages.transcribe` |
-| Media search | `media.search` |
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.commands`, `bots.press_button` |
 | Scheduling | `scheduled.list`, `scheduled.edit`, `scheduled.delete`, `scheduled.send_now` |
-| Replies and forums | `replies.list`, `topics.list`, `topics.create`, `topics.edit`, `topics.pin` |
+| Replies and forums | `replies.list`, `topics.create`, `topics.edit`, `topics.pin` |
 | Chat settings and folders | Mute fields of `chats.set_flags`, `chats.clear_history`, `chats.leave`, `chats.set_auto_delete`, `chats.reorder_pinned`, `folders.list`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
-| Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.list`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
+| Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
 | Contacts, profile, privacy and sessions | `lookup.username`, `lookup.phone`, `contacts.set`, `contacts.common_chats`, `blocked.list`, `blocked.set`, `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `sessions.list`, `sessions.terminate`, `ghost.apply`, `account.sign_out` |
 | Stickers, GIFs and emoji | `stickers.favorites`, `stickers.search`, `stickers.install`, `stickers.set_favorite`, `stickers.clip`, `stickers.send`, `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 

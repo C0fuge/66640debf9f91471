@@ -3,7 +3,7 @@ import asyncio
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, chat_flags, downloads, history, mentions, pins, polls, profiles, reactions, sticker_thumbs, stickers, sync, unread_reactions, uploads
+from . import actions, activity, chat_flags, downloads, history, media_search, members, mentions, pins, polls, profiles, reactions, sticker_thumbs, stickers, sync, topics, unread_reactions, uploads
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -18,7 +18,7 @@ class TelegramPlugin(Plugin):
         "messages.get": True, "edit": True, "edit.caption": True, "delete": True, "delete.for_me": True,
         "forward": True, "forward.drop_author": True, "pin": True, "unpin": True,
         "read_receipts": True, "typing": {"actions": list(activity.TYPING)}, "drafts.sync": True,
-        "media.download": True, "avatars": True,
+        "media.download": True, "avatars": True, "media.search": {"kinds": list(media_search.FILTERS)}, "topics": True,
         "send.file": {"max_bytes": 2 * 1024**3, "source_release": "on_success"}, "send.as_file": True, "send.spoiler": True,
         "send.voice": True, "send.ttl": True, "send.album": {"max": 10},
         "polls.create": {"quiz": True, "multiple": True, "anonymous": True, "max_options": polls.MAX_OPTIONS},
@@ -27,7 +27,7 @@ class TelegramPlugin(Plugin):
         "reactions.unread": True,
         "mentions.unread": True,
         "pins.list": True,
-        "contacts.info": True, "profile": True,
+        "contacts.info": True, "profile": True, "members": True,
         "stickers": True,
     }
 
@@ -38,6 +38,9 @@ class TelegramPlugin(Plugin):
     async def on_account_start(self, account):
         account.data.pop("pin_pages", None)
         account.data.pop("profile_work", None)
+        account.data.pop("media_pages", None)
+        account.data.pop("member_pages", None)
+        account.data.pop("topic_pages", None)
         config = options(account)
         with platform_errors():
             path = session_path(account.state_dir)
@@ -62,6 +65,9 @@ class TelegramPlugin(Plugin):
             # A response from before reconnect/auth recovery cannot attach to
             # the next authenticated connection, even with the same client.
             account.data.pop("profile_work", None)
+            account.data.pop("media_pages", None)
+            account.data.pop("member_pages", None)
+            account.data.pop("topic_pages", None)
             try:
                 await client.connect()
                 me = await client.get_me()
@@ -91,6 +97,9 @@ class TelegramPlugin(Plugin):
                 raise rpc.NetworkError()
             except Exception as exc:
                 error = translated(exc)
+            account.data.pop("media_pages", None)
+            account.data.pop("member_pages", None)
+            account.data.pop("topic_pages", None)
             account.auth.cancel()
             try:
                 await disconnect(client)
@@ -113,6 +122,9 @@ class TelegramPlugin(Plugin):
     async def on_account_stop(self, account):
         account.data.pop("sticker_catalog", None)
         account.data.pop("profile_work", None)
+        account.data.pop("media_pages", None)
+        account.data.pop("member_pages", None)
+        account.data.pop("topic_pages", None)
         with platform_errors():
             await disconnect(account.data["client"])
 
@@ -340,6 +352,24 @@ class TelegramPlugin(Plugin):
         with platform_errors():
             async with asyncio.timeout(METHODS["mentions.list_unread"].timeout_seconds):
                 return await mentions.list_unread(account, self.ready(account), params)
+
+    @method("members.list")
+    async def member_list(self, account, params):
+        with platform_errors():
+            async with asyncio.timeout(METHODS["members.list"].timeout_seconds):
+                return await members.list_members(account, self.ready(account), params)
+
+    @method("topics.list")
+    async def list_topics(self, account, params):
+        with platform_errors():
+            async with asyncio.timeout(METHODS["topics.list"].timeout_seconds):
+                return await topics.list_topics(account, self.ready(account), params)
+
+    @method("media.search")
+    async def search_media(self, account, params):
+        with platform_errors():
+            async with asyncio.timeout(METHODS["media.search"].timeout_seconds):
+                return await media_search.search(account, self.ready(account), params)
 
     @method("pins.list")
     async def pinned_messages(self, account, params):

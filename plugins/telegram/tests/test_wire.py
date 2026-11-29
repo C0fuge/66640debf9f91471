@@ -36,6 +36,12 @@ elif sys.argv[1] == 'without-archive':
     plugin.capabilities = {**plugin.capabilities, 'chat.archive': False}
 elif sys.argv[1] == 'without-mentions':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'mentions.unread'}
+elif sys.argv[1] == 'without-topics':
+    plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'topics'}
+elif sys.argv[1] == 'without-members':
+    plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'members'}
+elif sys.argv[1] == 'without-media-search':
+    plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'media.search'}
 elif sys.argv[1] == 'without-pins':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'pins.list'}
 elif sys.argv[1] == 'without-profile-reads':
@@ -720,4 +726,206 @@ def test_send_file_success_is_serialized_only_after_the_real_source_handle_close
     assert reply["message"]["media"]["kind"] == "document"
     selected.unlink()
     assert core.call("ping") == {}
+    assert core.shutdown() == 0
+
+
+def test_media_search_all_explicit_kinds_schema_literal_query_and_no_receipts_or_ingest(core):
+    kinds = ["photo", "video", "music", "voice", "document", "link", "gif", "round"]
+    assert core.initialize()["capabilities"]["media.search"] == {"kinds": kinds}
+    start(core, name="a")
+    start(core, mode=13, name="b")
+    p = {"account_id": "a", "chat_id": "-1000000000008", "topic_id": "42", "limit": 2,
+         "kind": "photo", "query": "  literal <query> 😀  "}
+    before = len(core.all_events)
+    for kind in kinds:
+        first = core.call("media.search", {**p, "kind": kind})
+        assert [item["id"] for item in first["messages"]] == ["90", "70"]
+        assert all(item["chat_id"] == p["chat_id"] and item["topic_id"] == "42" for item in first["messages"])
+        if kind == "link":
+            assert "media" not in first["messages"][0] and first["messages"][0]["entities"][0]["type"] == "url"
+        else:
+            expected = "video_note" if kind == "round" else kind
+            assert first["messages"][0]["media"]["kind"] == expected
+            assert p["query"] in first["messages"][0]["text"]
+        second = core.call("media.search", {**p, "kind": kind, "cursor": first["next_cursor"]})
+        assert [item["id"] for item in second["messages"]] == ["40"] and second["next_cursor"]
+        assert core.call("media.search", {**p, "kind": kind, "cursor": second["next_cursor"]}) == {"messages": []}
+        assert not {"avatar_path", "path", "ext"}.intersection(first["messages"][0])
+    assert len(core.all_events) == before, "searches do not ingest, download, mark read, or emit events"
+    other = core.call("media.search", {**p, "account_id": "b"})
+    assert "fixture 13" in other["messages"][0]["text"]
+    assert core.shutdown() == 0
+
+
+def test_media_search_wire_cursor_exact_query_scope_account_and_stop_start(core):
+    core.initialize();start(core)
+    p = {"account_id": "a", "chat_id": "17", "kind": "photo", "limit": 2}
+    first = core.call("media.search", p)
+    for changed in ({"chat_id": "18"}, {"kind": "gif"}, {"query": ""}, {"query": "literal"}):
+        assert core.error("media.search", {**p, **changed, "cursor": first["next_cursor"]})["data"]["code"] == "INVALID_PARAMS"
+    start(core, name="b")
+    assert core.error("media.search", {**p, "account_id": "b", "cursor": first["next_cursor"]})["data"]["code"] == "INVALID_PARAMS"
+    core.stop("a");start(core)
+    assert core.error("media.search", {**p, "cursor": first["next_cursor"]})["data"]["code"] == "INVALID_PARAMS"
+    assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("core", ["without-media-search"], indirect=True)
+def test_media_search_absent_capability_refuses_before_account_or_native_lookup(core):
+    assert not core.initialize()["capabilities"].get("media.search")
+    assert core.error("media.search", {"account_id": "missing", "chat_id": "invalid", "kind": "photo",
+                                      "limit": 1, "cursor": "invalid"})["data"] == {"code": "NOT_SUPPORTED", "capability": "media.search"}
+    assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("mode,code", [(14, "NETWORK"), (16, "INTERNAL")])
+def test_media_search_failed_or_foreign_wire_response_never_leaks_or_returns_partial_success(core, mode, code):
+    core.initialize();start(core, mode=mode)
+    before = len(core.all_events)
+    error = core.error("media.search", {"account_id": "a", "chat_id": "17", "kind": "photo", "limit": 2})
+    assert error["data"]["code"] == code and error["data"].get("outcome") != "unknown"
+    assert "synthetic-private-media-search-marker" not in str(error)
+    assert len(core.all_events) == before
+    assert core.shutdown() == 0
+
+
+def test_media_search_sdk_cancel_has_no_write_outcome_or_search_events(core):
+    core.initialize();start(core, mode=15)
+    before = len(core.all_events)
+    request = core.send_request("media.search", {"account_id": "a", "chat_id": "17", "kind": "photo", "limit": 2})
+    assert core.call("ping") == {}, "the search has reached its held native await"
+    core.cancel(request)
+    error = core.response(request)["error"]
+    assert error["data"]["code"] == "CANCELLED" and error["data"].get("outcome") != "unknown"
+    assert len(core.all_events) == before
+    assert core.shutdown() == 0
+
+
+def test_member_reads_project_frozen_roles_cursors_and_actual_basic_roster_without_events(core):
+    caps = core.initialize()["capabilities"]
+    assert caps["members"] is True and not caps.get("members.search")
+    assert not any(caps.get(name) for name in ("members.ban", "members.admin", "members.invite"))
+    start(core, name="a");start(core, mode=13, name="b")
+    p = {"account_id": "a", "chat_id": "-1000000000008", "limit": 2}
+    before = len(core.all_events)
+    first = core.call("members.list", p)
+    assert [item["role"] for item in first["members"]] == ["owner", "member"]
+    assert first["total"] == 500 and first["next_cursor"]
+    assert all("fixture 1" in item["user"]["display_name"] for item in first["members"])
+    second = core.call("members.list", {**p, "cursor": first["next_cursor"]})
+    assert [item["user"]["id"] for item in second["members"]] == ["3"] and second["next_cursor"]
+    assert core.call("members.list", {**p, "cursor": second["next_cursor"]}) == {"members": [], "total": 500}
+    for kind,roles in (("admins", ["owner", "admin"]), ("banned", ["banned"]), ("restricted", ["restricted"]), ("bots", ["member"])):
+        page = core.call("members.list", {**p, "filter": kind})
+        assert [item["role"] for item in page["members"]] == roles
+        if kind in ("banned", "restricted"):
+            assert all("joined_at" not in item and "invited_by" not in item for item in page["members"])
+    basic = core.call("members.list", {**p, "chat_id": "-8"})
+    assert basic["total"] == 3 and basic["next_cursor"]
+    end = core.call("members.list", {**p, "chat_id": "-8", "cursor": basic["next_cursor"]})
+    assert [item["user"]["id"] for item in end["members"]] == ["3"] and "next_cursor" not in end
+    other = core.call("members.list", {**p, "account_id": "b"})
+    assert "fixture 13" in other["members"][0]["user"]["display_name"]
+    for page in (first, second, basic, other):
+        assert all(secret not in str(page) for secret in ("access_hash", "avatar_path", "profile_photo", "admin_rights"))
+    for query in ("", "literal"):
+        error = core.error("members.list", {**p, "query": query})
+        assert error["data"] == {"code": "NOT_SUPPORTED", "capability": "members.search"}
+    assert len(core.all_events) == before
+    assert core.shutdown() == 0
+
+
+def test_member_wire_cursor_cannot_cross_filter_account_chat_or_actual_stop_start(core):
+    core.initialize();start(core)
+    p = {"account_id": "a", "chat_id": "-1000000000008", "limit": 2}
+    first = core.call("members.list", p)
+    for changed in ({"chat_id": "-8"}, {"filter": "all"}, {"filter": "admins"}):
+        assert core.error("members.list", {**p, **changed, "cursor": first["next_cursor"]})["data"]["code"] == "INVALID_PARAMS"
+    start(core, name="b")
+    assert core.error("members.list", {**p, "account_id": "b", "cursor": first["next_cursor"]})["data"]["code"] == "INVALID_PARAMS"
+    core.stop("a");start(core)
+    assert core.error("members.list", {**p, "cursor": first["next_cursor"]})["data"]["code"] == "INVALID_PARAMS"
+    assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("core", ["without-members"], indirect=True)
+def test_absent_member_capability_refuses_before_account_or_native_lookup(core):
+    assert not core.initialize()["capabilities"].get("members")
+    assert core.error("members.list", {"account_id": "missing", "chat_id": "invalid", "limit": 2})["data"] == {
+        "code": "NOT_SUPPORTED", "capability": "members"}
+    assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("mode,chat,code", [(20, "-8", "FORBIDDEN"), (21, "-1000000000008", "FORBIDDEN"),
+                                           (23, "-1000000000008", "NOT_SUPPORTED")])
+def test_inaccessible_or_non_user_member_wire_records_are_errors_not_empty_success(core, mode, chat, code):
+    core.initialize();start(core, mode=mode)
+    before = len(core.all_events)
+    error = core.error("members.list", {"account_id": "a", "chat_id": chat, "limit": 2})
+    assert error["data"]["code"] == code and error["data"].get("outcome") != "unknown"
+    assert len(core.all_events) == before
+    assert core.shutdown() == 0
+
+
+def test_member_read_sdk_cancellation_has_no_unknown_write_outcome_or_events(core):
+    core.initialize();start(core, mode=22)
+    before = len(core.all_events)
+    request = core.send_request("members.list", {"account_id": "a", "chat_id": "-1000000000008", "limit": 2})
+    assert core.call("ping") == {}
+    core.cancel(request)
+    assert core.response(request)["error"]["data"] == {"code": "CANCELLED"}
+    assert len(core.all_events) == before
+    assert core.shutdown() == 0
+
+
+def test_topics_list_schema_native_order_short_continuation_no_complete_or_upsert(core):
+    assert core.initialize()["capabilities"]["topics"] is True
+    start(core); start(core, mode=13, name="b")
+    p = {"account_id":"a", "chat_id":"-1000000000008", "limit":2}
+    before = len(core.all_events)
+    first = core.call("topics.list", p)
+    assert [item["id"] for item in first["topics"]] == ["50", "1"]
+    assert first["topics"][0]["pinned"] is True and first["topics"][1]["is_general"] is True
+    assert all(item["chat_id"] == p["chat_id"] and item["unread_count"] == 0 for item in first["topics"])
+    assert "complete" not in first and all("read_inbox_max_id" not in item for item in first["topics"])
+    second = core.call("topics.list", {**p, "cursor":first["next_cursor"]})
+    assert [item["id"] for item in second["topics"]] == ["60"] and second["next_cursor"]
+    assert core.call("topics.list", {**p, "cursor":second["next_cursor"]}) == {"topics":[]}
+    assert len(core.all_events) == before, "topic pages emit no topic/message/upsert/complete/read/write event"
+    other = core.call("topics.list", {**p, "account_id":"b"})
+    assert "fixture 13" in other["topics"][0]["title"]
+    assert core.error("topics.list", {**p, "account_id":"b", "cursor":first["next_cursor"]})["data"]["code"] == "INVALID_PARAMS"
+    core.stop("a"); start(core)
+    assert core.error("topics.list", {**p, "cursor":first["next_cursor"]})["data"]["code"] == "INVALID_PARAMS"
+    assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("core", ["without-topics"], indirect=True)
+def test_missing_topics_capability_refuses_before_account_or_native_lookup(core):
+    assert not core.initialize()["capabilities"].get("topics")
+    error = core.error("topics.list", {"account_id":"missing", "chat_id":"invalid"})
+    assert error["data"] == {"code":"NOT_SUPPORTED", "capability":"topics"}
+    assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("mode,code", [(17,"FORBIDDEN"),(18,"NETWORK"),(19,"INTERNAL"),(21,"INTERNAL")])
+def test_topics_list_permission_transport_and_partial_foreign_pages_never_return_success(core, mode, code):
+    core.initialize(); start(core, mode=mode)
+    before = len(core.all_events)
+    error = core.error("topics.list", {"account_id":"a", "chat_id":"-1000000000008"})
+    assert error["data"]["code"] == code and error["data"].get("outcome") != "unknown"
+    assert "synthetic-private" not in str(error)
+    assert len(core.all_events) == before
+    assert core.shutdown() == 0
+
+
+def test_topics_list_sdk_cancel_has_no_write_outcome_or_partial_events(core):
+    core.initialize(); start(core, mode=20)
+    before = len(core.all_events)
+    request = core.send_request("topics.list", {"account_id":"a", "chat_id":"-1000000000008"})
+    assert core.call("ping") == {}
+    core.cancel(request)
+    error = core.response(request)["error"]
+    assert error["data"]["code"] == "CANCELLED" and error["data"].get("outcome") != "unknown"
+    assert len(core.all_events) == before
     assert core.shutdown() == 0

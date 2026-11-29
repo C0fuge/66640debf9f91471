@@ -213,12 +213,100 @@ class Stub:
         if isinstance(req, functions.channels.GetChannelsRequest):
             return tl.messages.Chats([tl.Channel(id=channel.channel_id, title="Forum fixture", photo=tl.ChatPhotoEmpty(), date=NOW,
                                                  megagroup=True, forum=True) for channel in req.id])
+        if isinstance(req, functions.channels.GetParticipantsRequest):
+            assert req.channel.channel_id == 8 and req.hash == 0
+            if self.mode == 21:
+                raise errors.ChatAdminRequiredError(req)
+            if self.mode == 22:
+                await asyncio.Future()
+            if isinstance(req.filter, tl.ChannelParticipantsAdmins):
+                participants = [tl.ChannelParticipantCreator(1, tl.ChatAdminRights()),
+                                tl.ChannelParticipantAdmin(2, 1, NOW, tl.ChatAdminRights(), rank="<admin>")]
+            elif isinstance(req.filter, tl.ChannelParticipantsKicked):
+                assert req.filter.q == ""
+                participants = [tl.ChannelParticipantBanned(tl.PeerUser(4), 1, NOW, tl.ChatBannedRights(NOW, view_messages=True))]
+            elif isinstance(req.filter, tl.ChannelParticipantsBanned):
+                assert req.filter.q == ""
+                participants = [tl.ChannelParticipantBanned(tl.PeerUser(5), 1, NOW, tl.ChatBannedRights(NOW), left=True)]
+            elif isinstance(req.filter, tl.ChannelParticipantsBots):
+                participants = [tl.ChannelParticipant(3, NOW)]
+            else:
+                assert isinstance(req.filter, tl.ChannelParticipantsRecent)
+                participants = [tl.ChannelParticipantCreator(1, tl.ChatAdminRights()), tl.ChannelParticipant(2, NOW), tl.ChannelParticipant(3, NOW)]
+            participants = participants[req.offset:req.offset + req.limit]
+            users = [tl.User(getattr(p, "user_id", None) or p.peer.user_id,
+                     first_name=f"Literal <member> 😀 · fixture {self.mode}", bot=True if getattr(p, "user_id", None) == 3 else None,
+                     bot_info_version=1 if getattr(p, "user_id", None) == 3 else None, access_hash=987654321) for p in participants]
+            if self.mode == 23 and participants:
+                participants[-1] = tl.ChannelParticipantLeft(tl.PeerChannel(9))
+            return tl.channels.ChannelParticipants(500, participants, [], users)
+        if isinstance(req, functions.messages.GetFullChatRequest):
+            assert req.chat_id == 8
+            participants = tl.ChatParticipants(8, [tl.ChatParticipantCreator(1), tl.ChatParticipantAdmin(2, 1, NOW), tl.ChatParticipant(3, 1, NOW)], 1)
+            if self.mode == 20:
+                participants = tl.ChatParticipantsForbidden(8)
+            users = [tl.User(uid, first_name=f"Literal <member> 😀 · fixture {self.mode}", bot=True if uid == 3 else None,
+                     bot_info_version=1 if uid == 3 else None, access_hash=987654321) for uid in (1, 2, 3)]
+            return tl.messages.ChatFull(tl.ChatFull(8, "<group>", participants, tl.PeerNotifySettings()),
+                                       [tl.Chat(8, "Basic", tl.ChatPhotoEmpty(), 3, NOW, 1)], users)
+        if isinstance(req, functions.messages.GetForumTopicsRequest):
+            assert isinstance(req.peer, tl.InputPeerChannel) and req.q is None
+            if self.mode == 17:
+                raise errors.ChatAdminRequiredError(req)
+            if self.mode == 18:
+                raise OSError("synthetic-private-topics-marker")
+            if self.mode == 20:
+                await asyncio.Future()
+            selected = [(50, 90), (1, 70)] if not req.offset_topic else [(60, 40)] if req.offset_topic == 1 else []
+            values, messages = [], []
+            for tid, mid in selected[:req.limit]:
+                peer = tl.PeerChannel(9 if self.mode == 21 else req.peer.channel_id)
+                values.append(tl.ForumTopic(tid, NOW + timedelta(seconds=tid), peer,
+                    f"Literal <topic> 😀 · fixture {self.mode}", 0x123456, mid, 0, 0, 0, 0, 0, 0,
+                    tl.PeerUser(17), tl.PeerNotifySettings(), pinned=tid == 50, short=self.mode == 19))
+                messages.append(row(mid, peer, reply_to=tl.MessageReplyHeader(reply_to_msg_id=tid, forum_topic=True) if tid != 1 else None))
+            return tl.messages.ForumTopics(500, values, messages, [], [], 1)
         if isinstance(req, functions.messages.GetChatsRequest):
             return tl.messages.Chats([tl.Chat(chat, "Basic group", tl.ChatPhotoEmpty(), 1, NOW, 1) for chat in req.id])
         if isinstance(req, functions.users.GetUsersRequest):
             return [tl.User(user.user_id, first_name="Forum bot" if user.user_id == 18 else "Sample",
                      bot=True if user.user_id == 18 else None, bot_info_version=1 if user.user_id == 18 else None,
                      bot_forum_view=True if user.user_id == 18 else None) for user in req.id]
+        if isinstance(req, functions.messages.SearchRequest) and not isinstance(req.filter, tl.InputMessagesFilterPinned):
+            assert req.add_offset == req.hash == req.max_id == req.min_id == 0
+            assert req.from_id is None and req.saved_peer_id is None
+            if self.mode == 14:
+                raise OSError("synthetic-private-media-search-marker")
+            if self.mode == 15:
+                await asyncio.Future()
+            attributes = {
+                tl.InputMessagesFilterVideo: [tl.DocumentAttributeVideo(3, 40, 30)],
+                tl.InputMessagesFilterMusic: [tl.DocumentAttributeAudio(3, title="Literal <music>")],
+                tl.InputMessagesFilterVoice: [tl.DocumentAttributeAudio(3, voice=True)],
+                tl.InputMessagesFilterDocument: [tl.DocumentAttributeFilename("../../remote.bin")],
+                tl.InputMessagesFilterGif: [tl.DocumentAttributeAnimated()],
+                tl.InputMessagesFilterRoundVideo: [tl.DocumentAttributeVideo(3, 40, 30, round_message=True)],
+            }
+            if isinstance(req.filter, tl.InputMessagesFilterPhotos):
+                media = tl.MessageMediaPhoto(photo=photo())
+            elif isinstance(req.filter, tl.InputMessagesFilterUrl):
+                media = None
+            else:
+                assert type(req.filter) in attributes
+                media = tl.MessageMediaDocument(document=document(*attributes[type(req.filter)]))
+            peer = (tl.PeerUser(req.peer.user_id) if isinstance(req.peer, tl.InputPeerUser) else
+                    tl.PeerChat(req.peer.chat_id) if isinstance(req.peer, tl.InputPeerChat) else tl.PeerChannel(req.peer.channel_id))
+            if self.mode == 16:
+                peer = tl.PeerUser(99)
+            matches = [mid for mid in (90, 70, 40) if not req.offset_id or mid < req.offset_id][:req.limit]
+            header = tl.MessageReplyHeader(reply_to_msg_id=req.top_msg_id, forum_topic=True) if req.top_msg_id else None
+            values = [row(mid, peer, media=media, reply_to=header) for mid in matches]
+            for value in values:
+                value.message = f"Literal <search> 😀 · fixture {self.mode} · {req.q}"
+                if isinstance(req.filter, tl.InputMessagesFilterUrl):
+                    value.message = "Literal https://example.invalid/<link>"
+                    value.entities = [tl.MessageEntityUrl(8, len(value.message) - 8)]
+            return tl.messages.MessagesSlice(500, values, [], [], [], inexact=True)
         if isinstance(req, functions.messages.SearchRequest):
             assert isinstance(req.filter, tl.InputMessagesFilterPinned) and req.q == ""
             assert req.add_offset == req.hash == req.max_id == req.min_id == 0

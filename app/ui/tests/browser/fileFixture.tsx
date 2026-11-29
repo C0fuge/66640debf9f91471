@@ -25,6 +25,8 @@ function chat(accountId: string): ChatSummary {
 const unused = async () => { throw { code: "unsupported" }; };
 const client: CoreClient = {
   getOwnProfile: unused, getSenderProfile: unused,
+  listChatMembers: unused,
+  searchMedia: unused,
   listPinnedMessages: unused,
   subscribe: async listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   inventory: async () => {

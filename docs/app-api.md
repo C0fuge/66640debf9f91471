@@ -339,3 +339,54 @@ Cards offer explicit Refresh/Close, show literal observed text, preserve drafts
 and invalidate on account/run/History/target changes. Anonymous/channel senders
 may be unavailable; there is no inferred group fallback or photo IO. Subscription
 registration must succeed before initial or manual reads are admitted.
+
+## Shared media discovery (ADR0028)
+
+`searchMedia({thread,kind,query,limit,cursor})` adds one read (CoreOperations40).
+Kinds are photo/video/music/voice/document/link/gif/round. Query and cursor are
+required nullable fields; query is literal UTF-8 text up to8192 bytes, limit1..100,
+cursor nonempty up to4096 bytes. Null query is distinct from empty string. Return
+`{thread,kind,query,items:PinnedPreview[],nextCursor}` with required nullable cursor.
+These are safe remote previews with no rowKey, History context, paths or media IO
+permission. Native link hits need not contain an attachment.
+
+The exact media.search capability and its kind parameters gate calls: true or
+omitted/null kinds defaults to six basic kinds; explicit[] supports none;
+gif/round require explicit listing. Unknown strings do not invent support and
+malformed typed parameter lists are unavailable. This read shares the existing
+four owned preview/profile jobs, original Accounts/run/caps checks, short metadata
+leases and real Host cancellation settlement/drain. No cache/reference/outbox
+write, typing or receipt is issued. Ghost permits discovery.
+
+The conversation panel watches account changes before reads, uses explicit
+Search/Refresh/Load more and validates exact echoed scope/filter/query. Editing
+inputs invalidates pending generations and leaves actual pending admission held
+until settlement. It preserves independent text/reply/file drafts. Results are
+bounded to eight pages/256 previews; short/empty pages with a fresh cursor still
+continue. Repeated cursors/duplicate IDs/malformed data fail honestly. Caption and
+attachment spoilers reset on result/scope/metadata changes. Preview opening,
+remote download/save and history navigation require separate reviewed bindings;
+this panel does not fabricate cached-message authority or enable those actions.
+
+## Group member observations (ADR0029)
+
+`listChatMembers({thread,filter,limit,cursor})` is one read (CoreOperations41).
+Thread is an existing whole group/channel with topicId:null; filters are all,
+admins,banned,restricted,bots. Limit is1..100 and cursor required nullable text
+up to4096 bytes. Only frozen members.list is called, with query:null and members
+capability; the App does not offer member search or accept a native member ID.
+Return `{thread,filter,items,nextCursor,total}`. Total is a required nullable u64
+decimal native filtered observation, never an exhaustion oracle. Each safe item
+has required userId/known role plus required nullable displayName/firstName/
+lastName/username/isBot/isContact/rank/joinedAt (signed decimal milliseconds).
+Phone, inviter ID, raw rights/ext and avatar paths are not projected.
+
+The existing shared four-job service preserves original Accounts/run/capabilities,
+whole-chat identity, real Host settlement and metadata drain. No member/contact/
+cache/reference/outbox write or receipts occur. Panels watch before reads, retain
+actual pending admission across invalidations, use explicit filter/Refresh/Load
+more and a maximum eight pages/256 members. A topic view explicitly requests its
+parent group. Missing names stay unknown; names/rank/usernames are literal text.
+No admin/member actions, IO or profile/navigation authority is created, and drafts
+remain independent. This layer may be verified with the media layer in one full
+functional gate; neither is promoted on a partial result.

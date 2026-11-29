@@ -18,6 +18,8 @@ const current = (t: ThreadKey) => flags.get(JSON.stringify(t)) ?? { pinned: fals
 const unused = async () => { throw Error("Unexpected fixture operation"); };
 const client: CoreClient = {
   getOwnProfile: unused, getSenderProfile: unused,
+  listChatMembers: unused,
+  searchMedia: unused,
   listPinnedMessages: unused,
   subscribe: async cb => { listeners.add(cb); return () => { listeners.delete(cb); }; },
   inventory: async () => structuredClone({ accounts, plugins: [plugin], composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false } }),

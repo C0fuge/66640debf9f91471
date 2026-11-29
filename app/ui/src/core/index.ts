@@ -213,6 +213,17 @@ export interface ProfileSummary {
 }
 export interface ProfileView { accountId: string; profile: ProfileSummary }
 
+export type MediaSearchKind = "photo" | "video" | "music" | "voice" | "document" | "link" | "gif" | "round";
+export interface MediaSearchPage extends PinnedPage { kind: MediaSearchKind; query: string | null }
+
+export type MemberFilter = "all" | "admins" | "banned" | "restricted" | "bots";
+export interface MemberPreview {
+  userId: string; role: "owner" | "admin" | "member" | "restricted" | "banned" | "left";
+  displayName: string | null; firstName: string | null; lastName: string | null; username: string | null;
+  isBot: boolean | null; isContact: boolean | null; rank: string | null; joinedAt: Millis | null;
+}
+export interface MemberPage { thread: ThreadKey; filter: MemberFilter; items: MemberPreview[]; nextCursor: string | null; total: string | null }
+
 export interface ReplyOwnerContext { accountId: string; sessionId: string; contextToken: string }
 export interface ReplySelection { messageId: string; rowKey: string; ownerContext: ReplyOwnerContext }
 
@@ -298,6 +309,8 @@ export interface CoreOperations {
   inventory(params: Record<string, never>): Promise<Inventory>;
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;
+  listChatMembers(params: InThread & { filter: MemberFilter; limit: number; cursor: string | null }): Promise<MemberPage>;
+  searchMedia(params: InThread & { kind: MediaSearchKind; query: string | null; limit: number; cursor: string | null }): Promise<MediaSearchPage>;
   listPinnedMessages(params: InThread & { limit: number; cursor: string | null }): Promise<PinnedPage>;
   fillGap(params: InThread & { gapId: string }): Promise<{ closed: boolean }>;
   enqueueText(params: InThread & { text: string; entities?: TextEntity[]; replyTo?: ReplySelection | null }): Promise<OutboxItem>;

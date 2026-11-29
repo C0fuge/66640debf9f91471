@@ -219,6 +219,11 @@ pub(crate) enum Request {
         #[serde(default)]
         reply_to: Option<crate::replies::Selection>,
     },
+    SearchMedia {thread:Thread,kind:ch_protocol::methods::MediaSearchKind,
+        #[serde(deserialize_with="Option::deserialize")] query:Option<String>,limit:u32,
+        #[serde(deserialize_with="Option::deserialize")] cursor:Option<String>},
+    ListChatMembers {thread:Thread,filter:ch_protocol::methods::MemberFilter,limit:u32,
+        #[serde(deserialize_with="Option::deserialize")] cursor:Option<String>},
     GetOwnProfile {account_id:String},
     GetSenderProfile {thread:Thread,selection:crate::replies::Selection},
     ListPinnedMessages {thread:Thread,limit:u32,cursor:Option<String>},

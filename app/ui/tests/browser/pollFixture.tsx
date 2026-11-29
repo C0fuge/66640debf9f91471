@@ -45,6 +45,8 @@ async function pollCall(request: CoreRequest) {
 }
 const client: CoreClient = {
   getOwnProfile: unused, getSenderProfile: unused,
+  listChatMembers: unused,
+  searchMedia: unused,
   listPinnedMessages: unused,
   startFileSelection: async () => { throw { code: "unsupported" }; },
   listFileStages: async () => ({ sessionId: "0".repeat(32), items: [], nextCursor: null, remainingRequestKeys: 4096 }),

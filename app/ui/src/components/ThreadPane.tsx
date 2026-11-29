@@ -13,6 +13,9 @@ import { AttachmentSummary, attachmentRevealKey } from "./thread/AttachmentSumma
 import { PollPanel, PollSummary, type PollSelection } from "./thread/PollCard";
 import { AttachmentActions, MediaJobsPanel, type MediaSelection } from "./thread/MediaJobsPanel";
 import { ReactionPanel, ReactionSummary, type ReactionSelection } from "./thread/ReactionPanel";
+import { MembersPanel } from "./thread/MembersPanel";
+import { SharedMediaPanel } from "./thread/SharedMediaPanel";
+import { mediaKinds } from "./thread/sharedMedia";
 import { PinnedPanel } from "./thread/PinnedPanel";
 import { ProfileCard, profileAvailable } from "./profiles/ProfileCard";
 import { senderSelection } from "./profiles/profileRead";
@@ -75,6 +78,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const { thread } = chat;
   const [page, setPage] = useState<HistoryPage | null>(null);
   const [profile, setProfile] = useState<ReplySelection | null>(null);
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [sharedMediaOpen, setSharedMediaOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
   const latestLimit = useRef(pageSize);
   const [notice, setNotice] = useState("");
@@ -257,6 +262,13 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const profileCurrent = !!(profile && profileMessage?.kind === "message"
     && senderSelection(thread, profileMessage.message, page?.ownerContext ?? null)
     && JSON.stringify(page?.ownerContext) === JSON.stringify(profile.ownerContext));
+  const hasMembers = typeof client.listChatMembers === "function" && plugin?.capabilities?.members === true
+    && ["group", "channel"].includes(chat.kind);
+  const canReadMembers = hasMembers && plugin?.phase === "running" && account?.enabled === true
+    && account.phase === "running" && account.state === "connected" && !account.reconnecting;
+  const hasMediaSearch = typeof client.searchMedia === "function" && mediaKinds(plugin).length > 0;
+  const canSearchMedia = hasMediaSearch && plugin?.phase === "running" && account?.enabled === true
+    && account.phase === "running" && account.state === "connected" && !account.reconnecting;
   const canReadPins = typeof client.listPinnedMessages === "function" && plugin?.capabilities?.["pins.list"] === true
     && plugin.phase === "running" && account?.phase === "running" && account.state === "connected" && !account.reconnecting;
   const currentMedia = media?.message && page?.items.find(item => item.kind === "message" && item.message.messageId === media.message?.messageId
@@ -270,11 +282,13 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
     || currentReaction.message.messageId.startsWith("local:") || ["sending", "failed"].includes(currentReaction.message.delivery ?? "")));
   const initials = title.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]).join("");
   return <section className="thread-pane" aria-label="Conversation">
-    <header className={'thread-header' + (plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" ? ' thread-header-with-pins' : '')}>
+    <header className={'thread-header' + (hasMembers || hasMediaSearch || plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" ? ' thread-header-with-pins' : '')}>
       <span className="thread-avatar" aria-hidden="true">{initials || "#"}</span>
       <div className="thread-heading"><h2 dir="auto">{title}</h2>
         <span>{chatKind(chat.kind)}{thread.topicId !== null && " · Topic " + thread.topicId}</span>
       </div>
+      {hasMembers && <button type="button" className="thread-action" disabled={!canReadMembers} onClick={() => setMembersOpen(true)}>Members</button>}
+      {hasMediaSearch && <button type="button" className="thread-action" disabled={!canSearchMedia} onClick={() => setSharedMediaOpen(true)}>Shared media</button>}
       {typeof client.listMediaJobs === "function" && <button type="button" className="thread-action" onClick={() => setMedia({ thread, message: null })}>Attachment jobs</button>}
       {plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" &&
         <button type="button" className="thread-action" disabled={!canReadPins} onClick={() => setPinned(true)}>Pinned messages</button>}
@@ -321,6 +335,10 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
     </div>
     {profile && <ProfileCard client={client} target={{ kind: "sender", thread, selection: profile }} account={account} plugin={plugin}
       available={canReadProfile && profileCurrent && reads.subscribed} close={() => setProfile(null)} />}
+    {membersOpen && <MembersPanel client={client} thread={{ ...thread, topicId: null }} account={account} plugin={plugin} title={chat.title}
+      available={canReadMembers} close={() => setMembersOpen(false)} />}
+    {sharedMediaOpen && <SharedMediaPanel client={client} thread={thread} account={account} plugin={plugin} title={chat.title}
+      available={canSearchMedia} close={() => setSharedMediaOpen(false)} />}
     {pinned && <PinnedPanel client={client} thread={thread} available={canReadPins} close={() => setPinned(false)} />}
     {poll && <PollPanel selection={poll} client={client} plugin={plugin} close={() => setPoll(null)} />}
     {media && <MediaJobsPanel selection={media} client={client} plugin={plugin} account={account} mediaAccess={mediaAccess}

@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
-import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey } from "../../src/core";
+import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey } from "../../src/core";
 import "../../src/styles.css";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
@@ -13,6 +13,14 @@ const heldSubscriptions: {resolve:()=>void;reject:(cause:unknown)=>void}[] = [];
 const calls: CoreRequest[] = [];
 const sends: CoreRequest[] = [];
 const pinnedCalls: CoreRequest[] = [];
+const memberCalls: CoreRequest[] = [];
+let nextMembers:"normal"|"hold"|"error"|"foreign"|"empty"|"short"|"many"="normal";
+let releaseMembers:(()=>void)|undefined;
+const chatScopes=new Map<string,{kind:string;topicId:string|null}>();
+const mediaCalls: CoreRequest[] = [];
+let nextMedia: "normal" | "hold" | "error" | "foreign" | "empty" | "short" = "normal";
+let releaseMedia:(()=>void)|undefined;
+let mediaTextVariant: "plain" | "spoiler" | "entities" | "text" = "plain";
 const profileCalls: CoreRequest[] = [];
 let nextProfile: "normal" | "hold" | "error" | "foreign" | "nullable" | "null" = "normal";
 let releaseProfile: (() => void) | undefined;
@@ -46,7 +54,7 @@ for (const account of accounts) {
 }
 function publish(accountId: string) { listeners.forEach(listener => listener({ kind: "account", accountId })); }
 function chat(accountId: string): ChatSummary {
-  return { thread: { accountId, chatId: "chat", topicId: null }, title: accountId + " chat", kind: "group", archived: false, pinned: false, muted: false,
+  return { thread: { accountId, chatId: "chat", topicId: chatScopes.get(accountId)?.topicId??null }, title: accountId + " chat", kind: chatScopes.get(accountId)?.kind??"group", archived: false, pinned: false, muted: false,
     canPost: true, unreadCount: 0, markedUnread: false, lastMessageAt: "0", lastMessagePreview: "Synthetic conversation", lastMessageKind: null };
 }
 async function mutate(request: CoreRequest, effect: () => void) {
@@ -80,6 +88,47 @@ function pinnedPage(thread: ThreadKey, cursor: string | null): PinnedPage {
   return {thread:structuredClone(thread),items:[message],nextCursor:cursor===null?next:null};
 }
 const client: CoreClient = {
+  listChatMembers: async params=>{
+    memberCalls.push(structuredClone({method:"listChatMembers",params}));
+    if(params.thread.topicId!==null)throw {code:"invalid_request"};
+    const mode=nextMembers;nextMembers="normal";
+    const index=params.cursor===null?0:Number(params.cursor);
+    const item:MemberPreview={userId:params.thread.accountId+"-private-member-"+index,role:index===0?"admin":"member",
+      displayName:index===0?params.thread.accountId+" <member> 😀":null,firstName:null,lastName:null,username:index===0?"<literal_username>":null,
+      isBot:index===0?false:null,isContact:null,rank:index===0?"<script>literal rank</script>":null,joinedAt:index===0?"0":null};
+    const result:MemberPage={thread:structuredClone(params.thread),filter:params.filter,items:[item],
+      nextCursor:index===0||mode==="many"?String(index+1):null,total:"18446744073709551615"};
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseMembers=resolve;});
+    if(mode==="error")throw {code:"unsupported",message:"sensitive members fixture"};
+    if(mode==="foreign")return {...result,filter:params.filter==="all"?"admins":"all"};
+    if(mode==="empty")return {...result,items:[],nextCursor:null,total:null};
+    if(mode==="short")return {...result,items:[]};
+    return result;
+  },
+  searchMedia: async params => {
+    mediaCalls.push(structuredClone({method:"searchMedia",params}));
+    const mode=nextMedia;nextMedia="normal";
+    const cursor=JSON.stringify([params.thread,params.kind,params.query,"next"]);
+    if(params.cursor!==null&&params.cursor!==cursor)throw {code:"invalid_request"};
+    const result:MediaSearchPage={thread:structuredClone(params.thread),kind:params.kind,query:params.query,
+      items:[{messageId:params.thread.accountId+(params.cursor===null?"-media-first":"-media-last"),topicId:params.thread.topicId,
+        direction:"in",sentAt:"0",senderName:"Media sender",text:params.thread.accountId+" shared <script> & literal 😀"+(params.query??""),entities:[],
+        mediaKind:params.kind==="link"?null:"document",attachment:params.kind==="link"?null:{kind:"document",name:"secret <media>.txt",
+          mime:"text/plain",bytes:"18446744073709551615",width:null,height:null,durationSeconds:null,hasSpoiler:true}}],
+      nextCursor:params.cursor===null?cursor:null};
+    if(mediaTextVariant!=="plain") {
+      const message=result.items[0];
+      message.text="secret caption <script> 😀"+(mediaTextVariant==="text"?" changed body":"");
+      message.entities=[{type:"spoiler",offset:0,length:6}];
+      if(mediaTextVariant==="entities")message.entities.push({type:"bold",offset:7,length:7});
+    }
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseMedia=resolve;});
+    if(mode==="error")throw {code:"unavailable",message:"sensitive media fixture"};
+    if(mode==="foreign")return {...result,query:"foreign"};
+    if(mode==="empty")return {...result,items:[],nextCursor:null};
+    if(mode==="short")return {...result,items:[]};
+    return result;
+  },
   getOwnProfile: params => profileRead({method:"getOwnProfile",params}, params.accountId, "owner"),
   getSenderProfile: params => {
     const message = records.get(params.thread.accountId)?.find(row => row.rowKey === params.selection.rowKey
@@ -156,6 +205,13 @@ Object.assign(window, { actionFixture: {
     subscriptionMode="normal";
     for(const held of heldSubscriptions.splice(0)) {if(reject)held.reject(Error("late sensitive subscription"));else held.resolve();}
   },
+  memberCalls:()=>memberCalls,nextMembers(mode:typeof nextMembers){nextMembers=mode;},
+  releaseMembers(){releaseMembers?.();releaseMembers=undefined;},
+  chatScope(accountId:string,kind:string,topicId:string|null){chatScopes.set(accountId,{kind,topicId});publish(accountId);},
+  mediaCalls:()=>mediaCalls,nextMedia(mode:typeof nextMedia){nextMedia=mode;},
+  releaseMedia(){releaseMedia?.();releaseMedia=undefined;},
+  mediaCaption(variant:typeof mediaTextVariant){mediaTextVariant=variant;},
+  mediaCapability(value:boolean|{kinds?:(string|number|null)[]|null}){plugin.capabilities!["media.search"]=value;listeners.forEach(listener=>listener({kind:"inventory"}));},
   profileCalls:()=>profileCalls, nextProfile(mode:typeof nextProfile) {nextProfile=mode;},
   releaseProfile() {releaseProfile?.();releaseProfile=undefined;},
   invalidateSender(accountId:string) {

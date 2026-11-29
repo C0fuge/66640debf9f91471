@@ -67,11 +67,19 @@ impl Gate {
     async fn reached(&self) {
         tokio::time::timeout(Duration::from_secs(5),async {loop {let notify=self.reached.notified();if self.count.load(Ordering::SeqCst)>0 {break;}notify.await;}}).await.unwrap();
     }
-    fn release(&self) {*self.open.lock().unwrap()=true;self.release.notify_all();}
+    fn release(&self) {*self.open.lock().unwrap_or_else(|error|error.into_inner())=true;self.release.notify_all();}
 }
-fn checkpoint(app:&App,phase:&'static str)->Arc<Gate> {
+// The callback and worker retain Gate Arcs. Releasing only Gate::drop would
+// never unblock them: the TEST owns this separate guard and releases on unwind.
+struct Checkpoint {gate:Arc<Gate>}
+impl std::ops::Deref for Checkpoint {
+    type Target=Gate;
+    fn deref(&self)->&Gate {&self.gate}
+}
+impl Drop for Checkpoint {fn drop(&mut self) {self.gate.release();}}
+fn checkpoint(app:&App,phase:&'static str)->Checkpoint {
     let gate=Arc::new(Gate::default());let captured=gate.clone();
-    *app.pinned.checkpoint.lock().unwrap()=Some(Arc::new(move|at|if at==phase {captured.hold();}));gate
+    *app.pinned.checkpoint.lock().unwrap()=Some(Arc::new(move|at|if at==phase {captured.hold();}));Checkpoint {gate}
 }
 fn clear(app:&App) {*app.pinned.checkpoint.lock().unwrap()=None;}
 
@@ -138,20 +146,61 @@ async fn deleted_scheduled_provisional_and_anonymous_rows_never_supply_a_native_
     }
 }
 
+async fn lifecycle_step<T>(label:&str,operation:impl std::future::Future<Output=T>)->T {
+    tokio::time::timeout(Duration::from_secs(5),operation).await
+        .unwrap_or_else(|_|panic!("profile lifecycle step timed out: {label}"))
+}
+
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
-async fn original_context_cannot_adopt_equal_timestamp_replacement_and_received_old_run_reply() {
-    let (_root,app,thread,selection)=fixture("good").await;let old=app.core.accounts().storage_observation_for("owner").await.unwrap();let created=old.owner().created_at;
+async fn original_context_cannot_adopt_equal_timestamp_replacement() {
+    let (_root,app,thread,selection)=fixture("good").await;
+    let old=app.core.accounts().storage_observation_for("owner").await.unwrap();let created=old.owner().created_at;
     let gate=checkpoint(&app,"profile_reply");let request=pending_sender(app.clone(),thread.clone(),selection.clone());gate.reached().await;
-    tokio::time::timeout(Duration::from_secs(5),app.core.accounts().remove("owner")).await.unwrap().unwrap();
-    app.core.accounts().add(NewAccount::new("profile_fixture").id("owner")).await.unwrap();
-    app.read(move|db| {db.conn().execute("UPDATE account SET created_at=?1 WHERE account_id='owner'",[created]).map_err(ch_db::Error::from)?;Ok(())}).await.unwrap();
-    let fresh=seed(&app,&thread).await;let new=app.core.accounts().storage_observation_for("owner").await.unwrap();
-    assert_eq!(old.owner().created_at,new.owner().created_at);assert_ne!(old,new);assert!(old.is_revoked());gate.release();assert_eq!(request.await.unwrap()["ok"],false);clear(&app);
-    let count=calls(&app).len();assert_eq!(sender(&app,&thread,&selection).await["ok"],false);assert_eq!(calls(&app).len(),count);
-    assert_eq!(sender(&app,&thread,&fresh).await["ok"],true);
+    // Keep the already-received old reply held until the replacement has the
+    // exact same persisted metadata but a distinct genuine Accounts generation.
+    lifecycle_step("remove original owner",app.core.accounts().remove("owner")).await.unwrap();
+    lifecycle_step("add replacement owner",app.core.accounts().add(NewAccount::new("profile_fixture").id("owner"))).await.unwrap();
+    lifecycle_step("restore equal birth",app.read(move|db| {
+        db.conn().execute("UPDATE account SET created_at=?1 WHERE account_id='owner'",[created]).map_err(ch_db::Error::from)?;Ok(())
+    })).await.unwrap();
+    let new=lifecycle_step("observe replacement owner",app.core.accounts().storage_observation_for("owner")).await.unwrap();
+    assert_eq!(old.owner().created_at,new.owner().created_at);assert_ne!(old,new);assert!(old.is_revoked());
+    gate.release();assert_eq!(lifecycle_step("reject original reply",request).await.unwrap()["ok"],false);clear(&app);
+    // History registration and the fresh profile call are independent of the
+    // closed old callback. Their failures can now report without trapping it.
+    let fresh=lifecycle_step("seed replacement History context",seed(&app,&thread)).await;
+    assert_ne!(selection["ownerContext"],fresh["ownerContext"]);
+    let count=calls(&app).len();assert_eq!(lifecycle_step("refuse old History selection",sender(&app,&thread,&selection)).await["ok"],false);
+    assert_eq!(calls(&app).len(),count);
+    let result=lifecycle_step("read replacement sender",sender(&app,&thread,&fresh)).await;assert_eq!(result["ok"],true,"{result}");
+    lifecycle_step("shutdown replacement fixture",app.shutdown()).await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn received_profile_reply_cannot_adopt_a_stopped_and_restarted_run() {
+    let (_root,app,_thread,_selection)=fixture("good").await;
     let gate=checkpoint(&app,"profile_reply");let request=pending_own(app.clone());gate.reached().await;
-    app.core.host().stop_account("profile_fixture","owner").await.unwrap();app.core.accounts().start("owner").await.unwrap();
-    gate.release();assert_eq!(request.await.unwrap()["ok"],false);clear(&app);assert_eq!(own(&app).await["ok"],true);app.shutdown().await;
+    lifecycle_step("stop original run",app.core.host().stop_account("profile_fixture","owner")).await.unwrap();
+    lifecycle_step("restart account",app.core.accounts().start("owner")).await.unwrap();
+    gate.release();assert_eq!(lifecycle_step("reject original run reply",request).await.unwrap()["ok"],false);clear(&app);
+    let result=lifecycle_step("read fresh run",own(&app)).await;assert_eq!(result["ok"],true,"{result}");
+    lifecycle_step("shutdown restarted fixture",app.shutdown()).await;
+}
+
+#[test]
+fn checkpoint_owner_unwind_releases_actual_blocked_callback_even_with_other_gate_references() {
+    let gate=Arc::new(Gate::default());let observed=gate.clone();let callback=gate.clone();
+    let checkpoint=Checkpoint {gate};let (send,receive)=std::sync::mpsc::channel();
+    let worker=std::thread::spawn(move|| {callback.hold();let _=send.send(());});
+    let deadline=std::time::Instant::now()+Duration::from_secs(5);
+    while observed.count.load(Ordering::SeqCst)==0 && std::time::Instant::now()<deadline {std::thread::sleep(Duration::from_millis(1));}
+    assert_eq!(observed.count.load(Ordering::SeqCst),1,"actual callback must enter before the synthetic failure");
+    assert!(matches!(receive.try_recv(),Err(std::sync::mpsc::TryRecvError::Empty)));
+    let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(move|| {
+        let _checkpoint=checkpoint;panic!("synthetic failure while the real checkpoint callback is held");
+    }));
+    assert!(result.is_err());receive.recv_timeout(Duration::from_secs(5)).expect("checkpoint guard must release the actual callback on unwind");
+    worker.join().unwrap();assert!(*observed.open.lock().unwrap());
 }
 
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
