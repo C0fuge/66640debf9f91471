@@ -29,6 +29,10 @@ mod managed_admission;
 #[cfg(target_os="linux")]
 mod managed_dispatch;
 #[cfg(target_os="linux")]
+mod native_source_observation;
+#[cfg(target_os="linux")]
+pub(crate) use native_source_observation::NativeSourceObservation;
+#[cfg(target_os="linux")]
 pub(crate) use managed_dispatch::{ManagedPermit,Completion as ManagedCompletion};
 pub use text_admission::{TextAdmissionError, TextAdmissionLifetime, TextAdmissionTarget};
 #[cfg(target_os = "linux")]

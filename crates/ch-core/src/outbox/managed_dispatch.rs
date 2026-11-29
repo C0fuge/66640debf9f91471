@@ -26,7 +26,7 @@ impl WireGrant {
 
 #[derive(Clone)]
 struct Attempt {
-    id:i64,nonce:String,source:i64,fingerprint:String,row:OutboxRow,
+    id:i64,nonce:String,source:i64,stage:String,fingerprint:String,row:OutboxRow,
     owner:AccountRow,producer_nonce:String,releases_source:bool,
     origin:LogicalOwnerObservation,
 }
@@ -72,10 +72,19 @@ pub(super) fn local_failure(inner:&Inner,row:OutboxRow,source:i64,ticket:NativeP
 
 // Held by the actual native Pending/late-response observer, independently of
 // RPC callers and Outbox task cancellation. Contains no Core/Outbox/FD/lease.
-pub(crate) struct Completion { proofs:ManagedProofWriter,attempt:Attempt,publisher:Publisher,ticket:NativeProofTicket }
+pub(crate) struct Completion {
+    proofs:ManagedProofWriter,attempt:Attempt,publisher:Publisher,ticket:NativeProofTicket,
+    producer:NativeProducer,target:crate::managed_sources::OwnerBarriers,
+}
+#[derive(Debug)]
+struct MatchingNativeReceipt {source:i64,dispatch:i64,nonce:String,digest:String,message:String}
+#[derive(Debug)]
+struct Settlement {changes:Vec<OutboxChange>,matched:Option<MatchingNativeReceipt>}
+impl Settlement {fn unchanged()->Self {Self {changes:vec![],matched:None}}}
 impl Completion {
     pub(crate) fn timeout(&self) {
-        Self {proofs:self.proofs.clone(),attempt:self.attempt.clone(),publisher:self.publisher.clone(),ticket:self.ticket.clone()}
+        Self {proofs:self.proofs.clone(),attempt:self.attempt.clone(),publisher:self.publisher.clone(),ticket:self.ticket.clone(),
+            producer:self.producer.clone(),target:self.target.clone()}
             .failure("unknown","native file reply timed out");
     }
     pub(crate) fn no_wire(self) {self.failure("no_wire","native frame was definitely not queued");}
@@ -90,18 +99,34 @@ impl Completion {
             Ok(message)=>message,
             Err(_)=>{self.failure("unknown","native file response did not match its canonical request");return;}
         };
-        let attempt=self.attempt;let publisher=self.publisher;
+        let attempt=self.attempt;let original=attempt.clone();let publisher=self.publisher;
+        let producer=self.producer;let target=self.target;
         let receipt=self.proofs.submit_native(self.ticket,move|scope|settle(scope,&attempt,&message,&digest));
         if let Ok(receipt)=receipt {
-            // DB work is ALREADY admitted and counted before this future exists.
+            // Actual DB work is already counted. Only this correlated native
+            // observer joins the original promise with its known FULL result.
             tokio::spawn(async move {
                 let result=receipt.await;
                 #[cfg(test)]
                 if !matches!(&result,Ok(Ok(Ok(_)))) {eprintln!("native managed proof did not commit: {result:?}");}
-                if let Ok(Ok(Ok(changes)))=result {for change in changes {publisher.publish(change);}}
+                if let Ok(Ok(Ok(settled)))=result {
+                    if let Some(matched)=settled.matched
+                        && original.releases_source && producer.releases_source()
+                        && producer.nonce()==original.producer_nonce && matched.source==original.source
+                        && matched.dispatch==original.id && matched.nonce==original.nonce {
+                            let observed=super::NativeSourceObservation {
+                                stage:original.stage,source:matched.source,dispatch:matched.dispatch,
+                                dispatch_nonce:matched.nonce,fingerprint:original.fingerprint,client:original.row.client_id,
+                                producer,response_digest:matched.digest,message:matched.message,
+                            };
+                            let _=target.observe_native(observed);
+                    }
+                    for change in settled.changes {publisher.publish(change);}
+                }
             });
         }
     }
+
     fn failure(self,state:&'static str,reason:&'static str) {
         let attempt=self.attempt;let publisher=self.publisher;
         let receipt=self.proofs.submit_native(self.ticket,move|scope|->Result<Vec<OutboxChange>> {
@@ -155,13 +180,13 @@ fn validated_message(attempt:&Attempt,value:&serde_json::Value)->Result<ch_proto
 }
 
 fn settle(scope:&ManagedProofTransaction<'_,'_>,attempt:&Attempt,message:&ch_protocol::dto::Message,
-    digest:&str)->Result<Vec<OutboxChange>> {
+    digest:&str)->Result<Settlement> {
     let tx=scope.transaction();
-    let Some(row)=matching_attempt(tx,attempt)? else {return Ok(vec![]);};
+    let Some(row)=matching_attempt(tx,attempt)? else {return Ok(Settlement::unchanged());};
     let ids=vec![message.id.clone()];
     let state:String=tx.query_row("SELECT state FROM managed_dispatch WHERE id=?1",[attempt.id],|r|r.get(0))
         .map_err(ch_db::Error::from)?;
-    if !matches!(state.as_str(),"exposed"|"unknown"|"positive") {return Ok(vec![]);}
+    if !matches!(state.as_str(),"exposed"|"unknown"|"positive") {return Ok(Settlement::unchanged());}
     if state=="positive" {
         let (stored_ids,stored_digest):(Option<String>,Option<String>)=tx.query_row(
             "SELECT result_ids_json,response_digest FROM managed_dispatch WHERE id=?1",[attempt.id],|r|Ok((r.get(0)?,r.get(1)?)))
@@ -169,20 +194,20 @@ fn settle(scope:&ManagedProofTransaction<'_,'_>,attempt:&Attempt,message:&ch_pro
         if stored_ids.as_deref()!=Some(serde_json::to_string(&ids)?.as_str()) || stored_digest.as_deref()!=Some(digest) {
             return Err(OutboxError::AdmissionConflict);
         }
-        return Ok(vec![]);
+        return Ok(Settlement::unchanged());
     }
     let mut changes=Vec::new();
     // Handle already-adopted exact Sent BEFORE the ordinary Sending-only guard.
     if row.state==outbox_state::SENT {
-        if row.result_message_ids.as_ref()!=Some(&ids) {return Ok(vec![]);}
+        if row.result_message_ids.as_ref()!=Some(&ids) {return Ok(Settlement::unchanged());}
     } else if row.state==outbox_state::SENDING || (row.state==outbox_state::FAILED
         && row.last_error.as_ref().is_some_and(|error|error["data"]["reason"]=="outcome_unknown")) {
-        let Some(echo_id)=row.echo_message_id else {return Ok(vec![]);};
-        let Some(mut echo)=ch_db::get_message_by_id(tx,echo_id)? else {return Ok(vec![]);};
-        let Some(conversation)=ch_db::get_conversation_by_id(tx,echo.conversation_id)? else {return Ok(vec![]);};
+        let Some(echo_id)=row.echo_message_id else {return Ok(Settlement::unchanged());};
+        let Some(mut echo)=ch_db::get_message_by_id(tx,echo_id)? else {return Ok(Settlement::unchanged());};
+        let Some(conversation)=ch_db::get_conversation_by_id(tx,echo.conversation_id)? else {return Ok(Settlement::unchanged());};
         if conversation.account_id!=row.account_id || conversation.chat_id!=row.chat_id
-            || echo.topic_id!=row.topic_id || conversation.is_gone {return Ok(vec![]);}
-        if echo.message_id!=format!("local:{}",row.client_id) && echo.message_id!=message.id {return Ok(vec![]);}
+            || echo.topic_id!=row.topic_id || conversation.is_gone {return Ok(Settlement::unchanged());}
+        if echo.message_id!=format!("local:{}",row.client_id) && echo.message_id!=message.id {return Ok(Settlement::unchanged());}
         let original_echo=echo.clone();
         tx.execute_batch("SAVEPOINT managed_native_projection").map_err(ch_db::Error::from)?;
         let projected=(||->Result<Vec<OutboxChange>> {
@@ -219,7 +244,7 @@ fn settle(scope:&ManagedProofTransaction<'_,'_>,attempt:&Attempt,message:&ch_pro
                 changes=projection_unavailable(tx,&row,&original_echo)?;
             },
         }
-    } else {return Ok(vec![]);}
+    } else {return Ok(Settlement::unchanged());}
     // Delivery is independent of physical source closure. Older live peers may
     // send successfully without promising that all source readers have settled.
     tx.execute("UPDATE managed_dispatch SET state=?5,result_ids_json=?2,response_digest=?3,
@@ -230,7 +255,21 @@ fn settle(scope:&ManagedProofTransaction<'_,'_>,attempt:&Attempt,message:&ch_pro
             rusqlite::params![attempt.source,attempt.id,now_millis()]).map_err(ch_db::Error::from)?;
     }
     if attempt.origin.is_revoked() {return Err(OutboxError::AdmissionConflict);}
-    Ok(changes)
+    // Descriptive readback, not a Source/FD-close factory. A successful native
+    // observation with failed canonical projection cannot supply this match.
+    let matched=if attempt.releases_source {
+        let current=ch_db::get_outbox(tx,row.id)?.ok_or(OutboxError::AdmissionConflict)?;
+        let exact:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM managed_source s JOIN managed_dispatch d ON d.id=s.settled_dispatch_id
+            WHERE s.id=?1 AND s.state='retained' AND d.id=?2 AND d.source_id=s.id AND d.nonce=?3
+              AND d.state='positive' AND d.source_release='on_success' AND d.response_digest=?4 AND d.result_ids_json=?5)",
+            rusqlite::params![attempt.source,attempt.id,attempt.nonce,digest,serde_json::to_string(&ids)?],|r|r.get(0))
+            .map_err(ch_db::Error::from)?;
+        if exact && current.state==outbox_state::SENT && current.result_message_ids.as_ref()==Some(&ids) {
+            Some(MatchingNativeReceipt {source:attempt.source,dispatch:attempt.id,nonce:attempt.nonce.clone(),
+                digest:digest.into(),message:message.id.clone()})
+        } else {None}
+    } else {None};
+    Ok(Settlement {changes,matched})
 }
 
 
@@ -384,13 +423,13 @@ pub(super) async fn dispatch(inner:Arc<Inner>,row:OutboxRow,input:SourceInput,
             && !ch_db::get_topic(tx,target.id,topic)?.is_some_and(|topic|!topic.closed && !topic.is_gone)
         {return Err(OutboxError::AdmissionConflict);}
         if stop.is_cancelled() || !native.live() {return Err(OutboxError::ManagedUnavailable);}
-        Ok(Attempt {id,nonce,source,fingerprint,row:current,owner,producer_nonce:native.nonce().into(),
+        Ok(Attempt {id,nonce,source,stage:identity.manifest().stage_id.clone(),fingerprint,row:current,owner,producer_nonce:native.nonce().into(),
             releases_source:native.releases_source(),origin:native.origin()})
     }).await.map_err(|_|OutboxError::ManagedUnavailable)??;
     let publisher=Publisher::for_row(&inner,&row);
-    let permit=ManagedPermit {grant:WireGrant {input,producer,params:row.params,stopped},
-        completion:Completion {proofs:context.sources.proofs().clone(),attempt,ticket,
-            publisher}};
+    let completion=Completion {proofs:context.sources.proofs().clone(),attempt,ticket,publisher,
+        producer:producer.clone(),target:context.sources.owner_barriers()};
+    let permit=ManagedPermit {grant:WireGrant {input,producer,params:row.params,stopped},completion};
     #[cfg(test)]
     {
         let checkpoint=inner.managed_checkpoint.lock().unwrap().clone();

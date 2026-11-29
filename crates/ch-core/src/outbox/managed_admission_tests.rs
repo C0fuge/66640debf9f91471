@@ -554,6 +554,7 @@ async fn actual_older_and_unpromised_native_peers_deliver_without_a_source_relea
     assert!(f.stage().join("bytes").exists());
     assert!(matches!(f.core.accounts().remove("owner").await,Err(RuntimeError::SourceInUse)));
     assert!(matches!(f.outbox.retry(item.id),Err(OutboxError::ManagedUnavailable)));
+    assert_eq!(f.core.managed_sources().owner_barriers().native_observations_for_test(),0);
     f.close().await;
     }
 }
@@ -571,7 +572,8 @@ async fn actual_native_wrong_destination_and_malformed_success_never_certify_sou
         assert!(f.stage().join("bytes").exists());
         assert!(matches!(f.core.accounts().remove("owner").await,Err(RuntimeError::SourceInUse)));
         assert!(matches!(f.outbox.retry(item.id),Err(OutboxError::ManagedUnavailable)));
-        f.close().await;
+        assert_eq!(f.core.managed_sources().owner_barriers().native_observations_for_test(),0);
+    f.close().await;
     }
 }
 
@@ -669,6 +671,9 @@ async fn actual_native_observer_settles_after_outbox_shutdown_aborts_its_rpc_wai
     wait_native_state(&f,item.id,OutboxState::Sent).await;wait_attempt_state(&f,"positive").await;
     assert_eq!(std::fs::read(f.temp.path().join("wire")).unwrap(),before);
     assert_eq!(f.count("managed_dispatch"),1);assert_eq!(f.count("message"),1);
+    native_observation_tests::observed(&f).await;
+    assert_eq!(f.count("managed_source"),1);
+    assert_eq!(std::fs::read(f.stage().join("bytes")).unwrap(),b"synthetic bytes");
     f.close().await;
 }
 
@@ -685,6 +690,7 @@ async fn actual_native_process_exit_never_certifies_helper_scope_or_replays_a_so
     assert!(f.stage().join("bytes").exists());
     assert!(matches!(f.core.accounts().remove("owner").await,Err(RuntimeError::SourceInUse)));
     assert!(matches!(f.outbox.retry(item.id),Err(OutboxError::ManagedUnavailable)));
+    assert_eq!(f.core.managed_sources().owner_barriers().native_observations_for_test(),0);
     f.close().await;
 }
 
@@ -1602,7 +1608,8 @@ async fn actual_native_observation_survives_canonical_sql_refusal_without_replay
         f.outbox.start().unwrap();tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(std::fs::read(f.temp.path().join("wire")).unwrap(),before);assert_eq!(f.count("managed_dispatch"),1);
         assert!(matches!(f.outbox.retry(item.id),Err(OutboxError::ManagedUnavailable)));
-        f.close().await;
+        assert_eq!(f.core.managed_sources().owner_barriers().native_observations_for_test(),0);
+    f.close().await;
     }
 }
 
@@ -1626,3 +1633,6 @@ mod storage_failure_tests;
 
 #[path = "managed_ready_discard_tests.rs"]
 mod ready_discard_tests;
+
+#[path = "managed_native_observation_tests.rs"]
+mod native_observation_tests;

@@ -12,6 +12,7 @@ struct Record {
     id: Option<i64>,
     identity: Option<StageIdentity>,
     dispatched: bool,
+    native:Option<crate::outbox::NativeSourceObservation>,
 }
 
 #[derive(Default)]
@@ -33,6 +34,19 @@ struct Closing { original:AccountStorageObservation, anchor:Option<AccountRootId
 pub(crate) struct OwnerBarriers(Arc<Mutex<State>>,Arc<PrivateByteCatalog>);
 
 impl OwnerBarriers {
+    pub(crate) fn observe_native(&self,observed:crate::outbox::NativeSourceObservation)->Result<(),Error> {
+        let mut state=self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.stopped {return Err(Error::Closed);}
+        let record=state.records.get_mut(observed.stage()).ok_or(Error::Conflict)?;
+        if !record.dispatched || record.native.is_some()
+            || !record.id.zip(record.identity.as_ref()).is_some_and(|(id,identity)|observed.matches_source(id,identity,&record.owner))
+        {return Err(Error::Conflict);}
+        record.native=Some(observed);Ok(())
+    }
+    #[cfg(test)]
+    pub(crate) fn native_observations_for_test(&self)->usize {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).records.values().filter(|record|record.native.is_some()).count()
+    }
     // Negative-only handoff from actual owned retirement. Never removes a Source
     // or authorizes reads/dispatch, and overflow closes rather than loses denies.
     pub(crate) fn retain_unknown(&self,binding:&crate::runtime::AccountStorageBinding,stage:&str) {
@@ -52,7 +66,7 @@ impl OwnerBarriers {
         let stage=state.records.iter().find_map(|(stage,record)|record.identity.as_ref()
             .filter(|identity|identity.manifest().client_id==client).map(|_|stage.clone())).ok_or(Error::Conflict)?;
         let record=state.records.get(&stage).ok_or(Error::Conflict)?;
-        if record.dispatched || record.owner.is_revoked() || state.closing.contains_key(record.owner.namespace()) {
+        if record.dispatched || record.native.is_some() || record.owner.is_revoked() || state.closing.contains_key(record.owner.namespace()) {
             return Err(Error::Busy);
         }
         let input=SourceInput {barriers:self.clone(),stage:stage.clone(),owner:record.owner.clone(),
@@ -252,13 +266,13 @@ impl Reservation {
             }
             return Err(Error::Conflict);
         }
-        state.records.insert(self.stage.clone(),Record {owner:self.owner.clone(),id:Some(id),identity:Some(identity),dispatched:false});
+        state.records.insert(self.stage.clone(),Record {owner:self.owner.clone(),id:Some(id),identity:Some(identity),dispatched:false,native:None});
         self.settled=true;Ok(())
     }
     pub(crate) fn quarantine(&mut self,identity:Option<StageIdentity>) {
         if let Some(shared)=self.state.upgrade() {
             shared.lock().unwrap_or_else(PoisonError::into_inner).records.entry(self.stage.clone())
-                .or_insert_with(||Record {owner:self.owner.clone(),id:None,identity,dispatched:true});
+                .or_insert_with(||Record {owner:self.owner.clone(),id:None,identity,dispatched:true,native:None});
             self.settled=true;
         }
     }
@@ -271,7 +285,7 @@ impl Drop for Reservation {
             let mut state=shared.lock().unwrap_or_else(PoisonError::into_inner);
             if !self.settled {
                 state.records.entry(self.stage.clone()).or_insert_with(||Record {
-                    owner:self.owner.clone(),id:None,identity:None,dispatched:true,
+                    owner:self.owner.clone(),id:None,identity:None,dispatched:true,native:None,
                 });
             }
             if state.pending.get(&self.stage)==Some(&self.owner) { state.pending.remove(&self.stage); }
@@ -290,7 +304,7 @@ impl SourceInput {
     pub(crate) fn id(&self) -> i64 {self.id}
     pub(crate) fn publish<R>(self,publish:impl FnOnce()->R) -> Result<R,Error> {
         let state=self.barriers.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let matches=state.records.get(&self.stage).is_some_and(|record|record.dispatched
+        let matches=state.records.get(&self.stage).is_some_and(|record|record.dispatched && record.native.is_none()
             && record.id==Some(self.id) && record.owner==self.owner && record.identity.as_ref()==Some(&self.identity));
         if state.stopped || self.owner.is_revoked()
             || state.closing.contains_key(self.owner.namespace()) || !matches {return Err(Error::Closed);}
