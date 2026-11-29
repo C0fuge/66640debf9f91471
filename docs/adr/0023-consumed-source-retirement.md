@@ -227,3 +227,16 @@ here. Physical tests include real descriptor probes, 300 native send/GC cycles,
 monotonic historical operation IDs, preserved unrelated Ready data and injected
 physical failures. Full cloud verification and further concurrency/failure review
 are still required before any production promotion.
+
+### First physical gate and next concrete checks
+
+Gate46303953808 compiled the complete Source coordinator and passed UI/Python/
+Chromium plus all unrelated workspace targets. Four Core tests failed because
+the newly extended synthetic peer incorrectly assumed messages.send_file carries
+a client_id. The pinned real parameter struct deliberately has no such field.
+Correct the isolated fixture to select actual exposure by the original path and
+read its real retained client identity; no protocol change or weakened assertion.
+Also add actual four-source batching under a held reader, extra-consumer veto,
+lost cleanup waiter/cancelled shutdown and post-pause stop rechecks. Waiting for
+cleanup in tests includes a real capacity observation so a registry read cannot
+pretend the final exclusion/parent descriptors have already closed.

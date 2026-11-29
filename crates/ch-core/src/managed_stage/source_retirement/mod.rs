@@ -30,7 +30,11 @@ impl StagePublisher {
                     return Err(Error::TargetChanged);
                 }
                 self.protection.check(&owner)?;drop(catalog.read_excluded(&excluded)?);
-                self.source_at(phase)
+                self.source_at(phase)?;
+                if self.jobs.stopped().is_cancelled() || !original.current() || !self.issuer.current(&owner.observation()) {
+                    return Err(Error::TargetChanged);
+                }
+                self.protection.check(&owner)?;drop(catalog.read_excluded(&excluded)?);Ok(())
             };
             live("excluded")?;
             let proof=VerifiedStageBinding::verify_source_excluded(&owner,original.identity(),&excluded,|_|live("verify"))?;

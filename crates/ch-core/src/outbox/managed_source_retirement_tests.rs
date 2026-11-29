@@ -10,7 +10,10 @@ async fn cleaned(f:&Fixture,stage:&str) {
  tokio::time::timeout(Duration::from_secs(10),async {
   loop {
    let db=f.core.open_db().unwrap();let exists:bool=db.conn().query_row("SELECT EXISTS(SELECT 1 FROM managed_source WHERE stage_id=?1)",[stage],|r|r.get(0)).unwrap();
-   if !exists && f.core.managed_sources().census().1==0 {break;}
+   if !exists && f.core.managed_sources().census().1==0 {
+    let owner=f.core.accounts().storage_binding_for("owner").await.unwrap();
+    if f.core.stage_publisher().check_capacity(&owner,1).await.is_ok() {break;}
+   }
    assert!(!f.core.storage_failed(),"actual Source cleanup entered negative control state");tokio::time::sleep(Duration::from_millis(5)).await;
   }
  }).await.unwrap();
@@ -98,4 +101,77 @@ async fn actual_source_physical_failures_keep_original_negative_lineage_and_all_
   assert!(matches!(f.outbox.retry(item.id),Err(OutboxError::ManagedUnavailable)|Err(OutboxError::NotFound(_))));
   f.close().await;drop(directory);
  }
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn parallel_native_batch_waits_for_actual_reader_quiescence_and_reclaims_each_original_once() {
+ let f=Fixture::with_mode(true,Some("cycles")).await;let directory=bound(&f).await;
+ let legacy:Manifest=serde_json::from_slice(&std::fs::read(f.stage().join("manifest.json")).unwrap()).unwrap();
+ let mut stages=Vec::new();
+ for n in 1..=4u32 {
+  let stage=format!("{n:032x}");let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
+  f.core.stage_publisher().copy(binding,crate::managed_stage::CopyDescription {stage_id:stage.clone(),scope:legacy.scope.clone(),
+   created:1,name:"batch.bin".into(),size:15,limit:1024},memory_copy(b"synthetic bytes"),|_|Ok(())).await.unwrap();stages.push(stage);
+ }
+ let readers=f.core.stage_mutations().read_scope().unwrap();let held=std::fs::File::open(f.stage().join("bytes")).unwrap();
+ let mut items=Vec::new();
+ for stage in &stages {
+  let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
+  let claim=VerifiedStageBinding::verify_ready(&binding,stage,1024,|_|Ok(())).unwrap()
+   .claim(Intent {caption:"batch".into(),as_file:true,spoiler:false}).unwrap();
+  items.push(f.outbox.enqueue_managed_file_checked(claim).await.unwrap());
+ }
+ for item in &items {wait_native_state(&f,item.id,OutboxState::Sent).await;}
+ assert_eq!(f.count("managed_source"),4);assert_eq!(f.count("managed_sent_receipt"),4);
+ for stage in &stages {assert!(f.core.host().config().upload_dir("owner").join(stage).join("bytes").exists());}
+ drop(held);drop(readers);
+ for stage in &stages {cleaned(&f,stage).await;}
+ assert_eq!(f.count("managed_source"),0);assert_eq!(f.count("managed_sent_receipt"),4);assert_eq!(f.count("message"),4);
+ assert_eq!(f.count("managed_stage_publication"),1);assert_eq!(f.core.managed_sources().catalog().view().inode_count(),2);
+ assert_eq!(std::fs::read_to_string(f.temp.path().join("wire.events")).unwrap().lines().count(),4);
+ f.close().await;drop(directory);
+}
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn another_actual_consumer_slot_vetoes_cleanup_until_it_is_really_removed() {
+ let f=Fixture::with_mode(true,Some("cycles")).await;let directory=bound(&f).await;
+ let readers=f.core.stage_mutations().read_scope().unwrap();let held=std::fs::File::open(f.stage().join("bytes")).unwrap();
+ let item=f.outbox.enqueue_managed_file_checked(f.claim().await).await.unwrap();wait_native_state(&f,item.id,OutboxState::Sent).await;
+ let db=f.core.open_db().unwrap();
+ db.conn().execute("UPDATE message SET ext_json=json_object('another_path',?1)",[f.stage().join("bytes").to_str()]).unwrap();
+ let (send,seen)=oneshot::channel();let send=Mutex::new(Some(send));
+ f.core.stage_publisher().source_checkpoint_for_test(Arc::new(move|phase| {
+  if phase=="alias_probe" && let Some(send)=send.lock().unwrap().take() {let _=send.send(());}Ok(())
+ }));
+ drop(held);drop(readers);tokio::time::timeout(Duration::from_secs(10),seen).await.unwrap().unwrap();
+ // Wait until the actual attempted selection has been returned as the same
+ // live observation; this is a veto, never a fabricated close outcome.
+ native_observation_tests::observed(&f).await;
+ assert_eq!(f.count("managed_source"),1);assert_eq!(f.count("managed_source_retirement"),0);
+ assert_eq!(std::fs::read(f.stage().join("bytes")).unwrap(),b"synthetic bytes");
+ db.conn().execute("UPDATE message SET ext_json=NULL",[]).unwrap();drop(db);cleaned(&f,STAGE).await;
+ assert_eq!(f.count("managed_sent_receipt"),1);f.close().await;drop(directory);
+}
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn lost_cleanup_waiter_and_cancelled_shutdown_keep_real_kernel_and_fds_until_actual_work_finishes() {
+ let f=Fixture::with_mode(true,Some("cycles")).await;let directory=bound(&f).await;
+ let readers=f.core.stage_mutations().read_scope().unwrap();let held=std::fs::File::open(f.stage().join("bytes")).unwrap();
+ let item=f.outbox.enqueue_managed_file_checked(f.claim().await).await.unwrap();wait_native_state(&f,item.id,OutboxState::Sent).await;
+ let original=tokio::time::timeout(Duration::from_secs(10),async {
+  loop {if let Ok(Some(original))=f.core.managed_sources().owner_barriers().take_retirement(0) {break original;}tokio::task::yield_now().await;}
+ }).await.unwrap();
+ drop(held);drop(readers);
+ let (release,hook,reached)=pause("before_bytes_unlink");
+ f.core.stage_publisher().source_checkpoint_for_test(Arc::new(move|phase|{hook(phase);Ok(())}));
+ let publisher=f.core.stage_publisher().clone();let bus=f.core.bus().clone();
+ let caller=tokio::spawn(async move {publisher.retire_source(original,bus).await;});
+ tokio::time::timeout(Duration::from_secs(10),reached).await.unwrap().unwrap();
+ caller.abort();assert!(caller.await.unwrap_err().is_cancelled());drop(directory);
+ assert!(DataDirectoryLock::acquire(f.temp.path()).is_err());
+ let mut shutdown=Box::pin(f.core.shutdown());assert!(tokio::time::timeout(Duration::from_millis(40),&mut shutdown).await.is_err());drop(shutdown);
+ assert!(DataDirectoryLock::acquire(f.temp.path()).is_err());assert!(f.stage().join("bytes").exists());
+ release.release();
+ tokio::time::timeout(Duration::from_secs(10),f.core.shutdown()).await.unwrap();
+ assert_eq!(f.count("managed_source_retained"),1);assert_eq!(f.count("managed_source"),1);assert_eq!(f.count("managed_sent_receipt"),1);
+ assert!(f.stage().join("bytes").exists(),"a stop during the actual paused edge is rechecked before unlink");
+ let next=DataDirectoryLock::acquire(f.temp.path()).unwrap();drop(next);f.close().await;
 }
