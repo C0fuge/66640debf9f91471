@@ -111,6 +111,14 @@ impl PublicationIdentity {
         if Self::from_persisted_json(&recorded)?!=*self {return Err(Error::Integrity);}
         Ok(())
     }
+    // Descriptive comparison against actual fresh metadata; not an IO grant.
+    pub(super) fn matches_capacity(&self,charge:&super::catalog::quota::PhysicalCharge)->bool {
+        let mut current=charge.manifest.clone();
+        if matches!(current.phase,Phase::Discarded) {return false;}
+        current.phase=Phase::Ready;
+        self.0.manifest==current && self.path()==charge.path.as_path() && self.0.manifest.fingerprint==charge.fingerprint
+            && self.0.namespace.iter().zip(charge.namespace).all(|(old,now)|old.dev==now.dev && old.ino==now.ino)
+    }
     pub(crate) fn manifest(&self)->&Manifest {&self.0.manifest}
     pub(crate) fn path(&self)->&Path {Path::new(&self.0.path)}
     fn validate(&self)->Result<()> {

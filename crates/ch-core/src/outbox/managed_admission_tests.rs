@@ -1642,3 +1642,6 @@ mod native_observation_tests;
 
 #[path = "managed_sent_history_tests.rs"]
 mod sent_history_tests;
+
+#[path = "managed_capacity_tests.rs"]
+mod capacity_tests;

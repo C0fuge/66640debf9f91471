@@ -9,6 +9,7 @@ mod origins;
 mod scan;
 mod inputs;
 mod retirement;
+pub(in crate::managed_stage) mod quota;
 pub(crate) use inputs::ExternalInputs;
 #[cfg(test)]
 mod tests;

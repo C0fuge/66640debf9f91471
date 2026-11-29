@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 mod aliases;
 mod retirement_check;
+mod capacity;
 #[cfg(test)]
 type AliasCheckpoint=Arc<dyn Fn(&str)+Send+Sync>;
 #[cfg(test)]
@@ -16,15 +17,20 @@ pub(super) type RetirementCheckpoint=Arc<dyn Fn(&str)->Result<()>+Send+Sync>;
 /// Protected publication never substitutes a live verifier or reader closure.
 #[derive(Clone)]
 pub struct StagePublisher {
+    pub(super) allocations:Arc<std::sync::Mutex<()>>,
     pub(super) issuer:HostStorageView,pub(super) jobs:Arc<OwnedJobs>,pub(super) proofs:ManagedProofWriter,pub(super) protection:ProtectedInputs,
     #[cfg(test)] alias_checkpoint:Arc<std::sync::Mutex<Option<AliasCheckpoint>>>,
     #[cfg(test)] pub(super) retirement_checkpoint:Arc<std::sync::Mutex<Option<RetirementCheckpoint>>>,
 }
 
+// Struct field order keeps any input descriptor alive inside actual accounting
+// on every early return, including a lost caller or a failed preflight.
+struct CountedInput<I> {input:I,_readers:super::StageReadScope}
+
 pub(super) enum PublicationWriteError {Refused(Error),Unknown}
 impl StagePublisher {
     pub(crate) fn for_core(issuer:HostStorageView,jobs:Arc<OwnedJobs>,proofs:ManagedProofWriter,protection:ProtectedInputs)->Self {
-        Self {issuer,jobs,proofs,protection,#[cfg(test)] alias_checkpoint:Default::default(),
+        Self {allocations:Default::default(),issuer,jobs,proofs,protection,#[cfg(test)] alias_checkpoint:Default::default(),
             #[cfg(test)] retirement_checkpoint:Default::default()}
     }
 
@@ -33,15 +39,18 @@ impl StagePublisher {
     /// Create one actual new copy on Core's counted blocking worker. No binding,
     /// input descriptor or flock escapes in the returned metadata.
     pub async fn copy<I,C>(&self,binding:AccountStorageBinding,description:CopyDescription,
-        mut input:I,mut checkpoint:C)->Result<Manifest>
+        input:I,mut checkpoint:C)->Result<Manifest>
     where I:CopyInput,C:FnMut(u64)->Result<()>+Send+'static {
         if !self.issuer.current(&binding.observation()) {return Err(Error::TargetChanged);}
         self.protection.check(&binding)?;
         let issuer=self.issuer.clone();let stopped=self.jobs.stopped();let journal=self.clone();
         self.jobs.run(move|| {
             if stopped.is_cancelled() || !issuer.current(&binding.observation()) {return Err(Error::TargetChanged);}
+            let _allocation=journal.allocations.try_lock().map_err(|_|Error::Busy)?;
+            let mut counted=CountedInput {input,_readers:binding.stage_mutations()?.read_scope()?};
             journal.preflight(&binding,&description.stage_id)?;
-            super::copy::copy_ready_stage(&binding,description,&mut input,|count| {
+            journal.capacity_owned(&binding,description.size)?;
+            super::copy::copy_ready_stage(&binding,description,&mut counted.input,|count| {
                 if stopped.is_cancelled() {return Err(Error::Cancelled);}
                 checkpoint(count)
             },|dir,manifest|journal.record(&binding,dir,manifest))

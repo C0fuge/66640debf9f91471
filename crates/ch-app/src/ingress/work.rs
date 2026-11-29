@@ -112,6 +112,12 @@ impl Service {
             Ok((slot, guard))
         })
         .await?;
+        let binding=self.core.accounts().storage_binding_for(&owner.account_id).await?;
+        if binding.owner().plugin_id!=owner.plugin_id || binding.owner().created_at!=owner.created_at {
+            return Err(Failure::Conflict);
+        }
+        self.core.stage_publisher().check_capacity(&binding,1).await.map_err(|_|Failure::Conflict)?;
+        drop(binding); // No storage binding is retained by the user dialog.
         let provider = lock(&self.provider).clone().ok_or(Failure::Unsupported)?;
         let mut l = lock(&self.ledger);
         if let Some(v) = existing(&l)? {
@@ -361,6 +367,13 @@ impl Job {
             })
             .await
             .map_err(|_| fs::Error::Storage)??;
+            let binding=self.s.core.accounts().storage_binding_for(&self.owner.account_id).await
+                .map_err(|_|fs::Error::TargetChanged)?;
+            if binding.owner().plugin_id!=self.owner.plugin_id || binding.owner().created_at!=self.owner.created_at {
+                return Err(fs::Error::TargetChanged.into());
+            }
+            self.s.core.stage_publisher().check_capacity(&binding,1).await?;
+            drop(binding); // The actual bounded capacity job has closed all its FDs.
             let (tx, rx) = tokio::sync::oneshot::channel();
             // The callback holds only the channel, never an app, task, fd, or directory lease.
             self.check(&life)?;

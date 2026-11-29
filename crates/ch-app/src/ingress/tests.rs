@@ -1108,3 +1108,17 @@ async fn critical_live_journal_refusal_is_sticky_visible_and_never_unlinks_or_ac
     assert_eq!(app.core.open_db().unwrap().conn().query_row("SELECT count(*) FROM managed_ready_receipt",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     app.shutdown().await;
 }
+
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn missing_protected_copy_does_not_free_a_new_selection_on_reopen() {
+    let (f,app)=Fixture::new(caps()).await;
+    f.start(&app,"original-charge").await;let original=f.state(&app,"original-charge","ready").await;
+    let stage=app.core.host().config().upload_dir("fixture").join(original["stageId"].as_str().unwrap());
+    app.shutdown().await;drop(app);
+    std::fs::rename(stage.join("bytes"),f.root.path().join("retained-original-bytes")).unwrap();
+    let app=f.reopen().await;
+    assert_eq!(f.start(&app,"false-free-slot").await["error"]["code"],"conflict");
+    assert!(f.root.path().join("retained-original-bytes").exists());
+    assert_eq!(f.calls().len(),0);app.shutdown().await;
+}

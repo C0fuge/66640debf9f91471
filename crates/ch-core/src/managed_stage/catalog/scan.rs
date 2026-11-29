@@ -12,6 +12,7 @@ const METADATA: u64 = 1024 * 1024;
 
 pub(super) struct Scan {
     pub(super) complete: bool,
+    pub(super) charges:Vec<super::quota::PhysicalCharge>,
     pub(super) inodes: BTreeSet<Inode>,
     pub(super) origins:BTreeMap<Inode,Observation>,
     pub(super) stages: BTreeMap<StageKey, LegacyCandidate>,
@@ -24,7 +25,7 @@ pub(super) struct Scan {
 }
 
 fn empty()->Scan {
-    Scan {complete:true,inodes:BTreeSet::new(),origins:BTreeMap::new(),stages:BTreeMap::new(),root:None,
+    Scan {complete:true,charges:Vec::new(),inodes:BTreeSet::new(),origins:BTreeMap::new(),stages:BTreeMap::new(),root:None,
         remaining:MANAGED,metadata:METADATA,seen_stage:BTreeMap::new(),seen_client:BTreeMap::new(),
         #[cfg(test)] probe:None}
 }
@@ -144,6 +145,13 @@ impl Scan {
             Phase::Ready => StageKind::Ready, Phase::Claimed(_) => StageKind::Claimed,
             Phase::Consumed(_) => StageKind::Consumed, Phase::Discarded => StageKind::Discarded,
         };
+        if valid && bytes {
+            self.charges.push(super::quota::PhysicalCharge {
+                namespace:[namespace[0],namespace[1],namespace[2],namespace[3],dir.identity],
+                path:dir.path.join("bytes"),manifest:manifest.clone(),
+                fingerprint:byte_fingerprint.ok_or(Error::Integrity)?,
+            });
+        }
         // Stored phase/hash are hints only. No scan can certify physical reader closure.
         let candidate = LegacyCandidate { key: key.clone(), directory: inode, kind,
             scope: Some(manifest.scope), client: Some(manifest.client_id.clone()),
