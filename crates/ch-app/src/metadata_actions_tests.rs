@@ -259,6 +259,9 @@ async fn actual_plugin_capability_replacement_refuses_received_poll_and_reaction
     for method in ["refreshPoll","setMessageReactions","listMessageReactors"] {
         let (_root,app,thread)=fixture("good").await;let context=proof(&app,&thread,method).await;let old=app.core.host().plugin_state("metadata_fixture").unwrap().capabilities().unwrap().clone();
         let gate=checkpoint(&app,"metadata_reply");let caller=pending(app.clone(),thread.clone(),method,context);gate.reached().await;app.core.host().restart_plugin("metadata_fixture").await.unwrap();
+        // Restart acknowledges lifecycle intent before the new handshake. Wait
+        // for actual capabilities, retaining the original Arc as the witness.
+        wait_for(||app.core.host().plugin_state("metadata_fixture").and_then(|state|state.capabilities().cloned()).is_some_and(|caps|!Arc::ptr_eq(&old,&caps))).await;
         let fresh=app.core.host().plugin_state("metadata_fixture").unwrap().capabilities().unwrap().clone();assert!(!Arc::ptr_eq(&old,&fresh));
         gate.release();let value=caller.await.unwrap();clear(&app);assert_eq!(value["ok"],false,"{method}: {value}");assert_eq!(value["error"]["outcomeUnknown"]==true,mutation(method));app.shutdown().await;
     }

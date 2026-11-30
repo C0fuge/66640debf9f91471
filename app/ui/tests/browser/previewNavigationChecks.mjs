@@ -151,11 +151,16 @@ export async function checkPreviewNavigation({page,screenshotDir,chooseTopic}){
       await button(source.read==="pinned"?"Закреплённые сообщения":"Общие вложения").click();
       if(source.read==="media"){const search=panel(source).getByRole("button",{name:"Найти вложения",exact:true});await search.click();}
       const control=panel(source).getByRole("button",{name:"Открыть сохранённое сообщение",exact:true}).first();await control.waitFor();
+      await page.waitForFunction(selector=>{const element=document.querySelector(selector);return element&&[...element.querySelectorAll('button')].some(button=>button.textContent==='Открыть сохранённое сообщение'&&!button.disabled);},source.panel);
       await control.scrollIntoViewIfNeeded();await control.focus();
-      assert.equal(await control.evaluate(element=>{const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);return hit===element||element.contains(hit);}),true);
+      assert.equal(await control.evaluate(element=>{const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);return !element.disabled&&document.activeElement===element&&(hit===element||element.contains(hit));}),true);
       assert.equal(await panel(source).evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);
       if(screenshotDir)await page.screenshot({path:join(screenshotDir,`preview-navigation-${source.read}-russian-375.png`),fullPage:true});
-      await page.keyboard.press("Enter");await target(source,"forum-remote");
+      const beforeKeyboardOpen=(await calls()).length;await page.keyboard.press("Enter");
+      await page.waitForFunction(count=>window.actionFixture.cachedOpenCalls().length===count+1,beforeKeyboardOpen);
+      await panel(source).waitFor({state:"hidden"});
+      assert.ok(await page.locator('.thread-stage').evaluate(element=>element.clientHeight)>=80,"real saved-message navigation retains a nonzero History viewport beside wrapped RU tools and expanded files");
+      await target(source,"forum-remote");
       await button("К последним сохранённым сообщениям").click();await page.locator('.thread-search-target').waitFor({state:"hidden"});
     }
     const admitted=(await calls()).slice(firstOpens);assert.ok(admitted.length>8);assert.ok(admitted.every(call=>typeof call.params.context==="string"&&call.params.context.startsWith("preview-session-")),"every preview attempt keeps its original proof; no null/fresh fallback");

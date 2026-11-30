@@ -62,9 +62,10 @@ pub(super) fn canonical(rows:&[ReactionRow])->Result<Canonical> {
 fn checked(db:&Db,captured:&Captured)->Result<(MessageRow,Option<Vec<ReactionRow>>)> {
     let expected=&captured.target.message;
     Target {chat:expected.chat.clone(),topic:expected.topic.clone()}.check(db,&captured.thread)?;
-    let row=ch_db::get_message(db.conn(),expected.chat.id,&captured.id)?.ok_or(Failure::Missing)?;eligible(&row)?;
+    let row=ch_db::get_message(db.conn(),expected.chat.id,&captured.id)?.ok_or(Failure::Missing)?;
     let old=captured.row();
-    if row.id!=old.id || row.created_at!=old.created_at || row.message_id!=old.message_id || row.conversation_id!=old.conversation_id
+    if row.id!=old.id {return Err(Failure::Missing);}eligible(&row)?;
+    if row.created_at!=old.created_at || row.message_id!=old.message_id || row.conversation_id!=old.conversation_id
         || row.topic_id!=old.topic_id || row.sent_at!=old.sent_at || row.direction!=old.direction
         || old.sender_id.as_ref().is_some_and(|sender|row.sender_id.as_ref()!=Some(sender)) {return Err(Failure::Conflict);}
     let baseline=if captured.target.reactions.is_some() {Some(reactions(db,row.id)?)} else {None};Ok((row,baseline))

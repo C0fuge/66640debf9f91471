@@ -341,7 +341,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const reactionUnavailable = !!(currentReaction?.kind === "message" && (currentReaction.message.deleted
     || currentReaction.message.messageId.startsWith("local:") || ["sending", "failed"].includes(currentReaction.message.delivery ?? "")));
   const initials = title.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]).join("");
-  return <section className="thread-pane" aria-label={t("Conversation")}>
+  return <section className={"thread-pane"+(cachedFocus?" thread-pane-cached-focus":"")} aria-label={t("Conversation")}>
     <header className={'thread-header' + (typeof client.openCachedMessage === "function" || hasMembers || hasMediaSearch || plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" ? ' thread-header-with-pins' : '')}>
       <span className="thread-avatar" aria-hidden="true">{initials || "#"}</span>
       <div className="thread-heading"><h2 dir="auto">{title}</h2>
