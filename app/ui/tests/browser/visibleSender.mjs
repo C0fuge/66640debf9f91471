@@ -19,10 +19,13 @@ export async function clickVisibleMessageAction(page,label="View user profile"){
   },label);
   const messageId=await observed.jsonValue();await observed.dispose();
   const control=page.locator('.thread-scroll').locator(`[data-message-id=${JSON.stringify(messageId)}]`).getByRole("button",{name:label,exact:true});
-  await control.focus();assert.equal(await control.evaluate(element=>{
-    const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
-    return !element.disabled&&document.activeElement===element&&(hit===element||element.contains(hit));
-  }),true,"actual visible History action is enabled, keyboard focused and unobstructed");
+  await control.focus();const actual=await control.evaluate(element=>{
+    const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2),history=element.closest('.thread-scroll');
+    return {connected:element.isConnected,enabled:!element.disabled,focused:document.activeElement===element,unobstructed:hit===element||element.contains(hit),
+      historyReady:history?.getAttribute('aria-busy')==="false",rect:{x:box.x,y:box.y,width:box.width,height:box.height},
+      hitTag:hit?.tagName??null,activeTag:document.activeElement?.tagName??null,dialogs:document.querySelectorAll('dialog[open]').length};
+  });assert.equal(actual.connected&&actual.enabled&&actual.focused&&actual.unobstructed&&actual.historyReady,true,
+    "actual visible History action is enabled, keyboard focused and unobstructed: "+JSON.stringify({label,...actual}));
   await control.click();
 }
 export async function clickVisibleSenderProfile(page){await clickVisibleMessageAction(page);}

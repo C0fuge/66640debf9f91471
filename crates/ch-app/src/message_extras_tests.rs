@@ -33,7 +33,6 @@ async fn seed(app:&App,thread:&Thread)->Value {
 async fn call(app:&App,method:&str,params:Value)->Value {app.request(json!({"method":method,"params":params})).await}
 async fn read(app:&App,thread:&Thread,selection:&Value,translate:bool)->Value {call(app,if translate {"translateMessage"}else{"listMessageReaders"},if translate {json!({"thread":thread,"selection":selection,"toLanguage":"ru"})}else{json!({"thread":thread,"selection":selection})}).await}
 fn pending(app:Arc<App>,thread:Thread,selection:Value,translate:bool)->JoinHandle<Value> {tokio::spawn(async move{read(&app,&thread,&selection,translate).await})}
-fn method(translate:bool)->&'static str {if translate {"messages.translate"}else{"messages.seen_by"}}
 async fn control(app:&App,chat:&str) {let _:Value=app.core.host().call("extras_fixture","messages.fetch_recent",&json!({"account_id":"owner","chat_id":chat,"limit":1})).await.unwrap();}
 fn trace(app:&App)->Vec<Value> {std::fs::read_to_string(app.core.data_dir().join("trace.jsonl")).unwrap_or_default().lines().map(|line|serde_json::from_str(line).unwrap()).collect()}
 fn calls(app:&App,method:&str)->usize {trace(app).iter().filter(|row|row["method"]==method).count()}

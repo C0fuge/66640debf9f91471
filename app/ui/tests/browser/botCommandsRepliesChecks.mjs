@@ -71,7 +71,15 @@ export async function checkBotCommandsReplies({page,screenshotDir,chooseTopic}){
     await refreshReplies("many");for(let index=0;index<7;++index){await page.evaluate(()=>window.actionFixture.nextReplyRead("many"));await reply().getByRole("button",{name:"Load more replies",exact:true}).click();await repliesReady();}
     await reply().getByText("More replies may exist. Refresh to start another review.",{exact:true}).waitFor();assert.equal(await reply().getByRole("button",{name:"Load more replies",exact:true}).isDisabled(),true);await closeReplies();
     // Native discussion peer can differ. The source/composer is not redirected.
-    await page.evaluate(()=>window.actionFixture.chatScope("Alpha","channel",null));await composerReady();await openReplies();await reply().getByText("Replies were returned in a different conversation. This preview does not open it.",{exact:true}).waitFor();
+    await page.evaluate(()=>window.actionFixture.chatScope("Alpha","channel",null));
+    // Parent scope adoption is asynchronous. The old enabled topic composer and
+    // aria-busy=false History can still be mounted until this new whole-chat
+    // selection replaces them; do not choose/focus a row from that old subtree.
+    await page.locator('.thread-heading').getByRole("heading",{name:"Alpha chat",exact:true}).waitFor();
+    await page.locator('.thread-heading').getByText("Channel",{exact:true}).waitFor();await composerReady();
+    const channelReads=(await replyCalls()).length;await openReplies();await reply().getByText("Replies were returned in a different conversation. This preview does not open it.",{exact:true}).waitFor();
+    assert.equal((await replyCalls()).length,channelReads+1);assert.equal((await replyCalls()).at(-1).params.thread.topicId,null,"the one admitted read uses the actually selected whole-chat source");
+    assert.equal((await replyCalls()).at(-1).params.selection.ownerContext.accountId,"Alpha");
     assert.equal((await reply().textContent()).includes("actual-discussion-private-id"),false);await closeReplies();await page.evaluate(()=>window.actionFixture.chatScope("Alpha","group",null));await chooseTopic("Alpha Remote <topic>");await composerReady();await files();
     // Read lane remains occupied across actual account/component replacement.
     await page.evaluate(()=>window.actionFixture.nextReplyRead("hold"));await clickVisibleMessageAction(page,"Check replies");await reply().getByText("Reading replies…",{exact:true}).waitFor();const heldAlpha=(await replyCalls()).filter(call=>call.params.thread.accountId==="Alpha").length;await closeReplies();
