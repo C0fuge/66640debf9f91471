@@ -1,4 +1,4 @@
-/* No network, Blob URLs, filesystem paths or replacement protocol handlers. */
+/* Real native image route; raw IPC bytes become bounded audio/video Blobs. */
 (async () => {
   const invoke = window.__TAURI_INTERNALS__.invoke;
   let stage = 'boot', kind = 'none', mediaError = 0, coreError = 'none';
@@ -52,7 +52,23 @@
     element.addEventListener(successName, success, { once: true }); element.addEventListener('error', error, { once: true });
     element.src = url;
   });
-  let active = null;
+  const binaryArgs = (descriptor) => ({ sessionId: descriptor.sessionId, expectedMime: descriptor.mime, expectedLength: descriptor.byteLength });
+  const mustRefuseBinary = async (args) => {
+    let refused = false;
+    try { await invoke('cached_media_bytes', args); } catch (_) { refused = true; }
+    check(refused);
+  };
+  let active = null, activeMedia = null, activeBlob = null;
+  const disposeMedia = () => {
+    // Stop/release the actual decoder before revoking its delivered bytes.
+    try {
+      if (activeMedia) {
+        activeMedia.pause(); activeMedia.removeAttribute('src'); activeMedia.load(); activeMedia.remove(); activeMedia = null;
+      }
+    } finally {
+      if (activeBlob) { URL.revokeObjectURL(activeBlob); activeBlob = null; }
+    }
+  };
   try {
     await at('location');
     check(location.protocol === 'tauri:' && location.hostname === 'localhost' && !location.port && !location.search && !location.hash);
@@ -87,28 +103,62 @@
         }
         await at('restore_location');
       } else {
+        const original = location.href;
+        await at('untrusted_binary'); history.replaceState(null, '', original + '#not-main');
+        try { await mustRefuseBinary(binaryArgs(descriptor)); }
+        finally { history.replaceState(null, '', original); }
+        await at('bad_binary_expectations');
+        await mustRefuseBinary({ ...binaryArgs(descriptor), expectedLength: '01' });
+        await mustRefuseBinary({ ...binaryArgs(descriptor), expectedLength: '1' });
+        await mustRefuseBinary({ ...binaryArgs(descriptor), expectedMime: i === 1 ? 'video/webm' : 'audio/wav' });
+        await at('range_probe');
+        // A real fixed-range App worker + exact synthetic-byte assertion, not
+        // a claim that GStreamer's URI source understands the custom scheme.
+        check(await invoke('smoke_media_probe', { sessionId: active, assetIndex: i, closed: false }) === null);
+        await at('binary');
+        const bytes = await invoke('cached_media_bytes', binaryArgs(descriptor));
+        await at('binary_length');
+        check(bytes instanceof ArrayBuffer);
+        check(/^[1-9][0-9]*$/.test(descriptor.byteLength));
+        check(BigInt(bytes.byteLength) === BigInt(descriptor.byteLength) && bytes.byteLength <= 64 * 1024 * 1024);
+        check(descriptor.mime === (i === 1 ? 'audio/wav' : 'video/webm'));
+        await at('blob_create');
+        // Explicit full-buffer/Blob/decoder copies are finite per-file memory,
+        // not streaming playback or a global process-RSS bound.
+        activeBlob = URL.createObjectURL(new Blob([bytes], { type: descriptor.mime }));
         const media = document.createElement(i === 1 ? 'audio' : 'video');
+        activeMedia = media;
         media.controls = true; media.muted = true; media.preload = 'metadata'; document.body.append(media);
         await at('metadata');
-        await event(media, 'loadedmetadata', () => { media.src = url; media.load(); });
+        await event(media, 'loadedmetadata', () => { media.src = activeBlob; media.load(); });
         await at('duration'); check(Number.isFinite(media.duration) && media.duration >= 3);
-        await at('controls'); check(media.controls);
+        await at('controls'); check(media.controls && !media.autoplay);
         await at('playing'); await event(media, 'playing', () => media.play());
         media.pause();
         const target = Math.min(2, media.duration / 2);
         await at('seek'); await event(media, 'seeked', () => { media.currentTime = target; });
         await at('seek_position'); check(Math.abs(media.currentTime - target) < 0.3);
         await at('replay'); await event(media, 'playing', () => media.play());
-        media.pause(); media.removeAttribute('src'); media.load(); media.remove();
+        const revoked = activeBlob;
+        await at('blob_dispose'); disposeMedia();
+        const staleBlob = document.createElement(i === 1 ? 'audio' : 'video'); document.body.append(staleBlob);
+        await at('revoked_blob');
+        await mustRefuse(staleBlob, 'loadedmetadata', revoked);
+        staleBlob.removeAttribute('src'); staleBlob.load(); staleBlob.remove();
       }
       await at('close'); check(await request('closeCachedMedia', { sessionId: active }) === null);
       const closed = active; active = null;
-      // A genuine expired URL must fail in the same production adapter, rather
-      // than become a reusable filesystem capability after explicit Close.
-      const stale = document.createElement(i === 0 ? 'img' : i === 1 ? 'audio' : 'video'); document.body.append(stale);
-      await at('closed_decode');
-      await mustRefuse(stale, i === 0 ? 'load' : 'loadedmetadata', `ch-media://localhost/${closed}`);
-      stale.removeAttribute('src'); if (i !== 0) stale.load(); stale.remove();
+      await at('closed_native');
+      check(await invoke('smoke_media_probe', { sessionId: closed, assetIndex: i, closed: true }) === null);
+      if (i === 0) {
+        // Preserve the real closed-token image route404/decode refusal too.
+        const stale = document.createElement('img'); document.body.append(stale);
+        await at('closed_decode');
+        await mustRefuse(stale, 'load', `ch-media://localhost/${closed}`);
+        stale.removeAttribute('src'); stale.remove();
+      } else {
+        await mustRefuseBinary({ sessionId: closed, expectedMime: descriptor.mime, expectedLength: descriptor.byteLength });
+      }
     }
     await at('complete');
     await invoke('smoke_result', { passed: true, diagnostic: diagnostic() });
@@ -116,6 +166,7 @@
     // Preserve the actual failure before best-effort Close can change the
     // status or fail separately. Never report exception messages or params.
     const failed = diagnostic(error?.smokeFailure ?? 'javascript', error?.nativeException ?? error?.name ?? 'other');
+    disposeMedia();
     if (active) { try { await request('closeCachedMedia', { sessionId: active }); } catch (_) {} }
     await invoke('smoke_result', { passed: false, diagnostic: failed });
   }

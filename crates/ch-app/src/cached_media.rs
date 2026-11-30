@@ -120,12 +120,14 @@ impl Session {
     fn descriptor(&self,id:&str)->Value {json!({"sessionId":id,"kind":self.format.kind,"mime":self.format.mime,"byteLength":self.length.to_string()})}
 }
 struct Life {_job:OwnedSemaphorePermit,_directory:DirectoryLifetime}
+#[cfg(test)]
+type MediaCheckpoint=Arc<dyn Fn(&'static str)+Send+Sync>;
 #[derive(Default)]
 struct State {closed:bool,entries:BTreeMap<String,Arc<Session>>,tasks:Vec<JoinHandle<()>>}
 pub(crate) struct Service {
     core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,stop:CancellationToken,
     jobs:Arc<Semaphore>,capacity:Arc<Semaphore>,state:Mutex<State>,
-    #[cfg(test)] checkpoint:Mutex<Option<Arc<dyn Fn(&'static str)+Send+Sync>>>,
+    #[cfg(test)] checkpoint:Mutex<Option<MediaCheckpoint>>,
 }
 impl Service {
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime)->Arc<Self> {

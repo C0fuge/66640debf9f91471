@@ -4,11 +4,12 @@ import type { CachedMediaDescriptor,CoreClient,Message,ThreadKey } from "../src/
 import { cachedMediaFingerprint,cachedMediaOwnerChanged,cachedMediaTarget,cachedMediaToken,cachedMediaView,cachedMediaWork,validCachedMedia } from "../src/components/thread/cachedMedia";
 import { createNativeClient } from "../src/core/adapters/native";
 import { createClient } from "../src/core/adapters/client";
+import { binaryMediaSource,blobMediaSource,nativeImageSource,validMediaResource,disposeMediaResource } from "../src/core/mediaSource";
 const thread:ThreadKey={accountId:"owner",chatId:"chat",topicId:null},owner={accountId:"owner",sessionId:"a".repeat(32),contextToken:"b".repeat(32)};
 const message:Message={rowKey:"1",messageId:"message",topicId:"topic",direction:"in",senderName:"Sender",sentAt:"0",text:"Literal <caption>",entities:[],mediaKind:"photo",
   attachment:{kind:"photo",name:"Literal <image>.png",mime:"image/png",bytes:"5",width:1,height:1,durationSeconds:null,hasSpoiler:false},edited:false,deleted:false,delivery:null,replyTo:null};
 const target=()=>cachedMediaTarget(thread,message,owner)!,descriptor=(kind:"image"|"audio"|"video"="image"):CachedMediaDescriptor=>({sessionId:"c".repeat(32),kind,mime:kind==="image"?"image/png":kind==="audio"?"audio/wav":"video/webm",byteLength:"5"});
-const core=(values:Partial<CoreClient>)=>({cachedMediaUrl:(id:string)=>`ch-media://localhost/${id}`,...values}) as CoreClient;
+const core=(values:Partial<CoreClient>)=>({cachedMediaSource:async(value:CachedMediaDescriptor)=>nativeImageSource(value),...values}) as CoreClient;
 
 test("cached viewer requires an actual positive cached row and original History selection, preserving parent scope",()=>{
   assert.deepEqual(target().thread,thread);assert.deepEqual(target().selection,{messageId:"message",rowKey:"1",ownerContext:owner});
@@ -24,11 +25,12 @@ test("descriptor admits only finite exact MIME/category/actual size observations
     {...descriptor(),mime:"image/svg+xml"},{...descriptor(),mime:"image/png; charset=utf-8"},{...descriptor(),kind:"audio"},{...descriptor(),byteLength:"0"},
     {...descriptor(),byteLength:"01"},{...descriptor(),byteLength:"67108865"},{...descriptor(),url:"file:///private"}])assert.equal(validCachedMedia(value),false);
 });
-test("native URL hook has exactly one fixed token route; plain client has no viewer source",()=>{
-  const native=createNativeClient();assert.equal(native.cachedMediaUrl("c".repeat(32)),"ch-media://localhost/"+"c".repeat(32));
+test("native image resource has one fixed token route and plain JSON client has no source hook",async()=>{
+  const native=createNativeClient(),resource=await native.cachedMediaSource(descriptor());assert.equal(resource.url,"ch-media://localhost/"+"c".repeat(32));assert.equal(validMediaResource(resource,descriptor()),true);
+  assert.throws(()=>JSON.stringify(resource));disposeMediaResource(resource);assert.equal(validMediaResource(resource,descriptor()),false);
   for(const token of ["c".repeat(32)+"?x","c".repeat(32)+"#x","%63".repeat(32),"C".repeat(32),"../private","localhost/"+"c".repeat(32)]){
-    assert.equal(cachedMediaToken(token),false);assert.throws(()=>native.cachedMediaUrl(token));}
-  assert.equal(createClient(async()=>({ok:true,value:null}),async()=>()=>{}).cachedMediaUrl,undefined);
+    assert.equal(cachedMediaToken(token),false);await assert.rejects(native.cachedMediaSource({...descriptor(),sessionId:token}));}
+  assert.equal(createClient(async()=>({ok:true,value:null}),async()=>()=>{}).cachedMediaSource,undefined);
 });
 test("open is one exact read, source is adapter-local, and invalidation requests idempotent native close",async()=>{
   const calls:unknown[]=[],closed:string[]=[];const client=core({openCachedMedia:async params=>{calls.push(params);return descriptor();},closeCachedMedia:async({sessionId})=>{closed.push(sessionId);return null;}});
@@ -42,10 +44,10 @@ test("close/account switch cannot release a held actual open; late descriptor is
   const replacement=cachedMediaView(client,target());await replacement.open(()=>true);assert.equal(calls,1);assert.equal(cachedMediaWork(client).busy(),true);
   complete(descriptor());await pending;assert.equal(old.snapshot().source,null);assert.equal(replacement.snapshot().source,null);assert.deepEqual(closed,["c".repeat(32)]);assert.equal(cachedMediaWork(client).busy(),false);
 });
-test("malformed/unsafe source closes the allocated descriptor and never assigns plugin URLs",async()=>{
-  for(const mode of ["malformed","external","file","wrongToken"]){let closed=0;const client=core({openCachedMedia:async()=>mode==="malformed"?{...descriptor(),mime:"image/svg+xml"}:descriptor(),
-    closeCachedMedia:async()=>{++closed;return null;},cachedMediaUrl:()=>mode==="external"?"https://outside.invalid/image":mode==="file"?"file:///private":"ch-media://localhost/"+"d".repeat(32)});
-    const viewer=cachedMediaView(client,target());await viewer.open(()=>true);assert.equal(viewer.snapshot().source,null);assert.equal(closed,1);assert.ok(viewer.snapshot().notice);
+test("malformed and forged resources close the session without trusting URL or dispose callbacks",async()=>{
+  for(const mode of ["malformed","external","file","wrongToken"]){let closed=0,forged=0;const client=core({openCachedMedia:async()=>mode==="malformed"?{...descriptor(),mime:"image/svg+xml"}:descriptor(),
+    closeCachedMedia:async()=>{++closed;return null;},cachedMediaSource:async()=>mode==="wrongToken"?nativeImageSource({...descriptor(),sessionId:"d".repeat(32)}):{url:mode==="external"?"https://outside.invalid/image":"file:///private",dispose(){++forged;}}});
+    const viewer=cachedMediaView(client,target());await viewer.open(()=>true);assert.equal(viewer.snapshot().source,null);assert.equal(closed,1);assert.equal(forged,0);assert.ok(viewer.snapshot().notice);
   }
 });
 test("missing/unsupported/read failure has no auto retry/download or physical-write unknown claim",async()=>{
@@ -93,4 +95,53 @@ test("same-row held open cannot display after a newly observed owner proof",asyn
   const pending=viewer.open(()=>!cachedMediaOwnerChanged(original,observed));observed={...owner,contextToken:"e".repeat(32)};
   if(cachedMediaOwnerChanged(original,observed))viewer.invalidate();
   finish(descriptor());await pending;assert.equal(viewer.snapshot().source,null);assert.deepEqual(closed,[descriptor().sessionId]);
+});
+
+test("native audio/video source uses only raw IPC bytes with exact negative MIME/length expectations",async()=>{
+  for(const kind of ["audio","video"] as const){const calls:unknown[]=[],expected=descriptor(kind),body=new Uint8Array([1,2,3,4,5]);
+    const native=createNativeClient(async(command,args)=>{calls.push({command,args});return kind==="audio"?body.buffer:body;});
+    const source=await native.cachedMediaSource(expected);assert.equal(validMediaResource(source,expected),true);assert.match(source.url,/^blob:/);
+    assert.deepEqual(calls,[{command:"cached_media_bytes",args:{sessionId:expected.sessionId,expectedMime:expected.mime,expectedLength:"5"}}]);source.dispose();
+  }
+});
+test("binary adapter rejects JSON/base64/foreign views/wrong size and native errors without constructing a resource",async()=>{
+  for(const body of [null,"AQIDBAU=",[1,2,3,4,5],{body:new Uint8Array(5)},new Blob(["12345"]),new DataView(new ArrayBuffer(5)),new ArrayBuffer(4),new Uint8Array(6)]){
+    const native=createNativeClient(async()=>body);await assert.rejects(native.cachedMediaSource(descriptor("audio")));
+  }
+  let calls=0;const native=createNativeClient(async()=>{++calls;throw Error("private native details");});
+  await assert.rejects(native.cachedMediaSource({...descriptor("audio"),mime:"video/webm"}));assert.equal(calls,0);
+  await assert.rejects(native.cachedMediaSource(descriptor("audio")),cause=>(cause as {code?:string;outcomeUnknown?:boolean;message?:string}).code==="unavailable"
+    &&(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined&&!JSON.stringify(cause).includes("private"));assert.equal(calls,1);
+});
+test("descriptor equality is captured before awaited native bytes, not recaptured from mutable caller input",async()=>{
+  let finish!:(value:ArrayBuffer)=>void;const input=descriptor("audio"),original={...input};const native=createNativeClient(()=>new Promise(resolve=>{finish=resolve;}));
+  const pending=native.cachedMediaSource(input);input.mime="audio/mpeg";input.byteLength="6";finish(new ArrayBuffer(5));const source=await pending;
+  assert.equal(validMediaResource(source,original),true);assert.equal(validMediaResource(source,input),false);source.dispose();
+});
+test("owned resource provenance cannot be copied, deserialized or rebound to another session/MIME",()=>{
+  const expected=descriptor("audio"),source=blobMediaSource(expected,new Blob([new Uint8Array(5)],{type:expected.mime}));
+  assert.equal(validMediaResource(source,expected),true);assert.equal(validMediaResource({...source},expected),false);assert.throws(()=>JSON.stringify(source));
+  assert.equal(validMediaResource(source,{...expected,sessionId:"d".repeat(32)}),false);assert.equal(validMediaResource(source,{...expected,mime:"audio/mpeg"}),false);
+  assert.throws(()=>blobMediaSource(expected,new Blob([new Uint8Array(5)],{type:"audio/mpeg"})));source.dispose();assert.equal(validMediaResource(source,expected),false);
+});
+test("actual client open lane spans held byte materialization; close revokes immediately but never admits overlapping open",async()=>{
+  let finish!:(value:ReturnType<typeof blobMediaSource>)=>void,opens=0,closes=0;const expected=descriptor("audio");
+  const client=core({openCachedMedia:async()=>{++opens;return expected;},cachedMediaSource:()=>new Promise(resolve=>{finish=resolve;}),closeCachedMedia:async()=>{++closes;return null;}});
+  const old=cachedMediaView(client,target()),pending=old.open(()=>true);for(let index=0;index<10;++index)await Promise.resolve();
+  assert.equal(cachedMediaWork(client).busy(),true);old.invalidate();assert.equal(closes,1,"known native token closes while binary read remains actual pending");
+  const replacement=cachedMediaView(client,target());await replacement.open(()=>true);assert.equal(opens,1);assert.equal(cachedMediaWork(client).busy(),true);
+  const source=blobMediaSource(expected,new Blob([new Uint8Array(5)],{type:expected.mime}));finish(source);await pending;
+  assert.equal(validMediaResource(source,expected),false);assert.equal(closes,1);assert.equal(replacement.snapshot().source,null);assert.equal(cachedMediaWork(client).busy(),false);
+});
+test("late materialization checks original predicate even without a new descriptor response",async()=>{
+  let finish!:(value:ReturnType<typeof blobMediaSource>)=>void,current=true,closes=0;const expected=descriptor("video");
+  const viewer=cachedMediaView(core({openCachedMedia:async()=>expected,cachedMediaSource:()=>new Promise(resolve=>{finish=resolve;}),closeCachedMedia:async()=>{++closes;return null;}}),target());
+  const pending=viewer.open(()=>current);for(let index=0;index<10;++index)await Promise.resolve();current=false;
+  const source=binaryMediaSource(expected,new ArrayBuffer(5));finish(source);await pending;assert.equal(viewer.snapshot().source,null);assert.equal(validMediaResource(source,expected),false);assert.equal(closes,1);
+});
+test("adopted Blob resource disposes exactly once on decoder failure/repeated cleanup and never reopens",async()=>{
+  const original=URL.revokeObjectURL;let revocations=0,closes=0,opens=0;URL.revokeObjectURL=url=>{++revocations;original.call(URL,url);};
+  try{const expected=descriptor("audio"),source=binaryMediaSource(expected,new ArrayBuffer(5));const viewer=cachedMediaView(core({openCachedMedia:async()=>{++opens;return expected;},cachedMediaSource:async()=>source,closeCachedMedia:async()=>{++closes;return null;}}),target());
+    await viewer.open(()=>true);await viewer.open(()=>true);assert.equal(opens,1);viewer.decodeFailed();viewer.invalidate();source.dispose();assert.equal(revocations,1);assert.equal(closes,1);assert.equal(viewer.snapshot().source,null);
+  }finally{URL.revokeObjectURL=original;}
 });

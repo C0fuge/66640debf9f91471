@@ -234,6 +234,7 @@ export interface SessionSummary {
 }
 export interface AccountSessionsView {accountId:string;items:SessionSummary[];sessionContext:string|null}
 export interface CachedMediaDescriptor {sessionId:string;kind:"image"|"audio"|"video";mime:string;byteLength:string}
+export interface CachedMediaSource {readonly url:string;dispose():void}
 export interface CommonChatSummary {chatId:string;kind:"group"|"channel";title:string|null;username:string|null;isForum:boolean|null}
 export interface CommonChatsView {accountId:string;userId:string;items:CommonChatSummary[];coverage:"prefix";limit:number}
 export interface BlockedUserSummary {userId:string;displayName:string|null;firstName:string|null;lastName:string|null;username:string|null;isDeleted:boolean|null;isBot:boolean|null}
@@ -416,7 +417,7 @@ export interface CoreOperations {
 }
 
 export interface CoreClient extends CoreOperations {
-  cachedMediaUrl?(sessionId:string):string;
+  cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;
   subscribe(onChange: (change: CoreChange) => void): Promise<() => void>;
 }
 

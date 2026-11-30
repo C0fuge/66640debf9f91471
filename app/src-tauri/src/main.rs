@@ -27,6 +27,10 @@ fn main() {
     let builder=tauri::Builder::default();
     #[cfg(target_os = "linux")]
     let builder=cached_media::register(builder);
+    #[cfg(target_os = "linux")]
+    let builder=builder.invoke_handler(tauri::generate_handler![core_request,cached_media::cached_media_bytes]);
+    #[cfg(not(target_os = "linux"))]
+    let builder=builder.invoke_handler(tauri::generate_handler![core_request]);
     let app=builder
         .setup(move|tauri_app|{
             let plugins=tauri_app.path().resource_dir()?.join("plugins");
@@ -55,7 +59,6 @@ fn main() {
             tauri_app.manage(Arc::new(app));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![core_request])
         .build(tauri::generate_context!());
     let app = match app {
         Ok(app) => app,

@@ -1,4 +1,4 @@
-import { useEffect,useId,useLayoutEffect,useMemo,useRef,useState } from "react";
+import { useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState } from "react";
 import type { CoreClient } from "../../core";
 import { useLocale } from "../../i18n";
 import { attachmentBytes } from "./AttachmentSummary";
@@ -11,8 +11,9 @@ export function CachedMediaViewer({client,target,available,close}: {client:CoreC
   const controller=useMemo(()=>cachedMediaView(client,target),[client,target]);
   const [,render]=useState(0),[watching,setWatching]=useState(false);
   const state=controller.snapshot();
-  function clearPlayer(){const element=player.current;if(!element)return;
-    if(element instanceof HTMLMediaElement){element.pause();element.removeAttribute("src");element.load();}else element.removeAttribute("src");}
+  const clearPlayer=useCallback(()=>{const element=player.current;if(!element)return;
+    if(element instanceof HTMLMediaElement){element.pause();element.removeAttribute("src");element.load();}else element.removeAttribute("src");},[]);
+  const retainPlayer=useCallback((element:HTMLImageElement|HTMLMediaElement|null)=>{if(element===null)clearPlayer();player.current=element;},[clearPlayer]);
   useLayoutEffect(()=>{allowed.current=available;if(!available){clearPlayer();controller.invalidate("This saved attachment changed. Close the viewer and open it again.");}},[available,controller]);
   useLayoutEffect(()=>{const element=dialog.current!;element.showModal();return()=>{clearPlayer();element.close();};},[]);
   useEffect(()=>controller.subscribe(()=>render(value=>value+1)),[controller]);
@@ -43,9 +44,9 @@ export function CachedMediaViewer({client,target,available,close}: {client:CoreC
       {state.notice&&<p role="status">{renderNotice(state.notice)}</p>}
       {descriptor&&source&&<>
         <p>{t(descriptor.kind==="image"?"Saved image":descriptor.kind==="audio"?"Saved audio":"Saved video")} · {attachmentBytes(descriptor.byteLength,locale)}</p>
-        {descriptor.kind==="image"?<img ref={element=>{player.current=element;}} src={source} alt={t("Saved image")} onError={failed}/>
-          :descriptor.kind==="audio"?<audio ref={element=>{player.current=element;}} src={source} controls preload="metadata" autoPlay={false} aria-label={t("Saved audio")} onError={failed}/>
-          :<video ref={element=>{player.current=element;}} src={source} controls preload="metadata" autoPlay={false} playsInline aria-label={t("Saved video")} onError={failed}/>}
+        {descriptor.kind==="image"?<img ref={retainPlayer} src={source} alt={t("Saved image")} onError={failed}/>
+          :descriptor.kind==="audio"?<audio ref={retainPlayer} src={source} controls preload="metadata" autoPlay={false} aria-label={t("Saved audio")} onError={failed}/>
+          :<video ref={retainPlayer} src={source} controls preload="metadata" autoPlay={false} playsInline aria-label={t("Saved video")} onError={failed}/>}
       </>}
     </div><footer><button type="button" autoFocus onClick={close}>{t("Close viewer")}</button></footer>
   </dialog>;

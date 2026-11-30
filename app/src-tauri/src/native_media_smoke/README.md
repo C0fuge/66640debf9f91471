@@ -6,7 +6,9 @@ commands report bounded progress and the smoke outcome; they are absent from the
 normal executable. The fixture Core uses MemorySecretStore, no account start, synthetic
 cache bytes and genuine History selections. WebKit profile and Tauri directories
 are separately temporary. No user path, account, network download or legacy data
-is used. No Blob URL or replacement media protocol handler provides the bytes.
+is used. Images use the production strict custom route. Audio/video use the
+production `cached_media_bytes` raw binary IPC command, then actual local Blob
+URLs under ADR0043; no replacement protocol handler supplies bytes.
 
 Cloud-only entry point, after the normal frontend build:
 
@@ -21,18 +23,31 @@ WAV and ten-second VP8 WebM from lavfi sources, embeds their finite bytes at bui
 time via `CH_MEDIA_SMOKE_ASSET_DIR`, and starts a dedicated D-Bus/Xvfb session and
 its own PulseAudio null sink. It never kills any pre-existing audio service.
 
-Assertions require actual image dimensions, audio/video metadata, native controls,
-playing and seeked events, explicit production Close and subsequent URL failure.
+Assertions require actual image dimensions, raw IPC ArrayBuffers with exact
+descriptor length/MIME, audio/video Blob metadata, native controls, explicit
+playing and seeked events, decoder release before Blob revocation, subsequent
+Blob decode refusal, production Close and genuine old native session404. The
+media elements have no autoplay. Full native buffers, Blob and decoder copies
+are explicit bounded per-file allocations (64MiB), not streaming or a global RSS
+cap. Blob-backed seeking exercises the delivered local bytes.
 The current-WebView-URL denial check changes only the real URL fragment with
 `history.replaceState`, then restores the exact original URL. The production
 guard rejects that fragment while the main label and live token remain equal.
+The same actual fragment check refuses binary IPC before it can return bytes.
 It does not pretend to navigate to a different loaded document or pathname;
 custom schemes cannot rewrite paths via the HTML History API. Path rejection is
 covered separately by the adapter's unit tests. See the primary
 [HTML URL rewrite algorithm](https://html.spec.whatwg.org/multipage/nav-history-apis.html#can-have-its-url-rewritten).
 
-Only actual adapter 200/full-body and Range/206 reply counters can satisfy the
-final check. The counters carry no path/token and grant no IO or lifetime rights.
+The final check requires an actual image-route200, exactly two successful raw
+binary materializations, and two feature-only fixed Range206 assertions. The
+last invoke `App.cached_media_response` through its real worker and compare all
+64 returned prefix bytes, actual full length/MIME and Content-Range against the
+embedded synthetic assets. They are absent from the normal executable and accept
+no arbitrary path/range/URL. This does not claim GStreamer supports ch-media:
+WebKitGTK2.52.6 rejects that playback scheme before pipeline creation. Only the
+raw IPC→Blob path is used for real audio/video decode/play/seek. Counters carry
+no path/token and grant no IO or lifetime rights.
 The adapter's unit tests separately cover exact routes, methods/body, duplicate
 Range, HEAD/error lengths and optional-Origin matching. App tests cover positional
 range bytes and actual original-owner/FD/drain boundaries.
@@ -43,8 +58,10 @@ source review. Platform/codec failures must be investigated with the actual clou
 log, not converted into skips or production CSP/authority relaxations.
 
 The harness reports fixed stages for the initial location, actual JSON Open,
-descriptor, image decode/dimensions, current-URL refusal, metadata, duration,
-controls, playing, seek, replay, actual Close and revoked-URL refusal. A failed
+descriptor, image decode/dimensions, current-URL/binary refusal, negative MIME and
+length checks, fixed range assertion, raw binary length, Blob creation, metadata,
+duration, controls, playing, seek, replay, decoder/Blob disposal, actual Close,
+revoked-Blob refusal and genuine closed native-session404. A failed
 stage is captured before best-effort cleanup can change it. Core errors are
 limited to the fixed public error code; native `MediaError.code` is 0–4 and
 exception names are allowlisted. Exception messages, command params, selections,
@@ -57,10 +74,19 @@ scheme/host/path classifications, optional-Origin classification, Range presence
 returned HTTP status, nonempty-body flag and total/full/Range counters. At most
 64 request records and 64 progress records are emitted. One bounded last-request
 snapshot remains available afterward, including denials before App IO; counters
-continue to observe every real response. The final native-counter assertion still
-requires both a real nonempty 200 and a real requested Range/206 response. No
-observation grants authority, changes the production CSP or substitutes for
+continue to observe every real route response. Separate raw-binary and exact-byte
+range-probe counters observe their actual successful commands. No
+observation grants authority or substitutes for
 actual image/media events. The watchdog and existing event deadlines still fail.
+
+`cached_media_bytes` is registered in the normal Linux binary and this harness.
+Its injected WebviewWindow is the actual caller from Tauri's CommandArg, not a
+JSON window argument. Both current trusted-origin checks surround the same App
+full GET; only canonical session/MIME/positive decimal-length expectations are
+accepted and can only refuse actual bytes. A non200/partial/wrong-type/wrong-size
+response gives one fixed sanitized error. No JSON/base64 body, new App JSON
+method, file URI, local HTTP server, environment scheme bypass, new IO pool or
+filesystem ACL is introduced. CSP adds only `blob:` to `media-src`.
 
 Pinned Tauri 2.12.7 `src/manager/webview.rs` (the `WebviewUrl::App` branch) omits
 `index.html` from the URL; `src/manager/mod.rs` returns `tauri://localhost` on Linux

@@ -3,6 +3,42 @@ use ch_app::{App, CachedMediaRequest, CachedMediaResponse};
 use std::sync::Arc;
 use tauri::{Manager, http::{self, Method, Request, Response}};
 
+const BYTE_LIMIT:u64=64*1024*1024;
+const UNAVAILABLE:&str="Cached media is unavailable.";
+fn audio_video_mime(mime:&str)->bool {
+    matches!(mime,"audio/mp4"|"audio/webm"|"audio/ogg"|"audio/mpeg"|"audio/wav"|"video/mp4"|"video/webm")
+}
+fn binary_expectation(session:&str,mime:&str,length:&str)->Result<u64,&'static str> {
+    if session.len()!=32 || !session.bytes().all(|byte|byte.is_ascii_digit()||(b'a'..=b'f').contains(&byte))
+        || !audio_video_mime(mime) || length.is_empty() || length.len()>8 || !length.bytes().all(|byte|byte.is_ascii_digit()) {return Err(UNAVAILABLE);}
+    let size=length.parse::<u64>().map_err(|_|UNAVAILABLE)?;
+    if size==0 || size>BYTE_LIMIT || size.to_string()!=length {return Err(UNAVAILABLE);}Ok(size)
+}
+pub(crate) fn trusted_window(window:&tauri::WebviewWindow)->bool {
+    window.label()=="main" && window.url().ok().as_ref().and_then(trusted_origin).is_some()
+}
+fn binary_body(response:CachedMediaResponse,mime:&str,length:u64)->Result<Vec<u8>,&'static str> {
+    if response.status!=200 || response.content_range.is_some() || !audio_video_mime(response.content_type)
+        || response.content_type!=mime || response.content_length!=length || response.body.len() as u64!=length
+        || length==0 || length>BYTE_LIMIT {return Err(UNAVAILABLE);}Ok(response.body)
+}
+/// Only the actual calling main webview may materialize a currently valid
+/// audio/video session. Expected descriptor fields can refuse, never grant IO.
+/// App retains its own original FD/control and actual four-job drain authority.
+#[tauri::command]
+pub(crate) async fn cached_media_bytes(window:tauri::WebviewWindow,app:tauri::State<'_,Arc<App>>,
+    session_id:String,expected_mime:String,expected_length:String)->Result<tauri::ipc::Response,&'static str> {
+    let length=binary_expectation(&session_id,&expected_mime,&expected_length)?;
+    if !trusted_window(&window) {return Err(UNAVAILABLE);}
+    let initial=window.url().ok().and_then(|url|trusted_origin(&url)).ok_or(UNAVAILABLE)?;
+    let response=app.cached_media_response(CachedMediaRequest {session_id,range:None,head:false}).await;
+    if !trusted_window(&window) || window.url().ok().and_then(|url|trusted_origin(&url))!=Some(initial) {return Err(UNAVAILABLE);}
+    let body=binary_body(response,&expected_mime,length)?;
+    #[cfg(feature="native-media-smoke")]
+    probe::binary_observed();
+    Ok(tauri::ipc::Response::new(body))
+}
+
 fn trusted_origin(url:&url::Url)->Option<&'static str> {
     if !url.username().is_empty() || url.password().is_some()
         || url.query().is_some() || url.fragment().is_some()
@@ -120,6 +156,27 @@ mod tests {
     use super::*;
     fn request(uri:&str)->Request<Vec<u8>> {Request::builder().uri(uri).body(Vec::new()).unwrap()}
     #[test]
+    fn binary_descriptor_expectations_are_only_strict_bounded_negative_checks() {
+        let session="0123456789abcdef0123456789abcdef";
+        assert_eq!(binary_expectation(session,"audio/wav","67108864"),Ok(BYTE_LIMIT));
+        for length in ["","0","01","+1","-1","1.0"," 1","67108865","18446744073709551615"] {assert!(binary_expectation(session,"audio/wav",length).is_err());}
+        for mime in ["image/png","audio/x-wav","audio/wav; codecs=1","text/plain",""] {assert!(binary_expectation(session,mime,"1").is_err());}
+        for session in ["0123456789abcdef0123456789abcdeF","../private","0123456789abcdef0123456789abcdef?path=x"] {assert!(binary_expectation(session,"audio/wav","1").is_err());}
+        for mime in ["audio/mp4","audio/webm","audio/ogg","audio/mpeg","audio/wav","video/mp4","video/webm"] {assert!(binary_expectation(session,mime,"1").is_ok());}
+    }
+    #[test]
+    fn binary_response_requires_actual_full_safe_bytes_and_exact_descriptor() {
+        fn response()->CachedMediaResponse {CachedMediaResponse {status:200,content_type:"audio/wav",content_length:3,content_range:None,body:vec![1,2,3]}}
+        assert_eq!(binary_body(response(),"audio/wav",3).unwrap(),vec![1,2,3]);
+        assert!(binary_body(response(),"video/webm",3).is_err());
+        assert!(binary_body(response(),"audio/wav",2).is_err());
+        for status in [206,403,404,409,415,500,503] {let mut value=response();value.status=status;assert!(binary_body(value,"audio/wav",3).is_err());}
+        let mut value=response();value.content_range=Some("bytes 0-2/3".into());assert!(binary_body(value,"audio/wav",3).is_err());
+        let mut value=response();value.body.pop();assert!(binary_body(value,"audio/wav",3).is_err());
+        let mut value=response();value.content_type="image/png";assert!(binary_body(value,"image/png",3).is_err());
+        let mut value=response();value.body.clear();value.content_length=0;assert!(binary_body(value,"audio/wav",0).is_err());
+    }
+    #[test]
     fn exact_route_and_request_framing_never_accept_path_authority() {
         let good="ch-media://localhost/0123456789abcdef0123456789abcdef";
         assert_eq!(parse(&request(good)).unwrap().session_id,"0123456789abcdef0123456789abcdef");
@@ -162,6 +219,7 @@ pub(crate) mod probe {
     static TOTAL:AtomicUsize=AtomicUsize::new(0);
     static FULL:AtomicUsize=AtomicUsize::new(0);
     static RANGE:AtomicUsize=AtomicUsize::new(0);
+    static BINARY:AtomicUsize=AtomicUsize::new(0);
     static LAST:std::sync::Mutex<Option<String>>=std::sync::Mutex::new(None);
     // Finite classifications only: never serialize a private URL, path, query,
     // fragment, Origin/Range value or the session capability in diagnostics.
@@ -192,6 +250,8 @@ pub(crate) mod probe {
         if number<64 {eprintln!("native-media-probe: {line}");}
     }
     pub(crate) fn counts()->(usize,usize) {(FULL.load(Ordering::Relaxed),RANGE.load(Ordering::Relaxed))}
+    pub(crate) fn binary_observed() {BINARY.fetch_add(1,Ordering::Relaxed);}
+    pub(crate) fn binary_count()->usize {BINARY.load(Ordering::Relaxed)}
     pub(crate) fn total()->usize {TOTAL.load(Ordering::Relaxed)}
     pub(crate) fn last()->String {LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().unwrap_or_else(||"none".into())}
 

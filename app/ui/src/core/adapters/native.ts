@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createClient, failure, isChange } from "./client";
+import type { CachedMediaDescriptor } from "../index";
+import { binaryMediaSource,nativeImageSource,validCachedMedia } from "../mediaSource";
 
 export function createNativeClient(invokeCore: (command: string, args: Record<string, unknown>) => Promise<unknown> = invoke) {
   const client=createClient(request => invokeCore("core_request", { request }), async listener => {
@@ -19,8 +21,13 @@ export function createNativeClient(invokeCore: (command: string, args: Record<st
       throw failure("unavailable");
     }
   });
-  return {...client,cachedMediaUrl(sessionId:string){
-    if(!/^[a-f0-9]{32}$/.test(sessionId))throw failure("invalid_request");
-    return `ch-media://localhost/${sessionId}`;
+  return {...client,async cachedMediaSource(input:CachedMediaDescriptor){
+    const descriptor={...input};
+    if(!validCachedMedia(descriptor))throw failure("unsupported");
+    if(descriptor.kind==="image")return nativeImageSource(descriptor);
+    let body:unknown;
+    try{body=await invokeCore("cached_media_bytes",{sessionId:descriptor.sessionId,expectedMime:descriptor.mime,expectedLength:descriptor.byteLength});}
+    catch{throw failure("unavailable");}
+    return binaryMediaSource(descriptor,body);
   }};
 }

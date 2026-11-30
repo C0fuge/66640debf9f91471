@@ -29,6 +29,23 @@ mod linux {
     }
     #[tauri::command]
     async fn core_request(request:Value,app:tauri::State<'_,Arc<App>>)->Result<Value,()> {Ok(app.request(request).await)}
+    static RANGE_PROBES:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+    /// Feature-only fixed synthetic assertion. No normal-build handler or path,
+    /// raw range/URL selector or substitute byte provider exists here.
+    #[tauri::command]
+    async fn smoke_media_probe(window:tauri::WebviewWindow,app:tauri::State<'_,Arc<App>>,
+        session_id:String,asset_index:usize,closed:bool)->Result<(),()> {
+        if !transport::trusted_window(&window) {return Err(());}
+        let expected=INPUTS.get(asset_index).ok_or(())?.bytes;
+        let response=app.cached_media_response(ch_app::CachedMediaRequest {session_id,
+            range:if closed {None}else{Some("bytes=0-63".into())},head:false}).await;
+        if !transport::trusted_window(&window) {return Err(());}
+        if closed {return if response.status==404 {Ok(())}else{Err(())};}
+        let mime=match asset_index {0=>"image/png",1=>"audio/wav",2=>"video/webm",_=>return Err(())};
+        if response.status!=206 || response.content_type!=mime || response.content_length!=64
+            || response.content_range!=Some(format!("bytes 0-63/{}",expected.len())) || response.body.as_slice()!=expected.get(..64).ok_or(())? {return Err(());}
+        RANGE_PROBES.fetch_add(1,std::sync::atomic::Ordering::Relaxed);Ok(())
+    }
     fn tag<'a>(value:&'a Value,key:&str,allowed:&[&str])->&'a str {
         value[key].as_str().filter(|value|allowed.contains(value)).unwrap_or("invalid")
     }
@@ -36,7 +53,8 @@ mod linux {
         let stage=if counter_failure {"native_counters"} else {tag(diagnostic,"stage",&[
             "boot","location","open","descriptor","image_decode","image_dimensions",
             "untrusted_location","untrusted_decode","restore_location","metadata","duration",
-            "controls","playing","seek","seek_position","replay","close","closed_decode","complete",
+            "untrusted_binary","bad_binary_expectations","range_probe","binary","binary_length","blob_create","blob_dispose","revoked_blob",
+            "controls","playing","seek","seek_position","replay","close","closed_decode","closed_native","complete",
         ])};
         let kind=tag(diagnostic,"kind",&["none","image","audio","video"]);
         let failure=tag(diagnostic,"failure",&["none","assertion","ipc","core_refusal","media_error",
@@ -45,9 +63,9 @@ mod linux {
         let exception=tag(diagnostic,"exception",&["none","Error","TypeError","SecurityError","NotAllowedError","NotSupportedError","other"]);
         let media_error=diagnostic["mediaError"].as_u64().filter(|code|*code<=4).unwrap_or(0);
         let current=handle.get_webview_window("main").and_then(|window|window.url().ok());
-        let (full,ranges)=transport::probe::counts();
+        let (full,ranges)=transport::probe::counts();let binary=transport::probe::binary_count();let range_probes=RANGE_PROBES.load(std::sync::atomic::Ordering::Relaxed);
         eprintln!("native-media-smoke: last_native=[{}]",transport::probe::last());
-        eprintln!("native-media-smoke: stage={stage} kind={kind} failure={failure} core_error={core_error} media_error={media_error} exception={exception} requests={} full={full} ranges={ranges} current=[{}]",transport::probe::total(),transport::probe::location(current.as_ref()));
+        eprintln!("native-media-smoke: stage={stage} kind={kind} failure={failure} core_error={core_error} media_error={media_error} exception={exception} requests={} full={full} route_ranges={ranges} binary={binary} range_probes={range_probes} current=[{}]",transport::probe::total(),transport::probe::location(current.as_ref()));
     }
     #[tauri::command]
     async fn smoke_trace(diagnostic:Value,handle:tauri::AppHandle) {
@@ -60,9 +78,11 @@ mod linux {
     }
     #[tauri::command]
     async fn smoke_result(passed:bool,diagnostic:Value,handle:tauri::AppHandle) {
-        let (full,ranges)=transport::probe::counts();
-        report(&diagnostic,&handle,passed && (full==0 || ranges==0));
-        if passed && full>0 && ranges>0 {println!("native-media-smoke: image/audio/video loaded; actual seek/play/close and native 200/206 observed");handle.exit(0);}
+        let (full,_)=transport::probe::counts();
+        let binary=transport::probe::binary_count();let probes=RANGE_PROBES.load(std::sync::atomic::Ordering::Relaxed);
+        let counters=full>0 && binary==2 && probes==2;
+        report(&diagnostic,&handle,passed && !counters);
+        if passed && counters {println!("native-media-smoke: actual image route200; raw binary audio/video Blob metadata/play/seek/dispose/Close; fixed actual range206 probes passed");handle.exit(0);}
         else {eprintln!("native-media-smoke: failed actual WebKit media assertions or native range observation");handle.exit(1);}
     }
     pub(super) fn run()->Result<(),Box<dyn std::error::Error>> {
@@ -90,7 +110,7 @@ mod linux {
                 });
                 Ok(())
             })
-            .invoke_handler(tauri::generate_handler![core_request,smoke_trace,smoke_result])
+            .invoke_handler(tauri::generate_handler![core_request,transport::cached_media_bytes,smoke_media_probe,smoke_trace,smoke_result])
             .build(context)?;
         eprintln!("native-media-smoke: stage=run_webkit");
         let code=app.run_return(|handle,event| {

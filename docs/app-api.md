@@ -683,6 +683,19 @@ full GET is a complete bounded200 body; a genuine single-range206 is capped to
 physical-write outcomeUnknown is added to these reads. Native Tauri owns trusted
 main-origin/route/CSP checks; tokens never turn into asset/file URLs.
 
+ADR0043 amends playback transport for actual WebKitGTK support. Images retain
+the guarded native scheme. Audio/video use native-only `cached_media_bytes`
+with actual injected main-window/origin checks and exact MIME/length checks;
+the SAME full-GET worker returns real raw binary IPC, never JSON/base64 or paths.
+The optional adapter-only async `cachedMediaSource(descriptor)` hook constructs
+owned local Blob resources; internal WeakMap provenance binds each resource to
+its exact descriptor. Its URL/dispose callback is not an App JSON DTO. Ordinary
+WS has no hook. The shared actual open lane covers binary materialization and
+late cleanup; Close/reset/owner change clears the player before resource disposal
+and also requests native revocation. No autoplay, HTTP server, external player,
+network fetch or new App operation is introduced. CSP adds blob only to media-src.
+These full-file buffers/decoder copies are bounded per file, not a global RSS cap.
+
 Sessions retain actual file/StageReadScope/account binding/directory ownership.
 Owner revocation, idle expiry, close and storage failure release registry owners;
 held workers retain their real descriptors through actual completion after caller

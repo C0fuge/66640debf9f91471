@@ -52,7 +52,7 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
   const { t, renderNotice } = useLocale();
   const sender = message.direction === "out" ? t("You") : message.senderName;
   const profile = senderSelection(thread, message, profileOwnerContext);
-  const viewer=typeof client.cachedMediaUrl==="function"&&typeof client.openCachedMedia==="function"&&typeof client.closeCachedMedia==="function"
+  const viewer=typeof client.cachedMediaSource==="function"&&typeof client.openCachedMedia==="function"&&typeof client.closeCachedMedia==="function"
     ?cachedMediaTarget(thread,message,profileOwnerContext):null;
   const reply = replySelection(thread, message, ownerContext);
   const draft = draftFor(client, thread);

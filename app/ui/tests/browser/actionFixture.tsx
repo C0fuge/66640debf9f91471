@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
 import { defaultPreferencesView } from "../../src/preferences/model";
 import { draftFor, replySelection } from "../../src/components/composer/drafts";
+import { binaryMediaSource,blobMediaSource,disposeMediaResource,validMediaResource } from "../../src/core/mediaSource";
 import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor,LookupContact,LookupView,AccountSessionsView,SessionSummary } from "../../src/core";
 import "../../src/styles.css";
 
@@ -152,7 +153,10 @@ const records = new Map<string, Message[]>();
 let viewerEnabled=false,viewerSerial=0,nextViewer:"normal"|"hold"|"missing"|"unsupported"|"malformed"|"decode"="normal",releaseViewer:(()=>void)|undefined;
 let viewerOriginal:Map<string,Message[]>|null=null;
 const viewerCalls:CoreRequest[]=[],viewerCloses:string[]=[];
-const viewerSources=new Map<string,{url:string;kind:CachedMediaDescriptor["kind"]}>(),viewerAssets=new Map<string,Promise<Blob>>();
+const viewerSources=new Map<string,{blob:Blob;kind:CachedMediaDescriptor["kind"]}>(),viewerAssets=new Map<string,Promise<Blob>>();
+const viewerResources:{resource:unknown;descriptor:CachedMediaDescriptor}[]=[];let forgedDisposals=0,viewerSourceCalls=0;
+let viewerUnsafeRevocations=0,restoreViewerRevoke:(()=>void)|undefined;
+let nextViewerSource:"normal"|"hold"|"wrongLength"|"wrongMime"|"badBody"|"forged"|"error"="normal",releaseViewerSource:(()=>void)|undefined;
 // Deliberately synthetic browser assets. They exercise renderer UX only, not
 // App CacheFile/FD containment, native protocol transport or WebKit codecs.
 function syntheticViewerAsset(kind:CachedMediaDescriptor["kind"]):Promise<Blob>{
@@ -262,11 +266,11 @@ const client: CoreClient = {
     if(viewerSources.size>=2)throw {code:"conflict"};
     const kind:CachedMediaDescriptor["kind"]=row.mediaKind==="voice"?"audio":row.mediaKind==="video"?"video":"image";
     const blob=mode==="decode"?new Blob([new Uint8Array([137,80,78,71,13,10,26,10])],{type:"image/png"}):await syntheticViewerAsset(kind);
-    const sessionId=(++viewerSerial).toString(16).padStart(32,"0"),url=URL.createObjectURL(blob);viewerSources.set(sessionId,{url,kind});
+    const sessionId=(++viewerSerial).toString(16).padStart(32,"0");viewerSources.set(sessionId,{blob,kind});
     const value:CachedMediaDescriptor={sessionId,kind,mime:kind==="image"?"image/png":kind==="audio"?"audio/wav":"video/webm",byteLength:String(blob.size)};
     if(mode==="hold")await new Promise<void>(resolve=>{releaseViewer=resolve;});if(mode==="malformed")value.mime="image/svg+xml";return value;
   },
-  closeCachedMedia:async({sessionId})=>{viewerCloses.push(sessionId);const source=viewerSources.get(sessionId);if(source){viewerSources.delete(sessionId);URL.revokeObjectURL(source.url);}return null;},
+  closeCachedMedia:async({sessionId})=>{viewerCloses.push(sessionId);viewerSources.delete(sessionId);return null;},
   listCommonChats:async params=>{
     commonCalls.push(structuredClone({method:"listCommonChats",params}));const context=controlContext(params.accountId,params.userContext),mode=nextCommon;nextCommon="normal";
     if(!userControlsEnabled||context.source!=="profile"||params.limit!==32)throw {code:"invalid_request"};
@@ -554,18 +558,30 @@ const client: CoreClient = {
 Object.assign(window, { actionFixture: {
   cachedViewer(enabled:boolean){viewerEnabled=enabled;
     if(enabled&&!viewerOriginal){viewerOriginal=new Map([...records].map(([id,rows])=>[id,structuredClone(rows)]));
+      const originalRevoke=URL.revokeObjectURL;URL.revokeObjectURL=url=>{if([...document.querySelectorAll('img,audio,video')].some(element=>element.getAttribute('src')===url))++viewerUnsafeRevocations;originalRevoke.call(URL,url);};restoreViewerRevoke=()=>{URL.revokeObjectURL=originalRevoke;};
       for(const accountId of ["Alpha","Beta"])for(const [index,id] of ["image","audio","video","spoiler","uncached"].entries())records.get(accountId)!.push({rowKey:String(20000+index),messageId:"viewer-"+id,
         topicId:"forum-remote",direction:index%2?"out":"in",sentAt:String(2000+index),senderName:"Synthetic media sender",text:"Synthetic cached "+id+" caption",entities:[],
         mediaKind:id==="audio"?"voice":id==="video"?"video":"photo",attachment:{kind:id==="audio"?"voice":id==="video"?"video":"photo",
           name:"Literal <cached> "+id+".fixture",mime:id==="audio"?"audio/wav":id==="video"?"video/webm":"image/png",bytes:"100",width:null,height:null,durationSeconds:null,hasSpoiler:id==="spoiler"},
         edited:false,deleted:false,delivery:null,replyTo:null});
-      client.cachedMediaUrl=sessionId=>{if(!/^[a-f0-9]{32}$/.test(sessionId))throw {code:"invalid_request"};const source=viewerSources.get(sessionId);if(!source)throw {code:"not_found"};return source.url;};
+      client.cachedMediaSource=async descriptor=>{
+        const source=viewerSources.get(descriptor.sessionId);if(!source)throw {code:"not_found"};const mode=nextViewerSource;nextViewerSource="normal";++viewerSourceCalls;
+        if(mode==="hold")await new Promise<void>(resolve=>{releaseViewerSource=resolve;});if(mode==="error")throw {code:"unavailable"};
+        if(mode==="forged")return {url:"blob:https://untrusted.invalid/not-owned",dispose(){++forgedDisposals;}};
+        if(mode==="badBody")return binaryMediaSource(descriptor,[1,2,3]);
+        if(mode==="wrongLength")return blobMediaSource(descriptor,new Blob([new Uint8Array(1)],{type:descriptor.mime}));
+        if(mode==="wrongMime")return blobMediaSource(descriptor,new Blob([source.blob],{type:"audio/mpeg"}));
+        const resource=descriptor.kind==="image"?blobMediaSource(descriptor,source.blob):binaryMediaSource(descriptor,await source.blob.arrayBuffer());
+        viewerResources.push({resource,descriptor:{...descriptor}});return resource;
+      };
     }
-    if(!enabled){delete client.cachedMediaUrl;viewerOwnerTokens.clear();if(viewerOriginal){for(const [id,rows] of viewerOriginal)records.set(id,rows);viewerOriginal=null;}
-      for(const source of viewerSources.values())URL.revokeObjectURL(source.url);viewerSources.clear();}
+    if(!enabled){delete client.cachedMediaSource;viewerOwnerTokens.clear();if(viewerOriginal){for(const [id,rows] of viewerOriginal)records.set(id,rows);viewerOriginal=null;}
+      for(const value of viewerResources)disposeMediaResource(value.resource);viewerResources.length=0;viewerSources.clear();restoreViewerRevoke?.();restoreViewerRevoke=undefined;}
     publish("Alpha");publish("Beta");
   },
   viewerCalls:()=>viewerCalls,viewerCloses:()=>viewerCloses,viewerLive:()=>viewerSources.size,
+  viewerResourceStats:()=>({created:viewerResources.length,disposed:viewerResources.filter(value=>!validMediaResource(value.resource,value.descriptor)).length,forgedDisposals,sourceCalls:viewerSourceCalls,unsafeRevocations:viewerUnsafeRevocations}),
+  nextViewerSource(mode:typeof nextViewerSource){nextViewerSource=mode;},releaseViewerSource(){releaseViewerSource?.();releaseViewerSource=undefined;},
   nextViewer(mode:typeof nextViewer){nextViewer=mode;},releaseViewer(){releaseViewer?.();releaseViewer=undefined;},
   viewerTargetChanged(accountId:string,id:string,remove=false){const row=records.get(accountId)!.find(message=>message.messageId===id)!;
     if(remove)row.deleted=true;else row.attachment={...row.attachment!,name:"Changed literal <file>.fixture"};publish(accountId);},

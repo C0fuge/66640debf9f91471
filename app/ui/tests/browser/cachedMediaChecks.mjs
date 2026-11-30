@@ -8,6 +8,7 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
   const composer=page.locator('.composer-form textarea'),caption=()=>page.locator('.composer-file-review textarea');
   const scope={accountId:"Alpha",chatId:"chat",topicId:"forum-remote"},preferences=await page.evaluate(()=>structuredClone(window.actionFixture.preferences().preferences));
   const calls=()=>page.evaluate(()=>window.actionFixture.viewerCalls()),closes=()=>page.evaluate(()=>window.actionFixture.viewerCloses());
+  const resources=()=>page.evaluate(()=>window.actionFixture.viewerResourceStats());
   const ready=()=>page.waitForFunction(()=>{const element=document.querySelector('.composer-form textarea');return element&&!element.disabled;});
   async function files(){const disclosure=page.locator('.composer-files .composer-disclosure');if(await disclosure.getAttribute('aria-expanded')!=="true")await disclosure.click();await caption().waitFor();}
   async function bottom(){const scroll=page.locator('.thread-scroll');await scroll.focus();await page.keyboard.press("End");await page.getByText("Synthetic cached uncached caption",{exact:true}).waitFor();}
@@ -50,7 +51,14 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
         await video.evaluate(element=>element.pause());
       }
       assert.deepEqual(await snapshot(),original);if(screenshotDir)await page.screenshot({path:join(screenshotDir,`cached-${kind}-synthetic-desktop.png`),fullPage:true});
+      if(kind==="audio"){
+        const before=await resources();await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"ru"}));await page.setViewportSize({width:375,height:667});
+        assert.equal(await dialog().locator('audio').getAttribute('src'),source);assert.equal(await dialog().locator('audio').evaluate(element=>element.paused&&!element.autoplay&&element.readyState>=1),true);
+        assert.equal((await resources()).created,before.created);if(screenshotDir)await page.screenshot({path:join(screenshotDir,"cached-audio-owned-blob-russian-375.png"),fullPage:true});
+        await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"en"}));await page.setViewportSize({width:1280,height:900});
+      }
       const count=(await closes()).length;await close();await page.waitForFunction(count=>window.actionFixture.viewerCloses().length===count+1,count);assert.equal(await page.evaluate(()=>window.actionFixture.viewerLive()),0);
+      const after=await resources();assert.equal(after.disposed,after.created);assert.equal(after.unsafeRevocations,0,"player src is detached before every owned URL revocation");
     }
     // A missing cache is a read error; it never enqueues Download or sends a draft.
     const beforeMissing=(await calls()).length;await open("uncached");await dialog().getByText("This attachment is not saved here. Download it explicitly first, then open it again.",{exact:true}).waitFor();
@@ -58,6 +66,18 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
     for(const mode of ["unsupported","malformed","decode"]){await page.evaluate(mode=>window.actionFixture.nextViewer(mode),mode);await open("image");
       await dialog().getByRole("status").filter({hasText:mode==="unsupported"?"This saved media format, size or platform is unsupported.":mode==="decode"?"This saved file cannot be displayed or played by this app.":"Could not open this saved attachment."}).waitFor();
       assert.equal(await dialog().locator('img,audio,video').count(),0);assert.equal(await page.evaluate(()=>window.actionFixture.viewerLive()),0);await close();}
+    for(const mode of ["wrongLength","wrongMime","badBody","forged","error"]){
+      await page.evaluate(mode=>window.actionFixture.nextViewerSource(mode),mode);await open("audio");
+      await dialog().getByText(mode==="error"?"Could not open this saved attachment.":"This saved media format, size or platform is unsupported.",{exact:true}).waitFor();
+      assert.equal(await dialog().locator('img,audio,video').count(),0);assert.equal(await page.evaluate(()=>window.actionFixture.viewerLive()),0);assert.equal((await resources()).forgedDisposals,0,"unowned callback is never invoked");await close();
+    }
+    // The real pending lane spans the awaited binary/source materialization.
+    const sourceBefore=await resources(),sourceClose=(await closes()).length,sourceOpen=(await calls()).length;
+    await page.evaluate(()=>window.actionFixture.nextViewerSource("hold"));await open("audio");await page.waitForFunction(count=>window.actionFixture.viewerResourceStats().sourceCalls===count+1,sourceBefore.sourceCalls);
+    await close();await page.waitForFunction(count=>window.actionFixture.viewerCloses().length===count+1,sourceClose);await bottom();assert.equal(await openButton("video").isDisabled(),true);assert.equal((await calls()).length,sourceOpen+1);
+    await page.evaluate(()=>window.actionFixture.releaseViewerSource());await page.waitForFunction(count=>{const state=window.actionFixture.viewerResourceStats();return state.created===count+1&&state.disposed===state.created;},sourceBefore.created);
+    await page.waitForFunction(()=>[...document.querySelectorAll('[data-message-id="viewer-video"] button')].some(button=>button.textContent==='Open saved media'&&!button.disabled));
+    assert.equal(await dialog().count(),0);assert.equal((await closes()).length,sourceClose+1,"late source shares the already requested native Close");
     // A closed modal cannot invent completion of its actual pending open.
     await page.evaluate(()=>window.actionFixture.nextViewer("hold"));const heldBefore=(await calls()).length;await open("image");
     await page.waitForFunction(count=>window.actionFixture.viewerCalls().length===count+1,heldBefore);await close();
@@ -105,9 +125,9 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
     await page.evaluate(()=>document.querySelector('[aria-label="Beta, Fixture, connected"]').click());await page.getByRole("button").filter({hasText:"Beta chat"}).click();
     await page.evaluate(()=>window.actionFixture.releaseViewer());await page.waitForFunction(()=>window.actionFixture.viewerLive()===0);assert.equal(await dialog().count(),0);assert.equal((await calls()).length,oldAccount);
     await button("Alpha, Fixture, connected").click();await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await ready();await files();
-    assert.deepEqual(await snapshot(),original);
+    const finalResources=await resources();assert.equal(finalResources.created,finalResources.disposed);assert.equal(finalResources.unsafeRevocations,0);assert.deepEqual(await snapshot(),original);
   }finally{
-    if(await dialog().count())await close();await page.evaluate(({scope,preferences})=>{window.actionFixture.releaseViewer();window.actionFixture.releaseSubscriptions();window.actionFixture.subscriptionMode("normal");
+    if(await dialog().count())await close();await page.evaluate(({scope,preferences})=>{window.actionFixture.releaseViewer();window.actionFixture.releaseViewerSource();window.actionFixture.releaseSubscriptions();window.actionFixture.subscriptionMode("normal");
       window.actionFixture.crowdedComposer(scope,false);window.actionFixture.cachedViewer(false);window.actionFixture.externalPreferences(preferences);},{scope,preferences});
     await page.setViewportSize({width:1280,height:900});await page.waitForFunction(locale=>document.documentElement.lang===locale,preferences.locale);
   }

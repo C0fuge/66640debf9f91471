@@ -2,6 +2,11 @@
 
 Status: Accepted by primary review, 2026-11-30.
 
+Transport amendment: ADR0043 supersedes the audio/video custom-scheme transport
+and adapter hook below after actual WebKitGTK incompatibility was established.
+Images retain the guarded scheme; audio/video use bounded raw native IPC and
+adapter-owned Blob resources. Original ownership/IO/session/JSON contracts remain.
+
 Exact bounded implementation contract; runtime verification remains required.
 Read actual CH sources and locally installed Tauri 2.12.7 source; no runtime,
 network client, dependencies, tests, builds, settings or account data accessed.
