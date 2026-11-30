@@ -22,6 +22,7 @@ type Confirmation={intent:Readonly<StickerSendIntent>;item:StickerChoice;label:s
 export function StickerComposer({client,chat,account,plugin,reply}:{client:CoreClient;chat:ChatSummary;account:AccountSummary|null|undefined;plugin:PluginSummary|null|undefined;reply:(ReplySelection&{preview:string})|null}){
   const {t,renderNotice}=useLocale(),ledger=useMemo(()=>stickerSends(client),[client]),[,render]=useState(0),[selection,setSelection]=useState<Selection|null>(null),[confirmation,setConfirmation]=useState<Confirmation|null>(null),[notice,setNotice]=useState("");
   const [watching,setWatching]=useState(false),[watchFailed,setWatchFailed]=useState(false),origin=useRef(0),mounted=useRef(false),watchingRef=useRef(false),opener=useRef<HTMLButtonElement>(null);
+  const confirmationGroup=useRef<HTMLElement>(null),confirmationCancel=useRef<HTMLButtonElement>(null);
   const target:StickerSendTarget={thread:{...chat.thread},replyTo:reply?{messageId:reply.messageId,rowKey:reply.rowKey,ownerContext:{...reply.ownerContext}}:null};
   const targetKey=sendTargetKey(target),scopeKey=JSON.stringify([targetKey,chat.kind,chat.title,chat.isForum]);
   const sourceAvailable=!!account&&!!plugin&&account.accountId===chat.thread.accountId&&stickersAvailable(account,plugin)&&stickerCapability(plugin,"stickers.send")
@@ -36,6 +37,15 @@ export function StickerComposer({client,chat,account,plugin,reply}:{client:CoreC
   // earned attempt. Actual run/capability loss still fences its late adoption.
   useLayoutEffect(()=>{const previous=liveSource.current;liveSource.current=sourceAvailable;if(previous&&!sourceAvailable){++origin.current;ledger.historical(chat.thread.accountId);setConfirmation(null);setSelection(null);}},[sourceAvailable,ledger,chat.thread.accountId]);
   useLayoutEffect(()=>{if(scope.current!==scopeKey){scope.current=scopeKey;setConfirmation(null);setSelection(null);ledger.historical(chat.thread.accountId);}},[scopeKey,ledger,chat.thread.accountId]);
+  useLayoutEffect(()=>{
+    const group=confirmationGroup.current,cancel=confirmationCancel.current;
+    if(!confirmation||!allowed.current||!confirmation.current()||!group?.isConnected||!cancel?.isConnected)return;
+    group.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
+    // A long literal destination can exceed the body height. Keep both actions
+    // reachable, then focus the safe action without another implicit scroll/send.
+    cancel.parentElement?.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});
+    cancel.focus({preventScroll:true});
+  },[confirmation]);
   useEffect(()=>ledger.subscribe(()=>render(value=>value+1)),[ledger]);
   useEffect(()=>{
     let disposed=false,stop:(()=>void)|undefined;mounted.current=true;watchingRef.current=false;setWatching(false);setWatchFailed(false);
@@ -70,12 +80,12 @@ export function StickerComposer({client,chat,account,plugin,reply}:{client:CoreC
     {!selection&&receipt}
     {selection&&account&&plugin&&<StickerChoicesPanel client={client} account={account} plugin={plugin} available={stickersAvailable(account,plugin)} close={close}
       send={{target:selection.target,available,busy,invalidate:invalidateConfirmation,choose,content:<>
-        {confirmation&&<section className="sticker-send-confirmation" role="group" aria-label={t("Confirm sticker send")}>
+        {confirmation&&<section ref={confirmationGroup} className="sticker-send-confirmation" role="group" aria-label={t("Confirm sticker send")}>
           <h3>{t("Send this sticker to the selected conversation?")}</h3><p dir="auto">{account.label||t("Selected account")} · {plugin.name||t("Messenger")}</p>
-          <p dir="auto">{confirmation.label||t("Selected conversation")}</p><p dir="auto">{confirmation.item.emoji||t("Sticker without an emoji label")}</p>
+          <p className="sticker-send-destination" dir="auto">{confirmation.label||t("Selected conversation")}</p><p dir="auto">{confirmation.item.emoji||t("Sticker without an emoji label")}</p>
           {confirmation.replyPreview!==null&&<p dir="auto">{t("Reply to message")}: {confirmation.replyPreview}</p>}
           <p>{t("This sends one sticker. Text and file drafts stay unchanged.")}</p>
-          <div><button type="button" onClick={()=>setConfirmation(null)}>{t("Cancel")}</button><button type="button" disabled={busy||!available||!confirmation.current()} onClick={()=>void submit()}>{t("Confirm sticker send")}</button></div>
+          <div><button type="button" ref={confirmationCancel} onClick={()=>setConfirmation(null)}>{t("Cancel")}</button><button type="button" disabled={busy||!available||!confirmation.current()} onClick={()=>void submit()}>{t("Confirm sticker send")}</button></div>
         </section>}{receipt}
       </>}}/>}
   </div>;

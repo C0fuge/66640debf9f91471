@@ -4,7 +4,7 @@
 //! - the registry, capability keys, event names and error codes exported by the crate equal
 //!   the machine-readable lists in `schemas/`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -75,6 +75,123 @@ impl Schemas {
 
     fn get(&self, file: &str) -> &Value {
         &self.0[&format!("{BASE}{file}")]
+    }
+
+    /// Declaration lookup for registry gates, not instance validation. Draft2020
+    /// `$ref` siblings and `allOf` may both contribute declared properties.
+    /// Resolve only our already-loaded schema documents, without network/FS IO.
+    fn has_property(&self, file: &str, schema: &Value, property: &str) -> Result<bool, String> {
+        fn reference(document: &str, value: &str) -> Result<(String, String), String> {
+            let (file, pointer) = value.split_once('#').unwrap_or((value, ""));
+            if !pointer.is_empty() && !pointer.starts_with('/') {
+                return Err("schema reference is not a JSON pointer".into());
+            }
+            let document = if file.is_empty() {
+                document.to_owned()
+            } else {
+                let path = if let Some(path) = file.strip_prefix(BASE) {
+                    path.to_owned()
+                } else {
+                    if file.contains(':') || file.starts_with('/') || file.contains('?') || file.contains('\\') {
+                        return Err("schema reference leaves the loaded namespace".into());
+                    }
+                    let parent = document.strip_prefix(BASE).ok_or("unknown schema namespace")?
+                        .rsplit_once('/').map_or("", |(parent, _)| parent);
+                    format!("{parent}/{file}")
+                };
+                let mut parts = Vec::new();
+                for part in path.split('/') {
+                    match part {
+                        "" | "." => {},
+                        ".." => {parts.pop().ok_or("schema reference escapes namespace")?;},
+                        part => parts.push(part),
+                    }
+                }
+                format!("{BASE}{}", parts.join("/"))
+            };
+            Ok((document, pointer.to_owned()))
+        }
+        fn visit(schemas: &Schemas, document: &str, schema: &Value, property: &str,
+            active: &mut BTreeSet<(String, String)>, remaining: &mut usize, depth: usize) -> Result<bool, String> {
+            if depth >= 32 || *remaining == 0 {return Err("schema declaration traversal limit".into());}
+            *remaining -= 1;
+            let mut found = schema.get("properties").and_then(|p|p.get(property)).is_some();
+            if let Some(value) = schema.get("$ref") {
+                let key = reference(document, value.as_str().ok_or("non-string schema reference")?)?;
+                if !active.insert(key.clone()) {return Err("cyclic schema declaration reference".into());}
+                let target = schemas.0.get(&key.0).and_then(|root|root.pointer(&key.1))
+                    .ok_or("missing schema declaration reference")?;
+                let result = visit(schemas, &key.0, target, property, active, remaining, depth + 1);
+                active.remove(&key);
+                found |= result?;
+            }
+            if let Some(value) = schema.get("allOf") {
+                for child in value.as_array().ok_or("non-array allOf")? {
+                    found |= visit(schemas, document, child, property, active, remaining, depth + 1)?;
+                }
+            }
+            Ok(found)
+        }
+        let mut remaining = 256;
+        visit(self, &format!("{BASE}{file}"), schema, property, &mut BTreeSet::new(), &mut remaining, 0)
+    }
+}
+
+#[test]
+fn gate_property_lookup_resolves_local_external_all_of_and_ref_siblings() {
+    let file = "methods/a.json";
+    let root = json!({"$defs":{
+        "base":{"properties":{"local":{"type":"boolean"}}},
+        "a/b~c":{"properties":{"escaped":{}}},
+        "params":{"$ref":"#/$defs/base","properties":{"own":{}},"allOf":[
+            {"$ref":"../dto/b.json#/$defs/shared"},{"$ref":"#/$defs/a~1b~0c"},
+            {"$ref":"#/$defs/base"}]}
+    }});
+    let schemas = Schemas(BTreeMap::from([
+        (format!("{BASE}{file}"), root.clone()),
+        (format!("{BASE}dto/b.json"), json!({"$defs":{"shared":{"properties":{"remote":{}}}}})),
+    ]));
+    for property in ["own", "local", "remote", "escaped"] {
+        assert_eq!(schemas.has_property(file, &root["$defs"]["params"], property), Ok(true));
+    }
+    // Neither additionalProperties nor required declares a property: typo gates
+    // must still fail, even when their containing object accepts extra inputs.
+    assert_eq!(schemas.has_property(file, &root["$defs"]["params"], "missing"), Ok(false));
+    assert_eq!(schemas.has_property(file, &json!({"required":["missing"],"additionalProperties":true}), "missing"), Ok(false));
+}
+
+#[test]
+fn gate_property_lookup_refuses_missing_invalid_and_cyclic_references() {
+    let root = json!({"$defs":{"a":{"$ref":"#/$defs/b"},"b":{"$ref":"#/$defs/a"}}});
+    let schemas = Schemas(BTreeMap::from([(format!("{BASE}methods/a.json"), root)]));
+    for reference in ["#/$defs/missing", "missing.json#/$defs/x", "../../outside.json", "https://outside.invalid/x", "#anchor", "#/$defs/a"] {
+        let value = json!({"properties":{"found":{}},"allOf":[{"$ref":reference}]});
+        assert!(schemas.has_property("methods/a.json", &value, "found").is_err(), "{reference}");
+    }
+    assert!(schemas.has_property("methods/a.json", &json!({"$ref":false}), "found").is_err());
+    assert!(schemas.has_property("methods/a.json", &json!({"allOf":{}}), "found").is_err());
+}
+
+#[test]
+fn gate_property_lookup_has_finite_node_and_depth_budgets() {
+    let schemas = Schemas(BTreeMap::new());
+    let wide = json!({"allOf":vec![json!({});256]});
+    assert!(schemas.has_property("methods/a.json", &wide, "missing").is_err());
+    let mut deep = json!({"properties":{"found":{}}});
+    for _ in 0..32 {deep = json!({"allOf":[deep]});}
+    assert!(schemas.has_property("methods/a.json", &deep, "found").is_err());
+}
+
+#[test]
+fn actual_shared_send_item_schema_declares_inherited_gate_parameters() {
+    let schemas = Schemas::load();
+    let file = "methods/stickers.json";
+    for method in ["stickers.send", "gifs.send"] {
+        let params = &schemas.get(file)["$defs"][format!("{method}.params")];
+        for property in ["reply_to", "silent", "schedule_at"] {
+            assert_eq!(schemas.has_property(file, params, property), Ok(true));
+        }
+        assert_eq!(schemas.has_property(file, params, "not_a_parameter"), Ok(false));
     }
 }
 
@@ -360,13 +477,13 @@ fn registry_matches_schema() {
             m.name
         );
         // params + result schemas exist for the method.
-        let file = schemas.get(&format!("methods/{}", m.schema));
+        let filename = format!("methods/{}", m.schema);
+        let file = schemas.get(&filename);
         for g in m.gated_params {
             let first = g.param.split('.').next().unwrap().trim_end_matches("[]");
             assert!(
-                file["$defs"][format!("{}.params", m.name)]["properties"]
-                    .get(first)
-                    .is_some(),
+                schemas.has_property(&filename, &file["$defs"][format!("{}.params", m.name)], first)
+                    .unwrap_or_else(|error|panic!("{}: {} schema lookup: {error}", m.name, g.param)),
                 "{}: gated param {} is not a parameter",
                 m.name,
                 g.param

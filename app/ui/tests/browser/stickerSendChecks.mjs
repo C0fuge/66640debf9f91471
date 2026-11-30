@@ -16,7 +16,19 @@ export async function checkStickerSends({page,screenshotDir,chooseTopic}){
   async function open(){await openButton().scrollIntoViewIfNeeded();await openButton().click();await panel().waitFor();}
   async function close(){await panel().getByRole('button',{name:/^(Close stickers|Закрыть стикеры)$/}).click();await panel().waitFor({state:'hidden'});}
   async function read(mode='normal'){await page.evaluate(mode=>window.actionFixture.nextStickerList(mode),mode);await readButton().click();await rows().getByRole('heading').filter({hasText:mode==='long'?'Long literal <sticker>':'Literal <sticker> 😀'}).waitFor();}
-  async function choose(){await sendButton().click();await confirm().waitFor();}
+  async function choose({long=false}={}){await sendButton().click();await confirm().waitFor();
+    // Observe product scrolling/focus only. No locator scrolling or focusing may
+    // make an offscreen confirmation pass before its desktop artifact is captured.
+    const observed=await page.waitForFunction(long=>{
+      const group=document.querySelector('.sticker-send-confirmation'),body=group?.closest('.account-dialog-body'),footer=body?.nextElementSibling;
+      const destination=group?.querySelector('.sticker-send-destination'),actions=group?.querySelectorAll('button');if(!body||!destination||actions?.length!==2)return false;
+      const clip=body.getBoundingClientRect(),bottom=Math.min(clip.bottom,footer?.getBoundingClientRect().top??innerHeight,innerHeight);
+      const visible=element=>{const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
+        return box.width>0&&box.height>0&&box.top>=Math.max(0,clip.top)-1&&box.bottom<=bottom+1&&box.left>=Math.max(0,clip.left)-1&&box.right<=Math.min(innerWidth,clip.right)+1&&(hit===element||element.contains(hit));};
+      const result={destination:long||visible(destination),cancel:visible(actions[0]),confirm:visible(actions[1]),cancelFocused:document.activeElement===actions[0]};
+      return Object.values(result).every(Boolean)?result:false;
+    },long);assert.deepEqual(await observed.jsonValue(),{destination:true,cancel:true,confirm:true,cancelFocused:true});
+  }
   async function submit(mode='normal'){await page.evaluate(mode=>window.actionFixture.nextStickerSend(mode),mode);const before=(await sends()).length;await confirm().getByRole('button',{name:'Confirm sticker send',exact:true}).click();await page.waitForFunction(count=>window.actionFixture.stickerSendCalls().length===count+1,before);}
   async function check(mode='normal'){await page.evaluate(mode=>window.actionFixture.nextStickerReceipt(mode),mode);await receipt().getByRole('button',{name:'Check sticker status',exact:true}).click();}
   async function reachable(control){await control.scrollIntoViewIfNeeded();await control.focus();assert.equal(await control.evaluate(element=>{const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);return !element.disabled&&document.activeElement===element&&(hit===element||element.contains(hit));}),true);}
@@ -32,7 +44,7 @@ export async function checkStickerSends({page,screenshotDir,chooseTopic}){
     await button('Stickers').click();await read();assert.equal(await rows().getByRole('button',{name:'Send this sticker',exact:true}).count(),0);assert.equal(Object.hasOwn((await lists()).at(-1).params,'sendTarget'),false);await close();
     const initialLists=(await lists()).length;await open();assert.equal((await lists()).length,initialLists);assert.equal((await sends()).length,0);assert.equal((await checks()).length,0);
     await read('readonly');let request=(await lists()).at(-1);assert.deepEqual(request.params.sendTarget.thread,scope);assert.ok(request.params.sendTarget.replyTo.ownerContext);assert.equal(await rows().getByRole('button',{name:'Add to favorites',exact:true}).count(),0);assert.equal(await panel().locator('img,audio,video').count(),0);
-    await choose();await confirm().getByText('Alpha Remote <topic>',{exact:true}).waitFor();await confirm().getByRole('button',{name:'Cancel',exact:true}).click();assert.equal((await sends()).length,0);
+    await choose();await confirm().getByText('Alpha Remote <topic>',{exact:true}).waitFor();await page.keyboard.press('Enter');await confirm().waitFor({state:'hidden'});assert.equal((await sends()).length,0,'default confirmation focus cancels safely without submitting');
     await choose();const sourceReads=(await lists()).length;await panel().getByRole('combobox',{name:'Sticker source',exact:true}).selectOption('favorites');assert.equal(await confirm().count(),0);assert.equal((await lists()).length,sourceReads);assert.equal((await sends()).length,0);
     await panel().getByRole('combobox',{name:'Sticker source',exact:true}).selectOption('recent');await read();await choose();await page.evaluate(scope=>window.actionFixture.stickerSendReply(scope),scope);await panel().waitFor({state:'hidden'});assert.equal((await sends()).length,0);
     await open();await read();assert.equal((await lists()).at(-1).params.sendTarget.replyTo,null,'null reply is explicit, never copied from another draft');await close();await page.evaluate(scope=>window.actionFixture.stickerSendReply(scope,true),scope);
@@ -76,7 +88,7 @@ export async function checkStickerSends({page,screenshotDir,chooseTopic}){
     // Literal destination survives locale change; short mobile layout supports
     // actual normal focus/pointer on one explicit unknown-outcome send.
     const longTitle='Literal <topic> '+('длинное название '.repeat(16));await page.evaluate(title=>window.actionFixture.changeTopic('Alpha','forum-remote',title),longTitle);await page.getByRole('heading',{name:longTitle,exact:true}).waitFor();await ready();
-    await open();await read('long');await choose();const localeLists=(await lists()).length,localeSends=(await sends()).length;await page.evaluate(()=>window.actionFixture.externalPreferences({locale:'ru'}));await page.setViewportSize({width:375,height:667});
+    await open();await read('long');await choose({long:true});const localeLists=(await lists()).length,localeSends=(await sends()).length;await page.evaluate(()=>window.actionFixture.externalPreferences({locale:'ru'}));await page.setViewportSize({width:375,height:667});
     const confirmRu=panel().getByRole('group',{name:'Подтвердить отправку стикера',exact:true});await confirmRu.getByText(longTitle,{exact:true}).waitFor();assert.equal((await lists()).length,localeLists);assert.equal((await sends()).length,localeSends);assert.equal(await panel().evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);
     const submitRu=confirmRu.getByRole('button',{name:'Подтвердить отправку стикера',exact:true});await reachable(submitRu);if(screenshotDir)await page.screenshot({path:join(screenshotDir,'sticker-send-confirmation-russian-375.png'),fullPage:true});await page.evaluate(()=>window.actionFixture.nextStickerSend('unknown'));await page.keyboard.press('Enter');
     await receipt().getByRole('status').filter({hasText:'Стикер мог быть отправлен.'}).waitFor();assert.equal((await sends()).length,localeSends+1);assert.equal(await panel().getByRole('button',{name:/повтор|отправить снова|retry/i}).count(),0);assert.equal(await panel().locator('img,audio,video').count(),0);await close();
