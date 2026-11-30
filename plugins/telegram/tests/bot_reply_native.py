@@ -38,7 +38,8 @@ class Native:
 
     def root(self, broadcast=False):
         if self.forum:
-            return tl.MessageService(50, tl.PeerChannel(8), NOW, tl.MessageActionTopicCreate("Literal topic", 0x6FB9F0))
+            return tl.MessageService(id=50, peer_id=tl.PeerChannel(8), date=NOW,
+                action=tl.MessageActionTopicCreate("Literal topic", 0x6FB9F0))
         return tl.Message(50, tl.PeerChannel(8), NOW, "Observed root",
             from_id=tl.PeerChannel(9) if broadcast else tl.PeerUser(100),
             fwd_from=tl.MessageFwdHeader(NOW, from_id=tl.PeerChannel(9), channel_post=30) if broadcast else None)

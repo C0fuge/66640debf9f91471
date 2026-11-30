@@ -41,6 +41,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ci-result"
           bash tools/cloud/ci.sh quick 2>&1 | tee "$RUNNER_TEMP/ci-result/quick.log"
       - name: Headless account and message-action UI
+        # Collect independent browser evidence even when a Python suite fails.
+        # A failed earlier suite still fails this job and prevents promotion.
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p "$RUNNER_TEMP/ci-result"
           bash tools/cloud/browser.sh 2>&1 | tee "$RUNNER_TEMP/ci-result/browser.log"

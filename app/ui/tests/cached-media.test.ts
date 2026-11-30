@@ -20,10 +20,10 @@ test("StrictMode host ref replay restores the same live image/media source, neve
     const element={getAttribute:()=>attribute,setAttribute:(_name:string,value:string)=>{events.push("src:"+value);attribute=value;},
       removeAttribute:()=>{events.push("remove");attribute=null;},
       ...(media?{pause:()=>events.push("pause"),load:()=>events.push("load")}: {})} as unknown as HTMLImageElement|HTMLMediaElement;
-    const player=cachedMediaPlayer(()=>viewer.snapshot().source);player.retain(element);assert.deepEqual(events,[],"initial JSX source needs no extra load");
+    const player=cachedMediaPlayer(()=>viewer.snapshot().source);player.retain(element);assert.deepEqual([...events],[],"initial JSX source needs no extra load");
     // React 19 replays a newly mounted ref without reapplying unchanged props.
-    player.retain(null);assert.equal(attribute,null);assert.deepEqual(events,media?["pause","remove","load"]:["remove"]);
-    player.retain(element);assert.equal(attribute,source);assert.deepEqual(events,media?["pause","remove","load","src:"+source,"load"]:["remove","src:"+source]);
+    player.retain(null);assert.equal(attribute,null);assert.deepEqual([...events],media?["pause","remove","load"]:["remove"]);
+    player.retain(element);assert.equal(attribute,source);assert.deepEqual([...events],media?["pause","remove","load","src:"+source,"load"]:["remove","src:"+source]);
     // Disposal must observe a detached decoder, and later ref setup must read
     // current ownership rather than a URL captured before the invalidation.
     player.clear();assert.equal(attribute,null);viewer.invalidate();assert.equal(validMediaResource(resource,value),false);assert.equal(closes,1);

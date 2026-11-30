@@ -11,6 +11,7 @@ from contact_hub_sdk import errors as rpc, types as dto
 from contact_hub_sdk.registry import METHODS
 from contact_hub_sdk.wire import to_wire
 from telethon import functions, types as tl
+from telethon.extensions import BinaryReader
 
 from bot_reply_native import Native
 from telegram_plugin import bot_replies as reads
@@ -73,6 +74,22 @@ def test_commands_unknown_context_or_malformed_page_never_becomes_default_dm_or_
         else:
             with pytest.raises(rpc.PluginError): await plugin.bot_commands(owner,p)
     asyncio.run(asyncio.wait_for(run(),5))
+
+
+def test_exported_forum_service_wrapper_has_real_action_after_native_binary_roundtrip():
+    # Telethon patches MessageService with custom.Message.__init__: positional
+    # argument four is text, NOT the generated service constructor's action.
+    original = Native(forum=True).root()
+    assert original.message is None and isinstance(original.action, tl.MessageActionTopicCreate)
+    encoded = bytes(original)
+    assert int.from_bytes(encoded[:4], "little") == 0x7A800E0A
+    root = BinaryReader(encoded).tgread_object()
+    assert isinstance(root, tl.MessageService) and root.id == 50 and root.peer_id.channel_id == 8
+    assert isinstance(root.action, tl.MessageActionTopicCreate)
+    assert root.action.title == "Literal topic" and root.action.icon_color == 0x6FB9F0
+    mapped = to_wire(reads.message(root))
+    assert mapped["id"] == "50" and mapped["chat_id"] == GROUP and mapped["topic_id"] == "50"
+    assert mapped["action"]["kind"] == "topic_created" and mapped["action"]["title"] == "Literal topic"
 
 
 @pytest.mark.parametrize("forum", [False,True])
@@ -399,7 +416,7 @@ def test_returned_root_cannot_change_native_message_or_topic_create_action_kind(
             if isinstance(req,functions.messages.GetRepliesRequest):
                 index=next(n for n,raw in enumerate(result.messages) if raw.id==50)
                 root=result.messages[index]
-                if kind=="ordinary":result.messages[index]=tl.MessageService(50,root.peer_id,root.date,tl.MessageActionEmpty())
+                if kind=="ordinary":result.messages[index]=tl.MessageService(id=50,peer_id=root.peer_id,date=root.date,action=tl.MessageActionEmpty())
                 else:
                     root.action=tl.MessageActionTopicEdit(closed=True)
                     root.reply_to=tl.MessageReplyHeader(reply_to_msg_id=50,reply_to_top_id=50,forum_topic=True)
