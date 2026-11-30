@@ -405,3 +405,62 @@ async fn bound_status_without_this_connections_start_origin_cannot_adopt_another
     assert!(matches!(deliveries.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
     core.shutdown().await;
 }
+
+#[tokio::test]
+async fn same_owner_actual_restart_and_replay_require_fresh_native_self_identity() {
+    for replay in [false,true] {
+        let (_temp,core)=fixture().await;let registry=core.host().test_registry();
+        registry.set_plugin_state("fixture",PluginState::Running {api_version:"1.2.0".into(),
+            plugin_version:None,capabilities:Arc::new(ch_protocol::capabilities::Capabilities::default())});
+        let scope=core.host().capture_start("fixture","owner").await.unwrap();
+        let (conn,mut frames)=owned_connection(&registry);let sup=supervisor(&core,registry.clone());
+        let (send,receive)=oneshot::channel();
+        sup.begin_account_start(&conn,"owner",AccountSpec::default(),scope.clone(),Some(send)).await;
+        assert!(matches!(frames.try_recv(),Ok(Out::Frame(_))));
+        let id=*conn.pending().keys().next().unwrap();
+        resolve(&conn,&registry,RequestId::Number(id),Ok(serde_json::json!({})));
+        tokio::time::timeout(Duration::from_secs(5),receive).await.unwrap().unwrap().unwrap();
+        let (send,mut events)=mpsc::channel(1);let secrets:Arc<dyn SecretStore>=Arc::new(MemorySecretStore::new());
+        handle_incoming(&conn,&registry,&secrets,&send,None,"status",Some(serde_json::json!({
+            "account_id":"owner","state":"connected","me":{"id":"old-self","display_name":"Synthetic old self"}
+        }))).await;
+        drop(tokio::time::timeout(Duration::from_secs(5),events.recv()).await.unwrap().unwrap());
+        assert_eq!(core.host().account("fixture","owner").unwrap().me.unwrap().id,"old-self");
+        let old_run=core.host().running_account_token("fixture","owner").unwrap();
+        let (stop,response)=conn.request(PendingKind::AccountStop("owner".into()),"account.stop",
+            serde_json::json!({"account_id":"owner"}),Duration::from_secs(1),None,&conn).unwrap();
+        assert!(matches!(frames.try_recv(),Ok(Out::Frame(_))));
+        resolve(&conn,&registry,RequestId::Number(stop),Ok(serde_json::json!({})));
+        tokio::time::timeout(Duration::from_secs(5),response).await.unwrap().unwrap().unwrap();
+        assert!(old_run.is_cancelled());
+        // Historical identity can remain for a stopped display. It cannot become
+        // a new running identity merely because the logical owner is unchanged.
+        let next=if replay {registry.account_start("fixture","owner").unwrap().1} else {scope.replay()};
+        assert!(scope.same_owner(&next));assert!(!scope.same(&next));
+        let (reply,done)=oneshot::channel();
+        sup.begin_account_start(&conn,"owner",AccountSpec::default(),next.clone(),Some(reply)).await;
+        assert!(matches!(frames.try_recv(),Ok(Out::Frame(_))));
+        assert_eq!(core.host().account("fixture","owner").unwrap().phase,AccountPhase::Starting);
+        assert!(core.host().account("fixture","owner").unwrap().me.is_none(),"clear before exposing the new start frame");
+        let id=*conn.pending().keys().next().unwrap();
+        resolve(&conn,&registry,RequestId::Number(id),Ok(serde_json::json!({})));
+        tokio::time::timeout(Duration::from_secs(5),done).await.unwrap().unwrap().unwrap();
+        assert!(!core.host().running_account_token("fixture","owner").unwrap().is_cancelled());
+        assert!(core.host().account("fixture","owner").unwrap().me.is_none(),"new run cannot borrow old self identity");
+        handle_incoming(&conn,&registry,&secrets,&send,None,"status",Some(serde_json::json!({"account_id":"owner","state":"connected"}))).await;
+        drop(tokio::time::timeout(Duration::from_secs(5),events.recv()).await.unwrap().unwrap());
+        assert!(core.host().account("fixture","owner").unwrap().me.is_none(),"status without me is not authenticated identity");
+        handle_incoming(&conn,&registry,&secrets,&send,None,"status",Some(serde_json::json!({
+            "account_id":"owner","state":"connected","me":{"id":"fresh-self","display_name":"Synthetic new self"}
+        }))).await;
+        drop(tokio::time::timeout(Duration::from_secs(5),events.recv()).await.unwrap().unwrap());
+        assert_eq!(core.host().account("fixture","owner").unwrap().me.unwrap().id,"fresh-self");
+        let (send,receive)=oneshot::channel();
+        sup.handle_start(&conn,"owner".into(),AccountSpec::default(),next.replay(),send).await;
+        assert!(matches!(receive.await.unwrap(),Err(HostError::AccountAlreadyStarted(_))));
+        assert!(frames.try_recv().is_err());
+        assert_eq!(core.host().account("fixture","owner").unwrap().me.unwrap().id,"fresh-self","rejected duplicate start keeps current identity");
+        // No native child/process is installed in this isolated Pending fixture.
+        conn.fail_all(&registry,"synthetic test ended");core.shutdown().await;
+    }
+}

@@ -1,5 +1,6 @@
 import type { CoreClient, Message, ProfileView, ReplyOwnerContext, ReplySelection, ThreadKey } from "../../core";
 import { failureText } from "../thread/shared";
+import { userProof,userWork } from "./userControls";
 
 export type ProfileTarget = { kind: "own"; accountId: string }
   | { kind: "sender"; thread: ThreadKey; selection: ReplySelection };
@@ -13,7 +14,8 @@ function decimal(value: unknown, signed: boolean): value is string {
   return signed ? number >= -9223372036854775808n && number <= 9223372036854775807n : number <= 18446744073709551615n;
 }
 export function validProfile(value: unknown, accountId: string): value is ProfileView {
-  if (!object(value) || value.accountId !== accountId || !object(value.profile)) return false;
+  if (!object(value) || value.accountId !== accountId || !object(value.profile)
+    || !(value.userContext===undefined||value.userContext===null||userProof(value.userContext))) return false;
   const p = value.profile;
   return typeof p.userId === "string" && p.userId.length > 0 && new TextEncoder().encode(p.userId).length <= 256
     && typeof p.displayName === "string"
@@ -36,22 +38,25 @@ export function senderSelection(thread: ThreadKey, message: Message, context: Re
 }
 
 export function profileRead(client: CoreClient, target: ProfileTarget) {
-  let epoch = 0, busy = false, value: ProfileView | null = null, notice = "";
+  let epoch = 0, origin=0,busy = false, value: ProfileView | null = null, notice = "",proofStale=false;
   return {
-    snapshot: () => ({ busy, value, notice }),
-    invalidate() { ++epoch; busy = false; value = null; notice = "The account or message changed. Refresh the profile."; },
+    snapshot: () => ({ busy, value, notice,proofStale }),
+    origin(){const current=origin;return()=>current===origin;},
+    current(){const current=epoch;return()=>current===epoch&&!proofStale&&value!==null&&!busy;},
+    previous(){++epoch;proofStale=true;notice="Previous blocking observations. Refresh before another action.";},
+    invalidate() { ++origin;++epoch; value = null;proofStale=true;notice = "The account or message changed. Refresh the profile."; },
     async read() {
       if (busy) return;
-      const original = ++epoch;
+      const original = ++epoch;++origin;
       busy = true; value = null; notice = "";
       try {
         const result = target.kind === "own" ? await client.getOwnProfile({ accountId: target.accountId })
           : await client.getSenderProfile({ thread: target.thread, selection: target.selection });
         if (original !== epoch) return;
         if (!validProfile(result, profileAccount(target))) throw { code: "internal" };
-        value = result;
+        value = result;proofStale=false;
       } catch (cause) { if (original === epoch) notice = failureText(cause); }
-      finally { if (original === epoch) busy = false; }
+      finally { busy = false; }
     },
   };
 }
@@ -61,16 +66,17 @@ export function profileRead(client: CoreClient, target: ProfileTarget) {
 export function watchProfile(client: CoreClient, target: ProfileTarget, session: ReturnType<typeof profileRead>,
   changed: () => void, available: () => boolean) {
   let disposed = false, watching = false, failed = false;
+  const ledger=userWork(client),unwatch=ledger.subscribe((accountId,write)=>{if(!disposed&&write&&accountId===profileAccount(target)){session.previous();changed();}});
   let unsubscribe: (() => void) | undefined;
   async function read() {
-    if (disposed || !watching || !available()) return;
+    if (disposed || !watching || !available()||ledger.writing(profileAccount(target))) return;
     const pending = session.read(); changed(); await pending;
-    if (!disposed) changed();
+    changed();
   }
   void (async () => {
     try {
       const stop = await client.subscribe(change => {
-        if (!disposed && (change.kind === "reset" || change.kind === "inventory"
+        if (!disposed && (change.kind === "reset" || change.kind === "inventory" || change.kind === "storageUnavailable"
           || change.kind === "account" && change.accountId === profileAccount(target))) {
           session.invalidate(); changed();
         }
@@ -85,6 +91,8 @@ export function watchProfile(client: CoreClient, target: ProfileTarget, session:
   })();
   return {
     snapshot: () => ({ watching, failed }), read,
-    dispose() { disposed = true; watching = false; session.invalidate(); unsubscribe?.(); },
+    origin(){const current=session.origin();return()=>!disposed&&watching&&available()&&current();},
+    current(){const current=session.current();return()=>!disposed&&watching&&available()&&current();},
+    dispose() { disposed = true; watching = false; session.invalidate(); unsubscribe?.();unwatch(); },
   };
 }

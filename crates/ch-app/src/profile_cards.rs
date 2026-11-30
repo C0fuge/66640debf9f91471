@@ -4,9 +4,9 @@ use crate::replies::Selection;
 use ch_db::MessageRow;
 use ch_protocol::{dto::Profile,methods::{ContactsInfoParams,ProfileGetParams,ProfileResult}};
 
-struct SenderTarget {scope:Target,message:MessageRow}
+pub(super) struct SenderTarget {pub(super) scope:Target,pub(super) message:MessageRow}
 impl SenderTarget {
-    fn capture(db:&Db,thread:&Thread,selection:&Selection)->Result<Self> {
+    pub(super) fn capture(db:&Db,thread:&Thread,selection:&Selection)->Result<Self> {
         let scope=Target::capture(db,thread)?;
         let message=ch_db::get_message(db.conn(),scope.chat.id,&selection.message_id)?.ok_or(Failure::Missing)?;
         if message.id.to_string()!=selection.row_key || message.is_deleted() || message.is_scheduled
@@ -70,6 +70,7 @@ impl Service {
         if !caps.has(capability) {return Err(Failure::Unsupported);}
         let run=self.core.host().running_account_token(&plugin,&account_id).ok_or(Failure::Unavailable)?;
         self.live(&owner,&run,&caps,capability)?;
+        let user_original=sender.as_ref().map(|_|self.user_original(owner.clone(),run.clone(),caps.clone())).transpose()?;
         let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;
         let selected=sender.clone();
         let target=self.read("profile_capture",life.clone(),binding,move|db|selected.as_ref()
@@ -85,11 +86,20 @@ impl Service {
         let result:ProfileResult=serde_json::from_value(raw).map_err(|_|Failure::Internal)?;
         if expected.as_ref().is_some_and(|id|*id!=result.profile.user_id) {return Err(Failure::Internal);}
         let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;
-        let value=self.read("profile_projection",life,binding,move|db| {
+        let registry=self.user_controls.clone();let core=self.core.clone();let stop=self.stop.clone();
+        let final_user_control=user_original.clone();
+        let mut value=self.read("profile_projection",life,binding,move|db| {
             if let (Some(target),Some((thread,selection)))=(&target,&sender) {target.check(db,thread,selection)?;}
-            Ok(json!({"accountId":account_id,"profile":summary(result.profile)?}))
+            let projected=summary(result.profile.clone())?;
+            let context=match (&target,&sender,user_original) {
+                (Some(target),Some((thread,selection)),Some(original))=>contacts_controls::issue_sender(&registry,original,&core,&stop,db,(thread,selection,target),&result.profile),
+                _=>None,
+            };
+            Ok(json!({"accountId":account_id,"profile":projected,"userContext":context}))
         }).await?;
-        self.live(&owner,&run,&caps,capability)?;Ok(value)
+        self.live(&owner,&run,&caps,capability)?;
+        if value["userContext"].is_string() && final_user_control.as_ref().is_some_and(|original|original.current(&self.core,&self.stop).is_err()) {value["userContext"]=Value::Null;}
+        Ok(value)
     }
 }
 

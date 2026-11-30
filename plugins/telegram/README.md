@@ -25,6 +25,7 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | `auth.interactive` | `auth.begin`, `auth.submit`, `auth.cancel` | Phone/code and QR login, including rejected input, expiring QR tokens, and Telegram's optional two-step password challenge. |
 | `contacts.info`, `profile` | `contacts.info`, `profile.get` | Exact full-user and authenticated own-profile metadata. Bounded original-run reads, no photo download; verified in combined cloud run46316723398. |
 | `common_chats`, `blocked` | `contacts.common_chats`, `blocked.list`, `blocked.set` | Candidate bounded native common-chat prefix and anchored main user-blocklist pages; block/unblock requires actual BoolTrue and exact full-profile post-read, with no automatic retry. Awaiting combined cloud verification. |
+| `lookup.username`, `lookup.phone`, `contacts.edit` | `lookup.username`, `lookup.phone`, `contacts.set` | Candidate read-only peer resolution and bounded confirmed add/remove/contact-field updates; privacy-safe phone lookup has a persistent three-second attempt limit. Unknown omitted existing fields/clear gaps refuse before mutation. Awaiting combined cloud verification. |
 | `chat.sync`, `contacts.list` | `chats.sync`, `contacts.list` | Dialog metadata, preview messages, full chat membership snapshot and contacts. Bulk sync waits for host acknowledgements. |
 | Required history, `history.jump_to_date`, `history.fill_gap` | `messages.fetch_recent`, `history.around`, `history.fill_gap` | Newest-first recent, older and date-centered pages, oldest-first gap pages with exclusive endpoints. Cursors encode direction and account/chat/topic scope. |
 | Required text send, `send.entities`, `send.silent`, `send.no_webpage` | `messages.send` | Plain or formatted text, replies, topic root, silent delivery and preview suppression. A supplied client ID determines the MTProto random ID. A successful acknowledgement echoes the client ID in the returned message and a message upsert. |
@@ -275,7 +276,7 @@ Telegram catalog/download or actual sticker rendering has been exercised.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations and three user-list/blocking methods (55/120), awaiting their combined cloud gates; the 65 methods below remain unimplemented. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations, three user-list/blocking methods and three lookup/contact-edit methods (58/120), awaiting their combined cloud gates; the 62 methods below remain unimplemented. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -286,10 +287,49 @@ The registry contains 122 methods: 120 core-to-plugin methods and two host servi
 | Replies and forums | `replies.list` |
 | Chat settings and folders | Mute fields of `chats.set_flags`, `chats.clear_history`, `chats.leave`, `chats.set_auto_delete`, `chats.reorder_pinned`, `folders.list`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
 | Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
-| Contacts, profile, privacy and sessions | `lookup.username`, `lookup.phone`, `contacts.set`, `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `sessions.list`, `sessions.terminate`, `ghost.apply`, `account.sign_out` |
+| Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `sessions.list`, `sessions.terminate`, `ghost.apply`, `account.sign_out` |
 | Stickers, GIFs and emoji | `stickers.favorites`, `stickers.search`, `stickers.install`, `stickers.set_favorite`, `stickers.clip`, `stickers.send`, `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 
 ## Verification boundary
+
+### Candidate lookup and bounded contact editing
+
+Lookup username returns an actual complete user Contact or sparse native
+group/channel Conversation, never a fabricated DM/Dialog. Active aliases need
+not equal the returned primary username. Literal labels remain native data;
+unknown dialog flags/counters, photo paths and access hashes are not invented.
+Phone lookup uses ResolvePhone only: privacy can prevent discovery, so an empty
+result means not found or unavailable. The supplied number never fills a hidden
+native phone. Neither lookup imports/adds contacts or emits cache/contact events.
+
+The required at-most-one native phone attempt per three seconds is enforced
+without a waiting queue or automatic retry. A bounded plugin-owned table stores
+only account IDs and monotonic deadlines, survives SDK Account replacement on
+stop/start, prunes expired entries and never evicts a live deadline. It contains
+no phone numbers, credentials, storage leases or ownership grants.
+
+Contact changes address an exact positive user ID and use a fresh full User
+preflight under a nonwaiting per-user slot. Already-matching observed membership
+and fields are no-ops. New contacts can be added by ID without a phone, using a
+literal explicit or observed nonblank first name. Removal affects only the
+address book, with no chat/history deletion. Existing-field edits preserve every
+omitted native-required field only from an actually observed string. If a hidden
+phone or omitted name cannot be preserved, the operation is unsupported BEFORE
+mutation. Existing empty-name/phone clears likewise remain unsupported without
+known-clear confirmation; this is not a claim of generic contact-edit parity.
+
+One actual AddContact/DeleteContacts acknowledgement plus an exact full-user
+post-read must confirm membership and the claimed changed/preserved fields.
+The phone-sharing exception and private-note flags stay absent. No field is
+copied optimistically from the request, and no contact/cache ACK is synthesized.
+Malformed/lost reply, failed confirmation, caller loss or original-run loss after
+a possible write is outcome_unknown/retry_safe:false, with no replay. These three
+methods share four actual owned jobs and retain their slots through settlement
+and stop drain. Native/schema/wire tests await the combined cloud gate; no new
+App/UI contact management operation is claimed in this batch.
+
+[Phone resolution](https://core.telegram.org/method/contacts.resolvePhone) ·
+[Add contact](https://core.telegram.org/method/contacts.addContact).
 
 ### Candidate common chats and user blocking
 

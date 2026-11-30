@@ -3,7 +3,7 @@ import asyncio
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, chat_flags, downloads, history, media_search, members, mentions, pins, polls, profiles, reactions, sticker_thumbs, stickers, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, chat_flags, contact_edit, downloads, history, media_search, members, mentions, pins, polls, profiles, reactions, sticker_thumbs, stickers, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -29,16 +29,20 @@ class TelegramPlugin(Plugin):
         "mentions.unread": True,
         "pins.list": True,
         "contacts.info": True, "profile": True, "members": True, "common_chats": True, "blocked": True,
+        "lookup.username": True, "lookup.phone": True, "contacts.edit": True,
         "stickers": True,
     }
 
     def __init__(self, factory=make_client):
         super().__init__()
         self.factory = factory
+        # Negative rate evidence only, retained when SDK replaces Account on stop/start.
+        self._contact_phone_attempts = {}
 
     async def on_account_start(self, account):
         topic_manage.invalidate(account)
         user_lists.invalidate(account)
+        contact_edit.invalidate(account)
         account.data.pop("pin_pages", None)
         account.data.pop("profile_work", None)
         account.data.pop("media_pages", None)
@@ -73,6 +77,7 @@ class TelegramPlugin(Plugin):
             account.data.pop("topic_pages", None)
             topic_manage.invalidate(account)
             user_lists.invalidate(account)
+            contact_edit.invalidate(account)
             try:
                 await client.connect()
                 me = await client.get_me()
@@ -98,6 +103,7 @@ class TelegramPlugin(Plugin):
                     await sync.sync_all(account, client)
                 account.data["topic_mutation_ready"] = True
                 account.data["user_lists_ready"] = True
+                account.data["contact_edit_ready"] = True
                 await account.status("connected", me=contact(me))
                 live, backoff = True, 1
                 await client.disconnected
@@ -109,6 +115,7 @@ class TelegramPlugin(Plugin):
             account.data.pop("topic_pages", None)
             topic_manage.invalidate(account)
             user_lists.invalidate(account)
+            contact_edit.invalidate(account)
             account.auth.cancel()
             try:
                 await disconnect(client)
@@ -131,6 +138,7 @@ class TelegramPlugin(Plugin):
     async def on_account_stop(self, account):
         topic_manage.invalidate(account)
         user_lists.invalidate(account)
+        contact_edit.invalidate(account)
         account.data.pop("sticker_catalog", None)
         account.data.pop("profile_work", None)
         account.data.pop("media_pages", None)
@@ -140,7 +148,7 @@ class TelegramPlugin(Plugin):
             try:
                 await disconnect(account.data["client"])
             finally:
-                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account))
+                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account))
 
     async def on_auth_begin(self, account, method):
         if account.state == "connected":
@@ -386,6 +394,18 @@ class TelegramPlugin(Plugin):
     @method("contacts.common_chats")
     async def common_chats(self, account, params):
         return await user_lists.invoke(self, account, self.ready(account), params, "contacts.common_chats")
+
+    @method("lookup.username")
+    async def lookup_username(self, account, params):
+        return await contact_edit.invoke(self, account, self.ready(account), params, "lookup.username")
+
+    @method("lookup.phone")
+    async def lookup_phone(self, account, params):
+        return await contact_edit.invoke(self, account, self.ready(account), params, "lookup.phone")
+
+    @method("contacts.set")
+    async def set_contact(self, account, params):
+        await contact_edit.invoke(self, account, self.ready(account), params, "contacts.set")
 
     @method("blocked.list")
     async def blocked_users(self, account, params):

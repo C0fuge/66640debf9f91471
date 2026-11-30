@@ -582,3 +582,70 @@ closes the modal and focuses the stored History row; failures retain the panel
 and drafts. Pinned now registers its real watch before its initial read and
 retains pending reads across invalidation/close. No remote hydration, receipt,
 automatic gap fill, file send, viewer/download or save is added.
+
+## Original-issued common chats and user blocking (ADR0038)
+
+Three operations bring `CoreOperations` to52. They share the existing four actual
+App jobs, no queue, original owner/run/capability fences and real shutdown drain.
+No plugin/SDK contract changes, contact/profile cache writes, typing or receipts.
+
+- `listCommonChats({accountId,userContext,limit})`, required limit1..32, returns
+  `{accountId,userId,items,coverage:"prefix",limit}`. Each item has `chatId`,
+  `kind:"group"|"channel"`, required nullable `title`, `username`, `isForum`.
+  Only an issued sender-profile context chooses the user. This is one bounded
+  native prefix, not a complete list: no total/complete/end/next cursor or chat
+  materialization. Display "Up to N common chats; the list may be incomplete"
+  even when short/empty. Do not select another conversation from this result.
+- `listBlockedUsers({accountId,limit,cursor})`, required limit1..32 and required
+  nullable cursor, returns `{accountId,items,nextCursor,userContext}`. Rows have
+  userId and required nullable displayName/firstName/lastName/username/isDeleted/
+  isBot. ID-only users remain unknown, not guessed names/deleted flags. Native
+  non-user blocked peers make the whole page unsupported. No phone, avatar,
+  extension or raw native cursor is projected. Pages can be short/empty with a
+  genuine nextCursor; the review is bounded to8 pages/256 rows with a visible cap.
+- `setUserBlocked({accountId,userId,userContext,blocked})` returns null after
+  original-run frozen Empty attestation and a real final bound target check.
+  blocked is a strict boolean that differs from the issued observed state.
+  A sender proof with unknown blocked state cannot toggle. A blocked-page proof
+  authorizes only Unblock of a user actually issued on that page. No arbitrary
+  user IDs, raw RPC, inferred permissions or optimistic displayed-state patch.
+
+`ProfileView.userContext?:string|null` is the only additive profile observation.
+Own/self cards and unknown current-run self identity remain read-only. Issuance
+uses actual original-run Host.me.id, never persisted me_user_id alone or UI labels.
+A sender proof stores only original owner/run/caps, known self ID, exact original
+message/sender/parent/topic identities and observed blocked state. A blocked-page
+proof stores original controls, bounded issued IDs and native continuation metadata.
+A known self row in a native blocked page makes the whole result malformed.
+
+Proofs/continuations share a bounded128-entry registry, expire after5 minutes and
+retain no storage binding, worker/directory lease, snapshot or Host handle. A full
+registry yields null terminal action proof or refuses a page whose genuine next
+cursor cannot be represented; it never evicts live proof or invents end/fresh-owner
+fallback. Continuation is single-use after actual admission; a lost page needs
+explicit Refresh. Count, duplicate/cycle and128KiB projection bounds are enforced.
+
+Mutation global/per-user contention consumes no proof. Actual admitted writes use
+one nonwaiting per-user guard across profile/list, retained through real native
+settlement and final blocking checks after caller loss. Admission consumes the
+write authority and revokes account-wide old user proofs/blocked continuations.
+Definite trusted native refusals stay ordinary; unknown markers override codes.
+Any possible-write lost/malformed reply or post-write target/control/storage loss
+is outcomeUnknown. No automatic retry/replay or automatic post-write profile read.
+No coarse own-success account event is emitted: the UI's shared write ledger stales
+its relevant readers while preserving the receipt of this actual explicit action.
+
+Subscribe before read/action and retain actual pending admission across Close and
+reopen. Show explicit confirmation and immutable submitted account/user/desired
+state. After success or unknown, disable further writes until an explicit fresh
+read; show the previous state as an old observation instead of flipping it from
+the request. Native independently confirms current state or a genuine no-op.
+The same original Host self ID is checked around awaits and final metadata reads;
+missing/changed identity revokes authority. Host's accepted actual Starting
+transition clears prior me, including same-owner stop/start and replay; rejected
+duplicate starts preserve the genuine active-run identity.
+
+Common/list/confirmation controls preserve the selected account/platform/thread,
+text/reply/caption/Ready/unknown send/outbox state. Preferences relabel/restyle
+without issuing work. English/Russian and reachable375x667 keyboard/pointer
+controls are required; no cross-platform thread merge or new media IO is implied.

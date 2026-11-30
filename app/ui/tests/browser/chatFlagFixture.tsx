@@ -18,6 +18,9 @@ const flags = new Map<string, { pinned: boolean; markedUnread: boolean; archived
 const current = (t: ThreadKey) => flags.get(JSON.stringify(t)) ?? { pinned: false, markedUnread: false, archived: t.chatId === "100" };
 const unused = async () => { throw Error("Unexpected fixture operation"); };
 const client: CoreClient = {
+  listCommonChats: async () => { throw Error("Unexpected common-chat fixture read"); },
+  listBlockedUsers: async () => { throw Error("Unexpected blocked-user fixture read"); },
+  setUserBlocked: async () => { throw Error("Unexpected blocked-user fixture write"); },
   createChatTopic: unused, editChatTopic: unused, pinChatTopic: unused,
   getAppPreferences: async()=>defaultPreferencesView(), saveAppPreferences: async()=>{throw {code:"unsupported"};},
   getOwnProfile: unused, getSenderProfile: unused,

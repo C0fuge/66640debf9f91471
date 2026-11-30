@@ -48,6 +48,12 @@ class Stub:
         self.topic_next = 500
         self.blocked_ids = [17, 18, 19, 2**40]
         self.blocked_flags = {uid: True for uid in self.blocked_ids}
+        self.contact_users = {17: tl.User(17,access_hash=987654321,first_name="Observed",last_name="Name",
+            username="primary",phone="19995550000",contact=False)}
+        if self.mode == 56:
+            self.contact_users[17].contact = True
+            self.contact_users[17].last_name = None
+            self.contact_users[17].phone = None
 
     @staticmethod
     def topic_record(cid, tid, *, title="Before", color=0x6FB9F0, icon=None):
@@ -190,12 +196,42 @@ class Stub:
 
     async def __call__(self, req):
         target = tl.InputDialogPeer(tl.InputPeerUser(17, 0))
+        if isinstance(req,functions.contacts.ResolveUsernameRequest):
+            assert req.referer is None
+            if self.mode == 52: raise errors.UsernameNotOccupiedError(req)
+            if req.username == "mutual":
+                return tl.contacts.ResolvedPeer(tl.PeerChannel(8),[tl.Channel(8,"Literal <public> 😀",tl.ChatPhotoEmpty(),NOW,megagroup=True,forum=True)],[])
+            return tl.contacts.ResolvedPeer(tl.PeerUser(17),[],[copy.deepcopy(self.contact_users[17])])
+        if isinstance(req,functions.contacts.ResolvePhoneRequest):
+            if self.mode == 55: await self.disconnected
+            if self.mode == 52: raise errors.PhoneNotOccupiedError(req)
+            user = copy.deepcopy(self.contact_users[17])
+            if self.mode == 51: user.phone = None
+            return tl.contacts.ResolvedPeer(tl.PeerUser(17),[],[user])
+        if isinstance(req,functions.users.GetUsersRequest):
+            assert len(req.id) == 1 and isinstance(req.id[0],tl.InputUser)
+            uid = req.id[0].user_id
+            return [copy.deepcopy(self.contact_users.get(uid,tl.User(uid,first_name="Observed",last_name="Name",phone="19995550000",contact=False)))]
+        if isinstance(req,(functions.contacts.AddContactRequest,functions.contacts.DeleteContactsRequest)):
+            if self.mode == 53: raise errors.ChatAdminRequiredError(req)
+            add = isinstance(req,functions.contacts.AddContactRequest)
+            uid = req.id.user_id if add else req.id[0].user_id
+            user = copy.deepcopy(self.contact_users.get(uid,tl.User(uid,first_name="Observed",last_name="Name",phone="19995550000")))
+            user.contact = add
+            if add:
+                assert req.add_phone_privacy_exception is None and req.note is None
+                user.first_name,user.last_name = req.first_name,req.last_name or None
+                if req.phone: user.phone = req.phone.removeprefix("+")
+            self.contact_users[uid] = user
+            return False if self.mode == 54 else tl.Updates([],[],[],NOW,1)
         if isinstance(req, functions.users.GetFullUserRequest):
             assert isinstance(req.id, (tl.InputUser, tl.InputUserSelf))
             user_id = 100 if isinstance(req.id, tl.InputUserSelf) else req.id.user_id
             user = tl.User(user_id, first_name="Owner" if user_id == 100 else "Sample", is_self=user_id == 100,
                            contact=user_id != 100, premium=True, access_hash=987654321,
                            status=tl.UserStatusRecently())
+            if self.mode >= 50 and user_id in self.contact_users:
+                user = copy.deepcopy(self.contact_users[user_id])
             full = tl.UserFull(user_id, tl.PeerSettings(), tl.PeerNotifySettings(), 2,
                               about=f"Literal <profile> 😀 · fixture {self.mode}", birthday=tl.Birthday(29, 2), profile_photo=tl.PhotoEmpty(1))
             if self.mode >= 40:
@@ -244,6 +280,9 @@ class Stub:
             self.dialog_flags.update(folder_id=folder, pinned=False)
             return tl.Updates([tl.UpdateFolderPeers([tl.FolderPeer(PEER, folder)], 1, 1)], [], [], NOW, 1)
         if isinstance(req, functions.contacts.GetContactsRequest):
+            if self.mode >= 50:
+                users = [copy.deepcopy(user) for user in self.contact_users.values() if user.contact]
+                return tl.contacts.Contacts([tl.Contact(user.id,False) for user in users],len(users),users)
             return tl.contacts.Contacts([tl.Contact(17, True)], 1, [USER])
         if isinstance(req, functions.channels.GetChannelsRequest):
             return tl.messages.Chats([tl.Channel(id=channel.channel_id, title="Forum fixture", photo=tl.ChatPhotoEmpty(), date=NOW,

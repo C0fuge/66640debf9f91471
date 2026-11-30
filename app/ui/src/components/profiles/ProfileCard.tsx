@@ -2,9 +2,11 @@ import { useLocale } from "../../i18n";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AccountSummary, CoreClient, PluginSummary, ProfileSummary } from "../../core";
 import { profileRead, watchProfile, type ProfileTarget } from "./profileRead";
+import { UserProfileActions } from "./UserProfileActions";
+import { userWork } from "./userControls";
 import "./profile.css";
 
-export function profileAvailable(account: AccountSummary | null | undefined, plugin: PluginSummary | null | undefined, capability: "profile" | "contacts.info") {
+export function profileAvailable(account: AccountSummary | null | undefined, plugin: PluginSummary | null | undefined, capability: "profile" | "contacts.info" | "blocked") {
   return account?.enabled === true && account.phase === "running" && account.state === "connected"
     && !account.reconnecting && plugin?.phase === "running" && plugin.capabilities?.[capability] === true;
 }
@@ -61,10 +63,13 @@ export function ProfileCard({ client, target, account, plugin, available, close 
       {!watching?.watching && !watching?.failed && <p role="status">{t("Watching account changes…")}</p>}
       {watching?.failed && <p role="status">{t("Could not watch account changes. Close and reopen the profile.")}</p>}
       {state.busy && <p role="status">{t("Loading profile…")}</p>}
+      {!state.value&&userWork(client).writing(account?.accountId??"")&&<p role="status">{t("A blocking action is still pending for this account.")}</p>}
       {state.notice && !watching?.failed && <p role="status">{renderNotice(state.notice)}</p>}
-      {state.value && available && watching?.watching && <Observations profile={state.value.profile} />}
+      {state.value && available && watching?.watching && <><Observations profile={state.value.profile} />
+        {target.kind==="sender"&&currentWatch&&<UserProfileActions client={client} view={state.value} plugin={plugin} fresh={!state.proofStale&&!state.busy}
+          proofCurrent={currentWatch.current()} originCurrent={currentWatch.origin()}/>}</>}
     </div>
     <footer><button type="button" onClick={close}>{t("Close profile")}</button>
-      <button type="button" disabled={!available || !watching?.watching || state.busy} onClick={() => void currentWatch?.read()}>{t("Refresh profile")}</button></footer>
+      <button type="button" disabled={!available || !watching?.watching || state.busy||userWork(client).writing(account?.accountId??"")} onClick={() => void currentWatch?.read()}>{t("Refresh profile")}</button></footer>
   </dialog>;
 }

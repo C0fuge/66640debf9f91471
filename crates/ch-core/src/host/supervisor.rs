@@ -1510,6 +1510,10 @@ impl Supervisor {
                 r.info.wanted = true;
                 r.info.phase = AccountPhase::Starting;
                 r.info.state = AccountState::Disconnected;
+                // Authentication identity belongs to this actual native run.
+                // A same-owner restart/replay must await its own status.me;
+                // reserving a wish or rejecting a duplicate start does not.
+                r.info.me = None;
                 r.info.detail = None;
                 r.info.reconnecting = false;
             }).is_none() {

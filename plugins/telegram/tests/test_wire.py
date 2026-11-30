@@ -50,6 +50,11 @@ elif sys.argv[1] == 'without-profile-reads':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k not in ('profile', 'contacts.info')}
 elif sys.argv[1] == 'without-user-lists':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k not in ('common_chats', 'blocked')}
+elif sys.argv[1] == 'without-contact-edit':
+    plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k not in ('lookup.username', 'lookup.phone', 'contacts.edit')}
+elif sys.argv[1] == 'fixed-contact-clock':
+    from telegram_plugin import contact_edit
+    contact_edit.monotonic = lambda: 100.0
 elif sys.argv[1] == 'source-close':
     from contextlib import contextmanager
     from contact_hub_sdk import plugin as sdk_plugin, types as dto
@@ -1094,3 +1099,77 @@ def test_exact_user_list_caps_gate_before_account_identity_or_native_lookup(core
         ("blocked.list",{},"blocked"),("blocked.set",{"user_id":"invalid","blocked":True},"blocked")]:
         assert core.error(method,{"account_id":"missing",**params})["data"]=={"code":"NOT_SUPPORTED","capability":cap}
     assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("core",["fixed-contact-clock"],indirect=True)
+def test_contact_lookup_and_bounded_edit_actual_sdk_wire_preserve_literals_and_have_no_cache_events(core):
+    caps=core.initialize()["capabilities"]
+    assert all(caps[key] is True for key in ("lookup.username","lookup.phone","contacts.edit"))
+    start(core,mode=50);before=len(core.all_events)
+    assert core.call("contacts.list",{"account_id":"a"})=={"contacts":[]}
+    alias=core.call("lookup.username",{"account_id":"a","username":"@alias"})
+    assert alias["contact"]["id"]=="17" and alias["contact"]["username"]=="primary" and "conversation" not in alias
+    public=core.call("lookup.username",{"account_id":"a","username":"mutual"})["conversation"]
+    assert public["id"]=="-1000000000008" and public["title"]=="Literal <public> 😀" and public["is_forum"] is True
+    assert not any(field in public for field in ("archived","unread_count","pinned","draft","can_post"))
+    assert core.call("lookup.phone",{"account_id":"a","phone":"+19995550000"})["contact"]["id"]=="17"
+    cooldown=core.error("lookup.phone",{"account_id":"a","phone":"+19995551111"})["data"]
+    assert cooldown["code"]=="FLOOD_WAIT" and cooldown["seconds"]==3
+    p={"account_id":"a","user_id":"17"}
+    assert core.call("contacts.set",{**p,"add":True,"first_name":" Literal <local name> 😀 "})=={}
+    profile=core.call("contacts.info",p)["profile"]
+    assert profile["is_contact"] is True and profile["first_name"]==" Literal <local name> 😀 " and profile["last_name"]=="Name"
+    assert core.call("contacts.set",{**p,"add":True,"last_name":"Preserved rest"})=={}
+    profile=core.call("contacts.info",p)["profile"]
+    assert profile["first_name"]==" Literal <local name> 😀 " and profile["last_name"]=="Preserved rest" and profile["phone"]=="19995550000"
+    assert core.call("contacts.set",{**p,"add":False})=={} and core.call("contacts.info",p)["profile"]["is_contact"] is False
+    assert core.call("contacts.list",{"account_id":"a"})=={"contacts":[]}
+    assert len(core.all_events)==before,"lookup/edit do not invent contact/conversation ACK or native-state receipts"
+    assert all(secret not in str(alias) for secret in ("access_hash","avatar_path","ext","profile_photo"))
+    core.stop("a");start(core,mode=50)
+    # The SDK created a NEW Account object, but the plugin still owns its prior
+    # negative rate evidence. A deterministic fixture clock excludes wall time.
+    assert core.error("lookup.phone",{"account_id":"a","phone":"+19995550000"})["data"]["seconds"]==3
+    assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("core",["fixed-contact-clock"],indirect=True)
+@pytest.mark.parametrize("mode",[51,52])
+def test_phone_lookup_private_or_undiscoverable_never_imports_a_contact_or_fabricates_input_phone(core,mode):
+    core.initialize();start(core,mode=mode);before=len(core.all_events)
+    result=core.call("lookup.phone",{"account_id":"a","phone":"+19995559999"})
+    if mode==51:assert result["contact"]["id"]=="17" and "phone" not in result["contact"]
+    else:
+        assert result=={}
+        assert core.call("lookup.username",{"account_id":"a","username":"unoccupied"})=={}
+    assert len(core.all_events)==before and core.call("contacts.info",{"account_id":"a","user_id":"17"})["profile"]["is_contact"] is False
+    assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("mode,code,unknown",[(53,"FORBIDDEN",False),(54,"NETWORK",True),(56,"NOT_SUPPORTED",False)])
+def test_contact_set_actual_wire_refusal_unknown_ack_and_unknown_existing_field_are_honest(core,mode,code,unknown):
+    core.initialize();start(core,mode=mode);before=len(core.all_events)
+    error=core.error("contacts.set",{"account_id":"a","user_id":"17","add":True,"first_name":"Changed"})["data"]
+    assert error["code"]==code and (error.get("reason")=="outcome_unknown") is unknown
+    if unknown:
+        assert error["retry_safe"] is False
+        assert core.call("contacts.info",{"account_id":"a","user_id":"17"})["profile"]["is_contact"] is True
+    assert len(core.all_events)==before and core.shutdown()==0
+
+
+def test_contact_lookup_native_read_cancellation_settles_on_original_disconnect_and_stop_drains(core):
+    core.initialize();start(core,mode=55);before=len(core.all_events)
+    request=core.send_request("lookup.phone",{"account_id":"a","phone":"+19995550000"});assert core.call("ping")=={}
+    core.cancel(request);assert core.response(request)["error"]["data"]=={"code":"CANCELLED"}
+    core.stop("a");assert len([event for event in core.all_events[before:] if event["method"]!="status"])==0
+    assert core.shutdown()==0
+
+
+@pytest.mark.parametrize("core",["without-contact-edit"],indirect=True)
+def test_contact_lookup_edit_capabilities_gate_before_account_or_native_input_lookup(core):
+    caps=core.initialize()["capabilities"]
+    for method,params,cap in [("lookup.username",{"username":"alias"},"lookup.username"),
+        ("lookup.phone",{"phone":"invalid"},"lookup.phone"),("contacts.set",{"user_id":"invalid","add":True},"contacts.edit")]:
+        assert not caps.get(cap)
+        assert core.error(method,{"account_id":"missing",**params})["data"]=={"code":"NOT_SUPPORTED","capability":cap}
+    assert core.shutdown()==0

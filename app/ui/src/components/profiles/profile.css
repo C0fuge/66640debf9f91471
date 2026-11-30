@@ -6,3 +6,14 @@
 .profile-fields dt { font-size: .8rem; color: var(--muted); }
 .profile-fields dd { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .profile-card footer { display: flex; gap: 8px; flex-wrap: wrap; padding: 15px 22px; }
+.profile-card > header,.profile-card > footer,.blocked-users-panel > header,.blocked-users-panel > footer { flex: none; }
+.profile-card > .account-dialog-body,.blocked-users-panel > .account-dialog-body { min-height: 0; flex: 1 1 auto; }
+.user-profile-actions { display: grid; gap: 10px; margin-top: 16px; border-top: 1px solid var(--border); padding-top: 12px; }
+.user-profile-actions > button,.profile-common-chats > button { justify-self: start; }
+.profile-common-chats ul,.blocked-users-list { padding: 0; list-style: none; margin: 12px 0; }
+.profile-common-chats li,.blocked-users-list > li { display: grid; gap: 5px; padding: 12px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.blocked-users-list button { justify-self: start; }
+.user-block-confirmation { padding: 12px; border: 1px solid var(--control-border); border-radius: 8px; background: var(--selected); overflow-wrap: anywhere; }
+.user-block-confirmation > div,.blocked-users-panel footer { display: flex; gap: 8px; flex-wrap: wrap; }
+.blocked-users-panel footer { padding: 15px 22px; }
+.profile-card :is(button,summary):focus-visible,.blocked-users-panel button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }

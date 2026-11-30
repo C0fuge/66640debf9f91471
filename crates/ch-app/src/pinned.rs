@@ -20,11 +20,13 @@ pub(crate) struct Service {
     core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,
     slots:Arc<Semaphore>,state:Mutex<State>,stop:CancellationToken,
     topic_cursors:Mutex<topic_picker::Cursors>,
+    user_controls:Arc<Mutex<contacts_controls::Registry>>,
     topic_actions:Arc<Mutex<topic_management::Actions>>,
     cache_sessions:Arc<Mutex<cache_search::Sessions>>,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    UserControl(Box<contacts_controls::Job>),
     OrdinaryAction(Box<ordinary_actions::Action>),
     PollAction(Box<metadata_actions::PollAction>),
     ReactionAction(Box<reaction_actions::Action>),
@@ -77,7 +79,7 @@ fn previews(scope:&Thread,messages:Vec<ch_protocol::dto::Message>)->Result<Vec<V
 impl Service {
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>)->Arc<Self> {
         Arc::new(Self {core,db,directory,slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),topic_actions:Arc::default(),
-            cache_sessions:Arc::default(),history,replies,
+            cache_sessions:Arc::default(),user_controls:Arc::default(),history,replies,
             #[cfg(test)] checkpoint:Arc::default()})
     }
     pub(crate) fn close(&self) {
@@ -85,6 +87,7 @@ impl Service {
         self.topic_cursors.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.topic_actions.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner()).clear();
+        self.user_controls.lock().unwrap_or_else(|e|e.into_inner()).close();
     }
     pub(crate) async fn drain(&self) {
         self.close();let tasks=std::mem::take(&mut self.state.lock().unwrap_or_else(|e|e.into_inner()).tasks);
@@ -106,6 +109,7 @@ impl Service {
             // Both actual admissions precede one-use proof consumption. Failed
             // global/forum admission leaves the page's proof untouched.
             let job=match job {
+                Job::UserControl(job)=>Job::UserControl(Box::new(job.admit(self)?)),
                 Job::TopicAction(action)=>Job::TopicAction(Box::new(action.admit(self.topic_actions.clone())?)),
                 other=>other,
             };
@@ -113,6 +117,7 @@ impl Service {
             state.tasks.retain(|task|!task.is_finished());
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
+                    Job::UserControl(job)=>service.user_control_work(*job,life).await,
                     Job::OrdinaryAction(action)=>service.ordinary_work(*action,life).await,
                     Job::PollAction(action)=>service.poll_work(*action,life).await,
                     Job::ReactionAction(action)=>service.reaction_work(*action,life).await,
@@ -250,3 +255,6 @@ pub(crate) use ordinary_actions::Intent as OrdinaryIntent;
 mod metadata_actions;
 #[path="reaction_actions.rs"]
 pub(crate) mod reaction_actions;
+
+#[path="contacts_controls.rs"]
+mod contacts_controls;

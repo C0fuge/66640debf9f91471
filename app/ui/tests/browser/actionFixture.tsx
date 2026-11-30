@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
 import { defaultPreferencesView } from "../../src/preferences/model";
 import { draftFor, replySelection } from "../../src/components/composer/drafts";
-import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem } from "../../src/core";
+import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView } from "../../src/core";
 import "../../src/styles.css";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
@@ -45,6 +45,21 @@ let nextMedia: "normal" | "hold" | "error" | "foreign" | "empty" | "short" = "no
 let releaseMedia:(()=>void)|undefined;
 let mediaTextVariant: "plain" | "spoiler" | "entities" | "text" = "plain";
 const profileCalls: CoreRequest[] = [];
+let userControlsEnabled=false,userContextCounter=0,controlsProfileMode:"normal"|"unknown"|"self"|"noIdentity"|"legacy"="normal";
+type ControlCapability=NonNullable<PluginSummary["capabilities"]>[string]|undefined;
+let originalUserCapabilities:Record<string,ControlCapability>|null=null;
+interface UserContext {accountId:string;generation:number;users:Map<string,boolean|null>;source:"profile"|"list";next:number;consumed:boolean;cursorConsumed:boolean;writable:boolean}
+const userContexts=new Map<string,UserContext>(),userGenerations=new Map<string,number>(),blockedState=new Map<string,boolean>();
+const userControlCalls:CoreRequest[]=[],commonCalls:CoreRequest[]=[],blockedCalls:CoreRequest[]=[];
+let nextUserWrite:"normal"|"hold"|"unknown"|"refused"|"malformed"="normal",releaseUserWrite:(()=>void)|undefined;
+let nextCommon:"normal"|"hold"|"empty"|"foreign"|"error"="normal",releaseCommon:(()=>void)|undefined;
+let nextBlocked:"normal"|"hold"|"empty"|"short"|"many"|"readonly"|"foreign"|"error"|"self"="normal",releaseBlocked:(()=>void)|undefined;
+const userKey=(accountId:string,userId:string)=>JSON.stringify([accountId,userId]);
+function userContext(accountId:string,users:Map<string,boolean|null>,source:"profile"|"list",next=32,writable=true){
+  const token="user-context-"+(++userContextCounter);userContexts.set(token,{accountId,generation:userGenerations.get(accountId)??0,users,source,next,consumed:false,cursorConsumed:false,writable});return token;
+}
+function controlContext(accountId:string,token:string){const value=userContexts.get(token);
+  if(!value||value.accountId!==accountId||value.generation!==(userGenerations.get(accountId)??0))throw {code:"conflict"};return value;}
 let nextProfile: "normal" | "hold" | "error" | "foreign" | "nullable" | "null" = "normal";
 let releaseProfile: (() => void) | undefined;
 async function profileRead(request: CoreRequest, accountId: string, kind: "owner" | "sender"): Promise<ProfileView> {
@@ -59,6 +74,13 @@ async function profileRead(request: CoreRequest, accountId: string, kind: "owner
   if (mode === "hold") await new Promise<void>(resolve => { releaseProfile = resolve; });
   if (mode === "error") throw {code:"unsupported",message:"sensitive profile fixture"};
   if (mode === "null") return {accountId,profile:null} as unknown as ProfileView;
+  if(userControlsEnabled){
+    profile.isBlocked=blockedState.get(userKey(accountId,profile.userId))??false;
+    if(controlsProfileMode==="unknown")profile.isBlocked=null;
+    if(controlsProfileMode==="self")profile.userId="owner-private-id";
+    if(kind==="sender"&&controlsProfileMode!=="legacy")return {accountId,profile,userContext:controlsProfileMode==="self"||controlsProfileMode==="noIdentity"?null:
+      userContext(accountId,new Map([[profile.userId,profile.isBlocked]]),"profile")};
+  }
   return {accountId:mode === "foreign" ? "foreign" : accountId,profile};
 }
 const pinnedAttachments = new Map<string, Attachment>();
@@ -164,6 +186,35 @@ async function topicMutation(request:CoreRequest,effect:()=>TopicSummary):Promis
   }finally{topicMutationBusy.delete(key);}
 }
 const client: CoreClient = {
+  listCommonChats:async params=>{
+    commonCalls.push(structuredClone({method:"listCommonChats",params}));const context=controlContext(params.accountId,params.userContext),mode=nextCommon;nextCommon="normal";
+    if(!userControlsEnabled||context.source!=="profile"||params.limit!==32)throw {code:"invalid_request"};
+    const result:CommonChatsView={accountId:params.accountId,userId:[...context.users.keys()][0],coverage:"prefix",limit:32,
+      items:[{chatId:"uncached-common-private-id",kind:"group",title:"Literal common <script> group",username:null,isForum:null}]};
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseCommon=resolve;});if(mode==="error")throw {code:"unavailable"};
+    if(mode==="empty")result.items=[];if(mode==="foreign")result.userId="foreign";return result;
+  },
+  listBlockedUsers:async params=>{
+    blockedCalls.push(structuredClone({method:"listBlockedUsers",params}));const mode=nextBlocked;nextBlocked="normal";
+    if(!userControlsEnabled||params.limit!==32)throw {code:"invalid_request"};let offset=0;
+    if(params.cursor!==null){const context=controlContext(params.accountId,params.cursor);if(context.source!=="list"||context.cursorConsumed)throw {code:"conflict"};context.cursorConsumed=true;offset=context.next;}
+    let ids=offset===0?["blocked-private-id",...(blockedState.get(userKey(params.accountId,"sender-private-id"))?["sender-private-id"]:[])]:["id-only-private-user"];
+    if(mode==="many")ids=["page-private-user-"+offset];
+    const items:BlockedUserSummary[]=ids.map(id=>({userId:id,displayName:id==="id-only-private-user"?null:id==="sender-private-id"?params.accountId+" sender <profile>":"Blocked <script> user",
+      firstName:null,lastName:null,username:null,isDeleted:id==="id-only-private-user"?null:false,isBot:id==="id-only-private-user"?null:false}));
+    if(mode==="empty"||mode==="short")items.length=0;
+    const proof=userContext(params.accountId,new Map(items.map(item=>[item.userId,true])),"list",offset+32,mode!=="readonly");
+    const result:BlockedUsersPage={accountId:params.accountId,items,nextCursor:mode==="empty"?null:offset===0||mode==="many"?proof:null,userContext:mode==="readonly"?null:proof};
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseBlocked=resolve;});if(mode==="error"||mode==="self")throw {code:"unsupported"};if(mode==="foreign")result.accountId="foreign";return result;
+  },
+  setUserBlocked:async params=>{
+    const context=controlContext(params.accountId,params.userContext),observed=context.users.get(params.userId);
+    if(!context.writable||context.consumed||typeof observed!=="boolean"||observed===params.blocked||params.userId==="owner-private-id")throw {code:"unsupported"};
+    context.consumed=true;userGenerations.set(params.accountId,(userGenerations.get(params.accountId)??0)+1);userControlCalls.push(structuredClone({method:"setUserBlocked",params}));
+    const mode=nextUserWrite;nextUserWrite="normal";if(mode==="hold")await new Promise<void>(resolve=>{releaseUserWrite=resolve;});
+    if(mode==="refused")throw {code:"unsupported"};blockedState.set(userKey(params.accountId,params.userId),params.blocked);
+    if(mode==="unknown")throw {code:"unsupported",outcomeUnknown:true};if(mode==="malformed")return {} as unknown as null;return null;
+  },
   createChatTopic:params=>topicMutation({method:"createChatTopic",params},()=>{
     const row=topic(params.thread.accountId,String(createdTopicId++),params.title);row.iconEmoji=null;row.iconColor=params.iconColor;
     row.unreadCount="7";row.lastMessagePreview="Observed canonical metadata";topicCache.get(params.thread.accountId)!.push(row);return row;
@@ -387,6 +438,16 @@ const client: CoreClient = {
   getSettings: unused, saveSettings: unused, getAuthStep: unused, beginAuth: unused, submitAuth: unused, cancelAuth: unused,
 };
 Object.assign(window, { actionFixture: {
+  userControls(enabled:boolean){userControlsEnabled=enabled;userContexts.clear();controlsProfileMode="normal";
+    if(enabled&&!originalUserCapabilities){originalUserCapabilities={};for(const key of ["profile","contacts.info","common_chats","blocked"]){originalUserCapabilities[key]=plugin.capabilities![key];plugin.capabilities![key]=true;}}
+    if(!enabled&&originalUserCapabilities){for(const [key,value] of Object.entries(originalUserCapabilities)){if(value===undefined)delete plugin.capabilities![key];else plugin.capabilities![key]=value;}originalUserCapabilities=null;}
+    listeners.forEach(listener=>listener({kind:"inventory"}));
+  },
+  userControlCalls:()=>userControlCalls,commonCalls:()=>commonCalls,blockedCalls:()=>blockedCalls,
+  nextUserWrite(mode:typeof nextUserWrite){nextUserWrite=mode;},releaseUserWrite(){releaseUserWrite?.();releaseUserWrite=undefined;},
+  nextCommon(mode:typeof nextCommon){nextCommon=mode;},releaseCommon(){releaseCommon?.();releaseCommon=undefined;},
+  nextBlocked(mode:typeof nextBlocked){nextBlocked=mode;},releaseBlocked(){releaseBlocked?.();releaseBlocked=undefined;},
+  controlsProfileMode(mode:typeof controlsProfileMode){controlsProfileMode=mode;},
   previewNavigation(enabled:boolean){
     previewNavigationEnabled=enabled;previewContexts.clear();
     if(enabled&&!originalPreviewCapabilities){originalPreviewCapabilities={pins:plugin.capabilities!["pins.list"],media:plugin.capabilities!["media.search"]};plugin.capabilities!["pins.list"]=true;plugin.capabilities!["media.search"]=true;}

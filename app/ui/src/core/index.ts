@@ -217,7 +217,11 @@ export interface ProfileSummary {
   commonChatsCount: string | null;
   status: { state: string; lastSeenAt: Millis | null; until: Millis | null } | null;
 }
-export interface ProfileView { accountId: string; profile: ProfileSummary }
+export interface ProfileView { accountId: string; profile: ProfileSummary; userContext?: string | null }
+export interface CommonChatSummary {chatId:string;kind:"group"|"channel";title:string|null;username:string|null;isForum:boolean|null}
+export interface CommonChatsView {accountId:string;userId:string;items:CommonChatSummary[];coverage:"prefix";limit:number}
+export interface BlockedUserSummary {userId:string;displayName:string|null;firstName:string|null;lastName:string|null;username:string|null;isDeleted:boolean|null;isBot:boolean|null}
+export interface BlockedUsersPage {accountId:string;items:BlockedUserSummary[];nextCursor:string|null;userContext:string|null}
 
 export type MediaSearchKind = "photo" | "video" | "music" | "voice" | "document" | "link" | "gif" | "round";
 export interface MediaSearchPage extends PinnedPage { kind: MediaSearchKind; query: string | null }
@@ -338,6 +342,9 @@ export interface CoreOperations {
   setChatFlag(params: InThread & { sessionId: string; contextToken: string; flag: ChatFlag; value: boolean }): Promise<null>;
   getOwnProfile(params: Account): Promise<ProfileView>;
   getSenderProfile(params: InThread & { selection: ReplySelection }): Promise<ProfileView>;
+  listCommonChats(params: Account & {userContext:string;limit:number}):Promise<CommonChatsView>;
+  listBlockedUsers(params: Account & {limit:number;cursor:string|null}):Promise<BlockedUsersPage>;
+  setUserBlocked(params: Account & {userId:string;userContext:string;blocked:boolean}):Promise<null>;
   inventory(params: Record<string, never>): Promise<Inventory>;
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;
