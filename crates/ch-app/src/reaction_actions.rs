@@ -212,9 +212,7 @@ impl Worker<'_> {
         if let Some(reply)=replay {self.check().await?;self.caps()?;return reply;}
         let (page_id,native)={let mut s=lock(&self.store);s.prune();let c=self.context(&s,id,session)?;
             let existing=if let Some(cursor)=&cursor{let p=s.pages.get(cursor).filter(|p|p.context==id&&p.key==key).ok_or(Failure::Invalid)?;Some((cursor.clone(),p.clone()))}else{s.pages.iter().find(|(_,p)|p.context==id&&p.key==key&&p.native.is_none()).map(|(id,p)|(id.clone(),p.clone()))};
-            if let Some((_,page))=&existing{
-                if page.busy{return Err(Failure::Conflict);}
-            }
+            if let Some((_,page))=&existing && page.busy {return Err(Failure::Conflict);}
             if c.busy||c.attempts>=8||c.rows>=256{return Err(Failure::Conflict);}
             let (page_id,native)=match existing{Some((id,p))=>(id,p.native),None=>{if s.pages.len()>=PAGES{return Err(Failure::Conflict);}let page_id=token()?;if s.pages.contains_key(&page_id){return Err(Failure::Internal);}s.pages.insert(page_id.clone(),PageReceipt{context:id.into(),key:key.clone(),native:None,reply:None,busy:false});(page_id,None)}};
             let c=s.contexts.get_mut(id).ok_or(Failure::Conflict)?;c.busy=true;c.attempts+=1;s.pages.get_mut(&page_id).ok_or(Failure::Internal)?.busy=true;(page_id,native)

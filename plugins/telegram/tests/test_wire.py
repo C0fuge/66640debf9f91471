@@ -1047,7 +1047,14 @@ def test_user_lists_actual_sdk_schema_common_prefix_block_cursor_set_confirmed_a
         assert core.call("contacts.info",{"account_id":"a","user_id":"20"})["profile"]["is_blocked"] is value
     assert core.error("blocked.list",{**p,"cursor":first["next_cursor"]})["data"]["code"]=="INVALID_PARAMS"
     assert len(core.all_events)==before,"reads/setters do not synthesize contacts/conversations/profile/cache ACKs"
-    assert all(secret not in str(first) for secret in ("access_hash","avatar_path","profile_photo","ext"))
+    def metadata_keys(value):
+        if isinstance(value, dict):
+            return set(value).union(*(metadata_keys(item) for item in value.values()))
+        if isinstance(value, list):
+            return set().union(*(metadata_keys(item) for item in value))
+        return set()
+    # Check actual metadata keys, not substrings of legitimate next_cursor or names.
+    assert {"access_hash","avatar_path","profile_photo","ext"}.isdisjoint(metadata_keys(first))
     assert core.shutdown() == 0
 
 
