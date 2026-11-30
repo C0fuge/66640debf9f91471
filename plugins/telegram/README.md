@@ -50,6 +50,7 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | `reactions.unread` | `reactions.list_unread`, `reactions.read` | One bounded oldest-first unread-message ID batch; acknowledged mark-as-read for a whole chat or a verified group/bot forum topic. Confirmed server continuations finish before success; errors/cancellation are never replayed. |
 | `folders` + `folders.matching` | `folders.list` | API 1.3-only complete ordered definitions with typed Default/custom/chatlist semantics. No dynamic roster, native writes, hydration or mutation rights. |
 | `stickers.favorites` | `stickers.favorites`, `stickers.set_favorite` | Complete fresh ordinary favorites; exact issued-document desired Add/Remove, native Bool acknowledgement and fresh postread. No sending, purchase or reference refresh. |
+| `stickers.send` | `stickers.send` | One original-issued ordinary sticker attempt, exact native outgoing confirmation or unknown outcome. No upload, document refresh, resend, purchase or automatic retry. Candidate native68; cloud verification pending. |
 | `stickers` | `stickers.recent`, `stickers.packs`, `stickers.pack`, `stickers.thumb` | Fresh ordinary-sticker catalog, server-order installed packs, complete verified pack documents and explicit static thumbnail reads. Account/runtime-scoped opaque references; no search, sending, management, emoji/mask catalogs or animated playback. |
 
 Entity ranges use UTF-16 units. The handshake lists each supported outbound entity type. Incoming named mentions carry the Telegram user ID. Message and draft events preserve Telegram’s marked peer IDs and forum topic IDs where supplied. Forward attribution, quote entities/offsets, service actions, pin/silent flags, reply counts, TTL and bot/effect IDs retain their known fields. Incoming photos/documents retain kind, dimensions, size, filename, MIME, duration, packed voice waveform, audio title/performer, spoiler and sticker metadata without probing files. Poll snapshots preserve questions, answers, known counts/selection/correctness, quiz explanations and server-reported close dates. Unmapped service action types stay visible as an `other` action with their type name. The new/edit/delete, inbox/outbox read and draft listeners forward the fields they know. A DM deletion can omit the chat ID. Other unimplemented message fields remain absent. The server may report a duplicate random ID without returning the original message after an interrupted send. The plugin requires a matching acknowledgement before reporting success. [Telegram sendMessage](https://core.telegram.org/method/messages.sendMessage) · [Plugin contract](../../docs/plugin-api.md)
@@ -301,7 +302,7 @@ actual deadline. Their dependency-backed cloud verification is pending.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations, three user-list/blocking methods, three lookup/contact-edit methods, two session methods, two read-only bot-command/reply methods, two seen-by/translation reads, two ordinary sticker-favorite methods and one folder definition read (conditional 67/120), awaiting their combined cloud gates; the 53 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations, three user-list/blocking methods, three lookup/contact-edit methods, two session methods, two read-only bot-command/reply methods, two seen-by/translation reads, two ordinary sticker-favorite methods, one folder definition read and one ordinary sticker send (conditional 68/120), awaiting their combined cloud gates; the 52 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -312,9 +313,65 @@ The registry contains 122 methods: 120 core-to-plugin methods and two host servi
 | Chat settings and folders | Mute fields of `chats.set_flags`, `chats.clear_history`, `chats.leave`, `chats.set_auto_delete`, `chats.reorder_pinned`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
 | Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
 | Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
-| Stickers, GIFs and emoji | `stickers.search`, `stickers.install`, `stickers.clip`, `stickers.send`, `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
+| Stickers, GIFs and emoji | `stickers.search`, `stickers.install`, `stickers.clip`, `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 
 ## Verification boundary
+
+### Ordinary sticker sending (candidate native 68)
+
+`stickers.send` resolves only an original account Catalog document receipt before
+its first await. It performs one `messages.SendMediaRequest` using that exact
+`InputDocument` id/access hash/file reference, an empty message and an optional
+bare same-destination reply. No file, upload, download, new document lookup or
+reference refresh occurs. The constructor's random signed64 ID correlates this
+attempt only; the frozen method has no `client_id`, and no replay guarantee is
+inferred. Existing transport retries, flood sleep and automatic reconnect stay off.
+
+The four existing optional gates now match §14.2 in the Rust/schema/generated SDK
+registry: both quote fields need `quote_reply`, `silent` needs `send.silent`, and
+`schedule_at` needs `send.schedule`. Non-null false/zero/empty values count as
+present. This initial handler explicitly refuses all non-null silent/schedule/quote
+options even when their capability is otherwise available; it never discards them.
+
+DMs (including ordinary Saved Messages), basic groups, ordinary megagroups and
+explicit ordinary forum topics are supported. Exact fresh channel/topic metadata
+refuses min/foreign/monoforum targets, topicless forums and closed/hidden topics.
+Broadcasts require an observed creator or actual `post_messages` admin right,
+without forum routing. Bare replies are exact ordinary non-ephemeral messages in
+that peer/topic. No linked-discussion/comment, saved subdialog or send-as fallback
+is inferred. `InputPeerSelf` is replaced only by an actual full `get_me()` native
+self observation converted with `allow_self=False`; the cached `input_peer=True`
+fast path cannot prove fresh authentication.
+
+One positive i32 ID must correlate to this attempt's `UpdateMessageID`; at most
+one full outgoing message may match it. A short sent response or missing full
+update uses one exact-ID readback. The actual full Message must confirm the exact
+peer, ordinary original sticker document/MIME, topic and bare reply; broadcast
+also requires observed `post`/`out`. Account self is independent of message sender:
+absent sender stays observed absent (the locked Telethon broadcast model may
+derive its own channel sender); exact-self users and same-destination channel
+senders are preserved. Foreign sender, ephemeral/view-once content, ambiguity,
+missing full data or failed postread never becomes an invented success.
+
+One nonwaiting actual send lane per account and four jobs per plugin survive lost
+callers. They hold no Catalog network lock. Full native self and original owner,
+client, catalog, capabilities and readiness are checked around awaits. A fixed
+60s registry deadline signals cancellation but retains the real job until actual
+native settlement. Stop/reconnect/auth revoke the original work; stop disconnects
+and drains actual tasks, including a lost drain waiter. Trusted native rejection
+of the send may remain definite; unknown markers take precedence. Any possible
+write followed by transport/cancel/timeout/control loss or failed confirmation is
+`outcome:unknown,retry_safe:false`, without resending or fabricated rollback.
+
+The pinned Telethon1.46/layer233 sources inspected are `SendMediaRequest`
+(`0x0330e77f`), `InputMediaDocument` (`0xa8763ab5`), `InputReplyToMessage`
+(`0x75c1ad70`) and full/short update constructors. Synthetic tests cover their
+actual TL codecs, original document/peer/topic/reply confirmation, fresh-self
+cache bypass, channel rights/sender forms, original control changes and actual
+held job/deadline/stop drain. Real SDK NDJSON tests exercise the handler and all
+four presence gates; both SDK gate tests and protocol parity are included.
+These new tests require their cloud gate. No live account/send, App journal/UI
+completion or real server delivery is claimed by this native-only slice.
 
 ### Candidate lookup and bounded contact editing
 

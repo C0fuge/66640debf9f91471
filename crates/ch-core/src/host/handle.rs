@@ -581,6 +581,7 @@ impl HostHandle {
         } else { None };
         let (tx, rx) = oneshot::channel();
         cmd.send(Command::Call {
+            sticker:None,
             #[cfg(target_os = "linux")]
             input,
             method: method.to_owned(),
@@ -592,6 +593,20 @@ impl HostHandle {
         .await
         .map_err(|_| HostError::ShuttingDown)?;
         rx.await.map_err(|_| HostError::ShuttingDown)?
+    }
+
+    // Only a known durable one-attempt sticker grant can construct this private call.
+    pub(crate) async fn call_sticker_once(&self,permit:crate::sticker_sends::StickerFramePermit,
+        cancel:CancellationToken)->Result<Value,HostError> {
+        let plugin=permit.plugin().to_owned();
+        let params=serde_json::to_value(permit.params())?;
+        let cmd={let registry=self.0.registry.lock();registry.get(&plugin).and_then(|entry|entry.cmd.clone())}.ok_or(HostError::ShuttingDown)?;
+        let (reply,receive)=oneshot::channel();
+        cmd.send(Command::Call {sticker:Some(Box::new(permit)),
+            #[cfg(target_os="linux")] input:None,
+            request_id:None,method:"stickers.send".into(),params,cancel:Some(cancel),reply,
+        }).await.map_err(|_|HostError::ShuttingDown)?;
+        receive.await.map_err(|_|HostError::ShuttingDown)?
     }
 
     /// Typed [`call_raw`](Self::call_raw): params from `ch_protocol::methods`, result decoded.

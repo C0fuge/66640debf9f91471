@@ -10,6 +10,8 @@ from contact_hub_sdk.registry import METHODS
 from contact_hub_sdk.wire import to_wire
 from telethon import functions, types as tl, utils
 
+from .self_identity import fresh_self_peer
+
 from .mapping import _ENTITY_NAMES, entities_from_tl, identifier, resolve_chat
 from .session import translated
 
@@ -115,7 +117,7 @@ class Guard:
         return await self._await(self.client.get_me, **kwargs)
 
     async def self_identity(self):
-        peer = await self.get_me(input_peer=True)
+        peer = await fresh_self_peer(self)
         if not isinstance(peer, tl.InputPeerUser):
             raise rpc.AuthRequired()
         uid = number(peer.user_id)

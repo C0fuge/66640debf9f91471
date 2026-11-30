@@ -52,8 +52,8 @@ def fixture():
         return result
     client = AsyncMock(side_effect=respond)
     async def me(**kwargs):
-        assert kwargs == {"input_peer": True}
-        return tl.InputPeerUser(state["me"], 123)
+        assert kwargs == {}
+        return tl.User(state["me"], is_self=True, access_hash=123)
     client.get_me.side_effect = me
     account = SimpleNamespace(id="a", running=True, state="connected", data={"client": client})
     plugin = TelegramPlugin(); plugin.capabilities = {**plugin.capabilities}; plugin.accounts["a"] = account

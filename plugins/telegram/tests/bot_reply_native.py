@@ -59,8 +59,8 @@ class Native:
         raise AssertionError(type(peer))
 
     async def get_me(self, **kwargs):
-        assert kwargs == {"input_peer": True}
-        return tl.InputPeerUser(self.me, 1000)
+        assert kwargs == {}
+        return tl.User(self.me, is_self=True, access_hash=1000)
 
     async def __call__(self, req):
         req = BinaryReader(bytes(req)).tgread_object(); self.calls.append(req)

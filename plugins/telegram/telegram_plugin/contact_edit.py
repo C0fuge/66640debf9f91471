@@ -7,6 +7,8 @@ from contact_hub_sdk import errors as rpc, types as dto
 from contact_hub_sdk.registry import METHODS
 from telethon import errors as tg, functions, types as tl, utils
 
+from .self_identity import fresh_self_peer
+
 from . import user_lists
 from .mapping import identifier, resolve_chat
 from .session import translated
@@ -257,7 +259,7 @@ async def set_contact(guard, p, pool):
         raise rpc.Unavailable("Another contact action is active for this user.")
     pool["writes"].add(peer.user_id)
     try:
-        me = await guard.get_me(input_peer=True)
+        me = await fresh_self_peer(guard)
         if not isinstance(me, tl.InputPeerUser):
             raise rpc.AuthRequired()
         if user_lists.number(me.user_id, positive=True, wide=True) == peer.user_id:

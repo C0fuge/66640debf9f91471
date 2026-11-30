@@ -86,6 +86,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "0013_folder_definition",
         sql: include_str!("../migrations/0013_folder_definition.sql"),
     },
+    Migration {
+        version: 14,
+        name: "0014_sticker_send",
+        sql: include_str!("../migrations/0014_sticker_send.sql"),
+    },
 ];
 
 /// The newest schema version this build knows.

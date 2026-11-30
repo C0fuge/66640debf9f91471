@@ -1,19 +1,20 @@
 import { useLocale } from "../i18n";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { ChatSummary, ComposerProps, CoreClient, OutboxItem } from "../core";
+import type { AccountSummary,ChatSummary, ComposerProps, CoreClient, OutboxItem,PluginSummary } from "../core";
 import { changeOutbox, checkAcceptance, draftFor, sendDraft } from "./composer/drafts";
 import { threadId } from "./thread/shared";
 import { notifyLocalHistory } from "./thread/historySignal";
 import { useAccountReads } from "./thread/useAccountReads";
 import { uploadNotice } from "./composer/fileIngress";
 import { FileComposer } from "./composer/FileComposer";
+import { StickerComposer } from "./composer/StickerComposer";
 import "./composer.css";
 
 const stateLabel: Record<OutboxItem["state"], string> = {
   queued: "Queued", sending: "Sending", sent: "Sent", failed: "Failed", cancelled: "Cancelled",
 };
 
-function SelectedComposer({ client, chat }: { client: CoreClient; chat: ChatSummary }) {
+function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient; chat: ChatSummary;account?:AccountSummary|null;plugin?:PluginSummary|null }) {
   const { t, renderNotice, locale, formatNumber } = useLocale();
   const { thread } = chat;
   const entry = draftFor(client, thread);
@@ -74,6 +75,7 @@ function SelectedComposer({ client, chat }: { client: CoreClient; chat: ChatSumm
   const attention = items.filter(item => item.state === "failed" || item.state === "queued" || item.state === "sending").length;
   return <section className="thread-composer" aria-label={t("Message composer")}>
     <div className="composer-auxiliary" role="region" tabIndex={0} aria-label={t("Composer details")}>
+    <StickerComposer client={client} chat={chat} account={account} plugin={plugin} reply={draft.reply}/>
     {(items.length > 0 || outbox.error || open) && <div className="composer-outbox">
       <button type="button" className="composer-disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>
         {t("Outbox")}{attention ? " · " + t("{count} pending or failed", { count: formatNumber(attention) }) : " · " + formatNumber(items.length)} {open ? "▴" : "▾"}
@@ -134,8 +136,8 @@ function SelectedComposer({ client, chat }: { client: CoreClient; chat: ChatSumm
   </section>;
 }
 
-export function Composer({ client, chat }: ComposerProps) {
+export function Composer({ client, chat,account,plugin }: ComposerProps) {
 
   if (!chat) return null;
-  return <SelectedComposer key={threadId(chat.thread)} client={client} chat={chat} />;
+  return <SelectedComposer key={threadId(chat.thread)} client={client} chat={chat} account={account} plugin={plugin} />;
 }

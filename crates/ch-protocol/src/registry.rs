@@ -1145,7 +1145,12 @@ pub const METHODS: &[MethodInfo] = &[
         capability: Some("stickers.send"),
         timeout_seconds: 60,
         progress: false,
-        gated_params: &[],
+        gated_params: &[
+            GatedParam { param: "reply_to.quote_text", capability: "quote_reply", equals: None },
+            GatedParam { param: "reply_to.quote_offset", capability: "quote_reply", equals: None },
+            GatedParam { param: "silent", capability: "send.silent", equals: None },
+            GatedParam { param: "schedule_at", capability: "send.schedule", equals: None },
+        ],
     },
     MethodInfo {
         name: "gifs.list",

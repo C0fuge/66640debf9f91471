@@ -7,6 +7,8 @@ from contact_hub_sdk import errors as rpc, types as dto
 from contact_hub_sdk.wire import to_wire
 from telethon import functions, types as tl, utils
 
+from .self_identity import fresh_self_peer
+
 from .mapping import identifier, resolve_chat
 
 MAX_READS = 4
@@ -141,7 +143,7 @@ async def info(account, client, params):
 
 async def own(account, client):
     with admission(account, client) as work:
-        peer = await client.get_me(input_peer=True)
+        peer = await fresh_self_peer(client)
         live(account, client, work)
         if not isinstance(peer, tl.InputPeerUser):
             raise rpc.AuthRequired()

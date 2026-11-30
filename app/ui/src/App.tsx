@@ -198,7 +198,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
         {topicNotice && <div className="thread-status" role="status"><span>{renderNotice(topicNotice)}</span>
           {topic && <button type="button" onClick={()=>setTopicAttempt(value=>value+1)}>{t("Recheck topic")}</button>}</div>}
         <ThreadPane client={client} chat={chat} plugin={platform} account={account} mediaAccess={inventory?.mediaAccess} />
-        <Composer client={client} chat={chat} />
+        <Composer client={client} chat={chat} account={account} plugin={platform} />
       </div>
     </div>
     <AppSettings/>

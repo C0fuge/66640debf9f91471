@@ -979,3 +979,43 @@ must be positive and <=32million pixels. This recognizes supported static contai
 structure; it is not codec/content authenticity proof. Real browser decode is a
 separate cloud gate. Animated/video sticker entries may have a static thumbnail;
 this operation never opens the main sticker file or starts animation/send/paid IO.
+
+## Ordinary sticker admission (ADR0049, candidate71)
+
+`listStickerChoices` has SEVEN required outer fields; `sendContext` is null unless
+an optional `sendTarget:{thread,replyTo}` supplies a genuine existing destination
+and optional original History reply (required nullable). Account-only callers keep
+all existing behavior. Favorite, preview and send contexts are independent.
+
+`enqueueSticker` and read-only `getStickerAdmission` take the identical strict
+`{thread,stickerId,sendContext,requestKey,replyTo}`. A local requestKey is1..64 ASCII
+alnum/_/-; replyTo is required nullable. Both return exactly
+`{requestKey,status,sendId,messageId,errorCode}`. pending means an actual worker
+owns unresolved admission (all nullable fields null); queued/sending/sent/refused
+require a durable local32hex sendId. Only sent has an actual canonical positive
+i32 messageId. queued/sending/sent have null errorCode. refused requires a committed
+definite no-send classification. unknown has outcomeUnknown and no messageId;
+nullable sendId distinguishes unproved admission from a known journal identity.
+Missing evidence never means no-send. The query never admits or dispatches.
+
+No History echo, generic Outbox/retry, automatic refresh/replay, draft clearing,
+caption, upload, native client_id or total ordering with independent text/files.
+Exact consumed/expired context lookup comes before fresh proof checks; changed
+identity conflicts. One actual per-account send lane and the existing shared four
+App jobs survive caller loss. Known queued receipt is returned early while that
+SAME owned task retains its job/directory lifetime through true settlement.
+Journal keys/terminal receipts remain until real account removal; no eviction.
+Cold FULL recovery refuses queued and marks sending unknown, never dispatching.
+The actual Host frame checks the original owner/destination/run/caps/self/TTL using
+a private one-use permit. A confirmed native-ID result merges only through the
+original-owned FULL transaction; late owner/target changes cannot create stubs.
+All implementation/runtime evidence is pending the combined cloud gate.
+
+Receipt negative ownership memory is bounded per account (maximum128), not per
+terminal request. It retains no lease/document or native grant. Once such an
+original owner is revoked, old same-Service contexts remain fenced. An opaque
+service/account-incarnation/proof stamp allows a genuine new target read to bind
+a fresh observation/stamp without healing any old context, even with equal SQL
+birth. Parsing this context grants no permission. Foreign-Service contexts may
+only perform exact hashed cold descriptive lookup. Completed keys remain only in the durable journal;
+active attempt metadata remains bounded by the four actual jobs.

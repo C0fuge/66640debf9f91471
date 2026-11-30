@@ -218,7 +218,40 @@ impl Fixture {
             panic!("stage {key} did not reach {want}: last={last}; coverage={coverage:?}")
         })
     }
-
+    // Only bounded synthetic status/counters, never native params, file paths,
+    // payload bytes, random identities or untrusted error messages.
+    fn delivery_diagnostics(&self, app: &App, client: &str) -> Value {
+        let account=app.core.host().account("ingress_fixture","fixture");
+        let plugin=app.core.host().plugin_state("ingress_fixture");
+        let host=json!({"accountPresent":account.is_some(),
+            "running":account.as_ref().is_some_and(|a|a.phase==ch_core::host::AccountPhase::Running),
+            "connected":account.as_ref().is_some_and(|a|a.state==ch_protocol::events::AccountState::Connected),
+            "reconnecting":account.as_ref().is_some_and(|a|a.reconnecting),
+            "knownSelf":account.as_ref().is_some_and(|a|a.me.is_some()),
+            "pluginRunning":plugin.as_ref().is_some_and(|p|p.is_running()),
+            "fileCapability":plugin.as_ref().and_then(|p|p.capabilities()).is_some_and(|c|c.has("send.file"))});
+        let wire=std::fs::read_to_string(self.root.path().join("trace")).unwrap_or_default()
+            .lines().filter(|line|serde_json::from_str::<Value>(line).is_ok()).count();
+        let Ok(db)=app.core.open_db() else {return json!({"host":host,"wireCalls":wire,"dbOpen":false});};
+        let conn=db.conn();
+        let stored=ch_db::get_outbox_by_client_id(conn,client);
+        let sql_error=match &stored {Err(ch_db::Error::Sqlite(ch_db::rusqlite::Error::SqliteFailure(error,_)))=>Some(error.extended_code),_=>None};
+        let row=stored.as_ref().ok().and_then(|row|row.as_ref()).map(|row|json!({
+            "state":match row.state.as_str(){"queued"|"sending"|"sent"|"failed"|"cancelled"=>row.state.as_str(),_=>"invalid"},
+            "attempts":row.attempts,"requestRecorded":row.request_id.is_some(),"resultsRecorded":row.result_message_ids.is_some(),
+            "nextAttemptRecorded":row.next_attempt_at.is_some(),"errorNumericCode":row.last_error.as_ref().and_then(|e|e["code"].as_i64()),
+            "outcomeUnknown":row.last_error.as_ref().is_some_and(|e|e["data"]["reason"]=="outcome_unknown")}));
+        let coverage=ch_db::managed_reference_coverage(conn).ok().map(|c|json!({"complete":c.complete,"dirty":c.dirty,"blocked":c.blocked}));
+        let mut counts=serde_json::Map::new();
+        for table in ["managed_source","managed_dispatch","managed_sent_receipt"] {
+            let count=conn.query_row(&format!("SELECT count(*) FROM {table} WHERE client_id=?1"),[client],|r|r.get::<_,i64>(0)).ok();
+            counts.insert(table.into(),json!(count));
+        }
+        let phase=conn.query_row("SELECT state FROM managed_dispatch WHERE client_id=?1 ORDER BY id LIMIT 1",[client],|r|r.get::<_,String>(0)).ok()
+            .map(|state|if matches!(state.as_str(),"prepared"|"exposed"|"positive"|"no_wire"|"unknown"|"scope_drained_unknown") {state} else {"invalid".into()});
+        json!({"host":host,"wireCalls":wire,"dbOpen":true,"rowReadOk":stored.is_ok(),"rowSqliteExtendedCode":sql_error,
+            "row":row,"coverage":coverage,"journalCounts":counts,"firstDispatchPhase":phase})
+    }
 }
 struct Fixed(PathBuf);
 impl OpenFileDialog for Fixed {
@@ -269,18 +302,22 @@ async fn explicit_claim_sends_only_reviewed_bytes_and_recovery_survives_row_dele
     assert_eq!(y["ok"], true, "{y}");
     let accepted = f.state(&app, "one", "enqueued").await;
     let cid = accepted["outboxId"].as_str().unwrap();
-    let sent = tokio::time::timeout(Duration::from_secs(10), async {
+    let mut last=Value::Null;
+    let delivery = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let rows = call(&app, "listOutbox", json!({"thread":f.thread})).await;
-            let row = &rows["value"][0];
-            if row["state"] == "sent" {
+            let row = rows["value"].as_array().and_then(|rows|rows.iter().find(|row|row["id"]==cid));
+            last=json!({"readOk":rows["ok"]==true,"matched":row.is_some(),"state":row.map(|r|&r["state"])});
+            if let Some(row)=row&&row["state"] == "sent" {
                 break row.clone();
             }
+            assert!(!row.is_some_and(|row|row["state"]=="failed"),
+                "exact accepted delivery failed before Sent; last={last}; diagnostics={}",f.delivery_diagnostics(&app,cid));
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
-    .await
-    .unwrap();
+    .await;
+    let sent=delivery.unwrap_or_else(|_|panic!("exact accepted delivery did not reach Sent within 10s; last={last}; diagnostics={}",f.delivery_diagnostics(&app,cid)));
     assert_eq!(sent["kind"], "sendFile");
     assert_eq!(sent["thread"]["topicId"], "topic");
     assert_eq!(sent["id"], cid);

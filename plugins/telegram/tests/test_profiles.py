@@ -41,7 +41,7 @@ def fixture(replies, target=17):
         return result
     client = AsyncMock(side_effect=respond)
     client.get_input_entity.return_value = tl.InputPeerUser(target, 246810)
-    client.get_me.return_value = tl.InputPeerUser(100, 13579)
+    client.get_me.return_value = tl.User(100, is_self=True, access_hash=13579)
     owner = SimpleNamespace(data={"client": client}, running=True, state="connected", ghost=False)
     return owner, client, calls
 
@@ -68,7 +68,7 @@ def test_own_profile_is_bound_to_actual_self_lookup_not_returned_self_flag_alone
         owner, client, calls = fixture([envelope(100, own=True)])
         value = await profiles.own(owner, client)
         assert value.profile.user_id == "100"
-        client.get_me.assert_awaited_once_with(input_peer=True)
+        client.get_me.assert_awaited_once_with()
         assert len(calls) == 1 and isinstance(calls[0].id, tl.InputUserSelf)
         owner, client, _ = fixture([envelope(17, own=True)])
         with pytest.raises(rpc.Internal):
@@ -237,7 +237,7 @@ def test_lookup_or_self_await_cannot_continue_after_original_run_is_replaced():
             owner, client, calls = fixture([])
             async def lookup(*args, **kwargs):
                 owner.data.pop("profile_work")
-                return tl.InputPeerUser(100 if own else 17, 0)
+                return tl.User(100, is_self=True, access_hash=1) if own else tl.InputPeerUser(17, 0)
             if own: client.get_me.side_effect = lookup
             else: client.get_input_entity.side_effect = lookup
             with pytest.raises(rpc.Unavailable):

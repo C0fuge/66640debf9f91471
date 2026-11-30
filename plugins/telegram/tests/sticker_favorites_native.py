@@ -24,8 +24,8 @@ class Native:
         self.keep, self.refresh_references = False, False
 
     async def get_me(self, **kwargs):
-        assert kwargs == {"input_peer": True}
-        return codec(tl.InputPeerUser(self.me, 1000))
+        assert kwargs == {}
+        return codec(tl.User(self.me, is_self=True, access_hash=1000))
 
     async def __call__(self, request):
         request = codec(request)

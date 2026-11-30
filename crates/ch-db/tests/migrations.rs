@@ -32,6 +32,7 @@ fn expected_tables() -> Vec<&'static str> {
         "plugin",
         "presence_log",
         "settings",
+        "sticker_send",
         "topic",
     ]
 }

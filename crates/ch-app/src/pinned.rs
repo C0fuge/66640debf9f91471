@@ -17,6 +17,7 @@ struct Life {_slot:OwnedSemaphorePermit,_directory:DirectoryLifetime}
 #[derive(Default)]
 struct State {closed:bool,tasks:Vec<JoinHandle<()>>}
 pub(crate) struct Service {
+    sticker_ready:bool,sticker_sends:Arc<Mutex<sticker_sends::Controls>>,
     core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,
     slots:Arc<Semaphore>,state:Mutex<State>,stop:CancellationToken,
     topic_cursors:Mutex<topic_picker::Cursors>,
@@ -88,8 +89,8 @@ fn previews(scope:&Thread,messages:Vec<ch_protocol::dto::Message>)->Result<Vec<V
     Ok(items)
 }
 impl Service {
-    pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>)->Arc<Self> {
-        Arc::new(Self {core,db,directory,slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),topic_actions:Arc::default(),
+    pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,sticker_ready:bool)->Arc<Self> {
+        Arc::new(Self {core,db,directory,sticker_ready,sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),topic_actions:Arc::default(),
             cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),sticker_favorites:Arc::default(),bot_reads:Arc::default(),history,replies,
             #[cfg(test)] checkpoint:Arc::default()})
     }
@@ -101,6 +102,7 @@ impl Service {
         self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.user_controls.lock().unwrap_or_else(|e|e.into_inner()).close();
         self.account_sessions.lock().unwrap_or_else(|e|e.into_inner()).close();
+        self.sticker_sends.lock().unwrap_or_else(|e|e.into_inner()).close();
         self.sticker_favorites.lock().unwrap_or_else(|e|e.into_inner()).close();
         self.bot_reads.lock().unwrap_or_else(|e|e.into_inner()).close();
     }
@@ -299,3 +301,7 @@ pub(crate) use contacts_controls::bot_reads::CommandSource as BotCommandSource;
 #[path="sticker_favorites.rs"]
 mod sticker_favorites;
 pub(crate) use sticker_favorites::Source as StickerSource;
+
+#[path="sticker_sends.rs"]
+mod sticker_sends;
+pub(crate) use sticker_sends::{SendTarget as StickerSendTarget,SendIntent as StickerSendIntent};

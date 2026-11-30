@@ -61,7 +61,7 @@ def fixture(**changes):
         return result
     client=AsyncMock(side_effect=respond)
     client.get_input_entity.side_effect=lambda peer:tl.InputPeerUser(peer.user_id,2468)
-    client.get_me.return_value=tl.InputPeerUser(100,1357)
+    client.get_me.return_value=tl.User(100,is_self=True,access_hash=1357)
     account=SimpleNamespace(id="a",running=True,state="connected",data={"client":client})
     plugin=TelegramPlugin();plugin.capabilities={**plugin.capabilities}
     return plugin,account,client,state
@@ -277,7 +277,7 @@ def test_original_run_caps_and_public_running_are_checked_after_every_await_incl
             async def lookup(peer):account.data.pop("user_lists",None);return tl.InputPeerUser(17,2468)
             client.get_input_entity.side_effect=lookup
         if point=="self":
-            async def me(**kwargs):account.data.pop("user_lists",None);return tl.InputPeerUser(100,1357)
+            async def me(**kwargs):account.data.pop("user_lists",None);return tl.User(100,is_self=True,access_hash=1357)
             client.get_me.side_effect=me
         with pytest.raises(rpc.PluginError) as caught:await plugin.set_user_blocked(account,setter())
         assert (caught.value.data.get("reason")=="outcome_unknown")== (point in ("write","postread","caps","stopped-exception"))

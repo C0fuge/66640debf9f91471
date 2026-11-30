@@ -7,6 +7,8 @@ from contact_hub_sdk import errors as rpc, types as dto
 from contact_hub_sdk.registry import METHODS
 from telethon import errors as tg, functions, types as tl
 
+from .self_identity import fresh_self_peer
+
 from . import stickers
 from .session import translated
 from .user_lists import unknown_marker
@@ -66,7 +68,7 @@ class Guard:
     async def self_identity(self):
         self.check()
         try:
-            me = await self.client.get_me(input_peer=True)
+            me = await fresh_self_peer(self.client)
         finally:
             self.check()
         if not isinstance(me, tl.InputPeerUser) or type(me.user_id) is not int or not 0 < me.user_id < 2**63:

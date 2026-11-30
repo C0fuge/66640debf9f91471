@@ -308,6 +308,24 @@ fn gated_params_are_detected_from_one_table() {
 }
 
 #[test]
+fn ordinary_sticker_send_has_exact_existing_option_presence_gates() {
+    let info=method("stickers.send").unwrap();
+    assert_eq!(info.gated_params.iter().map(|g|(g.param,g.capability)).collect::<Vec<_>>(),[
+        ("reply_to.quote_text","quote_reply"),("reply_to.quote_offset","quote_reply"),
+        ("silent","send.silent"),("schedule_at","send.schedule")]);
+    for (params,capability) in [
+        (json!({"reply_to":{"quote_text":""}}),"quote_reply"),
+        (json!({"reply_to":{"quote_offset":0}}),"quote_reply"),
+        (json!({"silent":false}),"send.silent"),(json!({"schedule_at":0}),"send.schedule"),
+    ] {
+        assert_eq!(info.missing_capabilities(&params,|_|false).map(|g|g.capability).collect::<Vec<_>>(),[capability]);
+        assert_eq!(info.missing_capabilities(&params,|_|true).count(),0);
+    }
+    assert_eq!(info.missing_capabilities(&json!({"silent":null,"schedule_at":null,"reply_to":{"quote_text":null,"quote_offset":null}}),|_|false).count(),0);
+    assert_eq!(method("messages.send").unwrap().gated_params.len(),8);
+}
+
+#[test]
 fn manifest_validation() {
     let mut m: Manifest = serde_json::from_value(json!({
         "id": "discord", "name": "Discord", "version": "0.3.1", "api_version": "1.4.0",

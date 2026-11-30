@@ -37,7 +37,7 @@ fn upgrade_reopen_and_atomic_null_known_updates_preserve_rows_and_all_sources() 
     seed_v12(&db);
     let sources = memberships(&db);
     db.migrate_to(LATEST).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 13);
+    assert_eq!(db.schema_version().unwrap(), ch_db::migrations::LATEST);
     for (id, key, sharing) in [(41, "known-true", true), (73, "known-false", false)] {
         let row = get_folder(db.conn(), "owner", key).unwrap().unwrap();
         assert_eq!(row.id, id);
@@ -55,7 +55,7 @@ fn upgrade_reopen_and_atomic_null_known_updates_preserve_rows_and_all_sources() 
     db.migrate_to(LATEST).unwrap();
     // A lower requested target never downgrades or replays the schema.
     db.migrate_to(12).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 13);
+    assert_eq!(db.schema_version().unwrap(), ch_db::migrations::LATEST);
     drop(db);
     let mut db = Db::open(&path).unwrap();
     assert_eq!(get_folder(db.conn(), "owner", "known-true").unwrap(), Some(original.clone()));

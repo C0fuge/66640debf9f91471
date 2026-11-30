@@ -254,7 +254,12 @@
     { "name": "stickers.set_favorite", "direction": "core_to_plugin", "schema": "stickers.json", "capability": "stickers.favorites" },
     { "name": "stickers.thumb", "direction": "core_to_plugin", "schema": "stickers.json", "capability": "stickers" },
     { "name": "stickers.clip", "direction": "core_to_plugin", "schema": "stickers.json", "capability": "stickers.play" },
-    { "name": "stickers.send", "direction": "core_to_plugin", "schema": "stickers.json", "capability": "stickers.send" },
+    { "name": "stickers.send", "direction": "core_to_plugin", "schema": "stickers.json", "capability": "stickers.send", "gated_params": [
+      { "param": "reply_to.quote_text", "capability": "quote_reply" },
+      { "param": "reply_to.quote_offset", "capability": "quote_reply" },
+      { "param": "silent", "capability": "send.silent" },
+      { "param": "schedule_at", "capability": "send.schedule" }
+    ] },
     { "name": "gifs.list", "direction": "core_to_plugin", "schema": "stickers.json", "capability": "gifs" },
     { "name": "gifs.search", "direction": "core_to_plugin", "schema": "stickers.json", "capability": "gifs.search" },
     { "name": "gifs.thumb", "direction": "core_to_plugin", "schema": "stickers.json", "capability": "gifs" },

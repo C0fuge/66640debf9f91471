@@ -6,6 +6,7 @@ pub mod ingest;
 pub mod outbox;
 pub mod runtime;
 pub mod search;
+pub mod sticker_sends;
 pub mod secrets;
 
 #[cfg(target_os = "linux")]

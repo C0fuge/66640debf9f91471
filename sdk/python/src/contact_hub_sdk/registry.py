@@ -175,7 +175,7 @@ METHODS: dict[str, MethodInfo] = {
     'stickers.set_favorite': MethodInfo('stickers.set_favorite', 'core_to_plugin', 'stickers.favorites', 60, False, T.StickersSetFavoriteParams, T.StickersSetFavoriteResult, 'stickers.json', ()),
     'stickers.thumb': MethodInfo('stickers.thumb', 'core_to_plugin', 'stickers', 60, False, T.StickersThumbParams, T.StickersThumbResult, 'stickers.json', ()),
     'stickers.clip': MethodInfo('stickers.clip', 'core_to_plugin', 'stickers.play', 60, False, T.StickersClipParams, T.StickersClipResult, 'stickers.json', ()),
-    'stickers.send': MethodInfo('stickers.send', 'core_to_plugin', 'stickers.send', 60, False, T.StickersSendParams, T.StickersSendResult, 'stickers.json', ()),
+    'stickers.send': MethodInfo('stickers.send', 'core_to_plugin', 'stickers.send', 60, False, T.StickersSendParams, T.StickersSendResult, 'stickers.json', (GatedParam('reply_to.quote_text', 'quote_reply'), GatedParam('reply_to.quote_offset', 'quote_reply'), GatedParam('silent', 'send.silent'), GatedParam('schedule_at', 'send.schedule'),)),
     'gifs.list': MethodInfo('gifs.list', 'core_to_plugin', 'gifs', 60, False, T.GifsListParams, T.GifsListResult, 'stickers.json', ()),
     'gifs.search': MethodInfo('gifs.search', 'core_to_plugin', 'gifs.search', 60, False, T.GifsSearchParams, T.GifsSearchResult, 'stickers.json', ()),
     'gifs.thumb': MethodInfo('gifs.thumb', 'core_to_plugin', 'gifs', 60, False, T.GifsThumbParams, T.GifsThumbResult, 'stickers.json', ()),

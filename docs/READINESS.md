@@ -25,6 +25,13 @@ Other client features, notifications/tray/lock, backup/import/export, packaging/
 performance and actual account/desktop acceptance remain unfinished. MAX history
 continuation still lacks authoritative pinned native evidence. The whole app and
 its continuous delivery goal remain unfinished.
+The next isolated candidate (App71/TG68, schema14, still API1.3) combines explicit
+static sticker viewing and one-attempt composer sends with durable local receipts.
+It passed scoped source review; full paired runtime verification is pending.
+The previous preview run passed UI/Python/Chromium/native WebKit but failed an older
+file-send test timeout, whose exact-state diagnostic preserves all original checks.
+No verified release or complete restart-visible sticker history is claimed here.
+
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 
 | Area | Release status | Required result |

@@ -11,6 +11,8 @@ from contact_hub_sdk.registry import METHODS
 from contact_hub_sdk.wire import to_wire
 from telethon import errors as tg, functions, types as tl, utils
 
+from .self_identity import fresh_self_peer
+
 from .mapping import contact, identifier, resolve_chat
 from .session import translated
 
@@ -302,7 +304,7 @@ async def set_blocked(guard, p, pool):
         raise rpc.Unavailable("Another blocking action is active for this user.")
     pool["writes"].add(peer.user_id)
     try:
-        me = await guard.get_me(input_peer=True)
+        me = await fresh_self_peer(guard)
         if not isinstance(me, tl.InputPeerUser):
             raise rpc.AuthRequired()
         if number(me.user_id, positive=True, wide=True) == peer.user_id:

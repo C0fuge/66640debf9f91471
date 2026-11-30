@@ -60,7 +60,6 @@ impl<'db> ManagedProofTransaction<'_, 'db> {
     pub fn transaction(&self) -> &Transaction<'db> {
         self.tx
     }
-    #[cfg(target_os="linux")]
     pub(crate) fn ingest(&self) -> &Ingest {self.ingest}
 
     /// Insert an echo on this transaction, without opening a nested ingest writer.

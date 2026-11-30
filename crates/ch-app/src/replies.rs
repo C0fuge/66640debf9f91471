@@ -4,19 +4,22 @@ use ch_core::runtime::AccountStorageObservation;
 use serde::{Deserialize,Serialize};
 use std::{collections::BTreeMap,sync::Mutex};
 
-#[derive(Clone,Deserialize,Serialize)]
+#[derive(Clone,Deserialize,Serialize,PartialEq)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub(crate) struct OwnerContext {
     pub account_id:String,
     session_id:String,
     context_token:String,
 }
-#[derive(Clone,Deserialize)]
+#[derive(Clone,Deserialize,Serialize,PartialEq)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub(crate) struct Selection {
     pub message_id:String,
     pub row_key:String,
     pub owner_context:OwnerContext,
+}
+impl Selection {
+    pub(crate) fn bounded(&self)->bool {self.owner_context.session_id.len()<=4096&&self.owner_context.context_token.len()<=4096}
 }
 struct Entry {owner:AccountStorageObservation,token:String}
 #[derive(Default)]

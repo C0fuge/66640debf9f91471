@@ -8,6 +8,7 @@ pub mod messages;
 pub mod managed;
 pub mod search;
 pub mod sync;
+pub mod sticker_sends;
 
 pub use accounts::*;
 pub use chats::*;
@@ -16,6 +17,7 @@ pub use messages::*;
 pub use managed::*;
 pub use search::*;
 pub use sync::*;
+pub use sticker_sends::*;
 
 use rusqlite::Connection;
 

@@ -20,7 +20,7 @@ fn exact_thumbnail_wire_requires_separate_nonnullable_purpose_token_and_no_paths
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn six_field_null_independence_base_cap_and_unknown_original_self_are_exact() {
-    for mode in ["good","recent-only","favorite-only","unknown-self","empty"] {let (_root,app,view)=seeded(mode).await;assert_eq!(view["value"].as_object().unwrap().len(),6);
+    for mode in ["good","recent-only","favorite-only","unknown-self","empty"] {let (_root,app,view)=seeded(mode).await;assert_eq!(view["value"].as_object().unwrap().len(),7);
         for row in view["value"]["items"].as_array().unwrap() {assert_eq!(row.as_object().unwrap().len(),5);}
         assert_eq!(view["value"]["previewContext"].is_string(),matches!(mode,"good"|"recent-only"),"{mode}");assert_eq!(view["value"]["actionContext"].is_string(),matches!(mode,"good"|"favorite-only"),"{mode}");assert_eq!(calls(&app,"stickers.thumb"),0);app.shutdown().await;
     }

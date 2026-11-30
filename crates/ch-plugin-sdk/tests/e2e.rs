@@ -774,3 +774,32 @@ async fn optional_source_promise_survives_older_core_handshakes() {
         core.shutdown().await;
     }
 }
+
+#[tokio::test]
+async fn sticker_send_existing_option_gates_precede_actual_ndjson_handler() {
+    for enabled in [false,true] {
+        let entered=Arc::new(std::sync::atomic::AtomicUsize::new(0));let actual=entered.clone();
+        let mut builder=PluginBuilder::new().capability("stickers.send")
+            .on_account_start(|account:Account|async move {account.connected(None)?;Ok(())})
+            .method("messages.fetch_recent",|_:Call<MessagesFetchRecentParams>|async {Ok(PagedMessagesResult::default())})
+            .method("messages.send",ok_value)
+            .method("stickers.send",move|call:Call<StickersSendParams>| {
+                actual.fetch_add(1,Ordering::SeqCst);
+                async move {Ok(MessageResult {message:Message::new("synthetic",call.params.chat_id,Direction::Out,Timestamp::now())})}
+            });
+        if enabled {for key in ["send.silent","send.schedule","quote_reply"] {builder=builder.capability_with(key,&json!({}));}}
+        let mut core=FakeCore::new(builder.build().unwrap());core.initialize().await.unwrap();core.start("a",json!({})).await.unwrap();
+        while core.event("status").await["state"]!="connected" {}
+        for (extra,key) in [(json!({"silent":false}),"send.silent"),(json!({"schedule_at":0}),"send.schedule"),
+            (json!({"reply_to":{"message_id":"7","quote_text":""}}),"quote_reply"),
+            (json!({"reply_to":{"message_id":"7","quote_offset":0}}),"quote_reply")] {
+            let before=entered.load(Ordering::SeqCst);let mut params=json!({"account_id":"a","chat_id":"c","sticker_id":"issued"});params.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let result=core.call("stickers.send",params).await;
+            if enabled {assert!(result.is_ok());assert_eq!(entered.load(Ordering::SeqCst),before+1);} else {
+                let error=result.unwrap_err();assert_eq!(error.data.unwrap().capability.as_deref(),Some(key));assert_eq!(entered.load(Ordering::SeqCst),before);
+            }
+        }
+        core.call("stickers.send",json!({"account_id":"a","chat_id":"c","sticker_id":"issued","silent":null,"schedule_at":null,"reply_to":{"message_id":"7","quote_text":null,"quote_offset":null}})).await.unwrap();
+        assert_eq!(entered.load(Ordering::SeqCst),if enabled {5}else{1});core.shutdown().await;
+    }
+}

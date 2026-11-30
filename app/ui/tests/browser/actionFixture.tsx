@@ -7,7 +7,7 @@ import { binaryMediaSource,blobMediaSource,disposeMediaResource,validMediaResour
 import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor,LookupContact,LookupView,AccountSessionsView,SessionSummary,BotCommandsView,MessageRepliesView } from "../../src/core";
 import "../../src/styles.css";
 import type { MessageReadersView,MessageTranslationView } from "../../src/core";
-import type { FolderCacheView,FolderChatsView,FolderSummary,StickerChoice,StickerChoicesView,StickerSource } from "../../src/core";
+import type { StickerSendIntent,StickerSendReceipt,StickerSendTarget,FolderCacheView,FolderChatsView,FolderSummary,StickerChoice,StickerChoicesView,StickerSource } from "../../src/core";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
   capabilities: { edit: true, "send.entities": true, delete: true, "delete.for_me": false, pin: true, unpin: true } };
@@ -80,9 +80,25 @@ type ExtrasMode="normal"|"empty"|"plain"|"many"|"hold"|"foreign"|"duplicate"|"ma
 let nextReaderRead:ExtrasMode="normal",nextTranslationRead:ExtrasMode="normal",releaseReaderRead:(()=>void)|undefined,releaseTranslationRead:(()=>void)|undefined;
 const messageReaderCalls:CoreRequest[]=[],translationCalls:CoreRequest[]=[],extraChangedRows=new Map<string,Message>();
 let stickerChoicesEnabled=false,originalStickerCapabilities:Record<string,ControlCapability>|null=null,stickerSerial=0;
-type StickerListMode="normal"|"empty"|"many"|"max"|"readonly"|"noPreview"|"hold"|"duplicate"|"foreign"|"malformed"|"path"|"long"|"error";
+type StickerListMode="normal"|"empty"|"many"|"max"|"readonly"|"noPreview"|"noSend"|"hold"|"duplicate"|"foreign"|"malformed"|"path"|"long"|"error";
 let nextStickerList:StickerListMode="normal",releaseStickerList:(()=>void)|undefined,nextStickerWrite:"normal"|"hold"|"unknown"|"refused"|"malformed"="normal",releaseStickerWrite:(()=>void)|undefined;
 const stickerListCalls:CoreRequest[]=[],stickerFavoriteCalls:CoreRequest[]=[],stickerEpochs=new Map<string,number>(),stickerWriting=new Set<string>();
+let stickerSendingEnabled=false,originalStickerSendCapability:ControlCapability,stickerSendSerial=0;
+let nextStickerSend:"normal"|"hold"|"lost"|"unknown"|"refused"|"malformed"|"busy"="normal",releaseStickerSend:(()=>void)|undefined;
+let nextStickerReceipt:"normal"|"sent"|"missing"|"hold"|"malformed"="normal",releaseStickerReceipt:(()=>void)|undefined;
+const stickerSendCalls:CoreRequest[]=[],stickerReceiptCalls:CoreRequest[]=[];let stickerFrames=0;
+const stickerMessageIds=new Set<string>();let restoreStickerReply:(()=>void)|null=null;
+const stickerSendProofs=new Map<string,{accountId:string;target:StickerSendTarget;generation:number;rows:Map<string,string>;used:boolean}>();
+const stickerJournal=new Map<string,{intent:StickerSendIntent;receipt:StickerSendReceipt}>();
+const sendIdentity=(value:StickerSendIntent)=>JSON.stringify([value.thread.accountId,value.thread.chatId,value.thread.topicId,value.stickerId,value.sendContext,value.requestKey,value.replyTo]);
+const sendKey=(value:StickerSendIntent)=>JSON.stringify([value.thread.accountId,value.requestKey]);
+function unknownStickerReceipt(requestKey:string):StickerSendReceipt{return {requestKey,status:"unknown",sendId:null,messageId:null,errorCode:"outcomeUnknown"};}
+function checkSendTarget(accountId:string,target:StickerSendTarget){
+  if(!target||target.thread.accountId!==accountId||target.thread.chatId!=="chat"||!Object.hasOwn(target,"replyTo"))throw {code:"invalid_request"};
+  if(target.thread.topicId!==null&&!topicCache.get(accountId)?.some(topic=>topic.thread.topicId===target.thread.topicId&&!topic.closed))throw {code:"conflict"};
+  if(target.replyTo!==null){const row=cachedRows(target.thread).find(row=>row.messageId===target.replyTo!.messageId&&row.rowKey===target.replyTo!.rowKey);
+    if(!row||row.topicId!==target.thread.topicId||row.deleted||JSON.stringify(target.replyTo.ownerContext)!==JSON.stringify(historyOwner(accountId)))throw {code:"conflict"};}
+}
 let stickerPreviewsEnabled=false,nextThumbnail:"normal"|"hold"|"missing"|"error"|"kind"|"large"|"decode"="normal",releaseThumbnail:(()=>void)|undefined;
 let nextThumbnailSource:"normal"|"hold"|"forged"="normal",releaseThumbnailSource:(()=>void)|undefined,thumbnailSourceCalls=0,thumbnailUnsafeRevocations=0,restoreThumbnailRevoke:(()=>void)|undefined;
 const thumbnailInventories=new Set<PluginSummary>();let thumbnailWritesWithAttachedImage=0;
@@ -356,6 +372,24 @@ const client: CoreClient = {
     if(mode==="hold")await new Promise<void>(resolve=>{releaseCommandRead=resolve;});if(mode==="empty")value.commands=[];if(mode==="foreign")value.accountId="foreign";
     if(mode==="scope")value.scope=scope==="private"?"conversation":"private";if(mode==="malformed")(value as unknown as Record<string,unknown>).commands=null;if(mode==="nonbot")throw {code:"unsupported"};return value;
   },
+  enqueueSticker:async params=>{stickerSendCalls.push(structuredClone({method:"enqueueSticker",params}));const identity=sendIdentity(params),old=stickerJournal.get(sendKey(params));
+    if(old){if(sendIdentity(old.intent)!==identity)throw {code:"conflict"};return structuredClone(old.receipt);}
+    const mode=nextStickerSend;nextStickerSend="normal";if(mode==="busy")throw {code:"conflict"};
+    const proof=stickerSendProofs.get(params.sendContext);if(!stickerSendingEnabled||plugin.capabilities?.["stickers.send"]!==true||!proof||proof.used||proof.accountId!==params.thread.accountId||proof.generation!==(stickerEpochs.get(params.thread.accountId)??0)
+      ||!proof.rows.has(params.stickerId)||JSON.stringify(proof.target)!==JSON.stringify({thread:params.thread,replyTo:params.replyTo}))throw {code:"conflict"};
+    checkSendTarget(params.thread.accountId,proof.target);proof.used=true;
+    const record={intent:structuredClone(params),receipt:{requestKey:params.requestKey,status:"pending" as const,sendId:null,messageId:null,errorCode:null} as StickerSendReceipt};stickerJournal.set(sendKey(params),record);
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseStickerSend=resolve;});const sendId=(++stickerSendSerial).toString(16).padStart(32,"0");
+    record.receipt={requestKey:params.requestKey,status:mode==="refused"?"refused":mode==="unknown"?"unknown":"queued",sendId,messageId:null,errorCode:mode==="refused"?"unsupported":mode==="unknown"?"outcomeUnknown":null};
+    if(mode!=="refused")++stickerFrames;publish(params.thread.accountId);
+    if(mode==="lost")throw {code:"unavailable",outcomeUnknown:true};if(mode==="malformed")return {...record.receipt,requestKey:"foreign"};return structuredClone(record.receipt);},
+  getStickerAdmission:async params=>{stickerReceiptCalls.push(structuredClone({method:"getStickerAdmission",params}));const record=stickerJournal.get(sendKey(params)),mode=nextStickerReceipt;nextStickerReceipt="normal";
+    if(!record||sendIdentity(record.intent)!==sendIdentity(params)||mode==="missing")return unknownStickerReceipt(params.requestKey);
+    if(mode==="sent"&&record.receipt.status==="queued"){
+      const messageId=String(100000+Number(BigInt("0x"+record.receipt.sendId!)));record.receipt={...record.receipt,status:"sent",messageId,errorCode:null};
+      records.get(params.thread.accountId)!.push({rowKey:messageId,messageId,topicId:params.thread.topicId,direction:"out",senderName:null,sentAt:String(5000+stickerSendSerial),text:"Synthetic actual native sticker result",entities:[],mediaKind:"sticker",edited:false,deleted:false,delivery:"sent",replyTo:params.replyTo?{messageId:params.replyTo.messageId,chatId:null}:null});stickerMessageIds.add(JSON.stringify([params.thread.accountId,messageId]));publish(params.thread.accountId);
+    }
+    const value=structuredClone(record.receipt);if(mode==="hold")await new Promise<void>(resolve=>{releaseStickerReceipt=resolve;});if(mode==="malformed")return {...value,extra:"private"} as StickerSendReceipt;return value;},
   openStickerThumbnail:async params=>{thumbnailCalls.push(structuredClone({method:"openStickerThumbnail",params}));const proof=thumbnailContexts.get(params.previewContext);
     if(!stickerPreviewsEnabled||plugin.capabilities?.stickers!==true||!proof||proof.accountId!==params.accountId||proof.generation!==(stickerEpochs.get(params.accountId)??0)||!proof.rows.has(params.stickerId))throw {code:"conflict"};
     const mode=nextThumbnail;nextThumbnail="normal";if(mode==="missing")throw {code:"not_found"};if(mode==="error")throw {code:"unavailable",message:"private thumbnail source"};if(viewerSources.size>=2)throw {code:"conflict"};
@@ -376,7 +410,10 @@ const client: CoreClient = {
     if(actionContext)stickerContexts.set(actionContext,{accountId:params.accountId,source:params.source,generation,rows,used:false});
     const previewContext=stickerPreviewsEnabled&&mode!=="noPreview"&&plugin.capabilities?.stickers===true?"sticker-preview-"+serial:null;
     if(previewContext)thumbnailContexts.set(previewContext,{accountId:params.accountId,source:params.source,generation,rows:new Map(rows)});
-    const value:StickerChoicesView={accountId:params.accountId,source:params.source,items,coverage:"prefix",actionContext,previewContext};
+    if(params.sendTarget)checkSendTarget(params.accountId,params.sendTarget);
+    const sendContext=stickerSendingEnabled&&params.sendTarget&&mode!=="noSend"&&plugin.capabilities?.["stickers.send"]===true?"sticker-send-"+serial:null;
+    if(sendContext)stickerSendProofs.set(sendContext,{accountId:params.accountId,target:structuredClone(params.sendTarget!),generation,rows:new Map(rows),used:false});
+    const value:StickerChoicesView={accountId:params.accountId,source:params.source,items,coverage:"prefix",actionContext,previewContext,sendContext};
     if(mode==="duplicate"&&items[0])items.push(items[0]);if(mode==="foreign")value.accountId="foreign";if(mode==="malformed")(value as unknown as Record<string,unknown>).items=null;
     if(mode==="path"&&items[0])(items[0] as unknown as Record<string,unknown>).path="file:///private-sticker-file";
     if(mode==="hold")await new Promise<void>(resolve=>{releaseStickerList=resolve;});if(generation!==(stickerEpochs.get(params.accountId)??0))throw {code:"conflict"};if(mode==="error")throw {code:"unsupported",message:"private-sticker-error"};return value;
@@ -795,6 +832,15 @@ Object.assign(window, { actionFixture: {
     if(!enabled&&originalStickerCapabilities){for(const [key,value] of Object.entries(originalStickerCapabilities)){if(value===undefined)delete plugin.capabilities![key];else plugin.capabilities![key]=value;}originalStickerCapabilities=null;stickerContexts.clear();stickerEpochs.clear();favoriteDocuments.clear();}
     listeners.forEach(listener=>listener({kind:"inventory"}));
   },
+  stickerSending(enabled:boolean){if(enabled&&!stickerSendingEnabled)originalStickerSendCapability=plugin.capabilities!["stickers.send"];stickerSendingEnabled=enabled;
+    if(enabled)plugin.capabilities!["stickers.send"]=true;else{if(originalStickerSendCapability===undefined)delete plugin.capabilities!["stickers.send"];else plugin.capabilities!["stickers.send"]=originalStickerSendCapability;stickerSendProofs.clear();stickerJournal.clear();for(const [accountId,rows] of records)records.set(accountId,rows.filter(row=>!stickerMessageIds.has(JSON.stringify([accountId,row.messageId]))));stickerMessageIds.clear();}
+    listeners.forEach(listener=>listener({kind:"inventory"}));},
+  stickerSendCalls:()=>stickerSendCalls,stickerReceiptCalls:()=>stickerReceiptCalls,stickerFrameCount:()=>stickerFrames,
+  stickerResultCount:()=>stickerMessageIds.size,
+  nextStickerSend(mode:typeof nextStickerSend){nextStickerSend=mode;},releaseStickerSend(){releaseStickerSend?.();releaseStickerSend=undefined;},
+  nextStickerReceipt(mode:typeof nextStickerReceipt){nextStickerReceipt=mode;},releaseStickerReceipt(){releaseStickerReceipt?.();releaseStickerReceipt=undefined;},
+  expireStickerSendProofs(){stickerSendProofs.clear();},
+  stickerSendReply(thread:ThreadKey,restore=false){if(restore){restoreStickerReply?.();restoreStickerReply=null;return;}const entry=draftFor(client,thread),original=structuredClone(entry.snapshot().reply);restoreStickerReply=()=>entry.update({reply:original});entry.update({reply:null});},
   stickerPreviews(enabled:boolean){stickerPreviewsEnabled=enabled;thumbnailContexts.clear();thumbnailInventories.clear();
     if(enabled){const revoke=URL.revokeObjectURL;URL.revokeObjectURL=url=>{if([...document.querySelectorAll('img,audio,video')].some(element=>element.getAttribute('src')===url))++thumbnailUnsafeRevocations;revoke.call(URL,url);};restoreThumbnailRevoke=()=>{URL.revokeObjectURL=revoke;};
       client.cachedMediaSource=async descriptor=>{++thumbnailSourceCalls;const source=viewerSources.get(descriptor.sessionId);if(!source)throw {code:"not_found"};const mode=nextThumbnailSource;nextThumbnailSource="normal";

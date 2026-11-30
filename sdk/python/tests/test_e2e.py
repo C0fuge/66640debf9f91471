@@ -279,6 +279,16 @@ def test_gated_param_check_runs_before_the_handler():
     p = {"account_id": "a", "chat_id": "c", "path": "/x", "kind": "voice"}
     assert [g.capability for g in send_file.missing_capabilities(p, lambda c: c != "send.voice")] \
         == ["send.voice"]
+    sticker = METHODS["stickers.send"]
+    assert [(g.param, g.capability, g.equals) for g in sticker.gated_params] == [
+        ("reply_to.quote_text", "quote_reply", None), ("reply_to.quote_offset", "quote_reply", None),
+        ("silent", "send.silent", None), ("schedule_at", "send.schedule", None)]
+    for p, key in [({"silent": False}, "send.silent"), ({"schedule_at": 0}, "send.schedule"),
+                   ({"reply_to": {"quote_text": ""}}, "quote_reply"), ({"reply_to": {"quote_offset": 0}}, "quote_reply")]:
+        assert [g.capability for g in sticker.missing_capabilities(p, lambda c: False)] == [key]
+        assert not sticker.missing_capabilities(p, lambda c: True)
+    assert not sticker.missing_capabilities({"silent": None, "schedule_at": None,
+        "reply_to": {"quote_text": None, "quote_offset": None}}, lambda c: False)
 
 
 def test_core_error_with_unknown_code_is_kept(core):

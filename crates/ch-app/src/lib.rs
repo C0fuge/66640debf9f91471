@@ -179,7 +179,8 @@ impl App {
         let ingress = ingress::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone()).await?;
         let chat_flags = Arc::new(chat_flags::Service::new()?);
         let text_admissions = text_admission::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone(), directory.clone());
-        let pinned=pinned::Service::new(core.clone(),db.clone(),directory.clone(),history.clone(),text_admissions.clone());
+        let sticker_ready=ch_core::sticker_sends::recover(&core).await;
+        let pinned=pinned::Service::new(core.clone(),db.clone(),directory.clone(),history.clone(),text_admissions.clone(),sticker_ready);
         let preferences=preferences::Service::new(core.clone(),db.clone(),directory.clone(),changes.clone());
         // Corrupt/future appearance data must not prevent opening the application.
         // The authoritative UI read still fails; native titles retain safe EN defaults.
@@ -191,6 +192,7 @@ impl App {
             media.clone(),
             reactions.clone(),
             ingress.clone(),
+            pinned.clone(),
             changes.clone(),
             stop.clone(),
         ));

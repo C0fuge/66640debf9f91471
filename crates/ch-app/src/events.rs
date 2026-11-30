@@ -80,6 +80,7 @@ pub(crate) async fn pump(
     media: Arc<crate::media::MediaJobs>,
     reactions: Arc<crate::reactions::Service>,
     ingress: Arc<crate::ingress::Service>,
+    pinned: Arc<crate::pinned::Service>,
     tx: broadcast::Sender<Invalidation>,
     stop: CancellationToken,
 ) {
@@ -119,6 +120,7 @@ pub(crate) async fn pump(
                         AccountChange::Added{account_id,..}|AccountChange::SettingsChanged{account_id}=>account_id,
                         AccountChange::Enabled{account_id,enabled}=>{if !enabled {media.cancel_account(&account_id);reactions.invalidate_account(&account_id);}account_id},
                         AccountChange::Removed{account_id,..}=>{
+                            pinned.sticker_account_removed(&account_id);
                             media.cancel_account(&account_id);
                             reactions.invalidate_account(&account_id);
                             steps.lock().unwrap_or_else(|e|e.into_inner()).remove(&account_id);

@@ -427,6 +427,7 @@ pub(crate) enum Command {
         reply: oneshot::Sender<RemovalStop>,
     },
     Call {
+        sticker: Option<Box<crate::sticker_sends::StickerFramePermit>>,
         #[cfg(target_os = "linux")]
         input: Option<super::inputs::InputScope>,
         request_id: Option<Arc<std::sync::OnceLock<i64>>>,
@@ -1244,7 +1245,7 @@ impl Supervisor {
                     Some(Command::StopAccountForRemoval { account_id, queued, reply }) => {
                         self.handle_removal_stop(&conn, account_id, queued, reply);
                     }
-                    Some(Command::Call { method, params, cancel, request_id, reply,
+                    Some(Command::Call { method, params, cancel, request_id, reply, sticker,
                         #[cfg(target_os = "linux")] input }) => {
                         // A queued call can outlive the account run that authorized it.
                         if cancel.as_ref().is_some_and(|token| token.is_cancelled()) {
@@ -1272,8 +1273,10 @@ impl Supervisor {
                                     deadline: Instant::now() + timeout, timeout,
                                     reply: tx, _done: Some(done_tx),
                                 });
-                                let queued = match self.queue_call(&conn, &frame_method, &params, frame,
-                                    #[cfg(target_os = "linux")] input.as_ref()) {
+                                let queued = match if let Some(permit)=sticker {
+                                    permit.publish(||conn.send_frame(frame))
+                                } else {self.queue_call(&conn, &frame_method, &params, frame,
+                                    #[cfg(target_os = "linux")] input.as_ref())} {
                                     Ok(queued) => queued,
                                     Err(error) => {
                                         conn.pending().remove(&id);

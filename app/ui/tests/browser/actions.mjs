@@ -14,6 +14,7 @@ import { checkMessageExtras } from "./messageExtrasChecks.mjs";
 import { checkStickerChoices } from "./stickerChoicesChecks.mjs";
 import { checkFolders } from "./folderChecks.mjs";
 import { checkStickerPreviews } from "./stickerPreviewChecks.mjs";
+import { checkStickerSends } from "./stickerSendChecks.mjs";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -754,6 +755,7 @@ try {
   await checkStickerChoices({page,screenshotDir,chooseTopic});
   await checkFolders({page,screenshotDir,chooseTopic});
   await checkStickerPreviews({page,screenshotDir,chooseTopic});
+  await checkStickerSends({page,screenshotDir,chooseTopic});
   assert.deepEqual(errors, []);
   console.log("Message actions passed Chromium checks.");
 } catch (error) {
