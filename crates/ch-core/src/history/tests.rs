@@ -1490,8 +1490,9 @@ async fn exact_cache_read_rechecks_history_close_after_target_sql_without_publis
     let result = tokio::time::timeout(Duration::from_secs(2), caller).await.unwrap().unwrap();
     assert!(matches!(result, Err(HistoryError::UnknownAccount(_))));
     history.drain().await;
-    let ingest = fixture.lock().unwrap();
-    assert!(ch_db::get_message(ingest.db().conn(), ch_db::conversation_rowid(ingest.db().conn(), "acc", "c1").unwrap().unwrap(), &mid(1)).unwrap().is_some());
-    drop(ingest);
+    {
+        let ingest = fixture.lock().unwrap();
+        assert!(ch_db::get_message(ingest.db().conn(), ch_db::conversation_rowid(ingest.db().conn(), "acc", "c1").unwrap().unwrap(), &mid(1)).unwrap().is_some());
+    }
     fixture.core.shutdown().await;
 }

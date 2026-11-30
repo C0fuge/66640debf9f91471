@@ -64,7 +64,17 @@ export async function checkPreferences({page,screenshotDir,chooseTopic,showFiles
   if(screenshotDir)await page.screenshot({path:join(screenshotDir,"preferences-russian-mobile.png"),fullPage:true});await page.setViewportSize({width:1280,height:900});
   await dialog().getByRole("button",{name:"Сохранить настройки",exact:true}).click();await page.waitForFunction(()=>!document.querySelector('.preferences-dialog fieldset').disabled);
   await dialog().getByRole("button",{name:"Отмена",exact:true}).click();
-  await page.getByRole("heading",{name:"Alpha Remote <topic>",exact:true}).waitFor();assert.equal(await page.getByRole("textbox",{name:"Подпись к файлу",exact:true}).inputValue(),"Preferences preserve file caption");
+  const selectedHeading=page.getByRole("heading",{name:"Alpha Remote <topic>",exact:true});
+  await selectedHeading.waitFor();
+  assert.ok((await selectedHeading.boundingBox()).width>=160,"localized desktop toolbar leaves a usable actual topic heading");
+  assert.equal(await page.getByRole("textbox",{name:"Подпись к файлу",exact:true}).inputValue(),"Preferences preserve file caption");
+  await page.setViewportSize({width:390,height:844});await selectedHeading.waitFor();
+  assert.ok((await selectedHeading.boundingBox()).width>=160,"mobile topic heading stays visible alongside wrapped RU controls");
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+  assert.equal(await page.locator('.composer-form textarea').inputValue(),draft);
+  assert.equal(await page.getByRole("textbox",{name:"Подпись к файлу",exact:true}).inputValue(),"Preferences preserve file caption");
+  if(screenshotDir)await page.screenshot({path:join(screenshotDir,"preferences-russian-topic-mobile.png"),fullPage:true});
+  await page.setViewportSize({width:1280,height:900});
   assert.equal(await page.locator('.composer-form textarea').inputValue(),draft);assert.equal((await page.evaluate(()=>window.actionFixture.topicHistoryCalls())).length,historyBefore,"preferences changes do not restart native/history reads");
   assert.equal(await page.locator('.bar-status .status-dot').getAttribute('data-online'),"true","online state does not compare translated strings");
   assert.match(await page.locator('.thread-day').first().textContent(),/[а-я]/i,"date labels follow RU locale");

@@ -48,7 +48,10 @@ impl Sessions {
 }
 struct PageAdmission {sessions:Arc<Mutex<Sessions>>,token:String,armed:bool}
 impl Drop for PageAdmission {
-    fn drop(&mut self) {if !self.armed {return;}if let Some(session)=self.sessions.lock().unwrap_or_else(|e|e.into_inner()).0.get_mut(&self.token) {session.busy=false;}}
+    fn drop(&mut self) {
+        if !self.armed {return;}
+        if let Some(session)=self.sessions.lock().unwrap_or_else(|e|e.into_inner()).0.get_mut(&self.token) {session.busy=false;}
+    }
 }
 fn valid_thread(thread:&Thread)->bool {is_valid_id(&thread.account_id)&&is_valid_id(&thread.chat_id)&&thread.topic_id.as_deref().is_none_or(is_valid_id)}
 fn valid_token(token:&str)->bool {!token.is_empty()&&token.len()<=4096}
@@ -67,9 +70,10 @@ fn token()->Result<String> {
 impl Service {
     pub(crate) async fn search_cache(self:&Arc<Self>,thread:Thread,query:String,offset:u32,limit:u32,zone:i32,context:SearchContext)->Result<Value> {
         if !valid_thread(&thread)||!(-1440..=1440).contains(&zone) {return Err(Failure::Invalid);}
-        if let SearchContext::Session(cursor)=&context {
-            if limit!=PAGE||query.len()>4096||cursor.as_deref().is_some_and(|value|!valid_token(value))
-                ||cursor.is_none()&&offset!=0 {return Err(Failure::Invalid);}
+        if let SearchContext::Session(cursor)=&context
+            && (limit!=PAGE||query.len()>4096||cursor.as_deref().is_some_and(|value|!valid_token(value))
+                ||cursor.is_none()&&offset!=0) {
+            return Err(Failure::Invalid);
         }
         self.admit(Job::CacheSearch(Box::new(SearchJob {thread,query,offset,limit,zone,context}))).await
     }

@@ -146,10 +146,11 @@
 .pinned-panel .message-action-buttons { flex-wrap: wrap; }
 .pinned-panel .message-action-buttons button { max-width: 100%; white-space: normal; }
 .pinned-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-@media (max-width: 600px) {
-  .thread-header-with-pins { flex-wrap: wrap; }
-  .thread-header-with-pins .thread-heading { flex-basis: calc(100% - 50px); }
-}
+/* Tool labels also grow on desktop in RU. Give the title its own row at every
+   thread width instead of shrinking its h2 to zero beside a large toolbar. */
+.thread-header-with-pins { flex-wrap: wrap; }
+.thread-header-with-pins .thread-heading { flex-basis: calc(100% - 50px); }
+.thread-header-with-pins .thread-action { max-width: 100%; white-space: normal; }
 
 .shared-media-filters { display: grid; gap: 8px; margin-block: 14px; min-width: 0; }
 .shared-media-filters :is(input,select) { min-width: 0; width: 100%; background: var(--canvas); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
