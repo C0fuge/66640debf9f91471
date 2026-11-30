@@ -17,6 +17,13 @@ Pinned navigation, remote preview media IO and member management/search remain
 pending. Folder matching still needs its precise amendment. Basic replies and
 managed file lifecycle remain verified. The whole application is unfinished;
 method/operation counts do not express a completion percentage.
+Current combined candidate also includes reviewed cached-message search and exact
+history navigation (App46, ADR0032). The preceding App45/topic43 source passed709
+workspace tests, native portal/no-default/Clippy/build/conformance in the Rust job
+of Verify46327593023; its quick job stopped at an old unformatted count assertion.
+Exact localized BigInt assertions are corrected. The reviewed search layer and
+those corrections now require one full gate on their exact combined source;
+neither App43/45 nor App46 is promoted based on partial jobs.
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 
 | Area | Release status | Required result |

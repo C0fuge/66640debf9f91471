@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
 import { defaultPreferencesView } from "../../src/preferences/model";
-import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences } from "../../src/core";
+import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage } from "../../src/core";
 import "../../src/styles.css";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
@@ -60,6 +60,18 @@ let releasePinned: (() => void) | undefined;
 let next: "normal" | "unknown" | "hold" = "normal";
 let release: (() => void) | undefined;
 let historyAvailable = true;
+const cachedSearchCalls:CoreRequest[]=[],cachedOpenCalls:CoreRequest[]=[],cachedHistoryCalls:CoreRequest[]=[];
+let cachedSearchEnabled=false,searchCounter=0;
+let nextCachedSearch:"normal"|"hold"|"error"|"foreign"|"malformed"|"missingContext"="normal",releaseCachedSearch:(()=>void)|undefined;
+let nextCachedOpen:"normal"|"hold"|"error"|"missing"|"malformed"="normal",releaseCachedOpen:(()=>void)|undefined;
+const searchGenerations=new Map<string,number>();
+interface SearchContext {thread:ThreadKey;query:string;zone:number;offset:number;generation:number;targets:Map<string,string>}
+const searchContexts=new Map<string,SearchContext>();
+function cachedRows(thread:ThreadKey){return records.get(thread.accountId)!.filter(row=>thread.topicId===null||row.topicId===thread.topicId);}
+function actualHistory(thread:ThreadKey,rows:Message[],target:string|null=null):HistoryPage {
+  return {target,items:structuredClone(rows).map(message=>({kind:"message" as const,message})),moreOlder:target!==null,moreNewer:target!==null,
+    ownerContext:{accountId:thread.accountId,sessionId:"a".repeat(32),contextToken:(thread.accountId==="Alpha"?"b":"c").repeat(32)}};
+}
 const records = new Map<string, Message[]>();
 let contrastOriginal: Message[] | null = null;
 for (const account of accounts) {
@@ -231,12 +243,15 @@ const client: CoreClient = {
   },
   inventory: async () => structuredClone({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts:accountsVisible?accounts:[] }),
   listChats: async ({ accountId }) => [chat(accountId)],
-  history: async ({ thread }) => {
+  history: async params => {
+    const {thread}=params;
+    if(cachedSearchEnabled)cachedHistoryCalls.push(structuredClone({method:"history",params}));
     if (!historyAvailable) throw { code: "unavailable" };
     if(forums.has(thread.accountId)) {
       topicHistoryCalls.push(structuredClone(thread));
       if(thread.topicId!==null&&!topicCache.get(thread.accountId)?.some(row=>row.thread.topicId===thread.topicId))throw {code:"not_found"};
     }
+    if(cachedSearchEnabled)return actualHistory(thread,cachedRows(thread).slice(-params.limit));
     const rows=forums.has(thread.accountId)&&thread.topicId!==null?records.get(thread.accountId)!.filter(row=>row.topicId===thread.topicId):records.get(thread.accountId)!;
     return { items: structuredClone(rows).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false,
       ownerContext: {accountId:thread.accountId,sessionId:"a".repeat(32),contextToken:(thread.accountId==="Alpha"?"b":"c").repeat(32)} };
@@ -264,10 +279,60 @@ const client: CoreClient = {
     return {thread:params.thread,id:String(sends.length),kind:"sendText",state:"sent",doneBytes:null,totalBytes:null,
       outcomeUnknown:false,echoRowKey:null,nextAttemptAt:null};
   },
-  fillGap: unused, cancelOutbox: unused, retryOutbox: unused, search: unused, addAccount: unused,
+  search:async params=>{
+    cachedSearchCalls.push(structuredClone({method:"search",params}));const mode=nextCachedSearch;nextCachedSearch="normal";
+    if(!cachedSearchEnabled||!Object.hasOwn(params,"context")||params.limit!==32)throw {code:"invalid_request"};
+    const token=params.context===null?"search-session-"+(++searchCounter):params.context!;
+    if(params.context===null){if(params.offset!==0)throw {code:"invalid_request"};searchContexts.set(token,{thread:structuredClone(params.thread),query:params.query,
+      zone:params.utcOffsetMinutes,offset:0,generation:searchGenerations.get(params.thread.accountId)??0,targets:new Map()});}
+    const context=searchContexts.get(token);
+    if(!context||JSON.stringify(context.thread)!==JSON.stringify(params.thread)||context.query!==params.query||context.zone!==params.utcOffsetMinutes
+      ||context.offset!==params.offset||context.generation!==(searchGenerations.get(params.thread.accountId)??0))throw {code:"conflict"};
+    const rows=params.query==="missing"?[]:cachedRows(params.thread).filter(row=>row.messageId.startsWith("cached-")).slice().reverse();
+    const selected=rows.slice(params.offset,params.offset+32);
+    for(const row of selected)context.targets.set(row.messageId,row.rowKey);
+    const result:SearchPage={hits:selected.map(row=>{const snippet="Saved hit "+row.messageId+" 😀 <script>";return {
+      thread:{...params.thread,topicId:row.topicId},messageId:row.messageId,sentAt:row.sentAt,snippet,snippetHighlights:[{offset:snippet.indexOf("😀"),length:2}]};}),
+      nextOffset:params.offset+32<rows.length&&params.offset<224?params.offset+32:null,context:token,invalidFilters:params.query.includes("before:bad")?["before:bad"]:[]};
+    context.offset=params.offset+32;
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseCachedSearch=resolve;});
+    if(mode==="error")throw {code:"unavailable",message:"private search transport"};
+    if(mode==="foreign"&&result.hits[0])result.hits[0].thread.accountId="foreign";
+    if(mode==="malformed"&&result.hits[0])result.hits[0].snippetHighlights=[{offset:result.hits[0].snippet.indexOf("😀")+1,length:1}];
+    if(mode==="missingContext")delete result.context;
+    return result;
+  },
+  openCachedMessage:async params=>{
+    cachedOpenCalls.push(structuredClone({method:"openCachedMessage",params}));const mode=nextCachedOpen;nextCachedOpen="normal";
+    const context=params.context?searchContexts.get(params.context):undefined;
+    const row=cachedRows(params.thread).find(item=>item.messageId===params.messageId);
+    if(!context||JSON.stringify(context.thread)!==JSON.stringify(params.thread)||context.generation!==(searchGenerations.get(params.thread.accountId)??0)
+      ||!row||context.targets.get(params.messageId)!==row.rowKey)throw {code:"conflict"};
+    const rows=cachedRows(params.thread),index=rows.findIndex(item=>item.rowKey===row.rowKey);
+    const result=actualHistory(params.thread,rows.slice(Math.max(0,index-20),index+21),params.messageId);
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseCachedOpen=resolve;});
+    if(mode==="error")throw {code:"not_found",message:"private exact target"};
+    if(mode==="missing")return {...result,items:result.items.filter(item=>item.kind!=="message"||item.message.messageId!==params.messageId)};
+    if(mode==="malformed")return {...result,ownerContext:null};
+    return result;
+  },
+  fillGap: unused, cancelOutbox: unused, retryOutbox: unused, addAccount: unused,
   getSettings: unused, saveSettings: unused, getAuthStep: unused, beginAuth: unused, submitAuth: unused, cancelAuth: unused,
 };
 Object.assign(window, { actionFixture: {
+  cachedSearchCalls:()=>cachedSearchCalls,cachedOpenCalls:()=>cachedOpenCalls,cachedHistoryCalls:()=>cachedHistoryCalls,
+  nextCachedSearch(mode:typeof nextCachedSearch){nextCachedSearch=mode;},releaseCachedSearch(){releaseCachedSearch?.();releaseCachedSearch=undefined;},
+  nextCachedOpen(mode:typeof nextCachedOpen){nextCachedOpen=mode;},releaseCachedOpen(){releaseCachedOpen?.();releaseCachedOpen=undefined;},
+  revokeSearch(accountId:string){searchGenerations.set(accountId,(searchGenerations.get(accountId)??0)+1);publish(accountId);},
+  enableCachedSearch(){
+    if(cachedSearchEnabled)return;cachedSearchEnabled=true;
+    for(const accountId of ["Alpha","Beta"]){
+      for(let index=0;index<400;++index)records.get(accountId)!.push({rowKey:String(10000+index),messageId:"cached-"+index,
+        topicId:index%2===0?"forum-remote":null,direction:index%2===0?"in":"out",sentAt:String(100+Math.floor(index/2)),senderName:"Cache sender",
+        text:accountId+" real cached body "+index+" 😀 <literal>",entities:[],mediaKind:null,attachment:null,edited:false,deleted:false,delivery:null,replyTo:null});
+      publish(accountId);
+    }
+  },
   calls: () => calls, sends:()=>sends, next(mode: typeof next) { next = mode; }, release() { release?.(); release = undefined; },
   subscriptionMode(mode:typeof subscriptionMode) {subscriptionMode=mode;},
   pendingSubscriptions:()=>heldSubscriptions.length,

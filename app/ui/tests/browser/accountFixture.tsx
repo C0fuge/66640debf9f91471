@@ -42,7 +42,7 @@ const client: CoreClient = {
   listMediaJobs: async () => ({ sessionId: "fixture-session", jobs: [], nextCursor: null, remainingRequestKeys: 4096 }),
   votePoll: unused, closePoll: unused, refreshPoll: unused,
   editText: unused, deleteMessages: unused, pinMessage: unused, unpinMessage: unused,
-  history: unused, fillGap: unused, enqueueText: unused, listOutbox: unused, cancelOutbox: unused, retryOutbox: unused, search: unused,
+  history: unused, fillGap: unused, enqueueText: unused, listOutbox: unused, cancelOutbox: unused, retryOutbox: unused, openCachedMessage: unused, search: unused,
   subscribe: async cb => { listeners.add(cb); return () => { listeners.delete(cb); }; },
   inventory: async () => ({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts: accounts.map(a => ({ ...a })) }),
   listChats: async () => [],

@@ -18,6 +18,7 @@ import { MembersPanel } from "./thread/MembersPanel";
 import { SharedMediaPanel } from "./thread/SharedMediaPanel";
 import { mediaKinds } from "./thread/sharedMedia";
 import { PinnedPanel } from "./thread/PinnedPanel";
+import { CachedSearchPanel } from "./thread/CachedSearchPanel";
 import { ProfileCard, profileAvailable } from "./profiles/ProfileCard";
 import { senderSelection } from "./profiles/profileRead";
 import "./thread.css";
@@ -89,6 +90,15 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const [membersOpen, setMembersOpen] = useState(false);
   const [sharedMediaOpen, setSharedMediaOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [cachedFocus, setCachedFocus] = useState(false);
+  const focusRow = useRef<string | null>(null);
+  const navigationEpoch = useRef(0);
+  useEffect(() => () => { ++navigationEpoch.current; }, []);
+  function beginNavigation(active: () => boolean = () => true) {
+    const epoch = ++navigationEpoch.current;
+    return () => active() && epoch === navigationEpoch.current;
+  }
   const latestLimit = useRef(pageSize);
   const [notice, setNotice] = useState("");
   const [action, setAction] = useState<ActionSelection | null>(null);
@@ -149,14 +159,16 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   }
 
   async function readCached(active: () => boolean) {
+    const current = beginNavigation(active);
     const next = await client.history({ thread, window: { kind: "latest" }, limit: latestLimit.current });
-    if (active()) applyPage(next, distinctItems(next.items));
+    if (current()) { setCachedFocus(false); focusRow.current = null; applyPage(next, distinctItems(next.items)); }
   }
   const reads = useAccountReads(client, thread.accountId, readCached);
   useEffect(() => watchLocalHistory(client, thread, reads.reload), [client, thread, reads.reload]);
 
   function submitAction(mutation: MessageAction) {
     reads.run(async active => {
+      beginNavigation();
       setActionBusy(true);
       const result = await actions.perform(mutation, action?.message.topicId ?? thread.topicId);
       if (!active()) return;
@@ -179,6 +191,12 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   }
 
   useLayoutEffect(() => {
+    if (page?.target && focusRow.current !== null) {
+      const index = rows.findIndex(row => row.item.kind === "message" && row.item.message.messageId === page.target);
+      if (index >= 0) virtual.scrollToIndex(index + leading, { align: "center" });
+      scrollTarget.current = null;
+      return;
+    }
     const target = scrollTarget.current;
     const el = scroller.current;
     if (!target || !el || !page) return;
@@ -196,18 +214,36 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
     setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 100);
   }, [page, leading, rows, virtual]);
 
+  useLayoutEffect(() => {
+    if (!focusRow.current || !scroller.current) return;
+    const row = Array.from(scroller.current.querySelectorAll<HTMLElement>("[data-message-id]")).find(element => element.dataset.messageId === focusRow.current);
+    if (row) { row.focus({ preventScroll: true }); focusRow.current = null; }
+  });
+
+  function showCachedMessage(next: HistoryPage) {
+    setCachedFocus(true); setNotice(""); setAction(null); setProfile(null); setPoll(null); setReaction(null);
+    focusRow.current = next.target ?? null; scrollTarget.current = null;
+    latestLimit.current = pageSize;
+    setPage(next);
+  }
+  function clearSearchHighlight() {
+    ++navigationEpoch.current;
+    focusRow.current = null; setPage(current => current?.target ? { ...current, target: null } : current);
+  }
+
   function loadOlder() {
     if (!page?.moreOlder) return;
     const head = page.items.find(item => item.kind === "message");
     reads.run(async active => {
+      const current = beginNavigation(active);
       setNotice("");
       try {
         const next = await client.history({
           thread, window: { kind: "older", before: head?.message.messageId ?? null }, limit: pageSize,
         });
-        if (active()) applyPage(next, prependPage(next, page.items), true);
+        if (current()) applyPage(next, prependPage(next, page.items), true);
       } catch (cause) {
-        if (!active()) return;
+        if (!current()) return;
         if (failureCode(cause) !== "invalid_request" && failureCode(cause) !== "not_found") throw cause;
         setNotice("The history cursor changed. Showing the latest messages.");
         await readCached(active);
@@ -217,9 +253,10 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
 
   function refresh() {
     reads.run(async active => {
+      const current = beginNavigation(active);
       setNotice("");
       const next = await client.history({ thread, window: { kind: "refresh" }, limit: latestLimit.current });
-      if (active()) applyPage(next, distinctItems(next.items));
+      if (current()) { setCachedFocus(false); focusRow.current = null; applyPage(next, distinctItems(next.items)); }
     });
   }
 
@@ -244,18 +281,19 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
 
   function fillGap(gapId: string) {
     reads.run(async active => {
+      const current = beginNavigation(active);
       setNotice("");
       try {
         const result = await client.fillGap({ thread, gapId });
-        if (active() && !result.closed) setNotice("More messages remain in this gap.");
+        if (current() && !result.closed) setNotice("More messages remain in this gap.");
       } catch (cause) {
-        if (active()) setNotice(failureText(cause));
+        if (current()) setNotice(failureText(cause));
       }
-      if (active()) {
+      if (current()) {
         try {
-          await rereadGapWindow(active, page?.items.length ?? pageSize);
+          await rereadGapWindow(current, page?.items.length ?? pageSize);
         } catch (cause) {
-          if (!active()) return;
+          if (!current()) return;
           if (failureCode(cause) !== "invalid_request" && failureCode(cause) !== "not_found") throw cause;
           await readCached(active);
         }
@@ -290,18 +328,27 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
     || currentReaction.message.messageId.startsWith("local:") || ["sending", "failed"].includes(currentReaction.message.delivery ?? "")));
   const initials = title.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]).join("");
   return <section className="thread-pane" aria-label={t("Conversation")}>
-    <header className={'thread-header' + (hasMembers || hasMediaSearch || plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" ? ' thread-header-with-pins' : '')}>
+    <header className={'thread-header' + (typeof client.openCachedMessage === "function" || hasMembers || hasMediaSearch || plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" ? ' thread-header-with-pins' : '')}>
       <span className="thread-avatar" aria-hidden="true">{initials || "#"}</span>
       <div className="thread-heading"><h2 dir="auto">{title}</h2>
         <span>{chatKind(chat.kind, renderNotice)}{thread.topicId !== null && <> · {t("Topic")}</>}</span>
       </div>
       {hasMembers && <button type="button" className="thread-action" disabled={!canReadMembers} onClick={() => setMembersOpen(true)}>{t("Members")}</button>}
       {hasMediaSearch && <button type="button" className="thread-action" disabled={!canSearchMedia} onClick={() => setSharedMediaOpen(true)}>{t("Shared media")}</button>}
+      {typeof client.search === "function" && typeof client.openCachedMessage === "function" && <button type="button" className="thread-action"
+        onClick={() => { if (searchOpen) clearSearchHighlight(); setSearchOpen(value => !value); }}>{t("Search saved messages")}</button>}
       {typeof client.listMediaJobs === "function" && <button type="button" className="thread-action" onClick={() => setMedia({ thread, message: null })}>{t("Attachment jobs")}</button>}
       {plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" &&
         <button type="button" className="thread-action" disabled={!canReadPins} onClick={() => setPinned(true)}>{t("Pinned messages")}</button>}
       <button type="button" className="thread-action" onClick={refresh} disabled={reads.busy || !reads.subscribed}>{t("Refresh")}</button>
     </header>
+    {typeof client.search === "function" && typeof client.openCachedMessage === "function" && <CachedSearchPanel client={client} thread={thread}
+      visible={searchOpen} historyBusy={reads.busy || !reads.subscribed} beginNavigation={beginNavigation}
+      opened={showCachedMessage} clearHighlight={clearSearchHighlight} close={() => setSearchOpen(false)} />}
+    {cachedFocus && <div className="thread-status" role="status"><span>{t("Viewing a saved message. History gaps may remain.")}</span>
+      <button type="button" disabled={reads.busy || !reads.subscribed} onClick={() => reads.run(async active => {
+        await readCached(active); if (active()) scrollTarget.current = { bottom: true };
+      })}>{t("Back to latest saved messages")}</button></div>}
     {(reads.error || notice) && <div className="thread-status" role="status">
       <span>{renderNotice(reads.error || notice)}</span>
       {reads.error && <button type="button" onClick={reads.reload} disabled={reads.busy}>{t("Reload history")}</button>}
@@ -314,12 +361,14 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
           const upward = el.scrollTop < lastScroll.current;
           lastScroll.current = el.scrollTop;
           setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 100);
-          if (upward && el.scrollTop < 72 && !reads.busy) loadOlder();
+          if (!cachedFocus && upward && el.scrollTop < 72 && !reads.busy) loadOlder();
         }}>
         <div className="thread-virtual" style={{ height: virtual.getTotalSize() }}>
           {virtual.getVirtualItems().map(cell => {
             const row = rows[cell.index - leading];
-            return <div className="thread-row" key={cell.key} data-index={cell.index} ref={virtual.measureElement}
+            return <div className={"thread-row" + (row?.item.kind === "message" && page?.target === row.item.message.messageId ? " thread-search-target" : "")}
+              key={cell.key} data-index={cell.index} data-message-id={row?.item.kind === "message" ? row.item.message.messageId : undefined}
+              tabIndex={row?.item.kind === "message" && page?.target === row.item.message.messageId ? -1 : undefined} ref={virtual.measureElement}
               style={{ transform: 'translateY(' + cell.start + 'px)' }}>
               {!row ? <button type="button" className="thread-page-button" onClick={loadOlder} disabled={reads.busy}>{t("Load earlier messages")}</button>
                 : row.item.kind === "gap" ? <button type="button" className="thread-page-button" disabled={reads.busy}

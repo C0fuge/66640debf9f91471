@@ -54,7 +54,7 @@ try {
 
   await choose("Alpha");
   assert.equal(await bubble("Alpha reaction caption").locator(".reaction-summary li").count(), 8);
-  assert.match(await bubble("Alpha reaction caption").textContent(), /partial view.*9007199254740993.*your choice unknown/s);
+  assert.match(await bubble("Alpha reaction caption").textContent(), /partial view.*9,007,199,254,740,993.*your choice unknown/s);
   assert.equal(await bubble("Pending reaction caption").getByRole("button", { name: "View/refresh reactions", exact: true }).count(), 0);
   assert.deepEqual(await requests(), []);
   await open("Alpha reaction caption");

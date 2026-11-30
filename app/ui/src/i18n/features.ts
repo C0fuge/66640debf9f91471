@@ -3,6 +3,23 @@ import type { MessageCatalog } from "./types";
 // Combined notices enumerate the controlled failure + recovery suffixes, so a
 // previously stored notice changes language without parsing native payloads.
 export const featureMessages = {
+  "Search saved messages": { en: "Search saved messages", ru: "Поиск в сохранённых сообщениях" },
+  "Close search": { en: "Close search", ru: "Закрыть поиск" },
+  "Search query": { en: "Search query", ru: "Поисковый запрос" },
+  "Only saved messages in this conversation are searched. The cache may be incomplete.": { en: "Only saved messages in this conversation are searched. The cache may be incomplete.", ru: "Поиск идёт только по сохранённым сообщениям этого чата. История может быть неполной." },
+  "Could not watch account changes. Close and reopen search.": { en: "Could not watch account changes. Close and reopen search.", ru: "Не удалось отслеживать изменения аккаунта. Закройте и снова откройте поиск." },
+  "Reading saved messages…": { en: "Reading saved messages…", ru: "Чтение сохранённых сообщений…" },
+  "Search again before opening or loading more results.": { en: "Search again before opening or loading more results.", ru: "Повторите поиск перед открытием или загрузкой следующих результатов." },
+  "Saved messages changed. Search again.": { en: "Saved messages changed. Search again.", ru: "Сохранённые сообщения изменились. Повторите поиск." },
+  "Ignored filters:": { en: "Ignored filters:", ru: "Не применены фильтры:" },
+  "No matching saved messages.": { en: "No matching saved messages.", ru: "Подходящих сохранённых сообщений нет." },
+  "Saved message results": { en: "Saved message results", ru: "Найденные сохранённые сообщения" },
+  "Open saved message": { en: "Open saved message", ru: "Открыть сохранённое сообщение" },
+  "Load more saved messages": { en: "Load more saved messages", ru: "Загрузить ещё сохранённые сообщения" },
+  "Review limit reached. More saved messages may match; narrow the query or search again.": { en: "Review limit reached. More saved messages may match; narrow the query or search again.", ru: "Достигнут лимит просмотра. Возможны другие результаты; уточните запрос или повторите поиск." },
+  "End of current saved-message results.": { en: "End of current saved-message results.", ru: "Конец текущих результатов поиска в сохранённых сообщениях." },
+  "Viewing a saved message. History gaps may remain.": { en: "Viewing a saved message. History gaps may remain.", ru: "Открыто сохранённое сообщение. В истории могут оставаться пропуски." },
+  "Back to latest saved messages": { en: "Back to latest saved messages", ru: "К последним сохранённым сообщениям" },
   "A long time ago": { en: "A long time ago", ru: "Давно" },
   "Account label": { en: "Account label", ru: "Название аккаунта" },
   "Account limit: {account}. Plugin limit: {plugin}. This panel supports at most 16 selected choices.": { en: "Account limit: {account}. Plugin limit: {plugin}. This panel supports at most 16 selected choices.", ru: "Лимит аккаунта: {account}. Лимит плагина: {plugin}. В панели можно выбрать не более 16 реакций." },

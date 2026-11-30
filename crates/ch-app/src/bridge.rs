@@ -6,7 +6,6 @@ use crate::{
 use ch_core::{
     outbox::OutboxKind,
     runtime::NewAccount,
-    search::{Scope, SearchRequest},
 };
 use ch_db::types::{AccountRow, ConversationRow};
 use ch_protocol::{
@@ -134,26 +133,9 @@ impl App {
                 offset,
                 limit,
                 utc_offset_minutes,
-            } => {
-                self.thread(&thread).await?;
-                if !(-1440..=1440).contains(&utc_offset_minutes) {
-                    return Err(Failure::Invalid);
-                }
-                let s = self.search.clone();
-                let req = SearchRequest {
-                    query,
-                    scope: Scope::Chat {
-                        account_id: thread.account_id,
-                        chat_id: thread.chat_id,
-                        topic_id: thread.topic_id,
-                    },
-                    offset,
-                    limit,
-                    utc_offset_minutes,
-                    ..Default::default()
-                };
-                blocking(move || Ok(projection::search(s.search(&req)?))).await
-            }
+                context,
+            } => self.pinned.search_cache(thread,query,offset,limit,utc_offset_minutes,context).await,
+            Request::OpenCachedMessage {thread,message_id,limit,context}=>self.pinned.open_cached(thread,message_id,limit,context).await,
             Request::EnqueueText { thread, text, entities, reply_to } => self.enqueue_text(thread,text,entities,reply_to).await,
             Request::SearchMedia {thread,kind,query,limit,cursor}=>self.pinned.search_media(thread,kind,query,limit,cursor).await,
             Request::ListChatTopics {thread,source,limit,cursor}=>self.pinned.topics(thread,source,limit,cursor).await,

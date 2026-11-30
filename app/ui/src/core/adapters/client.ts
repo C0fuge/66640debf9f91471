@@ -64,6 +64,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     inventory: method("inventory"),
     listChats: method("listChats"),
     history: method("history"),
+    openCachedMessage: method("openCachedMessage"),
     listChatTopics: method("listChatTopics"),
     getChatTopic: method("getChatTopic"),
     listChatMembers: method("listChatMembers"),

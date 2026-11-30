@@ -103,7 +103,7 @@ pub(crate) fn history(page: Page) -> Value {
                 "mediaKind":media,"attachment":attachment,"poll":poll,"reactions":null,"replyTo":reply,"edited":m.edited,"deleted":m.deleted_at.is_some(),"delivery":m.delivery,"isPinned":m.is_pinned.unwrap_or(false)}})
         }
     }).collect::<Vec<_>>();
-    json!({"items":items,"moreOlder":page.more_older,"moreNewer":page.more_newer})
+    json!({"items":items,"moreOlder":page.more_older,"moreNewer":page.more_newer,"target":page.target})
 }
 
 pub(crate) fn poll(message: &MessageRow) -> Option<Value> {
@@ -160,12 +160,14 @@ pub(crate) fn outbox(i: OutboxItem) -> Value {
 }
 
 pub(crate) fn search(p: SearchPage) -> Value {
+    let mut invalid=p.parsed.invalid;
+    invalid.extend(p.parsed.chats.into_iter().map(|value|format!("in:{value}")));
     let hits=p.hits.into_iter().map(|h|{
         let spans=h.snippet.highlights.into_iter().map(|s|json!({"offset":s.offset,"length":s.length})).collect::<Vec<_>>();
         json!({"thread":Thread{account_id:h.account_id,chat_id:h.chat_id,topic_id:h.topic_id},
             "messageId":h.message_id,"sentAt":h.sent_at.to_string(),"snippet":h.snippet.text,"snippetHighlights":spans})
     }).collect::<Vec<_>>();
-    json!({"hits":hits,"nextOffset":p.next_offset})
+    json!({"hits":hits,"nextOffset":p.next_offset,"context":null,"invalidFilters":invalid})
 }
 
 pub(crate) fn auth(step: &AuthStep) -> Value {

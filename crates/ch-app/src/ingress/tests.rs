@@ -1106,6 +1106,12 @@ async fn critical_live_journal_refusal_is_sticky_visible_and_never_unlinks_or_ac
     let preferences=serde_json::from_value(json!({"theme":"dark","accent":"#9dd6c4",
         "incomingBubble":null,"outgoingBubble":null,"locale":"en"})).unwrap();
     assert!(matches!(app.preferences.save("0".into(),preferences).await,Err(crate::wire::Failure::StorageUnavailable)));
+    // The cache-only shared read worker has the same sticky refusal even when
+    // called directly, outside App::request's entry guard.
+    assert!(matches!(app.pinned.search_cache(f.thread.clone(),"needle".into(),0,32,0,crate::pinned::SearchContext::Session(None)).await,
+        Err(crate::wire::Failure::StorageUnavailable)));
+    assert!(matches!(app.pinned.open_cached(f.thread.clone(),"saved-message".into(),50,None).await,
+        Err(crate::wire::Failure::StorageUnavailable)));
     assert_eq!(call(&app,"inventory",json!({})).await["error"]["code"],"unavailable");
     assert_eq!(call(&app,"inventory",json!({})).await["error"]["reason"],"storageUnavailable");
     let mut late=app.subscribe();

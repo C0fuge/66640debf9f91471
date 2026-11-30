@@ -458,3 +458,45 @@ complete typed RU/EN catalog changes application-owned controls, notices and dat
 user/platform/schema content stays literal. Changes preserve selected topic,
 text/reply/file drafts and pending operations. Native Open/Save titles follow the
 committed locale, with no new renderer paths, locale arguments or IO authority.
+
+## Saved-message search and exact cached navigation (ADR0032)
+
+One new read brings `CoreOperations` to46:
+`openCachedMessage({thread,messageId,limit,context?})`. Limit is1..100. It returns
+an actual `HistoryPage` whose additive nullable `target` is exactly the requested
+message ID, present once among real stored Messages. It never substitutes Latest,
+a nearby timestamp, another topic or a remote preview. Missing stored targets
+fail; saved local echoes and tombstones retain their normal denied actions.
+
+Existing `search({thread,query,offset,limit,utcOffsetMinutes,context?})` keeps its
+numeric offset and old mandatory fields. Omitted context is a legacy standalone
+read with fresh ownership and its existing pagination semantics. Explicit null
+starts a bounded session at offset0/limit32. A string continues that same original
+session with the next issued offset, exact thread/query/time zone and limit32.
+Missing/null request presence is significant. Responses add nullable `context`
+and `invalidFilters:string[]`; the new panel requires both and a real session
+token. Legacy consumers may ignore these additive fields.
+
+Sessions permit eight pages/256 issued hits, one pending page each, expire after
+five minutes and are capped at128. They retain logical original-owner, target and
+issued-row identities, never a lease or IO authority. Continuations and exact open
+with a token cannot adopt a recreated owner or replaced target. Lost page replies
+require explicit Search again. Successive offsets use separate cache snapshots;
+concurrent ingest may shift results, so the panel deduplicates and claims neither
+completeness nor a persistent snapshot. Unknown filter keys remain literal text;
+invalid known filters and ignored chat-scope `in:` filters are displayed as
+ignored diagnostics, never silently presented as applied.
+
+The App shares four actually owned safe-read jobs through metadata, SQL and final
+History projection, including caller loss and shutdown. SQL validates original
+binding/conversation/topic identities inside its read snapshot. The narrow Core
+History helper resolves `(sent_at,rowid)` and exact target/neighbors/gaps in one
+snapshot without Host, writes, receipts or gap filling. Its ordinary ownerContext
+supports later independent action checks; search snippets never become Messages.
+
+The UI subscribes before explicit Search/Load more/Open, validates literal UTF-16
+snippet spans, preserves full-thread text/reply/file drafts and active jobs, and
+focuses the actual history row. Back to latest reads saved latest history; focused
+scrolling does not fetch remote pages. Query/account/topic/lifecycle changes reject
+late replies. Preference events only relabel. All controls and notices have RU/EN
+coverage. Remote search and remote preview hydration/media IO remain separate.

@@ -20,9 +20,12 @@ pub(crate) struct Service {
     core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,
     slots:Arc<Semaphore>,state:Mutex<State>,stop:CancellationToken,
     topic_cursors:Mutex<topic_picker::Cursors>,
+    cache_sessions:Arc<Mutex<cache_search::Sessions>>,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    CacheSearch(Box<cache_search::SearchJob>),
+    OpenCached {thread:Thread,message_id:String,limit:u32,context:Option<String>},
     Topics {thread:Thread,source:TopicSource,limit:u32,cursor:Option<String>},
     GetTopic {thread:Thread},
     Pinned {thread:Thread,limit:u32,cursor:Option<String>},
@@ -67,13 +70,15 @@ fn previews(scope:&Thread,messages:Vec<ch_protocol::dto::Message>)->Result<Vec<V
     Ok(items)
 }
 impl Service {
-    pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime)->Arc<Self> {
+    pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>)->Arc<Self> {
         Arc::new(Self {core,db,directory,slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),
+            cache_sessions:Arc::default(),history,replies,
             #[cfg(test)] checkpoint:Arc::default()})
     }
     pub(crate) fn close(&self) {
         self.state.lock().unwrap_or_else(|e|e.into_inner()).closed=true;self.stop.cancel();
         self.topic_cursors.lock().unwrap_or_else(|e|e.into_inner()).clear();
+        self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner()).clear();
     }
     pub(crate) async fn drain(&self) {
         self.close();let tasks=std::mem::take(&mut self.state.lock().unwrap_or_else(|e|e.into_inner()).tasks);
@@ -96,6 +101,8 @@ impl Service {
             state.tasks.retain(|task|!task.is_finished());
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
+                    Job::CacheSearch(job)=>service.cache_search_work(*job,life).await,
+                    Job::OpenCached {thread,message_id,limit,context}=>service.open_cached_work(thread,message_id,limit,context,life).await,
                     Job::Topics {thread,source,limit,cursor}=>service.topics_work(thread,source,limit,cursor,life).await,
                     Job::GetTopic {thread}=>service.get_topic_work(thread,life).await,
                     Job::Pinned {thread,limit,cursor}=>service.work(thread,limit,cursor,life).await,
@@ -207,3 +214,7 @@ mod members;
 #[path="topic_picker.rs"]
 mod topic_picker;
 pub(crate) use topic_picker::Source as TopicSource;
+
+#[path="cache_search.rs"]
+mod cache_search;
+pub(crate) use cache_search::SearchContext;

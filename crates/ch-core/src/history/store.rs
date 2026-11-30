@@ -244,3 +244,77 @@ pub fn all_gaps(conn: &Connection) -> Result<Vec<(i64, String, String, String)>>
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
+
+pub struct CachedGapSides {
+    pub containing: Option<ResolvedGap>,
+    pub lower: Option<ResolvedGap>,
+    pub upper: Option<ResolvedGap>,
+}
+
+/// The containing gap, or the nearest barrier on either side of an exact key.
+/// At most three rows are materialized regardless of the account's gap count.
+/// Resolution matches `resolved_gaps`: orphan lower edges are skipped; absent or
+/// reversed upper edges retain a degenerate marker immediately above the lower.
+pub fn cached_gap_sides(
+    conn: &Connection,
+    conv: i64,
+    topic_key: &str,
+    anchor: Key,
+) -> Result<CachedGapSides> {
+    fn one(
+        conn: &Connection,
+        conv: i64,
+        topic_key: &str,
+        anchor: Key,
+        boundary: &str,
+    ) -> Result<Option<ResolvedGap>> {
+        let sql = format!(
+            "WITH edges AS (
+                SELECT g.id, g.conversation_id, g.topic_id, g.after_message_id,
+                       g.before_message_id, g.cursor, g.created_at, g.updated_at,
+                       lo.sent_at AS lo_at, lo.id AS lo_id,
+                       CASE WHEN hi.sent_at > lo.sent_at OR (hi.sent_at = lo.sent_at AND hi.id > lo.id)
+                            THEN hi.sent_at ELSE lo.sent_at END AS hi_at,
+                       CASE WHEN hi.sent_at > lo.sent_at OR (hi.sent_at = lo.sent_at AND hi.id > lo.id)
+                            THEN hi.id ELSE CASE WHEN lo.id = 9223372036854775807 THEN lo.id ELSE lo.id + 1 END END AS hi_id
+                FROM history_gap g
+                JOIN message lo ON lo.conversation_id = g.conversation_id
+                    AND lo.message_id = g.after_message_id AND (?2 = '' OR lo.topic_id = ?2)
+                LEFT JOIN message hi ON hi.conversation_id = g.conversation_id
+                    AND hi.message_id = g.before_message_id AND (?2 = '' OR hi.topic_id = ?2)
+                WHERE g.conversation_id = ?1 AND g.topic_id = ?2
+             ) SELECT id, conversation_id, topic_id, after_message_id, before_message_id,
+                      cursor, created_at, updated_at, lo_at, lo_id, hi_at, hi_id
+               FROM edges {boundary} LIMIT 1"
+        );
+        Ok(conn.prepare_cached(&sql)?.query_row(params![conv, topic_key, anchor.0, anchor.1], |row| {
+            Ok(ResolvedGap {
+                row: HistoryGapRow { id: row.get(0)?, conversation_id: row.get(1)?, topic_id: row.get(2)?,
+                    after_message_id: row.get(3)?, before_message_id: row.get(4)?, cursor: row.get(5)?,
+                    created_at: row.get(6)?, updated_at: row.get(7)? },
+                lo: Key(row.get(8)?, row.get(9)?), hi: Key(row.get(10)?, row.get(11)?),
+            })
+        }).optional()?)
+    }
+    let containing = one(conn, conv, topic_key, anchor,
+        "WHERE (lo_at, lo_id) < (?3, ?4) AND (hi_at, hi_id) > (?3, ?4)
+         ORDER BY lo_at DESC, lo_id DESC, hi_at, hi_id, id")?;
+    if containing.is_some() { return Ok(CachedGapSides { containing, lower: None, upper: None }); }
+    let lower = one(conn, conv, topic_key, anchor,
+        "WHERE (hi_at, hi_id) <= (?3, ?4) AND (lo_at, lo_id) < (?3, ?4)
+         ORDER BY hi_at DESC, hi_id DESC, lo_at DESC, lo_id DESC, id")?;
+    let upper = one(conn, conv, topic_key, anchor,
+        "WHERE (lo_at, lo_id) >= (?3, ?4) AND (hi_at, hi_id) > (?3, ?4)
+         ORDER BY lo_at, lo_id, hi_at, hi_id, id")?;
+    Ok(CachedGapSides { containing: None, lower, upper })
+}
+
+/// Resolve only the addressed ordinary cache scope; unrelated stored metadata
+/// (drafts/ext/permissions) is not loaded or interpreted for this read.
+pub fn cached_conversation(conn: &Connection, account: &str, chat: &str, topic: Option<&str>) -> Result<Option<i64>> {
+    Ok(conn.prepare_cached(
+        "SELECT c.id FROM conversation c WHERE c.account_id = ?1 AND c.chat_id = ?2 AND c.is_gone = 0
+         AND (?3 IS NULL OR EXISTS (SELECT 1 FROM topic t
+              WHERE t.conversation_id = c.id AND t.topic_id = ?3 AND t.is_gone = 0))",
+    )?.query_row(params![account, chat, topic], |row| row.get(0)).optional()?)
+}

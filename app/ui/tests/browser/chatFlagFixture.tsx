@@ -51,7 +51,7 @@ const client: CoreClient = {
   startFileSelection: unused, cancelFileSelection: unused, enqueueFile: unused, startMediaDownload: unused, startMediaSave: unused,
   cancelMediaJob: unused, editText: unused, deleteMessages: unused, pinMessage: unused, unpinMessage: unused, votePoll: unused,
   closePoll: unused, refreshPoll: unused, refreshMessageReactions: unused, setMessageReactions: unused, listMessageReactors: unused,
-  enqueueText: unused, fillGap: unused, cancelOutbox: unused, retryOutbox: unused, search: unused, getSettings: unused,
+  enqueueText: unused, fillGap: unused, cancelOutbox: unused, retryOutbox: unused, openCachedMessage: unused, search: unused, getSettings: unused,
   saveSettings: unused, addAccount: unused, getAuthStep: unused, beginAuth: unused, cancelAuth: unused, submitAuth: unused,
 };
 Object.assign(window, { flagFixture: { requests: () => structuredClone(requests), delay: () => { delayed = true; },

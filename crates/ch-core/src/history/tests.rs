@@ -1206,3 +1206,292 @@ async fn queued_actual_history_worker_rechecks_close_before_db_and_remains_drain
     assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
     fixture.core.shutdown().await;
 }
+
+// Exact cache navigation has no native path at all, including capabilities.
+struct NoCachedNative;
+#[async_trait]
+impl PluginApi for NoCachedNative {
+    fn capabilities(&self, _: &str) -> Option<Arc<Capabilities>> { panic!("cached navigation queried native capabilities") }
+    async fn call(&self, _: &str, method: &str, _: Value) -> Result<Value, HostError> {
+        panic!("cached navigation dispatched native method {method}")
+    }
+}
+
+fn cached_history(fixture: &Fixture) -> History {
+    History::with_bus(&fixture.core, Arc::new(NoCachedNative), cfg(50), fixture.core.bus().clone())
+}
+
+fn cached_reached_start(fixture: &Fixture, topic_id: &str, value: bool) {
+    let ingest = fixture.lock().unwrap();
+    let conn = ingest.db().conn();
+    let conv = ch_db::conversation_rowid(conn, "acc", "c1").unwrap().unwrap();
+    ch_db::set_history_state(conn, &ch_db::types::HistoryStateRow {
+        conversation_id: conv, topic_id: topic_id.into(), reached_start: value,
+        ..Default::default()
+    }).unwrap();
+}
+
+fn cached_gap(fixture: &Fixture, topic_id: &str, lower: usize, upper: Option<usize>) -> i64 {
+    let ingest = fixture.lock().unwrap();
+    let conn = ingest.db().conn();
+    ch_db::insert_history_gap(conn, &ch_db::types::HistoryGapRow {
+        conversation_id: ch_db::conversation_rowid(conn, "acc", "c1").unwrap().unwrap(),
+        topic_id: topic_id.into(), after_message_id: mid(lower), before_message_id: upper.map(mid),
+        cursor: Some("unchanged-cached-gap".into()), created_at: 77, ..Default::default()
+    }).unwrap()
+}
+
+#[tokio::test]
+async fn exact_cache_target_uses_row_key_ties_and_honest_bounds_without_writes_or_host() {
+    let fixture = shared_ingest().await;
+    live(&fixture, 0..7);
+    {
+        let ingest = fixture.lock().unwrap();
+        ingest.db().conn().execute("UPDATE message SET sent_at=1", []).unwrap();
+    }
+    cached_reached_start(&fixture, "", true);
+    let history = cached_history(&fixture);
+    let owner = fixture.core.accounts().storage_observation_for("acc").await.unwrap();
+    let changes_before: i64 = fixture.lock().unwrap().db().conn().query_row("SELECT total_changes()", [], |row| row.get(0)).unwrap();
+    let mut bus = fixture.core.bus().subscribe();
+    let page = history.open_cached_message_owned(&chat(), &mid(3), 5, &owner).await.unwrap();
+    assert_eq!(page_ids(&page), ids(1..6));
+    assert_eq!(page.target, Some(mid(3)));
+    assert_eq!(page.owner_observation(), Some(&owner));
+    assert_eq!(page.messages().filter(|row| row.message_id == mid(3)).count(), 1);
+    assert!(page.more_older && page.more_newer);
+    let exact = history.open_cached_message_owned(&chat(), &mid(3), 1, &owner).await.unwrap();
+    assert_eq!(page_ids(&exact), ids(3..4));
+    assert!(exact.more_older && exact.more_newer);
+    let all = history.open_cached_message_owned(&chat(), &mid(3), 100, &owner).await.unwrap();
+    assert_eq!(page_ids(&all), ids(0..7));
+    assert!(!all.more_older && !all.more_newer);
+    cached_reached_start(&fixture, "", false);
+    let incomplete = history.open_cached_message_owned(&chat(), &mid(3), 100, &owner).await.unwrap();
+    assert!(incomplete.more_older && !incomplete.more_newer, "a short local cache never certifies platform history start");
+    // The only intervening write was the explicit test's reached_start change.
+    let after_test_write: i64 = fixture.lock().unwrap().db().conn().query_row("SELECT total_changes()", [], |row| row.get(0)).unwrap();
+    assert_eq!(after_test_write, changes_before + 1);
+    assert!(matches!(bus.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+    history.close(); history.drain().await; fixture.core.shutdown().await;
+}
+
+#[tokio::test]
+async fn exact_cache_scopes_gone_scheduled_local_and_deleted_rows_without_nearby_fallback() {
+    let fixture = shared_ingest().await;
+    live(&fixture, 0..5);
+    let history = cached_history(&fixture);
+    let owner = fixture.core.accounts().storage_observation_for("acc").await.unwrap();
+    {
+        let ingest = fixture.lock().unwrap(); let conn = ingest.db().conn();
+        let conv = ch_db::conversation_rowid(conn, "acc", "c1").unwrap().unwrap();
+        ch_db::insert_topic(conn, &ch_db::types::TopicRow { conversation_id: conv, topic_id: "topic-a".into(), ..Default::default() }).unwrap();
+        ch_db::insert_topic(conn, &ch_db::types::TopicRow { conversation_id: conv, topic_id: "topic-b".into(), ..Default::default() }).unwrap();
+        conn.execute("UPDATE message SET topic_id='topic-a' WHERE message_id=?1", [mid(1)]).unwrap();
+        conn.execute("UPDATE message SET deleted_at=99 WHERE message_id=?1", [mid(2)]).unwrap();
+        conn.execute("UPDATE message SET is_scheduled=1 WHERE message_id=?1", [mid(3)]).unwrap();
+        conn.execute("UPDATE message SET message_id='local:exact-cache',delivery='failed' WHERE message_id=?1", [mid(4)]).unwrap();
+    }
+    let topic = chat().with_topic("topic-a");
+    let topic_page = history.open_cached_message_owned(&topic, &mid(1), 50, &owner).await.unwrap();
+    assert_eq!(page_ids(&topic_page), ids(1..2));
+    assert_eq!(topic_page.target, Some(mid(1)));
+    let whole = history.open_cached_message_owned(&chat(), &mid(1), 50, &owner).await.unwrap();
+    assert_eq!(whole.messages().find(|row| row.message_id == mid(1)).unwrap().topic_id.as_deref(), Some("topic-a"));
+    let deleted = history.open_cached_message_owned(&chat(), &mid(2), 50, &owner).await.unwrap();
+    assert_eq!(deleted.messages().find(|row| row.message_id == mid(2)).unwrap().deleted_at, Some(99));
+    let local = history.open_cached_message_owned(&chat(), "local:exact-cache", 50, &owner).await.unwrap();
+    assert_eq!(local.target.as_deref(), Some("local:exact-cache"));
+    assert_eq!(local.messages().find(|row| row.message_id == "local:exact-cache").unwrap().delivery.as_deref(), Some("failed"));
+    for (scope, id) in [(chat(), "absent".to_owned()), (chat(), mid(3)), (topic.clone(), mid(0)),
+        (chat().with_topic("topic-b"), mid(1)), (chat().with_topic("missing-topic"), mid(1)), (ChatKey::new("acc", "foreign-chat"), mid(1))]
+    {
+        assert!(matches!(history.open_cached_message_owned(&scope, &id, 50, &owner).await, Err(HistoryError::UnknownMessage(_))));
+    }
+    fixture.lock().unwrap().db().conn().execute("UPDATE topic SET is_gone=1 WHERE topic_id='topic-a'", []).unwrap();
+    assert!(matches!(history.open_cached_message_owned(&topic, &mid(1), 50, &owner).await, Err(HistoryError::UnknownMessage(_))));
+    fixture.lock().unwrap().db().conn().execute("UPDATE conversation SET is_gone=1 WHERE chat_id='c1'", []).unwrap();
+    assert!(matches!(history.open_cached_message_owned(&chat(), &mid(0), 50, &owner).await, Err(HistoryError::UnknownMessage(_))));
+    for limit in [0, 101, u32::MAX] { assert!(history.open_cached_message_owned(&chat(), &mid(0), limit, &owner).await.is_err()); }
+    history.close(); history.drain().await; fixture.core.shutdown().await;
+}
+
+#[tokio::test]
+async fn exact_cache_windows_stop_at_gap_edges_and_keep_sparse_target_with_one_marker() {
+    let fixture = shared_ingest().await;
+    live(&fixture, 0..10);
+    cached_reached_start(&fixture, "", true);
+    let gap = cached_gap(&fixture, "", 2, Some(7));
+    let history = cached_history(&fixture);
+    let owner = fixture.core.accounts().storage_observation_for("acc").await.unwrap();
+    let low = history.open_cached_message_owned(&chat(), &mid(1), 100, &owner).await.unwrap();
+    assert_eq!(page_ids(&low), ids(0..3));
+    assert!(!low.more_older && low.more_newer);
+    assert!(matches!(low.items.last(), Some(Item::Gap(marker)) if marker.gap_id == gap));
+    let high = history.open_cached_message_owned(&chat(), &mid(8), 100, &owner).await.unwrap();
+    assert_eq!(page_ids(&high), ids(7..10));
+    assert!(high.more_older && !high.more_newer);
+    assert!(matches!(high.items.first(), Some(Item::Gap(marker)) if marker.gap_id == gap));
+    let sparse = history.open_cached_message_owned(&chat(), &mid(4), 100, &owner).await.unwrap();
+    assert_eq!(page_ids(&sparse), ids(4..5));
+    assert_eq!(sparse.target, Some(mid(4)));
+    assert_eq!(sparse.gaps().map(|marker| marker.gap_id).collect::<Vec<_>>(), vec![gap]);
+    assert!(sparse.more_older && sparse.more_newer);
+    assert_eq!(gap_count(&fixture), 1, "navigation never fills or splits a gap");
+    let edge = history.open_cached_message_owned(&chat(), &mid(2), 100, &owner).await.unwrap();
+    assert_eq!(page_ids(&edge), ids(0..3));
+    assert_eq!(edge.gaps().count(), 1);
+    let edge = history.open_cached_message_owned(&chat(), &mid(7), 100, &owner).await.unwrap();
+    assert_eq!(page_ids(&edge), ids(7..10));
+    assert_eq!(edge.gaps().count(), 1);
+    history.close(); history.drain().await; fixture.core.shutdown().await;
+}
+
+struct CachedReadGateInner {
+    entered: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    released: Mutex<bool>,
+    wake: std::sync::Condvar,
+}
+// Separate owner from callback's retained Arc: failure unwinding always releases
+// the real blocking reader instead of hanging Tokio runtime destruction.
+struct CachedReadGate(Arc<CachedReadGateInner>);
+impl CachedReadGate {
+    fn install(history: &History) -> (Self, tokio::sync::oneshot::Receiver<()>) {
+        let (entered, receiver) = tokio::sync::oneshot::channel();
+        let inner = Arc::new(CachedReadGateInner { entered: Mutex::new(Some(entered)), released: Mutex::new(false), wake: std::sync::Condvar::new() });
+        let callback = inner.clone();
+        *history.0.cached_read_checkpoint.lock().unwrap() = Some(Arc::new(move || {
+            if let Some(sender) = callback.entered.lock().unwrap().take() { let _ = sender.send(()); }
+            let released = callback.released.lock().unwrap();
+            drop(callback.wake.wait_while(released, |released| !*released).unwrap());
+        }));
+        (Self(inner), receiver)
+    }
+    fn release(&self) {
+        *self.0.released.lock().unwrap() = true;
+        self.0.wake.notify_all();
+    }
+}
+impl Drop for CachedReadGate { fn drop(&mut self) { self.release(); } }
+
+#[tokio::test(flavor="multi_thread", worker_threads=2)]
+async fn exact_cache_target_neighbors_and_gaps_share_one_real_wal_snapshot() {
+    let fixture = shared_ingest().await;
+    live(&fixture, 0..7);
+    cached_reached_start(&fixture, "", true);
+    let history = cached_history(&fixture);
+    let owner = fixture.core.accounts().storage_observation_for("acc").await.unwrap();
+    let (gate, entered) = CachedReadGate::install(&history);
+    let caller = {
+        let history = history.clone();
+        tokio::spawn(async move { history.open_cached_message_owned(&chat(), &mid(3), 5, &owner).await })
+    };
+    tokio::time::timeout(Duration::from_secs(2), entered).await.unwrap().unwrap();
+    // An independent real WAL writer commits after the actual target SELECT but
+    // before its neighbor/gap SELECTs. The original snapshot must remain coherent.
+    let writer = ch_db::Db::open(fixture.core.db_path()).unwrap();
+    let tx = writer.conn().unchecked_transaction().unwrap();
+    let conv = ch_db::conversation_rowid(&tx, "acc", "c1").unwrap().unwrap();
+    tx.execute("UPDATE message SET text='concurrent changed target' WHERE message_id=?1", [mid(3)]).unwrap();
+    tx.execute("UPDATE message SET text='concurrent changed neighbor' WHERE message_id=?1", [mid(2)]).unwrap();
+    ch_db::insert_history_gap(&tx, &ch_db::types::HistoryGapRow {
+        conversation_id: conv, after_message_id: mid(1), before_message_id: Some(mid(5)), ..Default::default()
+    }).unwrap();
+    tx.commit().unwrap();
+    gate.release();
+    let page = tokio::time::timeout(Duration::from_secs(2), caller).await.unwrap().unwrap().unwrap();
+    assert_eq!(page_ids(&page), ids(1..6));
+    assert_eq!(page.target, Some(mid(3)));
+    assert_eq!(page.gaps().count(), 0, "later gap commit cannot contaminate the target's original SQL snapshot");
+    assert_eq!(page.messages().find(|row| row.message_id == mid(3)).unwrap().text.as_deref(), Some("message 3"));
+    assert_eq!(page.messages().find(|row| row.message_id == mid(2)).unwrap().text.as_deref(), Some("message 2"));
+    *history.0.cached_read_checkpoint.lock().unwrap() = None;
+    let owner = fixture.core.accounts().storage_observation_for("acc").await.unwrap();
+    let fresh = history.open_cached_message_owned(&chat(), &mid(3), 5, &owner).await.unwrap();
+    assert_eq!(page_ids(&fresh), ids(3..4));
+    assert_eq!(fresh.gaps().count(), 1);
+    assert_eq!(fresh.messages().next().unwrap().text.as_deref(), Some("concurrent changed target"));
+    history.close(); history.drain().await; fixture.core.shutdown().await;
+}
+
+#[tokio::test]
+async fn exact_cache_read_allows_stopped_disabled_ghost_owner_but_never_foreign_or_recreated_owner() {
+    let fixture = shared_ingest().await;
+    fixture.lock().unwrap().db().conn().execute("UPDATE account SET created_at=1", []).unwrap();
+    live(&fixture, 0..3);
+    let history = cached_history(&fixture);
+    let old = fixture.core.accounts().storage_observation_for("acc").await.unwrap();
+    fixture.core.accounts().set_spec_defaults(crate::runtime::SpecDefaults { ghost: true, ..Default::default() });
+    fixture.core.accounts().set_enabled("acc", false).await.unwrap();
+    let page = history.open_cached_message_owned(&chat(), &mid(1), 50, &old).await.unwrap();
+    assert_eq!(page.target, Some(mid(1)), "cache reads need storage ownership, not a running/enabled RPC account");
+    assert_eq!(page.owner_observation(), Some(&old));
+    let other = shared_ingest().await;
+    let foreign = other.core.accounts().storage_observation_for("acc").await.unwrap();
+    assert!(matches!(history.open_cached_message_owned(&chat(), &mid(1), 50, &foreign).await, Err(HistoryError::UnknownAccount(_))));
+    assert!(matches!(history.open_cached_message_owned(&ChatKey::new("other", "c1"), &mid(1), 50, &old).await, Err(HistoryError::UnknownAccount(_))));
+    fixture.core.accounts().remove("acc").await.unwrap();
+    fixture.core.accounts().add(NewAccount::new("fake").id("acc").no_start()).await.unwrap();
+    fixture.lock().unwrap().db().conn().execute("UPDATE account SET created_at=1", []).unwrap();
+    live(&fixture, 0..3);
+    let fresh = fixture.core.accounts().storage_observation_for("acc").await.unwrap();
+    assert_eq!(old.owner().created_at, fresh.owner().created_at);
+    assert_ne!(old, fresh, "equal timestamps cannot replace original Accounts generation");
+    assert!(matches!(history.open_cached_message_owned(&chat(), &mid(1), 50, &old).await, Err(HistoryError::UnknownAccount(_))));
+    assert_eq!(history.open_cached_message_owned(&chat(), &mid(1), 50, &fresh).await.unwrap().target, Some(mid(1)));
+    history.close(); history.drain().await; fixture.core.shutdown().await; other.core.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread", worker_threads=2)]
+async fn detached_exact_cache_sql_retains_actual_storage_and_history_drain_after_close() {
+    let fixture = shared_ingest().await;
+    live(&fixture, 0..7);
+    let history = cached_history(&fixture);
+    let owner = fixture.core.accounts().storage_observation_for("acc").await.unwrap();
+    let observed = owner.clone();
+    let (gate, entered) = CachedReadGate::install(&history);
+    let caller = {
+        let history = history.clone();
+        tokio::spawn(async move { history.open_cached_message_owned(&chat(), &mid(3), 5, &owner).await })
+    };
+    tokio::time::timeout(Duration::from_secs(2), entered).await.unwrap().unwrap();
+    caller.abort(); assert!(caller.await.unwrap_err().is_cancelled());
+    let removal = { let accounts = fixture.core.accounts().clone(); tokio::spawn(async move { accounts.remove("acc").await }) };
+    tokio::time::timeout(Duration::from_secs(2), observed.revocation().cancelled()).await.unwrap();
+    assert!(!removal.is_finished(), "lost waiter cannot release the real SQL closure's original storage binding");
+    history.close();
+    let first_drain = { let history = history.clone(); tokio::spawn(async move { history.drain().await }) };
+    tokio::task::yield_now().await;
+    assert!(!first_drain.is_finished(), "actual SQL has not settled");
+    first_drain.abort(); assert!(first_drain.await.unwrap_err().is_cancelled());
+    let mut drain = Box::pin(history.drain());
+    assert!(tokio::time::timeout(Duration::from_millis(30), &mut drain).await.is_err(), "cancelled shutdown waiting is not actual completion");
+    gate.release();
+    tokio::time::timeout(Duration::from_secs(2), drain).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), removal).await.unwrap().unwrap().unwrap();
+    assert!(history.open_cached_message_owned(&chat(), &mid(3), 5, &observed).await.is_err());
+    fixture.core.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread", worker_threads=2)]
+async fn exact_cache_read_rechecks_history_close_after_target_sql_without_publishing_a_page() {
+    let fixture = shared_ingest().await;
+    live(&fixture, 0..3);
+    let history = cached_history(&fixture);
+    let owner = fixture.core.accounts().storage_observation_for("acc").await.unwrap();
+    let (gate, entered) = CachedReadGate::install(&history);
+    let caller = {
+        let history = history.clone();
+        tokio::spawn(async move { history.open_cached_message_owned(&chat(), &mid(1), 3, &owner).await })
+    };
+    tokio::time::timeout(Duration::from_secs(2), entered).await.unwrap().unwrap();
+    history.close();
+    gate.release();
+    let result = tokio::time::timeout(Duration::from_secs(2), caller).await.unwrap().unwrap();
+    assert!(matches!(result, Err(HistoryError::UnknownAccount(_))));
+    history.drain().await;
+    let ingest = fixture.lock().unwrap();
+    assert!(ch_db::get_message(ingest.db().conn(), ch_db::conversation_rowid(ingest.db().conn(), "acc", "c1").unwrap().unwrap(), &mid(1)).unwrap().is_some());
+    drop(ingest);
+    fixture.core.shutdown().await;
+}

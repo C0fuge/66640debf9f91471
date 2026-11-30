@@ -209,6 +209,7 @@ pub(crate) enum Request {
         window: Window,
         limit: u32,
     },
+    OpenCachedMessage {thread:Thread,message_id:String,limit:u32,context:Option<String>},
     FillGap {
         thread: Thread,
         gap_id: String,
@@ -272,6 +273,8 @@ pub(crate) enum Request {
         offset: u32,
         limit: u32,
         utc_offset_minutes: i32,
+        #[serde(default)]
+        context:crate::pinned::SearchContext,
     },
     AddAccount {
         plugin_id: String,

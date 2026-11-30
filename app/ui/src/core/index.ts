@@ -194,6 +194,7 @@ export type HistoryItem =
   | { kind: "gap"; gapId: string };
 
 export interface HistoryPage {
+  target?: string | null;
   ownerContext: ReplyOwnerContext | null;
   items: HistoryItem[];
   moreOlder: boolean;
@@ -265,6 +266,17 @@ export interface SearchHit {
   snippet: string;
   snippetHighlights: Utf16Span[];
 }
+export interface SearchPage {
+  hits: SearchHit[];
+  nextOffset: number | null;
+  context?: string | null;
+  invalidFilters?: string[];
+}
+export interface SearchRequest extends InThread {
+  query: string; offset: number; limit: number; utcOffsetMinutes: number;
+  context?: string | null;
+}
+export type SearchSessionRequest = SearchRequest & { context: string | null; limit: 32 };
 
 export interface AccountSettings {
   values: JsonObject;
@@ -326,6 +338,7 @@ export interface CoreOperations {
   inventory(params: Record<string, never>): Promise<Inventory>;
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;
+  openCachedMessage(params: InThread & { messageId: string; limit: number; context?: string | null }): Promise<HistoryPage>;
   listChatTopics(params: InThread & { source: TopicSource; limit: number; cursor: string | null }): Promise<TopicPage>;
   getChatTopic(params: InThread): Promise<TopicSummary>;
   listChatMembers(params: InThread & { filter: MemberFilter; limit: number; cursor: string | null }): Promise<MemberPage>;
@@ -356,8 +369,7 @@ export interface CoreOperations {
   listOutbox(params: InThread): Promise<OutboxItem[]>;
   cancelOutbox(params: OutboxTarget): Promise<OutboxItem>;
   retryOutbox(params: OutboxTarget): Promise<OutboxItem>;
-  search(params: InThread & { query: string; offset: number; limit: number; utcOffsetMinutes: number }):
-    Promise<{ hits: SearchHit[]; nextOffset: number | null }>;
+  search(params: SearchRequest): Promise<SearchPage>;
   addAccount(params: { pluginId: string; label: string | null; settings: JsonObject }): Promise<Account>;
   getSettings(params: Account): Promise<AccountSettings>;
   saveSettings(params: Account & { values: JsonObject }): Promise<null>;

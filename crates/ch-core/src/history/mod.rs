@@ -4,6 +4,8 @@
 //! stored history runs out or has a hole:
 //!
 //! - [`History::open`] — the newest stored page, instantly, no plugin call.
+//! - [`History::open_cached_message_owned`] — an exact stored target and bounded neighbors,
+//!   under the caller's original account observation, with no plugin call or gap filling.
 //! - [`History::refresh`] — `messages.fetch_recent` (newest page), ingest, gap detection, then
 //!   the newest page again. The UI calls it right after `open`.
 //! - [`History::older`] / [`History::newer`] — scroll. Stored messages first; at a gap the gap
@@ -56,6 +58,7 @@
 mod api;
 mod store;
 mod owner;
+mod cached;
 #[cfg(test)]
 mod tests;
 
@@ -193,8 +196,8 @@ pub struct Page {
     pub more_older: bool,
     /// Newer stored history exists (or a gap sits above the page).
     pub more_newer: bool,
-    /// `jump_to_date`: the message to scroll to (the first one at or after the date, else the
-    /// newest one before it).
+    /// The message to scroll to. `jump_to_date` chooses the first at/after the date,
+    /// else the newest before it; `open_cached_message_owned` always names its exact target.
     pub target: Option<Id>,
     owner: Option<AccountStorageObservation>,
 }
@@ -304,6 +307,8 @@ struct Inner {
     db_slots: Arc<Semaphore>,
     #[cfg(test)]
     background_settled: Notify,
+    #[cfg(test)]
+    cached_read_checkpoint: Mutex<Option<Arc<cached::ReadCheckpoint>>>,
 }
 
 /// The history service. Cheap to clone.
@@ -417,6 +422,8 @@ impl History {
             db_slots: Arc::new(Semaphore::new(DB_JOBS as usize)),
             #[cfg(test)]
             background_settled: Notify::new(),
+            #[cfg(test)]
+            cached_read_checkpoint: Mutex::new(None),
         }))
     }
 

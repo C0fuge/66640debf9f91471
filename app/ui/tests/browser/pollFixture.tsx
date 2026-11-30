@@ -65,7 +65,7 @@ const client: CoreClient = {
   listOutbox: async () => [],
   votePoll: params => pollCall({ method: "votePoll", params }), closePoll: params => pollCall({ method: "closePoll", params }), refreshPoll: params => pollCall({ method: "refreshPoll", params }),
   editText: unused, deleteMessages: unused, pinMessage: unused, unpinMessage: unused, fillGap: unused, enqueueText: unused, cancelOutbox: unused, retryOutbox: unused,
-  search: unused, addAccount: unused, getSettings: unused, saveSettings: unused, getAuthStep: unused, beginAuth: unused, submitAuth: unused, cancelAuth: unused,
+  openCachedMessage: unused, search: unused, addAccount: unused, getSettings: unused, saveSettings: unused, getAuthStep: unused, beginAuth: unused, submitAuth: unused, cancelAuth: unused,
 };
 Object.assign(window, { pollFixture: { calls: () => calls, next(value: typeof mode) { mode = value; }, release() { release?.(); release = undefined; } } });
 createRoot(document.getElementById("root")!).render(<StrictMode><App client={client} /></StrictMode>);

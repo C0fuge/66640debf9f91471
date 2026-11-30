@@ -61,7 +61,7 @@ const client: CoreClient = {
   history: async ({ thread }) => { requests.push("history"); return { items: records(thread.accountId).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false, ownerContext: null }; },
   listOutbox: async () => { requests.push("listOutbox"); return []; },
   fillGap: unused, enqueueText: unused, editText: unused, deleteMessages: unused, pinMessage: unused,
-  unpinMessage: unused, cancelOutbox: unused, retryOutbox: unused, search: unused, addAccount: unused,
+  unpinMessage: unused, cancelOutbox: unused, retryOutbox: unused, openCachedMessage: unused, search: unused, addAccount: unused,
   getSettings: unused, saveSettings: unused, getAuthStep: unused, beginAuth: unused, submitAuth: unused, cancelAuth: unused,
 };
 declare global { interface Window { mediaFixture: { requests(): string[]; changeAttachment(accountId: string): void } } }

@@ -34,7 +34,6 @@ use ch_core::{
     host::MemorySecretStore,
     outbox::{Outbox, OutboxPolicy},
     runtime::{Core, CoreConfig, DataDirectoryLock, NewAccount, default_data_dir},
-    search::Search,
     secrets::KeyringSecretStore,
 };
 pub use events::Invalidation;
@@ -61,7 +60,6 @@ pub struct App {
     pinned:Arc<pinned::Service>,
     preferences:Arc<preferences::Service>,
     history: History,
-    search: Search,
     db: Arc<Mutex<ch_db::Db>>,
     outbox: Outbox,
     steps: Steps,
@@ -158,9 +156,9 @@ impl App {
     async fn assemble(core: Arc<Core>, directory: DirectoryLifetime) -> Startup<Self> {
         let c = core.clone();
         let initialization_directory = directory.clone();
-        let (db, search) = tokio::task::spawn_blocking(move || -> Startup<_> {
+        let db = tokio::task::spawn_blocking(move || -> Startup<_> {
             let _directory = initialization_directory;
-            Ok((c.open_db()?, Search::from_core(&c)?))
+            Ok(c.open_db()?)
         })
         .await??;
         let history = History::from_core(&core, HistoryConfig::default());
@@ -174,7 +172,7 @@ impl App {
         let ingress = ingress::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone()).await?;
         let chat_flags = Arc::new(chat_flags::Service::new()?);
         let text_admissions = text_admission::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone(), directory.clone());
-        let pinned=pinned::Service::new(core.clone(),db.clone(),directory.clone());
+        let pinned=pinned::Service::new(core.clone(),db.clone(),directory.clone(),history.clone(),text_admissions.clone());
         let preferences=preferences::Service::new(core.clone(),db.clone(),directory.clone(),changes.clone());
         // Corrupt/future appearance data must not prevent opening the application.
         // The authoritative UI read still fails; native titles retain safe EN defaults.
@@ -200,7 +198,6 @@ impl App {
             chat_flags,
             history,
             outbox,
-            search,
             db,
             steps,
             auth_locks: Mutex::default(),

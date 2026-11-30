@@ -2,6 +2,7 @@
 // Uses the real App/ThreadPane/dialog/Composer and synthetic in-memory CoreClient.
 import assert from "node:assert/strict";
 import { checkPreferences } from "./preferencesChecks.mjs";
+import { checkCachedSearch } from "./cachedSearchChecks.mjs";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -277,7 +278,7 @@ try {
   assert.equal(await profile().locator("script,a,img").count(),0,"bio stays literal and profile reads grant no external media/URL authority");
   assert.equal((await profile().textContent()).includes("owner-private-id"),false);
   assert.equal((await profile().textContent()).includes("fixture-session"),false);
-  await profile().getByText("18446744073709551615",{exact:true}).waitFor();
+  await profile().getByText(new Intl.NumberFormat("en-US").format(18446744073709551615n),{exact:true}).waitFor();
   await profile().getByText("--02-29",{exact:true}).waitFor();
   assert.equal(await profile().locator("dl > div").filter({has:page.locator("dt",{hasText:/^Blocked$/})}).locator("dd").textContent(),"No");
   if(screenshotDir)await page.screenshot({path:join(screenshotDir,"own-profile-desktop.png"),fullPage:true});
@@ -523,7 +524,7 @@ try {
   await membersPanel().getByRole("heading",{name:memberName("Alpha"),exact:true}).waitFor();
   assert.deepEqual((await memberCalls())[0],{method:"listChatMembers",params:{thread:{accountId:"Alpha",chatId:"chat",topicId:null},filter:"all",limit:32,cursor:null}});
   assert.deepEqual(await memberFilter().locator("option").evaluateAll(options=>options.map(option=>option.value)),["all","admins","banned","restricted","bots"]);
-  await membersPanel().getByText("Reported for this filter: 18446744073709551615",{exact:true}).waitFor();
+  await membersPanel().getByText("Reported for this filter: "+new Intl.NumberFormat("en-US").format(18446744073709551615n),{exact:true}).waitFor();
   await membersPanel().getByText("<script>literal rank</script>",{exact:true}).waitFor();
   assert.equal(await membersPanel().locator("script,a,img,input").count(),0);
   assert.equal((await membersPanel().textContent()).includes("private-member"),false);
@@ -727,6 +728,7 @@ try {
   await page.getByRole("button",{name:"Whole chat",exact:true}).click();assert.equal(await composer.inputValue(),"Uncertain reply stays");
   assert.equal((await calls()).length,5);assert.equal((await page.evaluate(()=>window.actionFixture.sends())).length,2,"topic navigation never sends/imports native drafts");
   await checkPreferences({page,screenshotDir,chooseTopic,showFiles,composer});
+  await checkCachedSearch({page,screenshotDir,chooseTopic,showFiles});
   assert.deepEqual(errors, []);
   console.log("Message actions passed Chromium checks.");
 } catch (error) {

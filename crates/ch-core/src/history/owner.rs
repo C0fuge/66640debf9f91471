@@ -17,7 +17,7 @@ impl HistoryReadLease {
     }
 }
 
-fn runtime(error: RuntimeError, account: &str) -> HistoryError {
+pub(super) fn runtime(error: RuntimeError, account: &str) -> HistoryError {
     match error {
         RuntimeError::Db(error) => error.into(),
         _ => HistoryError::UnknownAccount(account.to_owned()),
