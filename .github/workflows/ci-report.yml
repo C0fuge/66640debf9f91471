@@ -38,7 +38,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TARGET_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
-      REPORT_DIR: ${{ runner.temp }}/compact-ci-report
+      REPORT_DIR: ${{ github.workspace }}/.ci-report
     steps:
       # Always execute the trusted default-branch collector, not the tested head.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
