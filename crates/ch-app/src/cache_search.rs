@@ -37,20 +37,44 @@ impl Issued {
 #[derive(Clone)]
 struct Session {owner:AccountStorageObservation,thread:Thread,target:CachedTarget,query:String,zone:i32,next:Option<u32>,pages:u32,
     issued:BTreeMap<String,Issued>,expires:Instant,busy:bool}
+#[derive(Clone)]
+struct PreviewSession {owner:AccountStorageObservation,thread:Thread,target:CachedTarget,issued:BTreeMap<String,Issued>,expires:Instant,
+    topics:BTreeMap<String,Option<CachedTopic>>,run:CancellationToken,caps:Arc<Capabilities>,capability:&'static str}
+pub(super) struct PreviewOrigin {pub(super) owner:AccountStorageObservation,pub(super) run:CancellationToken,
+    pub(super) caps:Arc<Capabilities>,pub(super) capability:&'static str}
+#[derive(Clone)]
+struct CachedTopic {key:String,id:i64,birth:i64}
+fn check_preview_topic(db:&Db,chat:i64,expected:&Option<Option<CachedTopic>>)->Result<()> {
+    if let Some(Some(expected))=expected {
+        let topic=ch_db::get_topic(db.conn(),chat,&expected.key)?.filter(|row|!row.is_gone).ok_or(Failure::Conflict)?;
+        if topic.id!=expected.id||topic.created_at!=expected.birth {return Err(Failure::Conflict);}
+    }Ok(())
+}
+#[derive(Clone)]
+enum Context {Search(Session),Preview(PreviewSession)}
+impl Context {
+    fn owner(&self)->&AccountStorageObservation {match self {Self::Search(value)=>&value.owner,Self::Preview(value)=>&value.owner}}
+    fn thread(&self)->&Thread {match self {Self::Search(value)=>&value.thread,Self::Preview(value)=>&value.thread}}
+    fn target(&self)->&CachedTarget {match self {Self::Search(value)=>&value.target,Self::Preview(value)=>&value.target}}
+    fn issued(&self)->&BTreeMap<String,Issued> {match self {Self::Search(value)=>&value.issued,Self::Preview(value)=>&value.issued}}
+    fn expires(&self)->Instant {match self {Self::Search(value)=>value.expires,Self::Preview(value)=>value.expires}}
+    #[cfg(test)] fn search(&self)->&Session {let Self::Search(value)=self else {panic!("expected search context")};value}
+}
 #[derive(Default)]
-pub(super) struct Sessions(BTreeMap<String,Session>);
+pub(super) struct Sessions(BTreeMap<String,Context>);
 impl Sessions {
     pub(super) fn clear(&mut self) {self.0.clear();}
-    fn prune(&mut self) {let now=Instant::now();self.0.retain(|_,entry|entry.expires>now&&!entry.owner.is_revoked());}
-    fn get(&mut self,token:&str,thread:&Thread)->Result<Session> {
-        self.prune();self.0.get(token).filter(|entry|entry.thread==*thread).cloned().ok_or(Failure::Conflict)
+    fn prune(&mut self) {let now=Instant::now();self.0.retain(|_,entry|entry.expires()>now&&!entry.owner().is_revoked()
+        && !matches!(entry,Context::Preview(value) if value.run.is_cancelled()));}
+    fn get(&mut self,token:&str,thread:&Thread)->Result<Context> {
+        self.prune();self.0.get(token).filter(|entry|entry.thread()==thread).cloned().ok_or(Failure::Conflict)
     }
 }
 struct PageAdmission {sessions:Arc<Mutex<Sessions>>,token:String,armed:bool}
 impl Drop for PageAdmission {
     fn drop(&mut self) {
         if !self.armed {return;}
-        if let Some(session)=self.sessions.lock().unwrap_or_else(|e|e.into_inner()).0.get_mut(&self.token) {session.busy=false;}
+        if let Some(Context::Search(session))=self.sessions.lock().unwrap_or_else(|e|e.into_inner()).0.get_mut(&self.token) {session.busy=false;}
     }
 }
 fn valid_thread(thread:&Thread)->bool {is_valid_id(&thread.account_id)&&is_valid_id(&thread.chat_id)&&thread.topic_id.as_deref().is_none_or(is_valid_id)}
@@ -67,7 +91,49 @@ fn token()->Result<String> {
     Ok(bytes.iter().map(|byte|format!("{byte:02x}")).collect())
 }
 
+pub(super) struct PreviewCapture {target:CachedTarget,issued:BTreeMap<String,Issued>,topics:BTreeMap<String,Option<CachedTopic>>}
+// Called inside the preview's existing original-owner read snapshot. Only the
+// first32 observations can receive a proof; no message/reference is materialized.
+pub(super) fn preview_rows(db:&Db,thread:&Thread,items:&[Value])->Result<PreviewCapture> {
+    let target=CachedTarget::capture(db,thread)?;let mut issued=BTreeMap::new();let mut topics=BTreeMap::new();
+    for item in items.iter().take(PAGE as usize) {
+        let id=item["messageId"].as_str().ok_or(Failure::Internal)?;
+        let topic=item["topicId"].as_str();
+        if let Some(row)=ch_db::get_message(db.conn(),target.chat,id)?
+            && !row.is_scheduled && !row.message_id.starts_with("local:") && row.topic_id.as_deref()==topic {
+            let actual_topic=match row.topic_id.as_deref() {
+                None=>None,
+                Some(key)=>{let Some(topic)=ch_db::get_topic(db.conn(),target.chat,key)?.filter(|row|!row.is_gone) else {continue;};
+                    Some(CachedTopic {key:key.to_owned(),id:topic.id,birth:topic.created_at})},
+            };
+            topics.insert(id.to_owned(),actual_topic);
+            issued.insert(id.to_owned(),Issued::from(&row));
+        }
+    }
+    target.check(db,thread)?;Ok(PreviewCapture {target,issued,topics})
+}
+
 impl Service {
+    pub(super) fn issue_preview_context(&self,origin:PreviewOrigin,thread:&Thread,mut value:Value,capture:PreviewCapture)->Result<Value> {
+        let PreviewOrigin {owner,run,caps,capability}=origin;
+        self.live(&owner,&run,&caps,capability)?;
+        if !capture.issued.is_empty() {
+            let mut sessions=self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner());sessions.prune();
+            if sessions.0.len()>=SESSIONS {return Err(Failure::Conflict);}
+            let token=token()?;if sessions.0.contains_key(&token) {return Err(Failure::Internal);}
+            let items=value["items"].as_array_mut().ok_or(Failure::Internal)?;
+            for item in items {if item["messageId"].as_str().is_some_and(|id|capture.issued.contains_key(id)) {item["cachedContext"]=json!(token);}}
+            self.live(&owner,&run,&caps,capability)?;
+            sessions.0.insert(token,Context::Preview(PreviewSession {owner:owner.clone(),thread:thread.clone(),target:capture.target,issued:capture.issued,
+                topics:capture.topics,expires:Instant::now()+TTL,run:run.clone(),caps:caps.clone(),capability}));
+        }
+        self.live(&owner,&run,&caps,capability)?;Ok(value)
+    }
+    fn check_context(&self,context:&Context)->Result<()> {
+        active(&self.core,&self.stop,context.owner())?;
+        if let Context::Preview(value)=context {self.live(&value.owner,&value.run,&value.caps,value.capability)?;}
+        Ok(())
+    }
     pub(crate) async fn search_cache(self:&Arc<Self>,thread:Thread,query:String,offset:u32,limit:u32,zone:i32,context:SearchContext)->Result<Value> {
         if !valid_thread(&thread)||!(-1440..=1440).contains(&zone) {return Err(Failure::Invalid);}
         if let SearchContext::Session(cursor)=&context
@@ -89,9 +155,9 @@ impl Service {
         let mut admission=None;
         let previous=if let SearchContext::Session(Some(token))=&context {
             let mut sessions=self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner());
-            let previous=sessions.get(token,&thread)?;
+            let Context::Search(previous)=sessions.get(token,&thread)? else {return Err(Failure::Conflict);};
             if previous.busy||previous.pages>=PAGES||previous.next!=Some(offset)||previous.query!=query||previous.zone!=zone {return Err(Failure::Conflict);}
-            sessions.0.get_mut(token).ok_or(Failure::Conflict)?.busy=true;
+            let Some(Context::Search(stored))=sessions.0.get_mut(token) else {return Err(Failure::Conflict);};stored.busy=true;
             admission=Some(PageAdmission {sessions:self.cache_sessions.clone(),token:token.clone(),armed:true});Some(previous)
         } else {None};
         let owner=match &previous {Some(session)=>session.owner.clone(),None=>self.core.accounts().storage_observation_for(&thread.account_id).await?};
@@ -144,7 +210,7 @@ impl Service {
                 _=>{if sessions.0.len()>=SESSIONS {return Err(Failure::Conflict);}let token=token()?;if sessions.0.contains_key(&token) {return Err(Failure::Internal);}token},
             };
             value["context"]=json!(context);value["nextOffset"]=json!(session.next);
-            if let Some(admission)=admission.as_mut() {admission.armed=false;}sessions.0.insert(context,session);
+            if let Some(admission)=admission.as_mut() {admission.armed=false;}sessions.0.insert(context,Context::Search(session));
         }
         drop(admission);active(&self.core,&self.stop,&owner)?;Ok(value)
     }
@@ -152,14 +218,18 @@ impl Service {
         let _request_life=life.clone();
         ready(&self.core,&self.stop)?;
         let session=context.as_deref().map(|token|self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner()).get(token,&thread)).transpose()?;
-        let owner=match &session {Some(session)=>session.owner.clone(),None=>self.core.accounts().storage_observation_for(&thread.account_id).await?};
+        if let Some(session)=&session {self.check_context(session)?;}
+        let owner=match &session {Some(session)=>session.owner().clone(),None=>self.core.accounts().storage_observation_for(&thread.account_id).await?};
         active(&self.core,&self.stop,&owner)?;
-        let expected=session.as_ref().map(|session|session.target.clone());
-        let issued=session.as_ref().map(|session|session.issued.get(&message_id).cloned().ok_or(Failure::Conflict)).transpose()?;
+        let expected=session.as_ref().map(|session|session.target().clone());
+        let issued=session.as_ref().map(|session|session.issued().get(&message_id).cloned().ok_or(Failure::Conflict)).transpose()?;
+        let preview_topic=match &session {Some(Context::Preview(value))=>Some(value.topics.get(&message_id).cloned().ok_or(Failure::Conflict)?),_=>None};
+        let captured_topic=preview_topic.clone();
         let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;
         let scope=thread.clone();let id=message_id.clone();let core=self.core.clone();let stopped=self.stop.clone();let observed=owner.clone();
         let (target,issued)=self.read_with_enabled("cache_open_capture",life.clone(),binding,false,move|db| {
             active(&core,&stopped,&observed)?;let target=CachedTarget::capture(db,&scope)?;if let Some(expected)=expected {expected.check(db,&scope)?;}
+            check_preview_topic(db,target.chat,&captured_topic)?;
             let row=ch_db::get_message(db.conn(),target.chat,&id)?.filter(|row|!row.is_scheduled&&scope.topic_id.as_ref().is_none_or(|topic|row.topic_id.as_ref()==Some(topic))).ok_or(Failure::Missing)?;
             if let Some(issued)=issued {issued.check(&row)?;}
             Ok((target,Issued::from(&row)))
@@ -177,20 +247,27 @@ impl Service {
         #[cfg(test)] let checkpoint=self.checkpoint.clone();
         let mut value=self.read_with_enabled("cache_open_projection",life,binding,false,move|db| {
             active(&core,&stopped,&observed)?;lease.check(db.conn())?;target.check(db,&scope)?;
+            check_preview_topic(db,target.chat,&preview_topic)?;
             let current=ch_db::get_message_by_id(db.conn(),issued.row)?.ok_or(Failure::Missing)?;issued.check(&current)?;
             if current!=actual {return Err(Failure::Conflict);}
             let value=crate::reactions::project_cached_history(db,page)?;
             #[cfg(test)] {let hook=checkpoint.lock().unwrap_or_else(|e|e.into_inner()).clone();if let Some(hook)=hook {hook("cache_open_projected");}}
-            target.check(db,&scope)?;lease.check(db.conn())?;active(&core,&stopped,&observed)?;Ok(value)
+            target.check(db,&scope)?;check_preview_topic(db,target.chat,&preview_topic)?;lease.check(db.conn())?;active(&core,&stopped,&observed)?;Ok(value)
         }).await?;
         active(&self.core,&self.stop,&owner)?;
-        if let Some(token)=context {self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner()).get(&token,&thread)?;}
+        if let Some(token)=context {let context=self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner()).get(&token,&thread)?;self.check_context(&context)?;}
         let registered=self.replies.replies.register(owner.clone()).ok_or(Failure::Unavailable)?;
         value["ownerContext"]=serde_json::to_value(registered).map_err(|_|Failure::Internal)?;
-        active(&self.core,&self.stop,&owner)?;Ok(value)
+        active(&self.core,&self.stop,&owner)?;
+        if let Some(session)=&session {self.check_context(session)?;}
+        Ok(value)
     }
 }
 
 #[cfg(test)]
 #[path="cache_search_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path="preview_navigation_tests.rs"]
+mod preview_tests;

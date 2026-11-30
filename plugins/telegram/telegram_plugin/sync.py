@@ -2,7 +2,7 @@
 from telethon import events, functions, types as tl
 from contact_hub_sdk import types as dto
 
-from . import polls, reactions
+from . import polls, reactions, user_lists
 
 from .mapping import contact, conversation, draft, message, peer_id, sid
 
@@ -51,7 +51,11 @@ async def raw_update(account, update, client=None):
     # Folder updates lack a full entity/kind and do not prove pin state. Reconcile
     # them through an explicit exact chats.get or full sync, without read fanout
     # or inventing a Conversation from a bare channel peer.
-    if isinstance(update, tl.UpdateMessagePoll) and client is not None:
+    if isinstance(update, tl.UpdatePeerBlocked):
+        # Conservative invalidation only: never synthesize a profile/contact
+        # update from a main/story bit or perform native reads from this event.
+        user_lists.changed(account)
+    elif isinstance(update, tl.UpdateMessagePoll) and client is not None:
         await polls.refresh_live(account, client, update)
     elif isinstance(update, tl.UpdateMessageReactions) and client is not None:
         await reactions.refresh_live(account, client, update)

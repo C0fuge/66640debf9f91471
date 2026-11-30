@@ -19,6 +19,7 @@
 
 mod local;
 mod owned_actions;
+mod owned_metadata;
 pub mod merge;
 
 use std::sync::Arc;
@@ -32,6 +33,7 @@ use rusqlite::Connection;
 
 pub use local::{ChatFlags, LocalEcho};
 pub use owned_actions::{MessageActionEffect, MessageActionTarget};
+pub use owned_metadata::{MessageMetadataApplied, MessageMetadataEffect, MessageMetadataTarget};
 
 /// What ingest should do beyond the bare DTO rules. Each maps to a user setting.
 #[derive(Clone)]

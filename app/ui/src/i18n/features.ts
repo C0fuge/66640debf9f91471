@@ -3,6 +3,11 @@ import type { MessageCatalog } from "./types";
 // Combined notices enumerate the controlled failure + recovery suffixes, so a
 // previously stored notice changes language without parsing native payloads.
 export const featureMessages = {
+  "This message is not saved here.": {en:"This message is not saved here.",ru:"Это сообщение не сохранено здесь."},
+  "This saved-message link expired or changed. Refresh previews.": {en:"This saved-message link expired or changed. Refresh previews.",ru:"Ссылка на сохранённое сообщение устарела или изменилась. Обновите предпросмотр."},
+  "Saved messages cannot be opened right now.": {en:"Saved messages cannot be opened right now.",ru:"Сейчас нельзя открыть сохранённые сообщения."},
+  "Could not open this saved message.": {en:"Could not open this saved message.",ru:"Не удалось открыть сохранённое сообщение."},
+  "Could not watch account changes. Close and reopen pinned messages.": {en:"Could not watch account changes. Close and reopen pinned messages.",ru:"Не удалось отслеживать изменения аккаунта. Закройте и откройте закреплённые сообщения."},
   "Composer details": { en: "Composer details", ru: "Дополнительные параметры сообщения" },
   "Blue": { en: "Blue", ru: "Синий" },
   "Yellow": { en: "Yellow", ru: "Жёлтый" },

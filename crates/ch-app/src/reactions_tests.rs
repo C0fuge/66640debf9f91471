@@ -135,10 +135,10 @@ async fn dropped_callers_keep_rpc_thread_guards_and_four_task_quota_until_settle
     for n in 0..4{let t=Thread{chat_id:format!("c{n}"),..base.clone()};let c=refresh(&app,&t).await["value"].clone();let owner=app.clone();tasks.push(tokio::spawn(async move{set(&owner,&t,&c,json!([{"kind":"emoji","emoji":"❤️"}])).await}));}
     tokio::time::timeout(Duration::from_secs(5),async{while calls(&app,"reactions.set")<4{tokio::time::sleep(Duration::from_millis(5)).await;}}).await.unwrap();
     for task in tasks{task.abort();let _=task.await;}
-    let fifth=Thread{chat_id:"c4".into(),..base.clone()};assert_eq!(refresh(&app,&fifth).await["error"]["code"],"conflict");assert_eq!(app.reactions.slots.available_permits(),0);
+    let fifth=Thread{chat_id:"c4".into(),..base.clone()};assert_eq!(refresh(&app,&fifth).await["error"]["code"],"conflict");assert_eq!(app.pinned.slots.available_permits(),0);
     let _:Value=app.core.host().call("reaction_fixture","messages.fetch_recent",
         &json!({"account_id":base.account_id,"chat_id":"fixture-release","limit":1})).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(5),async{while app.reactions.slots.available_permits()!=4{tokio::time::sleep(Duration::from_millis(5)).await;}}).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5),async{while app.pinned.slots.available_permits()!=4{tokio::time::sleep(Duration::from_millis(5)).await;}}).await.unwrap();
     for n in 0..4{let t=Thread{chat_id:format!("c{n}"),..base.clone()};assert!(baseline(&app,&t).await.iter().any(|r|r.key=="e:❤️"&&r.mine));}
     assert_eq!(refresh(&app,&fifth).await["ok"],true);assert_eq!(calls(&app,"reactions.set"),4);app.shutdown().await;
 }

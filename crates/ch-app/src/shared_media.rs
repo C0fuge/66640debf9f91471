@@ -19,6 +19,7 @@ impl Service {
         self.admit(Job::Media {thread,kind,query,limit,cursor}).await
     }
     pub(super) async fn media_work(&self,thread:Thread,kind:MediaSearchKind,query:Option<String>,limit:u32,cursor:Option<String>,life:Arc<Life>)->Result<Value> {
+        let _request_life=life.clone();
         let owner=self.core.accounts().storage_observation_for(&thread.account_id).await?;
         let plugin=owner.owner().plugin_id.clone();
         let caps=self.core.host().plugin_state(&plugin).and_then(|state|state.capabilities().cloned()).ok_or(Failure::Unavailable)?;
@@ -39,11 +40,12 @@ impl Service {
         let page:MediaSearchResult=serde_json::from_value(raw).map_err(|_|Failure::Internal)?;
         if page.messages.len()>limit as usize || page.next_cursor.as_ref().is_some_and(|value|value.is_empty() || value.len()>4096) {return Err(Failure::Internal);}
         let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;let scope=thread.clone();
-        let value=self.read("media_projection",life,binding,move|db| {
+        let (value,capture)=self.read("media_projection",life,binding,move|db| {
             target.check(db,&scope)?;let items=previews(&scope,page.messages)?;
-            Ok(json!({"thread":scope,"kind":kind,"query":query,"items":items,"nextCursor":page.next_cursor}))
+            let capture=cache_search::preview_rows(db,&scope,&items)?;
+            Ok((json!({"thread":scope,"kind":kind,"query":query,"items":items,"nextCursor":page.next_cursor}),capture))
         }).await?;
-        self.live(&owner,&run,&caps,"media.search")?;Ok(value)
+        self.issue_preview_context(cache_search::PreviewOrigin {owner,run,caps,capability:"media.search"},&thread,value,capture)
     }
 }
 

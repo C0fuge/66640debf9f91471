@@ -26,6 +26,8 @@ pub(crate) struct Service {
 }
 enum Job {
     OrdinaryAction(Box<ordinary_actions::Action>),
+    PollAction(Box<metadata_actions::PollAction>),
+    ReactionAction(Box<reaction_actions::Action>),
     TopicAction(Box<topic_management::Action>),
     CacheSearch(Box<cache_search::SearchJob>),
     OpenCached {thread:Thread,message_id:String,limit:u32,context:Option<String>},
@@ -68,7 +70,7 @@ fn previews(scope:&Thread,messages:Vec<ch_protocol::dto::Message>)->Result<Vec<V
         let entities=message.entities.unwrap_or_default().into_iter().filter(|span|span.offset<=JS_MAX && span.length<=JS_MAX).map(Span::from).collect::<Vec<_>>();
         items.push(json!({"messageId":message.id,"topicId":message.topic_id,"direction":message.direction,
             "sentAt":message.sent_at.unix_millis().to_string(),"senderName":message.sender_name.or(message.sender_title),
-            "text":message.text,"entities":entities,"mediaKind":message.media.map(|media|media.kind),"attachment":attachment}));
+            "text":message.text,"entities":entities,"mediaKind":message.media.map(|media|media.kind),"attachment":attachment,"cachedContext":null}));
     }
     Ok(items)
 }
@@ -112,6 +114,8 @@ impl Service {
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
                     Job::OrdinaryAction(action)=>service.ordinary_work(*action,life).await,
+                    Job::PollAction(action)=>service.poll_work(*action,life).await,
+                    Job::ReactionAction(action)=>service.reaction_work(*action,life).await,
                     Job::TopicAction(action)=>service.topic_action_work(*action,life).await,
                     Job::CacheSearch(job)=>service.cache_search_work(*job,life).await,
                     Job::OpenCached {thread,message_id,limit,context}=>service.open_cached_work(thread,message_id,limit,context,life).await,
@@ -182,6 +186,7 @@ impl Service {
         Ok(raw)
     }
     async fn work(&self,thread:Thread,limit:u32,cursor:Option<String>,life:Arc<Life>)->Result<Value> {
+        let _request_life=life.clone();
         let owner=self.core.accounts().storage_observation_for(&thread.account_id).await?;
         let plugin=owner.owner().plugin_id.clone();
         let caps=self.core.host().plugin_state(&plugin).and_then(|state|state.capabilities().cloned()).ok_or(Failure::Unavailable)?;
@@ -198,11 +203,12 @@ impl Service {
         let page:PinsListResult=serde_json::from_value(raw).map_err(|_|Failure::Internal)?;
         if page.messages.len()>limit as usize || page.next_cursor.as_ref().is_some_and(|value|value.is_empty() || value.len()>4096) {return Err(Failure::Internal);}
         let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;let scope=thread.clone();
-        let value=self.read("projection",life,binding,move|db| {
+        let (value,capture)=self.read("projection",life,binding,move|db| {
             target.check(db,&scope)?;let items=previews(&scope,page.messages)?;
-            Ok(json!({"thread":scope,"items":items,"nextCursor":page.next_cursor}))
+            let capture=cache_search::preview_rows(db,&scope,&items)?;
+            Ok((json!({"thread":scope,"items":items,"nextCursor":page.next_cursor}),capture))
         }).await?;
-        self.live(&owner,&run,&caps,"pins.list")?;Ok(value)
+        self.issue_preview_context(cache_search::PreviewOrigin {owner,run,caps,capability:"pins.list"},&thread,value,capture)
     }
     #[cfg(test)]
     fn at(&self,phase:&str) {
@@ -239,3 +245,8 @@ pub(crate) use topic_management::Patch as TopicPatch;
 #[path="ordinary_actions.rs"]
 mod ordinary_actions;
 pub(crate) use ordinary_actions::Intent as OrdinaryIntent;
+
+#[path="metadata_actions.rs"]
+mod metadata_actions;
+#[path="reaction_actions.rs"]
+pub(crate) mod reaction_actions;

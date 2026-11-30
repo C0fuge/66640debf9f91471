@@ -3,7 +3,7 @@ import asyncio
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, chat_flags, downloads, history, media_search, members, mentions, pins, polls, profiles, reactions, sticker_thumbs, stickers, sync, topic_manage, topics, unread_reactions, uploads
+from . import actions, activity, chat_flags, downloads, history, media_search, members, mentions, pins, polls, profiles, reactions, sticker_thumbs, stickers, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -28,7 +28,7 @@ class TelegramPlugin(Plugin):
         "reactions.unread": True,
         "mentions.unread": True,
         "pins.list": True,
-        "contacts.info": True, "profile": True, "members": True,
+        "contacts.info": True, "profile": True, "members": True, "common_chats": True, "blocked": True,
         "stickers": True,
     }
 
@@ -38,6 +38,7 @@ class TelegramPlugin(Plugin):
 
     async def on_account_start(self, account):
         topic_manage.invalidate(account)
+        user_lists.invalidate(account)
         account.data.pop("pin_pages", None)
         account.data.pop("profile_work", None)
         account.data.pop("media_pages", None)
@@ -71,6 +72,7 @@ class TelegramPlugin(Plugin):
             account.data.pop("member_pages", None)
             account.data.pop("topic_pages", None)
             topic_manage.invalidate(account)
+            user_lists.invalidate(account)
             try:
                 await client.connect()
                 me = await client.get_me()
@@ -95,6 +97,7 @@ class TelegramPlugin(Plugin):
                 async with account.data["sync_lock"]:
                     await sync.sync_all(account, client)
                 account.data["topic_mutation_ready"] = True
+                account.data["user_lists_ready"] = True
                 await account.status("connected", me=contact(me))
                 live, backoff = True, 1
                 await client.disconnected
@@ -105,6 +108,7 @@ class TelegramPlugin(Plugin):
             account.data.pop("member_pages", None)
             account.data.pop("topic_pages", None)
             topic_manage.invalidate(account)
+            user_lists.invalidate(account)
             account.auth.cancel()
             try:
                 await disconnect(client)
@@ -126,6 +130,7 @@ class TelegramPlugin(Plugin):
 
     async def on_account_stop(self, account):
         topic_manage.invalidate(account)
+        user_lists.invalidate(account)
         account.data.pop("sticker_catalog", None)
         account.data.pop("profile_work", None)
         account.data.pop("media_pages", None)
@@ -135,7 +140,7 @@ class TelegramPlugin(Plugin):
             try:
                 await disconnect(account.data["client"])
             finally:
-                await topic_manage.drain(account)
+                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account))
 
     async def on_auth_begin(self, account, method):
         if account.state == "connected":
@@ -377,6 +382,18 @@ class TelegramPlugin(Plugin):
     @method("topics.create")
     async def create_topic(self, account, params):
         return await topic_manage.invoke(account, self.ready(account), params, "create")
+
+    @method("contacts.common_chats")
+    async def common_chats(self, account, params):
+        return await user_lists.invoke(self, account, self.ready(account), params, "contacts.common_chats")
+
+    @method("blocked.list")
+    async def blocked_users(self, account, params):
+        return await user_lists.invoke(self, account, self.ready(account), params, "blocked.list")
+
+    @method("blocked.set")
+    async def set_user_blocked(self, account, params):
+        await user_lists.invoke(self, account, self.ready(account), params, "blocked.set")
 
     @method("topics.edit")
     async def edit_topic(self, account, params):

@@ -24,6 +24,7 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | SDK lifecycle | `initialize`, `ping`, `account.start`, `account.stop`, `shutdown` | Background connection, sign-in state, bounded network reconnect, initial sync, per-account stop and EOF cleanup. A failed initial sync reports a status error or retry. |
 | `auth.interactive` | `auth.begin`, `auth.submit`, `auth.cancel` | Phone/code and QR login, including rejected input, expiring QR tokens, and Telegram's optional two-step password challenge. |
 | `contacts.info`, `profile` | `contacts.info`, `profile.get` | Exact full-user and authenticated own-profile metadata. Bounded original-run reads, no photo download; verified in combined cloud run46316723398. |
+| `common_chats`, `blocked` | `contacts.common_chats`, `blocked.list`, `blocked.set` | Candidate bounded native common-chat prefix and anchored main user-blocklist pages; block/unblock requires actual BoolTrue and exact full-profile post-read, with no automatic retry. Awaiting combined cloud verification. |
 | `chat.sync`, `contacts.list` | `chats.sync`, `contacts.list` | Dialog metadata, preview messages, full chat membership snapshot and contacts. Bulk sync waits for host acknowledgements. |
 | Required history, `history.jump_to_date`, `history.fill_gap` | `messages.fetch_recent`, `history.around`, `history.fill_gap` | Newest-first recent, older and date-centered pages, oldest-first gap pages with exclusive endpoints. Cursors encode direction and account/chat/topic scope. |
 | Required text send, `send.entities`, `send.silent`, `send.no_webpage` | `messages.send` | Plain or formatted text, replies, topic root, silent delivery and preview suppression. A supplied client ID determines the MTProto random ID. A successful acknowledgement echoes the client ID in the returned message and a message upsert. |
@@ -274,7 +275,7 @@ Telegram catalog/download or actual sticker rendering has been exercised.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations (52/120), awaiting its combined cloud gate; the 68 methods below remain unimplemented. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations and three user-list/blocking methods (55/120), awaiting their combined cloud gates; the 65 methods below remain unimplemented. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -285,10 +286,47 @@ The registry contains 122 methods: 120 core-to-plugin methods and two host servi
 | Replies and forums | `replies.list` |
 | Chat settings and folders | Mute fields of `chats.set_flags`, `chats.clear_history`, `chats.leave`, `chats.set_auto_delete`, `chats.reorder_pinned`, `folders.list`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
 | Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
-| Contacts, profile, privacy and sessions | `lookup.username`, `lookup.phone`, `contacts.set`, `contacts.common_chats`, `blocked.list`, `blocked.set`, `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `sessions.list`, `sessions.terminate`, `ghost.apply`, `account.sign_out` |
+| Contacts, profile, privacy and sessions | `lookup.username`, `lookup.phone`, `contacts.set`, `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `sessions.list`, `sessions.terminate`, `ghost.apply`, `account.sign_out` |
 | Stickers, GIFs and emoji | `stickers.favorites`, `stickers.search`, `stickers.install`, `stickers.set_favorite`, `stickers.clip`, `stickers.send`, `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 
 ## Verification boundary
+
+### Candidate common chats and user blocking
+
+Common chats returns one bounded native prefix (default 50, maximum 200), retaining
+literal titles and actual group/channel metadata. Its frozen result has no cursor
+or total: it is not a complete membership snapshot. No dialog is fabricated, and
+unknown archive/pin/unread/posting state remains absent. Unavailable/partial or
+duplicate native chat constructors refuse the whole result, without hydration.
+
+Main blocklist pages preserve native order and use signed account/run/epoch-bound
+offset cursors with a matching previous-row identity/date anchor in the same
+native call. Short nonempty slices retain continuation; offset progress uses
+actual rows. The local budget is 100 users per page, never silent result cropping.
+Changed boundaries require pagination restart; there is no immutable server
+snapshot claim. Native non-user blocked peers refuse the whole page because
+Contact represents a user. UserEmpty supplies its real ID only. No avatar path,
+access hash, photo download, story-list access or profile fanout is exposed.
+
+Block/unblock uses a fresh addressed full profile, rejects self, permits available
+user/bot identities and returns an unchanged-state no-op without a mutation.
+Otherwise exactly one main-list Block/Unblock must return BoolTrue, followed by
+an exact full-profile blocked-state confirmation. Lost/false/malformed response,
+failed confirmation or original-run loss is outcome_unknown/retry_safe:false;
+there is no automatic retry. Unknown/unavailable deleted-user state is refused,
+not fabricated. No contact/profile/cache event is invented for the Empty result.
+
+All three methods share four actual owned jobs; mutations also retain one
+nonwaiting canonical-user slot through native settlement and confirmation.
+Caller loss/run reset does not free actual held jobs. Own possible writes and
+native blocked-peer updates invalidate pagination epochs, including unknown
+mutation outcomes; raw events do not launch reads. SDK capability admission and
+original public running/client/run/capability checks guard each real await.
+These native/schema/wire tests await combined cloud verification; this candidate
+does not add App operations or claim a new user-facing panel has shipped.
+
+[Common chats](https://core.telegram.org/method/messages.getCommonChats) ·
+[Blocklists](https://core.telegram.org/api/block).
 
 ### Candidate ordinary forum management
 

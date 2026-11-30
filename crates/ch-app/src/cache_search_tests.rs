@@ -106,8 +106,8 @@ async fn sessions_validate_exact_query_zone_offset_budget_expiry_capacity_and_is
     for page in 1..8 {let result=search(&app,&thread,"needle",page*32,context.clone()).await;assert_eq!(result["ok"],true,"{result}");
         assert_eq!(result["value"]["context"],context);if page==7 {assert!(result["value"]["nextOffset"].is_null());}else {assert_eq!(result["value"]["nextOffset"],(page+1)*32);}}
     assert_eq!(search(&app,&thread,"needle",256,context.clone()).await["error"]["code"],"conflict");
-    assert_eq!(app.pinned.cache_sessions.lock().unwrap().0[context.as_str().unwrap()].issued.len(),256);
-    for session in app.pinned.cache_sessions.lock().unwrap().0.values_mut() {session.expires=Instant::now()-Duration::from_secs(1);}
+    assert_eq!(app.pinned.cache_sessions.lock().unwrap().0[context.as_str().unwrap()].search().issued.len(),256);
+    for context in app.pinned.cache_sessions.lock().unwrap().0.values_mut() {let Context::Search(session)=context else {panic!("search fixture")};session.expires=Instant::now()-Duration::from_secs(1);}
     assert_eq!(open(&app,&thread,"m269",context).await["error"]["code"],"conflict");
     for _ in 0..128 {assert_eq!(search(&app,&thread,"needle",0,Value::Null).await["ok"],true);}
     assert_eq!(search(&app,&thread,"needle",0,Value::Null).await["error"]["code"],"conflict");app.shutdown().await;
@@ -120,7 +120,7 @@ async fn one_actual_page_per_session_and_lost_response_never_rebases_or_replays(
     assert_eq!(search(&app,&thread,"needle",32,context.clone()).await["error"]["code"],"conflict");
     request.abort();assert!(request.await.unwrap_err().is_cancelled());assert_eq!(app.pinned.slots.available_permits(),JOBS as usize-1);
     gate.release();let settled=app.pinned.slots.clone().acquire_many_owned(JOBS).await.unwrap();drop(settled);clear(&app);
-    {let stored=app.pinned.cache_sessions.lock().unwrap();let session=&stored.0[context.as_str().unwrap()];assert_eq!(session.next,Some(64));assert_eq!(session.pages,2);assert!(!session.busy);}
+    {let stored=app.pinned.cache_sessions.lock().unwrap();let session=stored.0[context.as_str().unwrap()].search();assert_eq!(session.next,Some(64));assert_eq!(session.pages,2);assert!(!session.busy);}
     assert_eq!(search(&app,&thread,"needle",32,context.clone()).await["error"]["code"],"conflict");
     assert_eq!(search(&app,&thread,"needle",64,context).await["ok"],true);app.shutdown().await;
 }

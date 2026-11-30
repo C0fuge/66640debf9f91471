@@ -86,7 +86,7 @@ fn native_unknown(error:&HostError)->bool {
         || data.extra.get("outcome_unknown").and_then(Value::as_bool)==Some(true)
         || data.extra.get("outcomeUnknown").and_then(Value::as_bool)==Some(true))
 }
-fn definite(error:&HostError)->bool {
+pub(super) fn definite(error:&HostError)->bool {
     if native_unknown(error) {return false;}
     match error {
         HostError::UnknownPlugin(_) | HostError::UnknownAccount(_) | HostError::PluginNotRunning {..}

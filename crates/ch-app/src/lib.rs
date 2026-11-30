@@ -257,7 +257,7 @@ impl App {
             let text_admissions = self.text_admissions.clone();
             let chat_flags = self.chat_flags.clone();
             let history = self.history.clone();
-            let (ingress, outbox, core, reactions) = (self.ingress.clone(), self.outbox.clone(), self.core.clone(), self.reactions.clone());
+            let (ingress, outbox, core) = (self.ingress.clone(), self.outbox.clone(), self.core.clone());
             let directory = (self._lock.clone(), self._demo.clone());
             // Teardown owns the directory and all drains. Cancelling any waiter
             // leaves the same task running; another caller joins its completion.
@@ -270,7 +270,6 @@ impl App {
                 history.drain().await;
                 outbox.shutdown().await;
                 core.shutdown().await;
-                reactions.drain().await;
                 chat_flags.drain().await;
                 let _ = pump.await;
             }));

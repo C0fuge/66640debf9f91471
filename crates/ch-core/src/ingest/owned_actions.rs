@@ -62,7 +62,7 @@ fn eligible(row: &MessageRow, effect: &MessageActionEffect<'_>) -> bool {
         }
 }
 
-fn same_message(original: &MessageRow, current: &MessageRow) -> bool {
+pub(super) fn same_message(original: &MessageRow, current: &MessageRow) -> bool {
     original.id==current.id && original.created_at==current.created_at
         && original.conversation_id==current.conversation_id && original.message_id==current.message_id
         && original.topic_id==current.topic_id && original.direction==current.direction
@@ -70,7 +70,7 @@ fn same_message(original: &MessageRow, current: &MessageRow) -> bool {
         && original.sender_id.as_ref().is_none_or(|sender|current.sender_id.as_ref()==Some(sender))
 }
 
-fn authority(conn: &Connection, owner: &AccountStorageObservation, binding: &AccountStorageBinding,
+pub(super) fn authority(conn: &Connection, owner: &AccountStorageObservation, binding: &AccountStorageBinding,
     stop: &CancellationToken, target: &MessageActionTarget) -> Result<()> {
     if stop.is_cancelled() || binding.is_revoked() || binding.observation()!=*owner {return Err(refused());}
     owner.check(conn).map_err(|error|match error {

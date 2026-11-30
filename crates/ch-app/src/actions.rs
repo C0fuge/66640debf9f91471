@@ -1,9 +1,6 @@
 //! Typed application mutations. No renderer-selected plugin or arbitrary RPC method.
-use crate::{App, bridge::validate_spans, events, wire::{Failure, Result, Span, Thread}};
-use ch_core::{host::{AccountPhase, HostError}, ingest::{Applied, Ingest, IngestError}};
-use ch_db::types::{AccountRow, MessageRow};
-use ch_protocol::{ErrorCode, common::is_valid_id, dto::Entity};
-use serde::{Serialize, de::DeserializeOwned};
+use crate::{App, bridge::validate_spans, wire::{Failure, Result, Span, Thread}};
+use ch_protocol::dto::Entity;
 use serde_json::Value;
 
 impl App {
@@ -19,61 +16,6 @@ impl App {
             lock
         };
         lock.try_lock_owned().map_err(|_| Failure::Conflict)
-    }
-
-    pub(crate) async fn action_targets(&self, thread: &Thread, ids: &[String]) -> Result<(AccountRow, Vec<MessageRow>)> {
-        if ids.is_empty() || ids.len() > 100 || ids.iter().any(|id| !is_valid_id(id) || id.starts_with("local:")) {
-            return Err(Failure::Invalid);
-        }
-        let unique: std::collections::BTreeSet<_> = ids.iter().collect();
-        if unique.len() != ids.len() { return Err(Failure::Invalid); }
-        let owner = self.account(&thread.account_id).await?;
-        let (chat, _) = self.thread(thread).await?; // Closed topics remain actionable.
-        let ids = ids.to_vec();
-        let topic = thread.topic_id.clone();
-        let rows = self.read(move |db| {
-            ids.iter().map(|id| {
-                let row = ch_db::get_message(db.conn(), chat.id, id)?.ok_or(Failure::Missing)?;
-                if row.topic_id != topic { return Err(Failure::Missing); }
-                if matches!(row.delivery.as_deref(), Some("sending" | "failed")) { return Err(Failure::Conflict); }
-                Ok(row)
-            }).collect::<Result<Vec<_>>>()
-        }).await?;
-        if !owner.enabled || !self.core.host().account(&owner.plugin_id, &owner.account_id)
-            .is_some_and(|a| matches!(a.phase, AccountPhase::Running)) {
-            return Err(Failure::Unavailable);
-        }
-        Ok((owner, rows))
-    }
-
-    pub(crate) async fn action_call<P: Serialize, R: DeserializeOwned>(&self, owner: &AccountRow, method: &str, params: &P) -> Result<R> {
-        let value = serde_json::to_value(params).map_err(|_| Failure::Invalid)?;
-        let state = self.core.host().plugin_state(&owner.plugin_id).ok_or(Failure::Unavailable)?;
-        let caps = state.capabilities().ok_or(Failure::Unavailable)?;
-        let info = ch_protocol::method(method).ok_or(Failure::Internal)?;
-        if info.capability.is_some_and(|c| !caps.has(c)) || info.missing_capabilities(&value, |c| caps.has(c)).next().is_some() {
-            return Err(Failure::Unsupported);
-        }
-        // The host repeats these checks against the live handshake before writing.
-        self.core.host().call(&owner.plugin_id, method, params).await.map_err(|error| {
-            if definitive_rejection(&error) { Failure::from(&error) }
-            else { self.action_unknown(&owner.account_id) }
-        })
-    }
-
-    pub(crate) fn action_unknown(&self, account: &str) -> Failure {
-        events::notify(&self.changes, account);
-        Failure::OutcomeUnknown
-    }
-
-    pub(crate) async fn action_apply(&self, account: &str, apply: impl FnOnce(&mut Ingest) -> std::result::Result<Applied, IngestError> + Send + 'static) -> Result<Value> {
-        match self.core.ingest().with_ingest(apply).await {
-            Ok(Ok(applied)) => {
-                self.core.bus().publish_local("message-actions", applied);
-                Ok(Value::Null)
-            }
-            _ => Err(self.action_unknown(account)),
-        }
     }
 
     pub(crate) async fn edit_text(&self, thread: Thread, id: String, text: String, spans: Vec<Span>) -> Result<Value> {
@@ -92,18 +34,6 @@ impl App {
     pub(crate) async fn pin_message(&self, thread: Thread, id: String, silent: Option<bool>) -> Result<Value> {
         let guard=self.action_lock(&thread).await?;
         self.pinned.ordinary_action(thread,crate::pinned::OrdinaryIntent::Pin {id,silent},guard,self.changes.clone()).await
-    }
-}
-
-fn definitive_rejection(error: &HostError) -> bool {
-    match error {
-        HostError::UnknownPlugin(_) | HostError::UnknownAccount(_) | HostError::PluginNotRunning { .. }
-        | HostError::InvalidMethod(..) | HostError::AccountBusy(..) | HostError::AccountAlreadyStarted(_)
-        | HostError::SingleAccount(_) => true,
-        HostError::Rpc(error) => matches!(error.code(), ErrorCode::InvalidParams | ErrorCode::InvalidRequest
-            | ErrorCode::NotFound | ErrorCode::UnknownAccount | ErrorCode::MethodNotFound
-            | ErrorCode::NotSupported | ErrorCode::AuthRequired | ErrorCode::Forbidden),
-        _ => false,
     }
 }
 

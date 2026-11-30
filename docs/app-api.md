@@ -292,8 +292,9 @@ to37. Limit is1..100; cursor is null or a bounded opaque plugin continuation.
 The result is `{thread, items: PinnedPreview[], nextCursor: string | null}`.
 Each preview has messageId/topicId, in/out direction, decimal-millisecond sentAt,
 nullable senderName/text/mediaKind/attachment and entities. Attachment uses the
-existing safe Attachment fields. There is no rowKey, raw path, owner token or
-cached-message action authority. Unknown directions, foreign/duplicate IDs and
+existing safe Attachment fields. ADR0037 adds optional nullable `cachedContext`
+as a bounded read-only cached-navigation proof; it is not rowKey, History
+ownerContext, a raw path or cached-message action authority. Unknown directions, foreign/duplicate IDs and
 malformed pages refuse rather than return a successful empty list.
 
 The App requires the exact `pins.list` capability and original running account.
@@ -311,8 +312,9 @@ the review cap reports that more messages may exist. Account/run unavailability
 clears previews and invalidates late replies. Caption text is escaped rich text;
 spoiler attachment names/details need an explicit Reveal, reset on metadata,
 scope, account or panel changes. Text/file drafts remain independent.
-Jump-to-message navigation and media download/save from this remote-only preview
-are separately reviewed future work. The preview panel passed the combined cloud gate46316723398.
+The original preview panel passed the combined cloud gate46316723398. ADR0037
+adds only navigation to an already cached message (see below); media IO and
+remote-message materialization remain separate work.
 
 ## Observed own and sender profiles (ADR0027)
 
@@ -431,14 +433,26 @@ History/composer. Opening picker issues no receipt/typing/draft sync or icon IO.
 bringing `CoreOperations` to45: `getAppPreferences({})` and
 `saveAppPreferences({expectedRevision,preferences})`. Both return
 `{revision,preferences}`. Revision is a canonical u64 decimal string, never a JS
-number. Preferences has exactly five required fields: `theme` (`dark` or `light`),
+number. Preferences has exactly five required fields: `theme` (the exact palette ID),
 `accent` (six-digit RGB), nullable `incomingBubble`, nullable `outgoingBubble`, and
 `locale` (`en` or `ru`). Colours normalize to lowercase `#rrggbb`. Unknown fields,
 missing nullable fields, invalid values and revision overflow fail.
 
+[ADR0035](adr/0035-named-palettes-and-accent-presets.md) expands theme IDs to
+`dark`, `light`, `day`, `day_blue`, `sakura`, `sunrise`, `lavender`, `night`,
+`night_green`, `midnight_violet`, `deep_forest`, `ocean`, `rose_night`, `amoled`.
+Classic `dark`/`light` retain their exact old maps and are never aliases for named
+palettes. Selecting a palette preserves the current accent and explicit bubble
+overrides. Eight suggestions persist only their exact RGB; custom colours remain
+custom. Using the palette's own accent is a separate explicit preview action.
+
 The global settings key `app.preferences.v1` stores a versioned document below1KiB.
-An absent row reads revision0/dark/#9dd6c4/null/null/en without writing. Invalid or
-future-version data is preserved and blocks Save until an authoritative read.
+An absent row reads revision0/dark/#9dd6c4/null/null/en without writing. Strict v1
+documents accept only the two classic IDs and remain byte-for-byte unchanged on
+reads; strict v2 documents accept all fourteen. Only an explicit successful CAS
+save writes v2, even for a classic palette. Neither is a database migration.
+Duplicate/unknown/missing fields and invalid or future-version documents are
+preserved and fail both Read and Save; they never downgrade to defaults.
 Save compares the expected revision and changes only that settings key in one
 transaction, preserving unrelated settings and accounts. One actual save and four
 reads may be admitted; caller loss does not release an active worker. Shutdown
@@ -541,3 +555,30 @@ receipts and prevent same-ID resurrection. Text/reply/file/topic drafts remain
 separate, and preference changes only relabel. All controls have RU/EN and
 responsive/keyboard checks. Generic custom-icon known-clear synchronization and
 the native icon catalog remain explicit unfinished parity work.
+
+## Preview to exact cached navigation (ADR0037)
+
+The operation count remains49. Both pinned and shared-media `PinnedPreview`
+items add optional nullable `cachedContext`. Missing/null means preview-only.
+Nonempty proof is an opaque read context, at most4096 bytes, repeated on at most32
+exact cached targets of that native page. The original projection snapshot binds
+the actual owner, conversation/topic and row birth/identity; no ingest or reference
+write occurs. One logical context per eligible page shares the search registry's
+128-entry capacity and absolute five-minute expiry. Contexts retain no lease,
+database snapshot, worker permit or directory lifetime. Original native run and
+handshake/capability identity also fence issuance and redemption.
+
+Explicit Open saved message calls the existing `openCachedMessage` with that
+exact non-null context and the selected parent thread. It returns normal real
+History with an exact target and newly registered History ownerContext. Whole
+chat stays whole chat for topic hits. Expired/replaced/foreign proofs fail and
+never fall back to the fresh omitted/null form. Preview tokens cannot continue
+search pagination, authorize message actions/media IO, or expose raw cached paths.
+
+Both panels share actual pending-open admission and the History navigation epoch.
+Close, query/filter/refresh and lifecycle changes invalidate adoption while the
+actual request retains its admission until settlement. Only validated success
+closes the modal and focuses the stored History row; failures retain the panel
+and drafts. Pinned now registers its real watch before its initial read and
+retains pending reads across invalidation/close. No remote hydration, receipt,
+automatic gap fill, file send, viewer/download or save is added.

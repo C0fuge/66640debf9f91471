@@ -30,6 +30,7 @@ export function sharedMedia(client: CoreClient, thread: ThreadKey, initialKind: 
   }
   return {
     snapshot, invalidate,
+    current(item:PinnedPreview){const original=epoch;return()=>original===epoch&&loaded&&!stale&&items.includes(item);},
     configure(nextKind: MediaSearchKind, nextQuery: string | null) {
       if (kind === nextKind && query === nextQuery) return;
       kind = nextKind; query = nextQuery; invalidate("Search inputs changed. Search again.");
@@ -61,7 +62,8 @@ export function watchMedia(client: CoreClient, thread: ThreadKey, session: Retur
   void (async () => {
     try {
       const stop = await client.subscribe(change => {
-        if (!disposed && (change.kind === "reset" || change.kind === "inventory" || change.kind === "account" && change.accountId === thread.accountId)) {
+        if (!disposed && (change.kind === "reset" || change.kind === "inventory" || change.kind === "storageUnavailable" || change.kind === "account" && change.accountId === thread.accountId
+          || change.kind === "topics" && change.accountId === thread.accountId && change.chatId === thread.chatId)) {
           session.invalidate(); changed();
         }
       });
@@ -73,8 +75,9 @@ export function watchMedia(client: CoreClient, thread: ThreadKey, session: Retur
     snapshot: () => ({watching, failed}),
     async read(reset: boolean) {
       if (disposed || !watching || !available()) return;
-      const pending = session.read(reset); changed(); await pending; if (!disposed) changed();
+      const pending = session.read(reset); changed(); await pending; changed();
     },
+    current(item:PinnedPreview){const current=session.current(item);return()=>!disposed&&watching&&available()&&current();},
     dispose() { disposed = true; watching = false; session.invalidate(); unsubscribe?.(); },
   };
 }

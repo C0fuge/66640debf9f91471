@@ -48,6 +48,8 @@ elif sys.argv[1] == 'without-pins':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'pins.list'}
 elif sys.argv[1] == 'without-profile-reads':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k not in ('profile', 'contacts.info')}
+elif sys.argv[1] == 'without-user-lists':
+    plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k not in ('common_chats', 'blocked')}
 elif sys.argv[1] == 'source-close':
     from contextlib import contextmanager
     from contact_hub_sdk import plugin as sdk_plugin, types as dto
@@ -1025,4 +1027,63 @@ def test_missing_exact_management_capabilities_reject_before_account_or_native_l
         ("topics.pin",{"topic_id":"50","pinned":True},"topics.pin")]:
         error = core.error(method,{"account_id":"missing","chat_id":"invalid",**params})["data"]
         assert error == {"code":"NOT_SUPPORTED","capability":cap}
+    assert core.shutdown() == 0
+
+
+def test_user_lists_actual_sdk_schema_common_prefix_block_cursor_set_confirmed_and_no_events(core):
+    caps=core.initialize()["capabilities"];assert caps["common_chats"] is True and caps["blocked"] is True
+    start(core,mode=40);start(core,mode=40,name="b")
+    before=len(core.all_events)
+    common=core.call("contacts.common_chats",{"account_id":"a","user_id":"9007199254740993","limit":1})
+    assert common=={"conversations":[{"id":"-7","kind":"group","title":"Literal <common> 😀"}]}
+    p={"account_id":"a","limit":2}
+    first=core.call("blocked.list",p);assert [row["id"] for row in first["contacts"]]==["17","18"] and first["next_cursor"]
+    second=core.call("blocked.list",{**p,"cursor":first["next_cursor"]})
+    assert [row["id"] for row in second["contacts"]]==["19",str(2**40)] and second["next_cursor"]
+    assert core.call("blocked.list",{**p,"cursor":second["next_cursor"]})=={"contacts":[]}
+    assert core.error("blocked.list",{**p,"account_id":"b","cursor":first["next_cursor"]})["data"]["code"]=="INVALID_PARAMS"
+    for value in (True,True,False,False):
+        assert core.call("blocked.set",{"account_id":"a","user_id":"20","blocked":value})=={}
+        assert core.call("contacts.info",{"account_id":"a","user_id":"20"})["profile"]["is_blocked"] is value
+    assert core.error("blocked.list",{**p,"cursor":first["next_cursor"]})["data"]["code"]=="INVALID_PARAMS"
+    assert len(core.all_events)==before,"reads/setters do not synthesize contacts/conversations/profile/cache ACKs"
+    assert all(secret not in str(first) for secret in ("access_hash","avatar_path","profile_photo","ext"))
+    assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("mode,method,params,code,unknown",[
+    (41,"blocked.set",{"user_id":"20","blocked":True},"NETWORK",True),
+    (42,"blocked.list",{"limit":2},"NOT_SUPPORTED",False),
+    (43,"blocked.set",{"user_id":"20","blocked":True},"FORBIDDEN",False),
+    (40,"blocked.set",{"user_id":"100","blocked":True},"INVALID_PARAMS",False),
+])
+def test_user_list_wire_unknown_mutation_and_unrepresentable_peer_never_fake_success(core,mode,method,params,code,unknown):
+    core.initialize();start(core,mode=mode);before=len(core.all_events)
+    error=core.error(method,{"account_id":"a",**params})["data"]
+    assert error["code"]==code and (error.get("reason")=="outcome_unknown") is unknown
+    if unknown:
+        assert error["retry_safe"] is False
+        assert core.call("contacts.info",{"account_id":"a","user_id":"20"})["profile"]["is_blocked"] is True
+    assert len(core.all_events)==before
+    assert core.shutdown() == 0
+
+
+def test_user_list_wire_stop_drains_cancelled_native_read_and_invalidates_same_client_run_cursor(core):
+    core.initialize();start(core,mode=40)
+    p={"account_id":"a","limit":2};token=core.call("blocked.list",p)["next_cursor"]
+    core.stop("a");start(core,mode=44)
+    assert core.error("blocked.list",{**p,"cursor":token})["data"]["code"]=="INVALID_PARAMS"
+    request=core.send_request("blocked.list",p);assert core.call("ping")=={}
+    core.cancel(request);error=core.response(request)["error"]["data"]
+    assert error=={"code":"CANCELLED"}
+    core.stop("a")  # Actual held transport settles only on its original disconnect.
+    assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("core",["without-user-lists"],indirect=True)
+def test_exact_user_list_caps_gate_before_account_identity_or_native_lookup(core):
+    caps=core.initialize()["capabilities"];assert not caps.get("common_chats") and not caps.get("blocked")
+    for method,params,cap in [("contacts.common_chats",{"user_id":"invalid"},"common_chats"),
+        ("blocked.list",{},"blocked"),("blocked.set",{"user_id":"invalid","blocked":True},"blocked")]:
+        assert core.error(method,{"account_id":"missing",**params})["data"]=={"code":"NOT_SUPPORTED","capability":cap}
     assert core.shutdown() == 0

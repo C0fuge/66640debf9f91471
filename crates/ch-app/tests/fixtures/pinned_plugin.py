@@ -26,7 +26,13 @@ def finish(frame):
                    "width": 9007199254740993, "height": 2, "duration": 9007199254740993}}
     if params.get("topic_id") is not None:
         message["topic_id"] = params["topic_id"]
+    elif mode.startswith("navigation"):
+        message["topic_id"] = "topic"
     result = {"messages": [message], "next_cursor": "opaque-next"}
+    if mode == "navigation":
+        result["messages"].append({**message, "id": "uncached-pin"})
+    if mode == "navigation-many":
+        result = {"messages": [{**message, "id": "pin-" + str(index)} for index in range(params["limit"])], "next_cursor": None}
     if mode == "foreign-chat":
         message["chat_id"] = "foreign"
     elif mode == "foreign-topic":
@@ -61,7 +67,7 @@ def handle(frame):
         return
     if method == "initialize":
         write({"id": key, "result": {"api_version": "1.0.0", "plugin_version": "0.0.1",
-                "capabilities": {"pins.list": mode != "unsupported"}}})
+                "capabilities": {"pins.list": mode != "unsupported", "media.search": mode.startswith("navigation")}}})
     elif method == "account.start":
         record({"start": params["account_id"], "ghost": params["ghost"]})
         write({"id": key, "result": {}})
@@ -72,7 +78,7 @@ def handle(frame):
             pending.pop(request["id"], None)
             finish(request)
         write({"id": key, "result": {"messages": []}})
-    elif method == "pins.list":
+    elif method == "pins.list" or method == "media.search" and mode.startswith("navigation"):
         record({"method": method, "id": key, "params": params})
         if mode in ("hold", "hold-ignore-cancel"):
             pending[key] = frame

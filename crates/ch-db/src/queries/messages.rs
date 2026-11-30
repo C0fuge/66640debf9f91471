@@ -478,6 +478,18 @@ pub fn list_reactions(conn: &Connection, message_rowid: i64) -> Result<Vec<React
     )
 }
 
+/// Current reactions in reported order, bounded in SQL before allocation.
+/// Callers may request one extra row to detect an overflowing observation.
+pub fn list_reactions_bounded(conn: &Connection, message_rowid: i64, limit: u32) -> Result<Vec<ReactionRow>> {
+    collect(
+        conn,
+        "SELECT message_id, key, key_json, count, mine, my_count, position
+         FROM message_reaction WHERE message_id = ?1 ORDER BY position, key LIMIT ?2",
+        &[&message_rowid, &limit],
+        reaction_from_row,
+    )
+}
+
 /// Current reactions as wire DTOs.
 pub fn reactions_dto(conn: &Connection, message_rowid: i64) -> Result<Vec<Reaction>> {
     Ok(list_reactions(conn, message_rowid)?

@@ -71,10 +71,15 @@ let crowdedOutbox: OutboxItem[] = [], restoreCrowdedComposer: (() => void) | nul
 const cachedSearchCalls:CoreRequest[]=[],cachedOpenCalls:CoreRequest[]=[],cachedHistoryCalls:CoreRequest[]=[];
 let cachedSearchEnabled=false,searchCounter=0;
 let nextCachedSearch:"normal"|"hold"|"error"|"foreign"|"malformed"|"missingContext"="normal",releaseCachedSearch:(()=>void)|undefined;
-let nextCachedOpen:"normal"|"hold"|"error"|"missing"|"malformed"="normal",releaseCachedOpen:(()=>void)|undefined;
+let nextCachedOpen:"normal"|"hold"|"holdError"|"error"|"missing"|"malformed"="normal",releaseCachedOpen:(()=>void)|undefined;
 const searchGenerations=new Map<string,number>();
 interface SearchContext {thread:ThreadKey;query:string;zone:number;offset:number;generation:number;targets:Map<string,string>}
 const searchContexts=new Map<string,SearchContext>();
+interface PreviewContext {thread:ThreadKey;generation:number;targets:Map<string,string>}
+const previewContexts=new Map<string,PreviewContext>();
+let previewNavigationEnabled=false,previewCounter=0,nextPreviewProof:"normal"|"malformed"|"expired"="normal";
+type SavedCapability=NonNullable<PluginSummary["capabilities"]>[string]|undefined;
+let originalPreviewCapabilities:{pins:SavedCapability;media:SavedCapability}|null=null;
 function cachedRows(thread:ThreadKey){return records.get(thread.accountId)!.filter(row=>thread.topicId===null||row.topicId===thread.topicId);}
 function actualHistory(thread:ThreadKey,rows:Message[],target:string|null=null):HistoryPage {
   return {target,items:structuredClone(rows).map(message=>({kind:"message" as const,message})),moreOlder:target!==null,moreNewer:target!==null,
@@ -123,6 +128,19 @@ function pinnedPage(thread: ThreadKey, cursor: string | null): PinnedPage {
     message.mediaKind=message.attachment.kind;
   }
   return {thread:structuredClone(thread),items:[message],nextCursor:cursor===null?next:null};
+}
+function navigationPreviewPage(thread:ThreadKey):PinnedPage {
+  const rows=cachedRows(thread).filter(row=>row.messageId.startsWith("cached-")).slice(-2),token="preview-session-"+(++previewCounter);
+  previewContexts.set(token,{thread:structuredClone(thread),generation:searchGenerations.get(thread.accountId)??0,targets:new Map(rows.map(row=>[row.messageId,row.rowKey]))});
+  const items:PinnedPreview[]=rows.map(row=>({messageId:row.messageId,topicId:row.topicId,direction:row.direction,sentAt:row.sentAt,senderName:"Preview sender",
+    text:"Preview secret caption <literal> "+row.messageId,entities:[{type:"spoiler",offset:0,length:7}],mediaKind:"document",
+    attachment:{kind:"document",name:"private preview file.txt",mime:"text/plain",bytes:"7",width:null,height:null,durationSeconds:null,hasSpoiler:true},cachedContext:token}));
+  items.push({messageId:"uncached-preview",topicId:thread.topicId,direction:"in",sentAt:"0",senderName:null,text:"Remote-only preview",entities:[],mediaKind:null,attachment:null,cachedContext:null});
+  items.push({messageId:"old-fixture-preview",topicId:thread.topicId,direction:"in",sentAt:"0",senderName:null,text:"Old fixture without proof",entities:[],mediaKind:null,attachment:null});
+  const mode=nextPreviewProof;nextPreviewProof="normal";
+  if(mode==="expired")previewContexts.delete(token);
+  if(mode==="malformed"&&items[0])items[0].cachedContext=3 as unknown as string;
+  return {thread:structuredClone(thread),items,nextCursor:null};
 }
 async function topicMutation(request:CoreRequest,effect:()=>TopicSummary):Promise<TopicSummary>{
   const params=request.params as {thread:ThreadKey;actionContext:string};
@@ -231,7 +249,7 @@ const client: CoreClient = {
     const mode=nextMedia;nextMedia="normal";
     const cursor=JSON.stringify([params.thread,params.kind,params.query,"next"]);
     if(params.cursor!==null&&params.cursor!==cursor)throw {code:"invalid_request"};
-    const result:MediaSearchPage={thread:structuredClone(params.thread),kind:params.kind,query:params.query,
+    const result:MediaSearchPage=previewNavigationEnabled?{...navigationPreviewPage(params.thread),kind:params.kind,query:params.query}:{thread:structuredClone(params.thread),kind:params.kind,query:params.query,
       items:[{messageId:params.thread.accountId+(params.cursor===null?"-media-first":"-media-last"),topicId:params.thread.topicId,
         direction:"in",sentAt:"0",senderName:"Media sender",text:params.thread.accountId+" shared <script> & literal 😀"+(params.query??""),entities:[],
         mediaKind:params.kind==="link"?null:"document",attachment:params.kind==="link"?null:{kind:"document",name:"secret <media>.txt",
@@ -263,7 +281,7 @@ const client: CoreClient = {
   listPinnedMessages: async params => {
     pinnedCalls.push(structuredClone({method:"listPinnedMessages",params}));
     const mode=nextPinned;nextPinned="normal";
-    const page=pinnedPage(params.thread,params.cursor);
+    const page=previewNavigationEnabled?navigationPreviewPage(params.thread):pinnedPage(params.thread,params.cursor);
     if(mode==="hold")await new Promise<void>(resolve=>{releasePinned=resolve;});
     if(mode==="error")throw {code:"unavailable",message:"sensitive pinned fixture"};
     if(mode==="foreign")return {...page,thread:{...page.thread,accountId:"foreign"}};
@@ -352,14 +370,15 @@ const client: CoreClient = {
   },
   openCachedMessage:async params=>{
     cachedOpenCalls.push(structuredClone({method:"openCachedMessage",params}));const mode=nextCachedOpen;nextCachedOpen="normal";
-    const context=params.context?searchContexts.get(params.context):undefined;
+    const context=params.context?(searchContexts.get(params.context)??previewContexts.get(params.context)):undefined;
     const row=cachedRows(params.thread).find(item=>item.messageId===params.messageId);
     if(!context||JSON.stringify(context.thread)!==JSON.stringify(params.thread)||context.generation!==(searchGenerations.get(params.thread.accountId)??0)
       ||!row||context.targets.get(params.messageId)!==row.rowKey)throw {code:"conflict"};
     const rows=cachedRows(params.thread),index=rows.findIndex(item=>item.rowKey===row.rowKey);
     const result=actualHistory(params.thread,rows.slice(Math.max(0,index-20),index+21),params.messageId);
-    if(mode==="hold")await new Promise<void>(resolve=>{releaseCachedOpen=resolve;});
-    if(mode==="error")throw {code:"not_found",message:"private exact target"};
+    if(mode==="hold"||mode==="holdError")await new Promise<void>(resolve=>{releaseCachedOpen=resolve;});
+    if(context.generation!==(searchGenerations.get(params.thread.accountId)??0)||!cachedRows(params.thread).some(item=>item.messageId===params.messageId&&item.rowKey===row.rowKey))throw {code:"conflict"};
+    if(mode==="error"||mode==="holdError")throw {code:"not_found",message:"private exact target"};
     if(mode==="missing")return {...result,items:result.items.filter(item=>item.kind!=="message"||item.message.messageId!==params.messageId)};
     if(mode==="malformed")return {...result,ownerContext:null};
     return result;
@@ -368,6 +387,17 @@ const client: CoreClient = {
   getSettings: unused, saveSettings: unused, getAuthStep: unused, beginAuth: unused, submitAuth: unused, cancelAuth: unused,
 };
 Object.assign(window, { actionFixture: {
+  previewNavigation(enabled:boolean){
+    previewNavigationEnabled=enabled;previewContexts.clear();
+    if(enabled&&!originalPreviewCapabilities){originalPreviewCapabilities={pins:plugin.capabilities!["pins.list"],media:plugin.capabilities!["media.search"]};plugin.capabilities!["pins.list"]=true;plugin.capabilities!["media.search"]=true;}
+    if(!enabled&&originalPreviewCapabilities){
+      if(originalPreviewCapabilities.pins===undefined)delete plugin.capabilities!["pins.list"];else plugin.capabilities!["pins.list"]=originalPreviewCapabilities.pins;
+      if(originalPreviewCapabilities.media===undefined)delete plugin.capabilities!["media.search"];else plugin.capabilities!["media.search"]=originalPreviewCapabilities.media;
+      originalPreviewCapabilities=null;
+    }
+    listeners.forEach(listener=>listener({kind:"inventory"}));
+  },
+  nextPreviewProof(mode:typeof nextPreviewProof){nextPreviewProof=mode;},
   topicManagementCalls:()=>topicManagementCalls,topicProofCount:()=>topicProofCounter,
   nextTopicMutation(mode:typeof nextTopicMutation){nextTopicMutation=mode;},releaseTopicMutation(){releaseTopicMutation?.();releaseTopicMutation=undefined;},
   topicProofsEnabled(value:boolean){topicProofsEnabled=value;},

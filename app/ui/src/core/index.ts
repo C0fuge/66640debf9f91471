@@ -205,6 +205,7 @@ export interface PinnedPreview {
   messageId: string; topicId: string | null; direction: "in" | "out"; sentAt: Millis;
   senderName: string | null; text: string | null; entities: TextEntity[];
   mediaKind: string | null; attachment: Attachment | null;
+  cachedContext?: string | null;
 }
 export interface PinnedPage { thread: ThreadKey; items: PinnedPreview[]; nextCursor: string | null }
 

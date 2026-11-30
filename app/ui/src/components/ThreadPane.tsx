@@ -19,6 +19,7 @@ import { SharedMediaPanel } from "./thread/SharedMediaPanel";
 import { mediaKinds } from "./thread/sharedMedia";
 import { PinnedPanel } from "./thread/PinnedPanel";
 import { CachedSearchPanel } from "./thread/CachedSearchPanel";
+import { previewNavigation } from "./thread/previewNavigation";
 import { ProfileCard, profileAvailable } from "./profiles/ProfileCard";
 import { senderSelection } from "./profiles/profileRead";
 import "./thread.css";
@@ -94,7 +95,10 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const [cachedFocus, setCachedFocus] = useState(false);
   const focusRow = useRef<string | null>(null);
   const navigationEpoch = useRef(0);
-  useEffect(() => () => { ++navigationEpoch.current; }, []);
+  const previewNav=useMemo(()=>previewNavigation(client,thread),[client,threadId(thread)]);
+  const [,renderPreview]=useState(0);
+  useEffect(()=>previewNav.subscribe(()=>renderPreview(value=>value+1)),[previewNav]);
+  useEffect(() => () => { ++navigationEpoch.current;previewNav.invalidate(); }, [previewNav]);
   function beginNavigation(active: () => boolean = () => true) {
     const epoch = ++navigationEpoch.current;
     return () => active() && epoch === navigationEpoch.current;
@@ -226,6 +230,16 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
     latestLimit.current = pageSize;
     setPage(next);
   }
+  function openPreview(source:"pins"|"media",messageId:string,context:string,active:()=>boolean):Promise<string|null>{
+    if(reads.busy||!reads.subscribed||previewNav.busy()||typeof client.openCachedMessage!=="function")return Promise.resolve(null);
+    const current=beginNavigation(active);
+    return previewNav.open(messageId,context,current,next=>{
+      // Remove the modal and adopt its real target in one parent update, before
+      // the History layout effect focuses the target outside the old modal.
+      if(source==="pins")setPinned(false);else setSharedMediaOpen(false);
+      showCachedMessage(next);
+    });
+  }
   function clearSearchHighlight() {
     ++navigationEpoch.current;
     focusRow.current = null; setPage(current => current?.target ? { ...current, target: null } : current);
@@ -343,7 +357,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
       <button type="button" className="thread-action" onClick={refresh} disabled={reads.busy || !reads.subscribed}>{t("Refresh")}</button>
     </header>
     {typeof client.search === "function" && typeof client.openCachedMessage === "function" && <CachedSearchPanel client={client} thread={thread}
-      visible={searchOpen} historyBusy={reads.busy || !reads.subscribed} beginNavigation={beginNavigation}
+      visible={searchOpen} historyBusy={reads.busy || !reads.subscribed || previewNav.busy()} beginNavigation={beginNavigation}
       opened={showCachedMessage} clearHighlight={clearSearchHighlight} close={() => setSearchOpen(false)} />}
     {cachedFocus && <div className="thread-status" role="status"><span>{t("Viewing a saved message. History gaps may remain.")}</span>
       <button type="button" disabled={reads.busy || !reads.subscribed} onClick={() => reads.run(async active => {
@@ -394,9 +408,11 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
       available={canReadProfile && profileCurrent && reads.subscribed} close={() => setProfile(null)} />}
     {membersOpen && <MembersPanel client={client} thread={{ ...thread, topicId: null }} account={account} plugin={plugin} title={chat.title}
       available={canReadMembers} close={() => setMembersOpen(false)} />}
-    {sharedMediaOpen && <SharedMediaPanel client={client} thread={thread} account={account} plugin={plugin} title={chat.title}
-      available={canSearchMedia} close={() => setSharedMediaOpen(false)} />}
-    {pinned && <PinnedPanel client={client} thread={thread} available={canReadPins} close={() => setPinned(false)} />}
+    <SharedMediaPanel client={client} thread={thread} account={account} plugin={plugin} title={chat.title} visible={sharedMediaOpen}
+      available={canSearchMedia} navigationBusy={previewNav.busy()} historyReady={reads.subscribed&&!reads.busy}
+      openSaved={(id,context,current)=>openPreview("media",id,context,current)} close={() => setSharedMediaOpen(false)} />
+    <PinnedPanel client={client} thread={thread} visible={pinned} available={canReadPins} navigationBusy={previewNav.busy()}
+      historyReady={reads.subscribed&&!reads.busy} openSaved={(id,context,current)=>openPreview("pins",id,context,current)} close={() => setPinned(false)} />
     {poll && <PollPanel selection={poll} client={client} plugin={plugin} close={() => setPoll(null)} />}
     {media && <MediaJobsPanel selection={media} client={client} plugin={plugin} account={account} mediaAccess={mediaAccess}
       changed={mediaChanged} close={() => setMedia(null)} />}

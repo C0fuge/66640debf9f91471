@@ -46,6 +46,8 @@ class Stub:
         self.messages[101] = row(101, media=tl.MessageMediaPhoto(photo=photo(), spoiler=True))
         self.topic_records = {(8, tid): self.topic_record(8, tid, title="General" if tid == 1 else "Before") for tid in (1, 50)}
         self.topic_next = 500
+        self.blocked_ids = [17, 18, 19, 2**40]
+        self.blocked_flags = {uid: True for uid in self.blocked_ids}
 
     @staticmethod
     def topic_record(cid, tid, *, title="Before", color=0x6FB9F0, icon=None):
@@ -112,6 +114,8 @@ class Stub:
             asyncio.get_running_loop().call_later(.15, self._lost.set_result, None)
 
     async def get_input_entity(self, chat):
+        if self.mode >= 40 and isinstance(chat,tl.PeerUser) and type(chat.user_id) is int and 0 < chat.user_id < 2**63:
+            return tl.InputPeerUser(chat.user_id,0)
         if chat in (tl.PeerUser(17), tl.PeerUser(18), tl.PeerUser(100), tl.PeerUser(2**40)):
             return tl.InputPeerUser(chat.user_id, 0)
         if chat == tl.PeerChannel(8):
@@ -194,7 +198,31 @@ class Stub:
                            status=tl.UserStatusRecently())
             full = tl.UserFull(user_id, tl.PeerSettings(), tl.PeerNotifySettings(), 2,
                               about=f"Literal <profile> 😀 · fixture {self.mode}", birthday=tl.Birthday(29, 2), profile_photo=tl.PhotoEmpty(1))
+            if self.mode >= 40:
+                full.blocked = self.blocked_flags.get(user_id, False)
             return tl.users.UserFull(full, [], [user])
+        if isinstance(req, functions.messages.GetCommonChatsRequest):
+            assert isinstance(req.user_id,tl.InputUser) and req.max_id == 0
+            chats = [tl.Chat(7,"Literal <common> 😀",tl.ChatPhotoEmpty(),3,NOW,1),
+                tl.Channel(8,"Mutual forum",tl.ChatPhotoEmpty(),NOW,megagroup=True,forum=True)]
+            return tl.messages.ChatsSlice(100,chats[:req.limit])
+        if isinstance(req, functions.contacts.GetBlockedRequest):
+            assert req.my_stories_from is None
+            if self.mode == 44:
+                await self.disconnected  # Original native transport settles at disconnect.
+            ids = self.blocked_ids[req.offset:req.offset+req.limit]
+            peers = [tl.PeerBlocked(tl.PeerUser(uid),NOW) for uid in ids]
+            if self.mode == 42 and peers: peers[0].peer_id = tl.PeerChannel(8)
+            users = [tl.User(uid,first_name=f"Blocked fixture {uid}",access_hash=987654321,bot=uid==19) for uid in ids]
+            return tl.contacts.BlockedSlice(len(self.blocked_ids),peers,[],users)
+        if isinstance(req,(functions.contacts.BlockRequest,functions.contacts.UnblockRequest)):
+            assert isinstance(req.id,tl.InputPeerUser) and req.my_stories_from is None
+            if self.mode == 43: raise errors.ChatAdminRequiredError(req)
+            value = isinstance(req,functions.contacts.BlockRequest)
+            self.blocked_flags[req.id.user_id] = value
+            self.blocked_ids = [uid for uid in self.blocked_ids if uid != req.id.user_id]
+            if value: self.blocked_ids.insert(0,req.id.user_id)
+            return self.mode != 41
         if isinstance(req, functions.messages.GetPeerDialogsRequest):
             assert req.peers == [target]
             raw = tl.Dialog(PEER, 10, 2, 4, 0, 0, 0, 0, tl.PeerNotifySettings(), **self.dialog_flags)
