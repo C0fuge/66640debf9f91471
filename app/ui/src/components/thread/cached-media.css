@@ -6,6 +6,7 @@
 .cached-media-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 18px 14px; overflow-wrap: anywhere; }
 .cached-media-body p { color: var(--muted); line-height: 1.45; }
 .cached-media-body :is(img,video) { display: block; max-width: 100%; max-height: min(65dvh,640px); margin-inline: auto; object-fit: contain; }
+.cached-media-body video { width: 100%; min-height: 160px; }
 .cached-media-body audio { display: block; width: 100%; min-width: 0; }
 .cached-media-viewer button { color: var(--text); background: var(--control-bg); border: 1px solid var(--control-border); border-radius: 7px; padding: 8px 12px; }
 .cached-media-viewer button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }

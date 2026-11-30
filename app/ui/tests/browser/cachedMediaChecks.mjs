@@ -40,6 +40,15 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
       assert.equal(request.selection.ownerContext.accountId,"Alpha");assert.match(request.selection.ownerContext.contextToken,/^[a-f0-9]{32}$/);
       assert.equal((await dialog().textContent()).includes("ch-media:"),false);assert.equal((await dialog().textContent()).includes("blob:"),false);assert.equal(await dialog().locator('script,iframe,a').count(),0);
       if(kind!=="image"){assert.equal(await dialog().locator(tag).getAttribute('autoplay'),null);assert.equal(await dialog().locator(tag).evaluate(element=>element.controls&&element.paused),true,"native player controls do not autoplay");}
+      if(kind==="video"){
+        const video=dialog().locator('video');
+        assert.equal(await video.evaluate(element=>{const box=element.getBoundingClientRect();return box.width>=240&&box.height>=160;}),true,
+          "even a tiny saved video has room for usable native player controls");
+        await video.evaluate(element=>{element.dataset.fixturePlayed="false";element.addEventListener('playing',()=>{element.dataset.fixturePlayed="true";},{once:true});});
+        await video.focus();assert.equal(await video.evaluate(element=>document.activeElement===element),true);
+        await page.keyboard.press('Space');await page.waitForFunction(()=>document.querySelector('.cached-media-viewer video')?.dataset.fixturePlayed==="true");
+        await video.evaluate(element=>element.pause());
+      }
       assert.deepEqual(await snapshot(),original);if(screenshotDir)await page.screenshot({path:join(screenshotDir,`cached-${kind}-synthetic-desktop.png`),fullPage:true});
       const count=(await closes()).length;await close();await page.waitForFunction(count=>window.actionFixture.viewerCloses().length===count+1,count);assert.equal(await page.evaluate(()=>window.actionFixture.viewerLive()),0);
     }
