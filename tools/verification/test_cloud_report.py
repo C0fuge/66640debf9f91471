@@ -91,6 +91,18 @@ class ReportTests(unittest.TestCase):
         self.assertIn("tests/test_example.py::actual_case", data["errorExcerpt"])
         self.assertLess(len(data["errorExcerpt"]), 300)
 
+    def test_node_assertion_keeps_callsite_before_large_object_dump(self):
+        data = report.evidence("setup output\n" * 1000
+            + "AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:\n"
+            + "+ actual - expected\n+ appended intent\n" + "unchanged draft\n" * 100
+            + "    at checkPacks (file:///fixture/packs.mjs:69:299)\n"
+            + "  actual: {\n" + "      error: null,\n" * 1000)
+        self.assertIn("AssertionError", data["errorExcerpt"])
+        self.assertIn("packs.mjs:69:299", data["errorExcerpt"])
+        self.assertIn("appended intent", data["errorExcerpt"])
+        self.assertNotIn("error: null", data["errorExcerpt"])
+        self.assertLessEqual(len(data["errorExcerpt"].splitlines()), 24)
+
     def test_real_archive_headers_are_checked_without_extraction(self):
         self.assertEqual(len(report.binaries(archive())), 2)
         for data in (archive(("ch",)), archive(machine=183), archive(link=True),

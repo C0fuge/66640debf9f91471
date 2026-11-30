@@ -35,6 +35,19 @@ def clean(text: str) -> str:
 def evidence(text: str) -> dict:
     lines = clean(text).splitlines()
     summaries = [line.strip()[:220] for line in lines if SUMMARY.search(line)]
+    # Node's object dumps contain ordinary `error: null` fields. Preserve the
+    # assertion and callsite before those fields can consume the excerpt budget.
+    assertions = [i for i, line in enumerate(lines) if line.startswith("AssertionError")]
+    if assertions:
+        start = assertions[0]
+        stack = next((i for i in range(start + 1, len(lines))
+                      if re.match(r"^\s+at .+\.(?:mjs|[cm]?js|tsx?):\d+", lines[i])), None)
+        excerpt_lines = lines[start:start + 18]
+        if stack is not None:
+            excerpt_lines += [line for line in lines[stack:stack + 3]
+                              if re.match(r"^\s+at ", line)]
+        return {"summaries": summaries[:100],
+                "errorExcerpt": "\n".join(line[:240] for line in excerpt_lines)[:3000]}
     selected = set()
     anchors = [i for i, line in enumerate(lines) if re.search(
         r"^\s*(?:FAILED |error(?: TS\d+|\[E\d+\])?:|thread .* panicked|##\[error\])|\berror TS\d+:", line)]
