@@ -335,11 +335,28 @@ pub fn delete_conversation(conn: &Connection, id: i64) -> Result<bool> {
 
 // ---- folder --------------------------------------------------------------------------------
 
-const FOLDER_COLS: &str = "id, account_id, folder_id, title, emoticon, position, rules_json, is_shared, ext_json, updated_at";
+const FOLDER_COLS: &str = "id, account_id, folder_id, title, emoticon, position, rules_json, is_shared, ext_json, updated_at, kind, matching, share_known";
 
 fn folder_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<FolderRow> {
     let rules: Option<Json<_>> = r.get(6)?;
     let ext: Option<Json<_>> = r.get(8)?;
+    let shared: i64 = r.get(7)?;
+    let known: i64 = r.get(12)?;
+    let is_shared = match (known, shared) {
+        (0, 0 | 1) => None,
+        (1, 0) => Some(false),
+        (1, 1) => Some(true),
+        _ => {
+            return Err(rusqlite::Error::FromSqlConversionFailure(
+                if matches!(known, 0 | 1) { 7 } else { 12 },
+                rusqlite::types::Type::Integer,
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Invalid folder sharing flag",
+                )),
+            ));
+        }
+    };
     Ok(FolderRow {
         id: r.get(0)?,
         account_id: r.get(1)?,
@@ -348,20 +365,23 @@ fn folder_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<FolderRow> {
         emoticon: r.get(4)?,
         position: r.get(5)?,
         rules: rules.map(|j| j.0),
-        is_shared: r.get(7)?,
+        is_shared,
         ext: ext.map(|j| j.0),
         updated_at: r.get(9)?,
+        kind: r.get::<_, String>(10)?.into(),
+        matching: r.get::<_, String>(11)?.into(),
     })
 }
 
 /// Insert or replace a folder's fields by `(account_id, folder_id)`. Returns the rowid.
 pub fn upsert_folder(conn: &Connection, f: &FolderRow) -> Result<i64> {
     conn.prepare_cached(
-        "INSERT INTO folder (account_id, folder_id, title, emoticon, position, rules_json, is_shared, ext_json, updated_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+        "INSERT INTO folder (account_id, folder_id, title, emoticon, position, rules_json, is_shared, ext_json, updated_at, kind, matching, share_known)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
          ON CONFLICT(account_id, folder_id) DO UPDATE SET title=excluded.title, emoticon=excluded.emoticon,
            position=excluded.position, rules_json=excluded.rules_json, is_shared=excluded.is_shared,
-           ext_json=excluded.ext_json, updated_at=excluded.updated_at",
+           ext_json=excluded.ext_json, updated_at=excluded.updated_at,
+           kind=excluded.kind, matching=excluded.matching, share_known=excluded.share_known",
     )?
     .execute(params![
         f.account_id,
@@ -370,9 +390,12 @@ pub fn upsert_folder(conn: &Connection, f: &FolderRow) -> Result<i64> {
         f.emoticon,
         f.position,
         json_opt(&f.rules)?,
-        f.is_shared,
+        f.is_shared.unwrap_or(false),
         json_opt(&f.ext)?,
-        f.updated_at
+        f.updated_at,
+        f.kind.as_str(),
+        f.matching.as_str(),
+        f.is_shared.is_some()
     ])?;
     Ok(opt(
         conn,

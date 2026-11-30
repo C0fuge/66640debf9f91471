@@ -27,7 +27,7 @@ from .errors import (
 )
 from .registry import API_VERSION, DEFAULT_TIMEOUT_SECONDS, EVENTS, METHODS
 from .transport import Connection, RequestContext, _current, current_request, open_stdio
-from .wire import DecodeError, from_wire, to_wire
+from .wire import DecodeError, _folder_payload, from_wire, to_wire
 
 __all__ = ["Account", "AuthFlow", "Plugin", "method", "progress"]
 
@@ -292,7 +292,7 @@ class Account(EventEmitters):
             await self._accepted_ev.wait()
             if self._stopped:
                 return
-        await self.plugin._send_event(name, to_wire(event), ack)
+        await self.plugin._send_event(name, to_wire(_folder_payload(event, type(event))), ack)
 
     def emit_nowait(self, event: Any) -> None:
         """Thread-safe fire-and-forget :meth:`emit` (notification)."""
@@ -593,16 +593,17 @@ class Plugin:
             return await self._builtin_auth(m, account, params)
         if handler_attr is None:  # declared capability without handler is caught at init
             raise NotSupported(f"{m} is not implemented", capability=info.capability if info else None)
-        return await self._call(getattr(self, handler_attr), account, params)
+        return await self._call(getattr(self, handler_attr), account, params, info.result if info else None)
 
-    async def _call(self, fn: Callable[..., Any], account: Account | None, params: Any) -> dict[str, Any]:
+    async def _call(self, fn: Callable[..., Any], account: Account | None, params: Any,
+                    result_type: type | None = None) -> dict[str, Any]:
         if inspect.iscoroutinefunction(fn):
             res = await fn(account, params)
         else:
             res = await asyncio.to_thread(fn, account, params)
             if inspect.isawaitable(res):
                 res = await res
-        out = to_wire(res) if res is not None else {}
+        out = to_wire(_folder_payload(res, result_type)) if res is not None else {}
         return out
 
     @staticmethod
@@ -729,7 +730,7 @@ class Plugin:
             while acc._queued:
                 e = acc._queued.pop(0)
                 if acc.running:
-                    await self._send_event(_EVENT_NAMES[type(e)], to_wire(e), False)
+                    await self._send_event(_EVENT_NAMES[type(e)], to_wire(_folder_payload(e, type(e))), False)
             acc._accepted = True
             acc._accepted_ev.set()
 

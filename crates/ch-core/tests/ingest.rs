@@ -5,7 +5,7 @@ mod common;
 
 use ch_core::ingest::{Change, ChatFlags, IngestError, IngestOptions, LocalEcho};
 use ch_db::SearchQuery;
-use ch_protocol::dto::{Draft, ReactionKey};
+use ch_protocol::dto::{Draft, FolderKind, FolderMatching, ReactionKey};
 use common::*;
 use serde_json::json;
 
@@ -1108,4 +1108,89 @@ fn folders_wholesale_omitted_or_empty_chat_ids_clear_only_their_explicit_source(
         assert!(!ch_db::folder_members(db.conn(), "fake", "f1").unwrap()
             .contains(&("fake".into(), "shared".into())));
     }
+}
+
+#[test]
+fn folder_definition_snapshots_preserve_null_unknown_literals_and_source_boundaries() {
+    let ing = fake();
+    let db = ing.db();
+    let first = json!({"account_id":"fake","folders":[
+        {"id":"0","title":"","kind":"default","matching":"telegram","is_shared":null,
+         "chat_ids":["explicit"],"rules":{"exclude_muted":true},"ext":{"observed":true}},
+        {"id":"other","title":"Other","is_shared":true}
+    ]});
+    ing.apply("fake", ev("folders.synced", first.clone())).unwrap();
+    let initial = ch_db::get_folder(db.conn(), "fake", "0").unwrap().unwrap();
+    assert_eq!(initial.kind, FolderKind::Default);
+    assert_eq!(initial.matching, FolderMatching::Telegram);
+    assert_eq!(initial.is_shared, None);
+    assert!(initial.title.is_empty(), "observed empty native title is not a fabricated Inbox label");
+    let before = dump(db);
+    assert!(ing.apply("fake", ev("folders.synced", first)).unwrap().is_noop());
+    assert_eq!(dump(db), before);
+    ch_db::set_chat_platform_folders(db.conn(), "fake", "chat-only", &["0".into()]).unwrap();
+    ch_db::set_folder_chat(db.conn(), "fake", "0", "fake", "local-only", true).unwrap();
+    for (kind, matching, sharing) in [
+        ("chatlist", "telegram", json!(true)),
+        ("custom", "generic", json!(false)),
+        ("future-kind", "future-matcher", json!(null)),
+    ] {
+        let observed = json!({"account_id":"fake","folders":[
+            {"id":"0","title":"Literal <folder>","kind":kind,"matching":matching,"is_shared":sharing,"chat_ids":["explicit"]},
+            {"id":"other","title":"Other","is_shared":true}
+        ]});
+        ing.apply("fake", ev("folders.synced", observed)).unwrap();
+        let row = ch_db::get_folder(db.conn(), "fake", "0").unwrap().unwrap();
+        assert_eq!(row.id, initial.id);
+        assert_eq!(row.kind.as_str(), kind);
+        assert_eq!(row.matching.as_str(), matching);
+        assert_eq!(row.is_shared, sharing.as_bool());
+        assert!(row.rules.is_none() && row.ext.is_none(), "Folder fields replace wholesale");
+        assert_eq!(ch_db::folder_chats(db.conn(), "fake", "0").unwrap(), [("fake".to_owned(), "explicit".to_owned())]);
+        assert_eq!(ch_db::folder_members(db.conn(), "fake", "0").unwrap(), [
+            ("fake".to_owned(), "chat-only".to_owned()), ("fake".to_owned(), "explicit".to_owned()), ("fake".to_owned(), "local-only".to_owned()),
+        ]);
+    }
+    // Old input omits the new fields: defaults stay compatible. Omitted chat_ids
+    // clears only that exact Folder contribution, never chat/local evidence.
+    let omitted = json!({"account_id":"fake","folders":[
+        {"id":"0","title":"Ordinary"},{"id":"other","title":"Other","is_shared":true}
+    ]});
+    ing.apply("fake", ev("folders.synced", omitted.clone())).unwrap();
+    let row = ch_db::get_folder(db.conn(), "fake", "0").unwrap().unwrap();
+    assert_eq!(row.id, initial.id);
+    assert_eq!(row.kind, FolderKind::Custom);
+    assert_eq!(row.matching, FolderMatching::Generic);
+    assert_eq!(row.is_shared, Some(false));
+    assert!(ch_db::folder_chats(db.conn(), "fake", "0").unwrap().is_empty());
+    assert_eq!(ch_db::folder_members(db.conn(), "fake", "0").unwrap(), [
+        ("fake".to_owned(), "chat-only".to_owned()), ("fake".to_owned(), "local-only".to_owned()),
+    ]);
+    let before = dump(db);
+    assert!(ing.apply("fake", ev("folders.synced", omitted)).unwrap().is_noop());
+    assert_eq!(dump(db), before);
+}
+
+#[test]
+fn failed_later_folder_snapshot_rolls_back_definition_and_all_membership_changes() {
+    let ing = fake();
+    let db = ing.db();
+    ing.apply("fake", ev("folders.synced", json!({"account_id":"fake","folders":[
+        {"id":"kept","title":"Before","kind":"chatlist","matching":"telegram","is_shared":null,"chat_ids":["before"]}
+    ]}))).unwrap();
+    ch_db::set_chat_platform_folders(db.conn(), "fake", "chat-only", &["kept".into()]).unwrap();
+    ch_db::set_folder_chat(db.conn(), "fake", "kept", "fake", "local-only", true).unwrap();
+    db.conn().execute_batch("CREATE TRIGGER reject_folder_snapshot BEFORE INSERT ON folder
+        WHEN NEW.folder_id='reject' BEGIN SELECT RAISE(ABORT,'synthetic folder write refusal'); END;").unwrap();
+    let before = dump(db);
+    let failed = ing.apply("fake", ev("folders.synced", json!({"account_id":"fake","folders":[
+        {"id":"kept","title":"Changed","kind":"custom","matching":"generic","is_shared":true,"chat_ids":["changed"]},
+        {"id":"reject","title":"Must rollback"}
+    ]})));
+    assert!(failed.is_err());
+    assert_eq!(dump(db), before, "the real writer transaction rolls back all earlier row/source edits");
+    let row = ch_db::get_folder(db.conn(), "fake", "kept").unwrap().unwrap();
+    assert_eq!(row.is_shared, None);
+    assert_eq!(row.kind, FolderKind::Chatlist);
+    assert!(ch_db::get_folder(db.conn(), "fake", "reject").unwrap().is_none());
 }

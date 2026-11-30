@@ -20,6 +20,7 @@
 mod local;
 mod owned_actions;
 mod owned_metadata;
+mod owned_folders;
 pub mod merge;
 
 use std::sync::Arc;
@@ -34,6 +35,7 @@ use rusqlite::Connection;
 pub use local::{ChatFlags, LocalEcho};
 pub use owned_actions::{MessageActionEffect, MessageActionTarget};
 pub use owned_metadata::{MessageMetadataApplied, MessageMetadataEffect, MessageMetadataTarget};
+pub use owned_folders::{FolderSnapshot,folder_snapshot,validate_folder_definitions};
 
 /// What ingest should do beyond the bare DTO rules. Each maps to a user setting.
 #[derive(Clone)]
@@ -1047,6 +1049,8 @@ impl Ingest {
                 emoticon: f.emoticon.clone(),
                 position: f.position.map(|p| p as i64),
                 rules: f.rules.clone(),
+                kind: f.kind.clone(),
+                matching: f.matching.clone(),
                 is_shared: f.is_shared,
                 ext: f.ext.clone(),
                 updated_at: now,

@@ -20,6 +20,7 @@ pub(crate) struct Service {
     core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,
     slots:Arc<Semaphore>,state:Mutex<State>,stop:CancellationToken,
     topic_cursors:Mutex<topic_picker::Cursors>,
+    folder_contexts:Mutex<chat_folders::Contexts>,
     user_controls:Arc<Mutex<contacts_controls::Registry>>,
     account_sessions:Arc<Mutex<account_sessions::Controls>>,
     sticker_favorites:Arc<Mutex<sticker_favorites::Controls>>,
@@ -29,6 +30,7 @@ pub(crate) struct Service {
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    Folders(Box<chat_folders::FolderJob>),
     StickerFavorite(Box<sticker_favorites::Job>),
     MessageExtra(Box<contacts_controls::bot_reads::message_extras::Job>),
     BotRead(Box<contacts_controls::bot_reads::Job>),
@@ -86,12 +88,13 @@ fn previews(scope:&Thread,messages:Vec<ch_protocol::dto::Message>)->Result<Vec<V
 }
 impl Service {
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>)->Arc<Self> {
-        Arc::new(Self {core,db,directory,slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),topic_actions:Arc::default(),
+        Arc::new(Self {core,db,directory,slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),topic_actions:Arc::default(),
             cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),sticker_favorites:Arc::default(),bot_reads:Arc::default(),history,replies,
             #[cfg(test)] checkpoint:Arc::default()})
     }
     pub(crate) fn close(&self) {
         self.state.lock().unwrap_or_else(|e|e.into_inner()).closed=true;self.stop.cancel();
+        self.folder_contexts.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.topic_cursors.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.topic_actions.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner()).clear();
@@ -132,6 +135,7 @@ impl Service {
             state.tasks.retain(|task|!task.is_finished());
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
+                    Job::Folders(job)=>service.folders_work(*job,life).await,
                     Job::MessageExtra(job)=>service.message_extra_work(*job,life).await,
                     Job::BotRead(job)=>service.bot_read_work(*job,life).await,
                     Job::AccountSessions(job)=>service.account_sessions_work(*job,life).await,
@@ -254,6 +258,9 @@ mod shared_media;
 
 #[path="members.rs"]
 mod members;
+
+#[path="chat_folders.rs"]
+mod chat_folders;
 
 #[path="topic_picker.rs"]
 mod topic_picker;

@@ -1,7 +1,7 @@
 //! Numbered, idempotent migrations stamped into `PRAGMA user_version`.
 //!
-//! Each migration is one SQL file in `migrations/` whose statements are all `IF NOT EXISTS`, so
-//! re-running one against a database that already has its objects is harmless. Each runs in its
+//! Each migration is one SQL file in `migrations/`. Earlier object-creation statements use
+//! `IF NOT EXISTS`; additive column alterations run once, guarded by the version. Each runs in its
 //! own transaction together with the `user_version` bump: a crash leaves the database at a whole
 //! version. [`fixups`] runs on every open and is idempotent (add-missing-column style repairs).
 
@@ -80,6 +80,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 12,
         name: "0012_reference_delete_clock",
         sql: include_str!("../migrations/0012_reference_delete_clock.sql"),
+    },
+    Migration {
+        version: 13,
+        name: "0013_folder_definition",
+        sql: include_str!("../migrations/0013_folder_definition.sql"),
     },
 ];
 

@@ -203,6 +203,26 @@ pub struct Draft {
 // ---- dto/folder.json ----
 
 str_enum! {
+    FolderKind {
+    Custom = "custom",
+    Default = "default",
+    Chatlist = "chatlist",
+    }
+}
+impl Default for FolderKind {fn default()->Self {Self::Custom}}
+str_enum! {
+    FolderMatching {
+    Generic = "generic",
+    Telegram = "telegram",
+    }
+}
+impl Default for FolderMatching {fn default()->Self {Self::Generic}}
+fn folder_kind_is_default(value:&FolderKind)->bool {matches!(value,FolderKind::Custom)}
+fn folder_matching_is_default(value:&FolderMatching)->bool {matches!(value,FolderMatching::Generic)}
+// Serde's omitted-field default has the exact field type; explicit null remains None.
+fn folder_shared_default()->Option<bool> {false.into()}
+
+str_enum! {
     FolderIncludeKind {
     Contacts = "contacts",
     NonContacts = "non_contacts",
@@ -234,10 +254,14 @@ pub struct FolderRules {
     pub pinned_chat_ids: Option<Vec<Id>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Folder {
     pub id: Id,
     pub title: String,
+    #[serde(default, skip_serializing_if = "folder_kind_is_default")]
+    pub kind: FolderKind,
+    #[serde(default, skip_serializing_if = "folder_matching_is_default")]
+    pub matching: FolderMatching,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emoticon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -247,10 +271,17 @@ pub struct Folder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<FolderRules>,
     /// Default: false.
-    #[serde(default)]
-    pub is_shared: bool,
+    #[serde(default = "folder_shared_default")]
+    pub is_shared: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ext: Option<Ext>,
+}
+
+impl Default for Folder {
+    fn default()->Self {
+        Self {id:Id::default(),title:String::new(),kind:FolderKind::Custom,matching:FolderMatching::Generic,
+            emoticon:None,position:None,chat_ids:None,rules:None,is_shared:Some(false),ext:None}
+    }
 }
 
 // ---- dto/member.json ----

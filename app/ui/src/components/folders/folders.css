@@ -1,0 +1,8 @@
+.chat-folders { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+.chat-folders > button { flex: none; max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-cache-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; color: var(--muted); font-size: 11px; }
+.folder-cache-controls button { padding: 5px 7px; border: 1px solid var(--control-border); border-radius: 5px; background: var(--selected); color: var(--text); font-size: 11px; }
+.folder-cache-controls button:disabled,.chat-folders button:disabled { opacity: .55; }
+.folder-local-status { flex: none; max-height: 25%; overflow: auto; padding: 0 15px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.folder-local-status p { margin: 7px 0; }
+.chat-folders button:focus-visible,.folder-cache-controls button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }

@@ -144,7 +144,7 @@ pub struct ConversationRow {
 }
 
 /// `folder` row. `account_id == ""` is a local (cross-platform) folder.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct FolderRow {
     pub id: i64,
     pub account_id: String,
@@ -153,9 +153,30 @@ pub struct FolderRow {
     pub emoticon: Option<String>,
     pub position: Option<i64>,
     pub rules: Option<FolderRules>,
-    pub is_shared: bool,
+    pub kind: FolderKind,
+    pub matching: FolderMatching,
+    pub is_shared: Option<bool>,
     pub ext: Option<Ext>,
     pub updated_at: Millis,
+}
+
+impl Default for FolderRow {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            account_id: String::new(),
+            folder_id: String::new(),
+            title: String::new(),
+            emoticon: None,
+            position: None,
+            rules: None,
+            kind: FolderKind::Custom,
+            matching: FolderMatching::Generic,
+            is_shared: Some(false),
+            ext: None,
+            updated_at: 0,
+        }
+    }
 }
 
 impl FolderRow {

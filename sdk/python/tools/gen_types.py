@@ -179,7 +179,17 @@ class Gen:
             t, nullable = self.prop_type(pfile, ps)
             attr = pname + "_" if keyword.iskeyword(pname) else pname
             assert attr == pname, f"keyword field {pname} in {cls}"
-            if pname in req and not all_optional:
+            if ps.get("x-wire-preserve-null"):
+                assert (file, name, pname) == ("dto/folder.json", "Folder", "is_shared")
+                assert nullable and t == "bool" and ps.get("default") is False and not all_optional
+                lines.append(f'    {pname}: bool | None = field(default=False, metadata={{"wire_null": True}})')
+            elif (file, name, pname) in {
+                ("dto/folder.json", "Folder", "kind"),
+                ("dto/folder.json", "Folder", "matching"),
+            }:
+                enum_type = "FolderKind" if pname == "kind" else "FolderMatching"
+                lines.append(f"    {pname}: {t} = {enum_type}.{ps['default'].upper()}")
+            elif pname in req and not all_optional:
                 lines.append(f"    {pname}: {t}")
             elif not nullable and t in ("bool", "int") and not all_optional and "default" in ps:
                 lines.append(f"    {pname}: {t} = {ps['default']!r}")
@@ -239,7 +249,7 @@ def types_module() -> str:
     body = (
         HEADER
         + "from __future__ import annotations\n\n"
-        + "from dataclasses import dataclass\nfrom datetime import datetime\nfrom enum import StrEnum\nfrom typing import Any\n\n"
+        + "from dataclasses import dataclass, field\nfrom datetime import datetime\nfrom enum import StrEnum\nfrom typing import Any\n\n"
         + "__all__ = [\n"
         + "".join(f"    {n!r},\n" for n in sorted(names))
         + "]\n\n\n"

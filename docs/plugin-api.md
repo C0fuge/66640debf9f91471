@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.2.0
+# Contact Hub plugin API, version 1.3.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -35,6 +35,12 @@ Version 1.2.0 adds the optional `send.file.source_release` capability parameter.
 Only its exact `on_success` value promises source-read settlement before a successful
 `messages.send_file` response (§15). It adds no method, DTO or RPC parameter and
 does not change upload support or source ownership for peers without the promise.
+
+Version 1.3.0 adds typed `Folder.kind` / `Folder.matching`, the `folders.matching`
+capability, and the sole semantic-null exception `Folder.is_shared`: omitted still
+means false, explicitly null means unknown. All existing method/event signatures
+and major-version compatibility remain unchanged; this representation alone does
+not enable native folder handlers, dynamic observations, UI, or mutation rights.
 
 Changes since the first draft (before the 1.0.0 freeze). Merge-updated DTOs
 (`Conversation`, `Topic`, `Message`) lost their on-wire defaults: every non-required
@@ -201,7 +207,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.2.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.3.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -556,6 +562,10 @@ message's `text` (or the caption when the text is a caption).
 - Booleans the platform cannot tell are left out (unknown), not defaulted to
   `false`. The schema marks each such field as nullable. Where a boolean is
   non-nullable the default is `false`.
+- **Sole semantic-null exception (1.3):** `Folder.is_shared` omitted means false,
+  while explicitly null means unknown. Preserve that exact value through DTOs,
+  method results and events (§9.5); do not apply generic null-as-absent stripping
+  to this field. All other null/merge conventions below remain unchanged.
 - **Merge-updated DTOs: absent = unchanged.** `Conversation`, `Topic` and `Message`
   are rows the core keeps and that arrive repeatedly (`conversations.upsert`,
   `topics.upsert`, `messages.upsert`, `message.edited`, method results). For them
@@ -819,17 +829,38 @@ is opaque (echoed in `bots.press_button`).
 | field | type | R | meaning |
 | --- | --- | --- | --- |
 | `id` | id | R | |
-| `title` | string | R | |
+| `title` | string | R | Literal title; a native default may have no title (`""`). |
+| `kind` | custom / default / chatlist | | Omitted ⇒ custom. Unknown values stay unknown. Added in 1.3. |
+| `matching` | generic / telegram | | Omitted ⇒ generic. Unknown values stay unknown. Added in 1.3. |
 | `emoticon` | string? | | |
 | `position` | integer? | | Order in the folder bar. |
 | `chat_ids` | [id] | | Explicitly included chats. default `[]` |
 | `rules` | `FolderRules`? | | Absent ⇒ the folder is only its list. |
-| `is_shared` | bool | | Joined via a shareable folder link; rules are read-only. |
+| `is_shared` | bool / null | | Omitted ⇒ false; explicit null ⇒ unknown (1.3). True means joined via a shareable link with read-only rules. |
 
 `FolderRules`: `{include_kinds: [contacts | non_contacts | groups | channels |
 bots], exclude_muted: bool, exclude_read: bool, exclude_archived: bool,
 exclude_chat_ids: [id], pinned_chat_ids: [id]}`. A chat is in the folder when it is
 in `chat_ids` or its kind matches `include_kinds`, and it is not excluded.
+
+The preceding predicate is the existing `matching:generic` rule. For the typed
+`telegram` profile, explicit exclusions win, then explicit inclusion/pins; other
+chats are unknown when `include_kinds` could select them without proved matching
+facts. An empty category list is explicit-only, including a genuinely empty
+custom folder; an empty/null rules object never changes its kind to default.
+`kind:default` is the native Default0 Inbox routing sentinel, not a custom empty
+predicate or a union of root and archived histories. A missing native default
+permits a UI-local Inbox fallback, not a fabricated remote Folder0. Archive stays
+independently accessible; a custom explicit inclusion may include archived chats.
+`kind:chatlist` does not prove joined/read-only or management permission; preserve
+unknown share state as null. These fields grant no mutation rights. This version
+adds no `Conversation.folder_state`, clock observation or invalidation event.
+
+A producer emitting these native Telegram semantics MUST advertise/enforce both
+`folders` and `folders.matching` only when the **actual** `InitializeParams.api_version`
+has major1 and minor>=3. Older/invalid cores receive neither gate and direct calls
+must refuse before IO. Use the existing initialization field; no new channel or
+`ext` semantics. Generic existing plugins/defaults keep major1 compatibility.
 
 ### 9.6 `Topic`
 
@@ -1701,6 +1732,7 @@ conformance suite calls each one.
 | `auto_delete` | `chats.set_auto_delete` | `{choices: [0, 86400, 604800, 2678400]}` |
 | `chat.reorder_pinned` | `chats.reorder_pinned` | |
 | `folders` | `folders.list`, `folders.synced` | |
+| `folders.matching` | typed Folder representation | Added in 1.3; paired with folders, not mutation authority (§9.5). |
 | `folders.manage` | `folders.create`, `folders.rename`, `folders.delete` | |
 | `folders.edit` | `folders.set_chats` | |
 | `folders.rules` | `folders.set_rules` | |
@@ -1859,7 +1891,7 @@ user that "{platform} may still show you online".
 
 ## 18. Versioning and stability
 
-- `api_version` is **semver**. This document is `1.2.0`. The core and the plugin
+- `api_version` is **semver**. This document is `1.3.0`. The core and the plugin
   each state theirs in `initialize`; they are compatible when the **major** versions
   are equal. (The amendments listed under "Changes since the first draft" were made
   before anything shipped and did not bump the version.)

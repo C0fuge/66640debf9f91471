@@ -1,8 +1,10 @@
 # ch-db schema
 
 SQLite, WAL, `foreign_keys=ON`, busy timeout 5 s, `STRICT` tables. Migrations are numbered SQL
-files in `migrations/` (all `IF NOT EXISTS`, so re-running one is harmless), applied on open in
-their own transactions and stamped into `PRAGMA user_version` (current: 5). A file newer than the
+files in `migrations/`, applied on open in their own transactions and stamped into
+`PRAGMA user_version` (current: 13). Earlier object migrations use `IF NOT EXISTS`;
+additive column migration 0013 is rerunnable only through the version-guarded
+migration engine, not as standalone SQL. A file newer than the
 build is refused (`SchemaTooNew`). `migrations::fixups` runs on every open for idempotent
 add-missing-column repairs.
 
@@ -105,3 +107,25 @@ actual consumer deletion/cascades, in the same transaction and rollback. Earlier
 migrations and reference formats are unchanged. Revision comparisons can now
 notice removed vetoes promptly; the clock still grants no IO, FD/native closure,
 cleanup, replay or resource-release permission.
+
+
+## Schema 13: folder definition observations
+
+Migration 0013 adds `kind` (old rows: `custom`), `matching` (old rows: `generic`)
+and constrained integer `share_known` (old rows: 1) to the existing `folder` table.
+No table is rebuilt or dropped. Existing rowids, `(account_id,folder_id)` uniqueness,
+backing `is_shared` values and every `folder_chat` source remain unchanged.
+
+`FolderRow` carries typed `FolderKind`/`FolderMatching`; unknown string literals
+round-trip as `Unknown(String)`, granting no routing, matcher or mutation authority.
+Sharing is `Option<bool>` with a default of `Some(false)`. `share_known=0` decodes
+unknown (`None`); known 1 decodes the exact original backing 0/1. Writes set both
+columns in one statement, storing backing 0 for unknown without exposing it as a
+known false. Malformed flags refuse decoding rather than coercing nonzero to true.
+
+Folder ingest remains a whole definition snapshot. New fields are copied exactly;
+omission retains the protocol defaults rather than prior snapshot values. Existing
+`folder_chats` reads only source `folder`; `folder_members` keeps its generic union.
+No dynamic Telegram predicate, inferred chat counter/state, cleanup or new membership
+writer is implemented by this foundation. Upgrade/version advancement is one real
+SQLite transaction; failed ALTER or ingest leaves the earlier data/version intact.

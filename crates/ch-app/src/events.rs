@@ -22,6 +22,7 @@ pub enum Invalidation {
     Reset,
     Inventory,
     Preferences,
+    Folders {account_id:String},
     Account { account_id: String },
     Topics { account_id:String,chat_id:String },
 }
@@ -34,15 +35,17 @@ pub(crate) fn notify(tx: &broadcast::Sender<Invalidation>, id: &str) {
 }
 
 fn notify_applied(tx:&broadcast::Sender<Invalidation>,a:&Applied,notify_empty:bool) {
-    let mut topics=std::collections::BTreeSet::new();let mut account=notify_empty && a.changes.is_empty();
+    let mut topics=std::collections::BTreeSet::new();let mut folders=false;let mut account=notify_empty && a.changes.is_empty();
     for change in &a.changes {
         match change {
+            Change::FoldersSynced {..}=>{folders=true;},
             Change::TopicsUpserted {chat_id,..}=>{topics.insert(chat_id.clone());},
             Change::TransferProgress(_)=>{if notify_empty {account=true;}},
             _=>account=true,
         }
     }
     for chat_id in topics {let _=tx.send(Invalidation::Topics {account_id:a.account_id.clone(),chat_id});}
+    if folders {let _=tx.send(Invalidation::Folders {account_id:a.account_id.clone()});}
     if account {notify(tx,&a.account_id);}
 }
 
@@ -95,7 +98,7 @@ pub(crate) async fn pump(
                     media.applied(&plugin_id,&a);applied(&steps,&plugin_id,&a);
                     notify_applied(&tx,&a,false);
                 }
-                Ok(CoreChange::Local{applied,..})=>notify_applied(&tx,&applied,applied.event!="local.topics_page"),
+                Ok(CoreChange::Local{applied,..})=>notify_applied(&tx,&applied,!matches!(applied.event.as_str(),"local.topics_page"|"local.folders_snapshot")),
                 Ok(CoreChange::Host(StateChange::Account(a)))=>{
                     ingress.inventory_changed();
                     if matches!(a.phase,AccountPhase::Stopped|AccountPhase::Stopping) {
@@ -161,5 +164,20 @@ mod topic_events_tests {
         assert!(matches!(receive.try_recv().unwrap(),Invalidation::Topics {..}));
         assert!(matches!(receive.try_recv().unwrap(),Invalidation::Account {account_id} if account_id=="owner"));
         value.changes.clear();notify_applied(&send,&value,false);assert!(receive.try_recv().is_err());
+    }
+}
+
+#[cfg(test)]
+mod folder_events_tests {
+    use super::*;
+    #[test]
+    fn committed_folder_cache_events_are_narrow_and_lifecycle_is_still_hard() {
+        let (send,mut receive)=broadcast::channel(8);
+        let mut applied=Applied {account_id:"owner".into(),event:"local.folders_snapshot".into(),changes:vec![Change::FoldersSynced {folder_ids:vec!["folder".into()],removed:0}],..Default::default()};
+        notify_applied(&send,&applied,false);
+        let event=receive.try_recv().unwrap();assert_eq!(serde_json::to_value(event).unwrap(),serde_json::json!({"kind":"folders","accountId":"owner"}));assert!(receive.try_recv().is_err());
+        applied.changes.push(Change::AccountStatus {state:"connected".into(),detail:None,reconnecting:false,me:None});notify_applied(&send,&applied,false);
+        assert!(matches!(receive.try_recv().unwrap(),Invalidation::Folders {..}));assert!(matches!(receive.try_recv().unwrap(),Invalidation::Account {account_id} if account_id=="owner"));
+        applied.changes.clear();notify_applied(&send,&applied,false);assert!(receive.try_recv().is_err());
     }
 }

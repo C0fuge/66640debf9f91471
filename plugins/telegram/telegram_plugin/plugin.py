@@ -3,7 +3,7 @@ import asyncio
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, bot_replies, chat_flags, contact_edit, downloads, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, sessions, sticker_favorites, sticker_thumbs, stickers, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, bot_replies, chat_flags, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, sessions, sticker_favorites, sticker_thumbs, stickers, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -37,8 +37,17 @@ class TelegramPlugin(Plugin):
     def __init__(self, factory=make_client):
         super().__init__()
         self.factory = factory
+        self.capabilities = dict(self.capabilities)
         # Negative rate evidence only, retained when SDK replaces Account on stop/start.
         self._contact_phone_attempts = {}
+
+    async def on_initialize(self, params):
+        # Effective per-instance gates, not a presentation-only override. Older
+        # actual cores cannot enter native matching handlers through dispatch.
+        self.capabilities = {key: value for key, value in self.capabilities.items()
+                             if key not in ("folders", "folders.matching", "folders.manage", "folders.edit", "folders.rules")}
+        if folders.version_supported(self):
+            self.capabilities.update({"folders": True, "folders.matching": True})
 
     async def on_account_start(self, account):
         topic_manage.invalidate(account)
@@ -48,6 +57,7 @@ class TelegramPlugin(Plugin):
         bot_replies.invalidate(account)
         message_extras.invalidate(account)
         sticker_favorites.invalidate(account)
+        folders.invalidate(account)
         account.data.pop("pin_pages", None)
         account.data.pop("profile_work", None)
         account.data.pop("media_pages", None)
@@ -87,6 +97,7 @@ class TelegramPlugin(Plugin):
             bot_replies.invalidate(account)
             message_extras.invalidate(account)
             sticker_favorites.invalidate(account)
+            folders.invalidate(account)
             try:
                 await client.connect()
                 me = await client.get_me()
@@ -117,6 +128,7 @@ class TelegramPlugin(Plugin):
                 account.data["bot_reply_ready"] = True
                 account.data["message_extras_ready"] = True
                 account.data["sticker_favorite_ready"] = True
+                account.data["folder_read_ready"] = True
                 stickers.catalog(account).me = me.id
                 await account.status("connected", me=contact(me))
                 live, backoff = True, 1
@@ -134,6 +146,7 @@ class TelegramPlugin(Plugin):
             bot_replies.invalidate(account)
             message_extras.invalidate(account)
             sticker_favorites.invalidate(account)
+            folders.invalidate(account)
             account.auth.cancel()
             try:
                 await disconnect(client)
@@ -161,6 +174,7 @@ class TelegramPlugin(Plugin):
         bot_replies.invalidate(account)
         message_extras.invalidate(account)
         sticker_favorites.invalidate(account)
+        folders.invalidate(account)
         account.data.pop("profile_work", None)
         account.data.pop("media_pages", None)
         account.data.pop("member_pages", None)
@@ -169,7 +183,7 @@ class TelegramPlugin(Plugin):
             try:
                 await disconnect(account.data["client"])
             finally:
-                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account))
+                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account))
 
     async def on_auth_begin(self, account, method):
         if account.state == "connected":
@@ -191,6 +205,12 @@ class TelegramPlugin(Plugin):
         if account.state != "connected":
             raise rpc.Unavailable()
         return account.data["client"]
+
+    @method("folders.list")
+    async def folder_list(self, account, params):
+        if not folders.version_supported(self):
+            raise rpc.NotSupported("Folder matching requires API 1.3.", capability="folders")
+        return await folders.invoke(self, account, self.ready(account), params)
 
     @method("stickers.recent")
     async def sticker_recent(self, account, params):

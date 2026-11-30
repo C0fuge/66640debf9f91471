@@ -4,29 +4,28 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `dcbcf1e`, public
-`1e392ba5869579aab18445aaa2e6d13b92cfea17`,
-[Verify46356976553](https://github.com/C0fuge/66640debf9f91471/actions/runs/46356976553).
-905 workspace tests and all required private-D-Bus/no-default/Clippy/build/fake
-conformance checks passed; exact700 committed sources/modes/inventory and actual
-regular755 ELF binaries checked. The separate actual native WebKit gate passed
-image decoding, bounded raw binary IPC-to-Blob audio/video metadata/play/seek/
-dispose/Close and exact range probes. UI282 SDK97 fake9 MAX272 Telegram937 and
-all eight Chromium scenarios passed. All85 PNGs compared,29 changed/21 new viewed.
-Conformance144 passed/0 failed/72 skipped does not claim skipped support exercised.
+Latest verified production source: `2eec806`, public
+`442197376a4c571cf192aab1cc4af6a412816140`,
+[Verify46362253351](https://github.com/C0fuge/66640debf9f91471/actions/runs/46362253351).
+926 workspace tests and all required private-D-Bus/no-default/Clippy/build/fake
+integration gates passed; exact711 build sources/modes/inventory and actual755 ELF
+binaries checked. The separate native WebKit gate passed image decode, bounded raw
+binary IPC-to-Blob audio/video playback/seek/disposal and exact206 probes. UI295,
+SDK97, fake9, MAX272, Telegram1015 and all8Chromium scenarios passed. All87 PNGs
+compared;32 changed images viewed; two new sticker screens fully reviewed in the
+preceding retry and unchanged. Conformance145/0/71 does not claim skipped support.
 
-App63 and Telegram64/120 (56 pending) add original-owned poll/reaction metadata,
-preview navigation, user/common-chat/block/contact controls, account sessions,
-saved media viewing, bot commands/reply previews and explicit readers/translation
-panels. All prior forum/search/preferences and appearance behavior is retained.
-The shared spoiler renderer also protects malformed formatting. These verified
-operations are useful stages; method counts are not release percentages.
+App65 and Telegram66/120 (54 pending) now include ordinary sticker metadata and
+explicit favorite Add/Remove confirmation (ADR0045), preserving prior owned message
+controls/discovery/media/forums/preferences. Original receipts expire with their
+actual ownership; unknown outcomes do not trigger replay. This is not yet a visual
+sticker picker, animation, thumbnail UI, sticker sending or pack editing.
 
-Ordinary sticker favorites (ADR0045, candidate App65/Telegram66) are isolated work
-and still need their full gate; this does not complete sticker UI/media sending.
-Folder definitions/matching, other client features, notifications/tray/lock,
-backup/import/export, release packaging/performance and actual acceptance remain
-unfinished. MAX continuation still needs authoritative pinned native evidence.
+Folder API1.3/schema13 foundation and read-only Stage1 (ADR0046/0047) are isolated
+accepted work with three agents; they have not passed the full cloud gate. Dynamic
+matching, other client features, notifications/tray/lock, backup/import/export,
+packaging/performance and actual account/desktop acceptance remain unfinished.
+MAX continuation still lacks authoritative pinned native evidence.
 The whole application and its continuous delivery goal remain unfinished.
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 

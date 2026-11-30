@@ -57,6 +57,21 @@ if __name__ == "__main__":
   string; unknown strings keep uploads compatible but grant no promise. An error,
   cancellation or message event gives no lifetime proof. See spec §15 for the core's
   additional ownership/reference checks before any managed-copy removal.
+- API 1.3 adds `Folder.kind` (`custom` by default), `matching` (`generic` by default),
+  and the sole semantic-null exception `Folder.is_shared`: omission defaults to `False`,
+  explicit `None` means unknown and is sent as JSON `null`. Typed folders and
+  `from_wire(T.Folder, raw)` preserve this through repeated `to_wire` calls. The SDK
+  also normalizes raw folders before encoding in `folders.list`/`folders.create`
+  results and `folders.synced` events (including raw dictionaries nested in typed
+  wrappers and startup notifications); encoding a typed wrapper containing raw
+  folders also normalizes those known positions before its first encoding.
+  Generic dictionaries and `ext` still omit
+  `None`; a raw dictionary already passed through generic `to_wire` has lost null
+  intent and cannot recover it. Unknown enum strings remain literal.
+  This foundation enables no native folder handler or mutation rights. A future
+  Telegram handler must gate **both** `folders` and `folders.matching` on the actual
+  `Plugin.core_api_version` major 1, minor >= 3, refusing older/invalid direct calls
+  before IO. Major 1 handshake compatibility stays unchanged.
 - Updates of `Conversation`, `Topic` and `Message` are merged by the core: set only the
   fields that changed; a field left `None` is not sent and means "unchanged" (spec 8.4).
 - `account.settings` already holds the `settings_schema` defaults from `plugin.json`.

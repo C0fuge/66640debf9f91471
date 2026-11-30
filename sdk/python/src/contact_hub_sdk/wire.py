@@ -2,11 +2,11 @@
 
 - ``from_wire(cls, value)`` builds a dataclass from a JSON object: unknown fields are
   ignored, ``null`` is the same as absent, unknown enum strings stay plain ``str``,
-  timestamps accept any RFC 3339 date-time.
+  timestamps accept any RFC 3339 date-time. Folder.is_shared alone retains explicit null.
 - ``to_wire(obj)`` turns dataclasses, enums, datetimes, lists and dicts into JSON values:
-  ``None`` is omitted (never written as ``null``), absent arrays stay absent (``[]`` is
+  ``None`` is omitted except the annotated Folder field, absent arrays stay absent (``[]`` is
   kept), non-nullable defaults (``"edited": false``) are written, timestamps are UTC with
-  exactly three fractional digits and ``Z``.
+  exactly three fractional digits and ``Z``. The annotated Folder.is_shared None is null.
 """
 
 from __future__ import annotations
@@ -66,6 +66,48 @@ def format_timestamp(dt: datetime) -> str:
 # --- encoding ---------------------------------------------------------------------
 
 
+def _folder_payload(value: Any, schema: type | None) -> Any:
+    """Normalize only the three declared Folder positions before a lossy encode.
+
+    Outer unknown fields keep ordinary wire policy. Already untyped/pre-encoded
+    absent nulls cannot be recovered; typed/from_wire-known-type values can.
+    """
+    # Local import keeps primitive wire helpers independent during module loading.
+    from . import types as T
+
+    if schema in (T.FoldersListResult, T.FoldersSyncedEvent):
+        key, many = "folders", True
+    elif schema is T.FoldersCreateResult:
+        key, many = "folder", False
+    else:
+        return value
+    raw = value.get(key) if isinstance(value, dict) else getattr(value, key, None)
+    if raw is None:
+        return value
+
+    def folder(item: Any) -> Any:
+        return from_wire(T.Folder, item) if isinstance(item, dict) else item
+
+    normalized = [folder(item) for item in raw] if many and isinstance(raw, list) else folder(raw)
+    if isinstance(value, dict):
+        return {**value, key: normalized}
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return dataclasses.replace(value, **{key: normalized})
+    return value
+
+
+class _WireObject(dict):
+    """An encoded object retaining only declared semantic-null field identities.
+
+    This metadata is not a JSON member. Keeping it on the exact nested object makes
+    a second encoding safe without guessing DTOs from dictionary key names.
+    """
+
+    def __init__(self, values: dict[str, Any], null_fields: frozenset[str]):
+        super().__init__(values)
+        self.null_fields = null_fields
+
+
 def to_wire(v: Any) -> Any:
     """Convert a value (dataclass, enum, datetime, list, dict, scalar) to a JSON value."""
     if v is None or isinstance(v, (bool, int, float)) and not isinstance(v, Enum):
@@ -77,15 +119,22 @@ def to_wire(v: Any) -> Any:
     if isinstance(v, datetime):
         return format_timestamp(v)
     if dataclasses.is_dataclass(v) and not isinstance(v, type):
+        # A caller may encode a typed wrapper containing raw Folder dictionaries
+        # before returning it. Normalize that known position before any nested
+        # generic dictionary can erase the declared null semantics.
+        v = _folder_payload(v, type(v))
         out = {}
+        null_fields = frozenset(f.name for f in dataclasses.fields(v) if f.metadata.get("wire_null"))
         for f in dataclasses.fields(v):
             x = getattr(v, f.name)
-            if x is None:
+            if x is None and f.name not in null_fields:
                 continue
             out[f.name] = to_wire(x)
-        return out
+        return _WireObject(out, null_fields) if null_fields else out
     if isinstance(v, dict):
-        return {str(k): to_wire(x) for k, x in v.items() if x is not None}
+        null_fields = v.null_fields if isinstance(v, _WireObject) else frozenset()
+        out = {str(k): to_wire(x) for k, x in v.items() if x is not None or k in null_fields}
+        return _WireObject(out, null_fields) if null_fields else out
     if isinstance(v, (list, tuple)):
         return [to_wire(x) for x in v]
     raise TypeError(f"cannot put {type(v).__name__} on the wire")
@@ -118,7 +167,10 @@ def from_wire(cls: type[T], value: Any, path: str = "") -> T:
     for f in dataclasses.fields(cls):  # type: ignore[arg-type]
         raw = value.get(f.name)
         sub = f"{path}.{f.name}" if path else f.name
-        if raw is None:  # absent and null are the same (spec 8.4)
+        if raw is None:  # absent and null are the same except the annotated Folder field
+            if f.metadata.get("wire_null") and f.name in value:
+                kwargs[f.name] = None
+                continue
             if f.name in required:
                 raise DecodeError(sub, "required")
             continue

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
@@ -104,6 +104,8 @@ __all__ = [
     'FileKind',
     'Folder',
     'FolderIncludeKind',
+    'FolderKind',
+    'FolderMatching',
     'FolderRules',
     'FoldersCreateParams',
     'FoldersCreateResult',
@@ -389,6 +391,21 @@ class ConversationKind(StrEnum):
     DM = 'dm'
     GROUP = 'group'
     CHANNEL = 'channel'
+
+
+class FolderKind(StrEnum):
+    """FolderKind (dto/folder.json). Unknown wire values are kept as plain str."""
+
+    CUSTOM = 'custom'
+    DEFAULT = 'default'
+    CHATLIST = 'chatlist'
+
+
+class FolderMatching(StrEnum):
+    """FolderMatching (dto/folder.json). Unknown wire values are kept as plain str."""
+
+    GENERIC = 'generic'
+    TELEGRAM = 'telegram'
 
 
 class FolderIncludeKind(StrEnum):
@@ -779,11 +796,13 @@ class Folder:
 
     id: str
     title: str
+    kind: FolderKind | str = FolderKind.CUSTOM
+    matching: FolderMatching | str = FolderMatching.GENERIC
     emoticon: str | None = None
     position: int | None = None
     chat_ids: list[str] | None = None
     rules: FolderRules | None = None
-    is_shared: bool = False
+    is_shared: bool | None = field(default=False, metadata={"wire_null": True})
     ext: dict[str, dict[str, Any]] | None = None
 
 

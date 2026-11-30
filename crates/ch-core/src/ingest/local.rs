@@ -40,7 +40,7 @@ pub struct LocalEcho {
 }
 
 impl Ingest {
-    fn local_tx<T>(
+    pub(super) fn local_tx<T>(
         &self,
         plugin_or_account: &str,
         name: &str,

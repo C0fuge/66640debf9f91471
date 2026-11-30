@@ -1,11 +1,15 @@
 import { useLocale, type Locale } from "../i18n";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Archive, ChevronRight, MessageCircle, MoreHorizontal, Pin, Search, VolumeX, X } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ChatListPaneProps, ChatSummary, CoreChange, PluginSummary, AccountSummary } from "../core";
 import { useSnapshot } from "./useSnapshot";
 import { ChatFlagsPanel } from "./ChatFlagsPanel";
+import { folderContext,nativeInbox,supportedFolder } from "./folders/folderReads";
+import { useFolderViews } from "./folders/useFolderViews";
 import "./chat-list.css";
+import "./folders/folders.css";
+type ChatFilter={kind:"inbox"|"archive"}|{kind:"folder";folderId:string};
 
 function rowDate(millis: string | null, locale: Locale) {
   if (millis === null || !/^-?\d+$/.test(millis)) return "";
@@ -49,7 +53,7 @@ export function ChatListPane(props: Props) {
 }
 
 function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, client, account, plugin, accountName, platformName, platformColor }: Props & { accountId: string }) {
-  const { t, locale, formatNumber } = useLocale();
+  const { t, locale, formatNumber,renderNotice } = useLocale();
   const [menu, setMenu] = useState<string | null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const read = useCallback(() => client.listChats({ accountId, archived: null }), [client, accountId]);
@@ -59,12 +63,21 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, cli
   }, [accountId]);
   const { data, error, retry } = useSnapshot(client, read, relevant);
   const [query, setQuery] = useState("");
-  const [archive, setArchive] = useState(false);
+  const [filter,setFilter]=useState<ChatFilter>({kind:"inbox"});
+  const folders=useFolderViews(client,accountId,account,plugin),folderId=filter.kind==="folder"?filter.folderId:null;
+  useLayoutEffect(()=>folders.session.scope(folderId,query),[folders.session,folderId,query]);
+  useEffect(()=>{if(folderId===null||!folders.state.cache||folders.state.cacheStale)return;
+    const definition=folders.state.cache.items.find(row=>row.folderId===folderId);
+    if(!definition||nativeInbox(definition)){setMenu(null);setFilter({kind:"inbox"});}
+  },[folderId,folders.state.cache,folders.state.cacheStale]);
+  const archive=filter.kind==="archive",scoped=filter.kind==="folder";
   const scroller = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (data) onSnapshot?.(data); }, [data, onSnapshot]);
   const term = query.trim().toLocaleLowerCase();
-  const rows = (data ?? []).filter(row => row.archived === archive &&
+  const memberView=scoped&&!folders.state.cacheStale&&folders.state.members?.folderId===folderId
+    &&folders.state.members.context===folders.state.cache?.context&&folders.state.members.query===query?folders.state.members:null;
+  const rows = scoped?(memberView?.items.map(item=>item.chat)??[]):(data ?? []).filter(row => row.archived === archive &&
     (!term || (row.title || row.thread.chatId).toLocaleLowerCase().includes(term) ||
       row.lastMessagePreview?.toLocaleLowerCase().includes(term)));
   const target = rows.find(row => row.thread.chatId === menu && row.thread.accountId === accountId && row.thread.topicId === null);
@@ -81,7 +94,10 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, cli
     getItemKey: index => rows[index].thread.chatId,
     overscan: 5,
   });
-  useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [archive, query]);
+  useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [filter, query]);
+  const definitions=folders.state.cache?.items??[],defaultInbox=definitions.find(nativeInbox);
+  const folderPins=new Set(memberView?.items.filter(item=>item.folderPinned).map(item=>item.chat.thread.chatId));
+  const showFolderStatus=scoped||definitions.length>0||folders.canRefresh;
 
   return <section className="chat-pane" aria-label={t("Chats")}>
     <header className="chats-heading">
@@ -93,15 +109,39 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, cli
         {query ? <button type="button" aria-label={t("Clear search")} onClick={() => { setMenu(null); setQuery(""); searchInput.current?.focus(); }}><X size={14} /></button> : <kbd>{t("Ctrl K")}</kbd>}
       </div>
       <div className="chat-folders" aria-label={t("Chat folders")}>
-        <button type="button" aria-pressed={!archive} onClick={() => { setMenu(null); setArchive(false); }}><MessageCircle size={14} />{t("Inbox")}</button>
-        <button type="button" aria-pressed={archive} onClick={() => { setMenu(null); setArchive(true); }}><Archive size={14} />{t("Archive")}</button>
+        {!defaultInbox&&<button type="button" aria-pressed={filter.kind==="inbox"} onClick={()=>{setMenu(null);setFilter({kind:"inbox"});}}><MessageCircle size={14}/>{t("Inbox")}</button>}
+        {definitions.map(folder=>nativeInbox(folder)?<button key={folder.folderId} type="button" aria-pressed={filter.kind==="inbox"} onClick={()=>{setMenu(null);setFilter({kind:"inbox"});}}><MessageCircle size={14}/>{t("Inbox")}</button>
+          :<button key={folder.folderId} type="button" aria-label={t("Folder {title}",{title:folder.title||t("Unnamed folder")})} title={supportedFolder(folder)?folder.title||t("Unnamed folder"):t("This folder uses unsupported matching rules.")} aria-pressed={folderId===folder.folderId}
+            disabled={folders.state.cacheStale||!folderContext(folders.state.cache?.context)||!supportedFolder(folder)||typeof client.listFolderChats!=="function"}
+            onClick={()=>{setMenu(null);setFilter({kind:"folder",folderId:folder.folderId});}}>{folder.title||t("Unnamed folder")}</button>)}
+        <button type="button" aria-pressed={archive} onClick={() => { setMenu(null); setFilter({kind:"archive"}); }}><Archive size={14} />{t("Archive")}</button>
       </div>
+      {showFolderStatus&&<div className="folder-cache-controls">
+        <span>{t(!folders.state.cacheStale&&folders.state.cache?.status==="refreshed"?"Refreshed folder definitions":"Cached folder definitions")}</span>
+        <button type="button" disabled={!folders.watching?.watching||folders.state.cacheBusy||folders.state.refreshBusy} onClick={folders.reloadCached}>{t("Reload cached folders")}</button>
+        {folders.canRefresh&&<button type="button" disabled={!folders.watching?.watching||folders.state.cacheStale||!folderContext(folders.state.cache?.context)||folders.state.cacheBusy||folders.state.refreshBusy}
+          onClick={()=>void folders.refresh()}>{t("Refresh folders from messenger")}</button>}
+      </div>}
     </header>
+    {showFolderStatus&&<div className="folder-local-status" aria-live="polite">
+      {folders.watching?.failed&&<p role="status">{t("Could not watch folder changes. Reopen this account view.")}</p>}
+      {folders.state.cacheNotice&&<p role="status">{t("Cached folders are unavailable.")} <span>{renderNotice(folders.state.cacheNotice)}</span></p>}
+      {folders.state.refreshBusy&&<p role="status">{t("Reading folder definitions from the messenger…")}</p>}
+      {folders.state.refreshNotice&&<p role="status">{renderNotice(folders.state.refreshNotice)}</p>}
+      {folders.state.cache&&!folderContext(folders.state.cache.context)&&<p>{t("Folder context unavailable. Reload cached folders before opening a custom folder.")}</p>}
+      {scoped&&folders.state.memberNotice&&<p role="status">{renderNotice(folders.state.memberNotice)}</p>}
+      {scoped&&!memberView&&!folders.state.memberNotice&&folderContext(folders.state.cache?.context)&&<p role="status">{t("Reading saved chats for this folder…")}</p>}
+      {memberView&&<><p>{t("Known saved chats: {count}",{count:formatNumber(BigInt(memberView.stats.known))})}</p>
+        <p>{t("Membership unknown for {count} cached chats.",{count:formatNumber(BigInt(memberView.stats.unknown))})}</p>
+        <p>{t("Referenced chats not saved here: {count}",{count:formatNumber(BigInt(memberView.stats.missingExplicit))})}</p>
+        {memberView.truncated&&<p>{t("Only a bounded set of matching saved chats is shown. Narrow your search.")}</p>}</>}
+    </div>}
     {error && <div className="pane-error" role="status"><span>{data ? t("Chat updates are offline.") : t("Could not load chats.")}</span><button onClick={retry}>{t("Retry")}</button></div>}
     {!data && !error && <div className="pane-message" role="status">{t("Loading chats…")}</div>}
-    {data && !rows.length && <div className="pane-message" role="status">{archive ? <Archive /> : <MessageCircle />}<p>{term ? t("No matching chats") : archive ? t("No archived chats") : t("No chats yet")}</p></div>}
+    {!scoped&&data && !rows.length && <div className="pane-message" role="status">{archive ? <Archive /> : <MessageCircle />}<p>{term ? t("No matching chats") : archive ? t("No archived chats") : t("No chats yet")}</p></div>}
+    {scoped&&memberView&&!rows.length&&<div className="pane-message" role="status"><MessageCircle/><p>{t(term?"No matching saved chats in this folder.":"No known saved chats in this folder.")}</p></div>}
     <div className="chat-scroll" ref={scroller}>
-      <ul className="chat-list" style={{ height: virtual.getTotalSize() }} aria-label={archive ? t("Archived chats") : t("Inbox chats")}>
+      <ul className="chat-list" style={{ height: virtual.getTotalSize() }} aria-label={scoped ? t("Saved chats in this folder") : archive ? t("Archived chats") : t("Inbox chats")}>
         {virtual.getVirtualItems().map(item => {
           const row = rows[item.index];
           const title = row.title || row.thread.chatId;
@@ -117,6 +157,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, cli
                 <span className="row-title-line"><strong>{title}</strong><time>{rowDate(row.lastMessageAt, locale)}</time></span>
                 <span className="row-preview-line"><span className="preview">{preview}</span>
                   {row.pinned && <Pin size={13} aria-label={t("Pinned")} />}
+                  {folderPins.has(row.thread.chatId)&&<Pin size={13} aria-label={t("Pinned in this folder")}/>}
                   {row.muted && <VolumeX size={14} aria-label={t("Muted")} />}
                   {unread && <span aria-label={row.unreadCount ? t("{count} unread", { count: formatNumber(row.unreadCount) }) : t("Unread")} className={`unread ${row.muted ? "is-muted" : ""} ${!row.unreadCount ? "dot" : ""}`}>{row.unreadCount ? (row.unreadCount > 999 ? "999+" : formatNumber(row.unreadCount)) : ""}</span>}
                   {active && !unread && <ChevronRight size={13} aria-hidden="true" />}

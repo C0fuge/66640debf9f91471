@@ -75,6 +75,7 @@
         "auto_delete",
         "chat.reorder_pinned",
         "folders",
+        "folders.matching",
         "folders.manage",
         "folders.edit",
         "folders.rules",

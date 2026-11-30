@@ -897,3 +897,46 @@ without ID parsing/re-resolution or a fallback. Already serialized metadata may
 remain a historical observation, never fresh membership authority by itself.
 App lifetimes cover actual Host settlement and owned metadata callbacks; the
 native implementation separately retains/drains its actual work and guards.
+
+## Cached chat folders (App68 candidate)
+
+ADR0046/0047 add exactly three read operations:
+`listChatFolders({accountId})`, `refreshChatFolders({accountId,context})`, and
+`listFolderChats({accountId,folderId,context,query})`. Every field is required.
+The definition view is `{accountId,context,status,items}` with nullable opaque
+context, `cached|refreshed` status, and complete safe summaries containing literal
+folderId/title, nullable emoticon/unsigned-decimal position, literal kind/matching,
+and boolean-or-null isShared. Ordinary later reads always say cached.
+
+List works for an offline/disabled account, including an empty cache, without Host
+IO or capability checks. Reusable five-minute contexts bind the genuine original
+storage observation and SHA256 of canonical semantic definitions/rules plus only
+source=folder pairs. The 128-entry registry never evicts a live context; equivalent
+owner/revision may reuse one without extending expiry, and capacity returns null.
+Refresh additionally requires current folders+folders.matching, original running
+account/self/capability identity and a bounded actual native read. One Core writer
+transaction compares the old revision BEFORE wholesale replacement, preserves
+chat/local sources, captures the actual new materialization and repeats original
+checks before commit. Final projection verifies that NEW revision, never the old
+CAS, under the same original owner. No automatic native refresh/retry occurs.
+
+Membership returns `{accountId,folderId,context,query,items,stats,truncated}`.
+Each item has `{chat:ChatSummary,folderPinned:boolean}`. Stats known/unknown/
+missingExplicit are unsigned decimal counts over cached candidates BEFORE query
+and prefix, never remote totals. Telegram exclusions win, then native explicit
+includes/pins; nonexplicit cached candidates remain unknown when any category is
+enabled. Empty categories are genuinely explicit-only. Default0 routes cached
+nonarchived Inbox. Generic matching keeps the three-source explicit union minus
+explicit exclusions; pins order existing members only. Unsupported generic state
+or category rules and unknown kind/matching refuse rather than guessing.
+
+Query is literal, at most4KiB, trimmed/lowercased against local title/chatId and
+preview for matching; the reply echoes the original query. Up to200 known results
+and1MiB are returned with truthful truncation, native folder pins first then the
+normal cached conversation order. Definition/vector bounds are checked in full
+before any safe prefix or commit. The four actual shared metadata jobs own their
+DirectoryLifetime/bindings through Host settlement and writer/final projection,
+even after caller loss. Folder cache changes emit only `{kind:'folders',accountId}`;
+true account/reset lifecycle invalidations remain hard fences. No folder subset
+is passed to whole-list reconciliation, no thread/draft is changed, and this slice
+adds no folder mutations, dynamic state inference or membership freshness claim.

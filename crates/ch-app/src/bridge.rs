@@ -75,6 +75,9 @@ impl App {
             Request::DeleteMessages { thread, message_ids, revoke } => self.delete_messages(thread, message_ids, revoke).await,
             Request::PinMessage { thread, message_id, silent } => self.pin_message(thread, message_id, Some(silent)).await,
             Request::UnpinMessage { thread, message_id } => self.pin_message(thread, message_id, None).await,
+            Request::ListChatFolders {account_id}=>self.pinned.list_chat_folders(account_id).await,
+            Request::RefreshChatFolders {account_id,context}=>self.pinned.refresh_chat_folders(account_id,context).await,
+            Request::ListFolderChats {account_id,folder_id,context,query}=>self.pinned.list_folder_chats(account_id,folder_id,context,query).await,
             Request::ListChats {
                 account_id,
                 archived,

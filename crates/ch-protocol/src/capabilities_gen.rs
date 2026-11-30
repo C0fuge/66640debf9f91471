@@ -178,6 +178,7 @@ str_enum! {
         AutoDelete = "auto_delete",
         ChatReorderPinned = "chat.reorder_pinned",
         Folders = "folders",
+        FoldersMatching = "folders.matching",
         FoldersManage = "folders.manage",
         FoldersEdit = "folders.edit",
         FoldersRules = "folders.rules",

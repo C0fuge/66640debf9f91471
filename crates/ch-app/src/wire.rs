@@ -200,6 +200,9 @@ pub(crate) enum Request {
     Inventory {},
     GetAppPreferences {},
     SaveAppPreferences {expected_revision:String,preferences:crate::preferences::Preferences},
+    ListChatFolders {account_id:String},
+    RefreshChatFolders {account_id:String,context:String},
+    ListFolderChats {account_id:String,folder_id:String,context:String,query:String},
     ListChats {
         account_id: String,
         archived: Option<bool>,

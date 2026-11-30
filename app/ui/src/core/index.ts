@@ -115,6 +115,10 @@ export interface ChatSummary {
   lastMessagePreview: string | null;
   lastMessageKind: string | null;
 }
+export interface FolderSummary {folderId:string;title:string;emoticon:string|null;position:string|null;kind:string;matching:string;isShared:boolean|null}
+export interface FolderCacheView {accountId:string;context:string|null;status:"cached"|"refreshed";items:FolderSummary[]}
+export interface FolderChatsView {accountId:string;folderId:string;context:string;query:string;items:{chat:ChatSummary;folderPinned:boolean}[];
+  stats:{known:string;unknown:string;missingExplicit:string};truncated:boolean}
 
 export interface Utf16Span {
   offset: number;
@@ -337,6 +341,7 @@ export type CoreChange =
   | { kind: "inventory" }
   | { kind: "account"; accountId: string }
   | { kind: "topics"; accountId: string; chatId: string }
+  | { kind: "folders"; accountId: string }
   | { kind: "preferences" };
 
 export interface CoreFailure {
@@ -384,6 +389,9 @@ export interface CoreOperations {
   setStickerFavorite(params:Account & {stickerId:string;actionContext:string;favorite:boolean}):Promise<null>;
   inventory(params: Record<string, never>): Promise<Inventory>;
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;
+  listChatFolders(params:Account):Promise<FolderCacheView>;
+  refreshChatFolders(params:Account & {context:string}):Promise<FolderCacheView>;
+  listFolderChats(params:Account & {folderId:string;context:string;query:string}):Promise<FolderChatsView>;
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;
   openCachedMessage(params: InThread & { messageId: string; limit: number; context?: string | null }): Promise<HistoryPage>;
   openCachedMedia(params:InThread&{selection:ReplySelection}):Promise<CachedMediaDescriptor>;

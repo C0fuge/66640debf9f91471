@@ -3,6 +3,8 @@
   "$id": "https://contacthub.dev/schemas/v1/dto/folder.json",
   "title": "Folder and FolderRules",
   "$defs": {
+    "FolderKind": { "type": "string", "enum": ["custom", "default", "chatlist"] },
+    "FolderMatching": { "type": "string", "enum": ["generic", "telegram"] },
     "FolderIncludeKind": { "type": "string", "enum": ["contacts", "non_contacts", "groups", "channels", "bots"] },
     "FolderRules": {
       "description": "A chat is in the folder when it is in chat_ids or its kind is in include_kinds, and it is not excluded.",
@@ -31,11 +33,13 @@
       "properties": {
         "id": { "$ref": "../common.json#/$defs/Id" },
         "title": { "type": "string" },
+        "kind": { "$ref": "#/$defs/FolderKind", "default": "custom" },
+        "matching": { "$ref": "#/$defs/FolderMatching", "default": "generic" },
         "emoticon": { "type": ["string", "null"] },
         "position": { "type": ["integer", "null"], "minimum": 0 },
         "chat_ids": { "$ref": "../common.json#/$defs/IdList" },
         "rules": { "anyOf": [{ "$ref": "#/$defs/FolderRules" }, { "type": "null" }] },
-        "is_shared": { "type": "boolean", "default": false },
+        "is_shared": { "description": "Omitted means false; explicit null means unknown (API 1.3 semantic-null exception).", "type": ["boolean", "null"], "default": false, "x-wire-preserve-null": true },
         "ext": { "$ref": "../common.json#/$defs/Ext" }
       },
       "additionalProperties": true

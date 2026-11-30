@@ -7,7 +7,7 @@ import { binaryMediaSource,blobMediaSource,disposeMediaResource,validMediaResour
 import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor,LookupContact,LookupView,AccountSessionsView,SessionSummary,BotCommandsView,MessageRepliesView } from "../../src/core";
 import "../../src/styles.css";
 import type { MessageReadersView,MessageTranslationView } from "../../src/core";
-import type { StickerChoice,StickerChoicesView,StickerSource } from "../../src/core";
+import type { FolderCacheView,FolderChatsView,FolderSummary,StickerChoice,StickerChoicesView,StickerSource } from "../../src/core";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
   capabilities: { edit: true, "send.entities": true, delete: true, "delete.for_me": false, pin: true, unpin: true } };
@@ -85,6 +85,31 @@ let nextStickerList:StickerListMode="normal",releaseStickerList:(()=>void)|undef
 const stickerListCalls:CoreRequest[]=[],stickerFavoriteCalls:CoreRequest[]=[],stickerEpochs=new Map<string,number>(),stickerWriting=new Set<string>();
 const favoriteDocuments=new Map<string,Set<string>>(),stickerContexts=new Map<string,{accountId:string;source:StickerSource;generation:number;rows:Map<string,string>;used:boolean}>();
 function favoritesFor(accountId:string){let rows=favoriteDocuments.get(accountId);if(!rows){rows=new Set(["shared-ordinary-document"]);favoriteDocuments.set(accountId,rows);}return rows;}
+// Synthetic actual cached rows and definition/source membership snapshots. No
+// remote data, category hydration or native folder behavior is claimed here.
+let foldersEnabled=false,originalFolderCapabilities:Record<string,ControlCapability>|null=null,folderRevision=0,folderSerial=0;
+let folderDefault=true,folderExplicit=true,nextFolderMembers:"normal"|"hold"|"foreign"|"error"|"many"="normal";
+let nextFolderRefresh:"normal"|"hold"|"error"|"remove"|"noDefault"="normal",releaseFolderMembers:(()=>void)|undefined,releaseFolderRefresh:(()=>void)|undefined;
+const folderCacheCalls:CoreRequest[]=[],folderMemberCalls:CoreRequest[]=[],folderRefreshCalls:CoreRequest[]=[];
+const folderContexts=new Map<string,{accountId:string;revision:number}>();
+function folderDefinitions():FolderSummary[]{
+  const row=(folderId:string,title:string,position:number,matching="telegram",kind="custom",isShared:boolean|null=false):FolderSummary=>
+    ({folderId,title,emoticon:null,position:String(position),kind,matching,isShared});
+  return [...(folderExplicit?[row("explicit","Literal <folder> & one",0)]:[]),...(folderDefault?[row("0","",1,"telegram","default")]:[]),
+    row("dynamic","Partial <folder>",2),row("empty","Empty <folder>",3),row("generic","Generic <folder>",4,"generic"),
+    row("unsupported","Generic dynamic <folder>",5,"generic"),row("future","Future <folder>",6,"future","future",null),row("main","Contains selected chat",7,"telegram","chatlist",null)];
+}
+function folderRows(accountId:string):ChatSummary[]{
+  return [chat(accountId),...["pinned-known","archived-known","local-only-known","excluded-known"].map((chatId,index)=>
+    ({...chat(accountId),thread:{accountId,chatId,topicId:null},title:["Pinned cached chat","Archived cached chat","Local-source cached chat","Excluded cached chat"][index],
+      kind:"group",isForum:false,archived:chatId==="archived-known",pinned:chatId==="archived-known",lastMessageAt:String(30-index),lastMessagePreview:"Saved literal <preview>"}))];
+}
+function folderView(accountId:string,status:FolderCacheView["status"]):FolderCacheView{
+  const context="folder-observation-"+(++folderSerial);folderContexts.set(context,{accountId,revision:folderRevision});
+  return {accountId,context,status,items:folderDefinitions()};
+}
+function requireFolderContext(accountId:string,context:string){const actual=folderContexts.get(context);if(!foldersEnabled||!actual||actual.accountId!==accountId||actual.revision!==folderRevision)throw {code:"conflict"};}
+function publishFolders(accountId:string){listeners.forEach(listener=>listener({kind:"folders",accountId}));}
 let accountSessionsEnabled=false,originalSessionsCapability:ControlCapability,sessionCounter=0;
 const sessionRows=new Map<string,SessionSummary[]>(),sessionEpochs=new Map<string,number>();
 const sessionContexts=new Map<string,{accountId:string;epoch:number;ids:Map<string,boolean>;used:boolean}>(),sessionWrites=new Set<string>();
@@ -351,6 +376,28 @@ const client: CoreClient = {
       if(mode==="unknown")throw {code:"unavailable",outcomeUnknown:true};if(mode==="malformed")return {} as unknown as null;return null;
     }finally{stickerWriting.delete(params.accountId);}
   },
+  listChatFolders:async params=>{if(!foldersEnabled)return {accountId:params.accountId,context:null,status:"cached",items:[]};
+    folderCacheCalls.push(structuredClone({method:"listChatFolders",params}));return folderView(params.accountId,"cached");},
+  refreshChatFolders:async params=>{requireFolderContext(params.accountId,params.context);
+    if(![plugin.capabilities?.folders,plugin.capabilities?.["folders.matching"]].every(value=>value===true||typeof value==="object"&&value!==null&&!Array.isArray(value))||accounts.find(row=>row.accountId===params.accountId)?.phase!=="running")throw {code:"unsupported"};
+    folderRefreshCalls.push(structuredClone({method:"refreshChatFolders",params}));const mode=nextFolderRefresh;nextFolderRefresh="normal";
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseFolderRefresh=resolve;});if(mode==="error")throw {code:"unavailable",message:"private-folder-error"};
+    if(mode==="remove")folderExplicit=false;if(mode==="noDefault")folderDefault=false;++folderRevision;
+    const value=folderView(params.accountId,"refreshed");publishFolders(params.accountId);return value;},
+  listFolderChats:async params=>{requireFolderContext(params.accountId,params.context);folderMemberCalls.push(structuredClone({method:"listFolderChats",params}));
+    const mode=nextFolderMembers;nextFolderMembers="normal";if(params.folderId==="unsupported"||mode==="error")throw {code:"unsupported"};
+    const cached=folderRows(params.accountId),byId=new Map(cached.map(row=>[row.thread.chatId,row]));
+    // Telegram exclude wins over both explicit include and pin. Generic membership
+    // below deliberately unions three explicit source contributions and dedups.
+    const excluded=new Set(["excluded-known"]),pins=params.folderId==="explicit"?["pinned-known","excluded-known"]:[];
+    const explicit=params.folderId==="explicit"?["archived-known","pinned-known","missing-private-id","excluded-known"]:
+      params.folderId==="dynamic"?["archived-known","missing-private-id"]:params.folderId==="generic"?["local-only-known","archived-known","local-only-known"]:params.folderId==="main"?["chat"]:[];
+    const included=[...new Set([...pins,...explicit])].filter(id=>!excluded.has(id));
+    let known=included.filter(id=>byId.has(id)),unknown=params.folderId==="dynamic"?cached.filter(row=>!included.includes(row.thread.chatId)).length:0;
+    if(mode==="many"){for(let index=0;index<201;++index){const chatId="bounded-"+index;byId.set(chatId,{...cached[0],thread:{accountId:params.accountId,chatId,topicId:null},title:"Bounded saved chat "+index});}known=[...byId.keys()].filter(id=>id.startsWith("bounded-"));unknown=0;}
+    const term=params.query.trim().toLocaleLowerCase(),matching=known.map(id=>({chat:byId.get(id)!,folderPinned:pins.includes(id)})).filter(row=>!term||(row.chat.title??row.chat.thread.chatId).toLocaleLowerCase().includes(term)||row.chat.lastMessagePreview?.toLocaleLowerCase().includes(term));
+    const value:FolderChatsView={...params,items:matching.slice(0,200),stats:{known:String(known.length),unknown:String(unknown),missingExplicit:String(included.filter(id=>!byId.has(id)).length)},truncated:matching.length>200};
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseFolderMembers=resolve;});if(mode==="foreign")value.items[0]!.chat.thread.accountId="foreign";return value;},
   listMessageReaders:async params=>{
     const row=cachedRows(params.thread).find(row=>row.messageId===params.selection.messageId&&row.rowKey===params.selection.rowKey);
     if(!messageExtrasEnabled||!row||row.deleted||JSON.stringify(params.selection.ownerContext)!==JSON.stringify(historyOwner(params.thread.accountId)))throw {code:"conflict"};
@@ -575,7 +622,7 @@ const client: CoreClient = {
     listeners.add(listener); return () => { listeners.delete(listener); };
   },
   inventory: async () => structuredClone({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts:accountsVisible?accounts:[] }),
-  listChats: async ({ accountId }) => [chat(accountId)],
+  listChats: async ({ accountId }) => foldersEnabled?folderRows(accountId):[chat(accountId)],
   history: async params => {
     const {thread}=params;
     if(cachedSearchEnabled)cachedHistoryCalls.push(structuredClone({method:"history",params}));
@@ -718,6 +765,15 @@ Object.assign(window, { actionFixture: {
     listeners.forEach(listener=>listener({kind:"inventory"}));
   },
   messageReaderCalls:()=>messageReaderCalls,translationCalls:()=>translationCalls,
+  folders(enabled:boolean){foldersEnabled=enabled;folderDefault=true;folderExplicit=true;++folderRevision;folderContexts.clear();
+    if(enabled&&!originalFolderCapabilities){originalFolderCapabilities={};for(const key of ["folders","folders.matching"]){originalFolderCapabilities[key]=plugin.capabilities![key];plugin.capabilities![key]=true;}}
+    if(!enabled&&originalFolderCapabilities){for(const [key,value] of Object.entries(originalFolderCapabilities)){if(value===undefined)delete plugin.capabilities![key];else plugin.capabilities![key]=value;}originalFolderCapabilities=null;}
+    listeners.forEach(listener=>listener({kind:"inventory"}));publish("Alpha");publish("Beta");},
+  folderObjectCapabilities(){plugin.capabilities!.folders={};plugin.capabilities!["folders.matching"]={};listeners.forEach(listener=>listener({kind:"inventory"}));},
+  folderCacheCalls:()=>folderCacheCalls,folderMemberCalls:()=>folderMemberCalls,folderRefreshCalls:()=>folderRefreshCalls,
+  nextFolderMembers(mode:typeof nextFolderMembers){nextFolderMembers=mode;},releaseFolderMembers(){releaseFolderMembers?.();releaseFolderMembers=undefined;},
+  nextFolderRefresh(mode:typeof nextFolderRefresh){nextFolderRefresh=mode;},releaseFolderRefresh(){releaseFolderRefresh?.();releaseFolderRefresh=undefined;},
+  folderCacheChanged(accountId:string){publishFolders(accountId);},
   stickerChoices(enabled:boolean){stickerChoicesEnabled=enabled;
     if(enabled&&!originalStickerCapabilities){originalStickerCapabilities={};for(const key of ["stickers","stickers.favorites"]){originalStickerCapabilities[key]=plugin.capabilities![key];plugin.capabilities![key]=true;}}
     if(!enabled&&originalStickerCapabilities){for(const [key,value] of Object.entries(originalStickerCapabilities)){if(value===undefined)delete plugin.capabilities![key];else plugin.capabilities![key]=value;}originalStickerCapabilities=null;stickerContexts.clear();stickerEpochs.clear();favoriteDocuments.clear();}

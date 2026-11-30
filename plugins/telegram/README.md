@@ -1,6 +1,6 @@
 # Telegram plugin
 
-The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The plugin uses API 1.2.0 and Telethon 1.46.0. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
+The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The plugin uses API 1.3.0 and Telethon 1.46.0. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
 ## Install and check
 
@@ -48,6 +48,7 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | `polls.create`, `polls.vote`, `polls.close` | `polls.create`, `polls.vote`, `polls.close` | Two-to-ten-answer plain/multiple-choice polls and quizzes, anonymity, correct-answer index, literal explanations with UTF-16 entities, relative closing period, replies/topics and silent creation. Vote/retract using returned opaque answer IDs; confirm the actual selection and closed state. Scheduling/quote replies remain unsupported. Closing polls with attached poll/solution media is explicitly rejected. |
 | `reactions.set`, `reactions.custom`, `reactions.who` | `reactions.available`, `reactions.set`, `reactions.who` | Account limits and explicit chat reaction policy; full ordinary emoji/custom-emoji selection, clear and big reactions; scoped reactor pages with actual server continuation; full personal snapshots and addressed live updates. |
 | `reactions.unread` | `reactions.list_unread`, `reactions.read` | One bounded oldest-first unread-message ID batch; acknowledged mark-as-read for a whole chat or a verified group/bot forum topic. Confirmed server continuations finish before success; errors/cancellation are never replayed. |
+| `folders` + `folders.matching` | `folders.list` | API 1.3-only complete ordered definitions with typed Default/custom/chatlist semantics. No dynamic roster, native writes, hydration or mutation rights. |
 | `stickers.favorites` | `stickers.favorites`, `stickers.set_favorite` | Complete fresh ordinary favorites; exact issued-document desired Add/Remove, native Bool acknowledgement and fresh postread. No sending, purchase or reference refresh. |
 | `stickers` | `stickers.recent`, `stickers.packs`, `stickers.pack`, `stickers.thumb` | Fresh ordinary-sticker catalog, server-order installed packs, complete verified pack documents and explicit static thumbnail reads. Account/runtime-scoped opaque references; no search, sending, management, emoji/mask catalogs or animated playback. |
 
@@ -280,7 +281,7 @@ Telegram catalog/download or actual sticker rendering has been exercised.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations, three user-list/blocking methods, three lookup/contact-edit methods, two session methods, two read-only bot-command/reply methods two seen-by/translation reads and two ordinary sticker-favorite methods (conditional 66/120), awaiting their combined cloud gates; the 54 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations, three user-list/blocking methods, three lookup/contact-edit methods, two session methods, two read-only bot-command/reply methods, two seen-by/translation reads, two ordinary sticker-favorite methods and one folder definition read (conditional 67/120), awaiting their combined cloud gates; the 53 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -288,7 +289,7 @@ The registry contains 122 methods: 120 core-to-plugin methods and two host servi
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.press_button` |
 | Scheduling | `scheduled.list`, `scheduled.edit`, `scheduled.delete`, `scheduled.send_now` |
-| Chat settings and folders | Mute fields of `chats.set_flags`, `chats.clear_history`, `chats.leave`, `chats.set_auto_delete`, `chats.reorder_pinned`, `folders.list`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
+| Chat settings and folders | Mute fields of `chats.set_flags`, `chats.clear_history`, `chats.leave`, `chats.set_auto_delete`, `chats.reorder_pinned`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
 | Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
 | Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
 | Stickers, GIFs and emoji | `stickers.search`, `stickers.install`, `stickers.clip`, `stickers.send`, `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
@@ -727,3 +728,51 @@ cancellation-resistant native settlement, actual stop drain, legacy late Batch
 revocation and real SDK/NDJSON/schema wire. Old catalog/static-thumb regressions
 remain. These files have source/syntax checks only locally; native 66 and any
 paired App/UI readiness remain conditional on the exact combined cloud gate.
+
+
+### Read-only Telegram folder definitions (candidate native 67)
+
+The unchanged `folders.list(AccountParams)->FoldersListResult` handler uses one
+pinned layer 233 [GetDialogFilters](https://core.telegram.org/method/messages.getDialogFilters)
+request (0xefd48c89) and the actual messages.DialogFilters result (0x2ad93719).
+Only full DialogFilter (0xaa472651), DialogFilterChatlist (0x96537bd7) and
+DialogFilterDefault (0x363293ae) constructors are represented. All definitions are
+validated before returning a result, bounded to 128 definitions, 4096 peers in each
+native/output vector, 16384 aggregate native peer references and 1 MiB encoded DTO.
+Native order/position is preserved. Absent Default stays absent: no synthetic remote
+Inbox or Archive folder is emitted. The observed Default alone becomes id 0,
+kind default, matching telegram, empty literal title, known false sharing and no
+rules/members. Ordinary custom folders are known not shared; chatlist sharing stays
+explicit JSON null, even when has_my_invites is true. Exported links do not prove
+joined/read-only or editing permission.
+
+Include and pin peers are unioned without losing the separate native pin order;
+exclusions stay explicit for the accepted exclusion-first Telegram matcher. Only
+the existing five include categories and three exclude flags are mapped. No
+contact/mute/read/archive membership facts are inferred or fetched. InputPeerSelf
+uses the original current self observation, never a guessed account ID; user,
+chat and channel IDs are exact marked identities with no access hashes in output.
+Unsupported peer forms or unknown native filter constructors refuse the whole
+read instead of hydration, filtering or fallback. Literal bounded titles accept
+empty formatting or custom-emoji-only entities with validated UTF-16 boundaries;
+unsupported formatting, especially a spoiler, refuses the whole result rather
+than exposing hidden text. Presentation-only color/animation/tag metadata is
+validated but not invented in an ext field or treated as a matching predicate.
+
+Both effective per-instance `folders` and `folders.matching` capabilities require
+the actual initialized core API major 1 / minor >=3. Older/invalid cores receive
+neither and direct calls refuse before IO; the class capability map is not mutated.
+No folders.manage/edit/rules gate or native write handler is enabled. Same-major
+compatibility for unrelated operations remains intact. Original Account/client/run,
+capabilities and self surround each await, with four nonwaiting actual owned reads
+and the frozen 60 s deadline. Cancelled callers/native cancellation signals do not
+release admission before actual settlement; stop revokes and drains original jobs.
+The read emits no folders.synced event, receipt, cache update or automatic retry.
+
+`tests/folders_native.py` supplies actual TL request/result codecs and isolated SDK
+transport only. `test_folders.py` covers whole malformed suffixes, moved/absent/
+duplicate Default, empty custom, chatlist semantic null, literal custom emoji and
+spoiler refusal, exact large peer IDs, all collection/result bounds, original-run
+changes, four held/lost callers/native cancellation/stop drain, and actual SDK
+NDJSON API 1.2/1.3 gates with no unsolicited events. Local validation is source/AST
+only; native 67 and paired App/UI readiness require their exact combined cloud gate.

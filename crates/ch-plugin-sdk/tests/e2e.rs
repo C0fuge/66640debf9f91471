@@ -166,7 +166,7 @@ async fn handshake_start_call_errors_cancel_stop_shutdown() {
 
     // Handshake; a second initialize is INVALID_REQUEST (§4.1).
     let init = core.initialize().await.unwrap();
-    assert_eq!(init["api_version"], "1.2.0");
+    assert_eq!(init["api_version"], "1.3.0");
     assert_eq!(init["plugin_version"], "9.9.9");
     assert_eq!(
         init["capabilities"],
@@ -742,7 +742,7 @@ async fn echo_example_process() {
 
 #[tokio::test]
 async fn optional_source_promise_survives_older_core_handshakes() {
-    for core_version in ["1.0.0", "1.1.0", "1.2.0"] {
+    for core_version in ["1.0.0", "1.1.0", "1.2.0", "1.3.0"] {
         let plugin = PluginBuilder::new()
             .capability_with("send.file", &json!({"source_release":"on_success"}))
             .method(
@@ -766,7 +766,7 @@ async fn optional_source_promise_survives_older_core_handshakes() {
         let plugin_dir = core.dir().to_path_buf();
         let reply = core.call("initialize", json!({"api_version":core_version,"core_version":"test",
             "plugin_dir":plugin_dir,"locale":"en-US","log_level":"debug"})).await.unwrap();
-        assert_eq!(reply["api_version"], "1.2.0");
+        assert_eq!(reply["api_version"], "1.3.0");
         let caps: ch_protocol::Capabilities =
             serde_json::from_value(reply["capabilities"].clone()).unwrap();
         assert!(caps.has("send.file") && caps.file_source_released_on_success());
