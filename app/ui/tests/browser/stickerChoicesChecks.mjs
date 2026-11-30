@@ -55,10 +55,17 @@ export async function checkStickerChoices({page,screenshotDir,chooseTopic}){
     assert.equal(await panel().getByRole("button",{name:/retry|send|play|download|preview|open saved/i}).count(),0);
     for(const mode of ["refused","malformed"]){await read();await confirmFirst(true);const before=(await lists()).length;await write(mode);assert.equal((await lists()).length,before);assert.equal(await rows().first().getByRole("button",{name:"Add to favorites",exact:true}).isDisabled(),true);}
     await read("readonly");await panel().getByText("These sticker observations are read-only.",{exact:true}).waitFor();assert.equal(await rows().getByRole("button").count(),0);
-    const capReads=(await lists()).length;await page.evaluate(()=>window.actionFixture.capability("stickers.favorites",false));
+    await read();await confirmFirst(true);const capReads=(await lists()).length,capWrites=(await writes()).length;
+    await page.evaluate(()=>window.actionFixture.capability("stickers.favorites",false));
+    // The fixture emits inventory; the App separately reads and adopts that
+    // snapshot. isDisabled() alone does not wait for the new plugin props.
+    await page.waitForFunction(()=>document.querySelector('.sticker-choices-panel option[value="favorites"]')?.disabled===true);
     assert.equal(await source().locator('option[value="favorites"]').isDisabled(),true);assert.equal((await lists()).length,capReads);
+    assert.equal(await confirmation().count(),0,"capability loss invalidates the live immutable confirmation");assert.equal((await writes()).length,capWrites);
     await read();await panel().getByText("These sticker observations are read-only.",{exact:true}).waitFor();assert.equal(await rows().getByRole("button").count(),0);
-    await page.evaluate(()=>window.actionFixture.capability("stickers.favorites",true));
+    const restoreReads=(await lists()).length;await page.evaluate(()=>window.actionFixture.capability("stickers.favorites",true));
+    await page.waitForFunction(()=>document.querySelector('.sticker-choices-panel option[value="favorites"]')?.disabled===false);
+    assert.equal((await lists()).length,restoreReads);assert.equal((await writes()).length,capWrites);assert.equal(await confirmation().count(),0,"restoring capability never restores the old confirmation/proof");
     for(const mode of ["empty","duplicate","foreign","malformed","path","error"]){await read(mode);assert.equal(await rows().count(),0);assert.equal(await panel().getByText("No sticker observations were returned.",{exact:true}).count(),mode==="empty"?1:0);assert.equal((await panel().textContent()).includes("private-sticker"),false);}
     await read("many");const localReads=(await lists()).length;assert.equal(await rows().count(),32);await panel().getByRole("button",{name:"Show more observed stickers",exact:true}).click();await rows().getByRole("heading",{name:"Observed sticker 63",exact:true}).waitFor();assert.equal(await rows().count(),64);
     await panel().getByRole("button",{name:"Show more observed stickers",exact:true}).click();await rows().getByRole("heading",{name:"Observed sticker 69",exact:true}).waitFor();assert.equal(await rows().count(),70);assert.equal((await lists()).length,localReads);

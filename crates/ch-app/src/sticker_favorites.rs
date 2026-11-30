@@ -155,7 +155,8 @@ impl Service {
                 if raw.get("stickers").and_then(Value::as_array).is_some_and(|rows|rows.len()>NATIVE_ROWS)||serde_json::to_vec(&raw).map_err(|_|Failure::Internal)?.len()>NATIVE_BYTES {return Err(Failure::Unsupported);}
                 let result:StickersResult=serde_json::from_value(raw).map_err(|_|Failure::Internal)?;
                 let mut seen=BTreeSet::new();let mut issued=BTreeMap::new();let mut items=Vec::new();
-                for (index,row) in result.stickers.into_iter().enumerate() {let row=preview(row)?;if !seen.insert(row.sticker_id.clone()) {return Err(Failure::Internal);}if index<PREFIX {issued.insert(row.sticker_id.clone(),row.clone());items.push(row);}}
+                for (index,row) in result.stickers.into_iter().enumerate() {let row=preview(row)?;if !seen.insert(row.sticker_id.clone()) {return Err(Failure::Internal);}
+                    if index<PREFIX {issued.insert(row.sticker_id.clone(),row.clone());items.push(row);}}
                 bounded(json!({"accountId":flight.account,"source":source,"items":items,"coverage":"prefix","actionContext":"0".repeat(32)}))?;
                 let binding=self.core.accounts().storage_binding_for_observation(&original.owner).await?;job.live(self,&original,false)?;
                 let known=original.clone();let controls=self.sticker_favorites.clone();let service=self.clone();let account=flight.account.clone();let source=*source;let deadline=job.deadline;
