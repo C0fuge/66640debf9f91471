@@ -72,8 +72,13 @@ fn sent_history_upgrade_reapply_and_failed_upgrade_are_atomic() {
  let tmp=tempfile::tempdir().unwrap();let path=tmp.path().join("isolated.db");
  let db=Db::open_unmigrated(&path).unwrap();db.migrate_to(9).unwrap();setup(db.conn());seed(db.conn(),1);
  db.migrate_to(10).unwrap();insert(db.conn(),1,None).unwrap();
- db.conn().execute_batch(migrations::MIGRATIONS.last().unwrap().sql).unwrap();drop(db);
+ // Replay this historical object's SQL, not whichever migration is latest.
+ // Later ADD COLUMN steps must run only through their actual version guard.
+ let sql=migrations::MIGRATIONS.iter().find(|m|m.version==10).unwrap().sql;
+ db.conn().execute_batch(sql).unwrap();assert_eq!(db.schema_version().unwrap(),10);
+ assert!(!migrations::has_column(db.conn(),"folder","kind").unwrap());drop(db);
  let db=Db::open(&path).unwrap();assert_eq!(db.schema_version().unwrap(),migrations::LATEST);assert!(db.integrity_ok().unwrap());
+ assert_eq!(db.conn().query_row("SELECT source_id FROM managed_sent_receipt",[],|r|r.get::<_,i64>(0)).unwrap(),1);
  let bad=Db::open_unmigrated(tmp.path().join("bad.db")).unwrap();bad.migrate_to(9).unwrap();
  bad.conn().execute("CREATE TABLE managed_sent_receipt(collision TEXT)",[]).unwrap();
  assert!(bad.migrate_to(10).is_err());assert_eq!(bad.schema_version().unwrap(),9);

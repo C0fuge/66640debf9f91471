@@ -58,7 +58,12 @@ async fn offline_disabled_and_empty_cache_are_local_without_fake_default_or_nati
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn native_refresh_whole_materialization_explicit_precedence_and_partial_stats_remain_honest() {
     let (_root,app)=fixture("good",true).await;let before=list(&app).await;let original=revision(&app).await;let mut bus=app.core.subscribe();
-    let view=refresh(&app,&before["value"]["context"]).await;assert_eq!(view["ok"],true,"{view}");assert_eq!(view["value"]["status"],"refreshed");assert_eq!(view["value"]["items"].as_array().unwrap().len(),3);assert_eq!(view["value"]["items"][0]["title"],"");assert!(view["value"]["items"][2]["isShared"].is_null());assert_ne!(revision(&app).await,original);
+    let view=refresh(&app,&before["value"]["context"]).await;assert_eq!(view["ok"],true,"{view}");assert_eq!(view["value"]["status"],"refreshed");assert_eq!(view["value"]["items"].as_array().unwrap().len(),3);
+    let definitions=view["value"]["items"].as_array().unwrap();
+    assert_eq!(definitions.iter().map(|row|row["folderId"].as_str().unwrap()).collect::<Vec<_>>(),["0","native","shared"]);
+    assert_eq!(definitions.iter().map(|row|row["position"].as_str().unwrap()).collect::<Vec<_>>(),["0","1","2"]);
+    let default=definitions.iter().find(|row|row["folderId"]=="0").unwrap();assert_eq!(default["title"],"");assert_eq!(default["position"],"0");
+    assert!(definitions.iter().find(|row|row["folderId"]=="shared").unwrap()["isShared"].is_null());assert_ne!(revision(&app).await,original);
     step("actual committed folder bus",async {loop {if let ch_core::runtime::CoreChange::Local {applied,..}=bus.recv().await.unwrap()&&applied.changes.iter().any(|change|matches!(change,ch_core::ingest::Change::FoldersSynced {..})) {break;}}}).await;
     let context=&view["value"]["context"];let members=chats(&app,"native",context,"").await;assert_eq!(members["ok"],true,"{members}");assert_eq!(members["value"]["stats"],json!({"known":"2","unknown":"2","missingExplicit":"1"}));
     assert_eq!(members["value"]["items"][0]["chat"]["thread"]["chatId"],"pin");assert_eq!(members["value"]["items"][1]["chat"]["thread"]["chatId"],"include");assert_eq!(members["value"]["items"][0]["folderPinned"],true);assert_eq!(members["value"]["items"][0]["chat"]["archived"],true);assert!(members["value"]["items"][0]["chat"]["pinned"].is_null());
@@ -224,4 +229,14 @@ async fn actual_escaped_query_envelope_is_budgeted_before_adding_a_truthful_pref
     seed(&app,json!([{"id":"sized","title":"Sized","matching":"telegram","chat_ids":(0..40).map(|index|format!("sized{index}")).collect::<Vec<_>>() }])).await;
     let view=list(&app).await;let result=chats(&app,"sized",&view["value"]["context"],&query).await;
     assert_eq!(result["ok"],true,"escaped query bytes must reduce the prefix, not fail after building it");assert_eq!(result["value"]["stats"]["known"],"40");assert_eq!(result["value"]["truncated"],true);assert!(!result["value"]["items"].as_array().unwrap().is_empty());assert!(serde_json::to_vec(&result["value"]).unwrap().len()<=1024*1024);app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn observed_native_default_middle_position_survives_refresh_and_cached_read() {
+    let (_root,app)=fixture("default-middle",true).await;let before=list(&app).await;let refreshed=refresh(&app,&before["value"]["context"]).await;assert_eq!(refreshed["ok"],true,"{refreshed}");
+    for view in [refreshed,list(&app).await] {
+        let rows=view["value"]["items"].as_array().unwrap();assert_eq!(rows.iter().map(|row|row["folderId"].as_str().unwrap()).collect::<Vec<_>>(),["native","0","shared"]);
+        let default=rows.iter().find(|row|row["folderId"]=="0").unwrap();assert_eq!(default["position"],"1");assert_eq!(default["title"],"");assert_eq!(default["kind"],"default");
+    }
+    assert_eq!(calls(&app),1);app.shutdown().await;
 }

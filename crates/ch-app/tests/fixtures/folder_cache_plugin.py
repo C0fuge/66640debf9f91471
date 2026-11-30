@@ -21,8 +21,12 @@ def result():
          "chat_ids": ["include", "exclude", "missing"], "rules": {"include_kinds": ["contacts"],
          "exclude_muted": True, "exclude_read": True, "exclude_archived": True,
          "exclude_chat_ids": ["exclude"], "pinned_chat_ids": ["pin", "include"]}},
-        {"id": "shared", "title": "Unknown rights", "kind": "chatlist", "matching": "telegram", "is_shared": None},
+        {"id": "shared", "title": "Unknown rights", "kind": "chatlist", "matching": "telegram", "position": 2, "is_shared": None},
     ]
+    if mode == "default-middle":
+        folders = [folders[1], folders[0], folders[2]]
+        for position, folder in enumerate(folders):
+            folder["position"] = position
     if mode == "custom-zero":
         folders[0]["kind"] = "custom"
     if mode == "default-title":

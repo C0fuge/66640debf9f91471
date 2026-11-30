@@ -428,7 +428,9 @@ fn upgraded_reference_deletions_change_the_clock_atomically_without_forgetting_o
     let version=insert_message_version(db.conn(),&row,1).unwrap();
     let clock=|conn:&rusqlite::Connection|conn.query_row("SELECT revision FROM managed_ref_clock WHERE singleton=1",[],|r|r.get::<_,i64>(0)).unwrap();
     let before=clock(db.conn());db.migrate_to(12).unwrap();assert_eq!(clock(db.conn()),before);
-    db.conn().execute_batch(migrations::MIGRATIONS.last().unwrap().sql).unwrap();
+    let sql=migrations::MIGRATIONS.iter().find(|m|m.version==12).unwrap().sql;
+    db.conn().execute_batch(sql).unwrap();assert_eq!(db.schema_version().unwrap(),12);
+    assert!(!migrations::has_column(db.conn(),"folder","kind").unwrap());
     let tx=db.transaction().unwrap();tx.execute("DELETE FROM message_version WHERE id=?1",[version]).unwrap();
     assert!(clock(&tx)>before);tx.rollback().unwrap();assert_eq!(clock(db.conn()),before);
     assert_eq!(db.conn().query_row("SELECT count(*) FROM managed_ref WHERE path=?1",[SOURCE],|r|r.get::<_,i64>(0)).unwrap(),2);

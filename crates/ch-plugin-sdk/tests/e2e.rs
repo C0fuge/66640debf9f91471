@@ -484,7 +484,7 @@ async fn settings_defaults_come_from_plugin_json_and_any_major_is_answered() {
         .unwrap();
     assert_eq!(
         (init["api_version"].as_str(), &init["capabilities"]),
-        (Some("1.2.0"), &json!({}))
+        (Some("1.3.0"), &json!({}))
     );
     core.start("a", json!({"port": 2})).await.unwrap();
     assert_eq!(core.event("status").await["state"], "connected");

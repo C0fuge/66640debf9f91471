@@ -93,8 +93,15 @@ fn source_handoff_rollback_preserves_the_original_reference_fence() {
 fn source_metadata_upgrade_reapply_and_failure_preserve_whole_versions() {
  let temp=tempfile::tempdir().unwrap();let path=temp.path().join("metadata.db");
  let db=Db::open_unmigrated(&path).unwrap();db.migrate_to(10).unwrap();setup(db.conn(),true,true);
- db.migrate_to(11).unwrap();intent(db.conn(),None).unwrap();db.conn().execute_batch(migrations::MIGRATIONS.last().unwrap().sql).unwrap();drop(db);
+ db.migrate_to(11).unwrap();intent(db.conn(),None).unwrap();
+ // Replay the source-retirement step while the fixture really remains v11;
+ // do not apply a later ALTER without its transactional version stamp.
+ let sql=migrations::MIGRATIONS.iter().find(|m|m.version==11).unwrap().sql;
+ db.conn().execute_batch(sql).unwrap();assert_eq!(db.schema_version().unwrap(),11);
+ assert!(!migrations::has_column(db.conn(),"folder","kind").unwrap());drop(db);
  let db=Db::open(&path).unwrap();assert_eq!(db.schema_version().unwrap(),migrations::LATEST);assert!(reference(db.conn()).is_err());
+ assert_eq!(db.conn().query_row("SELECT source_id FROM managed_source_retirement",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+ assert_eq!(db.conn().query_row("SELECT source_id FROM managed_sent_receipt",[],|r|r.get::<_,i64>(0)).unwrap(),1);
  let bad=Db::open_unmigrated(temp.path().join("bad.db")).unwrap();bad.migrate_to(10).unwrap();
  bad.conn().execute("CREATE TABLE managed_source_retirement(collision TEXT)",[]).unwrap();
  assert!(bad.migrate_to(11).is_err());assert_eq!(bad.schema_version().unwrap(),10);
