@@ -33,6 +33,12 @@ export async function checkCachedSearch({ page, screenshotDir, chooseTopic, show
     assert.ok(geometry.bodyHeight > 20 && geometry.bodyScrolls, `${label}: results have a nonzero independent scroll viewport`);
     assert.ok(geometry.historyHeight >= 79, `${label}: search does not erase the ordinary history viewport`);
     const body = panel().locator('.cached-search-body'); await body.focus(); await page.keyboard.press("End");
+    // Keyboard dispatch resolves before Chromium finishes the resulting scroll.
+    // Wait for the actual focused viewport, without assigning its scroll position.
+    await page.waitForFunction(() => {
+      const element = document.querySelector('.cached-search-body');
+      return element === document.activeElement && element.scrollTop > 0;
+    });
     assert.ok(await body.evaluate(element => element.scrollTop) > 0, `${label}: keyboard scroll reaches results without moving the pager under the composer`);
     assert.equal(await page.locator('.composer-file-toolbar .composer-disclosure').getAttribute('aria-expanded'), "true", `${label}: file composer remains expanded`);
   }
