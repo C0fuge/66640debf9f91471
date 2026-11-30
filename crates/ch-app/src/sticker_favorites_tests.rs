@@ -141,7 +141,54 @@ async fn actual_list_and_empty_reply_recheck_equal_birth_recreated_original_owne
         step("replacement actual status",async {loop {if let ch_core::runtime::CoreChange::Ingested {plugin_id,applied}=started.recv().await.unwrap()
             &&plugin_id=="stickers_fixture"&&applied.account_id=="owner"&&applied.event=="status"
             &&applied.changes.iter().any(|change|matches!(change,ch_core::ingest::Change::AccountStatus {state,me,..} if state=="connected"&&me.as_deref()==Some("self"))) {break;}}}).await;
-        seed(&app).await;app.core.ingest().with_ingest(move|ingest|->ch_db::Result<()> {ingest.db().conn().execute("UPDATE account SET created_at=?1 WHERE account_id='owner'",[birth])?;Ok(())}).await.unwrap().unwrap();let new=app.core.accounts().storage_observation_for("owner").await.unwrap();assert_eq!(new.owner().created_at,original.owner().created_at);assert_ne!(new,original);gate.release();failed(&caller.await.unwrap(),write);clear(&app);assert!(lock(&app.pinned.sticker_favorites).entries.is_empty());assert_eq!(list(&app,"recent").await["ok"],true,"replacement supports a genuine new read");app.shutdown().await;
+        seed(&app).await;
+        app.core.ingest().with_ingest(move|ingest|->ch_db::Result<()> {
+            ingest.db().conn().execute("UPDATE account SET created_at=?1 WHERE account_id='owner'",[birth])?;
+            Ok(())
+        }).await.unwrap().unwrap();
+        let new=app.core.accounts().storage_observation_for("owner").await.unwrap();
+        assert_eq!(new.owner().created_at,original.owner().created_at);
+        assert_ne!(new,original);
+        gate.release();
+        failed(&caller.await.unwrap(),write);
+        clear(&app);
+        let old_context=view["value"]["actionContext"].as_str().unwrap();
+        {
+            let controls=lock(&app.pinned.sticker_favorites);
+            if write {
+                assert!(controls.entries.is_empty(),"write admission revoked all previous proofs");
+            }else{
+                // The first, independent read issued this metadata-only proof.
+                // Revocation is checked immediately, but registry cleanup is
+                // deliberately lazy; the failed held read must issue no new one.
+                assert_eq!(controls.entries.len(),1);
+                let retained=controls.entries.get(old_context).unwrap();
+                assert_eq!(retained.original.owner,original);
+                assert!(retained.original.owner.is_revoked());
+            }
+        }
+        let writes=calls(&app,"stickers.set_favorite");
+        assert_eq!(writes,usize::from(write));
+        failed(&set(&app,&view["value"]["actionContext"],"issued.static",true).await,false);
+        assert_eq!(calls(&app,"stickers.set_favorite"),writes,"old original proof never dispatches against replacement");
+        assert!(lock(&app.pinned.sticker_favorites).entries.is_empty(),"next admission prunes revoked metadata");
+        let fresh=list(&app,"recent").await;
+        assert_eq!(fresh["ok"],true,"replacement supports a genuine new read");
+        let fresh_context=fresh["value"]["actionContext"].as_str().unwrap();
+        assert_ne!(fresh_context,old_context);
+        {
+            let controls=lock(&app.pinned.sticker_favorites);
+            assert_eq!(controls.entries.len(),1);
+            let proof=controls.entries.get(fresh_context).unwrap();
+            assert_eq!(proof.original.owner,new);
+            assert!(!proof.original.owner.is_revoked());
+        }
+        // Even after a fresh proof exists, the old context cannot adopt it or
+        // consume it through equal account ID/birth and identical sticker fields.
+        failed(&set(&app,&view["value"]["actionContext"],"issued.static",true).await,false);
+        assert_eq!(calls(&app,"stickers.set_favorite"),writes);
+        assert!(lock(&app.pinned.sticker_favorites).entries.contains_key(fresh_context));
+        app.shutdown().await;
     }
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
