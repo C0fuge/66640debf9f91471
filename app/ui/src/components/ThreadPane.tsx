@@ -17,6 +17,7 @@ import { ReactionPanel, ReactionSummary, type ReactionSelection } from "./thread
 import { MembersPanel } from "./thread/MembersPanel";
 import { SharedMediaPanel } from "./thread/SharedMediaPanel";
 import { mediaKinds } from "./thread/sharedMedia";
+import { ScheduledMessagesPanel } from "./thread/ScheduledMessagesPanel";
 import { PinnedPanel } from "./thread/PinnedPanel";
 import { CachedSearchPanel } from "./thread/CachedSearchPanel";
 import { CachedMediaViewer } from "./thread/CachedMediaViewer";
@@ -112,6 +113,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const [membersOpen, setMembersOpen] = useState(false);
   const [sharedMediaOpen, setSharedMediaOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
+  const [scheduledOpen, setScheduledOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [cachedFocus, setCachedFocus] = useState(false);
   const focusRow = useRef<string | null>(null);
@@ -368,6 +370,10 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const hasMediaSearch = typeof client.searchMedia === "function" && mediaKinds(plugin).length > 0;
   const canSearchMedia = hasMediaSearch && plugin?.phase === "running" && account?.enabled === true
     && account.phase === "running" && account.state === "connected" && !account.reconnecting;
+  const scheduledCapability = (name: string) => { const value = plugin?.capabilities?.[name]; return value === true || !!value && typeof value === "object" && !Array.isArray(value); };
+  const hasScheduled = typeof client.listScheduledMessages === "function" && scheduledCapability("scheduled");
+  const canReadScheduled = hasScheduled && plugin?.phase === "running" && account?.enabled === true
+    && account.phase === "running" && account.state === "connected" && !account.reconnecting;
   const canReadPins = typeof client.listPinnedMessages === "function" && plugin?.capabilities?.["pins.list"] === true
     && plugin.phase === "running" && account?.phase === "running" && account.state === "connected" && !account.reconnecting;
   const currentMedia = media?.message && page?.items.find(item => item.kind === "message" && item.message.messageId === media.message?.messageId
@@ -393,6 +399,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
       {typeof client.listMediaJobs === "function" && <button type="button" className="thread-action" onClick={() => setMedia({ thread, message: null })}>{t("Attachment jobs")}</button>}
       {plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" &&
         <button type="button" className="thread-action" disabled={!canReadPins} onClick={() => setPinned(true)}>{t("Pinned messages")}</button>}
+      {hasScheduled && <button type="button" className="thread-action" disabled={!canReadScheduled} onClick={() => setScheduledOpen(true)}>{t("Scheduled")}</button>}
       <button type="button" className="thread-action" onClick={refresh} disabled={reads.busy || !reads.subscribed}>{t("Refresh")}</button>
     </header>
     {typeof client.search === "function" && typeof client.openCachedMessage === "function" && <CachedSearchPanel client={client} thread={thread}
@@ -457,6 +464,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
     <SharedMediaPanel client={client} thread={thread} account={account} plugin={plugin} title={chat.title} visible={sharedMediaOpen}
       available={canSearchMedia} navigationBusy={previewNav.busy()} historyReady={reads.subscribed&&!reads.busy}
       openSaved={(id,context,current)=>openPreview("media",id,context,current)} close={() => setSharedMediaOpen(false)} />
+    {scheduledOpen && <ScheduledMessagesPanel client={client} thread={thread} available={canReadScheduled}
+      canEdit={scheduledCapability("scheduled.edit")} canDelete={scheduledCapability("scheduled")} canSendNow={scheduledCapability("scheduled")}
+      close={() => setScheduledOpen(false)} />}
     <PinnedPanel client={client} thread={thread} visible={pinned} available={canReadPins} navigationBusy={previewNav.busy()}
       historyReady={reads.subscribed&&!reads.busy} openSaved={(id,context,current)=>openPreview("pins",id,context,current)} close={() => setPinned(false)} />
     {poll && <PollPanel selection={poll} client={client} plugin={plugin} close={() => setPoll(null)} />}

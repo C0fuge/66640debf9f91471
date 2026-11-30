@@ -36,6 +36,8 @@ elif sys.argv[1] == 'without-archive':
     plugin.capabilities = {**plugin.capabilities, 'chat.archive': False}
 elif sys.argv[1] == 'without-mentions':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'mentions.unread'}
+elif sys.argv[1] == 'without-scheduled':
+    plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k not in ('scheduled', 'scheduled.edit')}
 elif sys.argv[1] == 'without-topics':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'topics'}
 elif sys.argv[1] == 'without-topic-management':

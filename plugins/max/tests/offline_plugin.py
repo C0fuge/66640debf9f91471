@@ -74,6 +74,15 @@ class OfflineClient:
         self.closed.set()
 
     async def recent(self, chat_id, limit):
+        if self.scenario == "recent-pending":
+            self.store.identity["recent_calls"] = self.store.identity.get("recent_calls", 0) + 1
+            self.store.save_identity()
+            await self.event("conversation", T.Conversation(id="10", kind="dm", title="Recent pending"))
+            try:
+                await asyncio.Event().wait()
+            finally:
+                self.store.identity["recent_cancelled"] = self.store.identity.get("recent_cancelled", 0) + 1
+                self.store.save_identity()
         if self.scenario == "recent-generation":
             self.account.data["max"].generation += 1
         if chat_id == 99:

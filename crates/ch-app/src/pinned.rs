@@ -29,10 +29,12 @@ pub(crate) struct Service {
     sticker_favorites:Arc<Mutex<sticker_favorites::Controls>>,
     bot_reads:Arc<Mutex<contacts_controls::bot_reads::Controls>>,
     topic_actions:Arc<Mutex<topic_management::Actions>>,
+    scheduled:Arc<Mutex<scheduled::Controls>>,
     cache_sessions:Arc<Mutex<cache_search::Sessions>>,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    Scheduled(Box<scheduled::Job>),
     StickerPack(Box<sticker_packs::Job>),
     StickerHistory(Box<sticker_history::Job>),
     StickerClip(Box<sticker_favorites::ClipJob>),
@@ -58,6 +60,7 @@ enum Job {
     Media {thread:Thread,kind:ch_protocol::methods::MediaSearchKind,query:Option<String>,limit:u32,cursor:Option<String>},
     SenderProfile {thread:Thread,selection:crate::replies::Selection,owner:Box<AccountStorageObservation>},
 }
+#[derive(Clone)]
 struct Target {chat:ConversationRow,topic:Option<TopicRow>}
 impl Target {
     fn capture(db:&Db,thread:&Thread)->Result<Self> {
@@ -96,7 +99,7 @@ fn previews(scope:&Thread,messages:Vec<ch_protocol::dto::Message>)->Result<Vec<V
 impl Service {
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,sticker_ready:bool)->Arc<Self> {
         Arc::new(Self {core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),topic_actions:Arc::default(),
-            cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),sticker_favorites:Arc::default(),bot_reads:Arc::default(),history,replies,
+            cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),sticker_favorites:Arc::default(),bot_reads:Arc::default(),scheduled:Arc::default(),history,replies,
             #[cfg(test)] checkpoint:Arc::default()})
     }
     pub(crate) fn close(&self) {
@@ -112,6 +115,7 @@ impl Service {
         self.sticker_sends.lock().unwrap_or_else(|e|e.into_inner()).close();
         self.sticker_favorites.lock().unwrap_or_else(|e|e.into_inner()).close();
         self.bot_reads.lock().unwrap_or_else(|e|e.into_inner()).close();
+        self.scheduled.lock().unwrap_or_else(|e|e.into_inner()).close();
     }
     pub(crate) async fn drain(&self) {
         self.close();let tasks=std::mem::take(&mut self.state.lock().unwrap_or_else(|e|e.into_inner()).tasks);
@@ -133,6 +137,7 @@ impl Service {
             // Both actual admissions precede one-use proof consumption. Failed
             // global/forum admission leaves the page's proof untouched.
             let job=match job {
+                Job::Scheduled(job)=>Job::Scheduled(Box::new(job.admit(self)?)),
                 Job::BotRead(job)=>Job::BotRead(Box::new(job.admit(self)?)),
                 Job::AccountSessions(job)=>Job::AccountSessions(Box::new(job.admit(self)?)),
                 Job::StickerFavorite(job)=>Job::StickerFavorite(Box::new(job.admit(self)?)),
@@ -146,6 +151,7 @@ impl Service {
             let orphan=match &job {Job::StickerThumbnail(job)=>Some(job.viewer()),Job::StickerClip(job)=>Some(job.viewer()),_=>None};
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
+                    Job::Scheduled(job)=>service.scheduled_work(*job,life).await,
                     Job::StickerPack(job)=>service.sticker_pack_work(*job,life).await,
                     Job::StickerHistory(job)=>service.sticker_history_work(*job,life).await,
                     Job::StickerThumbnail(job)=>service.sticker_thumbnail_work(*job,life).await,
@@ -288,6 +294,10 @@ pub(crate) use cache_search::SearchContext;
 #[path="topic_management.rs"]
 mod topic_management;
 pub(crate) use topic_management::Patch as TopicPatch;
+
+#[path="scheduled.rs"]
+mod scheduled;
+pub(crate) use scheduled::Selection as ScheduledSelection;
 
 #[path="ordinary_actions.rs"]
 mod ordinary_actions;

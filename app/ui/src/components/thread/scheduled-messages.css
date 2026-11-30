@@ -1,0 +1,11 @@
+.scheduled-messages-panel { width: min(620px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; }
+.scheduled-messages-panel .account-dialog-body { overflow: auto; min-height: 0; }
+.scheduled-message-list { padding: 0; list-style: none; }
+.scheduled-message-list li, .scheduled-message-editor, .scheduled-confirmation { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-block: 12px; }
+.scheduled-messages-panel p { overflow-wrap: anywhere; white-space: pre-wrap; }
+.scheduled-message-editor label { display: block; margin-block: 8px; }
+.scheduled-message-editor textarea, .scheduled-message-editor input { box-sizing: border-box; width: 100%; min-width: 0; color: var(--text); background: var(--canvas); border: 1px solid var(--border); border-radius: 6px; padding: 8px; font: inherit; }
+.scheduled-message-editor textarea { min-height: 100px; resize: vertical; }
+.scheduled-message-actions, .scheduled-messages-panel footer { display: flex; flex-wrap: wrap; gap: 8px; }
+.scheduled-messages-panel button { min-height: 36px; white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.scheduled-unknown { border-inline-start: 3px solid var(--accent); padding-inline-start: 12px; }

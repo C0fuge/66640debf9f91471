@@ -82,6 +82,7 @@ class Runtime:
     fatal: PluginError | None = None
     fatal_event: asyncio.Event = field(default_factory=asyncio.Event)
     profile_reads: int = 0
+    recent_tasks: set[asyncio.Task] = field(default_factory=set)
 
 
 class MaxPlugin(Plugin):
@@ -118,6 +119,8 @@ class MaxPlugin(Plugin):
         state.live = False
         state.events.clear()
         state.generation += 1
+        for task in tuple(state.recent_tasks):
+            task.cancel()
         adapter, state.adapter = state.adapter, None
         if adapter is not None:
             try:
@@ -458,19 +461,44 @@ class MaxPlugin(Plugin):
             if params.cursor != cursor:
                 raise InvalidParams("Cursor does not belong to this MAX account and chat", field="cursor")
             raise NotSupported("MAX history continuation cannot be proven from timestamp-only pages; gap remains open")
+        if type(me) is not int or not 0 < me < 2**63:
+            raise AuthRequired("MAX history owner is unavailable")
+
         def current() -> None:
             if (account.data.get("max") is not state or not account.running or account.state != "connected"
                     or not state.ready or state.revoked or state.fatal is not None
                     or adapter is None or state.adapter is not adapter or state.generation != generation
-                    or type(getattr(adapter, "me", None)) is not type(me) or adapter.me != me):
+                    or type(getattr(adapter, "me", None)) is not int or adapter.me != me):
                 raise Unavailable("MAX history account changed during the read")
 
-        try:
+        async def read() -> list:
             current()
-            rows = await adapter.recent(chat, params.limit)
+            return await adapter.recent(chat, params.limit)
+
+        def finished(task: asyncio.Task) -> None:
+            state.recent_tasks.discard(task)
+            # A caller may already be gone. Retrieve a late failure without
+            # logging private native exception text or publishing its result.
+            if not task.cancelled():
+                task.exception()
+
+        current()
+        if len(state.recent_tasks) >= 4:
+            raise Unavailable("Too many MAX history reads are active")
+        task = asyncio.create_task(read(), name="max:recent")
+        state.recent_tasks.add(task)
+        task.add_done_callback(finished)
+        try:
+            # The caller can stop waiting even if the native coroutine ignores
+            # cancellation. Its actual task retains admission until completion.
+            async with asyncio.timeout(state.settings.request_timeout):
+                rows = await asyncio.shield(task)
             current()
         except Exception as exc:
             raise failure(exc) from None
+        finally:
+            if not task.done():
+                task.cancel()
         if any(row.chat_id != params.chat_id for row in rows):
             raise PluginError("MAX history returned a different conversation")
         unique = {row.id: row for row in rows}

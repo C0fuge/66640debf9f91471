@@ -2,7 +2,7 @@
 
 The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The plugin uses API 1.3.0 and Telethon 1.46.0. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
-Current verified baseline: native70 after full cloud run46521347035 (Telegram1351), including ordinary pack management and explicit pack search. ADR0054 adds candidate native71 via original-owned stickers.clip retrieval; its combined cloud gate is pending. Source/tests alone are not verification.
+Current verified baseline: native71 after full cloud run46529385108 (Telegram1372), including original-owned stickers.clip retrieval. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
 
 ## Install and check
 
@@ -332,7 +332,7 @@ actual deadline. Their dependency-backed cloud verification is pending.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers70/120 after full cloud run46521347035. This isolated candidate implements existing `stickers.clip` (conditional71/120); its paired cloud verification is pending. The49 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers71/120 after full cloud run46529385108, including existing `stickers.clip` and paired App78 VIDEO playback. The49 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -347,7 +347,7 @@ The registry contains 122 methods: 120 core-to-plugin methods and two host servi
 
 ## Verification boundary
 
-### Original full ordinary sticker clips (candidate native 71)
+### Original full ordinary sticker clips (verified native 71)
 
 Existing `stickers.clip({account_id,sticker_id})` returns a nonempty private path
 under `stickers.play`, with the existing 60-second timeout. Resolve only the
@@ -367,10 +367,10 @@ final Path adoption; favorite/manage revocation also defeats pending publication
 Stop/reconnect/auth recovery invalidate the original clip work; stop disconnects
 and drains its retained tasks.
 
-Cloud evidence is pending: focused native TL/custom-stream and SDK capability,
+Cloud run46529385108 passed focused native TL/custom-stream and SDK capability,
 static/size/stale-reference refusals, held queue and file-fsync epoch revocation,
 four retained actual jobs, caller loss, cancellation-resistant timeout and stop
-drain. Source/AST checks alone do not claim a passing native or GUI feature.
+drain. Native WebKit additionally proved genuine VP9 alpha pixels/play/seek/loop/Close; this does not claim GUI TGS animation.
 
 ### Explicit ordinary pack search (candidate native 70)
 
@@ -986,3 +986,24 @@ spoiler refusal, exact large peer IDs, all collection/result bounds, original-ru
 changes, four held/lost callers/native cancellation/stop drain, and actual SDK
 NDJSON API 1.2/1.3 gates with no unsolicited events. Local validation is source/AST
 only; native 67 and paired App/UI readiness require their exact combined cloud gate.
+
+
+### Scheduled queue management (ADR0055)
+
+`scheduled.list`, `scheduled.edit`, `scheduled.delete`, and `scheduled.send_now`
+manage existing chat-wide queues; `send.schedule` remains unavailable. Lists are
+complete or fail (local128 rows/1MiB), with an explicit strict
+`Message.ext.telegram.scheduled_manageable` boolean. Unsupported entries remain
+read-only. One native original snapshot/account lasts at most five minutes; a new
+list revokes the old one even on failure. One write consumes the view and compares
+an exact scheduled preflight against its immutable original TL row. No server CAS
+exists, so a concurrent external change after preflight remains possible.
+
+Only ordinary outgoing plain text is writable. Editing always sends a concrete
+future schedule_date, including the original date for text-only changes. Each
+operation sends at most one mutation, with scheduled-only exact readback. A send
+confirmation requires the actual aligned scheduled/real ID removal association;
+queue disappearance alone is unknown. Unconfirmed/lost mutations are never retried
+or replayed. Native queue results/events never emit ordinary History updates.
+One retained actual job/account and four/plugin keep capacity through caller loss;
+stop/reconnect revoke the original view and stop drains actual work.

@@ -1156,3 +1156,53 @@ owned Blob resource; no new renderer path, HTTP URL or JSON binary body exists.
 Once adopted, the existing idle/hard session lifetimes and Close/drain rules
 apply, with original scope and lifecycle still required. This is explicit Video
 playback only; it makes no claim of general animated/TGS support.
+
+## Original scheduled queue
+
+`listScheduledMessages({thread})` explicitly reads the whole chat queue. `topicId`
+is retained verbatim as the UI origin and does not filter native results. The exact
+result is `{thread,items,coverage:'complete',actionContext:string|null}`. Each exact
+row is `{scheduledId,scheduledAt:string|null,text:string|null,mediaKind:string|null,
+unsupportedReason:'unsupportedMessage'|'unavailableTime'|null,canManage:boolean}`.
+Times are canonical positive decimal Unix milliseconds, divisible by 1000 and
+within signed 32-bit seconds. The online-only sentinel is displayed read-only.
+Texts are display data and must be escaped. These rows grant no History, file,
+reply or sent-message authority. The whole response is at most 128 rows/128 KiB;
+overflow, duplicate/foreign IDs and malformed native observations refuse rather
+than truncate. Native `sent_at` is required; missing/invalid native time refuses
+the whole list. Missing text remains null and read-only.
+
+`editScheduledMessage({thread,selection,text:string|null,scheduleAt:string|null})`,
+`deleteScheduledMessage({thread,selection})` and
+`sendScheduledMessageNow({thread,selection})` return null only on confirmed native
+success. Selection is exactly `{scheduledId,actionContext}`; both edit nullable
+fields are required. Edits require an actual change and plain text of 1..4096
+UTF-16 units. `scheduleAt` uses the same canonical decimal milliseconds, excludes
+the online sentinel (2147483646 seconds), and must be at least 60 seconds ahead
+at dispatch. Text-only edits pass the exact observed concrete date to native;
+date-only edits preserve text. No entities or scheduling creation are accepted.
+All three mutations are writes in transport adapters: a lost response means
+`outcomeUnknown`, never safe automatic replay.
+
+Only native `Message.ext.telegram.scheduled_manageable:true` together with App's
+own outgoing/plain-text/self/time checks grants row controls. The native marker
+attests raw Telegram facts unavailable in the frozen generic Message DTO. Full
+immutable native rows, original full self, account owner, run, capability instance,
+thread and cached parent/topic identities bind the one-use view. Queue contexts
+have an independent global cap of 128 and fixed five-minute lifetime; they are
+never renewed, restored or evicted while live to admit another view. An explicit
+list revokes all prior account contexts at admission, even if the replacement read
+fails. One actual queue job per account and four shared metadata jobs exclude
+overlap; actual jobs and blocking callbacks retain their slots and directory
+lifetime after caller cancellation. Stop closes proofs and drains actual work.
+
+The App consumes the view before native mutation. Native consumes its matching
+original raw list snapshot and exact scheduled preflight rejects changed, foreign
+or missing rows. No extra list replaces that snapshot during a write. Telegram
+offers no compare-and-swap: another client can change the queue between preflight
+and mutation. Success confirms the exact observable outcome, without claiming
+server transaction isolation. Ambiguous/malformed/unconfirmed post-dispatch
+results remain unknown. Queue disappearance is never send confirmation. A new
+explicit list and selection authorizes a new deliberate action; it does not
+resolve an earlier unknown. No durable command ledger, automatic retry, History
+ingestion or outbox synthesis is used.

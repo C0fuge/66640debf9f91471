@@ -3,7 +3,7 @@ import asyncio
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, bot_replies, chat_flags, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, bot_replies, chat_flags, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -17,6 +17,7 @@ class TelegramPlugin(Plugin):
         "send.entities": {"types": SEND_ENTITY_TYPES}, "send.silent": True, "send.no_webpage": True,
         "messages.get": True, "edit": True, "edit.caption": True, "delete": True, "delete.for_me": True,
         "forward": True, "forward.drop_author": True, "pin": True, "unpin": True,
+        "scheduled": True, "scheduled.edit": True,
         "read_receipts": True, "typing": {"actions": list(activity.TYPING)}, "drafts.sync": True,
         "media.download": True, "avatars": True, "media.search": {"kinds": list(media_search.FILTERS)}, "topics": True,
         "topics.manage": True, "topics.pin": True,
@@ -62,6 +63,7 @@ class TelegramPlugin(Plugin):
         sticker_clips.invalidate(account)
         sticker_send.invalidate(account)
         sticker_packs.invalidate(account)
+        scheduled.invalidate(account)
         sticker_manage.invalidate(account)
         account.data.pop("pin_pages", None)
         account.data.pop("profile_work", None)
@@ -107,6 +109,7 @@ class TelegramPlugin(Plugin):
             sticker_clips.invalidate(account)
             sticker_send.invalidate(account)
             sticker_packs.invalidate(account)
+            scheduled.invalidate(account)
             sticker_manage.invalidate(account)
             try:
                 await client.connect()
@@ -143,6 +146,7 @@ class TelegramPlugin(Plugin):
                 account.data["sticker_clip_ready"] = True
                 account.data["sticker_send_ready"] = True
                 account.data["sticker_pack_ready"] = True
+                account.data["scheduled_ready"] = True
                 account.data["sticker_manage_ready"] = True
                 stickers.catalog(account).me = me.id
                 await account.status("connected", me=contact(me))
@@ -166,6 +170,7 @@ class TelegramPlugin(Plugin):
             sticker_clips.invalidate(account)
             sticker_send.invalidate(account)
             sticker_packs.invalidate(account)
+            scheduled.invalidate(account)
             sticker_manage.invalidate(account)
             account.auth.cancel()
             try:
@@ -199,6 +204,7 @@ class TelegramPlugin(Plugin):
         sticker_clips.invalidate(account)
         sticker_send.invalidate(account)
         sticker_packs.invalidate(account)
+        scheduled.invalidate(account)
         sticker_manage.invalidate(account)
         account.data.pop("profile_work", None)
         account.data.pop("media_pages", None)
@@ -208,7 +214,7 @@ class TelegramPlugin(Plugin):
             try:
                 await disconnect(account.data["client"])
             finally:
-                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account), sticker_thumbs.drain(account), sticker_clips.drain(account), sticker_send.drain(account), sticker_packs.drain(account), sticker_manage.drain(account))
+                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account), sticker_thumbs.drain(account), sticker_clips.drain(account), sticker_send.drain(account), sticker_packs.drain(account), sticker_manage.drain(account), scheduled.drain(account))
 
     async def on_auth_begin(self, account, method):
         if account.state == "connected":
@@ -393,6 +399,22 @@ class TelegramPlugin(Plugin):
     async def typing(self, account, params):
         with platform_errors():
             await activity.typing(self.ready(account), params)
+
+    @method("scheduled.list")
+    async def scheduled_list(self, account, params):
+        return await scheduled.invoke(self, account, self.ready(account), params, "scheduled.list")
+
+    @method("scheduled.edit")
+    async def scheduled_edit(self, account, params):
+        return await scheduled.invoke(self, account, self.ready(account), params, "scheduled.edit")
+
+    @method("scheduled.delete")
+    async def scheduled_delete(self, account, params):
+        return await scheduled.invoke(self, account, self.ready(account), params, "scheduled.delete")
+
+    @method("scheduled.send_now")
+    async def scheduled_send_now(self, account, params):
+        return await scheduled.invoke(self, account, self.ready(account), params, "scheduled.send_now")
 
     @method("drafts.save")
     async def draft(self, account, params):

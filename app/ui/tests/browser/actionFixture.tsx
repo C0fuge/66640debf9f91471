@@ -1,3 +1,4 @@
+import { scheduledFixture } from "./scheduledFixture";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
@@ -16,6 +17,7 @@ const accounts: AccountSummary[] = ["Alpha", "Beta"].map(accountId => ({ account
 const listeners = new Set<(event: CoreChange) => void>();
 let subscriptionMode: "normal" | "hold" | "error" = "normal";
 const heldSubscriptions: {resolve:()=>void;reject:(cause:unknown)=>void}[] = [];
+const scheduled = scheduledFixture(plugin, listeners);
 const calls: CoreRequest[] = [];
 const sends: CoreRequest[] = [];
 const pinnedCalls: CoreRequest[] = [];
@@ -771,6 +773,7 @@ const client: CoreClient = {
       || params.selection.ownerContext.contextToken !== (params.thread.accountId === "Alpha" ? "b" : "c").repeat(32)) throw {code:"conflict"};
     return profileRead({method:"getSenderProfile",params}, params.thread.accountId, "sender");
   },
+  ...scheduled.operations,
   listPinnedMessages: async params => {
     pinnedCalls.push(structuredClone({method:"listPinnedMessages",params}));
     const mode=nextPinned;nextPinned="normal";
@@ -880,6 +883,7 @@ const client: CoreClient = {
   getSettings: unused, saveSettings: unused, getAuthStep: unused, beginAuth: unused, submitAuth: unused, cancelAuth: unused,
 };
 Object.assign(window, { actionFixture: {
+  ...scheduled.controls,
   cachedViewer(enabled:boolean){viewerEnabled=enabled;
     if(enabled&&!viewerOriginal){viewerOriginal=new Map([...records].map(([id,rows])=>[id,structuredClone(rows)]));
       const originalRevoke=URL.revokeObjectURL;URL.revokeObjectURL=url=>{if([...document.querySelectorAll('img,audio,video')].some(element=>element.getAttribute('src')===url))++viewerUnsafeRevocations;originalRevoke.call(URL,url);};restoreViewerRevoke=()=>{URL.revokeObjectURL=originalRevoke;};

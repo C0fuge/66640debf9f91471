@@ -4,29 +4,30 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `4d519216334a1d525a99f0a2726b2a7d1f4d9e88`,
-public `edd257a8b7ac8c1b121ff7edcf04dafa5650628e`,
-[Verify46521347035](https://github.com/C0fuge/66640debf9f91471/actions/runs/46521347035).
-Compact automated evidence passed both jobs, required log/success summaries and
-regular755 ELF64 x86-64 binaries; exact788 build sources/modes/inventory match.
-UI369 SDK127 fake9 MAX272 Telegram1351 and all required Rust/Clippy/native build,
-D-Bus/no-default/integration/browser/WebKit gates passed. Four new desktop/RU375
-search/install captures were inspected; unchanged screenshots were not re-reviewed.
+Latest verified production source: `e3a69b8` (production fixes `dc4fad5`),
+public `fff1d6eb34fd431db2d6f32daa3772a2aaec17c6`,
+[Verify46529385108](https://github.com/C0fuge/66640debf9f91471/actions/runs/46529385108).
+Compact evidence passed both jobs and real regular755 ELF64 binaries; exact800
+build sources/modes/inventory match. UI377 SDK127 fake9 MAX272 Telegram1372 and
+all required Rust/Clippy/native build/D-Bus/no-default/integration/browser gates
+passed. Actual native VP9 alpha pixels, Play/Pause/seek/loop/Close passed; one new
+RU375 video capture was inspected without repeating old screenshots/logs.
 
-App77 and Telegram70/120 (50pending), API1.3/schema15 include original-associated
-pack discovery, explicit literal pack search and guarded desired-state install/
-remove (ADR0052/0053), preserving prior features. Install confirms target state only;
-Telegram may archive older packs. Unknown outcomes never authorize automatic retry.
-Animation/video-sticker playback, other client features, full folder matching/writes,
+App78 and Telegram71/120 (49pending), API1.3/schema15 include explicit ordinary
+VIDEO sticker loading and playback using original-owned clip proofs and bounded
+WebM validation (ADR0054), preserving pack discovery/search/install/remove.
+TGS GUI animation, other client features, full folder matching/writes,
 notifications/tray/lock, backup/import/export, packaging/performance and actual
 account/desktop acceptance remain unfinished. MAX history continuation still lacks
 pinned native evidence. Counts are not readiness percentages. Owner resumed under
 low-spend scripted verification and a04:00MSK40% quota checkpoint.
 
-Candidate ADR0054 (App78/native71) adds explicit ordinary VIDEO playback with
-original-owned clip proof and strict VP9 WebM validation. It remains unverified
-until the combined cloud gate proves actual alpha pixels and native playback/
-seek/loop/Close. TGS GUI animation remains unfinished.
+Candidate ADR0055 (App82/native75) adds explicit chat-wide queue inspection and
+one selected scheduled edit/reschedule/delete/send-now attempt. Creation remains
+deferred; scheduled IDs never enter ordinary History. Native/App peer reviews are
+closed; UI capability finding is corrected before the first full gate. MAX actual
+newest-read cancellation lifetime hardening is included in that gate. This batch
+is not promoted or claimed verified from source checks.
 
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 

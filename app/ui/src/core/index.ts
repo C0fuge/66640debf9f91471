@@ -205,6 +205,13 @@ export interface HistoryPage {
   moreNewer: boolean;
 }
 
+export interface ScheduledRow {
+  scheduledId: string; scheduledAt: string | null; text: string | null; mediaKind: string | null;
+  unsupportedReason: "unsupportedMessage" | "unavailableTime" | null; canManage: boolean;
+}
+export interface ScheduledMessagesView { thread: ThreadKey; items: ScheduledRow[]; coverage: "complete"; actionContext: string | null }
+export interface ScheduledSelection { scheduledId: string; actionContext: string }
+
 export interface PinnedPreview {
   messageId: string; topicId: string | null; direction: "in" | "out"; sentAt: Millis;
   senderName: string | null; text: string | null; entities: TextEntity[];
@@ -422,6 +429,10 @@ export interface CoreOperations {
   pinChatTopic(params: InThread & { pinned: boolean; actionContext: string }): Promise<TopicSummary>;
   listChatMembers(params: InThread & { filter: MemberFilter; limit: number; cursor: string | null }): Promise<MemberPage>;
   searchMedia(params: InThread & { kind: MediaSearchKind; query: string | null; limit: number; cursor: string | null }): Promise<MediaSearchPage>;
+  listScheduledMessages(params: InThread): Promise<ScheduledMessagesView>;
+  editScheduledMessage(params: InThread & { selection: ScheduledSelection; text: string | null; scheduleAt: string | null }): Promise<null>;
+  deleteScheduledMessage(params: InThread & { selection: ScheduledSelection }): Promise<null>;
+  sendScheduledMessageNow(params: InThread & { selection: ScheduledSelection }): Promise<null>;
   listPinnedMessages(params: InThread & { limit: number; cursor: string | null }): Promise<PinnedPage>;
   fillGap(params: InThread & { gapId: string }): Promise<{ closed: boolean }>;
   enqueueText(params: InThread & { text: string; entities?: TextEntity[]; replyTo?: ReplySelection | null }): Promise<OutboxItem>;

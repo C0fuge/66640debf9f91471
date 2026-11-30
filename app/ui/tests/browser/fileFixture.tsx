@@ -60,6 +60,10 @@ const client: CoreClient = {
   listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,
   searchMedia: unused,
+  listScheduledMessages: unused,
+  editScheduledMessage: unused,
+  deleteScheduledMessage: unused,
+  sendScheduledMessageNow: unused,
   listPinnedMessages: unused,
   subscribe: async listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   inventory: async () => {

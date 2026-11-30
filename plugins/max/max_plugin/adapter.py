@@ -351,11 +351,13 @@ class PyMaxAdapter:
         # The same lifecycle epoch changes on every connect/close; retaining it
         # prevents an old native reply from borrowing a later identity.
         client, epoch, me = self.client, self._profile_epoch, self.me
-        if client is None or self._fatal is not None:
+        if type(me) is not int or not 0 < me < 2**63:
+            raise AuthRequired("MAX account identity is unavailable")
+        if client is None or not self._profile_active or self._fatal is not None:
             raise Unavailable("MAX history connection is unavailable")
         rows = await client.fetch_history(chat_id, backward=limit)
-        if (self.client is not client or self._profile_epoch != epoch or self._fatal is not None
-                or type(self.me) is not type(me) or self.me != me):
+        if (self.client is not client or self._profile_epoch != epoch or not self._profile_active
+                or self._fatal is not None or type(self.me) is not int or self.me != me):
             raise Unavailable("MAX history connection changed during the read")
         return [mapping.message(row, me, chat_id) for row in rows]
 

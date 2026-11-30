@@ -9,6 +9,7 @@ from telethon.sessions import SQLiteSession
 from telethon.extensions import BinaryReader
 from bot_reply_native import Native as BotReplyNative
 from message_extras_native import Native as MessageExtrasNative
+from scheduled_native import Native as ScheduledNative
 
 NOW = datetime(2025, 1, 1, tzinfo=UTC)
 PEER = tl.PeerUser(17)
@@ -54,6 +55,7 @@ class Stub:
                     if raw.id == 50: raw.reply_to = tl.MessageReplyHeader(reply_to_msg_id=49,reply_to_top_id=49)
             return result
         self.bot_reply.hook = bot_hook
+        self.scheduled = ScheduledNative()
         self.message_extras = MessageExtrasNative()
         if self.mode == 81:
             self.message_extras.readers = []
@@ -233,6 +235,10 @@ class Stub:
                       and (req.top_msg_id is None or str(req.top_msg_id) == (key[1] or "1")) for mid in mids)
 
     async def __call__(self, req):
+        if self.mode == 201 and isinstance(req, (functions.messages.GetScheduledHistoryRequest,
+                functions.messages.GetScheduledMessagesRequest, functions.messages.EditMessageRequest,
+                functions.messages.DeleteScheduledMessagesRequest, functions.messages.SendScheduledMessagesRequest)):
+            return await self.scheduled(req)
         target = tl.InputDialogPeer(tl.InputPeerUser(17, 0))
         if 80 <= self.mode <= 89 and isinstance(req, (functions.users.GetFullUserRequest,
                 functions.messages.GetFullChatRequest, functions.channels.GetFullChannelRequest,

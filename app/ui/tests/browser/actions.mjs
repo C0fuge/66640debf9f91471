@@ -1,3 +1,4 @@
+import { checkScheduledMessages } from "./scheduledMessagesChecks.mjs";
 // With playwright-core available, run from app/ui: node tests/browser/actions.mjs.
 // Uses the real App/ThreadPane/dialog/Composer and synthetic in-memory CoreClient.
 import assert from "node:assert/strict";
@@ -749,6 +750,7 @@ try {
   await checkCachedSearch({page,screenshotDir,chooseTopic,showFiles});
   await checkPreviewNavigation({page,screenshotDir,chooseTopic,showFiles});
   await checkTopicManagement({page,screenshotDir,showFiles,chooseTopic});
+  await checkScheduledMessages({page,screenshotDir,chooseTopic});
   await checkUserControls({page,screenshotDir,chooseTopic});
   await checkCachedMedia({page,screenshotDir,chooseTopic});
   await checkContactManagement({page,screenshotDir,chooseTopic});

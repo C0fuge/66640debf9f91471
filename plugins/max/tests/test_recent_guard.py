@@ -1,5 +1,6 @@
 """Newest-page reads retain their actual original native/runtime identity."""
 import asyncio
+import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -34,6 +35,7 @@ def test_native_delayed_recent_preserves_captured_client_epoch_and_mapping_ident
 
         adapter = PyMaxAdapter(None, None, Settings(30, None), None)
         adapter.me = 1
+        adapter._profile_active = True
         adapter.client = SimpleNamespace(fetch_history=fetch_history, close=close)
         request = asyncio.create_task(adapter.recent(10, 3))
         await asyncio.wait_for(reached.wait(), timeout=5)
@@ -135,6 +137,7 @@ def test_cancelled_delayed_recent_never_returns_a_page_or_repeats_native_read():
         request.cancel()
         with pytest.raises(asyncio.CancelledError):
             await request
+        await asyncio.wait_for(cancelled.wait(), timeout=1)
         assert cancelled.is_set() and calls == 1
     asyncio.run(run())
 
@@ -147,3 +150,102 @@ def test_schema_wire_obsolete_recent_reply_is_unavailable_without_completion_or_
     assert error["data"].get("outcome") != "unknown"
     assert "synthetic-private" not in str(error)
     core.shutdown()
+
+
+@pytest.mark.parametrize("exit_kind", ["cancel", "timeout", "stop"])
+def test_actual_native_tasks_remain_bounded_until_cancellation_ignoring_reads_settle(exit_kind):
+    async def run():
+        reached, release, cancelled = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        active = calls = closes = 0
+
+        async def fetch_history(chat_id, **params):
+            nonlocal active, calls
+            calls += 1
+            active += 1
+            if active == 4:
+                reached.set()
+            try:
+                while not release.is_set():
+                    try:
+                        await release.wait()
+                    except asyncio.CancelledError:
+                        cancelled.set()
+                return [native_message()]
+            finally:
+                active -= 1
+
+        async def close():
+            nonlocal closes
+            closes += 1
+
+        adapter = PyMaxAdapter(None, None, Settings(30, None), None)
+        adapter.client = SimpleNamespace(fetch_history=fetch_history, close=close)
+        adapter.me, adapter._profile_active = 1, True
+        # A shortened synthetic deadline exercises the same configured timeout.
+        settings = Settings(0.05 if exit_kind == "timeout" else 30, None)
+        released = []
+        state = Runtime(SimpleNamespace(release=lambda: released.append(True)), settings,
+                        adapter=adapter, ready=True, generation=1)
+        owner = SimpleNamespace(id="owner", data={"max": state}, running=True, state="connected")
+        plugin = MaxPlugin()
+        params = T.MessagesFetchRecentParams(account_id="owner", chat_id="10", limit=3)
+        requests = [asyncio.create_task(plugin.recent(owner, params)) for _ in range(4)]
+        try:
+            await asyncio.wait_for(reached.wait(), timeout=5)
+            native_tasks = tuple(state.recent_tasks)
+            assert active == len(native_tasks) == calls == 4
+            with pytest.raises(Unavailable):
+                await plugin.recent(owner, params)
+            if exit_kind == "cancel":
+                for request in requests:
+                    request.cancel()
+            elif exit_kind == "stop":
+                await asyncio.wait_for(plugin.on_account_stop(owner), timeout=1)
+                assert closes == 1 and released == [True]
+            if exit_kind != "stop":
+                results = await asyncio.wait_for(asyncio.gather(*requests, return_exceptions=True), timeout=1)
+                expected = asyncio.CancelledError if exit_kind == "cancel" else PluginError
+                assert all(isinstance(result, expected) for result in results)
+            await asyncio.wait_for(cancelled.wait(), timeout=1)
+            assert active == len(state.recent_tasks) == calls == 4
+            assert all(not task.done() for task in native_tasks)
+            with pytest.raises(Unavailable):
+                await plugin.recent(owner, params)
+            release.set()
+            await asyncio.gather(*native_tasks, return_exceptions=True)
+            results = await asyncio.gather(*requests, return_exceptions=True)
+            assert all(isinstance(result, BaseException) for result in results)
+            assert not state.recent_tasks and active == 0 and calls == 4
+            if exit_kind != "stop":
+                # Admission recovers only after the actual native tasks settle.
+                result = await plugin.recent(owner, params)
+                assert result["next_cursor"] and calls == 5
+        finally:
+            release.set()
+            for request in requests:
+                request.cancel()
+            await asyncio.gather(*requests, *tuple(state.recent_tasks), return_exceptions=True)
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("exit_kind", ["cancel", "stop", "eof"])
+def test_wire_pending_recent_cancellation_stop_and_caller_loss_cancel_actual_read(core_factory, tmp_path, exit_kind):
+    core = core_factory("recent-pending")
+    core.start(); core.event("status", state="auth_required"); sign_in(core)
+    request = core.send_request("messages.fetch_recent", {"account_id": "max", "chat_id": "10", "limit": 3})
+    core.event("conversations.upsert", lambda p: p["conversations"][0].get("title") == "Recent pending")
+    if exit_kind == "cancel":
+        core.cancel(request)
+        assert core.response(request)["error"]["data"]["code"] == "CANCELLED"
+        core.shutdown()
+    elif exit_kind == "stop":
+        core.stop()
+        assert core.response(request)["error"]["data"]["code"] in {"CANCELLED", "UNAVAILABLE"}
+        core.shutdown()
+    else:
+        core.close_stdin()
+        assert core.wait_exit(5) == 0
+    identity = json.loads((tmp_path / "accounts/max/state/identity.json").read_text())
+    assert identity["recent_calls"] == identity["recent_cancelled"] == 1
+    assert identity["close_count"] == 1
+    assert "synthetic-private" not in core.stderr_text

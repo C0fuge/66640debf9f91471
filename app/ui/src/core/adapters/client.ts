@@ -43,7 +43,7 @@ function unpack(reply: unknown, mutation: boolean): unknown {
 
 const messageMutations = new Set<keyof CoreOperations>(["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
   "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
-  "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker"]);
+  "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker"]);
 
 export function createClient(send: Request, subscribe: CoreClient["subscribe"]): CoreClient {
   function method<K extends keyof CoreOperations>(name: K) {
@@ -103,6 +103,10 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     pinChatTopic: method("pinChatTopic"),
     listChatMembers: method("listChatMembers"),
     searchMedia: method("searchMedia"),
+    listScheduledMessages: method("listScheduledMessages"),
+    editScheduledMessage: method("editScheduledMessage"),
+    deleteScheduledMessage: method("deleteScheduledMessage"),
+    sendScheduledMessageNow: method("sendScheduledMessageNow"),
     listPinnedMessages: method("listPinnedMessages"),
     fillGap: method("fillGap"),
     enqueueText: method("enqueueText"),

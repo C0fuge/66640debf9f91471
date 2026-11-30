@@ -2,7 +2,7 @@
 from telethon import events, functions, types as tl
 from contact_hub_sdk import types as dto
 
-from . import polls, reactions, user_lists
+from . import polls, reactions, scheduled, user_lists
 
 from .mapping import contact, conversation, draft, message, peer_id, sid
 
@@ -51,7 +51,11 @@ async def raw_update(account, update, client=None):
     # Folder updates lack a full entity/kind and do not prove pin state. Reconcile
     # them through an explicit exact chats.get or full sync, without read fanout
     # or inventing a Conversation from a bare channel peer.
-    if isinstance(update, tl.UpdatePeerBlocked):
+    if isinstance(update, (tl.UpdateNewScheduledMessage, tl.UpdateDeleteScheduledMessages)):
+        # Scheduled IDs may collide with History IDs. Revoke queue authority only;
+        # never forward these updates to ordinary upsert/edit/delete ingestion.
+        scheduled.changed(account)
+    elif isinstance(update, tl.UpdatePeerBlocked):
         # Conservative invalidation only: never synthesize a profile/contact
         # update from a main/story bit or perform native reads from this event.
         user_lists.changed(account)
@@ -80,11 +84,17 @@ async def raw_update(account, update, client=None):
 
 def bind_updates(account, client):
     async def new(event):
+        if isinstance(getattr(event, "original_update", None), (tl.UpdateNewScheduledMessage, tl.UpdateDeleteScheduledMessages)):
+            scheduled.changed(account)
+            return
         if item := message(event.message):
             polls.observe(account, [item])
             await account.messages_upsert([item])
 
     async def edited(event):
+        if isinstance(getattr(event, "original_update", None), (tl.UpdateNewScheduledMessage, tl.UpdateDeleteScheduledMessages)):
+            scheduled.changed(account)
+            return
         if item := message(event.message):
             polls.observe(account, [item])
             await account.message_edited(item)
