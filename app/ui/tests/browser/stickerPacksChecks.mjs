@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { loadedStickerVideo } from './stickerPreviewChecks.mjs';
 
 // Synthetic original pack receipts/documents and independent cold journal pages.
 // Actual native document IO/SQL ownership are covered by their separate gates.
@@ -12,7 +13,7 @@ export async function checkStickerPacks({page,screenshotDir,chooseTopic}){
   const installed=()=>page.evaluate(()=>window.actionFixture.installedPackCalls()),details=()=>page.evaluate(()=>window.actionFixture.packDetailCalls()),past=()=>page.evaluate(()=>window.actionFixture.pastStickerCalls());
   const ready=()=>page.waitForFunction(()=>{const element=document.querySelector('.composer-form textarea');return element&&!element.disabled;});
   const prefs=await page.evaluate(()=>structuredClone(window.actionFixture.preferences().preferences)),scope={accountId:'Alpha',chatId:'chat',topicId:'forum-remote'};
-  const snapshot=()=>page.evaluate(()=>({draft:document.querySelector('.composer-form textarea').value,caption:document.querySelector('.composer-file-review textarea').value,
+  const snapshot=()=>page.evaluate(()=>({draft:document.querySelector('.composer-form textarea').value,identities:window.actionFixture.stickerSendIdentities('Alpha'),draftState:window.actionFixture.composerDraft({accountId:'Alpha',chatId:'chat',topicId:'forum-remote'}),caption:document.querySelector('.composer-file-review textarea').value,
     heading:document.querySelector('.thread-heading h2').textContent,reply:document.querySelector('.composer-reply')?.textContent??null,outbox:document.querySelectorAll('.composer-outbox-list > li').length,
     warning:document.querySelector('.composer-warning')?.textContent??null,sends:window.actionFixture.sends().length,writes:window.actionFixture.calls().length,media:window.actionFixture.mediaCalls().length,viewer:window.actionFixture.viewerCalls().length}));
   async function files(){const control=page.locator('.composer-files .composer-disclosure');if(await control.getAttribute('aria-expanded')!=='true')await control.click();await page.locator('.composer-file-review textarea').waitFor();}
@@ -25,7 +26,7 @@ export async function checkStickerPacks({page,screenshotDir,chooseTopic}){
   async function openHistory(){await button('Past sticker attempts').click();await history().waitFor();}
   async function closeHistory(){await history().getByRole('button',{name:/^(Close|Закрыть)$/}).click();await history().waitFor({state:'hidden'});}
   async function reachable(control){await control.scrollIntoViewIfNeeded();await control.focus();assert.equal(await control.evaluate(element=>{const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);return !element.disabled&&document.activeElement===element&&(hit===element||element.contains(hit));}),true);}
-  await page.evaluate(()=>{window.actionFixture.stickerChoices(true);window.actionFixture.stickerSending(true);window.actionFixture.stickerPreviews(true);window.actionFixture.stickerPacks(true);});
+  await page.evaluate(()=>{window.actionFixture.stickerChoices(true);window.actionFixture.stickerSending(true);window.actionFixture.stickerPreviews(true);window.actionFixture.stickerPacks(true);window.actionFixture.stickerVideos(true);});
   await chooseTopic('Alpha Remote <topic>');await ready();await files();await page.evaluate(scope=>window.actionFixture.crowdedComposer(scope,true),scope);await page.waitForFunction(()=>document.querySelectorAll('.composer-outbox-list > li').length===12);const original=await snapshot();
   try{
     const recent=await page.evaluate(()=>window.actionFixture.stickerListCalls().length),favorites=await page.evaluate(()=>window.actionFixture.stickerFavoriteCalls().length),sends=await page.evaluate(()=>window.actionFixture.stickerSendCalls().length);
@@ -40,7 +41,10 @@ export async function checkStickerPacks({page,screenshotDir,chooseTopic}){
     const thumb=await page.evaluate(()=>window.actionFixture.thumbnailCalls().at(-1));assert.match(thumb.params.previewContext,/^pack-preview-/);assert.match(thumb.params.stickerId,/^issued-pack-document-/);
     assert.equal(await page.evaluate(()=>window.actionFixture.thumbnailCalls().length),thumbnails+1);await packPanel().locator('.sticker-static-preview img').scrollIntoViewIfNeeded();
     if(screenshotDir)await page.screenshot({path:join(screenshotDir,'sticker-pack-selected-desktop.png'),fullPage:true});
-    await refresh().click();await detailReady();assert.equal(await packPanel().locator('img').count(),0);assert.equal(await page.evaluate(()=>window.actionFixture.thumbnailStats().live),0);
+    const clips=await page.evaluate(()=>window.actionFixture.clipCalls().length);assert.equal(await packPanel().locator('video').count(),0);
+    await choices().nth(2).getByRole('button',{name:'Load video',exact:true}).click();await loadedStickerVideo(page,packPanel());
+    assert.equal(await page.evaluate(()=>window.actionFixture.clipCalls().length),clips+1);assert.match(await page.evaluate(()=>window.actionFixture.clipCalls().at(-1).params.clipContext),/^pack-.*-clip$/);
+    await refresh().click();await detailReady();assert.equal(await packPanel().locator('img,video').count(),0);assert.equal(await page.evaluate(()=>window.actionFixture.thumbnailStats().live),0);
     assert.deepEqual((await details()).at(-1).params,request.params,'explicit refresh uses the exact original installed receipt, never a reissued detail token');
     // A base capability loss also revokes pack preview authority when no
     // inventory event is emitted; restoring props cannot revive an old proof.
@@ -97,6 +101,6 @@ export async function checkStickerPacks({page,screenshotDir,chooseTopic}){
     const historyText=await page.evaluate(()=>window.actionFixture.pastStickerCalls().map(call=>call.params));assert.ok(historyText.every(params=>Object.keys(params).sort().join(',')==='accountId,cursor,limit'&&params.limit===32));
   }finally{
     if(await packPanel().count())await closePacks();if(await history().count())await closeHistory();
-    await page.evaluate(({scope,prefs})=>{window.actionFixture.releasePackList();window.actionFixture.releasePackDetail();window.actionFixture.releasePastSticker();window.actionFixture.releaseThumbnail();window.actionFixture.releaseThumbnailSource();window.actionFixture.releaseSubscriptions();window.actionFixture.subscriptionMode('normal');window.actionFixture.coldAccountAvailable('Alpha',true);window.actionFixture.crowdedComposer(scope,false);window.actionFixture.stickerPacks(false);window.actionFixture.stickerPreviews(false);window.actionFixture.stickerSending(false);window.actionFixture.stickerChoices(false);window.actionFixture.externalPreferences(prefs);},{scope,prefs});await page.setViewportSize({width:1280,height:900});
+    await page.evaluate(({scope,prefs})=>{window.actionFixture.releasePackList();window.actionFixture.releasePackDetail();window.actionFixture.releasePastSticker();window.actionFixture.releaseThumbnail();window.actionFixture.releaseThumbnailSource();window.actionFixture.releaseSubscriptions();window.actionFixture.subscriptionMode('normal');window.actionFixture.coldAccountAvailable('Alpha',true);window.actionFixture.crowdedComposer(scope,false);window.actionFixture.stickerVideos(false);window.actionFixture.stickerPacks(false);window.actionFixture.stickerPreviews(false);window.actionFixture.stickerSending(false);window.actionFixture.stickerChoices(false);window.actionFixture.externalPreferences(prefs);},{scope,prefs});await page.setViewportSize({width:1280,height:900});
   }
 }

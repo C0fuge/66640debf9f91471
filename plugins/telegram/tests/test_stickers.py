@@ -444,6 +444,7 @@ TelegramPlugin(factory=StickerStub).run()
         assert len(result["stickers"]) == 2
         image = core.call("stickers.thumb", {"account_id": "a", "sticker_id": recent[0]["id"]})
         assert Path(image["path"]).read_bytes() == JPEG
+        assert core.error("stickers.clip", {"account_id": "a", "sticker_id": recent[0]["id"]})["data"]["code"] == "NOT_SUPPORTED"
         assert core.error("stickers.thumb", {"account_id": "a", "sticker_id": packs[0]["id"]})["data"]["code"] == "NOT_FOUND"
         assert core.error("stickers.pack", {"account_id": "a", "pack_id": recent[0]["id"]})["data"]["code"] == "NOT_FOUND"
         assert not any(field in sticker for sticker in result["stickers"] for field in ["file_reference", "access_hash"])
@@ -455,5 +456,5 @@ TelegramPlugin(factory=StickerStub).run()
         core.start("a", {"api_id": 1}, {"api_hash": "0" * 32})
         core.event("status", account_id="a", state="connected")
         assert core.error("stickers.thumb", {"account_id": "a", "sticker_id": recent[0]["id"]})["data"]["code"] == "NOT_FOUND"
-        assert core.error("stickers.clip", {"account_id": "a", "sticker_id": recent[0]["id"]})["data"]["code"] == "NOT_SUPPORTED"
+        assert core.error("stickers.clip", {"account_id": "a", "sticker_id": recent[0]["id"]})["data"]["code"] == "NOT_FOUND"
         assert core.shutdown() == 0

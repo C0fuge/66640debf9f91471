@@ -256,10 +256,10 @@ async def _thumbnail(guard):
         return dto.PathResult(path=path)
 
 
-def _publish_sync(guard, data, suffix):
+def _publish_sync(guard, data, suffix, limit):
     guard.check()
     account = guard.account
-    with atomic_file(account.cache_dir, suffix, limit=THUMB_LIMIT) as (stream, publish):
+    with atomic_file(account.cache_dir, suffix, limit=limit) as (stream, publish):
         stream.write(data)
         path = publish(check=guard.check)
         before = os.fstat(stream.stream.fileno())
@@ -276,11 +276,11 @@ def _publish_sync(guard, data, suffix):
     return path
 
 
-async def _publish(guard, data, suffix):
+async def _publish(guard, data, suffix, *, limit=THUMB_LIMIT):
     # One real filesystem future belongs to this already-admitted job. Shield
     # the future itself (not a cancellable to_thread Task) through repeated lost
     # waiters; executor completion means the actual stream/FD work has settled.
-    future = asyncio.get_running_loop().run_in_executor(None, _publish_sync, guard, data, suffix)
+    future = asyncio.get_running_loop().run_in_executor(None, _publish_sync, guard, data, suffix, limit)
     while True:
         try:
             path = await asyncio.shield(future)

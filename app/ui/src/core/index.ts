@@ -237,11 +237,11 @@ export interface MessageReadersView {source:ThreadKey;sourceMessageId:string;use
 export interface MessageTranslationView {source:ThreadKey;sourceMessageId:string;toLanguage:string;text:string;entities:TextEntity[];fromLanguage:string|null}
 export type StickerSource="recent"|"favorites";
 export interface StickerChoice {stickerId:string;emoji:string|null;format:"static"|"animated"|"video";width:number|null;height:number|null}
-export interface StickerChoicesView {accountId:string;source:StickerSource;items:StickerChoice[];coverage:"prefix";actionContext:string|null;previewContext:string|null;sendContext:string|null;choicePackContext:string|null}
+export interface StickerChoicesView {accountId:string;source:StickerSource;items:StickerChoice[];coverage:"prefix";actionContext:string|null;previewContext:string|null;clipContext:string|null;sendContext:string|null;choicePackContext:string|null}
 export interface StickerPackSummary {packId:string;title:string;shortName:string|null;count:string|null;installed:boolean|null}
 export interface InstalledStickerPacks {accountId:string;items:StickerPackSummary[];coverage:"prefix";packContext:string|null}
 export interface StickerPackSearch {accountId:string;query:string;items:StickerPackSummary[];coverage:"prefix";packContext:string|null}
-export interface StickerPackChoices {accountId:string;pack:StickerPackSummary;items:StickerChoice[];coverage:"prefix";actionContext:null;previewContext:string|null;sendContext:string|null;managementContext:string|null}
+export interface StickerPackChoices {accountId:string;pack:StickerPackSummary;items:StickerChoice[];coverage:"prefix";actionContext:null;previewContext:string|null;clipContext:string|null;sendContext:string|null;managementContext:string|null}
 export interface PastStickerReceipt {sendId:string;thread:ThreadKey;destinationTitle:string|null;status:Exclude<StickerSendReceipt["status"],"pending">;messageId:string|null;errorCode:StickerSendReceipt["errorCode"];createdAt:Millis;updatedAt:Millis}
 export interface PastStickerReceiptPage {accountId:string;source:"cachedJournal";historicalOnly:true;items:PastStickerReceipt[];nextCursor:string|null}
 export interface StickerSendTarget {thread:ThreadKey;replyTo:ReplySelection|null}
@@ -403,6 +403,7 @@ export interface CoreOperations {
   listStickerSendReceipts(params:Account & {limit:32;cursor:string|null}):Promise<PastStickerReceiptPage>;
   enqueueSticker(params:StickerSendIntent):Promise<StickerSendReceipt>;
   getStickerAdmission(params:StickerSendIntent):Promise<StickerSendReceipt>;
+  openStickerClip(params:Account & {stickerId:string;clipContext:string}):Promise<CachedMediaDescriptor>;
   openStickerThumbnail(params:Account & {stickerId:string;previewContext:string}):Promise<CachedMediaDescriptor>;
   setStickerFavorite(params:Account & {stickerId:string;actionContext:string;favorite:boolean}):Promise<null>;
   inventory(params: Record<string, never>): Promise<Inventory>;

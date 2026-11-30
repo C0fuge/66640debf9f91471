@@ -17,8 +17,8 @@ export function validStickerItem(row:unknown):row is StickerChoice{
     &&(row.format==="static"||row.format==="animated"||row.format==="video")&&dimension(row.width)&&dimension(row.height);
 }
 export function validStickerChoices(value:unknown,accountId:string,source:StickerSource):value is StickerChoicesView{
-  if(!isObject(value)||Object.keys(value).length!==8||value.accountId!==accountId||value.source!==source||value.coverage!=="prefix"
-    ||!(value.choicePackContext===null||stickerProof(value.choicePackContext))||!(value.actionContext===null||stickerProof(value.actionContext))||!(value.previewContext===null||stickerProof(value.previewContext))||!(value.sendContext===null||stickerProof(value.sendContext))||!Array.isArray(value.items)||value.items.length>200)return false;
+  if(!isObject(value)||Object.keys(value).length!==9||value.accountId!==accountId||value.source!==source||value.coverage!=="prefix"
+    ||!(value.choicePackContext===null||stickerProof(value.choicePackContext))||!(value.actionContext===null||stickerProof(value.actionContext))||!(value.clipContext===null||stickerProof(value.clipContext))||!(value.previewContext===null||stickerProof(value.previewContext))||!(value.sendContext===null||stickerProof(value.sendContext))||!Array.isArray(value.items)||value.items.length>200)return false;
   try{if(bytes(JSON.stringify(value))>128*1024)return false;}catch{return false;}
   const seen=new Set<string>();return value.items.every(row=>{
     if(!validStickerItem(row)||seen.has(row.stickerId))return false;
@@ -79,6 +79,8 @@ export function stickerChoices(client:CoreClient,accountId:string,initial:Sticke
     origin(){const captured=origin;return()=>captured===origin;},
     current(row:StickerChoice){const captured=epoch,fingerprint=JSON.stringify(row);return()=>captured===epoch&&!stale&&value!==null&&value.source===source
       &&stickerProof(value.actionContext)&&value.items.includes(row)&&JSON.stringify(row)===fingerprint&&!ledger.reading(accountId)&&!ledger.writing(accountId);},
+    clipCurrent(row:StickerChoice){const captured=epoch,proof=value?.clipContext,fingerprint=JSON.stringify(row);return()=>row.format==="video"&&captured===epoch&&!stale&&value!==null&&value.source===source
+      &&stickerProof(proof)&&value.clipContext===proof&&value.items.includes(row)&&JSON.stringify(row)===fingerprint&&!ledger.reading(accountId)&&!ledger.writing(accountId);},
     previewCurrent(row:StickerChoice){const captured=epoch,proof=value?.previewContext,fingerprint=JSON.stringify(row);return()=>captured===epoch&&!stale&&value!==null&&value.source===source
       &&stickerProof(proof)&&value.previewContext===proof&&value.items.includes(row)&&JSON.stringify(row)===fingerprint&&!ledger.reading(accountId)&&!ledger.writing(accountId);},
     packCurrent(row:StickerChoice){const captured=epoch,proof=value?.choicePackContext,stamp=JSON.stringify(row);return()=>captured===epoch&&!stale&&value!==null
@@ -101,6 +103,7 @@ export function watchStickerChoices(client:CoreClient,accountId:string,session:R
   catch{if(!disposed){failed=true;watching=false;session.invalidate();changed();}}})();
   return {snapshot:()=>({watching,failed}),read,
     current(row:StickerChoice){const current=session.current(row);return()=>!disposed&&watching&&available()&&current();},
+    clipCurrent(row:StickerChoice){const current=session.clipCurrent(row);return()=>!disposed&&watching&&available()&&current();},
     previewCurrent(row:StickerChoice){const current=session.previewCurrent(row);return()=>!disposed&&watching&&available()&&current();},
     packCurrent(row:StickerChoice){const current=session.packCurrent(row);return()=>!disposed&&watching&&available()&&current();},
     sendCurrent(row:StickerChoice){const current=session.sendCurrent(row);return()=>!disposed&&watching&&available()&&current();},

@@ -3,6 +3,16 @@ import type { MessageCatalog } from "./types";
 // Combined notices enumerate the controlled failure + recovery suffixes, so a
 // previously stored notice changes language without parsing native payloads.
 export const featureMessages = {
+  "Load video": {en:"Load video",ru:"Загрузить видео"},
+  "Video sticker playback": {en:"Video sticker playback",ru:"Просмотр видеостикера"},
+  "Loading video sticker…": {en:"Loading video sticker…",ru:"Загрузка видеостикера…"},
+  "Loop video": {en:"Loop video",ru:"Повторять видео"},
+  "This video sticker cannot be played by this app.": {en:"This video sticker cannot be played by this app.",ru:"Приложение не может воспроизвести этот видеостикер."},
+  "Video playback is unavailable for this sticker or platform.": {en:"Video playback is unavailable for this sticker or platform.",ru:"Воспроизведение видео недоступно для этого стикера или платформы."},
+  "No video was returned for this sticker.": {en:"No video was returned for this sticker.",ru:"Видео для этого стикера не получено."},
+  "Could not load this video sticker.": {en:"Could not load this video sticker.",ru:"Не удалось загрузить видеостикер."},
+  "Images and videos load only when requested. Sending requires a separate explicit confirmation.": {en:"Images and videos load only when requested. Sending requires a separate explicit confirmation.",ru:"Изображения и видео загружаются по запросу. Отправка требует отдельного подтверждения."},
+  "Images and videos load only when requested. Stickers are not sent.": {en:"Images and videos load only when requested. Stickers are not sent.",ru:"Изображения и видео загружаются по запросу. Стикеры не отправляются."},
   "Command observations": {en:"Command observations",ru:"Сведения о командах"},
   "Command context": {en:"Command context",ru:"Контекст команд"},
   "Private bot context": {en:"Private bot context",ru:"Личный контекст бота"},

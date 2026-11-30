@@ -5,7 +5,7 @@
 .sticker-choice-list li { padding: 12px 0; border-bottom: 1px solid var(--border); }
 .sticker-confirmation { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--border); }
 .sticker-confirmation > div { display: flex; gap: 8px; flex-wrap: wrap; }
-.sticker-choices-panel :is(button,select):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.sticker-choices-panel :is(button,select,input,video):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 
 .sticker-choice-list li > button { margin: 3px 6px 3px 0; }
 .sticker-static-preview { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--border); }
@@ -15,3 +15,7 @@
 .pack-sources { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .pack-sources button[aria-pressed="true"] { color: var(--accent-text); border-color: var(--accent-text); }
 .pack-search-form { margin: 12px 0; }
+
+.sticker-video-preview video { display: block; width: 100%; max-width: 360px; max-height: min(45vh,360px); margin: 10px auto; object-fit: contain; }
+.sticker-loop { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-bottom: 8px; }
+.sticker-loop input { width: 20px; height: 20px; }

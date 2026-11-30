@@ -10,7 +10,7 @@ import { stickerChoices,stickerWork,validStickerChoices,watchStickerChoices } fr
 const accountId="owner",item:StickerChoice={stickerId:"issued-row",emoji:"Literal <sticker>",format:"animated",width:null,height:null};
 const target=():StickerThumbnailTarget=>({purpose:"stickerThumbnail",accountId,stickerId:item.stickerId,previewContext:"original-preview-proof"});
 const descriptor=(sessionId="d".repeat(32)):CachedMediaDescriptor=>({sessionId,kind:"image",mime:"image/png",byteLength:"5"});
-const value=():StickerChoicesView=>({accountId,source:"recent",items:[{...item}],coverage:"prefix",actionContext:"favorite-only-proof",previewContext:"original-preview-proof",sendContext:null,choicePackContext:null});
+const value=():StickerChoicesView=>({accountId,source:"recent",items:[{...item}],coverage:"prefix",clipContext:null,actionContext:"favorite-only-proof",previewContext:"original-preview-proof",sendContext:null,choicePackContext:null});
 const core=(values:Partial<CoreClient>)=>({cachedMediaSource:async(input:CachedMediaDescriptor)=>nativeImageSource(input),...values}) as CoreClient;
 const tick=async()=>{for(let index=0;index<30;++index)await Promise.resolve();};
 const history:CachedMediaTarget={thread:{accountId,chatId:"cached-chat",topicId:null},selection:{messageId:"cached-message",rowKey:"1",ownerContext:{accountId,sessionId:"a".repeat(32),contextToken:"b".repeat(32)}},fingerprint:"original",name:null};
@@ -20,7 +20,7 @@ test("thumbnail descriptor is unchanged shape but image-only and at most2MiB, ne
   for(const changed of [{...descriptor(),byteLength:"2097153"},{...descriptor(),byteLength:"0"},{...descriptor(),byteLength:"01"},{...descriptor(),mime:"image/gif"},
     {...descriptor(),mime:"image/svg+xml"},{...descriptor(),kind:"audio",mime:"audio/wav"},{...descriptor(),path:"private"},{...descriptor(),sessionId:"../token"}])assert.equal(validStickerThumbnail(changed),false);
 });
-test("seven outer observations require independent nullable preview proof while inner row stays five fields",async()=>{
+test("nine outer observations require independent nullable preview proof while inner row stays five fields",async()=>{
   for(const [actionContext,previewContext] of [[null,null],[null,"preview"],["favorite",null],["favorite","preview"]])assert.equal(validStickerChoices({...value(),actionContext,previewContext},accountId,"recent"),true);
   for(const changed of [{...value(),previewContext:undefined},{...value(),previewContext:""},{...value(),previewContext:5}])assert.equal(validStickerChoices(changed,accountId,"recent"),false);
   const client=core({listStickerChoices:async()=>({...value(),actionContext:null})}),session=stickerChoices(client,accountId);await session.read();

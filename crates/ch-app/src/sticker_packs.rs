@@ -102,7 +102,7 @@ impl Service {
                 if summary.count.as_ref().is_some_and(|count|count.parse::<u64>().ok()!=Some(result.stickers.len() as u64)){return Err(Failure::Unsupported);}
                 let mut seen=BTreeSet::new();let mut items=Vec::new();let mut issued=BTreeMap::new();for (index,sticker) in result.stickers.into_iter().enumerate(){if sticker.pack_id.as_ref().is_some_and(|id|id!=&raw_pack)||!seen.insert(sticker.id.clone()){return Err(Failure::Unsupported);}let id=sticker.id.clone();let item=sticker_favorites::preview(sticker)?;
         if index<200{issued.insert(id,item.clone());items.push(item);}}
-                bounded(json!({"accountId":original.flight.account,"pack":summary,"items":items,"coverage":"prefix","actionContext":null,"previewContext":"0".repeat(32),"sendContext":"0".repeat(98),"managementContext":"0".repeat(32)}))?;Projection::Detail {pack:summary,items,issued}},
+                bounded(json!({"accountId":original.flight.account,"pack":summary,"items":items,"coverage":"prefix","actionContext":null,"previewContext":"0".repeat(32),"sendContext":"0".repeat(98),"managementContext":"0".repeat(32),"clipContext":"0".repeat(32)}))?;Projection::Detail {pack:summary,items,issued}},
         };
         job.live(self,&original)?;let binding=self.core.accounts().storage_binding_for_observation(&original.owner).await?;job.live(self,&original)?;
         let known=original.clone();let service=self.clone();let expires=match &job.operation{Operation::Detail {expires,..}=>*expires,Operation::List(_)|Operation::Search {..}=>Instant::now()+Duration::from_secs(300)};let deadline=job.deadline;let source=job.source();
@@ -115,10 +115,11 @@ impl Service {
                     let mut value=json!({"accountId":known.flight.account,"items":items,"coverage":"prefix","packContext":context});if let PackSource::Search(query)=source{value["query"]=json!(query);}value},
                 Projection::Detail {pack,items,issued}=>{let proof=Proof {original:known.clone(),source:Origin::Pack {id:pack.pack_id.clone()},issued,expires};
                     let preview=if known.flight.me.is_some()&&!proof.issued.is_empty(){service.sticker_favorites.lock().unwrap_or_else(|e|e.into_inner()).issue_preview(proof.clone())}else{None};
+                    let clip=service.sticker_favorites.lock().unwrap_or_else(|e|e.into_inner()).issue_clip(proof.clone());
                     let management=if known.flight.me.is_some()&&known.flight.caps.has("stickers.manage")&&pack.installed.is_some(){service.sticker_packs.lock().unwrap_or_else(|e|e.into_inner()).issue_management(Proof {original:known.clone(),source:Origin::Pack {id:pack.pack_id.clone()},issued:BTreeMap::new(),expires},pack.clone())}else{None};
                     let send_context=if known.flight.me.is_some()&&known.flight.caps.has("stickers.send")&&service.sticker_ready&&!proof.issued.is_empty(){match send{Some((target,rows))=>{let reply=target.reply_to.as_ref().map(|r|r.row_key.parse::<i64>().map(|row|(r.message_id.as_str(),row)).map_err(|_|Failure::Invalid)).transpose()?;let current=ch_core::sticker_sends::Target::capture(db.conn(),&known.owner,&target.thread.chat_id,target.thread.topic_id.as_deref(),reply).map_err(|_|Failure::Conflict)?;
         if current!=rows{return Err(Failure::Conflict);}service.sticker_sends.lock().unwrap_or_else(|e|e.into_inner()).issue(proof,target,rows)},None=>None}}else{None};
-                    json!({"accountId":known.flight.account,"pack":pack,"items":items,"coverage":"prefix","actionContext":null,"previewContext":preview,"sendContext":send_context,"managementContext":management})},
+                    json!({"accountId":known.flight.account,"pack":pack,"items":items,"coverage":"prefix","actionContext":null,"previewContext":preview,"sendContext":send_context,"managementContext":management,"clipContext":clip})},
             };let value=bounded(value)?;known.current(&service)?;if let Some(source)=&source{source.check(&known)?;}Ok(value)
         }).await?;
         #[cfg(test)] self.at("sticker_pack_projected");

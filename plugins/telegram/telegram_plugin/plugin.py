@@ -3,7 +3,7 @@ import asyncio
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, bot_replies, chat_flags, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, sessions, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, bot_replies, chat_flags, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -31,7 +31,7 @@ class TelegramPlugin(Plugin):
         "contacts.info": True, "profile": True, "sessions": True, "members": True, "common_chats": True, "blocked": True,
         "lookup.username": True, "lookup.phone": True, "contacts.edit": True, "bots.commands": True, "replies.list": True,
         "seen_by": True, "translate": True,
-        "stickers": True, "stickers.favorites": True, "stickers.send": True, "stickers.manage": True, "stickers.search": True,
+        "stickers": True, "stickers.play": True, "stickers.favorites": True, "stickers.send": True, "stickers.manage": True, "stickers.search": True,
     }
 
     def __init__(self, factory=make_client):
@@ -59,6 +59,7 @@ class TelegramPlugin(Plugin):
         sticker_favorites.invalidate(account)
         folders.invalidate(account)
         sticker_thumbs.invalidate(account)
+        sticker_clips.invalidate(account)
         sticker_send.invalidate(account)
         sticker_packs.invalidate(account)
         sticker_manage.invalidate(account)
@@ -103,6 +104,7 @@ class TelegramPlugin(Plugin):
             sticker_favorites.invalidate(account)
             folders.invalidate(account)
             sticker_thumbs.invalidate(account)
+            sticker_clips.invalidate(account)
             sticker_send.invalidate(account)
             sticker_packs.invalidate(account)
             sticker_manage.invalidate(account)
@@ -138,6 +140,7 @@ class TelegramPlugin(Plugin):
                 account.data["sticker_favorite_ready"] = True
                 account.data["folder_read_ready"] = True
                 account.data["sticker_thumb_ready"] = True
+                account.data["sticker_clip_ready"] = True
                 account.data["sticker_send_ready"] = True
                 account.data["sticker_pack_ready"] = True
                 account.data["sticker_manage_ready"] = True
@@ -160,6 +163,7 @@ class TelegramPlugin(Plugin):
             sticker_favorites.invalidate(account)
             folders.invalidate(account)
             sticker_thumbs.invalidate(account)
+            sticker_clips.invalidate(account)
             sticker_send.invalidate(account)
             sticker_packs.invalidate(account)
             sticker_manage.invalidate(account)
@@ -192,6 +196,7 @@ class TelegramPlugin(Plugin):
         sticker_favorites.invalidate(account)
         folders.invalidate(account)
         sticker_thumbs.invalidate(account)
+        sticker_clips.invalidate(account)
         sticker_send.invalidate(account)
         sticker_packs.invalidate(account)
         sticker_manage.invalidate(account)
@@ -203,7 +208,7 @@ class TelegramPlugin(Plugin):
             try:
                 await disconnect(account.data["client"])
             finally:
-                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account), sticker_thumbs.drain(account), sticker_send.drain(account), sticker_packs.drain(account), sticker_manage.drain(account))
+                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account), sticker_thumbs.drain(account), sticker_clips.drain(account), sticker_send.drain(account), sticker_packs.drain(account), sticker_manage.drain(account))
 
     async def on_auth_begin(self, account, method):
         if account.state == "connected":
@@ -283,6 +288,10 @@ class TelegramPlugin(Plugin):
     @method("stickers.thumb")
     async def sticker_thumb(self, account, params):
         return await sticker_thumbs.invoke(self, account, self.ready(account), params)
+
+    @method("stickers.clip")
+    async def sticker_clip(self, account, params):
+        return await sticker_clips.invoke(self, account, self.ready(account), params)
 
     @method("chats.get")
     async def chats_get(self, account, params):

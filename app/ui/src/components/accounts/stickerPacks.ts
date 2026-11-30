@@ -21,9 +21,9 @@ export function validPackSearch(value:unknown,accountId:string,query:string):val
   const seen=new Set<string>();return value.items.every(row=>{if(!validPackSummary(row)||seen.has(row.packId))return false;seen.add(row.packId);return true;});
 }
 export function validPackChoices(value:unknown,accountId:string,packId:string|null,hasTarget:boolean):value is StickerPackChoices{
-  if(!isObject(value)||Object.keys(value).length!==8||value.accountId!==accountId||!validPackSummary(value.pack)||packId!==null&&value.pack.packId!==packId||value.coverage!=="prefix"||value.actionContext!==null
+  if(!isObject(value)||Object.keys(value).length!==9||value.accountId!==accountId||!validPackSummary(value.pack)||packId!==null&&value.pack.packId!==packId||value.coverage!=="prefix"||value.actionContext!==null
     ||!(value.managementContext===null||stickerProof(value.managementContext))||value.pack.installed===null&&value.managementContext!==null
-    ||!(value.previewContext===null||stickerProof(value.previewContext))||!(value.sendContext===null||stickerProof(value.sendContext))||!hasTarget&&value.sendContext!==null
+    ||!(value.clipContext===null||stickerProof(value.clipContext))||!(value.previewContext===null||stickerProof(value.previewContext))||!(value.sendContext===null||stickerProof(value.sendContext))||!hasTarget&&value.sendContext!==null
     ||!Array.isArray(value.items)||value.items.length>200||!within(value))return false;
   const seen=new Set<string>();return value.items.every(row=>{if(!validStickerItem(row)||seen.has(row.stickerId))return false;seen.add(row.stickerId);return true;});
 }
@@ -60,6 +60,8 @@ export function stickerPacks(client:CoreClient,accountId:string,sendTarget?:Stic
         if(!validPackChoices(result,accountId,null,target!==undefined))throw {code:"internal"};detail=result;selected=result.pack;stale=false;
       }catch(cause){if(original===epoch&&doc===detailEpoch)notice=failureText(cause);}
     },
+    clipCurrent(row:StickerChoice):()=>boolean{const original=epoch,doc=detailEpoch,value=detail,proof=detail?.clipContext,stamp=JSON.stringify(row);
+      return()=>row.format==="video"&&original===epoch&&doc===detailEpoch&&(viewKind!=="choice"||choice?.origin()===true)&&!stale&&detail!==null&&value===detail&&stickerProof(proof)&&detail?.clipContext===proof&&detail.items.includes(row)&&JSON.stringify(row)===stamp&&!work.busy(accountId)&&!favorites.writing(accountId);},
     previewCurrent(row:StickerChoice):()=>boolean{const original=epoch,doc=detailEpoch,value=detail,proof=detail?.previewContext,stamp=JSON.stringify(row);
       return()=>original===epoch&&doc===detailEpoch&&(viewKind!=="choice"||choice?.origin()===true)&&!stale&&detail!==null&&value===detail&&stickerProof(proof)&&detail?.previewContext===proof&&detail.items.includes(row)&&JSON.stringify(row)===stamp&&!work.busy(accountId)&&!favorites.writing(accountId);},
     sendCurrent(row:StickerChoice):()=>boolean{const original=epoch,doc=detailEpoch,value=detail,proof=detail?.sendContext,stamp=JSON.stringify(row);

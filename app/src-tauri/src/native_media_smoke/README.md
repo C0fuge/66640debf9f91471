@@ -41,9 +41,9 @@ custom schemes cannot rewrite paths via the HTML History API. Path rejection is
 covered separately by the adapter's unit tests. See the primary
 [HTML URL rewrite algorithm](https://html.spec.whatwg.org/multipage/nav-history-apis.html#can-have-its-url-rewritten).
 
-The final check requires an actual image-route200, exactly two successful raw
+The final check requires an actual image-route200, exactly three successful raw
 binary materializations, two original feature-only fixed Range206 assertions,
-and one separate thumbnail Range206 assertion. The last invoke `App.cached_media_response` through its real worker and compare all
+one separate thumbnail Range206 assertion and one separate sticker-clip Range206 assertion. The last invoke `App.cached_media_response` through its real worker and compare all
 64 returned prefix bytes, actual full length/MIME and Content-Range against the
 embedded synthetic assets. They are absent from the normal executable and accept
 no arbitrary path/range/URL. This does not claim GStreamer supports ch-media:
@@ -74,7 +74,7 @@ are classified by fixed scheme/host/path/port tags and query/fragment presence;
 Feature-only adapter observations include the actual request method, fixed
 scheme/host/path classifications, optional-Origin classification, Range presence,
 returned HTTP status, nonempty-body flag and total/full/Range counters. At most
-64 request records and 64 progress records are emitted. One bounded last-request
+64 request records and 96 progress records are emitted. One bounded last-request
 snapshot remains available afterward, including denials before App IO; counters
 continue to observe every real route response. Separate raw-binary and exact-byte
 range-probe counters observe their actual successful commands. No
@@ -99,8 +99,8 @@ Cloud execution is still required; source inspection does not prove codec suppor
 
 ADR0048 extends the same executable with an actual purpose-specific thumbnail
 flow after all three original History gates. WebKit calls listStickerChoices,
-checks the exact eight-field result with actionContext:null, sendContext:null,
-required nullable choicePackContext and previewContext present, and opens the issued row through openStickerThumbnail. The raw synthetic
+checks the exact nine-field result with actionContext:null, sendContext:null,
+required nullable choicePackContext, clipContext:null and previewContext present, and opens the issued row through openStickerThumbnail. The raw synthetic
 peer returns only the actual original account-cache PathResult; the App opens it
 through its real binding/CacheRead/FD and full<=2MiB static-container validation.
 The image must actually decode with positive natural dimensions via ch-media;
@@ -111,3 +111,14 @@ this target. Its native success counter is independently required to equal1;
 all previous origin, History image, raw audio/video, Blob/play/seek/revoke and
 closed-session checks/counters remain required. The proof's five-minute TTL and
 job deadline cover installation; accepted sessions keep normal idle/hard limits.
+
+ADR0054 adds an independent Video sticker peer and genuine clipContext/openStickerClip
+flow after those gates. Both Chromium and native checks use
+`sticker-video-fixture.sh` to encode the same two-second 512×512 lossless VP9 WebM
+with real alpha, no audio and a moving opaque red box. The native gate requires
+actual decoded canvas pixels at two seek positions: transparent background,
+opaque red box, and the previous box position transparent after movement. It also
+requires native controls, real Play/Pause/seek and loop wrap, decoder detachment,
+Close and old-session refusal. Container AlphaMode metadata alone cannot pass.
+The existing VP8 History fixture and its assertions remain independent. Missing
+VP9/alpha support fails this gate; no skip or alternate codec grants promotion.

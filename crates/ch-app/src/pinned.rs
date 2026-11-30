@@ -35,6 +35,7 @@ pub(crate) struct Service {
 enum Job {
     StickerPack(Box<sticker_packs::Job>),
     StickerHistory(Box<sticker_history::Job>),
+    StickerClip(Box<sticker_favorites::ClipJob>),
     StickerThumbnail(Box<sticker_favorites::ThumbnailJob>),
     Folders(Box<chat_folders::FolderJob>),
     StickerFavorite(Box<sticker_favorites::Job>),
@@ -142,12 +143,13 @@ impl Service {
             };
             let life=Arc::new(Life {_slot:slot,_directory:self.directory.clone()});let service=self.clone();
             state.tasks.retain(|task|!task.is_finished());
-            let orphan=match &job {Job::StickerThumbnail(job)=>Some(job.viewer()),_=>None};
+            let orphan=match &job {Job::StickerThumbnail(job)=>Some(job.viewer()),Job::StickerClip(job)=>Some(job.viewer()),_=>None};
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
                     Job::StickerPack(job)=>service.sticker_pack_work(*job,life).await,
                     Job::StickerHistory(job)=>service.sticker_history_work(*job,life).await,
                     Job::StickerThumbnail(job)=>service.sticker_thumbnail_work(*job,life).await,
+                    Job::StickerClip(job)=>service.sticker_clip_work(*job,life).await,
                     Job::Folders(job)=>service.folders_work(*job,life).await,
                     Job::MessageExtra(job)=>service.message_extra_work(*job,life).await,
                     Job::BotRead(job)=>service.bot_read_work(*job,life).await,

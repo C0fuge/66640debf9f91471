@@ -1125,3 +1125,34 @@ real final storage binding and DirectoryLifetime remain held through actual work
 even after caller loss. No binding is held over the native RPC. Favorite/manage
 admission revokes all old search proofs, so only an explicit fresh search can renew
 observations. No file download, cache write or automatic detail/playback occurs.
+
+ADR0054 adds exactly `openStickerClip({accountId,stickerId,clipContext})` for
+explicit ordinary Video sticker playback. The required string clipContext is an
+independent purpose proof: thumbnail, favorite, send, pack-read and management
+contexts never authorize this read. Recent/Favorites choices and pack detail now
+have exactly NINE required outer fields, adding required-nullable `clipContext`;
+inner five-field choices, search and pack summaries are unchanged. Only actually
+issued Video rows grant clip proof authority. Static and Animated/TGS rows do not.
+The separate 128-entry registry has fixed five-minute source expiry without live
+eviction; detail inherits the source expiry. Known original self, owner, run,
+capabilities, source scope and exact issued row remain required.
+
+The read invokes existing native `stickers.clip` once and keeps its private path
+inside App. It uses shared four actual metadata jobs, the existing anchored
+account cache FD, shared two viewer sessions and four actual viewer IO jobs,
+without History rows or synthetic History leases. Full original controls and
+source/deadline expiry survive file validation, installation and descriptor
+adoption; lost callers cannot release actual work early. Every byte of the
+bounded WebM container is walked before admission: at most 8 MiB, one VP9 video
+track, no audio, nonzero dimensions at most 512 with one side 512, finite declared
+and observed duration at most three seconds, finite element/depth budgets, and
+no malformed or contradictory container. Unsupported codecs, lacing and unknown
+structural encodings fail closed. No TGS or raster image is accepted as WebM.
+
+Success returns the existing exact four-field CachedMediaDescriptor with
+`kind:'video'`, `mime:'video/webm'`, canonical decimal `byteLength`, and opaque
+`sessionId`. Its bytes use the existing generic native binary media command and
+owned Blob resource; no new renderer path, HTTP URL or JSON binary body exists.
+Once adopted, the existing idle/hard session lifetimes and Close/drain rules
+apply, with original scope and lifecycle still required. This is explicit Video
+playback only; it makes no claim of general animated/TGS support.

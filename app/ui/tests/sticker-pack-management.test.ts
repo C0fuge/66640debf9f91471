@@ -6,12 +6,12 @@ import { stickerPacks,validPackChoices } from "../src/components/accounts/sticke
 import { watchStickerCatalog } from "../src/components/accounts/stickerCatalogReads";
 import { stickerIntent,stickerSends } from "../src/components/composer/stickerSends";
 const accountId="owner",row={stickerId:"actual-d",emoji:"literal <sticker>",format:"static" as const,width:null,height:null};
-const choices=():StickerChoicesView=>({accountId,source:"recent",items:[{...row}],coverage:"prefix",actionContext:null,previewContext:null,sendContext:null,choicePackContext:"independent-choice-pack"});
-const detail=(installed:boolean|null=false):StickerPackChoices=>({accountId,pack:{packId:"original-mapped-p",title:"Actual <pack>",shortName:null,count:null,installed},items:[{...row}],coverage:"prefix",actionContext:null,previewContext:null,sendContext:null,managementContext:installed===null?null:"one-use-management"});
+const choices=():StickerChoicesView=>({accountId,source:"recent",items:[{...row}],coverage:"prefix",clipContext:null,actionContext:null,previewContext:null,sendContext:null,choicePackContext:"independent-choice-pack"});
+const detail=(installed:boolean|null=false):StickerPackChoices=>({accountId,pack:{packId:"original-mapped-p",title:"Actual <pack>",shortName:null,count:null,installed},items:[{...row}],coverage:"prefix",clipContext:null,actionContext:null,previewContext:null,sendContext:null,managementContext:installed===null?null:"one-use-management"});
 const core=(value:Partial<CoreClient>)=>value as CoreClient,tick=async()=>{for(let i=0;i<30;++i)await Promise.resolve();};
 const intent=(installed=true):StickerPackIntent=>({accountId,packId:"original-mapped-p",managementContext:"one-use-management",installed});
 const target:StickerSendTarget={thread:{accountId,chatId:"chat",topicId:null},replyTo:null};
-test("strict required eighth contexts are purpose-specific; unknown installed never grants management",()=>{
+test("strict required ninth contexts are purpose-specific; unknown installed never grants management",()=>{
   assert.equal(validStickerChoices(choices(),accountId,"recent"),true);assert.equal(validPackChoices(detail(),accountId,null,false),true);assert.equal(validPackChoices(detail(null),accountId,null,false),true);
   for(const value of [{...choices(),choicePackContext:undefined},{...choices(),choicePackContext:3},{...choices(),managementContext:"wrong"}])assert.equal(validStickerChoices(value,accountId,"recent"),false);
   for(const value of [{...detail(),managementContext:undefined},{...detail(),managementContext:false},{...detail(null),managementContext:"unearned"},{...detail(),choicePackContext:"wrong"}])assert.equal(validPackChoices(value,accountId,null,false),false);

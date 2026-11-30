@@ -6,7 +6,7 @@ import { watchStickerCatalog } from "../src/components/accounts/stickerCatalogRe
 import { stickerWork } from "../src/components/accounts/stickerChoices";
 const accountId="owner",pack={packId:"original-search-p",title:"Literal <found> 😀",shortName:null,count:"18446744073709551615",installed:false};
 const view=(query=" literal query "):StickerPackSearch=>({accountId,query,items:[{...pack}],coverage:"prefix",packContext:"original-query-proof"});
-const detail=():StickerPackChoices=>({accountId,pack:{...pack},items:[{stickerId:"actual-detail-d",emoji:null,format:"static",width:null,height:null}],coverage:"prefix",actionContext:null,previewContext:"preview",sendContext:null,managementContext:"manage"});
+const detail=():StickerPackChoices=>({accountId,pack:{...pack},items:[{stickerId:"actual-detail-d",emoji:null,format:"static",width:null,height:null}],coverage:"prefix",clipContext:null,actionContext:null,previewContext:"preview",sendContext:null,managementContext:"manage"});
 const core=(value:Partial<CoreClient>)=>value as CoreClient,tick=async()=>{for(let i=0;i<30;++i)await Promise.resolve();};
 test("query is exact nonempty scalar Unicode within8192UTF8 bytes, without whitespace/case normalization",()=>{
   for(const value of [" "," a ","Я".repeat(4096),"😀".repeat(2048)])assert.equal(validStickerPackQuery(value),true);

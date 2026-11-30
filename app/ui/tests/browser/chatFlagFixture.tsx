@@ -34,6 +34,7 @@ const client: CoreClient = {
   listStickerSendReceipts: async () => { throw Error("Unexpected cached sticker receipt read"); },
   enqueueSticker: async () => { throw Error("Unexpected sticker send admission"); },
   getStickerAdmission: async () => { throw Error("Unexpected sticker admission read"); },
+  openStickerClip: async () => { throw Error("Unexpected sticker clip read"); },
   openStickerThumbnail: async () => { throw Error("Unexpected sticker thumbnail read"); },
   listStickerChoices: async () => { throw Error("Unexpected sticker choices read"); },
   listChatFolders: async ({accountId}) => ({accountId,context:null,status:"cached",items:[]}),

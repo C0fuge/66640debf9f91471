@@ -7,7 +7,7 @@ import { stickerWork } from "../src/components/accounts/stickerChoices";
 const accountId="owner",pack={packId:"original-pack",title:"Literal <pack> 😀",shortName:null,count:"18446744073709551615",installed:true};
 const item={stickerId:"actual-pack-document",emoji:"<sticker>",format:"static" as const,width:null,height:0};
 const list=():InstalledStickerPacks=>({accountId,items:[{...pack}],coverage:"prefix",packContext:"pack-proof"});
-const detail=():StickerPackChoices=>({accountId,pack:{...pack,title:"Actual detail title",installed:false,count:null},items:[{...item}],coverage:"prefix",actionContext:null,previewContext:"preview-only",sendContext:null,managementContext:null});
+const detail=():StickerPackChoices=>({accountId,pack:{...pack,title:"Actual detail title",installed:false,count:null},items:[{...item}],coverage:"prefix",clipContext:null,actionContext:null,previewContext:"preview-only",sendContext:null,managementContext:null});
 const core=(value:Partial<CoreClient>)=>value as CoreClient,tick=async()=>{for(let i=0;i<30;++i)await Promise.resolve();};
 const target:StickerSendTarget={thread:{accountId,chatId:"original-chat",topicId:"original-topic"},replyTo:null};
 test("installed pack and own detail validate their distinct exact safe shapes and canonical u64 observations",()=>{

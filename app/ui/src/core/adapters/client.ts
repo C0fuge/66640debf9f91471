@@ -82,6 +82,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     listStickerSendReceipts: method("listStickerSendReceipts"),
     enqueueSticker: method("enqueueSticker"),
     getStickerAdmission: method("getStickerAdmission"),
+    openStickerClip: method("openStickerClip"),
     openStickerThumbnail: method("openStickerThumbnail"),
     setStickerFavorite: method("setStickerFavorite"),
     getAppPreferences: method("getAppPreferences"),

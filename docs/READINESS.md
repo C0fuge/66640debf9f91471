@@ -4,30 +4,29 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `c0267ff6af76ada8a63cbfbe0ff7cf05dfc2fac6`,
-public `34370293c26f7de98a91090d20e0e7d1290cf056`,
-[Verify46384531334](https://github.com/C0fuge/66640debf9f91471/actions/runs/46384531334).
-1033 workspace tests, actual private D-Bus/no-default Core304/Clippy/build/fake
-integration gates passed; exact775 build sources/modes/inventory and regular755
-ELF binaries checked. Actual WebKit retained image decode, bounded binary IPC-to-
-Blob audio/video playback/seek/disposal, exact206 probes and genuine purpose-issued
-static sticker thumbnail decode/probe/Close/404. UI349 SDK127 fake9 MAX272
-Telegram1215 and all8Chromium scenarios passed. All97 PNGs compared;30 changed
-images viewed in five sheets, no new/missing. Four new pack/history captures exact
-from prior13-sheet and fullsizeRU375 review. Conformance145/0/75 includes unobserved
-requests.schema; skips are not exercised support.
+Latest verified production source: `4d519216334a1d525a99f0a2726b2a7d1f4d9e88`,
+public `edd257a8b7ac8c1b121ff7edcf04dafa5650628e`,
+[Verify46521347035](https://github.com/C0fuge/66640debf9f91471/actions/runs/46521347035).
+Compact automated evidence passed both jobs, required log/success summaries and
+regular755 ELF64 x86-64 binaries; exact788 build sources/modes/inventory match.
+UI369 SDK127 fake9 MAX272 Telegram1351 and all required Rust/Clippy/native build,
+D-Bus/no-default/integration/browser/WebKit gates passed. Four new desktop/RU375
+search/install captures were inspected; unchanged screenshots were not re-reviewed.
 
-App74 and Telegram68/120 (52pending), API1.3/schema15 include genuine installed-pack
-reads and offline cached historical sticker receipts (ADR0050/0051), preserving
-selected static preview/one-attempt sending and prior features. History uses actual
-bounded indexed pages and displays saved states only, with no resend/navigation or
-restored authority. Static preview is not animated playback or a thumbnail grid.
-Pack management/discovery and explicit pack search (ADR0052/0053) are the next
-isolated coherent candidateApp77/native70; one full combined runtime gate remains.
-Animation, full folder matching/writes, other client features, notifications/tray/
-lock, backup/import/export, packaging/performance and actual account/desktop
-acceptance remain unfinished. MAX history continuation still lacks authoritative
-pinned native evidence. Whole app and continuous delivery goal remain unfinished.
+App77 and Telegram70/120 (50pending), API1.3/schema15 include original-associated
+pack discovery, explicit literal pack search and guarded desired-state install/
+remove (ADR0052/0053), preserving prior features. Install confirms target state only;
+Telegram may archive older packs. Unknown outcomes never authorize automatic retry.
+Animation/video-sticker playback, other client features, full folder matching/writes,
+notifications/tray/lock, backup/import/export, packaging/performance and actual
+account/desktop acceptance remain unfinished. MAX history continuation still lacks
+pinned native evidence. Counts are not readiness percentages. Owner resumed under
+low-spend scripted verification and a04:00MSK40% quota checkpoint.
+
+Candidate ADR0054 (App78/native71) adds explicit ordinary VIDEO playback with
+original-owned clip proof and strict VP9 WebM validation. It remains unverified
+until the combined cloud gate proves actual alpha pixels and native playback/
+seek/loop/Close. TGS GUI animation remains unfinished.
 
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 

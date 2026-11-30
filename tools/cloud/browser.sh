@@ -9,6 +9,12 @@ export NODE_PATH="$browser_prefix/node_modules"
 export CH_CHROMIUM="$chrome_bin"
 export CH_SCREENSHOT_DIR="$RUNNER_TEMP/ci-result/browser"
 mkdir -p "$CH_SCREENSHOT_DIR"
+# Generate the shared genuine VP9+alpha fixture in CI, never on the user's host.
+if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+  sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update
+  sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 install -y --no-install-recommends ffmpeg
+fi
+bash app/src-tauri/tools/sticker-video-fixture.sh app/ui/public/sticker-smoke-vp9-alpha.webm
 cd app/ui
 node tests/browser/accounts.mjs
 node tests/browser/actions.mjs

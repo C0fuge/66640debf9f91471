@@ -163,7 +163,7 @@
     kind = 'image'; mediaError = 0; coreError = 'none';
     await at('thumbnail_list');
     const choices = await request('listStickerChoices', { accountId: thumbnailRecipe.accountId, source: 'recent' });
-    check(Object.keys(choices).length === 8 && choices.sendContext === null && choices.actionContext === null && typeof choices.previewContext === 'string'
+    check(Object.keys(choices).length === 9 && choices.clipContext === null && choices.sendContext === null && choices.actionContext === null && typeof choices.previewContext === 'string'
       && (choices.choicePackContext === null || typeof choices.choicePackContext === 'string'));
     check(choices.items.length === 1 && Object.keys(choices.items[0]).length === 5 && choices.items[0].format === 'animated');
     await at('thumbnail_open');
@@ -187,6 +187,56 @@
     const staleThumbnail = document.createElement('img'); document.body.append(staleThumbnail);
     try { await mustRefuse(staleThumbnail, 'load', `ch-media://localhost/${closedThumbnail}`); }
     finally { staleThumbnail.removeAttribute('src'); staleThumbnail.remove(); }
+    kind = 'video'; mediaError = 0; coreError = 'none';
+    await at('clip_list');
+    const clips = await request('listStickerChoices', { accountId: clipRecipe.accountId, source: 'recent' });
+    check(Object.keys(clips).length === 9 && typeof clips.clipContext === 'string');
+    check(clips.items.length === 1 && Object.keys(clips.items[0]).length === 5 && clips.items[0].format === 'video');
+    await at('clip_open');
+    const clip = await request('openStickerClip', {accountId: clipRecipe.accountId, stickerId: clips.items[0].stickerId, clipContext: clips.clipContext});
+    check(Object.keys(clip).length === 4 && clip.kind === 'video' && clip.mime === 'video/webm');
+    check(/^[a-f0-9]{32}$/.test(clip.sessionId) && /^[1-9][0-9]*$/.test(clip.byteLength));
+    active = clip.sessionId;
+    await at('clip_binary');
+    const clipBytes = await invoke('cached_media_bytes', binaryArgs(clip));
+    check(clipBytes instanceof ArrayBuffer && BigInt(clipBytes.byteLength) === BigInt(clip.byteLength) && clipBytes.byteLength <= 8388608);
+    check(await invoke('smoke_media_probe', {sessionId: active, assetIndex: 4, closed: false}) === null);
+    activeBlob = URL.createObjectURL(new Blob([clipBytes], {type: clip.mime}));
+    const video = document.createElement('video'); activeMedia = video;
+    video.controls = true; video.muted = true; video.preload = 'metadata'; document.body.append(video);
+    await at('clip_metadata');
+    await event(video, 'loadeddata', () => {video.src = activeBlob; video.load();});
+    check(video.videoWidth === 512 && video.videoHeight === 512 && video.controls && !video.autoplay);
+    check(Number.isFinite(video.duration) && video.duration > 1.8 && video.duration <= 3);
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 512;
+    const context = canvas.getContext('2d', {willReadFrequently: true}); check(context !== null);
+    const frame = async (position) => {
+      await event(video, 'seeked', () => {video.currentTime = position;});
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      context.clearRect(0, 0, 512, 512); context.drawImage(video, 0, 0);
+    };
+    const pixel = (x, y) => context.getImageData(x, y, 1, 1).data;
+    const red = value => value[0] > 150 && value[1] < 80 && value[2] < 80 && value[3] > 240;
+    await at('clip_pixels'); await frame(0.1);
+    check(pixel(0, 0)[3] <= 4 && red(pixel(112, 256)));
+    await at('clip_seek'); await frame(1.1);
+    check(pixel(0, 0)[3] <= 4 && pixel(112, 256)[3] <= 4 && red(pixel(272, 256)));
+    await at('clip_play'); await event(video, 'playing', () => video.play()); video.pause();
+    await at('clip_loop'); video.loop = true;
+    await event(video, 'seeked', () => {video.currentTime = 1.8;});
+    await event(video, 'playing', () => video.play());
+    await new Promise((resolve, reject) => {
+      const finish = error => {clearTimeout(timer); video.removeEventListener('timeupdate', wrapped); error ? reject(error) : resolve();};
+      const wrapped = () => {if(video.currentTime < 0.5)finish();};
+      const timer = setTimeout(() => finish(fault('event_timeout')), 6000);
+      video.addEventListener('timeupdate', wrapped);
+    });
+    disposeMedia();
+    await at('clip_close'); check(await request('closeCachedMedia', {sessionId: active}) === null);
+    const closedClip = active; active = null;
+    await at('clip_closed');
+    check(await invoke('smoke_media_probe', {sessionId: closedClip, assetIndex: 4, closed: true}) === null);
+    await mustRefuseBinary({...binaryArgs(clip), sessionId: closedClip});
     await at('complete');
     await invoke('smoke_result', { passed: true, diagnostic: diagnostic() });
   } catch (error) {

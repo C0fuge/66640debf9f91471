@@ -7,7 +7,7 @@ import { stickerPacks,validStickerPackQuery,type AssociatedPackSelection } from 
 import { watchStickerCatalog } from "./stickerCatalogReads";
 import { stickerPreview } from "./stickerPreview";
 import { cachedMediaPlayer } from "../thread/cachedMediaPlayer";
-import { attachmentBytes } from "../thread/AttachmentSummary";
+import { StickerPreviewSection } from "./StickerPreviewSection";
 import { sendTargetKey } from "../composer/stickerSends";
 import "./stickers.css";
 export function packsAvailable(account:AccountSummary,plugin:PluginSummary){return account.enabled&&account.phase==="running"&&account.state==="connected"&&!account.reconnecting&&plugin.phase==="running"
@@ -23,10 +23,11 @@ export function StickerPacksPanel({client,account,plugin,available,close,send,ch
   const [confirmation,setConfirmation]=useState<{intent:Readonly<StickerPackIntent>;pack:StickerPackSummary;current:()=>boolean}|null>(null),[result,setResult]=useState<StickerResult|null>(null),managerEpoch=useRef(0),confirmGroup=useRef<HTMLElement>(null),cancel=useRef<HTMLButtonElement>(null);
   const targetKey=send?sendTargetKey(send.target):null,session=useMemo(()=>stickerPacks(client,account.accountId,send?structuredClone(send.target):undefined,choice),[client,account.accountId,targetKey,choice]);
   const preview=useMemo(()=>stickerPreview(client),[client,account.accountId]),image=preview.snapshot(),previewOpener=useRef<HTMLButtonElement|null>(null);
-  const {clear:clearImage,retain:retainImage}=useMemo(()=>cachedMediaPlayer(()=>preview.snapshot().source),[preview]);
+  const player=useMemo(()=>cachedMediaPlayer(()=>preview.snapshot().source),[preview]),{clear:clearImage}=player;
   const clearPreview=useCallback(()=>{clearImage();preview.invalidate();},[clearImage,preview]);
   const invalidated=useCallback(()=>{clearPreview();setConfirmation(null);send?.invalidate();},[clearPreview,send?.invalidate]);
   const canRead=available&&stickerCapability(plugin,"stickers"),canPreview=canRead&&typeof client.openStickerThumbnail==="function"&&typeof client.cachedMediaSource==="function";
+  const canClip=canRead&&typeof client.openStickerClip==="function"&&typeof client.cachedMediaSource==="function",clipAllowed=useRef(canClip);
   const canSearch=available&&stickerCapability(plugin,"stickers.search")&&typeof client.searchStickerPacks==="function";
   const canManage=canRead&&stickerCapability(plugin,"stickers.manage")&&typeof client.setStickerPackInstalled==="function",manageAllowed=useRef(canManage);
   const hardInvalidated=useCallback(()=>{++managerEpoch.current;setConfirmation(null);setResult(null);},[]);
@@ -35,6 +36,7 @@ export function StickerPacksPanel({client,account,plugin,available,close,send,ch
   useLayoutEffect(()=>{const hadBase=baseAllowed.current,hadSearch=searchAllowed.current,hadPreview=previewAllowed.current;allowed.current=canRead||canSearch;baseAllowed.current=canRead;searchAllowed.current=canSearch;previewAllowed.current=canPreview;
     if(hadPreview&&!canPreview&&canRead){invalidated();session.previous();render(value=>value+1);}if(hadBase&&!canRead||hadSearch&&!canSearch){hardInvalidated();invalidated();session.invalidate();render(value=>value+1);}
   },[canRead,canSearch,canPreview,session,invalidated,hardInvalidated]);
+  useLayoutEffect(()=>{const was=clipAllowed.current;clipAllowed.current=canClip;if(was&&!canClip){invalidated();session.previous();render(value=>value+1);}},[canClip,invalidated,session]);
   useLayoutEffect(()=>{const was=manageAllowed.current;manageAllowed.current=canManage;if(was&&!canManage){hardInvalidated();invalidated();session.invalidate();render(value=>value+1);}},[canManage,hardInvalidated,invalidated,session]);
   useLayoutEffect(()=>{if(confirmation&&(!canManage||!confirmation.current()))setConfirmation(null);},[state.epoch,state.stale,canManage,confirmation]);
   useLayoutEffect(()=>{if(confirmation&&confirmGroup.current&&cancel.current&&confirmation.current()){confirmGroup.current.scrollIntoView({block:"nearest",behavior:"instant"});cancel.current.parentElement?.scrollIntoView({block:"nearest",behavior:"instant"});cancel.current.focus({preventScroll:true});}},[confirmation,locale]);
@@ -45,10 +47,14 @@ export function StickerPacksPanel({client,account,plugin,available,close,send,ch
   useEffect(()=>preview.subscribe(()=>render(value=>value+1)),[preview]);
   useEffect(()=>{const next=watchStickerCatalog(client,account.accountId,session,()=>render(value=>value+1),()=>allowed.current,invalidated,true,hardInvalidated);watcher.current={session,controller:next};
     return()=>{next.dispose();if(watcher.current?.controller===next)watcher.current=null;};},[client,account.accountId,session,invalidated,hardInvalidated]);
-  function current(row:StickerChoice,purpose:"preview"|"send"){const original=purpose==="preview"?session.previewCurrent(row):session.sendCurrent(row);return()=>!!controller?.current()&&original();}
+  function current(row:StickerChoice,purpose:"preview"|"clip"|"send"){const original=purpose==="preview"?session.previewCurrent(row):purpose==="clip"?session.clipCurrent(row):session.sendCurrent(row);return()=>!!controller?.current()&&original();}
   function loadPreview(row:StickerChoice,opener:HTMLButtonElement){const proof=state.detail?.previewContext,active=current(row,"preview");
     if(readDisabled||!canPreview||image.busy||!stickerProof(proof)||!active())return;clearImage();previewOpener.current=opener;
     void preview.open({purpose:"stickerThumbnail",accountId:account.accountId,stickerId:row.stickerId,previewContext:proof},row,()=>previewAllowed.current&&active());
+  }
+  function loadClip(row:StickerChoice,opener:HTMLButtonElement){const proof=state.detail?.clipContext,active=current(row,"clip");
+    if(readDisabled||!canClip||image.busy||row.format!=="video"||!stickerProof(proof)||!active())return;clearImage();previewOpener.current=opener;
+    void preview.open({purpose:"stickerClip",accountId:account.accountId,stickerId:row.stickerId,clipContext:proof},row,()=>clipAllowed.current&&active());
   }
   function choose(row:StickerChoice){const proof=state.detail?.sendContext,active=current(row,"send");
     if(!send||readDisabled||send.busy||!send.available||!stickerProof(proof)||!active())return;
@@ -68,7 +74,7 @@ export function StickerPacksPanel({client,account,plugin,available,close,send,ch
   return <dialog ref={dialog} className="account-dialog sticker-choices-panel sticker-packs-panel" aria-labelledby={heading} onCancel={event=>{event.preventDefault();close();}}>
     <header><h2 id={heading}>{t(state.viewKind==="choice"?"Associated pack":"Sticker packs")}</h2></header><div className="account-dialog-body">
       <p dir="auto">{account.label||t("Selected account")} · {plugin.name||t("Messenger")}</p>
-      <p>{t(send?"Images load only when requested. Sending requires a separate explicit confirmation.":"Images load only when you request a static preview. Stickers are not sent.")}</p>
+      <p>{t(send?"Images and videos load only when requested. Sending requires a separate explicit confirmation.":"Images and videos load only when requested. Stickers are not sent.")}</p>
       {stickerCapability(plugin,"stickers.search")&&<><div className="pack-sources" role="group" aria-label={t("Pack source")}>
         <button type="button" disabled={!canRead} aria-pressed={state.viewKind==="installed"} onClick={()=>{invalidated();setResult(null);session.chooseSource("installed");render(value=>value+1);}}>{t("Installed packs")}</button>
         <button type="button" disabled={!canSearch} aria-pressed={state.viewKind==="search"} onClick={()=>{invalidated();setResult(null);session.chooseSource("search");render(value=>value+1);}}>{t("Search results")}</button>
@@ -91,6 +97,7 @@ export function StickerPacksPanel({client,account,plugin,available,close,send,ch
           {state.detail.items.length===0&&<p>{t("No sticker observations were returned.")}</p>}
           <ul className="sticker-choice-list" aria-label={t("Pack sticker observations")}>{state.detail.items.slice(0,state.shown).map(row=><li key={row.stickerId}>
             <ObservedSticker item={row}/>{canPreview&&stickerProof(state.detail?.previewContext)&&<button type="button" disabled={readDisabled||state.stale||image.busy} onClick={event=>loadPreview(row,event.currentTarget)}>{t("Load static preview")}</button>}
+            {row.format==="video"&&(canClip&&stickerProof(state.detail?.clipContext)?<button type="button" disabled={readDisabled||state.stale||image.busy} onClick={event=>loadClip(row,event.currentTarget)}>{t("Load video")}</button>:<p>{t("Video playback is unavailable for this sticker or platform.")}</p>)}
             {send&&stickerProof(state.detail?.sendContext)&&<button type="button" disabled={readDisabled||state.stale||send.busy||!send.available} onClick={()=>choose(row)}>{t("Send this sticker")}</button>}
           </li>)}</ul><p>{t("Only a bounded prefix is shown. Other stickers may exist.")}</p>
         </>}
@@ -99,10 +106,7 @@ export function StickerPacksPanel({client,account,plugin,available,close,send,ch
       </li>)}</ul>{catalog.items.length===0&&<p>{t(state.viewKind==="search"?"No pack search observations were returned.":"No installed pack observations were returned.")}</p>}
         {catalog.packContext===null&&<p>{t("These pack observations are read-only. Opening is unavailable.")}</p>}
         <p>{t("Only a bounded prefix is shown. Other packs may exist.")}</p></>}
-      {(image.item||image.notice)&&<section className="sticker-static-preview" aria-labelledby={previewHeading}><h3 id={previewHeading}>{t("Static sticker preview")}</h3>
-        {image.item&&<ObservedSticker item={image.item}/>} {image.busy&&<p role="status">{t("Loading static preview…")}</p>}{image.notice&&<p role="status">{renderNotice(image.notice)}</p>}
-        {image.descriptor&&image.source&&<><p>{attachmentBytes(image.descriptor.byteLength,locale)}</p><img ref={retainImage} src={image.source} alt={t("Static sticker preview")} onError={()=>{clearImage();preview.decodeFailed();}}/></>}
-        <button type="button" onClick={closePreview}>{t("Close preview")}</button></section>}
+      <StickerPreviewSection key={image.source??"unloaded"} preview={preview} state={image} heading={previewHeading} player={player} close={closePreview}/>
       {image.busy&&!image.item&&<p role="status">{t("A media preview is still opening. Wait for it to finish.")}</p>}{send?.content}
       {confirmation&&<section ref={confirmGroup} className="sticker-confirmation sticker-pack-confirmation" role="group" aria-label={t("Confirm pack change")}>
         <h3>{t(confirmation.intent.installed?"Install this pack?":"Remove this pack?")}</h3><p dir="auto">{account.label||t("Selected account")} · {plugin.name||t("Messenger")}</p><p className="pack-confirmation-title" dir="auto">{confirmation.pack.title||t("Sticker pack name unavailable")}</p>

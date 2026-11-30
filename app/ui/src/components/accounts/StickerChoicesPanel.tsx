@@ -4,7 +4,7 @@ import { useLocale } from "../../i18n";
 import { stickerCapability,stickerChoices,stickerProof,stickerWork,watchStickerChoices,type StickerIntent,type StickerResult } from "./stickerChoices";
 import { stickerPreview } from "./stickerPreview";
 import { cachedMediaPlayer } from "../thread/cachedMediaPlayer";
-import { attachmentBytes } from "../thread/AttachmentSummary";
+import { StickerPreviewSection } from "./StickerPreviewSection";
 import { sendTargetKey } from "../composer/stickerSends";
 import { ObservedSticker,type StickerSendPanel } from "./stickerPresentation";
 import { StickerPacksPanel } from "./StickerPacksPanel";
@@ -19,18 +19,20 @@ export function StickerChoicesPanel({client,account,plugin,available,close,send}
   client:CoreClient;account:AccountSummary;plugin:PluginSummary;available:boolean;close:()=>void;
   send?:StickerSendPanel;
 }){
-  const {t,renderNotice,locale}=useLocale(),heading=useId(),sourceId=useId(),previewHeading=useId(),dialog=useRef<HTMLDialogElement>(null),[,render]=useState(0);
+  const {t,renderNotice}=useLocale(),heading=useId(),sourceId=useId(),previewHeading=useId(),dialog=useRef<HTMLDialogElement>(null),[,render]=useState(0);
   const [associated,setAssociated]=useState<AssociatedPackSelection|null>(null),associatedOpener=useRef<HTMLButtonElement|null>(null);
   const targetKey=send?sendTargetKey(send.target):null;
   const session=useMemo(()=>stickerChoices(client,account.accountId,stickerCapability(plugin,"stickers")?"recent":"favorites",send?structuredClone(send.target):undefined),[client,account.accountId,targetKey]);
   const ledger=useMemo(()=>stickerWork(client),[client]),[confirmation,setConfirmation]=useState<Confirmation|null>(null),[result,setResult]=useState<StickerResult|null>(null);
   const preview=useMemo(()=>stickerPreview(client),[client,account.accountId]),image=preview.snapshot(),previewOpener=useRef<HTMLButtonElement|null>(null);
-  const {clear:clearImage,retain:retainImage}=useMemo(()=>cachedMediaPlayer(()=>preview.snapshot().source),[preview]);
+  const player=useMemo(()=>cachedMediaPlayer(()=>preview.snapshot().source),[preview]),{clear:clearImage}=player;
   const clearPreview=useCallback(()=>{clearImage();preview.invalidate();},[clearImage,preview]);
   const invalidatePane=useCallback(()=>{clearPreview();send?.invalidate();},[clearPreview,send?.invalidate]);
   const state=session.snapshot(),sourceAvailable=stickerCapability(plugin,state.source==="recent"?"stickers":"stickers.favorites");
   const canManage=available&&stickerCapability(plugin,"stickers.favorites")&&typeof client.setStickerFavorite==="function";
   const previewAvailable=available&&stickerCapability(plugin,"stickers")&&typeof client.openStickerThumbnail==="function"&&typeof client.cachedMediaSource==="function";
+  const clipAvailable=available&&stickerCapability(plugin,"stickers")&&typeof client.openStickerClip==="function"&&typeof client.cachedMediaSource==="function";
+  const clipAllowed=useRef(clipAvailable);
   const previewAllowed=useRef(previewAvailable);
   const allowed=useRef(available&&sourceAvailable),managing=useRef(canManage),watch=useRef<{session:typeof session;controller:ReturnType<typeof watchStickerChoices>}|null>(null);
   const controller=watch.current?.session===session?watch.current.controller:null,watching=controller?.snapshot(),pending=ledger.writing(account.accountId);
@@ -39,6 +41,7 @@ export function StickerChoicesPanel({client,account,plugin,available,close,send}
   useLayoutEffect(()=>{const previous=previewAllowed.current;previewAllowed.current=previewAvailable;if(previous&&!previewAvailable){
     clearPreview();session.invalidate();setConfirmation(null);setResult(null);render(value=>value+1);
   }},[previewAvailable,clearPreview,session]);
+  useLayoutEffect(()=>{const previous=clipAllowed.current;clipAllowed.current=clipAvailable;if(previous&&!clipAvailable){clearPreview();session.invalidate();render(value=>value+1);}},[clipAvailable,clearPreview,session]);
   useLayoutEffect(()=>{if(state.stale)clearPreview();},[state.origin,state.stale,session,clearPreview]);
   useLayoutEffect(()=>{const previous=managing.current;managing.current=canManage;if(previous&&!canManage){session.invalidate();setConfirmation(null);setResult(null);render(value=>value+1);}},[canManage,session]);
   useLayoutEffect(()=>{setConfirmation(null);setResult(null);setAssociated(null);send?.invalidate();},[session,state.origin]);
@@ -52,6 +55,12 @@ export function StickerChoicesPanel({client,account,plugin,available,close,send}
     if(disabled||!previewAvailable||image.busy||!stickerProof(context)||!current?.())return;
     clearImage();previewOpener.current=opener;
     void preview.open({purpose:"stickerThumbnail",accountId:account.accountId,stickerId:item.stickerId,previewContext:context},item,()=>previewAllowed.current&&current());
+  }
+  function loadClip(item:StickerChoice,opener:HTMLButtonElement){
+    const context=state.value?.clipContext,current=controller?.clipCurrent(item);
+    if(disabled||!clipAvailable||image.busy||item.format!=="video"||!stickerProof(context)||!current?.())return;
+    clearImage();previewOpener.current=opener;
+    void preview.open({purpose:"stickerClip",accountId:account.accountId,stickerId:item.stickerId,clipContext:context},item,()=>clipAllowed.current&&current());
   }
   function closePreview(){clearPreview();if(previewOpener.current?.isConnected&&!previewOpener.current.disabled)previewOpener.current.focus();previewOpener.current=null;}
   function inspectPack(item:StickerChoice,opener:HTMLButtonElement){const proof=state.value?.choicePackContext,current=controller?.packCurrent(item),origin=controller?.origin();
@@ -75,7 +84,7 @@ export function StickerChoicesPanel({client,account,plugin,available,close,send}
   return <><dialog ref={dialog} className="account-dialog sticker-choices-panel" aria-labelledby={heading} onCancel={event=>{event.preventDefault();close();}}>
     <header><h2 id={heading}>{t("Stickers")}</h2></header><div className="account-dialog-body">
       <p dir="auto">{account.label||t("Selected account")} · {plugin.name||t("Messenger")}</p>
-      <p>{t(send?"Images load only when requested. Sending requires a separate explicit confirmation.":"Images load only when you request a static preview. Stickers are not sent.")}</p>
+      <p>{t(send?"Images and videos load only when requested. Sending requires a separate explicit confirmation.":"Images and videos load only when requested. Stickers are not sent.")}</p>
       <label className="account-field" htmlFor={sourceId}>{t("Sticker source")}<select id={sourceId} value={state.source} disabled={!available} onChange={event=>{
         invalidatePane();session.choose(event.currentTarget.value as StickerSource);setConfirmation(null);setResult(null);render(value=>value+1);
       }}><option value="recent" disabled={!stickerCapability(plugin,"stickers")}>{t("Recent stickers")}</option>
@@ -95,18 +104,12 @@ export function StickerChoicesPanel({client,account,plugin,available,close,send}
         {(!canManage||state.value.actionContext===null)&&<p>{t("These sticker observations are read-only.")}</p>}
         <ul className="sticker-choice-list" aria-label={t("Sticker observations")}>{state.value.items.slice(0,state.shown).map(item=><li key={item.stickerId}>
           <ObservedSticker item={item}/>{stickerCapability(plugin,"stickers")&&typeof client.getStickerChoicePack==="function"&&stickerProof(state.value?.choicePackContext)&&<button type="button" disabled={disabled||state.stale} onClick={event=>inspectPack(item,event.currentTarget)}>{t("Associated pack")}</button>}{previewAvailable&&stickerProof(state.value?.previewContext)&&<button type="button" disabled={disabled||state.stale||image.busy} onClick={event=>loadPreview(item,event.currentTarget)}>{t("Load static preview")}</button>}
+          {item.format==="video"&&(clipAvailable&&stickerProof(state.value?.clipContext)?<button type="button" disabled={disabled||state.stale||image.busy} onClick={event=>loadClip(item,event.currentTarget)}>{t("Load video")}</button>:<p>{t("Video playback is unavailable for this sticker or platform.")}</p>)}
           {send&&stickerProof(state.value?.sendContext)&&<button type="button" disabled={disabled||state.stale||send.busy||!send.available} onClick={()=>chooseSend(item)}>{t("Send this sticker")}</button>}
           {canManage&&stickerProof(state.value?.actionContext)&&<button type="button" disabled={disabled||state.stale} onClick={()=>confirm(item)}>{t(state.source==="recent"?"Add to favorites":"Remove from favorites")}</button>}
         </li>)}</ul><p>{t("Only a bounded prefix is shown. Other stickers may exist.")}</p>
       </>}
-      {(image.item||image.notice)&&<section className="sticker-static-preview" aria-labelledby={previewHeading}>
-        <h3 id={previewHeading}>{t("Static sticker preview")}</h3>{image.item&&<ObservedSticker item={image.item}/>}
-        {image.busy&&<p role="status">{t("Loading static preview…")}</p>}
-        {image.notice&&<p role="status">{renderNotice(image.notice)}</p>}
-        {image.descriptor&&image.source&&<><p>{attachmentBytes(image.descriptor.byteLength,locale)}</p>
-          <img ref={retainImage} src={image.source} alt={t("Static sticker preview")} onError={()=>{clearImage();preview.decodeFailed();}}/></>}
-        <button type="button" onClick={closePreview}>{t("Close preview")}</button>
-      </section>}
+      <StickerPreviewSection key={image.source??"unloaded"} preview={preview} state={image} heading={previewHeading} player={player} close={closePreview}/>
       {!associated&&send?.content}
       {confirmation&&<section className="sticker-confirmation" role="group" aria-label={t("Confirm favorite change")}>
         <p>{t(confirmation.intent.favorite?"Add this sticker to favorites?":"Remove this sticker from favorites?")}</p>

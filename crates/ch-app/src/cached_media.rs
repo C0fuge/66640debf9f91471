@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 mod format;
 mod static_image;
+mod sticker_webm;
 mod ranges;
 #[cfg(all(target_os="linux",any(test,feature="native-media-smoke")))]
 mod fixtures;
@@ -18,6 +19,8 @@ mod fixtures;
 mod smoke;
 #[cfg(all(target_os="linux",feature="native-media-smoke"))]
 mod thumbnail_smoke;
+#[cfg(all(target_os="linux",feature="native-media-smoke"))]
+mod clip_smoke;
 #[cfg(all(target_os="linux",feature="native-media-smoke"))]
 pub use smoke::CachedMediaSmokeAsset;
 const FILE_LIMIT:u64=64*1024*1024;
@@ -107,17 +110,32 @@ pub(crate) struct StickerThumbnailTarget {
     pub(crate) check:Arc<dyn Fn()->Result<()>+Send+Sync>,
     pub(crate) admission:Arc<dyn Fn()->Result<()>+Send+Sync>,
 }
-enum Target {History(Box<HistoryTarget>),StickerThumbnail(Box<StickerThumbnailTarget>)}
+/// Independent full-video purpose, minted only by a Video row clip proof.
+pub(crate) struct StickerClipTarget {
+    pub(crate) owner:AccountStorageObservation,
+    pub(crate) run:CancellationToken,
+    pub(crate) scope:CancellationToken,
+    pub(crate) check:Arc<dyn Fn()->Result<()>+Send+Sync>,
+    pub(crate) admission:Arc<dyn Fn()->Result<()>+Send+Sync>,
+}
+enum Target {History(Box<HistoryTarget>),StickerThumbnail(Box<StickerThumbnailTarget>),StickerClip(Box<StickerClipTarget>)}
 impl Target {
-    fn admission(&self)->Result<()> {match self {Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.admission)()}}
-    fn control(&self)->Result<()> {match self {Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.check)()}}
+    fn purpose_owner(&self)->Result<&AccountStorageObservation> {match self {Self::StickerThumbnail(t)=>Ok(&t.owner),Self::StickerClip(t)=>Ok(&t.owner),_=>Err(Failure::Internal)}}
+    fn admission(&self)->Result<()> {match self {Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.admission)(),Self::StickerClip(target)=>(target.admission)()}}
+    fn control(&self)->Result<()> {match self {Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.check)(),Self::StickerClip(target)=>(target.check)()}}
     fn revocations(&self)->(CancellationToken,CancellationToken) {match self {
         Self::History(_)=>(CancellationToken::new(),CancellationToken::new()),
         Self::StickerThumbnail(target)=>(target.run.clone(),target.scope.clone()),
+        Self::StickerClip(target)=>(target.run.clone(),target.scope.clone()),
     }}
     fn check(&self,db:&Db,binding:&AccountStorageBinding)->Result<()> {match self {
         Self::History(target)=>target.check(db,binding),
         Self::StickerThumbnail(target)=>{
+            owner_check(db,binding)?;
+            if target.owner.is_revoked()||target.owner!=binding.observation() {return Err(Failure::Conflict);}
+            (target.check)()
+        },
+        Self::StickerClip(target)=>{
             owner_check(db,binding)?;
             if target.owner.is_revoked()||target.owner!=binding.observation() {return Err(Failure::Conflict);}
             (target.check)()
@@ -172,7 +190,7 @@ impl Service {
                     _=>{if let Some(service)=weak.upgrade() {
                         if service.core.storage_failed() {service.close();break;}
                         let mut state=lock(&service.state);state.entries.retain(|_,session| {
-                            if matches!(session.target,Target::StickerThumbnail(_))&&session.target.control().is_err() {session.cancel.cancel();false}else{true}
+                            if matches!(session.target,Target::StickerThumbnail(_)|Target::StickerClip(_))&&session.target.control().is_err() {session.cancel.cancel();false}else{true}
                         });
                     }},
                 },
@@ -244,17 +262,23 @@ impl Service {
         self.control()?;session.control(self)?;self.install(session)
     }
     pub(crate) async fn open_sticker_thumbnail(self:&Arc<Self>,target:StickerThumbnailTarget,path:PathBuf)->Result<Value> {
+        self.open_purpose(Target::StickerThumbnail(Box::new(target)),path).await
+    }
+    pub(crate) async fn open_sticker_clip(self:&Arc<Self>,target:StickerClipTarget,path:PathBuf)->Result<Value> {
+        self.open_purpose(Target::StickerClip(Box::new(target)),path).await
+    }
+    async fn open_purpose(self:&Arc<Self>,target:Target,path:PathBuf)->Result<Value> {
         #[cfg(not(target_os="linux"))] {let _=(target,path);return Err(Failure::Unsupported);}
         #[cfg(target_os="linux")]
         {
-            (target.check)()?;(target.admission)()?;
+            target.control()?;target.admission()?;
             let (send,receive)=oneshot::channel();
             {
                 let mut state=lock(&self.state);let life=self.life(&state)?;
                 let capacity=self.capacity.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;let service=self.clone();
                 state.tasks.retain(|task|!task.is_finished());
                 state.tasks.push(tokio::spawn(async move {
-                    let result=AssertUnwindSafe(service.open_thumbnail_work(target,path,capacity,life)).catch_unwind().await.unwrap_or(Err(Failure::Internal));
+                    let result=AssertUnwindSafe(service.open_purpose_work(target,path,capacity,life)).catch_unwind().await.unwrap_or(Err(Failure::Internal));
                     if let Err(Ok(value))=send.send(result)&&let Some(id)=value["sessionId"].as_str() {let _=service.close_session(id);}
                 }));
             }
@@ -262,28 +286,29 @@ impl Service {
         }
     }
     #[cfg(target_os="linux")]
-    async fn open_thumbnail_work(self:&Arc<Self>,target:StickerThumbnailTarget,path:PathBuf,capacity:OwnedSemaphorePermit,life:Arc<Life>)->Result<Value> {
-        self.control()?;(target.check)()?;(target.admission)()?;
-        let binding=Arc::new(self.core.accounts().storage_binding_for_observation(&target.owner).await?);
-        self.control()?;(target.check)()?;(target.admission)()?;
+    async fn open_purpose_work(self:&Arc<Self>,target:Target,path:PathBuf,capacity:OwnedSemaphorePermit,life:Arc<Life>)->Result<Value> {
+        self.control()?;target.control()?;target.admission()?;
+        let binding=Arc::new(self.core.accounts().storage_binding_for_observation(target.purpose_owner()?).await?);
+        self.control()?;target.control()?;target.admission()?;
         let service=self.clone();let actual=life.clone();let _life=life;
         let session=tokio::task::spawn_blocking(move||->Result<Arc<Session>> {
-            let _actual=actual;service.control()?;(target.check)()?;(target.admission)()?;
+            let _actual=actual;service.control()?;target.control()?;target.admission()?;
             service.core.stage_mutations().check_binding(&binding).map_err(|_|Failure::Conflict)?;
-            service.snapshot(&binding,|db| {owner_check(db,&binding)?;(target.check)()})?;
+            service.snapshot(&binding,|db|target.check(db,&binding))?;
             let root=service.core.host().config().cache_dir(&binding.owner().account_id);
             let source=CacheRead::open(&service.core,service.directory.clone(),&root,&path).map_err(cache_error)?;
             let length=source.file.metadata().byte_len;
-            if length==0||length>2*1024*1024 {return Err(Failure::Unsupported);}
+            let clip=matches!(target,Target::StickerClip(_));
+            if length==0||length>if clip {8*1024*1024}else{2*1024*1024} {return Err(Failure::Unsupported);}
             let bytes=source.file.read_range(0,length as u32,|| {
-                #[cfg(test)] service.at("thumbnail_chunk");
-                service.control().is_ok()&&!binding.is_revoked()&&(target.check)().is_ok()&&(target.admission)().is_ok()
+                #[cfg(test)] service.at(if clip {"clip_chunk"}else{"thumbnail_chunk"});
+                service.control().is_ok()&&!binding.is_revoked()&&target.control().is_ok()&&target.admission().is_ok()
             }).map_err(cache_error)?;
-            let format=static_image::recognize(&bytes)?;
-            let now=Instant::now();let session=Arc::new(Session {source,binding,_capacity:capacity,target:Target::StickerThumbnail(Box::new(target)),format,length,cancel:CancellationToken::new(),born:now,last:Mutex::new(now),wake:Arc::new(Notify::new()),_directory:service.directory.clone()});
+            let format=if clip {sticker_webm::recognize(&bytes)?}else{static_image::recognize(&bytes)?};
+            let now=Instant::now();let session=Arc::new(Session {source,binding,_capacity:capacity,target,format,length,cancel:CancellationToken::new(),born:now,last:Mutex::new(now),wake:Arc::new(Notify::new()),_directory:service.directory.clone()});
             service.snapshot(&session.binding,|db|session.target.check(db,&session.binding))?;
             session.source.file.check_unchanged().map_err(cache_error)?;session.io_control(&service)?;
-            #[cfg(test)] service.at("thumbnail_opened");
+            #[cfg(test)] service.at(if clip {"clip_opened"}else{"thumbnail_opened"});
             Ok(session)
         }).await.map_err(|_|Failure::Internal)??;
         self.control()?;session.control(self)?;session.target.admission()?;self.install(session)
@@ -365,3 +390,6 @@ impl App {
 
 #[cfg(all(test,target_os="linux"))]
 mod tests;
+
+#[cfg(all(test,target_os="linux"))]
+pub(crate) fn sticker_clip_test_bytes()->Vec<u8> {sticker_webm::tests::fixture()}

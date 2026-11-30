@@ -29,6 +29,7 @@ ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i 'sine=frequency=440:sam
   -c:a pcm_s16le "$CH_MEDIA_SMOKE_ASSET_DIR/tone.wav"
 ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=640x360:rate=15:duration=10' \
   -c:v libvpx -deadline realtime -cpu-used 8 -threads 2 -b:v 2M -g 15 -pix_fmt yuv420p -an "$CH_MEDIA_SMOKE_ASSET_DIR/motion.webm"
+bash "$repo_root/app/src-tauri/tools/sticker-video-fixture.sh" "$CH_MEDIA_SMOKE_ASSET_DIR/sticker-vp9-alpha.webm"
 cargo clippy --locked -p contact-hub --bin cached-media-native-smoke --features native-media-smoke -- -D warnings
 cargo build --locked -p contact-hub --bin cached-media-native-smoke --features native-media-smoke
 binary="${CARGO_TARGET_DIR:-target}/debug/cached-media-native-smoke"

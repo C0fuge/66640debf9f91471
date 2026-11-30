@@ -56,6 +56,8 @@ def finish(frame):
         if mode in ("title-limit", "title-wide-detail"):
             pack["title"] = "я" * 2048 + ("x" if mode == "title-wide-detail" else "")
         docs = [{"id": "pack.document", "pack_id": "reissued.pack", "format": "static", "emoji": "Literal <emoji>"}]
+        if mode == "video":
+            docs[0].update(format="video", width=512, height=512)
         if mode in ("document-prefix", "document-bad-suffix"):
             docs = [dict(docs[0], id=f"pack.document.{n}") for n in range(201)]
             pack["count"] = len(docs)
@@ -79,6 +81,9 @@ def finish(frame):
             return
         installed = params["installed"]
         send({"id": key, "result": {"extension": "ignored"} if mode == "manage-extension" else {}})
+        return
+    if method == "stickers.clip":
+        send({"id": key, "result": {"path": os.path.join(cache[params["account_id"]], "clip.webm")}})
         return
     if method == "stickers.thumb":
         send({"id": key, "result": {"path": os.path.join(cache[params["account_id"]], "thumbnail.png")}})
@@ -133,7 +138,7 @@ for line in sys.stdin:
     if key is None:
         continue
     if method == "initialize":
-        send({"id": key, "result": {"api_version": "1.3.0", "plugin_version": "0.0.1", "capabilities": {"stickers": mode != "search-only", "stickers.search": mode != "no-search", "stickers.favorites": True, "stickers.send": mode != "no-send", "stickers.manage": mode != "no-manage"}}})
+        send({"id": key, "result": {"api_version": "1.3.0", "plugin_version": "0.0.1", "capabilities": {"stickers.play": True, "stickers": mode != "search-only", "stickers.search": mode != "no-search", "stickers.favorites": True, "stickers.send": mode != "no-send", "stickers.manage": mode != "no-manage"}}})
     elif method == "account.start":
         cache[params["account_id"]] = params["cache_dir"]
         send({"id": key, "result": {}})
