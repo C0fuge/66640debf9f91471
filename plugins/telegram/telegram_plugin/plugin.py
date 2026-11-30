@@ -3,7 +3,7 @@ import asyncio
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, bot_replies, chat_flags, contact_edit, downloads, history, media_search, members, mentions, pins, polls, profiles, reactions, sessions, sticker_thumbs, stickers, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, bot_replies, chat_flags, contact_edit, downloads, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, sessions, sticker_thumbs, stickers, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -30,6 +30,7 @@ class TelegramPlugin(Plugin):
         "pins.list": True,
         "contacts.info": True, "profile": True, "sessions": True, "members": True, "common_chats": True, "blocked": True,
         "lookup.username": True, "lookup.phone": True, "contacts.edit": True, "bots.commands": True, "replies.list": True,
+        "seen_by": True, "translate": True,
         "stickers": True,
     }
 
@@ -45,6 +46,7 @@ class TelegramPlugin(Plugin):
         contact_edit.invalidate(account)
         sessions.invalidate(account)
         bot_replies.invalidate(account)
+        message_extras.invalidate(account)
         account.data.pop("pin_pages", None)
         account.data.pop("profile_work", None)
         account.data.pop("media_pages", None)
@@ -82,6 +84,7 @@ class TelegramPlugin(Plugin):
             contact_edit.invalidate(account)
             sessions.invalidate(account)
             bot_replies.invalidate(account)
+            message_extras.invalidate(account)
             try:
                 await client.connect()
                 me = await client.get_me()
@@ -110,6 +113,7 @@ class TelegramPlugin(Plugin):
                 account.data["contact_edit_ready"] = True
                 account.data["sessions_ready"] = True
                 account.data["bot_reply_ready"] = True
+                account.data["message_extras_ready"] = True
                 await account.status("connected", me=contact(me))
                 live, backoff = True, 1
                 await client.disconnected
@@ -124,6 +128,7 @@ class TelegramPlugin(Plugin):
             contact_edit.invalidate(account)
             sessions.invalidate(account)
             bot_replies.invalidate(account)
+            message_extras.invalidate(account)
             account.auth.cancel()
             try:
                 await disconnect(client)
@@ -149,6 +154,7 @@ class TelegramPlugin(Plugin):
         contact_edit.invalidate(account)
         sessions.invalidate(account)
         bot_replies.invalidate(account)
+        message_extras.invalidate(account)
         account.data.pop("sticker_catalog", None)
         account.data.pop("profile_work", None)
         account.data.pop("media_pages", None)
@@ -158,7 +164,7 @@ class TelegramPlugin(Plugin):
             try:
                 await disconnect(account.data["client"])
             finally:
-                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account))
+                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account))
 
     async def on_auth_begin(self, account, method):
         if account.state == "connected":
@@ -466,3 +472,11 @@ class TelegramPlugin(Plugin):
     @method("replies.list")
     async def list_replies(self, account, params):
         return await bot_replies.invoke(self, account, self.ready(account), params, "replies.list")
+
+    @method("messages.seen_by")
+    async def message_readers(self, account, params):
+        return await message_extras.invoke(self, account, self.ready(account), params, "messages.seen_by")
+
+    @method("messages.translate")
+    async def translate_message(self, account, params):
+        return await message_extras.invoke(self, account, self.ready(account), params, "messages.translate")

@@ -6,6 +6,7 @@ import { draftFor, replySelection } from "../../src/components/composer/drafts";
 import { binaryMediaSource,blobMediaSource,disposeMediaResource,validMediaResource } from "../../src/core/mediaSource";
 import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor,LookupContact,LookupView,AccountSessionsView,SessionSummary,BotCommandsView,MessageRepliesView } from "../../src/core";
 import "../../src/styles.css";
+import type { MessageReadersView,MessageTranslationView } from "../../src/core";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
   capabilities: { edit: true, "send.entities": true, delete: true, "delete.for_me": false, pin: true, unpin: true } };
@@ -73,6 +74,10 @@ const botCommandCalls:CoreRequest[]=[],messageReplyCalls:CoreRequest[]=[];
 let nextCommandRead:"normal"|"empty"|"hold"|"foreign"|"scope"|"malformed"|"nonbot"="normal",releaseCommandRead:(()=>void)|undefined;
 let nextReplyRead:"normal"|"short"|"empty"|"hold"|"many"|"foreign"|"peer"|"duplicate"|"cycle"|"child"|"spoiler"="normal",releaseReplyRead:(()=>void)|undefined;
 let botLookupMode:"normal"|"unknown"|"nonbot"|"legacy"|"self"|"deleted"="normal";
+let messageExtrasEnabled=false,originalExtrasCapabilities:Record<string,ControlCapability>|null=null;
+type ExtrasMode="normal"|"empty"|"plain"|"many"|"hold"|"foreign"|"duplicate"|"malformed"|"split"|"zero"|"crossing"|"deep"|"error"|"sourceTag";
+let nextReaderRead:ExtrasMode="normal",nextTranslationRead:ExtrasMode="normal",releaseReaderRead:(()=>void)|undefined,releaseTranslationRead:(()=>void)|undefined;
+const messageReaderCalls:CoreRequest[]=[],translationCalls:CoreRequest[]=[],extraChangedRows=new Map<string,Message>();
 let accountSessionsEnabled=false,originalSessionsCapability:ControlCapability,sessionCounter=0;
 const sessionRows=new Map<string,SessionSummary[]>(),sessionEpochs=new Map<string,number>();
 const sessionContexts=new Map<string,{accountId:string;epoch:number;ids:Map<string,boolean>;used:boolean}>(),sessionWrites=new Set<string>();
@@ -313,6 +318,31 @@ const client: CoreClient = {
       commands:[{command:"help",description:"Literal <script> commands & 😀"},{command:"start",description:"Read-only native command"}]};
     if(mode==="hold")await new Promise<void>(resolve=>{releaseCommandRead=resolve;});if(mode==="empty")value.commands=[];if(mode==="foreign")value.accountId="foreign";
     if(mode==="scope")value.scope=scope==="private"?"conversation":"private";if(mode==="malformed")(value as unknown as Record<string,unknown>).commands=null;if(mode==="nonbot")throw {code:"unsupported"};return value;
+  },
+  listMessageReaders:async params=>{
+    const row=cachedRows(params.thread).find(row=>row.messageId===params.selection.messageId&&row.rowKey===params.selection.rowKey);
+    if(!messageExtrasEnabled||!row||row.deleted||JSON.stringify(params.selection.ownerContext)!==JSON.stringify(historyOwner(params.thread.accountId)))throw {code:"conflict"};
+    messageReaderCalls.push(structuredClone({method:"listMessageReaders",params}));const mode=nextReaderRead;nextReaderRead="normal";
+    const value:MessageReadersView={source:structuredClone(params.thread),sourceMessageId:params.selection.messageId,users:[
+      {userId:"9007199254740993",name:null,at:null},{userId:"18",name:"Literal <reader> 😀",at:"1735689600000"}]};
+    if(mode==="many")value.users=Array.from({length:70},(_,index)=>({userId:String(index+1),name:"Observed reader "+index,at:null}));
+    if(mode==="empty")value.users=[];if(mode==="foreign")value.source.accountId="foreign";if(mode==="duplicate")value.users.push(value.users[0]);
+    if(mode==="malformed")(value as unknown as Record<string,unknown>).users=null;
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseReaderRead=resolve;});if(mode==="error")throw {code:"unsupported",message:"private reader error"};return value;
+  },
+  translateMessage:async params=>{
+    const row=cachedRows(params.thread).find(row=>row.messageId===params.selection.messageId&&row.rowKey===params.selection.rowKey);
+    if(!messageExtrasEnabled||!row||row.deleted||JSON.stringify(params.selection.ownerContext)!==JSON.stringify(historyOwner(params.thread.accountId))||!/^[a-z]{2}$/.test(params.toLanguage))throw {code:"conflict"};
+    translationCalls.push(structuredClone({method:"translateMessage",params}));const mode=nextTranslationRead;nextTranslationRead="normal";
+    const value:MessageTranslationView={source:structuredClone(params.thread),sourceMessageId:params.selection.messageId,toLanguage:params.toLanguage,
+      text:"A😀B <translated> & literal",entities:[{type:"spoiler",offset:1,length:2},{type:"bold",offset:5,length:12}],fromLanguage:null};
+    if(mode==="plain")value.entities=[];if(mode==="empty"){value.text="";value.entities=[];}
+    if(mode==="sourceTag")value.fromLanguage="pt-BR";if(mode==="foreign")value.toLanguage=params.toLanguage==="ru"?"en":"ru";
+    if(mode==="split")value.entities=[{type:"spoiler",offset:1,length:1}];
+    if(["zero","crossing","deep"].includes(mode)){value.text="private translation spoiler!";const spoiler={type:"spoiler",offset:0,length:27};
+      value.entities=mode==="zero"?[spoiler,{type:"bold",offset:0,length:0}]:mode==="crossing"?[{...spoiler,length:7},{type:"bold",offset:1,length:10}]:[spoiler,...Array.from({length:48},()=>({type:"bold",offset:0,length:27}))];}
+    if(mode==="malformed")(value as unknown as Record<string,unknown>).entities=null;
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseTranslationRead=resolve;});if(mode==="error")throw {code:"unsupported",message:"private translation error"};return value;
   },
   listMessageReplies:async params=>{
     if(!discoveryEnabled||params.limit!==32||!Object.hasOwn(params,"cursor"))throw {code:"invalid_request"};
@@ -650,6 +680,18 @@ Object.assign(window, { actionFixture: {
   nextCommandRead(mode:typeof nextCommandRead){nextCommandRead=mode;},releaseCommandRead(){releaseCommandRead?.();releaseCommandRead=undefined;},
   nextReplyRead(mode:typeof nextReplyRead){nextReplyRead=mode;},releaseReplyRead(){releaseReplyRead?.();releaseReplyRead=undefined;},
   botLookupMode(mode:typeof botLookupMode){botLookupMode=mode;},
+  messageExtras(enabled:boolean){messageExtrasEnabled=enabled;
+    if(enabled&&!originalExtrasCapabilities){originalExtrasCapabilities={};for(const key of ["seen_by","translate"]){originalExtrasCapabilities[key]=plugin.capabilities![key];plugin.capabilities![key]=true;}}
+    if(!enabled&&originalExtrasCapabilities){for(const [key,value] of Object.entries(originalExtrasCapabilities)){if(value===undefined)delete plugin.capabilities![key];else plugin.capabilities![key]=value;}originalExtrasCapabilities=null;}
+    listeners.forEach(listener=>listener({kind:"inventory"}));
+  },
+  messageReaderCalls:()=>messageReaderCalls,translationCalls:()=>translationCalls,
+  nextReaderRead(mode:ExtrasMode){nextReaderRead=mode;},nextTranslationRead(mode:ExtrasMode){nextTranslationRead=mode;},
+  releaseReaderRead(){releaseReaderRead?.();releaseReaderRead=undefined;},releaseTranslationRead(){releaseTranslationRead?.();releaseTranslationRead=undefined;},
+  extraSourceEdit(accountId:string,messageId:string,restore=false){const row=records.get(accountId)!.find(row=>row.messageId===messageId)!;const key=JSON.stringify([accountId,messageId]);
+    if(restore){const previous=extraChangedRows.get(key);if(previous)Object.assign(row,previous);extraChangedRows.delete(key);}
+    else{if(!extraChangedRows.has(key))extraChangedRows.set(key,structuredClone(row));row.text="Changed observed source";row.edited=true;}publish(accountId);
+  },
   accountSessions(enabled:boolean){
     if(enabled&&!accountSessionsEnabled){originalSessionsCapability=plugin.capabilities!.sessions;plugin.capabilities!.sessions=true;}
     accountSessionsEnabled=enabled;if(!enabled){if(originalSessionsCapability===undefined)delete plugin.capabilities!.sessions;else plugin.capabilities!.sessions=originalSessionsCapability;sessionRows.clear();sessionContexts.clear();sessionEpochs.clear();}

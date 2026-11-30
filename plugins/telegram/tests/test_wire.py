@@ -52,6 +52,8 @@ elif sys.argv[1] == 'without-user-lists':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k not in ('common_chats', 'blocked')}
 elif sys.argv[1] == 'without-bot-replies':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k not in ('bots.commands','replies.list')}
+elif sys.argv[1] == 'without-message-extras':
+    plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k not in ('seen_by','translate')}
 elif sys.argv[1] == 'without-sessions':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'sessions'}
 elif sys.argv[1] == 'without-contact-edit':

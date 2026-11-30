@@ -18,7 +18,10 @@ export async function checkBotCommandsReplies({page,screenshotDir,chooseTopic}){
   const commandReady=()=>page.waitForFunction(()=>[...document.querySelectorAll('.bot-commands-box button')].some(control=>/^(Check sender commands|Read bot commands|Refresh commands)$/.test(control.textContent)&&!control.disabled));
   const repliesReady=()=>page.waitForFunction(()=>[...document.querySelectorAll('.message-replies-panel button')].some(control=>control.textContent==='Refresh replies'&&!control.disabled));
   async function openProfile(){await composerReady();await clickVisibleSenderProfile(page);await profile().getByRole("heading",{name:"Alpha sender <profile>",exact:true}).waitFor();await commandReady();}
-  async function readCommands(mode="normal"){await page.evaluate(mode=>window.actionFixture.nextCommandRead(mode),mode);await commands().getByRole("button",{name:/^(Check sender commands|Read bot commands|Refresh commands)$/}).click();await commandReady();}
+  async function readCommands(mode="normal"){await page.evaluate(mode=>window.actionFixture.nextCommandRead(mode),mode);await commands().getByRole("button",{name:/^(Check sender commands|Read bot commands|Refresh commands)$/}).click();await commandReady();
+    // The shared lane settles before commandRead adopts its result. Wait for
+    // the actual normal observation before assertions/screenshots at both entry points.
+    if(mode==="normal")await commands().getByText("Literal <script> commands & 😀",{exact:true}).waitFor();}
   async function openReplies(){await composerReady();await clickVisibleMessageAction(page,"Check replies");await repliesReady();}
   const closeReplies=()=>reply().getByRole("button",{name:"Close replies",exact:true}).click();
   async function refreshReplies(mode="normal"){await page.evaluate(mode=>window.actionFixture.nextReplyRead(mode),mode);await reply().getByRole("button",{name:"Refresh replies",exact:true}).click();await repliesReady();}

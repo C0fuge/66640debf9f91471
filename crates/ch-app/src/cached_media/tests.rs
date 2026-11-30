@@ -7,6 +7,7 @@ async fn open(app:&App,params:&Value)->Value {app.request(json!({"method":"openC
 async fn close(app:&App,id:&str)->Value {app.request(json!({"method":"closeCachedMedia","params":{"sessionId":id}})).await}
 async fn bytes(app:&App,id:&str,range:Option<&str>,head:bool)->CachedMediaResponse {app.cached_media_response(CachedMediaRequest {session_id:id.into(),range:range.map(str::to_owned),head}).await}
 fn id(value:&Value)->String {assert_eq!(value["ok"],true,"{value}");value["value"]["sessionId"].as_str().unwrap().to_owned()}
+fn phase_id(value:&Value,phase:&str)->String {assert_eq!(value["ok"],true,"{phase}: {value}");id(value)}
 async fn wait_for(mut ready:impl FnMut()->bool) {tokio::time::timeout(Duration::from_secs(5),async {while !ready() {tokio::time::sleep(Duration::from_millis(5)).await;}}).await.unwrap();}
 async fn footprint(app:&App)->Vec<i64> {app.read(|db| {let mut rows=Vec::new();for table in ["message","message_version","media_file","outbox"] {rows.push(db.conn().query_row(&format!("SELECT count(*) FROM {table}"),[],|row|row.get(0)).map_err(ch_db::Error::from)?);}rows.push(db.conn().query_row("SELECT total_changes()",[],|row|row.get(0)).map_err(ch_db::Error::from)?);Ok(rows)}).await.unwrap()}
 #[derive(Default)] struct Gate {count:AtomicUsize,open:Mutex<bool>,wake:Condvar}
@@ -36,13 +37,22 @@ async fn genuine_cached_raster_opens_offline_disabled_and_reads_without_host_or_
 
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn third_actual_session_refuses_until_descriptor_closes_and_invalid_ranges_preserve_session() {
-    let (app,params)=fixture().await;let first=id(&open(&app,&params).await);let second=id(&open(&app,&params).await);
+    let (app,params)=fixture().await;
+    let first=phase_id(&open(&app,&params).await,"first original session");
+    let second=phase_id(&open(&app,&params).await,"second original session");
     assert_eq!(open(&app,&params).await["error"]["code"],"conflict");
     for range in ["bytes=999-","bytes=0-1,4-5","bytes=18446744073709551616-","bytes=-0","Bytes=1-2","bytes=2-1"] {
         let result=bytes(&app,&first,Some(range),false).await;assert_eq!(result.status,416,"{range}");assert_eq!(result.content_range,Some(format!("bytes */{}",PNG.len())));
     }
     assert_eq!(bytes(&app,&first,Some("bytes=-8"),false).await.body,&PNG[PNG.len()-8..]);
-    close(&app,&first).await;let third=id(&open(&app,&params).await);close(&app,&second).await;close(&app,&third).await;app.shutdown().await;
+    assert_eq!(app.cached_media.capacity.available_permits(),0,"two genuine sessions retain their actual descriptors");
+    assert_eq!(close(&app,&first).await["ok"],true);
+    // A response's real worker can still own its Session Arc after publishing
+    // bytes to its waiter. Close revokes it immediately; only actual final FD
+    // drop releases capacity. Observe that guard, never retry an Open request.
+    wait_for(||app.cached_media.capacity.available_permits()==1).await;
+    let third=phase_id(&open(&app,&params).await,"third session after actual descriptor closure");
+    close(&app,&second).await;close(&app,&third).await;app.shutdown().await;
 }
 
 #[tokio::test(flavor="multi_thread",worker_threads=3)]

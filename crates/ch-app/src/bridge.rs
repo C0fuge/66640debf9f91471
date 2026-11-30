@@ -157,6 +157,14 @@ impl App {
             Request::LookupUsername {account_id,username}=>self.pinned.lookup_contact(account_id,username,false).await,
             Request::LookupPhone {account_id,phone}=>self.pinned.lookup_contact(account_id,phone,true).await,
             Request::SetContact {account_id,user_id,contact_context,change}=>self.pinned.set_contact(account_id,user_id,contact_context,change).await,
+            Request::ListMessageReaders {thread,selection}=>{
+                let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
+                self.pinned.message_readers(thread,selection,owner).await
+            },
+            Request::TranslateMessage {thread,selection,to_language}=>{
+                let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
+                self.pinned.translate_message(thread,selection,owner,to_language).await
+            },
             Request::ListBotCommands {source}=>{
                 let owner=match &source {crate::pinned::BotCommandSource::Sender {thread,selection,..}=>Some(self.text_admissions.replies.resolve(&thread.account_id,selection)?),_=>None};
                 self.pinned.bot_commands(source,owner).await

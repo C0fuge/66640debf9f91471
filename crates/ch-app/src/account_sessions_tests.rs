@@ -10,15 +10,18 @@ fn config(root:&Path)->CoreConfig {
 async fn fixture(mode:&str)->(PathBuf,Arc<App>) {
     let temp=tempfile::tempdir().unwrap();let root=temp.path().to_owned();let plugin=root.join("plugins/sessions_fixture");std::fs::create_dir_all(&plugin).unwrap();let script=Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/account_sessions_plugin.py");
     std::fs::write(plugin.join("plugin.json"),json!({"id":"sessions_fixture","name":"Synthetic sessions","version":"0.0.1","api_version":"1.0.0","entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
-    let app=Arc::new(App::open(config(&root),Some(temp)).await.unwrap());app.core.accounts().add(NewAccount::new("sessions_fixture").id("owner")).await.unwrap();
+    let app=Arc::new(App::open(config(&root),Some(temp)).await.unwrap());let mut startup=app.core.subscribe();app.core.accounts().add(NewAccount::new("sessions_fixture").id("owner")).await.unwrap();
     wait_for(||app.core.host().account("sessions_fixture","owner").is_some_and(|info|info.state==AccountState::Connected&&(mode=="unknown-self"||info.me.is_some()))).await;
-    // Host observation precedes the independent Core status transaction. Wait
-    // for its actual committed state/me before taking a read-only DB baseline.
+    // A Host snapshot can persist state/me BEFORE the separate status ingest
+    // creates its self handle. Observe the actual committed ingest, not just
+    // an equal-looking account row or a completed Host handshake.
     let known_self=mode!="unknown-self";
     tokio::time::timeout(Duration::from_secs(5),async {loop {
-        if app.read(move|db|Ok(ch_db::get_account(db.conn(),"owner")?.is_some_and(|row|row.state=="connected"&&row.me_user_id.as_deref()==if known_self {Some("self")}else{None}))).await.unwrap() {break;}
-        tokio::task::yield_now().await;
-    }}).await.expect("committed synthetic startup status");(root,app)
+        if let ch_core::runtime::CoreChange::Ingested {plugin_id,applied}=startup.recv().await.expect("startup ingest bus")
+            && plugin_id=="sessions_fixture"&&applied.account_id=="owner"&&applied.event=="status"
+            && applied.changes.iter().any(|change|matches!(change,ch_core::ingest::Change::AccountStatus {state,me,..}
+                if state=="connected"&&me.as_deref()==if known_self {Some("self")}else{None})) {break;}
+    }}).await.expect("actual committed synthetic status ingest");(root,app)
 }
 async fn call(app:&App,method:&str,params:Value)->Value {app.request(json!({"method":method,"params":params})).await}
 async fn list(app:&App)->Value {call(app,"listAccountSessions",json!({"accountId":"owner"})).await}

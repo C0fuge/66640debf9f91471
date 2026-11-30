@@ -8,6 +8,7 @@ from telethon import errors, functions, types as tl, utils
 from telethon.sessions import SQLiteSession
 from telethon.extensions import BinaryReader
 from bot_reply_native import Native as BotReplyNative
+from message_extras_native import Native as MessageExtrasNative
 
 NOW = datetime(2025, 1, 1, tzinfo=UTC)
 PEER = tl.PeerUser(17)
@@ -53,6 +54,21 @@ class Stub:
                     if raw.id == 50: raw.reply_to = tl.MessageReplyHeader(reply_to_msg_id=49,reply_to_top_id=49)
             return result
         self.bot_reply.hook = bot_hook
+        self.message_extras = MessageExtrasNative()
+        if self.mode == 81:
+            self.message_extras.readers = []
+            self.message_extras.translated.result[0].entities = []
+        if self.mode == 82: self.message_extras.rows[30].peer_id = tl.PeerChannel(9)
+        if self.mode == 83: self.message_extras.readers *= 2
+        if self.mode == 85: self.message_extras.translated.result[0].entities[0].offset = 1
+        if self.mode == 89: self.message_extras.rows[30].out = False
+        async def extras_hook(req, result):
+            if self.mode == 84 and isinstance(req, functions.users.GetFullUserRequest): result.full_user.read_dates_private = True
+            if self.mode == 86 and isinstance(req, functions.messages.TranslateTextRequest): raise errors.BadRequestError(req, "TRANSLATE_REQ_QUOTA_EXCEEDED")
+            if self.mode == 87 and isinstance(req, (functions.messages.GetMessageReadParticipantsRequest, functions.messages.TranslateTextRequest)): await self.disconnected
+            if self.mode == 88 and isinstance(req, functions.messages.TranslateTextRequest): self.message_extras.rows[30].message = "New canonical source"
+            return result
+        self.message_extras.hook = extras_hook
         self.uploaded, self.stored_media = {}, {}
         self.dialog_flags = {"pinned": False, "unread_mark": False, "folder_id": None}
         self.poll_solutions = {}
@@ -140,6 +156,7 @@ class Stub:
             asyncio.get_running_loop().call_later(.15, self._lost.set_result, None)
 
     async def get_input_entity(self, chat):
+        if 80 <= self.mode <= 89: return await self.message_extras.entity(chat)
         if 70 <= self.mode <= 79: return await self.bot_reply.entity(chat)
         if self.mode >= 40 and isinstance(chat,tl.PeerUser) and type(chat.user_id) is int and 0 < chat.user_id < 2**63:
             return tl.InputPeerUser(chat.user_id,0)
@@ -217,6 +234,12 @@ class Stub:
 
     async def __call__(self, req):
         target = tl.InputDialogPeer(tl.InputPeerUser(17, 0))
+        if 80 <= self.mode <= 89 and isinstance(req, (functions.users.GetFullUserRequest,
+                functions.messages.GetFullChatRequest, functions.channels.GetFullChannelRequest,
+                functions.messages.GetMessagesRequest, functions.channels.GetMessagesRequest,
+                functions.messages.GetMessageReadParticipantsRequest, functions.messages.GetOutboxReadDateRequest,
+                functions.messages.TranslateTextRequest)):
+            return await self.message_extras(req)
         if 70 <= self.mode <= 79 and isinstance(req,(functions.users.GetFullUserRequest,
                 functions.messages.GetFullChatRequest,functions.channels.GetFullChannelRequest,
                 functions.channels.GetMessagesRequest,functions.messages.GetDiscussionMessageRequest,functions.messages.GetRepliesRequest)):

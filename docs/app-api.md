@@ -824,3 +824,36 @@ run, capability identity and current Host.me are rechecked. Shutdown signals
 native cancellation and drains real jobs before Core teardown. No receipt,
 join, send, ingestion, contact creation, file IO or automatic retry occurs.
 Read failures remain sanitized read errors, never write outcomeUnknown.
+
+
+## Message readers and translation (App63 candidate)
+
+ADR0044 adds exactly two explicit read operations, each with a genuine confirmed
+History selection `{messageId,rowKey,ownerContext}`:
+
+- `listMessageReaders({thread,selection})` returns required
+  `{source,sourceMessageId,users:[{userId,name,at}]}`. Name/time are nullable;
+  signed millisecond times are decimal strings, native zero time stays null.
+  Observed empty is `[]`, without a full-readership claim. At most4096 unique
+  positive signed64 user IDs and1MiB projected result; no name hydration or
+  returned-reader navigation/action authority.
+- `translateMessage({thread,selection,toLanguage})` returns required
+  `{source,sourceMessageId,toLanguage,text,entities,fromLanguage}`. The target
+  is exactly two lowercase ASCII letters, with no locale inference/coercion.
+  The observed optional source language remains a bounded literal hyphenated
+  ASCII alphanumeric tag (at most128bytes) or null, never a guessed language.
+  Literal empty translated text remains empty. Text is bounded to256KiB and
+  entities to1024, with known frozen kinds and exact UTF16 surrogate boundaries;
+  total projection is at most1MiB. Optional absent entity fields stay absent.
+
+Both reads share the existing FOUR actual metadata jobs and DirectoryLifetime,
+original owner/run/capabilities/self and actual chat/topic/message births. The
+translation also checks the bounded local text/entities before and after the
+native call; this is a replacement guard, not a native source-text echo. The
+result is “Translation from the messenger”, not a claim about an old cached
+snippet. No history/cache/receipt/event/composer write or media IO occurs.
+Each read has a whole60s deadline; cancellation signals the native request but
+retains its actual task until settlement. Caller loss/close cannot release the
+slot or directory early. Final owned DB projection rechecks the source and live
+original run/deadline. Failures expose no partial result or mutation-unknown
+claim. Candidate only: full exact-source cloud/native/browser gate pending.

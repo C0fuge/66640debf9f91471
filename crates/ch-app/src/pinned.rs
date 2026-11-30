@@ -28,6 +28,7 @@ pub(crate) struct Service {
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    MessageExtra(Box<contacts_controls::bot_reads::message_extras::Job>),
     BotRead(Box<contacts_controls::bot_reads::Job>),
     AccountSessions(Box<account_sessions::Job>),
     ContactControl(Box<contacts_controls::contact_management::Job>),
@@ -127,6 +128,7 @@ impl Service {
             state.tasks.retain(|task|!task.is_finished());
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
+                    Job::MessageExtra(job)=>service.message_extra_work(*job,life).await,
                     Job::BotRead(job)=>service.bot_read_work(*job,life).await,
                     Job::AccountSessions(job)=>service.account_sessions_work(*job,life).await,
                     Job::ContactControl(job)=>service.contact_work(*job,life).await,

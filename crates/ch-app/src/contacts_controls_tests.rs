@@ -10,8 +10,15 @@ fn config(root:&Path)->CoreConfig {
 async fn fixture(mode:&str)->(PathBuf,Arc<App>,Thread,Value) {
     let temp=tempfile::tempdir().unwrap();let root=temp.path().to_owned();let folder=root.join("plugins/users_fixture");std::fs::create_dir_all(&folder).unwrap();let script=Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contacts_controls_plugin.py");
     std::fs::write(folder.join("plugin.json"),json!({"id":"users_fixture","name":"User controls fixture","version":"0.0.1","api_version":"1.0.0","entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
-    let app=Arc::new(App::open(config(&root),Some(temp)).await.unwrap());app.core.accounts().set_spec_defaults(SpecDefaults {ghost:true,..Default::default()});app.core.accounts().add(NewAccount::new("users_fixture").id("owner")).await.unwrap();
+    let app=Arc::new(App::open(config(&root),Some(temp)).await.unwrap());let mut startup=app.core.subscribe();app.core.accounts().set_spec_defaults(SpecDefaults {ghost:true,..Default::default()});app.core.accounts().add(NewAccount::new("users_fixture").id("owner")).await.unwrap();
     wait_for(||app.core.host().account("users_fixture","owner").is_some_and(|info|info.state==AccountState::Connected && (mode=="unknown-self" || info.me.is_some()))).await;
+    let known_self=mode!="unknown-self";
+    tokio::time::timeout(Duration::from_secs(5),async {loop {
+        if let ch_core::runtime::CoreChange::Ingested {plugin_id,applied}=startup.recv().await.expect("startup ingest bus")
+            && plugin_id=="users_fixture"&&applied.account_id=="owner"&&applied.event=="status"
+            && applied.changes.iter().any(|change|matches!(change,ch_core::ingest::Change::AccountStatus {state,me,..}
+                if state=="connected"&&me.as_deref()==if known_self {Some("self")}else{None})) {break;}
+    }}).await.expect("actual committed synthetic status ingest");
     let thread=Thread {account_id:"owner".into(),chat_id:"chat".into(),topic_id:Some("topic".into())};let selection=seed(&app,&thread,if mode=="self-sender" {"self"} else {"peer"},mode).await;(root,app,thread,selection)
 }
 async fn seed(app:&App,thread:&Thread,user:&str,fixture_mode:&str)->Value {
@@ -19,19 +26,18 @@ async fn seed(app:&App,thread:&Thread,user:&str,fixture_mode:&str)->Value {
     // Do not erase the actual SQLite error through Failure::Internal. The
     // fixture writes only synthetic rows; return its typed error as data so a
     // failed gate identifies the exact statement and transaction state.
-    let (seeded,autocommit)=app.read(move|db| {
-        let autocommit=db.conn().is_autocommit();
-        let result=(||->std::result::Result<i64,(&'static str,ch_db::Error)> {
-            let chat=ch_db::insert_conversation(db.conn(),&ConversationRow {account_id:scope.account_id,chat_id:scope.chat_id,kind:"group".into(),created_at:1,..Default::default()})
+    let seeded=app.core.ingest().with_ingest(move|ingest|->std::result::Result<i64,(&'static str,ch_db::Error)> {
+            let tx=ingest.db().transaction().map_err(|error|("begin_immediate",error))?;
+            assert!(!ingest.db().conn().is_autocommit(),"synthetic seed owns the actual writer transaction");
+            let chat=ch_db::insert_conversation(&tx,&ConversationRow {account_id:scope.account_id,chat_id:scope.chat_id,kind:"group".into(),created_at:1,..Default::default()})
                 .map_err(|error|("insert_conversation",error))?;
-            ch_db::insert_topic(db.conn(),&TopicRow {conversation_id:chat,topic_id:"topic".into(),title:"Closed".into(),closed:true,created_at:1,..Default::default()})
+            ch_db::insert_topic(&tx,&TopicRow {conversation_id:chat,topic_id:"topic".into(),title:"Closed".into(),closed:true,created_at:1,..Default::default()})
                 .map_err(|error|("insert_topic",error))?;
-            ch_db::insert_message(db.conn(),&ch_db::MessageRow {conversation_id:chat,message_id:"message".into(),topic_id:Some("topic".into()),direction:"in".into(),sender_id:Some(sender),sent_at:1,created_at:1,..Default::default()})
-                .map_err(|error|("insert_message",error))
-        })();
-        Ok((result,autocommit))
-    }).await.unwrap_or_else(|error|panic!("synthetic contacts fixture {fixture_mode}: actual seed callback failed: {error:?}"));
-    let row=seeded.unwrap_or_else(|(statement,error)|panic!("synthetic contacts fixture {fixture_mode}: {statement} failed (initial autocommit={autocommit}): {error:?}"));
+            let row=ch_db::insert_message(&tx,&ch_db::MessageRow {conversation_id:chat,message_id:"message".into(),topic_id:Some("topic".into()),direction:"in".into(),sender_id:Some(sender),sent_at:1,created_at:1,..Default::default()})
+                .map_err(|error|("insert_message",error))?;
+            tx.commit().map_err(|error|("commit",ch_db::Error::from(error)))?;Ok(row)
+    }).await.unwrap_or_else(|error|panic!("synthetic contacts fixture {fixture_mode}: actual seed writer failed: {error:?}"));
+    let row=seeded.unwrap_or_else(|(statement,error)|panic!("synthetic contacts fixture {fixture_mode}: {statement} transaction failed: {error:?}"));
     let history=call(app,"history",json!({"thread":thread,"window":{"kind":"latest"},"limit":32})).await;
     assert_eq!(history["ok"],true,"synthetic contacts fixture {fixture_mode}: {history}");
     json!({"messageId":"message","rowKey":row.to_string(),"ownerContext":history["value"]["ownerContext"]})

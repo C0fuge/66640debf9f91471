@@ -58,3 +58,25 @@ test("code, quotes and spoilers keep their text and expose native disclosure con
   assert.equal(render("test", [{ ...entity, type: "spoiler" }]),
     '<button type="button" class="thread-spoiler" aria-label="Reveal spoiler"><span aria-hidden="true">test</span></button>');
 });
+
+test("invalid formatting with any known spoiler conceals the entire escaped literal behind explicit disclosure", () => {
+  const text = "<secret> & 😀";
+  const spoiler = { type: "spoiler", offset: 0, length: text.length };
+  const cases: readonly TextEntity[][] = [
+    [spoiler, { type: "bold", offset: 0, length: 0 }],
+    [{ type: "spoiler", offset: 0, length: 8 }, { type: "bold", offset: 6, length: 5 }],
+    Array.from({ length: 49 }, (_, index) => ({ ...spoiler, type: index ? "bold" : "spoiler" })),
+    [spoiler, { type: "bold", offset: text.length - 1, length: 1 }],
+    [{ type: "spoiler", offset: -1, length: 8 }],
+  ];
+  for (const entities of cases) {
+    assert.equal(render(text, entities),
+      '<button type="button" class="thread-spoiler" aria-label="Reveal spoiler"><span aria-hidden="true">&lt;secret&gt; &amp; 😀</span></button>');
+  }
+  assert.equal(render("", [{ type: "spoiler", offset: 0, length: 1 }]), "");
+});
+
+test("valid partial spoiler preserves visible surrounding text and existing exact disclosure", () => {
+  assert.equal(render("before secret after", [{ type: "spoiler", offset: 7, length: 6 }]),
+    'before <button type="button" class="thread-spoiler" aria-label="Reveal spoiler"><span aria-hidden="true">secret</span></button> after');
+});

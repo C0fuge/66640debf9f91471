@@ -57,7 +57,7 @@ def finish(frame):
         peer = "discussion" if mode == "broadcast" else "chat"
         if mode == "peer-change" and index:
             peer = "foreign-discussion"
-        rows = [{"id": "reply-" + str(index), "chat_id": peer, "topic_id": "topic", "direction": "in", "sent_at": -1,
+        rows = [{"id": "reply-" + str(index), "chat_id": peer, "topic_id": "topic", "direction": "in", "sent_at": "1969-12-31T23:59:59.999Z",
                  "sender_name": "Literal <sender>", "text": "😀 literal <reply>", "entities": [{"type": "bold", "offset": 0, "length": 2}],
                  "media": {"kind": "document", "filename": "Literal <file>", "has_spoiler": True, "path": "/private/cache", "thumb_path": "/private/thumb"},
                  "sender_id": "private-sender-id", "reply_to": {"message_id": "private-root-id"}, "ext": {"token": "private-secret"}}]
@@ -70,6 +70,8 @@ def finish(frame):
             next_cursor = "native-private-1"
         if mode == "wrong-peer":
             rows[0]["chat_id"] = "foreign"
+        if mode == "numeric-date":
+            rows[0]["sent_at"] = -1  # App milliseconds are not the native Timestamp wire.
         if mode == "bad-direction":
             rows[0]["direction"] = "unknown"
         if mode == "bad-entity":
@@ -82,7 +84,7 @@ def finish(frame):
             rows[0]["text"] = "x" * (128 * 1024)
         if mode == "budget":
             next_cursor = "native-private-" + str(index + 1)
-            rows = [{"id": f"reply-{index}-{i}", "chat_id": peer, "direction": "in", "sent_at": 0} for i in range(32)]
+            rows = [{"id": f"reply-{index}-{i}", "chat_id": peer, "direction": "in", "sent_at": "1970-01-01T00:00:00.000Z"} for i in range(32)]
         result = {"messages": rows, "thread_chat_id": peer, "next_cursor": next_cursor}
         if mode == "missing-peer":
             result.pop("thread_chat_id")

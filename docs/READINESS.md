@@ -16,15 +16,21 @@ App49 and Telegram52/120 (68 pending) include forum management, exact cached
 search/navigation, global RU/EN preferences, fourteen named palettes, eight accents
 and original-owned ordinary message actions. Counts are not release percentages.
 
-The current isolated App59/Telegram60 candidate combines original-owned poll/
+The current isolated App63/Telegram64 candidate combines original-owned poll/
 reaction metadata, preview navigation, user/common-chat/blocking/contact controls,
-account session controls and saved image/audio/video viewing. Accepted ADR0043
-uses a fixed image route and bounded owned binary IPC-to-Blob audio/video sources.
-Its real native WebKit gate passed metadata/play/seek/dispose/Close and separate
-exact range probes in Verify46352419566; that run failed three App tests and the
-browser viewer scenario, so the candidate is not promoted. Source review and
-individual passing jobs are not release gates. The following App61/Telegram62
-command/reply preview batch remains isolated and unverified in runtime.
+account session controls, saved image/audio/video viewing, bot command/reply
+previews and explicit message reader/translation panels (ADR0036–0044).
+All counts remain conditional. The preceding App61/Telegram62 source passed
+UI267 SDK97 fake9 MAX272 Telegram826 and all eight Chromium scenarios in
+Verify46354486564. Its separate real WebKit gate passed image decoding, raw binary
+IPC-to-Blob audio/video metadata/play/seek/dispose/Close and exact range probes.
+Its workspace still failed fourteen App tests, so no full gate or promotion is
+claimed. Prepared corrections address native Timestamp fixture encoding and
+real Core writer transactions. Additional fixture corrections observe committed
+status-ingest and actual descriptor-capacity release; they remain unverified in
+runtime. A shared spoiler-formatting fallback is corrected in source. New
+reader/translation source and lifecycle checks remain subject to independent
+review and one complete exact-source gate.
 The whole application remains unfinished.
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 

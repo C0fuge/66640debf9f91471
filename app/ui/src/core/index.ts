@@ -229,6 +229,8 @@ export type BotCommandSource={kind:"sender";thread:ThreadKey;selection:ReplySele
 export interface BotCommandsView {accountId:string;scope:"private"|"conversation";sourceChatId:string|null;commands:{command:string;description:string}[]}
 export type ReplyPreview=Omit<PinnedPreview,"cachedContext">;
 export interface MessageRepliesView {source:ThreadKey;sourceMessageId:string;threadChatId:string;items:ReplyPreview[];nextCursor:string|null}
+export interface MessageReadersView {source:ThreadKey;sourceMessageId:string;users:{userId:string;name:string|null;at:Millis|null}[]}
+export interface MessageTranslationView {source:ThreadKey;sourceMessageId:string;toLanguage:string;text:string;entities:TextEntity[];fromLanguage:string|null}
 export type ContactFieldIntent={kind:"preserve"}|{kind:"set";value:string};
 export type ContactFields={firstName:ContactFieldIntent;lastName:ContactFieldIntent;phone:ContactFieldIntent};
 export type ContactChange={kind:"add"|"edit";fields:ContactFields}|{kind:"remove"};
@@ -373,6 +375,8 @@ export interface CoreOperations {
   terminateAccountSessions(params:Account & {sessionContext:string;sessionId:string|null}):Promise<null>;
   listBotCommands(params:{source:BotCommandSource}):Promise<BotCommandsView>;
   listMessageReplies(params:InThread & {selection:ReplySelection;limit:32;cursor:string|null}):Promise<MessageRepliesView>;
+  listMessageReaders(params:InThread & {selection:ReplySelection}):Promise<MessageReadersView>;
+  translateMessage(params:InThread & {selection:ReplySelection;toLanguage:string}):Promise<MessageTranslationView>;
   inventory(params: Record<string, never>): Promise<Inventory>;
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;

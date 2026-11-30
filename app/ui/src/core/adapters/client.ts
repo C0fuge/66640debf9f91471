@@ -70,6 +70,8 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     terminateAccountSessions: method("terminateAccountSessions"),
     listBotCommands: method("listBotCommands"),
     listMessageReplies: method("listMessageReplies"),
+    listMessageReaders: method("listMessageReaders"),
+    translateMessage: method("translateMessage"),
     getAppPreferences: method("getAppPreferences"),
     saveAppPreferences: method("saveAppPreferences"),
     inventory: method("inventory"),

@@ -24,6 +24,7 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | SDK lifecycle | `initialize`, `ping`, `account.start`, `account.stop`, `shutdown` | Background connection, sign-in state, bounded network reconnect, initial sync, per-account stop and EOF cleanup. A failed initial sync reports a status error or retry. |
 | `sessions` | `sessions.list`, `sessions.terminate` | Native-only candidate: bounded observed device authorizations, explicit noncurrent termination or all-other termination; true ACK and fresh final native read. No App/UI controls yet. |
 | `bots.commands`, `replies.list` | `bots.commands`, `replies.list` | Native-only candidate: personal full-info command contexts and exact native reply-root pages, including verified broadcast discussion routing; no button writes or App/UI yet. |
+| `seen_by`, `translate` | `messages.seen_by`, `messages.translate` | Native-only candidate: original-run own-message reader observations and exact addressed ordinary text/caption translation; bounded native results, private read-date privacy retained and exact lowercase two-letter languages. No App/UI or read receipts. |
 | `auth.interactive` | `auth.begin`, `auth.submit`, `auth.cancel` | Phone/code and QR login, including rejected input, expiring QR tokens, and Telegram's optional two-step password challenge. |
 | `contacts.info`, `profile` | `contacts.info`, `profile.get` | Exact full-user and authenticated own-profile metadata. Bounded original-run reads, no photo download; verified in combined cloud run46316723398. |
 | `common_chats`, `blocked` | `contacts.common_chats`, `blocked.list`, `blocked.set` | Candidate bounded native common-chat prefix and anchored main user-blocklist pages; block/unblock requires actual BoolTrue and exact full-profile post-read, with no automatic retry. Awaiting combined cloud verification. |
@@ -278,11 +279,11 @@ Telegram catalog/download or actual sticker rendering has been exercised.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations, three user-list/blocking methods, three lookup/contact-edit methods two session methods and two read-only bot-command/reply methods (62/120), awaiting their combined cloud gates; the 58 methods below remain unimplemented. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations, three user-list/blocking methods, three lookup/contact-edit methods, two session methods, two read-only bot-command/reply methods and two seen-by/translation reads (conditional64/120), awaiting their combined cloud gates; the 56 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
-| Message extras | `messages.seen_by`, `messages.translate`, `messages.transcribe` |
+| Message extras | `messages.transcribe` |
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.press_button` |
 | Scheduling | `scheduled.list`, `scheduled.edit`, `scheduled.delete`, `scheduled.send_now` |
@@ -614,3 +615,64 @@ no live eviction or fresh-root adoption. No cursor contains an access hash, file
 path or later mutation permission. Tests use pinned1.46.0/layer233 TL byte codecs,
 real held coroutines and schema-checked SDK/NDJSON; only source validation has run
 for this candidate. No native/server/App/UI readiness is claimed before its gate.
+
+## Original-owned readers and addressed translation (candidate)
+
+`messages.seen_by` freshly addresses one full ordinary message in the exact
+requested peer. Basic-group/private IDs are account-wide in GetMessages, so its
+actual returned peer must match too. Native `out=true` is required; absent native
+from_id is accepted as outgoing observation, but an explicit sender must be the
+actual original self user. No sender is invented. Service/empty/scheduled/saved/
+quick-reply/rich-message and foreign/anonymous/channel-send-as scopes refuse.
+Fresh full peer metadata confirms an ordinary basic group/megagroup, excluding
+broadcasts, monoforums and known hidden-participant scopes. Then the actual
+[getMessageReadParticipants](https://core.telegram.org/method/messages.getMessageReadParticipants)
+vector supplies unique user IDs and observed dates. There is no names-hydration
+fanout, receipt, read flag, total or cache/sync coverage claim. Unknown names stay
+absent, and native zero read dates stay unknown rather than showing1970/now, as
+in [Desktop's read-date display](https://github.com/telegramdesktop/tdesktop/blob/dev/Telegram/SourceFiles/api/api_who_reacted.cpp).
+At most4096 actual rows/1MiB result are accepted, without truncation. A successful
+empty vector is empty; malformed/oversized data and server age/group-size errors
+fail the whole read. Dynamic server limits are not replaced with guessed50/seven
+days or stale local membership counts.
+
+For a genuine nonself/nonbot/nonservice private recipient, the same own-source
+proof uses [getOutboxReadDate](https://core.telegram.org/method/messages.getOutboxReadDate)
+and returns at most that exact recipient/date. Known private dates refuse before
+the read; server privacy, not-read and age restrictions remain read failures,
+never fabricated empty success. Current entitlements apply normally. The plugin
+does not purchase Premium, change privacy or retry around those restrictions.
+
+`messages.translate` reads a fresh exact ordinary message text/caption, then
+uses [translateText](https://core.telegram.org/method/messages.translateText)
+with precisely peer/id=[actualID], literal to_lang and no detached input text or
+tone. Incoming/outgoing and private/basic-group/channel messages are supported.
+The accepted language subset is exactly two lowercase ASCII letters: extended
+BCP47 tags, case variants and unsupported forms refuse before native work, with
+no ru-RU→ru or other coercion. Exactly one native TranslateResult/TextWithEntities
+is required. Literal text and actual supported styles are preserved, including
+astral UTF16 boundaries; unknown/malformed styles fail rather than silently
+changing formatting. Empty observed translated text and actual plain entities[]
+remain literal. Native does not return detected language, so from_language stays
+absent. Text is bounded to256KiB UTF8 before UTF16 allocation,1024 entities and
+1MiB whole result. No original formatting, language, translation fallback, AI
+composer, paid method or Empty acknowledgement is fabricated.
+
+Both methods repeat the actual addressed read before returning and refuse a
+changed source incarnation/peer/topic/sender; translation also fences the exact
+original text/entities. One shared nonwaiting four-job pool holds the original
+SDK Account/client/run/capability object/self through every actual await and a
+final self check. Actual tasks remain owned after caller cancellation; stop and
+reconnect revoke original work, and stop drains the actual native settlement.
+The registered60s deadline rejects late success even when native work ignored a
+cancel until explicit release. Errors are sanitized ordinary read failures with
+no write-outcome marker. No cache writes/events, automatic retry, bot lookups,
+readHistory/readContents/metrics, joins, credentials or App/UI controls are added.
+
+Tests include real pinned1.46.0/layer233 request/result byte roundtrips (including
+the actual vector reader), SDK NDJSON/schema wire, privacy/foreign/unknown/zero
+observations, source replacement and changed content, strict language/UTF16/
+projection budgets and four actual held mixed reads with caller/drain loss,
+real stop and cancellation-resistant deadline settlement. Only source/AST/static
+constructor checks were performed locally; native64/120 remains conditional on
+the full cloud gate and is not an App/UI completion claim.

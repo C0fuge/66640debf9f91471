@@ -243,6 +243,8 @@ pub(crate) enum Request {
     LookupUsername {account_id:String,username:String},
     LookupPhone {account_id:String,phone:String},
     SetContact {account_id:String,user_id:String,contact_context:String,change:crate::pinned::ContactChange},
+    ListMessageReaders {thread:Thread,selection:crate::replies::Selection},
+    TranslateMessage {thread:Thread,selection:crate::replies::Selection,to_language:String},
     ListBotCommands {source:crate::pinned::BotCommandSource},
     ListMessageReplies {thread:Thread,selection:crate::replies::Selection,limit:u32,#[serde(deserialize_with="Option::deserialize")] cursor:Option<String>},
     GetOwnProfile {account_id:String},

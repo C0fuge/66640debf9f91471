@@ -189,3 +189,6 @@ impl Service {
 #[cfg(test)]
 #[path="bot_reads_tests.rs"]
 mod tests;
+
+#[path="message_extras.rs"]
+pub(in crate::pinned) mod message_extras;

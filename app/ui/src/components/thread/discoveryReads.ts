@@ -32,15 +32,16 @@ export function validMessageReplies(value:unknown,thread:ThreadKey,selection:Rep
 }
 const ledgers=new WeakMap<CoreClient,ReturnType<typeof createWork>>();
 export function discoveryWork(client:CoreClient){let work=ledgers.get(client);if(!work){work=createWork();ledgers.set(client,work);}return work;}
+type ReadKind="commands"|"replies"|"readers"|"translation";
 function createWork(){
   // Account/domain identities are negative admission only, not source authority.
   // They intentionally exclude tokens/scopes so A→B→A or a fresh proof cannot
   // admit a second same-account/domain read while the old actual call is held.
   const pending=new Set<string>(),listeners=new Set<(accountId:string)=>void>();
-  const key=(kind:"commands"|"replies",accountId:string)=>JSON.stringify([kind,accountId]),changed=(accountId:string)=>listeners.forEach(listener=>listener(accountId));
+  const key=(kind:ReadKind,accountId:string)=>JSON.stringify([kind,accountId]),changed=(accountId:string)=>listeners.forEach(listener=>listener(accountId));
   return {subscribe(listener:(accountId:string)=>void){listeners.add(listener);return()=>{listeners.delete(listener);};},
-    busy(kind:"commands"|"replies",accountId:string){return pending.has(key(kind,accountId));},
-    async run<T>(kind:"commands"|"replies",accountId:string,current:()=>boolean,read:()=>Promise<T>):Promise<T|null>{
+    busy(kind:ReadKind,accountId:string){return pending.has(key(kind,accountId));},
+    async run<T>(kind:ReadKind,accountId:string,current:()=>boolean,read:()=>Promise<T>):Promise<T|null>{
       const identity=key(kind,accountId);if(pending.has(identity)||!current())return null;if(pending.size>=4)throw {code:"conflict"};
       pending.add(identity);changed(accountId);try{const value=await read();return current()?value:null;}finally{pending.delete(identity);changed(accountId);}
     },

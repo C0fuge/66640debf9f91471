@@ -16,11 +16,13 @@ async fn fixture(mode:&str)->(PathBuf,Arc<App>,Thread,Value) {
     let thread=Thread {account_id:"owner".into(),chat_id:"chat".into(),topic_id:Some("topic".into())};let selection=seed(&app,&thread,mode=="senderless",mode=="broadcast").await;(root,app,thread,selection)
 }
 async fn seed(app:&App,thread:&Thread,senderless:bool,broadcast:bool)->Value {
-    let scope=thread.clone();let row=app.read(move|db| {
-        let chat=ch_db::insert_conversation(db.conn(),&ConversationRow {account_id:scope.account_id,chat_id:scope.chat_id,kind:if broadcast {"channel"}else{"group"}.into(),created_at:1,..Default::default()})?;
-        ch_db::insert_topic(db.conn(),&TopicRow {conversation_id:chat,topic_id:"topic".into(),created_at:1,..Default::default()})?;
-        Ok(ch_db::insert_message(db.conn(),&ch_db::MessageRow {conversation_id:chat,message_id:"message".into(),topic_id:Some("topic".into()),direction:"in".into(),sender_id:if senderless {None}else{Some("bot".into())},sent_at:1,created_at:1,..Default::default()})?)
-    }).await.unwrap();let page=call(app,"history",json!({"thread":thread,"window":{"kind":"latest"},"limit":32})).await;assert_eq!(page["ok"],true,"{page}");json!({"messageId":"message","rowKey":row.to_string(),"ownerContext":page["value"]["ownerContext"]})
+    let scope=thread.clone();let row=app.core.ingest().with_ingest(move|ingest|->ch_db::Result<i64> {
+        let tx=ingest.db().transaction()?;
+        let chat=ch_db::insert_conversation(&tx,&ConversationRow {account_id:scope.account_id,chat_id:scope.chat_id,kind:if broadcast {"channel"}else{"group"}.into(),created_at:1,..Default::default()})?;
+        ch_db::insert_topic(&tx,&TopicRow {conversation_id:chat,topic_id:"topic".into(),created_at:1,..Default::default()})?;
+        let row=ch_db::insert_message(&tx,&ch_db::MessageRow {conversation_id:chat,message_id:"message".into(),topic_id:Some("topic".into()),direction:"in".into(),sender_id:if senderless {None}else{Some("bot".into())},sent_at:1,created_at:1,..Default::default()})?;
+        tx.commit()?;Ok(row)
+    }).await.unwrap().unwrap();let page=call(app,"history",json!({"thread":thread,"window":{"kind":"latest"},"limit":32})).await;assert_eq!(page["ok"],true,"{page}");json!({"messageId":"message","rowKey":row.to_string(),"ownerContext":page["value"]["ownerContext"]})
 }
 async fn call(app:&App,method:&str,params:Value)->Value {app.request(json!({"method":method,"params":params})).await}
 async fn lookup(app:&App)->Value {call(app,"lookupUsername",json!({"accountId":"owner","username":"@private-query"})).await}
@@ -91,7 +93,7 @@ async fn required_nullable_cursor_exact_limit_and_purpose_proofs_never_fall_back
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn short_empty_pages_keep_continuations_and_native_peer_cycles_duplicates_and_bad_spans_refuse_wholly() {
     let (_root,app,thread,selection)=fixture("empty-more").await;let first=replies(&app,&thread,&selection,Value::Null).await;assert_eq!(first["ok"],true);assert_eq!(first["value"]["items"],json!([]));let second=replies(&app,&thread,&selection,first["value"]["nextCursor"].clone()).await;assert_eq!(second["ok"],true);let last=replies(&app,&thread,&selection,second["value"]["nextCursor"].clone()).await;assert_eq!(last["ok"],true);assert!(last["value"]["nextCursor"].is_null());app.shutdown().await;
-    for mode in ["duplicate-page","peer-change","cursor-cycle","wrong-peer","missing-peer","bad-direction","bad-entity","wide-page","large-page"] {let (_root,app,thread,selection)=fixture(mode).await;let first=replies(&app,&thread,&selection,Value::Null).await;let failure=if matches!(mode,"duplicate-page"|"peer-change"|"cursor-cycle") {assert_eq!(first["ok"],true);replies(&app,&thread,&selection,first["value"]["nextCursor"].clone()).await}else{first};assert_eq!(failure["ok"],false,"{mode}: {failure}");assert_ne!(failure["error"]["outcomeUnknown"],true);if mode=="large-page" {assert!(lock(&app.pinned.bot_reads).entries.is_empty());}app.shutdown().await;}
+    for mode in ["duplicate-page","peer-change","cursor-cycle","wrong-peer","missing-peer","bad-direction","numeric-date","bad-entity","wide-page","large-page"] {let (_root,app,thread,selection)=fixture(mode).await;let first=replies(&app,&thread,&selection,Value::Null).await;let failure=if matches!(mode,"duplicate-page"|"peer-change"|"cursor-cycle") {assert_eq!(first["ok"],true);replies(&app,&thread,&selection,first["value"]["nextCursor"].clone()).await}else{first};assert_eq!(failure["ok"],false,"{mode}: {failure}");assert_ne!(failure["error"]["outcomeUnknown"],true);if mode=="large-page" {assert!(lock(&app.pinned.bot_reads).entries.is_empty());}app.shutdown().await;}
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn eight_page_256_row_budget_keeps_truthful_next_cursor_and_refuses_additional_reads() {
@@ -186,4 +188,18 @@ async fn genuine_failed_final_source_sql_never_issues_a_partial_reply_page_or_cu
     let (_root,app,thread,selection)=fixture("good").await;let gate=checkpoint(&app,"bot_read_reply",1);let pending=pending_replies(app.clone(),thread,selection,Value::Null);gate.reached().await;
     app.read(|db| {db.conn().execute("ALTER TABLE topic RENAME TO unavailable_topic",[]).map_err(ch_db::Error::from)?;Ok(())}).await.unwrap();gate.release();let value=pending.await.unwrap();clear(&app);assert_eq!(value["ok"],false);assert_ne!(value["error"]["outcomeUnknown"],true);assert!(lock(&app.pinned.bot_reads).entries.is_empty());
     app.read(|db| {db.conn().execute("ALTER TABLE unavailable_topic RENAME TO topic",[]).map_err(ch_db::Error::from)?;Ok(())}).await.unwrap();app.shutdown().await;
+}
+
+
+#[test]
+fn frozen_reply_timestamp_is_rfc3339_and_only_the_safe_app_preview_is_decimal_millis() {
+    // Exercise the actual frozen DTO decoder; synthetic native peers must use
+    // this wire shape rather than accidentally sending App presentation values.
+    let wire=json!({"messages":[{"id":"reply","chat_id":"chat","direction":"in","sent_at":"1969-12-31T23:59:59.999Z"}],"thread_chat_id":"chat"});
+    let page:RepliesListResult=serde_json::from_value(wire.clone()).unwrap();assert_eq!(page.messages[0].sent_at.unix_millis(),-1);
+    let scope=Thread {account_id:"owner".into(),chat_id:"chat".into(),topic_id:None};
+    let projected=previews(&scope,page.messages).unwrap();assert_eq!(projected[0]["sentAt"],"-1");
+    let mut epoch=wire.clone();epoch["messages"][0]["sent_at"]=json!("1970-01-01T00:00:00.000Z");
+    let page:RepliesListResult=serde_json::from_value(epoch).unwrap();assert_eq!(page.messages[0].sent_at.unix_millis(),0);
+    for numeric in [-1,0] {let mut malformed=wire.clone();malformed["messages"][0]["sent_at"]=json!(numeric);assert!(serde_json::from_value::<RepliesListResult>(malformed).is_err());}
 }

@@ -21,10 +21,13 @@ pub(super) async fn build(assets:&[(&str,&[u8])])->io::Result<(App,Vec<Value>)> 
             let media:Media=serde_json::from_value(json!({"kind":kind,"path":file.to_string_lossy(),"filename":"Literal <synthetic>","bytes":bytes.len()})).map_err(|_|io::Error::other("synthetic media failed"))?;
             rows.push((format!("media-{index}"),media));
         }
-        app.read(move|db| {
-            let chat=ch_db::insert_conversation(db.conn(),&ConversationRow {account_id:"owner".into(),chat_id:"chat".into(),kind:"group".into(),created_at:1,..Default::default()})?;
-            for (id,media) in rows {ch_db::insert_message(db.conn(),&MessageRow {conversation_id:chat,message_id:id,direction:"in".into(),sent_at:1,created_at:1,media:Some(media),..Default::default()})?;}Ok(())
-        }).await.map_err(|_|io::Error::other("synthetic cache seed failed"))?;
+        app.core.ingest().with_ingest(move|ingest|->ch_db::Result<()> {
+            let tx=ingest.db().transaction()?;
+            let chat=ch_db::insert_conversation(&tx,&ConversationRow {account_id:"owner".into(),chat_id:"chat".into(),kind:"group".into(),created_at:1,..Default::default()})?;
+            for (id,media) in rows {ch_db::insert_message(&tx,&MessageRow {conversation_id:chat,message_id:id,direction:"in".into(),sent_at:1,created_at:1,media:Some(media),..Default::default()})?;}
+            tx.commit().map_err(ch_db::Error::from)
+        }).await.map_err(|_|io::Error::other("synthetic cache seed writer unavailable"))?
+            .map_err(|error|io::Error::other(format!("synthetic cache seed transaction failed: {error:?}")))?;
         let thread=json!({"accountId":"owner","chatId":"chat","topicId":null});
         let history=app.request(json!({"method":"history","params":{"thread":thread,"window":{"kind":"latest"},"limit":32}})).await;
         if history["ok"]!=true||!history["value"]["ownerContext"].is_object() {return Err(io::Error::other("genuine synthetic History failed"));}

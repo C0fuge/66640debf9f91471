@@ -46,14 +46,14 @@ function asEntity(text: string, entity: TextEntity): Entity | undefined {
   }
 }
 
-function messageTree(text: string, entities: readonly TextEntity[]): Tree {
+function messageTree(text: string, entities: readonly TextEntity[]): Tree | null {
   if (!Array.isArray(entities) || !entities.length) return [text];
   for (const entity of entities) {
-    if (!entity) return [text];
+    if (!entity) return null;
     const { offset, length } = entity;
     if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length <= 0 ||
       length > text.length - offset || splitsSurrogate(text, offset) || splitsSurrogate(text, offset + length)) {
-      return [text];
+      return null;
     }
   }
 
@@ -64,7 +64,7 @@ function messageTree(text: string, entities: readonly TextEntity[]): Tree {
   for (const entity of sorted) {
     while (ends.length && entity.offset >= ends[ends.length - 1]) ends.pop();
     const end = entity.offset + entity.length;
-    if ((ends.length && end > ends[ends.length - 1]) || ends.length >= maxDepth) return [text];
+    if ((ends.length && end > ends[ends.length - 1]) || ends.length >= maxDepth) return null;
     ends.push(end);
     const converted = asEntity(text, entity);
     if (converted) mapped.push(converted);
@@ -111,5 +111,14 @@ function renderTree(tree: Tree, quoteLabel: string): ReactNode {
 
 export function RichText({ text, entities }: { text: string; entities: readonly TextEntity[] }) {
   const { t } = useLocale();
-  return useMemo(() => renderTree(messageTree(text, entities), t("Quoted text")), [text, entities, t]);
+  return useMemo(() => {
+    const tree = messageTree(text, entities);
+    // Invalid formatting must not turn a supplied known spoiler into visible
+    // plaintext. Its safe range is unknown: conceal the whole literal instead
+    // of guessing a corrected span. Existing explicit disclosure does the rest.
+    if (tree === null && text && Array.isArray(entities) && entities.some(entity => entity?.type === "spoiler")) {
+      return <Spoiler key={"opaque:" + text} text={text}>{text}</Spoiler>;
+    }
+    return renderTree(tree ?? [text], t("Quoted text"));
+  }, [text, entities, t]);
 }

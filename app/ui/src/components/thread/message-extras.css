@@ -1,0 +1,8 @@
+.message-extras-panel > header,.message-extras-panel > footer { flex: none; }
+.message-extras-panel > .account-dialog-body { min-height: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.message-extras-panel footer { display: flex; flex-wrap: wrap; gap: 8px; padding: 15px 22px; }
+.message-reader-list { list-style: none; margin: 10px 0; padding: 0; }
+.message-reader-list li { display: grid; gap: 5px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.message-reader-list :is(time,span) { color: var(--muted); }
+.message-translation-result { white-space: pre-wrap; overflow-wrap: anywhere; }
+.message-extras-panel :is(button,input):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
