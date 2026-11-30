@@ -4,30 +4,30 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `16b10af472d12ee968839401b43cd494f9ff970c`,
-public `6501bd25a3ae72102db56e2191766a972f13fc5b`,
-[Verify46381642328](https://github.com/C0fuge/66640debf9f91471/actions/runs/46381642328).
-1013 workspace tests, actual private D-Bus/no-default Core304/Clippy/build/fake
-integration gates passed; exact757 build sources/modes/inventory and regular755
-ELF binaries checked. Native WebKit retained image decode, bounded binary IPC-to-
-Blob audio/video playback/seek/disposal and exact206 probes; added actual purpose-
-issued static sticker thumbnail decode/probe/Close/404. UI336 SDK127 fake9 MAX272
-Telegram1172 and all8Chromium scenarios passed. All93 PNGs compared;35 changed
-images viewed in six sheets, no new/missing. Desktop send confirmation and RU375
-unchanged from prior full review. Conformance146/0/74 does not claim skipped support.
+Latest verified production source: `c0267ff6af76ada8a63cbfbe0ff7cf05dfc2fac6`,
+public `34370293c26f7de98a91090d20e0e7d1290cf056`,
+[Verify46384531334](https://github.com/C0fuge/66640debf9f91471/actions/runs/46384531334).
+1033 workspace tests, actual private D-Bus/no-default Core304/Clippy/build/fake
+integration gates passed; exact775 build sources/modes/inventory and regular755
+ELF binaries checked. Actual WebKit retained image decode, bounded binary IPC-to-
+Blob audio/video playback/seek/disposal, exact206 probes and genuine purpose-issued
+static sticker thumbnail decode/probe/Close/404. UI349 SDK127 fake9 MAX272
+Telegram1215 and all8Chromium scenarios passed. All97 PNGs compared;30 changed
+images viewed in five sheets, no new/missing. Four new pack/history captures exact
+from prior13-sheet and fullsizeRU375 review. Conformance145/0/75 includes unobserved
+requests.schema; skips are not exercised support.
 
-App71 and Telegram68/120 (52 pending), API1.3/schema14 include selected static
-sticker preview and one-attempt ordinary sends with durable original admission
-receipts (ADR0048/0049), preserving folders/owned media/actions/favorites. Unknown
-outcomes never authorize resend. Live composer retains original unresolved check
-identities; restart-visible receipt enumeration is not yet released.
-The next isolated candidateApp74/schema15 (ADR0050/0051) adds installed-pack reads
-and offline cached receipt history; source review is complete, runtime gate pending. Native/App/UI and browser changes
-are assembled on verified App71; migration15 is index-only.
-Animation/pack management, full folder matching/writes, other client features,
-notifications/tray/lock, backup/import/export, packaging/performance and actual
-account/desktop acceptance remain unfinished. MAX history continuation still lacks
-authoritative pinned native evidence. Whole app and continuous goal are unfinished.
+App74 and Telegram68/120 (52pending), API1.3/schema15 include genuine installed-pack
+reads and offline cached historical sticker receipts (ADR0050/0051), preserving
+selected static preview/one-attempt sending and prior features. History uses actual
+bounded indexed pages and displays saved states only, with no resend/navigation or
+restored authority. Static preview is not animated playback or a thumbnail grid.
+Pack management/discovery and explicit pack search (ADR0052/0053) are the next
+isolated coherent candidateApp77/native70; one full combined runtime gate remains.
+Animation, full folder matching/writes, other client features, notifications/tray/
+lock, backup/import/export, packaging/performance and actual account/desktop
+acceptance remain unfinished. MAX history continuation still lacks authoritative
+pinned native evidence. Whole app and continuous delivery goal remain unfinished.
 
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 

@@ -30,3 +30,26 @@ snapshot. Saved states do not claim that a worker is running. This view exposes 
 resend, message jump or recovered sending permission and does not replace the
 current composer's original receipt handles. No read occurs merely by opening,
 scrolling, focusing or switching locale.
+
+**Associated pack** on an explicitly read Recent/Favorites row opens a selected
+view. **Read selected pack** performs the separate guarded lookup. An unavailable
+association stays unavailable; no numeric ID, link or similar title supplies a
+replacement. Fresh known installation state and a separate management proof may
+offer **Install this pack** or **Remove this pack**.
+
+Every change requires its own immutable confirmation. Installing may cause Telegram
+to archive older packs; this view does not identify affected packs. Success confirms
+only the requested target state. Unknown outcomes have no Retry. Existing metadata
+becomes read-only on admission; current observations require an explicit fresh read.
+Favorite, management and send calls share a per-account negative UI write lane while
+their client promises remain pending. The backend independently guards actual native
+work after an early send receipt. Original unknown send checks and drafts are retained.
+
+**Search packs** submits the exact transient query only when explicitly requested.
+Typing, source selection, focus, local paging and locale changes perform no read.
+Search results stay distinct from installed observations; local Show more adds32
+observed rows without claiming a total or issuing native pagination. Opening a
+result uses its original query-bound pack receipt and a separate full detail read.
+Preview, management and composer sending then use their independent existing proofs.
+A changed query/source invalidates old actions and late replies, even after A→B→A;
+management or favorite admission requires a fresh explicit search before new actions.

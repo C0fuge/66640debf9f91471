@@ -7,7 +7,7 @@ import { binaryMediaSource,blobMediaSource,disposeMediaResource,validMediaResour
 import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor,LookupContact,LookupView,AccountSessionsView,SessionSummary,BotCommandsView,MessageRepliesView } from "../../src/core";
 import "../../src/styles.css";
 import type { MessageReadersView,MessageTranslationView } from "../../src/core";
-import type { InstalledStickerPacks,StickerPackSummary,StickerPackChoices,PastStickerReceipt,PastStickerReceiptPage,StickerSendIntent,StickerSendReceipt,StickerSendTarget,FolderCacheView,FolderChatsView,FolderSummary,StickerChoice,StickerChoicesView,StickerSource } from "../../src/core";
+import type { InstalledStickerPacks,StickerPackSummary,StickerPackChoices,StickerPackSearch,PastStickerReceipt,PastStickerReceiptPage,StickerSendIntent,StickerSendReceipt,StickerSendTarget,FolderCacheView,FolderChatsView,FolderSummary,StickerChoice,StickerChoicesView,StickerSource } from "../../src/core";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
   capabilities: { edit: true, "send.entities": true, delete: true, "delete.for_me": false, pin: true, unpin: true } };
@@ -99,11 +99,24 @@ function checkSendTarget(accountId:string,target:StickerSendTarget){
   if(target.replyTo!==null){const row=cachedRows(target.thread).find(row=>row.messageId===target.replyTo!.messageId&&row.rowKey===target.replyTo!.rowKey);
     if(!row||row.topicId!==target.thread.topicId||row.deleted||JSON.stringify(target.replyTo.ownerContext)!==JSON.stringify(historyOwner(accountId)))throw {code:"conflict"};}
 }
+let packSearchEnabled=false,originalSearchCapability:ControlCapability,nextPackSearch:"normal"|"hold"|"empty"|"echo"|"malformed"|"readonly"|"error"="normal",releasePackSearch:(()=>void)|undefined;
+const packSearchCalls:CoreRequest[]=[];
+let associatedPackTitle="Associated <ordinary pack>";
+let packManagementEnabled=false,originalManageCapability:ControlCapability,managementSerial=0;
+let nextAssociated:"normal"|"hold"|"unknown"|"readonly"|"malformed"="normal",releaseAssociated:(()=>void)|undefined;
+let nextPackManagement:"normal"|"archive"|"hold"|"unknown"|"refused"|"malformed"="normal",releasePackManagement:(()=>void)|undefined;
+const associatedPackCalls:CoreRequest[]=[],packManagementCalls:CoreRequest[]=[];let associatedNativeReads=0,packWritesWithAttachedImage=0;
+const associatedContexts=new Map<string,{accountId:string;generation:number;rows:Map<string,string|null>}>();
+const packLogicalOrigins=new Map<string,string>();
+const managementContexts=new Map<string,{accountId:string;packId:string;logical:string;generation:number;used:boolean}>(),packInstallation=new Map<string,boolean>();
+const managedState=(accountId:string,logical:string,initial:boolean)=>packInstallation.get(JSON.stringify([accountId,logical]))??initial;
+function managementProof(accountId:string,packId:string,logical:string,known:boolean){if(!packManagementEnabled||!known||!plugin.capabilities?.["stickers.manage"])return null;
+  const token="pack-management-"+(++managementSerial);managementContexts.set(token,{accountId,packId,logical,generation:stickerEpochs.get(accountId)??0,used:false});return token;}
 // Distinct actual issued pack receipts/documents and cold saved journal rows.
 let packsEnabled=false,packSerial=0,nextPackList:"normal"|"hold"|"readonly"|"malformed"="normal",releasePackList:(()=>void)|undefined;
 let nextPackDetail:"normal"|"hold"|"malformed"|"nullProof"="normal",releasePackDetail:(()=>void)|undefined;
 const installedPackCalls:CoreRequest[]=[],packDetailCalls:CoreRequest[]=[],pastStickerCalls:CoreRequest[]=[];
-const packContexts=new Map<string,{accountId:string;generation:number;rows:Map<string,StickerPackSummary>}>();
+const packContexts=new Map<string,{accountId:string;generation:number;source?:"installed"|"search";query?:string;rows:Map<string,StickerPackSummary>}>();
 let nextPastSticker:"normal"|"hold"|"malformed"|"foreign"="normal",releasePastSticker:(()=>void)|undefined,pastSerial=0,pastGeneration=0;
 const pastCursors=new Map<string,{accountId:string;highWater:number;before:number;generation:number}>();
 const coldStickerRows=new Map<string,PastStickerReceipt[]>();
@@ -386,13 +399,47 @@ const client: CoreClient = {
     if(mode==="hold")await new Promise<void>(resolve=>{releaseCommandRead=resolve;});if(mode==="empty")value.commands=[];if(mode==="foreign")value.accountId="foreign";
     if(mode==="scope")value.scope=scope==="private"?"conversation":"private";if(mode==="malformed")(value as unknown as Record<string,unknown>).commands=null;if(mode==="nonbot")throw {code:"unsupported"};return value;
   },
+  getStickerChoicePack:async params=>{
+    associatedPackCalls.push(structuredClone({method:"getStickerChoicePack",params}));const proof=associatedContexts.get(params.choicePackContext);
+    if(!packManagementEnabled||!proof||proof.accountId!==params.accountId||proof.generation!==(stickerEpochs.get(params.accountId)??0)||!proof.rows.has(params.stickerId))throw {code:"conflict"};
+    const original=proof.rows.get(params.stickerId);if(original===null)return null;const mode=nextAssociated;nextAssociated="normal";if(params.sendTarget)checkSendTarget(params.accountId,params.sendTarget);++associatedNativeReads;
+    const logical="selected-native-set",generation=proof.generation,serial=++packSerial,rows=new Map<string,string>();
+    const items:StickerChoice[]=Array.from({length:2},(_,index)=>{const stickerId="associated-document-"+serial+"-"+index;rows.set(stickerId,"associated-native-doc-"+index);return {stickerId,emoji:"Associated pack sticker "+index,format:"static",width:null,height:null};});
+    const previewContext=stickerPreviewsEnabled?"associated-preview-"+serial:null;if(previewContext)thumbnailContexts.set(previewContext,{accountId:params.accountId,source:"pack",generation,rows:new Map(rows)});
+    const sendContext=params.sendTarget&&stickerSendingEnabled?"associated-send-"+serial:null;if(sendContext)stickerSendProofs.set(sendContext,{accountId:params.accountId,target:structuredClone(params.sendTarget!),generation,rows:new Map(rows),used:false});
+    const installed=mode==="unknown"?null:managedState(params.accountId,logical,false);
+    const result:StickerPackChoices={accountId:params.accountId,pack:{packId:original!,title:associatedPackTitle,shortName:null,count:"2",installed},items,coverage:"prefix",actionContext:null,previewContext,sendContext,
+      managementContext:mode==="readonly"?null:managementProof(params.accountId,original!,logical,installed!==null)};
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseAssociated=resolve;});if(mode==="malformed")(result as unknown as Record<string,unknown>).managementContext=undefined;return result;
+  },
+  setStickerPackInstalled:async params=>{
+    const proof=managementContexts.get(params.managementContext);if(!packManagementEnabled||!plugin.capabilities?.["stickers.manage"]||stickerWriting.has(params.accountId)||!proof||proof.used||proof.accountId!==params.accountId||proof.packId!==params.packId||proof.generation!==(stickerEpochs.get(params.accountId)??0)||typeof params.installed!=="boolean")throw {code:"conflict"};
+    proof.used=true;if(document.querySelector('.sticker-static-preview img[src]'))++packWritesWithAttachedImage;
+    packManagementCalls.push(structuredClone({method:"setStickerPackInstalled",params}));stickerEpochs.set(params.accountId,proof.generation+1);stickerWriting.add(params.accountId);const mode=nextPackManagement;nextPackManagement="normal";
+    try{if(mode==="hold")await new Promise<void>(resolve=>{releasePackManagement=resolve;});if(mode==="refused")throw {code:"unsupported"};packInstallation.set(JSON.stringify([params.accountId,proof.logical]),params.installed);
+      if(mode==="unknown")throw {code:"unavailable",outcomeUnknown:true};if(mode==="malformed")return {} as unknown as null;return null;
+    }finally{stickerWriting.delete(params.accountId);}
+  },
+  searchStickerPacks:async params=>{
+    if(!packSearchEnabled||!plugin.capabilities?.["stickers.search"]||typeof params.query!=="string"||params.query.length===0||new TextEncoder().encode(params.query).length>8192)throw {code:"invalid_request"};
+    packSearchCalls.push(structuredClone({method:"searchStickerPacks",params}));const mode=nextPackSearch;nextPackSearch="normal";const generation=stickerEpochs.get(params.accountId)??0,serial=++packSerial;
+    const items:StickerPackSummary[]=Array.from({length:70},(_,index)=>({packId:"issued-search-pack-"+serial+"-"+index,title:"Search <pack> "+index,shortName:null,count:index===0?"18446744073709551615":null,installed:index===0?managedState(params.accountId,"searched-native-set",false):null}));
+    for(const row of items)packLogicalOrigins.set(row.packId,"searched-native-set");if(mode==="empty")items.length=0;
+    const packContext=mode==="readonly"||!plugin.capabilities?.stickers?null:"search-pack-proof-"+serial;
+    if(packContext)packContexts.set(packContext,{accountId:params.accountId,generation,source:"search",query:params.query,rows:new Map(items.map(row=>[row.packId,structuredClone(row)]))});
+    const result:StickerPackSearch={accountId:params.accountId,query:params.query,items,coverage:"prefix",packContext};
+    if(mode==="hold")await new Promise<void>(resolve=>{releasePackSearch=resolve;});if(mode==="echo")result.query=params.query.trim()+" changed";
+    if(mode==="malformed"&&items[69])(items[69] as unknown as Record<string,unknown>).path="file:///private-hidden-suffix";if(mode==="error")throw {code:"unsupported"};return result;
+  },
   listInstalledStickerPacks:async params=>{
     if(!packsEnabled||!plugin.capabilities?.stickers)throw {code:"unsupported"};installedPackCalls.push(structuredClone({method:"listInstalledStickerPacks",params}));
     const generation=stickerEpochs.get(params.accountId)??0,serial=++packSerial,mode=nextPackList;nextPackList="normal";
     const items:StickerPackSummary[]=Array.from({length:70},(_,index)=>({packId:"issued-pack-"+serial+"-"+index,title:"Installed <pack> "+index,
       shortName:index===0?"literal_pack_name":null,count:index===0?"18446744073709551615":null,installed:index===0?true:null}));
+    for(const row of items)packLogicalOrigins.set(row.packId,"installed-native-set");
+    if(packManagementEnabled&&managedState(params.accountId,"selected-native-set",false)){const packId="installed-associated-"+serial;items.unshift({packId,title:"Associated <ordinary pack>",shortName:null,count:"2",installed:true});packLogicalOrigins.set(packId,"selected-native-set");}
     const packContext=mode==="readonly"?null:"installed-pack-proof-"+serial;
-    if(packContext)packContexts.set(packContext,{accountId:params.accountId,generation,rows:new Map(items.map(row=>[row.packId,structuredClone(row)]))});
+    if(packContext)packContexts.set(packContext,{accountId:params.accountId,generation,source:"installed",rows:new Map(items.map(row=>[row.packId,structuredClone(row)]))});
     const result:InstalledStickerPacks={accountId:params.accountId,items,coverage:"prefix",packContext};
     if(mode==="hold")await new Promise<void>(resolve=>{releasePackList=resolve;});
     if(mode==="malformed")(result.items[69] as unknown as Record<string,unknown>).path="file:///never-visible";
@@ -410,7 +457,8 @@ const client: CoreClient = {
     if(previewContext)thumbnailContexts.set(previewContext,{accountId:params.accountId,source:"pack",generation,rows:new Map(rows)});
     const sendContext=mode!=="nullProof"&&stickerSendingEnabled&&params.sendTarget?"pack-send-"+serial:null;
     if(sendContext)stickerSendProofs.set(sendContext,{accountId:params.accountId,target:structuredClone(params.sendTarget!),generation,rows:new Map(rows),used:false});
-    const result:StickerPackChoices={accountId:params.accountId,pack:{...original,title:"Actual detail <title>",installed:false,count:"70"},items,coverage:"prefix",actionContext:null,previewContext,sendContext};
+    const logical=packLogicalOrigins.get(params.packId)??"installed-native-set",installed=packManagementEnabled?managedState(params.accountId,logical,logical!=="searched-native-set"):false;
+    const result:StickerPackChoices={accountId:params.accountId,pack:{...original,title:logical==="searched-native-set"?"Searched <ordinary pack>":packManagementEnabled&&logical==="selected-native-set"?"Associated <ordinary pack>":"Actual detail <title>",installed,count:"70"},items,coverage:"prefix",actionContext:null,previewContext,sendContext,managementContext:managementProof(params.accountId,params.packId,logical,true)};
     if(mode==="hold")await new Promise<void>(resolve=>{releasePackDetail=resolve;});
     if(mode==="malformed")result.pack.packId="reissued-but-not-the-requested-id";
     return result;
@@ -468,7 +516,9 @@ const client: CoreClient = {
     if(params.sendTarget)checkSendTarget(params.accountId,params.sendTarget);
     const sendContext=stickerSendingEnabled&&params.sendTarget&&mode!=="noSend"&&plugin.capabilities?.["stickers.send"]===true?"sticker-send-"+serial:null;
     if(sendContext)stickerSendProofs.set(sendContext,{accountId:params.accountId,target:structuredClone(params.sendTarget!),generation,rows:new Map(rows),used:false});
-    const value:StickerChoicesView={accountId:params.accountId,source:params.source,items,coverage:"prefix",actionContext,previewContext,sendContext};
+    const choicePackContext=packManagementEnabled&&plugin.capabilities?.stickers?"choice-pack-"+serial:null;
+    if(choicePackContext)associatedContexts.set(choicePackContext,{accountId:params.accountId,generation,rows:new Map(items.map((row,index)=>[row.stickerId,index===0?"original-associated-pack-"+serial:null]))});
+    const value:StickerChoicesView={accountId:params.accountId,source:params.source,items,coverage:"prefix",actionContext,previewContext,sendContext,choicePackContext};
     if(mode==="duplicate"&&items[0])items.push(items[0]);if(mode==="foreign")value.accountId="foreign";if(mode==="malformed")(value as unknown as Record<string,unknown>).items=null;
     if(mode==="path"&&items[0])(items[0] as unknown as Record<string,unknown>).path="file:///private-sticker-file";
     if(mode==="hold")await new Promise<void>(resolve=>{releaseStickerList=resolve;});if(generation!==(stickerEpochs.get(params.accountId)??0))throw {code:"conflict"};if(mode==="error")throw {code:"unsupported",message:"private-sticker-error"};return value;
@@ -882,6 +932,15 @@ Object.assign(window, { actionFixture: {
   nextFolderMembers(mode:typeof nextFolderMembers){nextFolderMembers=mode;},releaseFolderMembers(){releaseFolderMembers?.();releaseFolderMembers=undefined;},
   nextFolderRefresh(mode:typeof nextFolderRefresh){nextFolderRefresh=mode;},releaseFolderRefresh(){releaseFolderRefresh?.();releaseFolderRefresh=undefined;},
   folderCacheChanged(accountId:string){publishFolders(accountId);},
+  packSearch(enabled:boolean){if(enabled&&!packSearchEnabled)originalSearchCapability=plugin.capabilities!["stickers.search"];packSearchEnabled=enabled;
+    if(enabled)plugin.capabilities!["stickers.search"]=true;else if(originalSearchCapability===undefined)delete plugin.capabilities!["stickers.search"];else plugin.capabilities!["stickers.search"]=originalSearchCapability;listeners.forEach(listener=>listener({kind:"inventory"}));},
+  packSearchCalls:()=>packSearchCalls,nextPackSearch(mode:typeof nextPackSearch){nextPackSearch=mode;},releasePackSearch(){releasePackSearch?.();releasePackSearch=undefined;},
+  packManagement(enabled:boolean){if(enabled&&!packManagementEnabled)originalManageCapability=plugin.capabilities!["stickers.manage"];packManagementEnabled=enabled;
+    if(enabled)plugin.capabilities!["stickers.manage"]=true;else{if(originalManageCapability===undefined)delete plugin.capabilities!["stickers.manage"];else plugin.capabilities!["stickers.manage"]=originalManageCapability;associatedContexts.clear();managementContexts.clear();packInstallation.clear();}listeners.forEach(listener=>listener({kind:"inventory"}));},
+  associatedPackTitle(value:string){associatedPackTitle=value;},
+  associatedPackCalls:()=>associatedPackCalls,packManagementCalls:()=>packManagementCalls,packManagementStats:()=>({associatedNativeReads,writesWithAttachedImage:packWritesWithAttachedImage}),
+  nextAssociated(mode:typeof nextAssociated){nextAssociated=mode;},releaseAssociated(){releaseAssociated?.();releaseAssociated=undefined;},
+  nextPackManagement(mode:typeof nextPackManagement){nextPackManagement=mode;},releasePackManagement(){releasePackManagement?.();releasePackManagement=undefined;},
   stickerPacks(enabled:boolean){packsEnabled=enabled;if(!enabled){packContexts.clear();coldStickerRows.clear();pastCursors.clear();++pastGeneration;}},
   installedPackCalls:()=>installedPackCalls,packDetailCalls:()=>packDetailCalls,pastStickerCalls:()=>pastStickerCalls,
   nextPackList(mode:typeof nextPackList){nextPackList=mode;},releasePackList(){releasePackList?.();releasePackList=undefined;},

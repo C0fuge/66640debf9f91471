@@ -70,6 +70,7 @@ impl Proof {pub(super) fn valid_origin(&self)->bool {match &self.source {Origin:
 #[derive(Default)]
 pub(super) struct Controls {entries:BTreeMap<String,Proof>,preview_entries:BTreeMap<String,Proof>,scopes:BTreeMap<String,Arc<Scope>>,writing:BTreeSet<String>}
 impl Controls {
+    pub(super) fn writing(&self,account:&str)->bool {self.writing.contains(account)}
     pub(super) fn close(&mut self) {for scope in self.scopes.values() {scope.revoke.cancel();}self.entries.clear();self.preview_entries.clear();self.scopes.clear();}
     fn prune(&mut self) {let now=Instant::now();self.entries.retain(|_,proof|proof.expires>now&&!proof.original.owner.is_revoked()&&!proof.original.flight.run.is_cancelled()&&!proof.original.scope.revoke.is_cancelled());self.preview_entries.retain(|_,proof|proof.expires>now&&!proof.original.owner.is_revoked()&&!proof.original.flight.run.is_cancelled()&&!proof.original.scope.revoke.is_cancelled());self.scopes.retain(|_,scope|Arc::strong_count(scope)>1);}
     pub(super) fn scope(&mut self,account:&str)->Arc<Scope> {self.prune();self.scopes.entry(account.into()).or_insert_with(||Arc::new(Scope {revoke:CancellationToken::new()})).clone()}
@@ -84,7 +85,7 @@ impl Controls {
 }
 struct WriteGuard {controls:Arc<Mutex<Controls>>,account:String}
 impl Drop for WriteGuard {fn drop(&mut self) {lock(&self.controls).writing.remove(&self.account);}}
-enum Intent {List {flight:Flight,source:Source,scope:Option<Arc<Scope>>,send_target:Option<Box<StickerSendTarget>>,reply_owner:Option<Box<AccountStorageObservation>>},Set {account:String,sticker:String,context:String,favorite:bool}}
+enum Intent {List {flight:Flight,source:Source,scope:Option<Arc<Scope>>,send_target:Option<Box<StickerSendTarget>>,reply_owner:Option<Box<AccountStorageObservation>>},Set {account:String,sticker:String,context:String,favorite:bool},SetPack {account:String,pack:String,context:String,installed:bool}}
 pub(super) struct Job {intent:Intent,proof:Option<Proof>,guard:Option<Arc<WriteGuard>>,deadline:tokio::time::Instant}
 impl Job {
     pub(super) fn admit(mut self,service:&Service)->Result<Self> {
@@ -94,7 +95,7 @@ impl Job {
             Intent::Set {account,sticker,context,favorite}=>{
                 // Global admission already happened; account contention also
                 // precedes proof consumption/invalidation. No waiting queue.
-                if controls.writing.contains(account) {return Err(Failure::Conflict);}
+                if controls.writing.contains(account)||lock(&service.sticker_sends).writing(account) {return Err(Failure::Conflict);}
                 let proof=controls.entries.get(context).filter(|proof|proof.original.flight.account==*account).cloned().ok_or(Failure::Conflict)?;proof.original.current(service)?;
                 if proof.original.flight.me.is_none() {return Err(Failure::Unsupported);}
                 if proof.source.desired()!=Some(*favorite)||!proof.issued.contains_key(sticker) {return Err(Failure::Invalid);}
@@ -102,11 +103,20 @@ impl Job {
                 controls.writing.insert(account.clone());self.guard=Some(Arc::new(WriteGuard {controls:service.sticker_favorites.clone(),account:account.clone()}));
                 controls.revoke(account);self.proof=Some(proof);
             },
+            Intent::SetPack {account,pack,context,installed}=>{
+                if controls.writing.contains(account)||lock(&service.sticker_sends).writing(account){return Err(Failure::Conflict);}
+                let proof=lock(&service.sticker_packs).management(account,pack,context)?;proof.original.current(service)?;
+                if proof.original.flight.me.is_none(){return Err(Failure::Unsupported);}
+                proof.original.flight.require("stickers.install",&json!({"account_id":account,"pack_id":pack,"installed":installed}))?;
+                // All fallible checks precede the one-use reservation and revocation.
+                controls.writing.insert(account.clone());self.guard=Some(Arc::new(WriteGuard {controls:service.sticker_favorites.clone(),account:account.clone()}));
+                lock(&service.sticker_packs).consume_management(context);controls.revoke(account);self.proof=Some(proof);
+            },
         }Ok(self)
     }
     fn live(&self,service:&Service,original:&Original,write:bool)->Result<()> {
         if write {original.control(service)?;}else{original.current(service)?;}
-        if tokio::time::Instant::now()>=self.deadline {return Err(Failure::Unavailable);}Ok(())
+        if tokio::time::Instant::now()>=self.deadline||matches!(&self.intent,Intent::SetPack {..})&&self.proof.as_ref().is_some_and(|proof|proof.expires<=Instant::now()) {return Err(Failure::Unavailable);}Ok(())
     }
 }
 impl Service {
@@ -123,13 +133,17 @@ impl Service {
         if !is_valid_id(&account)||!is_valid_id(&sticker)||!valid_context(&context) {return Err(Failure::Invalid);}
         self.admit(super::Job::StickerFavorite(Box::new(Job {intent:Intent::Set {account,sticker,context,favorite},proof:None,guard:None,deadline:tokio::time::Instant::now()+DEADLINE}))).await
     }
+    pub(crate) async fn set_sticker_pack_installed(self:&Arc<Self>,account:String,pack:String,context:String,installed:bool)->Result<Value>{
+        if !is_valid_id(&account)||!is_valid_id(&pack)||!valid_context(&context){return Err(Failure::Invalid);}
+        self.admit(super::Job::StickerFavorite(Box::new(Job {intent:Intent::SetPack {account,pack,context,installed},proof:None,guard:None,deadline:tokio::time::Instant::now()+DEADLINE}))).await
+    }
     async fn sticker_check(self:&Arc<Self>,job:&Job,original:&Original,life:Arc<Life>,write:bool)->Result<()> {
         job.live(self,original,write)?;
         let binding=self.core.accounts().storage_binding_for_observation(&original.owner).await?;job.live(self,original,write)?;
-        let expected=original.clone();let service=self.clone();let deadline=job.deadline;let guard=job.guard.clone();
+        let expected=original.clone();let service=self.clone();let deadline=job.deadline;let guard=job.guard.clone();let expires=if matches!(&job.intent,Intent::SetPack {..}){job.proof.as_ref().map(|proof|proof.expires)}else{None};
         self.read("sticker_favorite_check",life,binding,move|_| {
             let _guard=guard;if write {expected.control(&service)?;}else{expected.current(&service)?;}
-            if tokio::time::Instant::now()>=deadline {return Err(Failure::Unavailable);}Ok(())
+            if tokio::time::Instant::now()>=deadline||expires.is_some_and(|expires|expires<=Instant::now()) {return Err(Failure::Unavailable);}Ok(())
         }).await?;
         #[cfg(test)] self.at("sticker_favorite_checked");
         job.live(self,original,write)
@@ -158,6 +172,13 @@ impl Service {
                 let _:Empty=serde_json::from_value(value).map_err(|_|Failure::OutcomeUnknown)?;
                 self.sticker_check(job,&proof.original,life, true).await.map_err(|_|Failure::OutcomeUnknown)?;Ok(Value::Null)
             },
+            Intent::SetPack {account,pack,installed,..}=>{
+                let proof=job.proof.as_ref().ok_or(Failure::Internal)?;self.sticker_check(job,&proof.original,life.clone(),true).await?;
+                let params=json!({"account_id":account,"pack_id":pack,"installed":installed});
+                let value=self.sticker_call(job,&proof.original,"stickers.install",params,true,entered).await?;
+                let _:Empty=serde_json::from_value(value).map_err(|_|Failure::OutcomeUnknown)?;
+                self.sticker_check(job,&proof.original,life,true).await.map_err(|_|Failure::OutcomeUnknown)?;Ok(Value::Null)
+            },
             Intent::List {flight,source,scope,send_target,reply_owner}=>{
                 flight.control(self)?;let scope=scope.as_ref().ok_or(Failure::Internal)?.clone();if scope.revoke.is_cancelled() {return Err(Failure::Conflict);}
                 let owner=self.core.accounts().storage_observation_for(&flight.account).await?;flight.control(self)?;
@@ -168,15 +189,16 @@ impl Service {
                 let raw=self.sticker_call(job,&original,source.method(),params,false,entered).await?;
                 if raw.get("stickers").and_then(Value::as_array).is_some_and(|rows|rows.len()>NATIVE_ROWS)||serde_json::to_vec(&raw).map_err(|_|Failure::Internal)?.len()>NATIVE_BYTES {return Err(Failure::Unsupported);}
                 let result:StickersResult=serde_json::from_value(raw).map_err(|_|Failure::Internal)?;
-                let mut seen=BTreeSet::new();let mut issued=BTreeMap::new();let mut items=Vec::new();
-                for (index,row) in result.stickers.into_iter().enumerate() {let row=preview(row)?;if !seen.insert(row.sticker_id.clone()) {return Err(Failure::Internal);}
-                    if index<PREFIX {issued.insert(row.sticker_id.clone(),row.clone());items.push(row);}}
-                bounded(json!({"accountId":flight.account,"source":source,"items":items,"coverage":"prefix","actionContext":"0".repeat(32),"previewContext":"0".repeat(32),"sendContext":"0".repeat(32)}))?;
+                let mut seen=BTreeSet::new();let mut issued=BTreeMap::new();let mut items=Vec::new();let mut associations=BTreeMap::new();
+                for (index,row) in result.stickers.into_iter().enumerate() {let association=row.pack_id.clone();let row=preview(row)?;if !seen.insert(row.sticker_id.clone()) {return Err(Failure::Internal);}
+                    if index<PREFIX {associations.insert(row.sticker_id.clone(),association);issued.insert(row.sticker_id.clone(),row.clone());items.push(row);}}
+                bounded(json!({"accountId":flight.account,"source":source,"items":items,"coverage":"prefix","actionContext":"0".repeat(32),"previewContext":"0".repeat(32),"sendContext":"0".repeat(98),"choicePackContext":"0".repeat(32)}))?;
                 let binding=self.core.accounts().storage_binding_for_observation(&original.owner).await?;job.live(self,&original,false)?;
                 let known=original.clone();let controls=self.sticker_favorites.clone();let service=self.clone();let account=flight.account.clone();let source=*source;let deadline=job.deadline;let send_target=send_target.clone();
                 let value=self.read("sticker_favorite_projection",life,binding,move|db| {
                     known.current(&service)?;if tokio::time::Instant::now()>=deadline {return Err(Failure::Unavailable);}
                     let proof=Proof {original:known.clone(),source:source.into(),issued,expires:Instant::now()+TTL};
+                    let choice_context=if known.flight.me.is_some()&&known.flight.caps.has("stickers")&&!proof.issued.is_empty(){lock(&service.sticker_packs).issue_choice(known.clone(),associations,proof.expires)}else{None};
                     let context=if known.flight.me.is_some()&&known.flight.caps.has("stickers.favorites")&&!proof.issued.is_empty() {lock(&controls).issue(proof.clone())}else{None};
                     let preview_context=if known.flight.me.is_some()&&known.flight.caps.has("stickers")&&!proof.issued.is_empty() {lock(&controls).issue_preview(proof.clone())}else{None};
                     let send_context=if self::send_eligible(&known,&proof)&&service.sticker_ready {
@@ -189,7 +211,7 @@ impl Service {
                             },_=>None,
                         }
                     }else{None};
-                    let value=bounded(json!({"accountId":account,"source":source,"items":items,"coverage":"prefix","actionContext":context,"previewContext":preview_context,"sendContext":send_context}))?;known.current(&service)?;Ok(value)
+                    let value=bounded(json!({"accountId":account,"source":source,"items":items,"coverage":"prefix","actionContext":context,"previewContext":preview_context,"sendContext":send_context,"choicePackContext":choice_context}))?;known.current(&service)?;Ok(value)
                 }).await?;
                 #[cfg(test)] self.at("sticker_favorite_projected");
                 job.live(self,&original,false)?;Ok(value)

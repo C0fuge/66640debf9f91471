@@ -38,7 +38,7 @@ fn both_operations_require_same_exact_identity_and_explicit_nullable_reply() {
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn source_is_seven_fields_and_target_owns_independent_send_permission_only_when_known() {
-    for mode in ["good","unknown-self","no-send"] {let app=fixture(mode).await;let plain=list(&app,false).await;assert_eq!(plain["value"].as_object().unwrap().len(),7);assert!(plain["value"]["sendContext"].is_null());let targeted=list(&app,true).await;assert_eq!(targeted["ok"],true,"{targeted}");assert_eq!(targeted["value"]["sendContext"].is_string(),mode=="good");
+    for mode in ["good","unknown-self","no-send"] {let app=fixture(mode).await;let plain=list(&app,false).await;assert_eq!(plain["value"].as_object().unwrap().len(),8);assert!(plain["value"]["sendContext"].is_null());let targeted=list(&app,true).await;assert_eq!(targeted["ok"],true,"{targeted}");assert_eq!(targeted["value"]["sendContext"].is_string(),mode=="good");
         if mode=="good"{assert_ne!(targeted["value"]["sendContext"],targeted["value"]["previewContext"]);}assert_eq!(counts(&app).await,(1,0,0));app.shutdown().await;}
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]

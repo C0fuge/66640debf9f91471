@@ -117,7 +117,9 @@ def test_exact_issued_document_native_bool_and_postread_even_observed_noop(desir
         assert actual.CONSTRUCTOR_ID == 0xb9ffc55b and actual.unfave is not desired
         assert (actual.id.id, actual.id.access_hash, actual.id.file_reference) == (original.id, original.access_hash, original.file_reference)
         assert native.reads == reads + 2 and (any(row.id == 80 for row in native.rows) is desired)
-        assert len(stickers.catalog(owner).entries) == 2  # Internal pre/post reads issue no receipts.
+        assert stickers.catalog(owner).entries == {}  # Admission revokes all old public receipts.
+        assert stickers.catalog(owner).live and stickers.catalog(owner).me == 100
+        with pytest.raises(rpc.NotFound): stickers.catalog(owner).resolve(token, "d")
         assert not owner.data["sticker_favorite_pool"]["writing"]
     asyncio.run(asyncio.wait_for(run(), 5))
 
@@ -246,6 +248,7 @@ def test_original_self_change_before_dispatch_refuses_without_a_write():
         with pytest.raises(rpc.Unavailable): await plugin.sticker_set_favorite(owner, write(token))
         assert not mutations(native)
         native.me = 100
+        token = await issued(plugin, owner)  # The refused admitted write revoked its old receipt.
         original = client.get_me.side_effect
         async def revoked(**kwargs):
             result = await original(**kwargs)
@@ -278,26 +281,26 @@ def test_four_actual_mixed_jobs_survive_lost_callers_and_lost_drain_until_real_s
         token = await issued(plugin, owner)
         original_entries = stickers.catalog(owner).entries.copy()
         entered, release = asyncio.Queue(), asyncio.Event()
-        dispatched = False
         async def held(request, value):
-            nonlocal dispatched
-            if isinstance(request, functions.messages.FaveStickerRequest): dispatched = True
-            if dispatched:
+            if (isinstance(request, functions.messages.FaveStickerRequest)
+                    or isinstance(request, functions.messages.GetFavedStickersRequest) and 2 <= native.reads <= 4):
                 await entered.put(None)
                 await release.wait()
             return value
         native.hook = held
-        callers = [asyncio.create_task(plugin.sticker_set_favorite(owner, write(token)))]
+        # Capture three original reads FIRST; the admitted writer then revokes
+        # their public epoch while retaining all four real native operations.
+        callers = [asyncio.create_task(issued(plugin, owner)) for _ in range(3)]
         waiting = None
         try:
-            await entered.get()
-            callers.extend(asyncio.create_task(issued(plugin, owner)) for _ in range(3))
             for _ in range(3): await entered.get()
+            callers.append(asyncio.create_task(plugin.sticker_set_favorite(owner, write(token))))
+            await entered.get()
             pool = owner.data["sticker_favorite_pool"]
             for index, caller in enumerate(callers):
                 caller.cancel()
                 with pytest.raises(rpc.PluginError) as caught: await caller
-                assert (caught.value.data.get("outcome") == "unknown") is (index == 0)
+                assert (caught.value.data.get("outcome") == "unknown") is (index == 3)
             assert pool["active"] == 4
             before = len(native.calls)
             with pytest.raises(rpc.Unavailable): await issued(plugin, owner)
@@ -316,7 +319,8 @@ def test_four_actual_mixed_jobs_survive_lost_callers_and_lost_drain_until_real_s
             favorites.invalidate(owner)
             release.set()
             await favorites.drain(owner)
-            assert pool["active"] == 0 and old.entries == original_entries and not old.live
+            assert pool["active"] == 0 and old.entries == {} and not old.live
+            assert original_entries, "the genuine pre-mutation public receipts were present"
         finally:
             release.set()
             await asyncio.gather(*callers, return_exceptions=True)

@@ -7,6 +7,7 @@ mode = sys.argv[1]
 held = {}
 cache = {}
 hold = False
+installed = False
 
 def send(value):
     print(json.dumps({"jsonrpc": "2.0", **value}), flush=True)
@@ -16,9 +17,25 @@ def trace(value):
         stream.write(json.dumps(value) + "\n")
 
 def finish(frame):
+    global installed
     key, method, params = frame["id"], frame["method"], frame.get("params", {})
-    if method == "stickers.packs":
+    if method in ("stickers.packs", "stickers.search"):
         packs = [{"id": "issued.pack", "title": "Literal <pack> & name", "short_name": "ordinary", "kind": "stickers", "count": 1, "installed": True}]
+        if method == "stickers.search":
+            packs[0].update(id="issued.search" + ("." + params["query"] if params["query"] in ("A", "B") else ""), installed=False)
+            if mode in ("search-prefix", "search-bad-suffix"):
+                packs = [dict(packs[0], id=f"issued.search.{n}") for n in range(201)]
+            if mode == "search-bad-suffix":
+                packs[-1]["kind"] = "emoji"
+            if mode == "search-duplicate":
+                packs.append(dict(packs[0]))
+            if mode == "search-wide":
+                packs = [dict(packs[0], id=f"issued.search.{n}", title="x" * 740) for n in range(200)]
+            if mode == "search-empty":
+                packs = []
+            if mode == "search-null":
+                send({"id": key, "result": None})
+                return
         if mode in ("title-limit", "title-wide-list"):
             packs[0]["title"] = "я" * 2048 + ("x" if mode == "title-wide-list" else "")
         if mode == "huge-count":
@@ -35,7 +52,7 @@ def finish(frame):
         send({"id": key, "result": {"packs": packs}})
         return
     if method == "stickers.pack":
-        pack = {"id": "reissued.pack", "title": "Detail <literal>", "short_name": "renamed", "kind": "stickers", "count": 1, "installed": False}
+        pack = {"id": "reissued.pack", "title": "Detail <literal>", "short_name": "renamed", "kind": "stickers", "count": 1, "installed": installed}
         if mode in ("title-limit", "title-wide-detail"):
             pack["title"] = "я" * 2048 + ("x" if mode == "title-wide-detail" else "")
         docs = [{"id": "pack.document", "pack_id": "reissued.pack", "format": "static", "emoji": "Literal <emoji>"}]
@@ -53,11 +70,27 @@ def finish(frame):
             pack.pop("installed")
         send({"id": key, "result": {"pack": pack, "stickers": docs}})
         return
+    if method == "stickers.install":
+        if mode == "manage-denied":
+            send({"id": key, "error": {"code": -32005, "message": "synthetic refusal", "data": {"code": "FORBIDDEN"}}})
+            return
+        if mode in ("manage-false", "manage-null", "manage-list"):
+            send({"id": key, "result": {"manage-false": False, "manage-null": None, "manage-list": []}[mode]})
+            return
+        installed = params["installed"]
+        send({"id": key, "result": {"extension": "ignored"} if mode == "manage-extension" else {}})
+        return
     if method == "stickers.thumb":
         send({"id": key, "result": {"path": os.path.join(cache[params["account_id"]], "thumbnail.png")}})
         return
     if method in ("stickers.recent", "stickers.favorites"):
-        send({"id": key, "result": {"stickers": [{"id": "issued.static", "format": "static"}]}})
+        rows = [{"id": "issued.static", "format": "static"}]
+        if mode != "choice-none":
+            rows[0]["pack_id"] = "issued.pack"
+        if mode == "choice-bad-suffix":
+            rows = [dict(rows[0], id=f"issued.static.{n}") for n in range(201)]
+            rows[-1]["pack_id"] = ""
+        send({"id": key, "result": {"stickers": rows}})
         return
     if method != "stickers.send":
         send({"id": key, "result": {}})
@@ -100,7 +133,7 @@ for line in sys.stdin:
     if key is None:
         continue
     if method == "initialize":
-        send({"id": key, "result": {"api_version": "1.3.0", "plugin_version": "0.0.1", "capabilities": {"stickers": True, "stickers.favorites": True, "stickers.send": mode != "no-send"}}})
+        send({"id": key, "result": {"api_version": "1.3.0", "plugin_version": "0.0.1", "capabilities": {"stickers": mode != "search-only", "stickers.search": mode != "no-search", "stickers.favorites": True, "stickers.send": mode != "no-send", "stickers.manage": mode != "no-manage"}}})
     elif method == "account.start":
         cache[params["account_id"]] = params["cache_dir"]
         send({"id": key, "result": {}})
@@ -119,6 +152,8 @@ for line in sys.stdin:
             for item in list(held.values()):
                 held.pop(item["id"])
                 finish(item)
+        elif command == "known-self":
+            send({"method": "status", "params": {"account_id": params["account_id"], "state": "connected", "me": {"id": "self"}}})
         elif command == "self-change":
             send({"method": "status", "params": {"account_id": params["account_id"], "state": "connected", "me": {"id": "other"}}})
         send({"id": key, "result": {"messages": []}})

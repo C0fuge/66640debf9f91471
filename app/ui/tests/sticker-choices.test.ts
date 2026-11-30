@@ -4,7 +4,7 @@ import type { CoreChange,CoreClient,StickerChoice,StickerChoicesView,StickerSour
 import { createNativeClient } from "../src/core/adapters/native";
 import { stickerChoices,stickerWork,validStickerChoices,watchStickerChoices,type StickerIntent } from "../src/components/accounts/stickerChoices";
 const account="owner",item=(stickerId="opaque-original"):StickerChoice=>({stickerId,emoji:"Literal <sticker> 😀",format:"static",width:null,height:0});
-const view=(source:StickerSource="recent",accountId=account):StickerChoicesView=>({accountId,source,items:[item()],coverage:"prefix",actionContext:"original-proof",previewContext:null,sendContext:null});
+const view=(source:StickerSource="recent",accountId=account):StickerChoicesView=>({accountId,source,items:[item()],coverage:"prefix",actionContext:"original-proof",previewContext:null,sendContext:null,choicePackContext:null});
 const core=(values:Partial<CoreClient>)=>values as CoreClient,intent=(favorite=true,accountId=account):StickerIntent=>({accountId,stickerId:"opaque-original",actionContext:"original-proof",favorite});
 const tick=async()=>{for(let index=0;index<30;++index)await Promise.resolve();};
 

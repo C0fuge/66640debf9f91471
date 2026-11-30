@@ -11,6 +11,7 @@ from contact_hub_sdk import errors as rpc, types as dto
 from contact_hub_sdk.registry import METHODS
 from telethon import types as tl, utils
 
+from . import sticker_writes
 from .cache import atomic_file
 from .downloads import DownloadQueue
 from .stickers import integer
@@ -124,7 +125,7 @@ class Guard:
                 or self.catalog.me != self.me
                 or self.plugin.capabilities is not self.caps or self.caps.get("stickers") is not True):
             raise rpc.Unavailable("This thumbnail belongs to an unavailable account run.")
-        self.catalog.check()
+        self.catalog.check_public(self.state["epoch"])
         if monotonic() >= self.state["deadline"]:
             raise rpc.RpcTimeout()
         if self.state["cancelled"] or self.task.cancelling():
@@ -149,6 +150,7 @@ async def invoke(plugin, account, client, params):
         raise rpc.InvalidParams(field="account_id")
     if not isinstance(params.sticker_id, str) or not 1 <= len(params.sticker_id) <= 256:
         raise rpc.InvalidParams(field="sticker_id")
+    sticker_writes.readable(plugin, account)
     catalog = account.data.get("sticker_catalog")
     if catalog is None or type(catalog.me) is not int or not 0 < catalog.me < 2**63:
         raise rpc.Unavailable("Read the original sticker catalog before requesting a thumbnail.")
@@ -168,7 +170,7 @@ async def invoke(plugin, account, client, params):
             or work["caps"] is not plugin.capabilities or work["me"] != catalog.me):
         work = {"client": client, "catalog": catalog, "caps": plugin.capabilities, "me": catalog.me}
         account.data["sticker_thumb_work"] = work
-    state = {"cancelled": False, "deadline": monotonic() + METHODS["stickers.thumb"].timeout_seconds}
+    state = {"epoch": catalog.public_epoch(), "cancelled": False, "deadline": monotonic() + METHODS["stickers.thumb"].timeout_seconds}
     work["state"] = state
     guard = Guard(plugin, account, client, work, state, document)
     guard.check()

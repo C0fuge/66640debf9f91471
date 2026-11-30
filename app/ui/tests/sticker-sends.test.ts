@@ -7,7 +7,7 @@ import { stickerIntent,stickerSends,validStickerReceipt } from "../src/component
 const accountId="owner",row:StickerChoice={stickerId:"issued",emoji:"Literal <sticker>",format:"static",width:null,height:null};
 const target=():StickerSendTarget=>({thread:{accountId,chatId:"chat",topicId:"topic"},replyTo:{messageId:"10",rowKey:"2",ownerContext:{accountId,sessionId:"a".repeat(32),contextToken:"b".repeat(32)}}});
 const intent=(requestKey="original-key",owner=accountId):Readonly<StickerSendIntent>=>stickerIntent({...target(),thread:{...target().thread,accountId:owner},replyTo:{...target().replyTo!,ownerContext:{...target().replyTo!.ownerContext,accountId:owner}}},row.stickerId,"original-send-context",requestKey);
-const view=(sendContext:string|null="original-send-context"):StickerChoicesView=>({accountId,source:"recent",items:[{...row}],coverage:"prefix",actionContext:null,previewContext:null,sendContext});
+const view=(sendContext:string|null="original-send-context"):StickerChoicesView=>({accountId,source:"recent",items:[{...row}],coverage:"prefix",actionContext:null,previewContext:null,sendContext,choicePackContext:null});
 const receipt=(status:StickerSendReceipt["status"]="queued"):StickerSendReceipt=>({requestKey:"original-key",status,sendId:status==="pending"?null:"c".repeat(32),messageId:status==="sent"?"2147483647":null,errorCode:status==="unknown"?"outcomeUnknown":status==="refused"?"unsupported":null});
 const core=(value:Partial<CoreClient>)=>value as CoreClient,tick=async()=>{for(let index=0;index<25;++index)await Promise.resolve();};
 

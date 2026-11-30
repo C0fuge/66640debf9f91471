@@ -29,24 +29,44 @@ class Catalog:
         self.entries, self.index = OrderedDict(), {}
         self.bytes, self.waiters, self.lock = 0, 0, asyncio.Lock()
         self.live, self.me = True, None
+        self.epoch, self.writer = object(), None
 
     def check(self):
         if not self.live:
             raise rpc.Unavailable("The original sticker catalog is no longer available.")
 
+    def public_epoch(self):
+        self.check()
+        if self.writer is not None:
+            raise rpc.Unavailable("The sticker collection is changing.")
+        return self.epoch
+
+    def check_public(self, epoch):
+        self.check()
+        if self.epoch is not epoch or self.writer is not None:
+            raise rpc.Unavailable("The original sticker observations are no longer available.")
+
+    def invalidate_public(self, writer):
+        self.epoch, self.writer = object(), writer
+        self.entries.clear()
+        self.index.clear()
+        self.bytes = 0
+
     @asynccontextmanager
     async def slot(self):
+        epoch = self.public_epoch()
         if self.waiters >= MAX_WAITERS:
             raise rpc.Unavailable("The sticker catalog is busy.")
         self.waiters += 1
         try:
             async with self.lock:
+                self.check_public(epoch)
                 yield
         finally:
             self.waiters -= 1
 
     def resolve(self, token, kind):
-        self.check()
+        self.public_epoch()
         entry = self.entries.get(token)
         if entry is None or entry[0] != kind:
             raise rpc.NotFound("Sticker reference is stale or belongs to another account.", kind="sticker_reference")
@@ -57,12 +77,13 @@ class Catalog:
 
 class Batch:
     """Stage a whole collection; never evict a reference this response returns."""
-    def __init__(self, catalog):
+    def __init__(self, catalog, *, epoch=None):
         self.catalog, self.new, self.index, self.used = catalog, OrderedDict(), {}, set()
+        self.epoch = catalog.public_epoch() if epoch is None else epoch
         self.bytes = 0
 
     def reference(self, kind, value):
-        self.catalog.check()
+        self.catalog.check_public(self.epoch)
         blob = bytes(value)
         if len(blob) > MAX_ITEM_BYTES:
             raise rpc.NotSupported("Sticker reference exceeds the local size limit.")
@@ -82,7 +103,7 @@ class Batch:
         return token
 
     def commit(self, result):
-        self.catalog.check()
+        self.catalog.check_public(self.epoch)
         if len(json.dumps(to_wire(result), ensure_ascii=True).encode()) > MAX_RESULT_BYTES:
             raise rpc.NotSupported("Sticker collection exceeds the response size limit.")
         kept = sum(len((self.new.get(token) or self.catalog.entries[token])[1]) for token in self.used)
@@ -241,6 +262,7 @@ async def recent(account, client, params):
     if type(limit) is not int or not 1 <= limit <= 200:
         raise rpc.InvalidParams(field="limit")
     state = catalog(account)
+    batch = Batch(state)  # Capture public authority BEFORE the first await.
     async with state.slot():
         response = await client(functions.messages.GetRecentStickersRequest(hash=0, attached=False))
         if not isinstance(response, tl.messages.RecentStickers):
@@ -248,13 +270,13 @@ async def recent(account, client, params):
         rows = vector(response.stickers)
         if len({raw.id for raw in rows}) != len(rows):
             raise rpc.Internal("Telegram returned duplicate recent sticker IDs.")
-        batch = Batch(state)
         return batch.commit(dto.StickersResult(stickers=[sticker_info(raw, batch) for raw in rows[:limit]]))
 
 
-async def packs(account, client, *, state=None, check=None):
+async def packs(account, client, *, state=None, check=None, epoch=None):
     state = state if state is not None else catalog(account)
     check = check if check is not None else state.check
+    batch = Batch(state, epoch=epoch)
     async with state.slot():
         check()
         response = await client(functions.messages.GetAllStickersRequest(hash=0))
@@ -263,7 +285,6 @@ async def packs(account, client, *, state=None, check=None):
         rows = vector(response.sets)
         if len({raw.id for raw in rows}) != len(rows):
             raise rpc.Internal("Telegram returned duplicate sticker pack IDs.")
-        batch = Batch(state)
         result = dto.PacksResult(packs=[pack_info(raw, batch, installed=True) for raw in rows])
         check()
         return batch.commit(result)
@@ -277,28 +298,33 @@ async def pack(account, client, params):
     return await pack_reference(state, client, reference)
 
 
-async def pack_reference(state, client, reference, *, check=None):
+async def pack_reference(state, client, reference, *, check=None, epoch=None):
     """Read the exact already-resolved receipt, never a replacement Catalog entry."""
     check = check if check is not None else state.check
+    batch = Batch(state, epoch=epoch)
     if not isinstance(reference, tl.InputStickerSetID):
         raise rpc.Internal("The sticker pack reference is invalid.")
     async with state.slot():
         check()
         response = await client(functions.messages.GetStickerSetRequest(stickerset=reference, hash=0))
-        if not isinstance(response, tl.messages.StickerSet) or not isinstance(response.set, tl.StickerSet):
-            raise rpc.Internal("Telegram did not return a fresh complete sticker pack.")
-        raw = response.set
-        if (raw.id, raw.access_hash) != (reference.id, reference.access_hash):
-            raise rpc.Internal("Telegram returned another sticker pack.")
-        rows = vector(response.documents)
-        if len(rows) != raw.count or len({document.id for document in rows}) != len(rows):
-            raise rpc.Internal("Telegram returned an incomplete or contradictory sticker pack.")
-        known = {document.id for document in rows}
-        if any(not isinstance(group, tl.StickerPack) or any(mid not in known for mid in vector(group.documents))
-               for group in vector(response.packs)):
-            raise rpc.Internal("Sticker emoji mapping refers to another document.")
-        batch = Batch(state)
-        result = dto.PackResult(pack=pack_info(raw, batch),
-                stickers=[sticker_info(document, batch, raw) for document in rows])
+        result = project_pack(response, reference, batch)
         check()
         return batch.commit(result)
+
+
+def project_pack(response, reference, batch):
+    """Whole exact pack validation, also usable with private mutation staging."""
+    if not isinstance(response, tl.messages.StickerSet) or not isinstance(response.set, tl.StickerSet):
+        raise rpc.Internal("Telegram did not return a fresh complete sticker pack.")
+    raw = response.set
+    if (raw.id, raw.access_hash) != (reference.id, reference.access_hash):
+        raise rpc.Internal("Telegram returned another sticker pack.")
+    rows = vector(response.documents)
+    if len(rows) != raw.count or len({document.id for document in rows}) != len(rows):
+        raise rpc.Internal("Telegram returned an incomplete or contradictory sticker pack.")
+    known = {document.id for document in rows}
+    if any(not isinstance(group, tl.StickerPack) or any(mid not in known for mid in vector(group.documents))
+           for group in vector(response.packs)):
+        raise rpc.Internal("Sticker emoji mapping refers to another document.")
+    return dto.PackResult(pack=pack_info(raw, batch),
+            stickers=[sticker_info(document, batch, raw) for document in rows])

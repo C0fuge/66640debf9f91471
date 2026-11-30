@@ -1061,3 +1061,67 @@ owner and metadata. It retains no MVCC/account lease across UI waits. Reads fetc
 33 rows to emit32/real nextCursor, validate whole pages and raw target bounds, and
 fail closed on original-owner loss, malformed rows or capacity. Empty cached history
 never proves no earlier send. Source/runtime verification awaits the full cloud gate.
+
+
+## Original-owned pack discovery and installation (ADR0052)
+
+Two operations bring the candidate App surface from74 to76. Recent/Favorites
+`listStickerChoices` now returns exactly eight fields: `accountId,source,items,
+coverage,actionContext,previewContext,sendContext,choicePackContext`; all four
+contexts are required nullable values. The five inner choice fields are unchanged.
+`getStickerChoicePack({accountId,stickerId,choicePackContext,sendTarget?})` uses only
+the original issued choice's privately observed pack association. It returns the
+ordinary pack detail or null for an actually issued choice without a proved pack;
+foreign choices fail. Null causes no native call and is not an empty pack result.
+Incoming numeric message pack IDs are insufficient authority. `sendTarget` is the
+same optional exact target used by `getStickerPackChoices`.
+
+Both detail reads return exactly eight fields: `accountId,pack,items,coverage,
+actionContext,previewContext,sendContext,managementContext`. `actionContext` stays
+null; the other contexts are required nullable and independently purposed. A known
+installed bool, known original self and manage capability are required to issue a
+management context. Contexts are bounded128 per purpose, fixed five minutes, never
+renewed past the original source expiry and never evict a live proof.
+
+`setStickerPackInstalled({accountId,packId,managementContext,installed})` requires
+all four fields, including an explicit bool, and returns null only for confirmed
+target desired state. True installs; false uninstalls rather than archives. Explicit
+Install confirmation must warn that Telegram may archive other older installed
+packs; this view cannot list affected packs. No optimistic installed/favorite/cache
+patch, automatic retry, auto-unarchive or automatic refresh occurs. Request a fresh
+installed list/detail explicitly after the action. Ambiguous or lost writes remain
+outcomeUnknown with retrySafe:false and consume the one-use context.
+
+Shared four actual jobs and original owner/run/caps/self/storage/final binding
+checks remain authoritative. Favorite/manage share one nonwaiting account guard;
+durable send reciprocally excludes those actual writers before any proof consumption
+or scope invalidation. Busy preserves proofs. Admitted favorite/manage invalidates
+all old account public scopes, including installed/choice/preview/new-send proofs,
+while keeping historical receipts, negative send-owner fences and composer drafts.
+Caller loss/timeout retains the actual worker, directory lifetime and guard through
+Host settlement and final checks. No SQL binding is held over native awaits.
+
+
+## Explicit ordinary sticker-pack search (ADR0053)
+
+`searchStickerPacks({accountId,query})` is the one additional read (candidate77).
+Query is literal nonempty UTF8≤8192 bytes, never trimmed, normalized, persisted or
+requested while typing. It returns exactly `{accountId,query,items,coverage:"prefix",
+packContext}`: the existing five-field pack summaries, exact query echo and required
+nullable context. Full native4096/192KiB validation precedes prefix200/final128KiB.
+No total, continuation or exhaustive-search claim is made; installed false/null is
+preserved and search observations are never inserted into the installed list.
+
+Installed and search results share one max128 context registry/fixed five minutes,
+with private original source/query/issued pack bindings. Unknown original self,
+missing base pack-detail capability or capacity yields null context. An explicit
+`getStickerPackChoices` on a genuine search context reuses detail8 and its independent
+preview/optional target-bound send/management proofs, inheriting the source expiry.
+A detail read never renews search authority or obtains fake Recent/Favorites origin.
+Source/query switches invalidate UI selections; late A→B→A results cannot adopt.
+
+The same actual four jobs, original owner/run/caps/self/scope, whole60s deadline,
+real final storage binding and DirectoryLifetime remain held through actual work,
+even after caller loss. No binding is held over the native RPC. Favorite/manage
+admission revokes all old search proofs, so only an explicit fresh search can renew
+observations. No file download, cache write or automatic detail/playback occurs.

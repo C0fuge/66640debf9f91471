@@ -9,7 +9,7 @@ from telethon import errors as tg, functions, types as tl
 
 from .self_identity import fresh_self_peer
 
-from . import stickers
+from . import stickers, sticker_writes
 from .session import translated
 from .user_lists import unknown_marker
 
@@ -53,6 +53,10 @@ class Guard:
                 or self.plugin.capabilities.get("stickers.favorites") is not True):
             raise rpc.Unavailable("This sticker operation belongs to an unavailable account run.")
         self.catalog.check()
+        if self.state.get("writer") is not None:
+            self.state["writer"].check()
+        else:
+            self.catalog.check_public(self.state["epoch"])
         if monotonic() >= self.state["deadline"]:
             raise rpc.RpcTimeout()
         if self.state["cancelled"] and not self.state["dispatched"]:
@@ -87,7 +91,7 @@ def identity(document):
     return stickers.signed(document.id), stickers.signed(document.access_hash)
 
 
-def project(response, state):
+def project(response, state, *, epoch=None):
     if not isinstance(response, tl.messages.FavedStickers):
         raise rpc.Internal("Telegram did not return a fresh favorite-sticker collection.")
     stickers.signed(response.hash)
@@ -111,7 +115,7 @@ def project(response, state):
             raise rpc.NotSupported("Favorite emoji associations exceed the local size limit.")
         if len(set(mids)) != len(mids) or any(stickers.signed(mid) not in known for mid in mids):
             raise rpc.Internal("Favorite emoji associations refer to another document.")
-    batch = stickers.Batch(state)
+    batch = stickers.Batch(state, epoch=epoch)
     result = dto.StickersResult(stickers=[stickers.sticker_info(raw, batch) for raw in rows])
     return batch, result, known
 
@@ -122,7 +126,7 @@ async def snapshot(guard, *, publish=False):
     # Mutation pre/post reads validate the whole collection using the same
     # projection budgets but issue no public references or catalog evictions.
     state = guard.catalog if publish else stickers.Catalog()
-    batch, result, known = project(response, state)
+    batch, result, known = project(response, state, epoch=guard.state["epoch"] if publish else None)
     guard.check()
     batch.commit(result)  # Synchronous bounded staging/commit, no network lock.
     return result, known
@@ -175,6 +179,7 @@ async def perform(plugin, account, client, work, pool, state, p, method, documen
         pool["active"] -= 1
         if method == "stickers.set_favorite":
             pool["writing"] = False
+            state["writer"].release()
 
 
 async def invoke(plugin, account, client, p, method):
@@ -184,25 +189,43 @@ async def invoke(plugin, account, client, p, method):
     if writing and (type(p.favorite) is not bool or not isinstance(p.sticker_id, str)
                     or len(p.sticker_id) > 128 or re.fullmatch(r"tgs1\.[a-f0-9]{32}\.d\.[1-9a-f][a-f0-9]{0,15}", p.sticker_id) is None):
         raise rpc.InvalidParams(field="sticker_id" if type(p.favorite) is bool else "favorite")
+    if writing:
+        sticker_writes.available(plugin, account)
+    else:
+        sticker_writes.readable(plugin, account)
     catalog = stickers.catalog(account)
     pool = account.data.setdefault("sticker_favorite_pool", {"active": 0, "tasks": set(), "writing": False})
     work = account.data.get("sticker_favorite_work")
     if work is None or work["client"] is not client or work["caps"] is not plugin.capabilities or work["catalog"] is not catalog:
         work = {"client": client, "caps": plugin.capabilities, "catalog": catalog, "me": None}
         account.data["sticker_favorite_work"] = work
-    state = {"cancelled": False, "dispatched": False, "deadline": monotonic() + METHODS[method].timeout_seconds}
+    state = {"epoch": catalog.public_epoch(), "cancelled": False, "dispatched": False, "deadline": monotonic() + METHODS[method].timeout_seconds}
     Guard(plugin, account, client, work, state).check()
     if pool["active"] >= 4 or writing and pool["writing"]:
         raise rpc.Unavailable("Too many sticker favorite operations are active.")
-    if writing and catalog.me is None:
+    if writing and (type(catalog.me) is not int or not 0 < catalog.me < 2**63):
         raise rpc.Unavailable("The original sticker identity is not established. Read favorites first.")
     document = catalog.resolve(p.sticker_id, "d") if writing else None
     if writing:
         identity(document)
+    record = None
+    if writing:
+        record = sticker_writes.Record(plugin, account, client, catalog, plugin.capabilities, method, state)
+        record.reserve()
+        state["writer"] = record
     pool["active"] += 1
     if writing:
         pool["writing"] = True
-    task = asyncio.create_task(perform(plugin, account, client, work, pool, state, p, method, document))
+    try:
+        task = asyncio.create_task(perform(plugin, account, client, work, pool, state, p, method, document))
+    except BaseException:
+        pool["active"] -= 1
+        if writing:
+            pool["writing"] = False
+            record.release()
+        raise
+    if record is not None:
+        record.task = task
     pool["tasks"].add(task)
     def completed(task):
         pool["tasks"].discard(task)

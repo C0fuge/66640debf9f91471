@@ -2,6 +2,8 @@
 
 The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The plugin uses API 1.3.0 and Telethon 1.46.0. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
+Current verified baseline: native68 after full cloud run46384531334 (Telegram1215). The following isolated ordinary pack-management and explicit pack-search methods form candidate native70 and await their complete paired cloud gate; source/tests alone are not verification.
+
 ## Install and check
 
 Run from `plugins/telegram` in a repository checkout with Python 3.12 or newer and uv.
@@ -50,7 +52,9 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | `reactions.unread` | `reactions.list_unread`, `reactions.read` | One bounded oldest-first unread-message ID batch; acknowledged mark-as-read for a whole chat or a verified group/bot forum topic. Confirmed server continuations finish before success; errors/cancellation are never replayed. |
 | `folders` + `folders.matching` | `folders.list` | API 1.3-only complete ordered definitions with typed Default/custom/chatlist semantics. No dynamic roster, native writes, hydration or mutation rights. |
 | `stickers.favorites` | `stickers.favorites`, `stickers.set_favorite` | Complete fresh ordinary favorites; exact issued-document desired Add/Remove, native Bool acknowledgement and fresh postread. No sending, purchase or reference refresh. |
-| `stickers.send` | `stickers.send` | One original-issued ordinary sticker attempt, exact native outgoing confirmation or unknown outcome. No upload, document refresh, resend, purchase or automatic retry. Candidate native68; cloud verification pending. |
+| `stickers.send` | `stickers.send` | One original-issued ordinary sticker attempt, exact native outgoing confirmation or unknown outcome. No upload, document refresh, resend, purchase or automatic retry. Verified in native68/full cloud run46381642328; no live-account experiment. |
+| `stickers.manage` | `stickers.install` | Candidate native69: exact original ordinary pack desired Install/Remove, fresh full pre/post target attestation, Success and Archive accepted with explicit archive-effects warning. No affected-list claim or automatic retry. |
+| `stickers.search` | `stickers.search` | Candidate native70: explicit literal ordinary pack search; complete typed preview validation before local prefix. Issues only opaque p; no document search or cover-document authority. |
 | `stickers` | `stickers.recent`, `stickers.packs`, `stickers.pack`, `stickers.thumb` | Fresh ordinary-sticker catalog, server-order installed packs, complete verified pack documents and explicit static thumbnail reads. Account/runtime-scoped opaque references; no search, sending, management, emoji/mask catalogs or animated playback. |
 
 Entity ranges use UTF-16 units. The handshake lists each supported outbound entity type. Incoming named mentions carry the Telegram user ID. Message and draft events preserve Telegram’s marked peer IDs and forum topic IDs where supplied. Forward attribution, quote entities/offsets, service actions, pin/silent flags, reply counts, TTL and bot/effect IDs retain their known fields. Incoming photos/documents retain kind, dimensions, size, filename, MIME, duration, packed voice waveform, audio title/performer, spoiler and sticker metadata without probing files. Poll snapshots preserve questions, answers, known counts/selection/correctness, quiz explanations and server-reported close dates. Unmapped service action types stay visible as an `other` action with their type name. The new/edit/delete, inbox/outbox read and draft listeners forward the fields they know. A DM deletion can omit the chat ID. Other unimplemented message fields remain absent. The server may report a duplicate random ID without returning the original message after an interrupted send. The plugin requires a matching acknowledgement before reporting success. [Telegram sendMessage](https://core.telegram.org/method/messages.sendMessage) · [Plugin contract](../../docs/plugin-api.md)
@@ -327,7 +331,7 @@ actual deadline. Their dependency-backed cloud verification is pending.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations, three user-list/blocking methods, three lookup/contact-edit methods, two session methods, two read-only bot-command/reply methods, two seen-by/translation reads, two ordinary sticker-favorite methods, one folder definition read and one ordinary sticker send (conditional 68/120), awaiting their combined cloud gates; the 52 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers68/120 after full cloud run46384531334. This isolated candidate implements existing `stickers.install` and `stickers.search` (conditional70/120); their paired cloud verification is pending. The50 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -338,11 +342,89 @@ The registry contains 122 methods: 120 core-to-plugin methods and two host servi
 | Chat settings and folders | Mute fields of `chats.set_flags`, `chats.clear_history`, `chats.leave`, `chats.set_auto_delete`, `chats.reorder_pinned`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
 | Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
 | Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
-| Stickers, GIFs and emoji | `stickers.search`, `stickers.install`, `stickers.clip`, `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
+| Stickers, GIFs and emoji | `stickers.clip`, `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 
 ## Verification boundary
 
-### Ordinary sticker sending (candidate native 68)
+### Explicit ordinary pack search (candidate native 70)
+
+Existing `stickers.search({account_id,query,limit?})` returns PacksResult under its
+actual `stickers.search` capability. Base `stickers` is not an invented extra gate.
+Query is nonempty literal valid UTF-8 up to8192 bytes, never trimmed/normalized;
+omitted/null limit defaults200, explicit integer1..200 only. One native
+SearchStickerSetsRequest(q=literal,hash=0,exclude_featured=False) reads PACKS, not
+SearchStickers/GetStickers, emoji suggestions or documents. No native limit,
+cursor/offset/total or completeness promise is fabricated.
+
+All four actual Covered/MultiCovered/FullCovered/NoCovered variants are validated
+across the full native vector before the requested local prefix. Ordinary set
+kind/identity, cover-document parent links/duplicates, full count/emoji/keyword
+associations, aggregate4096 work, raw/native and projected192KiB budgets are checked
+before public commit. Unknown, NotModified, bad hidden suffix or budget failure
+refuses whole. Covers stage privately for validation; only p set receipts enter the
+account Catalog. Installed observations come from actual installed_date. Preview,
+send and management still require a deliberate exact full pack-detail read.
+
+Search shares the existing actual pack-read one-account/four-plugin pool, captured
+original Account/client/Catalog/public epoch/method caps/known self/query. Fresh
+full GetMe and original controls surround RPC and final Batch commit; no old-self
+cache healing, raw-ID repair, automatic retry, filesystem/network download or
+source relabeling. Active collection mutations block new searches and revoke held
+queries. Shielded actual reads keep their lane through caller loss, deadline,
+stop/disconnect and cancellation-resistant native settlement, including a lost drain
+waiter. Existing installed/detail methods keep their own method-specific gates.
+
+Actual TL codecs/SDK schema tests cover literal query/False/hash0/defaults, all
+covered variants, whole-response suffix/identity/work/budget refusal, p-only output,
+search-only capability, exact p->full detail->explicit preview/send/manage without
+Recent/Favorites, cached self, real mutation revocation, shared four held reads and
+stop/deadline settlement. Local checks are AST/source only; Actions verifies runtime.
+[Native pack search](https://core.telegram.org/method/messages.searchStickerSets)
+
+### Ordinary pack management (candidate native 69)
+
+The existing `stickers.install({account_id,pack_id,installed})` uses `stickers.manage`
+and returns target-only Empty. `true` issues at most one exact
+InstallStickerSet(original InputStickerSetID, archived=False); `false` issues at most
+one UninstallStickerSet, never archive/inverse toggle. A fresh exact full pack may
+attest a no-op. Installation accepts both real Success and Archive results: Telegram
+may archive older installed packs. This result cannot list affected packs and never
+claims no other change. Removal needs exact native BoolTrue. Full hash-zero exact
+pack pre/post validation confirms the target's installed_date observation; install
+also requires nonarchived. Absence from GetAllStickers cannot prove removal.
+
+The original issued p is resolved before the first await; raw numeric IDs, names,
+URLs, reference repair and retries are unsupported. Known original self is checked
+with full fresh GetMe. Every write owns a finite shared negative writer record:
+one per account and four per plugin across favorite/send/install. Existing real
+method pools/tasks remain separate and retained. Admission performs all fallible
+validation before reservation and public invalidation. Busy consumes no receipt.
+Install/favorite mutation rotate the public Catalog epoch and clear its receipt
+map while preserving hard lifecycle liveness, nonce and monotonic issuance sequence.
+Their own writer retains only its captured private TL reference and genuine active
+record; it ignores its own public revocation, never owner/run/caps/self/stop loss.
+
+All public Recent/Favorite/Pack/Batch/thumbnail paths capture their epoch before
+awaiting and check it before reference commit, native/FS adoption and final return.
+Old callbacks cannot re-publish after mutation. Private pre/post staging never
+issues public receipts. New reads/thumbs refuse during an actual collection write.
+Send shares cross-write exclusion but does not itself rotate public observations.
+Caller loss, timeout and stop signal cancellation without releasing real lanes
+until actual settlement; disconnected/revoked tasks are drained even when a waiter
+is lost. Already-published private files are not invented cleanup permission.
+After possible dispatch, malformed/lost acknowledgement, postread or control loss
+is unknown/retry_safe:false unless a trusted definite refusal is proved. There is
+no auto-unarchive, receipt replay, optimistic installed cache patch or auto-refresh.
+
+Tests exercise actual pinned TL/SDK NDJSON, Success/Archive/Bool receipts, fresh
+true/false no-ops, archive vs uninstall, exact p/self/prepost, all three cross-write
+orderings, old read/Batch/thumb queue/download/fsync fences, four retained jobs,
+lost callers/stop waiters/repeated cancellation and actual deadline settlement.
+Only source/AST checks run locally; candidate verification remains in Actions.
+[Install/archive semantics](https://core.telegram.org/api/stickers#installing-stickersets)
+
+
+### Ordinary sticker sending (verified native 68)
 
 `stickers.send` resolves only an original account Catalog document receipt before
 its first await. It performs one `messages.SendMediaRequest` using that exact

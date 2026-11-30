@@ -12,7 +12,7 @@ import { BlockedUsersPanel } from "./components/profiles/BlockedUsersPanel";
 import { ContactLookupPanel,lookupAvailable } from "./components/profiles/ContactLookupPanel";
 import { AccountSessionsPanel,sessionsAvailable } from "./components/accounts/AccountSessionsPanel";
 import { stickerCapability } from "./components/accounts/stickerChoices";
-import { StickerPacksPanel } from "./components/accounts/StickerPacksPanel";
+import { StickerPacksPanel,packsAvailable } from "./components/accounts/StickerPacksPanel";
 import { StickerReceiptHistoryPanel } from "./components/accounts/StickerReceiptHistoryPanel";
 import { StickerChoicesPanel,stickersAvailable } from "./components/accounts/StickerChoicesPanel";
 import { TopicPicker } from "./components/thread/TopicPicker";
@@ -176,7 +176,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
               onClick={()=>setPanel({kind:"sessions",id:account.accountId})} aria-label={t("Sessions")}><UserRound size={17}/>{t("Sessions")}</button>}
             {(stickerCapability(platform,"stickers")||stickerCapability(platform,"stickers.favorites"))&&typeof client.listStickerChoices==="function"&&<button disabled={!!error||!stickersAvailable(account,platform)}
               onClick={()=>setPanel({kind:"stickers",id:account.accountId})} aria-label={t("Stickers")}><Star size={17}/>{t("Stickers")}</button>}
-            {stickerCapability(platform,"stickers")&&typeof client.listInstalledStickerPacks==="function"&&typeof client.getStickerPackChoices==="function"&&<button disabled={!!error||!stickersAvailable(account,platform)}
+            {(stickerCapability(platform,"stickers")||stickerCapability(platform,"stickers.search"))&&typeof client.listInstalledStickerPacks==="function"&&typeof client.getStickerPackChoices==="function"&&<button disabled={!!error||!packsAvailable(account,platform)}
               onClick={()=>setPanel({kind:"packs",id:account.accountId})} aria-label={t("Sticker packs")}><Star size={17}/>{t("Sticker packs")}</button>}
             {account.enabled && account.phase === "running" && account.state === "auth_required" && supportsSignIn(platform) &&
               <button disabled={!!error} onClick={() => setPanel({ kind: "auth", id: account.accountId })}><LogIn size={17} />{t("Sign in")}</button>}
@@ -227,7 +227,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     {account&&platform&&panel?.kind==="stickers"&&panel.id===accountId&&<StickerChoicesPanel key={`stickers:${accountId}`} client={client} account={account} plugin={platform}
       available={!error&&stickersAvailable(account,platform)} close={closePanel}/>}
     {account&&platform&&panel?.kind==="packs"&&panel.id===accountId&&<StickerPacksPanel key={`packs:${accountId}`} client={client} account={account} plugin={platform}
-      available={!error&&stickersAvailable(account,platform)} close={closePanel}/>}
+      available={!error&&packsAvailable(account,platform)} close={closePanel}/>}
     {account&&panel?.kind==="stickerHistory"&&panel.id===accountId&&<StickerReceiptHistoryPanel key={`stickerHistory:${accountId}`} client={client} account={account}
       available={!error} close={closePanel}/>}
     {account && platform && panel?.kind === "auth" && panel.id === accountId &&

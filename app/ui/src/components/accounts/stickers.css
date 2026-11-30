@@ -11,3 +11,7 @@
 .sticker-static-preview { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--border); }
 .sticker-static-preview img { display: block; max-width: 100%; max-height: min(45vh,360px); width: auto; height: auto; margin: 10px auto; object-fit: contain; }
 .sticker-static-preview h3,.sticker-choice-list h3 { overflow-wrap: anywhere; }
+
+.pack-sources { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.pack-sources button[aria-pressed="true"] { color: var(--accent-text); border-color: var(--accent-text); }
+.pack-search-form { margin: 12px 0; }

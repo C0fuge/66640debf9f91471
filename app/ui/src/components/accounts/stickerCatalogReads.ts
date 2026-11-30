@@ -13,18 +13,18 @@ function createReads(){
   };
 }
 export function watchStickerCatalog(client:CoreClient,accountId:string,session:{invalidate:()=>void;favoriteChanged?:()=>void},changed:()=>void,
-  available:()=>boolean,invalidated:()=>void=()=>{},favoriteSensitive=false){
-  let disposed=false,watching=false,failed=false,stop:(()=>void)|undefined;
+  available:()=>boolean,invalidated:()=>void=()=>{},favoriteSensitive=false,hardInvalidated:()=>void=()=>{}){
+  let disposed=false,watching=false,failed=false,origin=0,stop:(()=>void)|undefined;
   const unwork=stickerCatalogReads(client).subscribe(changed);
-  const unfavorite=favoriteSensitive?stickerWork(client).subscribe((id,write)=>{if(!disposed&&write&&id===accountId){invalidated();if(session.favoriteChanged)session.favoriteChanged();else session.invalidate();changed();}}):()=>{};
+  const unfavorite=favoriteSensitive?stickerWork(client).subscribe((id,write)=>{if(!disposed&&id===accountId){if(write){invalidated();if(session.favoriteChanged)session.favoriteChanged();else session.invalidate();}changed();}}):()=>{};
   void(async()=>{try{const unsubscribe=await client.subscribe(change=>{
     if(!disposed&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===accountId)){
-      invalidated();session.invalidate();changed();
+      ++origin;hardInvalidated();invalidated();session.invalidate();changed();
     }
   });if(disposed){unsubscribe();return;}stop=unsubscribe;watching=true;changed();}
-  catch{if(!disposed){failed=true;session.invalidate();changed();}}})();
-  return {snapshot:()=>({watching,failed}),current:()=>!disposed&&watching&&available(),
+  catch{if(!disposed){failed=true;hardInvalidated();session.invalidate();changed();}}})();
+  return {snapshot:()=>({watching,failed}),origin(){const captured=origin;return()=>!disposed&&watching&&available()&&captured===origin;},current:()=>!disposed&&watching&&available(),
     async run(read:()=>Promise<void>){if(disposed||!watching||!available())return;const pending=read();changed();await pending;changed();},
-    dispose(){disposed=true;watching=false;invalidated();session.invalidate();stop?.();unwork();unfavorite();},
+    dispose(){++origin;hardInvalidated();disposed=true;watching=false;invalidated();session.invalidate();stop?.();unwork();unfavorite();},
   };
 }

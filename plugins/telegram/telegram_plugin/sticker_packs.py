@@ -6,7 +6,7 @@ from contact_hub_sdk import errors as rpc
 from contact_hub_sdk.registry import METHODS
 from telethon import types as tl
 
-from . import stickers
+from . import stickers, sticker_writes, sticker_search
 from .self_identity import fresh_self_peer
 from .session import translated
 
@@ -37,9 +37,9 @@ class Guard:
                 or self.account.data.get("sticker_pack_work") is not self.work
                 or self.account.data.get("sticker_pack_ready", True) is not True
                 or self.account.data.get("sticker_catalog") is not self.catalog or self.catalog.me != self.me
-                or self.plugin.capabilities is not self.caps or self.caps.get("stickers") is not True):
+                or self.plugin.capabilities is not self.caps or self.caps.get(METHODS[self.work["method"]].capability) is not True):
             raise rpc.Unavailable("This sticker pack belongs to an unavailable account run.")
-        self.catalog.check()
+        self.catalog.check_public(self.work["epoch"])
         if monotonic() >= self.state["deadline"]:
             raise rpc.RpcTimeout()
         if self.state["cancelled"]:
@@ -71,10 +71,12 @@ async def perform(guard, pool, method, reference):
     try:
         async with asyncio.timeout(METHODS[method].timeout_seconds):
             await guard.self_identity()
-            if reference is None:
-                result = await stickers.packs(guard.account, guard, state=guard.catalog, check=guard.check)
+            if method == "stickers.search":
+                result = await sticker_search.search(guard)
+            elif reference is None:
+                result = await stickers.packs(guard.account, guard, state=guard.catalog, check=guard.check, epoch=guard.work["epoch"])
             else:
-                result = await stickers.pack_reference(guard.catalog, guard, reference, check=guard.check)
+                result = await stickers.pack_reference(guard.catalog, guard, reference, check=guard.check, epoch=guard.work["epoch"])
             guard.check()
             return result
     except (Exception, asyncio.CancelledError) as error:
@@ -88,6 +90,8 @@ async def perform(guard, pool, method, reference):
 async def invoke(plugin, account, client, params, method):
     if params.account_id != account.id:
         raise rpc.InvalidParams(field="account_id")
+    query, limit = sticker_search.params(params.query, params.limit) if method == "stickers.search" else (None, None)
+    sticker_writes.readable(plugin, account)
     catalog = account.data.get("sticker_catalog")
     if catalog is None or type(catalog.me) is not int or not 0 < catalog.me < 2**63:
         raise rpc.Unavailable("The original sticker identity is unknown.")
@@ -106,7 +110,8 @@ async def invoke(plugin, account, client, params, method):
         if not isinstance(reference, tl.InputStickerSetID):
             raise rpc.Internal("The sticker pack reference is invalid.")
     state = {"cancelled": False, "deadline": monotonic() + METHODS[method].timeout_seconds}
-    work = {"client": client, "catalog": catalog, "caps": plugin.capabilities, "me": catalog.me, "state": state}
+    work = {"client": client, "catalog": catalog, "caps": plugin.capabilities, "me": catalog.me, "state": state, "epoch": catalog.public_epoch(),
+            "method": method, "query": query, "limit": limit}
     account.data["sticker_pack_work"] = work
     guard = Guard(plugin, account, client, work)
     guard.check()

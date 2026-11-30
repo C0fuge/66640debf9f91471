@@ -163,7 +163,8 @@
     kind = 'image'; mediaError = 0; coreError = 'none';
     await at('thumbnail_list');
     const choices = await request('listStickerChoices', { accountId: thumbnailRecipe.accountId, source: 'recent' });
-    check(Object.keys(choices).length === 7 && choices.sendContext === null && choices.actionContext === null && typeof choices.previewContext === 'string');
+    check(Object.keys(choices).length === 8 && choices.sendContext === null && choices.actionContext === null && typeof choices.previewContext === 'string'
+      && (choices.choicePackContext === null || typeof choices.choicePackContext === 'string'));
     check(choices.items.length === 1 && Object.keys(choices.items[0]).length === 5 && choices.items[0].format === 'animated');
     await at('thumbnail_open');
     const thumbnail = await request('openStickerThumbnail', { accountId: thumbnailRecipe.accountId,

@@ -8,7 +8,7 @@ from contact_hub_sdk import errors as rpc, types as dto
 from contact_hub_sdk.registry import METHODS
 from telethon import errors as tg, functions, types as tl, utils
 
-from . import stickers, topics, topic_manage
+from . import stickers, topics, topic_manage, sticker_writes
 from .bot_replies import bounded
 from .mapping import identifier, message, resolve_chat
 from .session import translated
@@ -70,7 +70,9 @@ class Guard:
                 or self.account.data.get("sticker_catalog") is not self.catalog or self.catalog.me != self.me
                 or self.plugin.capabilities is not self.work["caps"] or self.work["caps"].get("stickers.send") is not True):
             raise rpc.Unavailable("This sticker attempt belongs to an unavailable account run.")
-        self.catalog.check()
+        self.catalog.check_public(self.state["epoch"])
+        if self.state.get("writer") is not None:
+            self.state["writer"].check()
         if monotonic() >= self.state["deadline"]:
             raise rpc.RpcTimeout()
         if self.state["cancelled"]:
@@ -274,6 +276,7 @@ async def perform(guard, pool, p, document):
         raise failure from None
     finally:
         pool["accounts"].discard(guard.account_id)
+        guard.state["writer"].release()
 
 
 async def invoke(plugin, account, client, p):
@@ -295,6 +298,7 @@ async def invoke(plugin, account, client, p):
         plugin._sticker_send_pool = pool
     if account.id in pool["accounts"] or len(pool["accounts"]) >= 4:
         raise rpc.Unavailable("Too many sticker send attempts are active.")
+    sticker_writes.available(plugin, account)
     document = catalog.resolve(p.sticker_id, "d")
     if not isinstance(document, tl.Document):
         raise fail()
@@ -304,13 +308,22 @@ async def invoke(plugin, account, client, p):
             or work["caps"] is not plugin.capabilities or work["me"] != catalog.me):
         work = {"client": client, "catalog": catalog, "caps": plugin.capabilities, "me": catalog.me}
         account.data["sticker_send_work"] = work
-    state = {"cancelled": False, "dispatched": False, "deadline": monotonic() + METHODS["stickers.send"].timeout_seconds}
+    state = {"epoch": catalog.public_epoch(), "cancelled": False, "dispatched": False, "deadline": monotonic() + METHODS["stickers.send"].timeout_seconds}
     work["state"] = state
     guard = Guard(plugin, account, client, work, state)
     guard.check()
     owned = account.data.setdefault("sticker_send_tasks", set())
+    record = sticker_writes.Record(plugin, account, client, catalog, plugin.capabilities, "stickers.send", state)
+    record.reserve()
+    state["writer"] = record
     pool["accounts"].add(account.id)
-    task = asyncio.create_task(perform(guard, pool, p, document))
+    try:
+        task = asyncio.create_task(perform(guard, pool, p, document))
+    except BaseException:
+        pool["accounts"].discard(account.id)
+        record.release()
+        raise
+    record.task = task
     pool["tasks"].add(task)
     owned.add(task)
     def completed(task):

@@ -20,6 +20,7 @@ struct OwnerFence {owner:Arc<AccountStorageObservation>,stamp:String}
 pub(super) struct Controls {service:Option<String>,entries:BTreeMap<String,SendProof>,attempts:BTreeMap<(String,String),Attempt>,owners:BTreeMap<String,OwnerFence>,writing:BTreeSet<String>}
 impl Default for Controls {fn default()->Self {Self {service:sticker_favorites::token(),entries:BTreeMap::new(),attempts:BTreeMap::new(),owners:BTreeMap::new(),writing:BTreeSet::new()}}}
 impl Controls {
+    pub(super) fn writing(&self,account:&str)->bool {self.writing.contains(account)}
     pub(super) fn close(&mut self){self.entries.clear();}
     fn lookup_owner(&self,account:&str,context:&str)->std::result::Result<Option<Arc<AccountStorageObservation>>,()> {
         let mut parts=context.split('.');let service=parts.next();
@@ -85,6 +86,8 @@ impl Service {
         if state.closed{return Err(Failure::Unavailable);}
             let slot=self.slots.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;
             let life=Arc::new(Life {_slot:slot,_directory:self.directory.clone()});
+            // The state admission mutex serializes this reciprocal negative fence.
+            let catalog_writing=self.sticker_favorites.lock().unwrap_or_else(|e|e.into_inner()).writing(&id.account);
             let mut controls=self.sticker_sends.lock().unwrap_or_else(|e|e.into_inner());
             // Recheck under the same admission reservation; concurrent identical keys never create another worker.
             if controls.lookup_owner(&id.account,&intent.send_context).is_err(){return value(Receipt::unknown(&id.key));}
@@ -95,7 +98,7 @@ impl Service {
                 controls.entries.get(&intent.send_context).cloned().filter(|p|p.proof.expires>Instant::now())
             }else{None};
             if let Some(proof)=&proof {
-                if controls.writing.contains(&id.account){return Err(Failure::Conflict);}
+                if controls.writing.contains(&id.account)||catalog_writing{return Err(Failure::Conflict);}
                 proof.proof.original.current(self)?;
                 if proof.target!= (SendTarget {thread:intent.thread.clone(),reply_to:intent.reply_to.clone()})||!proof.proof.issued.contains_key(&intent.sticker_id)||proof.proof.original.flight.me.is_none(){return Err(Failure::Conflict);}
                 proof.proof.original.flight.require("stickers.send",&json!({"account_id":id.account,"chat_id":intent.thread.chat_id,"sticker_id":intent.sticker_id}))?;

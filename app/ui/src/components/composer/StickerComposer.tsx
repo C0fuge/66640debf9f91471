@@ -1,7 +1,7 @@
 import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState } from "react";
 import type { AccountSummary,ChatSummary,CoreClient,PluginSummary,ReplySelection,StickerChoice,StickerSendIntent,StickerSendReceipt,StickerSendTarget } from "../../core";
 import { useLocale } from "../../i18n";
-import { StickerPacksPanel } from "../accounts/StickerPacksPanel";
+import { StickerPacksPanel,packsAvailable } from "../accounts/StickerPacksPanel";
 import { StickerChoicesPanel,stickersAvailable } from "../accounts/StickerChoicesPanel";
 import { stickerCapability } from "../accounts/stickerChoices";
 import { failureText,threadId } from "../thread/shared";
@@ -77,11 +77,11 @@ export function StickerComposer({client,chat,account,plugin,reply}:{client:CoreC
   if(!available&&!records.length&&!state.busy)return null;
   return <div className="composer-stickers">
     <button type="button" disabled={!available||!watching||state.busy} onClick={event=>open("choices",event.currentTarget)}>{t("Choose a sticker to send")}</button>
-    {plugin&&stickerCapability(plugin,"stickers")&&typeof client.listInstalledStickerPacks==="function"&&typeof client.getStickerPackChoices==="function"&&<button type="button" disabled={!available||!watching||state.busy} onClick={event=>open("packs",event.currentTarget)}>{t("Choose from sticker packs")}</button>}
+    {plugin&&(stickerCapability(plugin,"stickers")||stickerCapability(plugin,"stickers.search"))&&typeof client.listInstalledStickerPacks==="function"&&typeof client.getStickerPackChoices==="function"&&<button type="button" disabled={!available||!watching||state.busy} onClick={event=>open("packs",event.currentTarget)}>{t("Choose from sticker packs")}</button>}
     {watchFailed&&<p role="status">{t("Could not watch sticker sends. Reopen this conversation.")}</p>}
     {notice&&<p role="status">{renderNotice(notice)}</p>}{state.busy&&!records.length&&<p role="status">{t("A sticker admission is still pending for this account.")}</p>}
     {!selection&&receipt}
-    {selection&&account&&plugin&&<Catalog client={client} account={account} plugin={plugin} available={stickersAvailable(account,plugin)} close={close}
+    {selection&&account&&plugin&&<Catalog client={client} account={account} plugin={plugin} available={selection.catalog==="packs"?packsAvailable(account,plugin):stickersAvailable(account,plugin)} close={close}
       send={{target:selection.target,available,busy,invalidate:invalidateConfirmation,choose,content:<>
         {confirmation&&<section ref={confirmationGroup} className="sticker-send-confirmation" role="group" aria-label={t("Confirm sticker send")}>
           <h3>{t("Send this sticker to the selected conversation?")}</h3><p dir="auto">{account.label||t("Selected account")} · {plugin.name||t("Messenger")}</p>
