@@ -17,7 +17,7 @@ CREATE TABLE sticker_send (
  CHECK((phase='sent' AND message_id IS NOT NULL AND length(message_id) BETWEEN 1 AND 256 AND error_code IS NULL)
  OR (phase IN ('queued','sending') AND message_id IS NULL AND error_code IS NULL)
  OR (phase='refused' AND message_id IS NULL AND error_code IS NOT NULL AND error_code!='outcomeUnknown')
- OR (phase='unknown' AND message_id IS NULL AND error_code='outcomeUnknown'))
+ OR (phase='unknown' AND message_id IS NULL AND error_code IS NOT NULL AND error_code='outcomeUnknown'))
 ) STRICT;
 CREATE TRIGGER sticker_send_identity BEFORE UPDATE OF id,account_id,request_key,proof_hash,intent_hash,plugin_id,account_created_at,target_json,created_at ON sticker_send
 BEGIN SELECT RAISE(ABORT,'Sticker admission identity is immutable'); END;

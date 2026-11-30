@@ -21,3 +21,26 @@ fn cold_recovery_refuses_queued_marks_sending_unknown_and_never_requeues_termina
     let db=Db::open_in_memory().unwrap();seed(&db);let first=row("one");let second=row("two");insert_sticker_send(db.conn(),&first).unwrap();insert_sticker_send(db.conn(),&second).unwrap();transition_sticker_send(db.conn(),&second.id,"queued","sending",None,None).unwrap();recover_sticker_sends(db.conn()).unwrap();
     let a=get_sticker_send(db.conn(),"owner","one").unwrap().unwrap();let b=get_sticker_send(db.conn(),"owner","two").unwrap().unwrap();assert_eq!((a.phase.as_str(),a.error_code.as_deref()),("refused",Some("unavailable")));assert_eq!((b.phase.as_str(),b.error_code.as_deref()),("unknown",Some("outcomeUnknown")));recover_sticker_sends(db.conn()).unwrap();assert_eq!(get_sticker_send(db.conn(),"owner","two").unwrap().unwrap().phase,"unknown");
 }
+
+#[test]
+fn every_phase_requires_its_exact_nullable_evidence_on_actual_insert() {
+    let db=Db::open_in_memory().unwrap();seed(&db);let mut index=0;
+    for phase in ["queued","sending","sent","refused","unknown"] {
+        for message in [None,Some("42")] {
+            for error in [None,Some("unavailable"),Some("outcomeUnknown")] {
+                index+=1;
+                let valid=match phase {
+                    "queued"|"sending"=>message.is_none()&&error.is_none(),
+                    "sent"=>message.is_some()&&error.is_none(),
+                    "refused"=>message.is_none()&&error==Some("unavailable"),
+                    "unknown"=>message.is_none()&&error==Some("outcomeUnknown"),
+                    _=>unreachable!(),
+                };
+                let accepted=db.conn().execute("INSERT INTO sticker_send(id,account_id,request_key,proof_hash,intent_hash,plugin_id,account_created_at,target_json,phase,message_id,error_code,created_at,updated_at) VALUES(?1,'owner',?2,zeroblob(32),zeroblob(32),'fixture',11,'{}',?3,?4,?5,12,12)",
+                    rusqlite::params![format!("{index:032x}"),format!("case-{index}"),phase,message,error]).is_ok();
+                assert_eq!(accepted,valid,"phase={phase} message={message:?} error={error:?}");
+            }
+        }
+    }
+    assert_eq!(db.conn().query_row("SELECT count(*) FROM sticker_send",[],|r|r.get::<_,i64>(0)).unwrap(),5);
+}
