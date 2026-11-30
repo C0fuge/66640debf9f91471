@@ -264,7 +264,7 @@ pub fn historical_destination(conn:&Connection,account:&str,raw:&str)->Result<Hi
             conn.query_row("SELECT id,created_at,is_gone FROM topic WHERE conversation_id=?1 AND topic_id=?2",rusqlite::params![target.chat.id,t.remote],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,bool>(2)?))).optional().map_err(ch_db::Error::from)?.is_some_and(|(id,birth,gone)|id==t.id&&birth==t.birth&&!gone)
         }else{true}}else{false};
         if matches&&topic_matches {
-            if row.get::<_,Option<i64>>(4).map_err(ch_db::Error::from)?.is_some_and(|bytes|bytes<0||bytes>4096){return Err(conflict());}
+            if row.get::<_,Option<i64>>(4).map_err(ch_db::Error::from)?.is_some_and(|bytes|!(0..=4096).contains(&bytes)){return Err(conflict());}
             title=row.get(5).map_err(ch_db::Error::from)?;
         }
     }
