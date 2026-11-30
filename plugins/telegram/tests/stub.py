@@ -208,7 +208,8 @@ class Stub:
             user = copy.deepcopy(self.contact_users[17])
             if self.mode == 51: user.phone = None
             return tl.contacts.ResolvedPeer(tl.PeerUser(17),[],[user])
-        if isinstance(req,functions.users.GetUsersRequest):
+        if 50 <= self.mode <= 56 and isinstance(req,functions.users.GetUsersRequest):
+            # Contact-edit fixtures must not shadow the existing forum-bot reader.
             assert len(req.id) == 1 and isinstance(req.id[0],tl.InputUser)
             uid = req.id[0].user_id
             return [copy.deepcopy(self.contact_users.get(uid,tl.User(uid,first_name="Observed",last_name="Name",phone="19995550000",contact=False)))]

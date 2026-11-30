@@ -12,6 +12,8 @@ struct Record {
     id: Option<i64>,
     identity: Option<StageIdentity>,
     dispatched: bool,
+    #[cfg(test)]
+    dispatch_checks: usize,
     native:Option<crate::outbox::NativeSourceObservation>,
     retiring:bool,
     deferred:Option<(i64,std::time::Instant)>,
@@ -91,6 +93,12 @@ impl OwnerBarriers {
         if state.stopped {return Err(Error::Closed);}
         let stage=state.records.iter().find_map(|(stage,record)|record.identity.as_ref()
             .filter(|identity|identity.manifest().client_id==client).map(|_|stage.clone())).ok_or(Error::Conflict)?;
+        #[cfg(test)]
+        if let Some(record)=state.records.get_mut(&stage) {record.dispatch_checks+=1;}
+        // Publication precedes consuming/dropping the actual admission claim.
+        // A worker already running for this account must not burn its one
+        // native selection while that same claim still owns the stage flock.
+        if state.pending.contains_key(&stage) {return Err(Error::Busy);}
         let record=state.records.get(&stage).ok_or(Error::Conflict)?;
         if record.dispatched || record.native.is_some() || record.retiring || record.owner.is_revoked() || state.closing.contains_key(record.owner.namespace()) {
             return Err(Error::Busy);
@@ -184,6 +192,13 @@ impl OwnerBarriers {
     }
     #[cfg(test)]
     pub(crate) fn closing_count(&self) -> usize { self.0.lock().unwrap().closing.len() }
+    #[cfg(test)]
+    pub(crate) fn dispatch_state_for_test(&self,client:&str)->Option<(bool,usize)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).records.values()
+            .find(|record|record.identity.as_ref().is_some_and(|identity|identity.manifest().client_id==client))
+            .map(|record|(record.dispatched,record.dispatch_checks))
+    }
+
 }
 
 fn file_input(method: &str, params: &serde_json::Value) -> bool {
@@ -292,13 +307,13 @@ impl Reservation {
             }
             return Err(Error::Conflict);
         }
-        state.records.insert(self.stage.clone(),Record {owner:self.owner.clone(),id:Some(id),identity:Some(identity),dispatched:false,native:None,retiring:false,deferred:None});
+        state.records.insert(self.stage.clone(),Record {owner:self.owner.clone(),id:Some(id),identity:Some(identity),dispatched:false,#[cfg(test)] dispatch_checks:0,native:None,retiring:false,deferred:None});
         self.settled=true;Ok(())
     }
     pub(crate) fn quarantine(&mut self,identity:Option<StageIdentity>) {
         if let Some(shared)=self.state.upgrade() {
             shared.lock().unwrap_or_else(PoisonError::into_inner).records.entry(self.stage.clone())
-                .or_insert_with(||Record {owner:self.owner.clone(),id:None,identity,dispatched:true,native:None,retiring:false,deferred:None});
+                .or_insert_with(||Record {owner:self.owner.clone(),id:None,identity,dispatched:true,#[cfg(test)] dispatch_checks:0,native:None,retiring:false,deferred:None});
             self.settled=true;
         }
     }
@@ -311,7 +326,7 @@ impl Drop for Reservation {
             let mut state=shared.lock().unwrap_or_else(PoisonError::into_inner);
             if !self.settled {
                 state.records.entry(self.stage.clone()).or_insert_with(||Record {
-                    owner:self.owner.clone(),id:None,identity:None,dispatched:true,native:None,retiring:false,deferred:None,
+                    owner:self.owner.clone(),id:None,identity:None,dispatched:true,#[cfg(test)] dispatch_checks:0,native:None,retiring:false,deferred:None,
                 });
             }
             if state.pending.get(&self.stage)==Some(&self.owner) { state.pending.remove(&self.stage); }

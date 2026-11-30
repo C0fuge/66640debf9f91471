@@ -241,3 +241,68 @@ async fn old_sent_history_never_opens_a_same_name_replacement_or_restores_cleanu
  assert_eq!(std::fs::read(f.temp.path().join("wire.events")).unwrap(),wire);
  outbox.shutdown().await;cold.shutdown().await;drop(cold);f.close().await;
 }
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn published_source_waits_for_actual_admission_claim_drop_before_existing_worker_selects_it() {
+ use std::sync::atomic::{AtomicUsize,Ordering};
+ use tokio::sync::Notify;
+ let f=Fixture::with_mode(true,Some("cycles")).await;let directory=bound(&f).await;
+ let legacy:Manifest=serde_json::from_slice(&std::fs::read(f.stage().join("manifest.json")).unwrap()).unwrap();
+ let stage="22222222222222222222222222222222";
+ let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
+ f.core.stage_publisher().copy(binding,crate::managed_stage::CopyDescription {stage_id:stage.into(),scope:legacy.scope,
+  created:1,name:"second.bin".into(),size:15,limit:1024},memory_copy(b"synthetic bytes"),|_|Ok(())).await.unwrap();
+ // This genuine reader vetoes GC without pretending any source descriptor shut.
+ let readers=f.core.stage_mutations().read_scope().unwrap();let held=std::fs::File::open(f.stage().join("bytes")).unwrap();
+ let first=f.outbox.enqueue_managed_file_checked(f.claim().await).await.unwrap();wait_native_state(&f,first.id,OutboxState::Sent).await;
+ tokio::time::timeout(Duration::from_secs(5),async {
+  loop {
+   let active={let inflight=f.outbox.inner.inflight.lock().unwrap();inflight.contains_key(&first.client_id)};
+   if !active {break;}tokio::task::yield_now().await;
+  }
+ }).await.unwrap();
+ let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
+ let claim=VerifiedStageBinding::verify_ready(&binding,stage,1024,|_|Ok(())).unwrap()
+  .claim(Intent {caption:"second exact native send".into(),as_file:true,spoiler:false}).unwrap();drop(binding);
+ let client=claim.manifest().client_id.clone();
+ let (release,paused,entered)=pause("committed");
+ let idle=Arc::new(AtomicUsize::new(0));let idle_work=idle.clone();let wake=Arc::new(Notify::new());let wake_work=wake.clone();
+ *f.outbox.inner.managed_checkpoint.lock().unwrap()=Some(Arc::new(move|phase| {
+  if phase=="worker-idle" {idle_work.fetch_add(1,Ordering::Release);wake_work.notify_one();}
+  paused(phase);
+ }));
+ let outbox=f.outbox.clone();let caller=tokio::spawn(async move{outbox.enqueue_managed_file_checked(claim).await});
+ tokio::time::timeout(Duration::from_secs(5),entered).await.unwrap().unwrap();
+ // FULL admission and registry publication exist, but the SAME real claim is
+ // still paused before consume. A fresh actual verifier must contend on flock.
+ let expected={let db=f.core.open_db().unwrap();let raw:String=db.conn().query_row(
+  "SELECT fingerprint_json FROM managed_source WHERE client_id=?1",[&client],|row|row.get(0)).unwrap();
+  crate::managed_stage::StageIdentity::from_persisted_json(&raw).unwrap()};
+ let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
+ assert!(matches!(VerifiedStageBinding::check_retained(&binding,&expected,|_|Ok(())),Err(Error::Busy)));
+ assert!(matches!(VerifiedStageBinding::verify_ready(&binding,stage,1024,|_|Ok(())),Err(Error::Busy)));drop(binding);
+ let second=f.outbox.get_by_client_id(&client).unwrap().unwrap();assert_eq!(f.core.managed_sources().census().0,1);
+ // Force TWO real scheduler passes. Even if the first idle callback belonged to
+ // a pass begun before publication, every pass following it sees the new row.
+ for _ in 0..2 {
+  let target=idle.load(Ordering::Acquire)+1;f.outbox.start_account("owner").unwrap();
+  tokio::time::timeout(Duration::from_secs(5),async {
+   loop {let notified=wake.notified();if idle.load(Ordering::Acquire)>=target {break;}notified.await;}
+  }).await.unwrap();
+ }
+ // This is a test-only observation of actual selection metadata, not a reader
+ // closure certificate. It catches premature take_dispatch synchronously,
+ // without racing the later local-failure transaction or native task polling.
+ let (dispatched,checks)=f.core.managed_sources().owner_barriers().dispatch_state_for_test(&client).unwrap();
+ assert!(!dispatched);assert!(checks>0,"the actual worker must inspect this published source");
+ let parked=f.outbox.get(second.id).unwrap();assert_eq!(parked.state,OutboxState::Queued);assert_eq!(parked.attempts,0);assert!(parked.last_error.is_none());
+ assert_eq!(f.count("managed_dispatch"),1);assert_eq!(std::fs::read_to_string(f.temp.path().join("wire.events")).unwrap().lines().count(),1);
+ release.release();let admitted=tokio::time::timeout(Duration::from_secs(5),caller).await.unwrap().unwrap().unwrap();
+ *f.outbox.inner.managed_checkpoint.lock().unwrap()=None;
+ assert_eq!(admitted.id,second.id);wait_native_state(&f,second.id,OutboxState::Sent).await;
+ assert_eq!(f.count("managed_dispatch"),2);assert_eq!(f.count("managed_source"),2);assert_eq!(f.count("managed_sent_receipt"),2);
+ assert_eq!(std::fs::read_to_string(f.temp.path().join("wire.events")).unwrap().lines().count(),2);
+ drop(held);drop(readers);cleaned(&f,STAGE).await;cleaned(&f,stage).await;
+ assert_eq!(f.count("managed_source"),0);assert_eq!(f.count("managed_dispatch"),0);assert_eq!(f.count("managed_sent_receipt"),2);assert_eq!(f.count("message"),2);
+ f.close().await;drop(directory);
+}
