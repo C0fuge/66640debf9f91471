@@ -22,12 +22,14 @@ pub(crate) struct Service {
     topic_cursors:Mutex<topic_picker::Cursors>,
     user_controls:Arc<Mutex<contacts_controls::Registry>>,
     account_sessions:Arc<Mutex<account_sessions::Controls>>,
+    sticker_favorites:Arc<Mutex<sticker_favorites::Controls>>,
     bot_reads:Arc<Mutex<contacts_controls::bot_reads::Controls>>,
     topic_actions:Arc<Mutex<topic_management::Actions>>,
     cache_sessions:Arc<Mutex<cache_search::Sessions>>,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    StickerFavorite(Box<sticker_favorites::Job>),
     MessageExtra(Box<contacts_controls::bot_reads::message_extras::Job>),
     BotRead(Box<contacts_controls::bot_reads::Job>),
     AccountSessions(Box<account_sessions::Job>),
@@ -85,7 +87,7 @@ fn previews(scope:&Thread,messages:Vec<ch_protocol::dto::Message>)->Result<Vec<V
 impl Service {
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>)->Arc<Self> {
         Arc::new(Self {core,db,directory,slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),topic_actions:Arc::default(),
-            cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),bot_reads:Arc::default(),history,replies,
+            cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),sticker_favorites:Arc::default(),bot_reads:Arc::default(),history,replies,
             #[cfg(test)] checkpoint:Arc::default()})
     }
     pub(crate) fn close(&self) {
@@ -95,6 +97,7 @@ impl Service {
         self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.user_controls.lock().unwrap_or_else(|e|e.into_inner()).close();
         self.account_sessions.lock().unwrap_or_else(|e|e.into_inner()).close();
+        self.sticker_favorites.lock().unwrap_or_else(|e|e.into_inner()).close();
         self.bot_reads.lock().unwrap_or_else(|e|e.into_inner()).close();
     }
     pub(crate) async fn drain(&self) {
@@ -119,6 +122,7 @@ impl Service {
             let job=match job {
                 Job::BotRead(job)=>Job::BotRead(Box::new(job.admit(self)?)),
                 Job::AccountSessions(job)=>Job::AccountSessions(Box::new(job.admit(self)?)),
+                Job::StickerFavorite(job)=>Job::StickerFavorite(Box::new(job.admit(self)?)),
                 Job::ContactControl(job)=>Job::ContactControl(Box::new(job.admit(self)?)),
                 Job::UserControl(job)=>Job::UserControl(Box::new(job.admit(self)?)),
                 Job::TopicAction(action)=>Job::TopicAction(Box::new(action.admit(self.topic_actions.clone())?)),
@@ -131,6 +135,7 @@ impl Service {
                     Job::MessageExtra(job)=>service.message_extra_work(*job,life).await,
                     Job::BotRead(job)=>service.bot_read_work(*job,life).await,
                     Job::AccountSessions(job)=>service.account_sessions_work(*job,life).await,
+                    Job::StickerFavorite(job)=>service.sticker_favorite_work(*job,life).await,
                     Job::ContactControl(job)=>service.contact_work(*job,life).await,
                     Job::UserControl(job)=>service.user_control_work(*job,life).await,
                     Job::OrdinaryAction(action)=>service.ordinary_work(*action,life).await,
@@ -280,3 +285,7 @@ pub(crate) use contacts_controls::contact_management::Change as ContactChange;
 mod account_sessions;
 
 pub(crate) use contacts_controls::bot_reads::CommandSource as BotCommandSource;
+
+#[path="sticker_favorites.rs"]
+mod sticker_favorites;
+pub(crate) use sticker_favorites::Source as StickerSource;

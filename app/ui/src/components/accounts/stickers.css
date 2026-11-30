@@ -1,0 +1,8 @@
+.sticker-choices-panel > header,.sticker-choices-panel > footer { flex: none; }
+.sticker-choices-panel > .account-dialog-body { min-height: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.sticker-choices-panel footer { display: flex; gap: 8px; flex-wrap: wrap; padding: 15px 22px; }
+.sticker-choice-list { list-style: none; margin: 10px 0; padding: 0; }
+.sticker-choice-list li { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.sticker-confirmation { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--border); }
+.sticker-confirmation > div { display: flex; gap: 8px; flex-wrap: wrap; }
+.sticker-choices-panel :is(button,select):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }

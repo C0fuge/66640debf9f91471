@@ -48,6 +48,7 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | `polls.create`, `polls.vote`, `polls.close` | `polls.create`, `polls.vote`, `polls.close` | Two-to-ten-answer plain/multiple-choice polls and quizzes, anonymity, correct-answer index, literal explanations with UTF-16 entities, relative closing period, replies/topics and silent creation. Vote/retract using returned opaque answer IDs; confirm the actual selection and closed state. Scheduling/quote replies remain unsupported. Closing polls with attached poll/solution media is explicitly rejected. |
 | `reactions.set`, `reactions.custom`, `reactions.who` | `reactions.available`, `reactions.set`, `reactions.who` | Account limits and explicit chat reaction policy; full ordinary emoji/custom-emoji selection, clear and big reactions; scoped reactor pages with actual server continuation; full personal snapshots and addressed live updates. |
 | `reactions.unread` | `reactions.list_unread`, `reactions.read` | One bounded oldest-first unread-message ID batch; acknowledged mark-as-read for a whole chat or a verified group/bot forum topic. Confirmed server continuations finish before success; errors/cancellation are never replayed. |
+| `stickers.favorites` | `stickers.favorites`, `stickers.set_favorite` | Complete fresh ordinary favorites; exact issued-document desired Add/Remove, native Bool acknowledgement and fresh postread. No sending, purchase or reference refresh. |
 | `stickers` | `stickers.recent`, `stickers.packs`, `stickers.pack`, `stickers.thumb` | Fresh ordinary-sticker catalog, server-order installed packs, complete verified pack documents and explicit static thumbnail reads. Account/runtime-scoped opaque references; no search, sending, management, emoji/mask catalogs or animated playback. |
 
 Entity ranges use UTF-16 units. The handshake lists each supported outbound entity type. Incoming named mentions carry the Telegram user ID. Message and draft events preserve Telegram’s marked peer IDs and forum topic IDs where supplied. Forward attribution, quote entities/offsets, service actions, pin/silent flags, reply counts, TTL and bot/effect IDs retain their known fields. Incoming photos/documents retain kind, dimensions, size, filename, MIME, duration, packed voice waveform, audio title/performer, spoiler and sticker metadata without probing files. Poll snapshots preserve questions, answers, known counts/selection/correctness, quiz explanations and server-reported close dates. Unmapped service action types stay visible as an `other` action with their type name. The new/edit/delete, inbox/outbox read and draft listeners forward the fields they know. A DM deletion can omit the chat ID. Other unimplemented message fields remain absent. The server may report a duplicate random ID without returning the original message after an interrupted send. The plugin requires a matching acknowledgement before reporting success. [Telegram sendMessage](https://core.telegram.org/method/messages.sendMessage) · [Plugin contract](../../docs/plugin-api.md)
@@ -279,7 +280,7 @@ Telegram catalog/download or actual sticker rendering has been exercised.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations, three user-list/blocking methods, three lookup/contact-edit methods, two session methods, two read-only bot-command/reply methods and two seen-by/translation reads (conditional64/120), awaiting their combined cloud gates; the 56 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations, three user-list/blocking methods, three lookup/contact-edit methods, two session methods, two read-only bot-command/reply methods two seen-by/translation reads and two ordinary sticker-favorite methods (conditional 66/120), awaiting their combined cloud gates; the 54 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -290,7 +291,7 @@ The registry contains 122 methods: 120 core-to-plugin methods and two host servi
 | Chat settings and folders | Mute fields of `chats.set_flags`, `chats.clear_history`, `chats.leave`, `chats.set_auto_delete`, `chats.reorder_pinned`, `folders.list`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
 | Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
 | Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
-| Stickers, GIFs and emoji | `stickers.favorites`, `stickers.search`, `stickers.install`, `stickers.set_favorite`, `stickers.clip`, `stickers.send`, `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
+| Stickers, GIFs and emoji | `stickers.search`, `stickers.install`, `stickers.clip`, `stickers.send`, `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 
 ## Verification boundary
 
@@ -676,3 +677,53 @@ projection budgets and four actual held mixed reads with caller/drain loss,
 real stop and cancellation-resistant deadline settlement. Only source/AST/static
 constructor checks were performed locally; native64/120 remains conditional on
 the full cloud gate and is not an App/UI completion claim.
+
+
+### Ordinary favorite stickers (candidate native 66)
+
+The unchanged frozen `stickers.favorites` pair uses the pinned layer233
+[`messages.getFavedStickers`](https://core.telegram.org/method/messages.getFavedStickers)
+and [`messages.faveSticker`](https://core.telegram.org/method/messages.faveSticker).
+The fresh read always supplies hash=0 and accepts only a full FavedStickers;
+NotModified is unavailable metadata, never an invented empty list. The complete
+vector is bounded to 4096 strict ordinary Documents and a 192 KiB DTO projection;
+emoji-to-document associations and retained-reference budgets are also checked.
+Unknown formats, masks, custom emoji, duplicate/foreign association identities or
+oversized collections refuse the whole result rather than silently filtering it.
+Server order, observed emoji/dimensions/format/premium markers are retained. No
+path, thumbnail path, raw access hash, file reference or invented favorite flag
+is added to the frozen result.
+
+A favorite write resolves only an issued original Catalog `d` receipt into its
+immutable retained Document. A recent-sticker receipt works without an implicit
+favorites UI read: the connected supervisor already bound the catalog to the
+observed current self. Raw document IDs, pack receipts, foreign/expired/evicted
+receipts, changed original identity and unestablished self cannot become write
+authority. No file-reference refresh, pack lookup, sending or media IO is used.
+Fresh full pre/post observations compare the actual Document ID and access hash,
+not opaque receipt strings; changed file_reference bytes may issue a different
+receipt for the same observed document. Even an observed Add/Remove no-op still
+performs exactly one FaveSticker(unfave=not favorite), requires actual BoolTrue,
+and requires the fresh postread to attest the desired membership. Ordinary
+favoriting uses existing account entitlement; no purchase, subscription change,
+premium-send control or guessed premium restriction is introduced.
+
+The pair has four nonwaiting actual jobs per account and one nonwaiting account
+write lane. It does not enter the old catalog 16-waiter network lock. Each job
+retains the original Account/client/run/capability object/Catalog/self, checks
+control after every await and uses the frozen 60 s whole-method deadline. Caller
+loss signals cancellation without dropping the actual task or write guard.
+Stop/reconnect/auth recovery revokes old references and late catalog Batch
+commits; stop disconnects and drains actual settlement. Internal write pre/post
+projection uses private bounded staging without issuing public references or
+evicting the addressed receipt. Native definite rejection is sanitized; ambiguous
+result, False/unexpected acknowledgement, lost postread/control or cancellation
+after possible dispatch carries outcome_unknown/retry_safe:false. No auto retry.
+
+`tests/sticker_favorites_native.py` uses actual pinned TL request/result/Bool
+codecs. `test_sticker_favorites.py` covers full/no-op/empty/refusal/unknown results,
+reference replacement, actual four held mixed jobs, lost caller/drain waiter,
+cancellation-resistant native settlement, actual stop drain, legacy late Batch
+revocation and real SDK/NDJSON/schema wire. Old catalog/static-thumb regressions
+remain. These files have source/syntax checks only locally; native 66 and any
+paired App/UI readiness remain conditional on the exact combined cloud gate.

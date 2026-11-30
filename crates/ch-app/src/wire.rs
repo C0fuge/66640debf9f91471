@@ -238,6 +238,8 @@ pub(crate) enum Request {
     ListCommonChats {account_id:String,user_context:String,limit:u32},
     ListBlockedUsers {account_id:String,limit:u32,#[serde(deserialize_with="Option::deserialize")] cursor:Option<String>},
     SetUserBlocked {account_id:String,user_id:String,user_context:String,blocked:bool},
+    ListStickerChoices {account_id:String,source:crate::pinned::StickerSource},
+    SetStickerFavorite {account_id:String,sticker_id:String,action_context:String,favorite:bool},
     ListAccountSessions {account_id:String},
     TerminateAccountSessions {account_id:String,session_context:String,#[serde(deserialize_with="Option::deserialize")] session_id:Option<String>},
     LookupUsername {account_id:String,username:String},

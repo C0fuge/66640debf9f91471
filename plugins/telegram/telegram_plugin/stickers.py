@@ -28,6 +28,11 @@ class Catalog:
         self.nonce, self.sequence = secrets.token_hex(16), 0
         self.entries, self.index = OrderedDict(), {}
         self.bytes, self.waiters, self.lock = 0, 0, asyncio.Lock()
+        self.live, self.me = True, None
+
+    def check(self):
+        if not self.live:
+            raise rpc.Unavailable("The original sticker catalog is no longer available.")
 
     @asynccontextmanager
     async def slot(self):
@@ -41,6 +46,7 @@ class Catalog:
             self.waiters -= 1
 
     def resolve(self, token, kind):
+        self.check()
         entry = self.entries.get(token)
         if entry is None or entry[0] != kind:
             raise rpc.NotFound("Sticker reference is stale or belongs to another account.", kind="sticker_reference")
@@ -56,6 +62,7 @@ class Batch:
         self.bytes = 0
 
     def reference(self, kind, value):
+        self.catalog.check()
         blob = bytes(value)
         if len(blob) > MAX_ITEM_BYTES:
             raise rpc.NotSupported("Sticker reference exceeds the local size limit.")
@@ -75,6 +82,7 @@ class Batch:
         return token
 
     def commit(self, result):
+        self.catalog.check()
         if len(json.dumps(to_wire(result), ensure_ascii=True).encode()) > MAX_RESULT_BYTES:
             raise rpc.NotSupported("Sticker collection exceeds the response size limit.")
         kept = sum(len((self.new.get(token) or self.catalog.entries[token])[1]) for token in self.used)
@@ -101,6 +109,12 @@ def catalog(account):
     if "sticker_catalog" not in account.data:
         account.data["sticker_catalog"] = Catalog()
     return account.data["sticker_catalog"]
+
+
+def revoke(account):
+    state = account.data.pop("sticker_catalog", None)
+    if state is not None:
+        state.live = False
 
 
 def integer(value, *, minimum=0):

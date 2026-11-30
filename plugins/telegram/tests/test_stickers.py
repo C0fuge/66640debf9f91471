@@ -17,6 +17,7 @@ from telethon.extensions import BinaryReader
 
 from sticker_stub import JPEG, pack_info, pack_response, sticker
 from telegram_plugin import sticker_thumbs as thumbs, stickers as catalog
+from telegram_plugin import cache as cache_files
 from telegram_plugin.session import disconnect, make_client, session_path
 
 
@@ -183,6 +184,100 @@ def test_static_thumbnail_identity_queue_and_none_returning_real_transport(tmp_p
             await thumbs.thumbnail(account, client, dto.StickerParams(account_id="a", sticker_id="https://example.invalid/file"))
         client.download_file.assert_not_awaited()
     asyncio.run(exercise())
+
+
+def thumb_reference(account, *, cached):
+    state = catalog.catalog(account)
+    batch = catalog.Batch(state)
+    token = catalog.sticker_info(sticker(cached=cached), batch).id
+    batch.commit({})
+    return state, token
+
+
+def test_held_original_thumbnail_download_is_revoked_before_any_cache_publication(tmp_path):
+    async def exercise():
+        account, client = owner(tmp_path), Client()
+        old, token = thumb_reference(account, cached=False)
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def download(location, *, file, **kwargs):
+            assert isinstance(location, tl.InputDocumentFileLocation)
+            file.write(JPEG)
+            entered.set()
+            await release.wait()
+        client.download_file.side_effect = download
+        call = asyncio.create_task(thumbs.thumbnail(account, client, dto.StickerParams(account_id="a", sticker_id=token)))
+        try:
+            await entered.wait()
+            catalog.revoke(account)
+            replacement = catalog.catalog(account)
+            assert replacement is not old and not old.live
+            release.set()
+            with pytest.raises(rpc.Unavailable): await call
+            assert not account.cache_dir.exists()  # No temporary or final file was opened.
+            assert old.waiters == 0 and account.data["download_queue"].active is False
+        finally:
+            release.set()
+            await asyncio.gather(call, return_exceptions=True)
+    asyncio.run(asyncio.wait_for(exercise(), 5))
+
+
+def test_held_real_download_queue_checks_original_catalog_before_starting_thumbnail(tmp_path):
+    async def exercise():
+        account, client = owner(tmp_path), Client()
+        old, token = thumb_reference(account, cached=False)
+        queue = account.data.setdefault("download_queue", thumbs.DownloadQueue())
+        queued, wake = asyncio.Event(), queue.wake
+        def observed_wake():
+            wake()
+            if queue.waiting:
+                queued.set()  # Actual queue contains the second waiting transfer.
+        queue.wake = observed_wake
+        call = None
+        try:
+            async with queue.slot():
+                call = asyncio.create_task(thumbs.thumbnail(account, client, dto.StickerParams(account_id="a", sticker_id=token)))
+                await queued.wait()
+                assert not call.done() and queue.active
+                catalog.revoke(account)
+            with pytest.raises(rpc.Unavailable): await call
+            client.download_file.assert_not_awaited()
+            assert not account.cache_dir.exists() and old.waiters == 0 and not queue.active
+        finally:
+            if call is not None: await asyncio.gather(call, return_exceptions=True)
+    asyncio.run(asyncio.wait_for(exercise(), 5))
+
+
+@pytest.mark.parametrize("revoke_at", ["file-fsync", "directory-fsync"])
+def test_thumbnail_fences_real_flush_publication_boundary_and_final_path_adoption(tmp_path, monkeypatch, revoke_at):
+    async def exercise():
+        account, client = owner(tmp_path), Client()
+        old, token = thumb_reference(account, cached=True)
+        fsync, replace = os.fsync, os.replace
+        replaced, revoked = [], []
+        def checked_fsync(fd):
+            fsync(fd)  # Actual isolated file/directory sync, no fake physical outcome.
+            is_file = stat.S_ISREG(os.fstat(fd).st_mode)
+            if is_file is (revoke_at == "file-fsync"):
+                catalog.revoke(account)
+                revoked.append(fd)
+        def checked_replace(*args, **kwargs):
+            replace(*args, **kwargs)
+            replaced.append(args)
+        monkeypatch.setattr(cache_files.os, "fsync", checked_fsync)
+        monkeypatch.setattr(cache_files.os, "replace", checked_replace)
+        with pytest.raises(rpc.Unavailable):
+            await thumbs.thumbnail(account, client, dto.StickerParams(account_id="a", sticker_id=token))
+        assert revoked and not old.live and old.waiters == 0
+        assert not list(account.cache_dir.rglob("*.part"))
+        paths = list((account.cache_dir / "telegram-media").iterdir())
+        if revoke_at == "file-fsync":
+            assert replaced == [] and paths == []  # Guard refused before actual replace.
+        else:
+            # Revocation after actual publication refuses Path adoption. It does
+            # not pretend the committed file vanished or add a rollback deletion.
+            assert len(replaced) == len(paths) == 1 and paths[0].read_bytes() == JPEG
+        client.download_file.assert_not_awaited()
+    asyncio.run(asyncio.wait_for(exercise(), 5))
 
 
 @pytest.mark.parametrize("defect", ["cancel", "oversize", "incomplete", "html", "symlink"])

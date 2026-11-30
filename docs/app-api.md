@@ -857,3 +857,43 @@ retains its actual task until settlement. Caller loss/close cannot release the
 slot or directory early. Final owned DB projection rechecks the source and live
 original run/deadline. Failures expose no partial result or mutation-unknown
 claim. Candidate only: full exact-source cloud/native/browser gate pending.
+
+## Ordinary sticker favorites (App65 candidate)
+
+ADR0045 adds exactly two operations. `listStickerChoices({accountId,source})`
+accepts `recent|favorites`, requests native recent with limit200 or favorites,
+validates the whole response (at most4096 rows/192KiB), and returns only the first
+200 safe rows within128KiB. Required shape:
+`{accountId,source,items:[{stickerId,emoji,format,width,height}],coverage:"prefix",actionContext}`.
+Emoji/width/height and actionContext are nullable; formats are static/animated/video.
+The prefix describes an observation, without complete counts or favorite flags.
+No native path, thumbnail, pack, premium metadata or media/send authority is exposed.
+
+`setStickerFavorite({accountId,stickerId,actionContext,favorite}) -> null` requires
+an original-issued context for that exact opaque receipt. Recent permits explicit
+true only; favorites permits explicit false only. It never infers absence from
+recent membership or equates tokens from different native reads. The bounded
+128-entry registry has fixed five-minute lifetimes and no live eviction; unknown
+self/capability or capacity yields a read-only null context. Proofs retain only
+original metadata and the exact issued five-field previews, without storage leases.
+
+Both operations use the existing shared FOUR actual metadata jobs/DirectoryLifetime.
+The original Host run/capabilities/self are captured before the first await and
+bound to the actual owner observation. Account write admission is nonwaiting and
+precedes proof consumption; contention preserves an otherwise valid proof. Any
+admitted write revokes old account proofs and in-flight read adoption. Caller loss
+cannot release its actual job/guard; cancellation/deadline signals the native call
+but drains its actual settlement and final original-bound DB callback. A successful
+native Empty attests confirmed desired membership; the App does not patch a cache
+or reread automatically. Success/refusal/unknown leaves the previous observation
+read-only until explicit refresh. Post-dispatch ambiguity is outcomeUnknown with
+no automatic retry. No IO, hydration, optimistic membership, install or send occurs.
+Candidate only: full exact-source cloud/native/browser gate remains required.
+
+The App run token is the existing Host account-start token; it does not claim to
+rotate on every network reconnect. Native Catalog generation is an independent
+final fence: a stale opaque receipt after reconnect must fail native preflight,
+without ID parsing/re-resolution or a fallback. Already serialized metadata may
+remain a historical observation, never fresh membership authority by itself.
+App lifetimes cover actual Host settlement and owned metadata callbacks; the
+native implementation separately retains/drains its actual work and guards.

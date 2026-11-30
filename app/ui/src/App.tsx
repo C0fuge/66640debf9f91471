@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, LogIn, MessagesSquare, PanelsTopLeft, Plus, Settings, UserRound } from "lucide-react";
+import { ArrowLeft, LogIn, MessagesSquare, PanelsTopLeft, Plus, Settings, Star, UserRound } from "lucide-react";
 import type { AccountSummary, ChatSummary, CoreChange, CoreClient, TopicSummary } from "./core";
 import { ChatListPane, initials } from "./components/ChatListPane";
 import { ThreadPane } from "./components/ThreadPane";
@@ -11,6 +11,7 @@ import { ProfileCard, profileAvailable } from "./components/profiles/ProfileCard
 import { BlockedUsersPanel } from "./components/profiles/BlockedUsersPanel";
 import { ContactLookupPanel,lookupAvailable } from "./components/profiles/ContactLookupPanel";
 import { AccountSessionsPanel,sessionsAvailable } from "./components/accounts/AccountSessionsPanel";
+import { StickerChoicesPanel,stickersAvailable } from "./components/accounts/StickerChoicesPanel";
 import { TopicPicker } from "./components/thread/TopicPicker";
 import { topicChat, validTopic, watchSelectedTopic } from "./components/thread/topics";
 import { failureCode, threadId } from "./components/thread/shared";
@@ -19,7 +20,7 @@ import { PreferencesProvider,useAppPreferences } from "./preferences/Preferences
 import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
-type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions"; id: string };
+type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "stickers"; id: string };
 const anyChange = (change: CoreChange) => change.kind !== "preferences";
 
 function accountStatus(account: AccountSummary) {
@@ -170,6 +171,8 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
               onClick={()=>setPanel({kind:"lookup",id:account.accountId})} aria-label={t("Find a user or chat")}><UserRound size={17}/>{t("Find")}</button>}
             {platform.capabilities?.sessions===true&&<button disabled={!!error||!sessionsAvailable(account,platform)}
               onClick={()=>setPanel({kind:"sessions",id:account.accountId})} aria-label={t("Sessions")}><UserRound size={17}/>{t("Sessions")}</button>}
+            {(platform.capabilities?.stickers===true||platform.capabilities?.["stickers.favorites"]===true)&&typeof client.listStickerChoices==="function"&&<button disabled={!!error||!stickersAvailable(account,platform)}
+              onClick={()=>setPanel({kind:"stickers",id:account.accountId})} aria-label={t("Stickers")}><Star size={17}/>{t("Stickers")}</button>}
             {account.enabled && account.phase === "running" && account.state === "auth_required" && supportsSignIn(platform) &&
               <button disabled={!!error} onClick={() => setPanel({ kind: "auth", id: account.accountId })}><LogIn size={17} />{t("Sign in")}</button>}
           </>}
@@ -215,6 +218,8 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
       available={!error} close={closePanel}/>}
     {account&&platform&&panel?.kind==="sessions"&&panel.id===accountId&&<AccountSessionsPanel key={`sessions:${accountId}`} client={client} account={account} plugin={platform}
       available={!error&&sessionsAvailable(account,platform)} close={closePanel}/>}
+    {account&&platform&&panel?.kind==="stickers"&&panel.id===accountId&&<StickerChoicesPanel key={`stickers:${accountId}`} client={client} account={account} plugin={platform}
+      available={!error&&stickersAvailable(account,platform)} close={closePanel}/>}
     {account && platform && panel?.kind === "auth" && panel.id === accountId &&
       <SignIn key={`auth:${accountId}`} client={client} account={account} plugin={platform} close={closePanel} />}
   </main>;

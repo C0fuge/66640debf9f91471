@@ -11,6 +11,7 @@ import { checkContactManagement } from "./contactManagementChecks.mjs";
 import { checkAccountSessions } from "./accountSessionsChecks.mjs";
 import { checkBotCommandsReplies } from "./botCommandsRepliesChecks.mjs";
 import { checkMessageExtras } from "./messageExtrasChecks.mjs";
+import { checkStickerChoices } from "./stickerChoicesChecks.mjs";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -748,6 +749,7 @@ try {
   await checkAccountSessions({page,screenshotDir,chooseTopic});
   await checkBotCommandsReplies({page,screenshotDir,chooseTopic});
   await checkMessageExtras({page,screenshotDir,chooseTopic});
+  await checkStickerChoices({page,screenshotDir,chooseTopic});
   assert.deepEqual(errors, []);
   console.log("Message actions passed Chromium checks.");
 } catch (error) {

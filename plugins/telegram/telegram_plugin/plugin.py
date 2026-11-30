@@ -3,7 +3,7 @@ import asyncio
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, bot_replies, chat_flags, contact_edit, downloads, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, sessions, sticker_thumbs, stickers, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, bot_replies, chat_flags, contact_edit, downloads, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, sessions, sticker_favorites, sticker_thumbs, stickers, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -31,7 +31,7 @@ class TelegramPlugin(Plugin):
         "contacts.info": True, "profile": True, "sessions": True, "members": True, "common_chats": True, "blocked": True,
         "lookup.username": True, "lookup.phone": True, "contacts.edit": True, "bots.commands": True, "replies.list": True,
         "seen_by": True, "translate": True,
-        "stickers": True,
+        "stickers": True, "stickers.favorites": True,
     }
 
     def __init__(self, factory=make_client):
@@ -47,6 +47,7 @@ class TelegramPlugin(Plugin):
         sessions.invalidate(account)
         bot_replies.invalidate(account)
         message_extras.invalidate(account)
+        sticker_favorites.invalidate(account)
         account.data.pop("pin_pages", None)
         account.data.pop("profile_work", None)
         account.data.pop("media_pages", None)
@@ -85,6 +86,7 @@ class TelegramPlugin(Plugin):
             sessions.invalidate(account)
             bot_replies.invalidate(account)
             message_extras.invalidate(account)
+            sticker_favorites.invalidate(account)
             try:
                 await client.connect()
                 me = await client.get_me()
@@ -114,6 +116,8 @@ class TelegramPlugin(Plugin):
                 account.data["sessions_ready"] = True
                 account.data["bot_reply_ready"] = True
                 account.data["message_extras_ready"] = True
+                account.data["sticker_favorite_ready"] = True
+                stickers.catalog(account).me = me.id
                 await account.status("connected", me=contact(me))
                 live, backoff = True, 1
                 await client.disconnected
@@ -129,6 +133,7 @@ class TelegramPlugin(Plugin):
             sessions.invalidate(account)
             bot_replies.invalidate(account)
             message_extras.invalidate(account)
+            sticker_favorites.invalidate(account)
             account.auth.cancel()
             try:
                 await disconnect(client)
@@ -155,7 +160,7 @@ class TelegramPlugin(Plugin):
         sessions.invalidate(account)
         bot_replies.invalidate(account)
         message_extras.invalidate(account)
-        account.data.pop("sticker_catalog", None)
+        sticker_favorites.invalidate(account)
         account.data.pop("profile_work", None)
         account.data.pop("media_pages", None)
         account.data.pop("member_pages", None)
@@ -164,7 +169,7 @@ class TelegramPlugin(Plugin):
             try:
                 await disconnect(account.data["client"])
             finally:
-                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account))
+                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account))
 
     async def on_auth_begin(self, account, method):
         if account.state == "connected":
@@ -191,6 +196,14 @@ class TelegramPlugin(Plugin):
     async def sticker_recent(self, account, params):
         with platform_errors():
             return await stickers.recent(account, self.ready(account), params)
+
+    @method("stickers.favorites")
+    async def sticker_favorites(self, account, params):
+        return await sticker_favorites.invoke(self, account, self.ready(account), params, "stickers.favorites")
+
+    @method("stickers.set_favorite")
+    async def sticker_set_favorite(self, account, params):
+        return await sticker_favorites.invoke(self, account, self.ready(account), params, "stickers.set_favorite")
 
     @method("contacts.info")
     async def contact_info(self, account, params):

@@ -73,7 +73,7 @@ def atomic_file(cache_dir, suffix=".bin", *, limit=MAX_BYTES):
         with os.fdopen(fd, "wb") as raw:
             stream = LimitedWriter(raw, limit)
 
-            def publish():
+            def publish(*, check=None):
                 # The cache may be cleared or replaced while an RPC is active.
                 # Refuse to return a pathname now pointing at a different inode.
                 check_fd = open_directory(directory)
@@ -87,6 +87,10 @@ def atomic_file(cache_dir, suffix=".bin", *, limit=MAX_BYTES):
                 os.fsync(raw.fileno())
                 if not stat.S_ISREG(os.fstat(raw.fileno()).st_mode):
                     raise rpc.Internal("The media cache file is invalid.")
+                # Optional original-operation fence at the actual publication
+                # point, after flush/fsync rather than before those operations.
+                if check is not None:
+                    check()
                 os.replace(temporary, final, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
                 os.fsync(directory_fd)
                 return str(directory / final)

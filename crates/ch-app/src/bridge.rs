@@ -152,6 +152,8 @@ impl App {
             Request::ListCommonChats {account_id,user_context,limit}=>self.pinned.common_chats(account_id,user_context,limit).await,
             Request::ListBlockedUsers {account_id,limit,cursor}=>self.pinned.blocked_users(account_id,limit,cursor).await,
             Request::SetUserBlocked {account_id,user_id,user_context,blocked}=>self.pinned.set_user_blocked(account_id,user_id,user_context,blocked).await,
+            Request::ListStickerChoices {account_id,source}=>self.pinned.list_sticker_choices(account_id,source).await,
+            Request::SetStickerFavorite {account_id,sticker_id,action_context,favorite}=>self.pinned.set_sticker_favorite(account_id,sticker_id,action_context,favorite).await,
             Request::ListAccountSessions {account_id}=>self.pinned.list_account_sessions(account_id).await,
             Request::TerminateAccountSessions {account_id,session_context,session_id}=>self.pinned.terminate_account_sessions(account_id,session_context,session_id).await,
             Request::LookupUsername {account_id,username}=>self.pinned.lookup_contact(account_id,username,false).await,

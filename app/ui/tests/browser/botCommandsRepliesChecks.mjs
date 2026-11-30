@@ -45,7 +45,8 @@ export async function checkBotCommandsReplies({page,screenshotDir,chooseTopic}){
     await page.evaluate(()=>window.actionFixture.nextCommandRead("hold"));await commands().getByRole("button",{name:"Refresh commands",exact:true}).click();const heldCommands=(await commandCalls()).length;
     await commands().getByRole("combobox",{name:"Command context",exact:true}).selectOption("private");assert.equal(await commands().getByRole("button",{name:"Refresh commands",exact:true}).isDisabled(),true);
     await page.evaluate(()=>window.actionFixture.releaseCommandRead());await commandReady();assert.equal(await commands().getByRole("listitem").count(),0);assert.equal((await commandCalls()).length,heldCommands);await readCommands();
-    if(screenshotDir)await page.screenshot({path:join(screenshotDir,"sender-command-observations.png"),fullPage:true});await profile().getByRole("button",{name:"Close profile",exact:true}).click();
+    if(screenshotDir){await commands().getByText("Literal <script> commands & 😀",{exact:true}).scrollIntoViewIfNeeded();
+      await page.screenshot({path:join(screenshotDir,"sender-command-observations.png"),fullPage:true});}await profile().getByRole("button",{name:"Close profile",exact:true}).click();
     await button("Find a user or chat").click();await lookup().getByRole("textbox",{name:"Lookup value",exact:true}).fill("known_bot");await lookup().getByRole("button",{name:"Find",exact:true}).click();await commandReady();
     const lookupWrites=await page.evaluate(()=>window.actionFixture.contactCalls().length);assert.equal(await lookup().locator('.contact-actions').count(),0,"bot read proof does not need contact write proof");await readCommands();
     call=(await commandCalls()).at(-1);assert.equal(call.params.source.kind,"lookup");assert.match(call.params.source.botContext,/^bot-read-proof-/);assert.equal(await page.evaluate(()=>window.actionFixture.contactCalls().length),lookupWrites);

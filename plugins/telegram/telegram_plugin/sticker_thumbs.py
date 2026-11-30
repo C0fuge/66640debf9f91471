@@ -98,9 +98,11 @@ async def thumbnail(account, client, params):
             raise rpc.Internal("The sticker reference is invalid.")
         selected = choose(document)
         if selected is None:
+            state.check()
             return dto.PathResult()
         queue = account.data.setdefault("download_queue", DownloadQueue())
         async with queue.slot():
+            state.check()
             sink = Sink()
             if isinstance(selected, tl.PhotoCachedSize):
                 sink.write(selected.bytes)
@@ -121,6 +123,7 @@ async def thumbnail(account, client, params):
                 # on success. Actual bytes/size, not that return value, confirm it.
                 await client.download_file(location, file=sink, file_size=expected,
                                            dc_id=document.dc_id, progress_callback=progress)
+                state.check()
                 if sink.tell() != expected:
                     raise rpc.Internal("Telegram returned an incomplete sticker thumbnail.")
             data = sink.buffer.getvalue()
@@ -129,9 +132,10 @@ async def thumbnail(account, client, params):
             suffix = static_format(data)
             # The download is bounded before publication; no temporary filesystem
             # artifact exists while the network operation can be cancelled.
+            state.check()
             with atomic_file(account.cache_dir, suffix, limit=THUMB_LIMIT) as (stream, publish):
                 stream.write(data)
-                path = publish()
+                path = publish(check=state.check)
                 before = os.fstat(stream.stream.fileno())
                 fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
                 try:
@@ -142,4 +146,5 @@ async def thumbnail(account, client, params):
                         raise rpc.Internal("Sticker thumbnail cache identity changed.")
                 finally:
                     os.close(fd)
+            state.check()
             return dto.PathResult(path=path)

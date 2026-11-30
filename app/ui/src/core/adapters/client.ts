@@ -42,7 +42,7 @@ function unpack(reply: unknown, mutation: boolean): unknown {
 
 const messageMutations = new Set<keyof CoreOperations>(["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
   "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
-  "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions"]);
+  "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite"]);
 
 export function createClient(send: Request, subscribe: CoreClient["subscribe"]): CoreClient {
   function method<K extends keyof CoreOperations>(name: K) {
@@ -72,6 +72,8 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     listMessageReplies: method("listMessageReplies"),
     listMessageReaders: method("listMessageReaders"),
     translateMessage: method("translateMessage"),
+    listStickerChoices: method("listStickerChoices"),
+    setStickerFavorite: method("setStickerFavorite"),
     getAppPreferences: method("getAppPreferences"),
     saveAppPreferences: method("saveAppPreferences"),
     inventory: method("inventory"),
