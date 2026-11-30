@@ -191,7 +191,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     {topicsOpen && hasTopics && parent && <TopicPicker key={threadId(parent.thread)} client={client} thread={{...parent.thread,topicId:null}}
       account={account} plugin={platform} title={parent.title} remoteAvailable={remoteTopics} close={()=>setTopicsOpen(false)}
       whole={()=>{setSelectedTopic(null);setTopicNotice("");setTopicsOpen(false);}}
-      select={value=>{setSelectedTopic(value);setTopicChecked(false);setTopicNotice("Checking cached topic…");setTopicsOpen(false);setShowThread(true);}} />}
+      select={value=>{setSelectedTopic(value);setTopicChecked(false);setTopicNotice("Checking cached topic…");setTopicAttempt(attempt=>attempt+1);setTopicsOpen(false);setShowThread(true);}} />}
     {panel?.kind === "add" && inventory && <AddAccount client={client} plugins={inventory.plugins} close={closePanel}
       added={id => { setChosenAccount(id); setSelection(null); setShowThread(false); closePanel(); retry(); }} />}
     {account && platform && panel?.kind === "settings" && panel.id === accountId &&

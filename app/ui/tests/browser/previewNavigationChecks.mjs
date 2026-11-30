@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
-export async function checkPreviewNavigation({page,screenshotDir,chooseTopic,showFiles}){
+export async function checkPreviewNavigation({page,screenshotDir,chooseTopic}){
   const button=name=>page.getByRole("button",{name,exact:true}),composer=page.locator('.composer-form textarea');
   const caption=()=>page.locator('.composer-file-review textarea');
+  async function ensureFiles(){const disclosure=page.locator('.composer-files .composer-disclosure');
+    if(await disclosure.getAttribute('aria-expanded')!=="true")await disclosure.click();
+    await caption().waitFor();assert.equal(await disclosure.getAttribute('aria-expanded'),"true");}
+  const composerReady=()=>page.waitForFunction(()=>{const element=document.querySelector('.composer-form textarea');return element&&!element.disabled;});
   const scope={accountId:"Alpha",chatId:"chat",topicId:"forum-remote"};
   const preferences=await page.evaluate(()=>structuredClone(window.actionFixture.preferences().preferences));
   const sources=[{name:"Pinned messages",panel:'.pinned-panel',close:"Close panel",refresh:"Refresh pinned messages",read:"pinned"},
@@ -38,7 +42,17 @@ export async function checkPreviewNavigation({page,screenshotDir,chooseTopic,sho
   }
   const firstOpens=(await calls()).length;
   await page.evaluate(()=>window.actionFixture.previewNavigation(true));
-  await chooseTopic("Alpha Remote <topic>");await showFiles();
+  await composerReady();
+  // A deliberate selection of the SAME topic is still a new validation intent.
+  // The old key alone cannot rerun its effect: hold the actual addressed reply
+  // and prove posting stays denied until this new attempt really completes.
+  const topicReads=await page.evaluate(()=>window.actionFixture.getTopicCalls().length);
+  await page.evaluate(()=>window.actionFixture.nextTopicGet("hold"));await chooseTopic("Alpha Remote <topic>");
+  await page.getByText("Checking cached topic…",{exact:true}).waitFor();assert.equal(await composer.isDisabled(),true);
+  await page.waitForFunction(count=>window.actionFixture.getTopicCalls().length===count+1,topicReads);
+  await page.evaluate(()=>window.actionFixture.releaseTopicGet());await composerReady();
+  assert.equal(await page.getByText("Checking cached topic…",{exact:true}).count(),0);
+  await ensureFiles();
   const originalDraft=await composer.inputValue(),originalCaption=await caption().inputValue();
   await page.evaluate(thread=>window.actionFixture.crowdedComposer(thread,true),scope);
   await page.waitForFunction(()=>document.querySelectorAll('.composer-outbox-list > li').length===12);
@@ -120,15 +134,15 @@ export async function checkPreviewNavigation({page,screenshotDir,chooseTopic,sho
     await page.evaluate(()=>document.querySelector('[aria-label="Beta, Fixture, connected"]').click());
     await page.getByRole("button").filter({hasText:"Beta chat"}).click();await page.getByRole("heading",{name:"Beta chat",exact:true}).waitFor();
     await page.evaluate(()=>window.actionFixture.releaseCachedOpen());assert.equal(await page.locator('.thread-search-target').count(),0);
-    await button("Alpha, Fixture, connected").click();await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await showFiles();
+    await button("Alpha, Fixture, connected").click();await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await composerReady();await ensureFiles();
     assert.deepEqual(await snapshot(),original);
     // Whole chat remains the parent even when the actual cached target is a
     // topic message; neither panel can rekey the composer or topic picker.
-    await page.evaluate(thread=>window.actionFixture.crowdedComposer(thread,false),scope);await button("Whole chat").click();await showFiles();
+    await page.evaluate(thread=>window.actionFixture.crowdedComposer(thread,false),scope);await button("Whole chat").click();await composerReady();await ensureFiles();
     const whole=await snapshot();
     for(const source of sources){await open(source);await openButtons(source).first().click();await target(source,null);assert.deepEqual(await snapshot(),whole);
       await button("Back to latest saved messages").click();await page.locator('.thread-search-target').waitFor({state:"hidden"});}
-    await chooseTopic("Alpha Remote <topic>");await showFiles();
+    await chooseTopic("Alpha Remote <topic>");await composerReady();await ensureFiles();
     assert.equal(await composer.inputValue(),originalDraft);assert.equal(await caption().inputValue(),originalCaption);
     // Both short RU modals have a genuinely reachable keyboard Open control.
     await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"ru"}));await page.setViewportSize({width:375,height:667});
