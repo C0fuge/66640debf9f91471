@@ -6,7 +6,9 @@ use tauri::{Manager, http::{self, Method, Request, Response}};
 fn trusted_origin(url:&url::Url)->Option<&'static str> {
     if !url.username().is_empty() || url.password().is_some()
         || url.query().is_some() || url.fragment().is_some()
-        || !matches!(url.path(),"/"|"/index.html") {return None;}
+        // Tauri 2.12's App(index.html) deliberately uses bare tauri://localhost;
+        // its non-special URL path is empty, and the asset resolver serves index.
+        || !matches!(url.path(),""|"/"|"/index.html") {return None;}
     if url.scheme()=="tauri" && url.host_str()==Some("localhost") && url.port().is_none() {return Some("tauri://localhost");}
     #[cfg(debug_assertions)]
     if url.scheme()=="http" && url.host_str()==Some("127.0.0.1") && url.port()==Some(5173) {
@@ -68,28 +70,46 @@ fn wire(response:CachedMediaResponse,origin:Option<&str>)->Response<Vec<u8>> {
 pub(crate) fn register(builder:tauri::Builder<tauri::Wry>)->tauri::Builder<tauri::Wry> {
     builder.register_asynchronous_uri_scheme_protocol("ch-media",|context,request,responder| {
         let head=request.method()==Method::HEAD;
-        if context.webview_label()!="main" {responder.respond(wire(denied(403,head),None));return;}
-        let parsed=match parse(&request) {Ok(parsed)=>parsed,Err(status)=>{responder.respond(wire(denied(status,head),None));return;}};
+        if context.webview_label()!="main" {
+            #[cfg(feature="native-media-smoke")]
+            probe::record(&request,"webview_label",&denied(403,head),None);
+            responder.respond(wire(denied(403,head),None));return;
+        }
+        let parsed=match parse(&request) {Ok(parsed)=>parsed,Err(status)=>{
+            #[cfg(feature="native-media-smoke")]
+            probe::record(&request,"request_framing",&denied(status,head),None);
+            responder.respond(wire(denied(status,head),None));return;
+        }};
         let handle=context.app_handle().clone();
         let Some(app)=handle.try_state::<Arc<App>>().map(|state|state.inner().clone()) else {
+            #[cfg(feature="native-media-smoke")]
+            probe::record(&request,"app_state",&denied(503,head),None);
             responder.respond(wire(denied(503,head),None));return;
         };
         // URL dispatcher getters run on the async worker; never block the UI
         // thread on App IO or add a second IO pool/queue here.
         tauri::async_runtime::spawn(async move {
-            let Some(webview)=handle.get_webview_window("main") else {responder.respond(wire(denied(403,head),None));return;};
-            let origin=webview.url().ok().as_ref().and_then(trusted_origin);
-            let Some(origin)=origin.filter(|origin|origin_matches(&request,origin)) else {
+            let Some(webview)=handle.get_webview_window("main") else {
+                #[cfg(feature="native-media-smoke")]
+                probe::record(&request,"missing_main",&denied(403,head),None);
                 responder.respond(wire(denied(403,head),None));return;
             };
-            #[cfg(feature="native-media-smoke")]
-            let ranged=parsed.range.is_some();
+            let current_url=webview.url().ok();
+            let origin=current_url.as_ref().and_then(trusted_origin);
+            let Some(origin)=origin.filter(|origin|origin_matches(&request,origin)) else {
+                #[cfg(feature="native-media-smoke")]
+                probe::record(&request,"initial_origin",&denied(403,head),current_url.as_ref());
+                responder.respond(wire(denied(403,head),None));return;
+            };
             let response=app.cached_media_response(parsed).await;
-            if webview.url().ok().as_ref().and_then(trusted_origin)!=Some(origin) {
+            let final_url=webview.url().ok();
+            if final_url.as_ref().and_then(trusted_origin)!=Some(origin) {
+                #[cfg(feature="native-media-smoke")]
+                probe::record(&request,"final_origin",&denied(403,head),final_url.as_ref());
                 responder.respond(wire(denied(403,head),None));return;
             }
             #[cfg(feature="native-media-smoke")]
-            probe::record(&response,ranged);
+            probe::record(&request,"app_response",&response,final_url.as_ref());
             responder.respond(wire(response,Some(origin)));
         });
     })
@@ -117,8 +137,13 @@ mod tests {
     }
     #[test]
     fn origin_checks_current_trusted_local_document_and_exact_optional_header() {
+        let bundled_root=url::Url::parse("tauri://localhost").unwrap();
+        assert_eq!(bundled_root.path(),"");
+        assert_eq!(trusted_origin(&bundled_root),Some("tauri://localhost"));
+        assert_eq!(trusted_origin(&url::Url::parse("tauri://localhost/").unwrap()),Some("tauri://localhost"));
         assert_eq!(trusted_origin(&url::Url::parse("tauri://localhost/index.html").unwrap()),Some("tauri://localhost"));
-        for bad in ["https://example.invalid/","tauri://localhost/foreign","tauri://localhost/?x=1","tauri://user@localhost/","tauri://localhost/#x"] {
+        for bad in ["https://example.invalid/","tauri://localhost/foreign","tauri://localhost/?x=1","tauri://user@localhost/","tauri://localhost/#x",
+            "tauri://localhost?x=1","tauri://localhost#x","tauri://localhost:123","tauri://user@localhost"] {
             assert_eq!(trusted_origin(&url::Url::parse(bad).unwrap()),None);
         }
         let bare=request("ch-media://localhost/0123456789abcdef0123456789abcdef");assert!(origin_matches(&bare,"tauri://localhost"));
@@ -133,11 +158,49 @@ mod tests {
 #[cfg(feature="native-media-smoke")]
 pub(crate) mod probe {
     use std::sync::atomic::{AtomicUsize,Ordering};
+    use tauri::http::{self,Method,Request};
+    static TOTAL:AtomicUsize=AtomicUsize::new(0);
     static FULL:AtomicUsize=AtomicUsize::new(0);
     static RANGE:AtomicUsize=AtomicUsize::new(0);
-    pub(super) fn record(response:&ch_app::CachedMediaResponse,ranged:bool) {
+    static LAST:std::sync::Mutex<Option<String>>=std::sync::Mutex::new(None);
+    // Finite classifications only: never serialize a private URL, path, query,
+    // fragment, Origin/Range value or the session capability in diagnostics.
+    pub(crate) fn location(url:Option<&url::Url>)->String {
+        let Some(url)=url else {return "unavailable".into();};
+        let scheme=match url.scheme() {"tauri"=>"tauri","http"=>"http","ch-media"=>"ch-media",_=>"other"};
+        let host=match url.host_str() {Some("localhost")=>"localhost",Some("127.0.0.1")=>"127.0.0.1",None=>"none",_=>"other"};
+        let path=match url.path() {""=>"empty","/"=>"root","/index.html"=>"index",_=>"other"};
+        let port=match url.port() {None=>"none",Some(5173)=>"dev",_=>"other"};
+        format!("scheme={scheme} host={host} path={path} port={port} query={} fragment={}",url.query().is_some(),url.fragment().is_some())
+    }
+    pub(super) fn record(request:&Request<Vec<u8>>,stage:&'static str,response:&ch_app::CachedMediaResponse,current:Option<&url::Url>) {
+        let ranged=request.method()==Method::GET && request.headers().contains_key(http::header::RANGE);
         if response.status==200 && !response.body.is_empty() {FULL.fetch_add(1,Ordering::Relaxed);}
         if ranged && response.status==206 && !response.body.is_empty() {RANGE.fetch_add(1,Ordering::Relaxed);}
+        let number=TOTAL.fetch_add(1,Ordering::Relaxed);
+        let method=match request.method().as_str() {"GET"=>"GET","HEAD"=>"HEAD",_=>"other"};
+        let scheme=match request.uri().scheme_str() {Some("ch-media")=>"ch-media",None=>"none",_=>"other"};
+        let host=match request.uri().host() {Some("localhost")=>"localhost",None=>"none",_=>"other"};
+        let path=request.uri().path();
+        let path=if path.len()==33 && path.starts_with('/') && path.as_bytes()[1..].iter().all(|b|b.is_ascii_digit() || (b'a'..=b'f').contains(b)) {"session"} else {"other"};
+        let origin=match request.headers().get(http::header::ORIGIN).map(http::HeaderValue::as_bytes) {
+            None=>"absent",Some(b"tauri://localhost")=>"tauri",Some(b"http://127.0.0.1:5173")=>"dev",Some(b"null")=>"null",_=>"other",
+        };
+        let (full,ranges)=counts();
+        let line=format!("stage={stage} method={method} scheme={scheme} host={host} path={path} origin={origin} range={ranged} status={} body={} full={full} ranges={ranges} current=[{}]",response.status,!response.body.is_empty(),location(current));
+        { *LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner)=Some(line.clone()); }
+        if number<64 {eprintln!("native-media-probe: {line}");}
     }
     pub(crate) fn counts()->(usize,usize) {(FULL.load(Ordering::Relaxed),RANGE.load(Ordering::Relaxed))}
+    pub(crate) fn total()->usize {TOTAL.load(Ordering::Relaxed)}
+    pub(crate) fn last()->String {LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().unwrap_or_else(||"none".into())}
+
+    #[cfg(test)]
+    #[test]
+    fn diagnostic_location_never_serializes_private_url_parts() {
+        let url=url::Url::parse("tauri://private.invalid/private-path?private-query#private-fragment").unwrap();
+        assert_eq!(location(Some(&url)),"scheme=tauri host=other path=other port=none query=true fragment=true");
+        assert_eq!(location(Some(&url::Url::parse("tauri://localhost").unwrap())),"scheme=tauri host=localhost path=empty port=none query=false fragment=false");
+        assert_eq!(location(None),"unavailable");
+    }
 }

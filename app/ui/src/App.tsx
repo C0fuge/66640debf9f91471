@@ -10,6 +10,7 @@ import { SignIn, supportsSignIn } from "./components/accounts/SignIn";
 import { ProfileCard, profileAvailable } from "./components/profiles/ProfileCard";
 import { BlockedUsersPanel } from "./components/profiles/BlockedUsersPanel";
 import { ContactLookupPanel,lookupAvailable } from "./components/profiles/ContactLookupPanel";
+import { AccountSessionsPanel,sessionsAvailable } from "./components/accounts/AccountSessionsPanel";
 import { TopicPicker } from "./components/thread/TopicPicker";
 import { topicChat, validTopic, watchSelectedTopic } from "./components/thread/topics";
 import { failureCode, threadId } from "./components/thread/shared";
@@ -18,7 +19,7 @@ import { PreferencesProvider,useAppPreferences } from "./preferences/Preferences
 import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
-type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup"; id: string };
+type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions"; id: string };
 const anyChange = (change: CoreChange) => change.kind !== "preferences";
 
 function accountStatus(account: AccountSummary) {
@@ -167,6 +168,8 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
             {(platform.capabilities?.["lookup.username"]===true||platform.capabilities?.["lookup.phone"]===true)&&<button
               disabled={!!error||!lookupAvailable(account,platform,"username")&&!lookupAvailable(account,platform,"phone")}
               onClick={()=>setPanel({kind:"lookup",id:account.accountId})} aria-label={t("Find a user or chat")}><UserRound size={17}/>{t("Find")}</button>}
+            {platform.capabilities?.sessions===true&&<button disabled={!!error||!sessionsAvailable(account,platform)}
+              onClick={()=>setPanel({kind:"sessions",id:account.accountId})} aria-label={t("Sessions")}><UserRound size={17}/>{t("Sessions")}</button>}
             {account.enabled && account.phase === "running" && account.state === "auth_required" && supportsSignIn(platform) &&
               <button disabled={!!error} onClick={() => setPanel({ kind: "auth", id: account.accountId })}><LogIn size={17} />{t("Sign in")}</button>}
           </>}
@@ -210,6 +213,8 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
       visible={panel?.kind==="blocked"&&panel.id===accountId} available={!error&&profileAvailable(account,platform,"blocked")} close={closePanel}/>}
     {account&&platform&&panel?.kind==="lookup"&&panel.id===accountId&&<ContactLookupPanel key={`lookup:${accountId}`} client={client} account={account} plugin={platform}
       available={!error} close={closePanel}/>}
+    {account&&platform&&panel?.kind==="sessions"&&panel.id===accountId&&<AccountSessionsPanel key={`sessions:${accountId}`} client={client} account={account} plugin={platform}
+      available={!error&&sessionsAvailable(account,platform)} close={closePanel}/>}
     {account && platform && panel?.kind === "auth" && panel.id === accountId &&
       <SignIn key={`auth:${accountId}`} client={client} account={account} plugin={platform} close={closePanel} />}
   </main>;

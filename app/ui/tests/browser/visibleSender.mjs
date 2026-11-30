@@ -1,0 +1,27 @@
+import assert from "node:assert/strict";
+
+export async function clickVisibleSenderProfile(page){
+  // A mounted first row may be offscreen overscan. Responsive remeasurement can
+  // unmount it while scrolling. Select an actually visible, unobstructed control
+  // after History settles and retain its observed row identity for focus/click.
+  const observed=await page.waitForFunction(()=>{
+    const history=document.querySelector('.thread-scroll');if(!history||history.getAttribute('aria-busy')!=="false")return false;
+    const clip=history.getBoundingClientRect();
+    for(const control of history.querySelectorAll('.thread-message-actions button')){
+      if(control.disabled||control.textContent.trim()!=="View user profile")continue;
+      const box=control.getBoundingClientRect(),x=box.x+box.width/2,y=box.y+box.height/2;
+      if(box.width<=0||box.height<=0||box.left<Math.max(clip.left,0)||box.right>Math.min(clip.right,innerWidth)
+        ||box.top<Math.max(clip.top,0)||box.bottom>Math.min(clip.bottom,innerHeight))continue;
+      const hit=document.elementFromPoint(x,y),row=control.closest('[data-message-id]');
+      if(row?.dataset.messageId&&(hit===control||control.contains(hit)))return row.dataset.messageId;
+    }
+    return false;
+  });
+  const messageId=await observed.jsonValue();await observed.dispose();
+  const control=page.locator('.thread-scroll').locator(`[data-message-id=${JSON.stringify(messageId)}]`).getByRole("button",{name:"View user profile",exact:true});
+  await control.focus();assert.equal(await control.evaluate(element=>{
+    const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
+    return !element.disabled&&document.activeElement===element&&(hit===element||element.contains(hit));
+  }),true,"actual visible History profile button is enabled, keyboard focused and unobstructed");
+  await control.click();
+}

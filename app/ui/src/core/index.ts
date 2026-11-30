@@ -228,6 +228,11 @@ export interface LookupView {accountId:string;contact:LookupContact|null;convers
 export type ContactFieldIntent={kind:"preserve"}|{kind:"set";value:string};
 export type ContactFields={firstName:ContactFieldIntent;lastName:ContactFieldIntent;phone:ContactFieldIntent};
 export type ContactChange={kind:"add"|"edit";fields:ContactFields}|{kind:"remove"};
+export interface SessionSummary {
+  sessionId:string;device:string;platform:string;app:string;ip:string|null;country:string|null;location:string|null;
+  createdAt:string|null;activeAt:string|null;current:boolean;official:boolean|null;
+}
+export interface AccountSessionsView {accountId:string;items:SessionSummary[];sessionContext:string|null}
 export interface CachedMediaDescriptor {sessionId:string;kind:"image"|"audio"|"video";mime:string;byteLength:string}
 export interface CommonChatSummary {chatId:string;kind:"group"|"channel";title:string|null;username:string|null;isForum:boolean|null}
 export interface CommonChatsView {accountId:string;userId:string;items:CommonChatSummary[];coverage:"prefix";limit:number}
@@ -359,6 +364,8 @@ export interface CoreOperations {
   lookupUsername(params:Account & {username:string}):Promise<LookupView>;
   lookupPhone(params:Account & {phone:string}):Promise<LookupView>;
   setContact(params:Account & {userId:string;contactContext:string;change:ContactChange}):Promise<null>;
+  listAccountSessions(params:Account):Promise<AccountSessionsView>;
+  terminateAccountSessions(params:Account & {sessionContext:string;sessionId:string|null}):Promise<null>;
   inventory(params: Record<string, never>): Promise<Inventory>;
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;

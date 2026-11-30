@@ -722,3 +722,40 @@ contact initialization semantics. Actual object Empty plus final original-bound
 source check confirms the method, not refreshed details. Possible-write uncertainty
 is unknown and authority remains consumed until an explicit fresh observation;
 there is no cache patch, invented change event, automatic lookup or replay.
+
+## Original-owned account sessions (ADR0041)
+
+The candidate adds exactly `listAccountSessions({accountId})` and
+`terminateAccountSessions({accountId,sessionContext,sessionId}) -> null` (App59
+only after its dependent57-operation parent is verified). `sessionId` is REQUIRED:
+explicit null requests all ACTUAL other sessions, while omission is invalid.
+Non-null targets must be exact issued IDs observed noncurrent. The current
+session is never terminable through this surface. All-other confirmation cannot
+promise only the devices/count shown in an older list.
+
+`AccountSessionsView` contains accountId, items and nullable sessionContext. Each
+item has exactly eleven fields: sessionId/device/platform/app, nullable
+ip/country/location/createdAt/activeAt/official, and required current. Times are
+signed decimal UTC milliseconds (native zero epoch stays `"0"`; raw absent date
+stays null). No numeric JS conversion, raw auth hashes/keys/TTL/ext/path, inferred
+location/device or native-session-file access is exposed. Whole bounded lists
+require exactly one current row: empty/duplicate/missing-current/excessive or
+malformed results refuse, never turn into a different apparent complete list.
+Limits are256 rows,4096 UTF-8 bytes per text and128KiB whole projection.
+
+Fixed5min/max128 lease-free metadata contexts retain original genuine owner/run/
+caps/self plus issued ID/current flags only. Null Host self identity yields a
+useful read-only list. Four actual owned jobs are shared with pinned/profile/
+contact reads. Termination adds a separate nonwaiting account guard; it consumes
+proof only after real admissions, revokes earlier session scopes/held-list
+adoption and refuses new same-account lists while active. Busy/fifth jobs do not
+queue or consume a context. Contact/block write guards are independent.
+
+One frozen native termination and genuine object Empty attestation are followed
+by the actual original-bound final callback/control check. App adds no cache
+patch/event, identity fanout, receipt or file modification. Known refusal stays
+ordinary; marker-first possible-write loss/decode/control/storage uncertainty is
+outcomeUnknown. Old observations remain previous until explicit fresh read; no
+automatic list, reissue, retry or replay. Caller loss/Close/shutdown cancellation
+retain actual Host wait, callback/binding/account guard and directory ownership
+until the same owned job settles; those jobs drain before Core teardown.

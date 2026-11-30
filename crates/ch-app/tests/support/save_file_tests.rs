@@ -15,9 +15,12 @@ fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, CacheFile) {
 }
 
 #[test]
-fn publishes_exact_unnamed_inode_and_reports_bounded_progress() {
+fn publishes_exact_unnamed_inode_after_positional_read_and_reports_bounded_progress() {
     let (_temporary, _source_path, destination, mut source) = fixture();
     let expected = b"synthetic native save bytes";
+    // Viewer reads and Save share this exact held descriptor. A prior range
+    // must not change the saved bytes or publish a partial destination.
+    assert_eq!(source.read_range(10, 6, || true).unwrap(), b"native");
     let progress = std::cell::RefCell::new(Vec::new());
     let commits = Cell::new(0);
     let bytes = publish(&mut source, &destination, 1024, || false,

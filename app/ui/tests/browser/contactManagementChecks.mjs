@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { clickVisibleSenderProfile } from "./visibleSender.mjs";
 
 // Synthetic transport/proof UX only. Actual native resolution/cooldown/ACK and
 // original-owner job lifetime are verified by separate App/plugin cloud tests.
@@ -70,7 +71,7 @@ export async function checkContactManagement({page,screenshotDir,chooseTopic}){
     // An admitted contact write blocks sibling user controls until real settlement.
     await lookup();await actions().getByRole("button",{name:"Add contact",exact:true}).click();await actions().getByRole("button",{name:"Review contact change",exact:true}).click();
     await page.evaluate(()=>window.actionFixture.nextContactWrite("hold"));await confirm();const heldWrites=(await writes()).length;await close();
-    const sender=page.locator('.thread-message-actions button:not([disabled])').filter({hasText:/^View user profile$/}).first();await sender.scrollIntoViewIfNeeded();await sender.click();
+    await composerReady();await clickVisibleSenderProfile(page);
     await profile().getByText("A user action is still pending for this account.",{exact:true}).waitFor();assert.equal(await profile().getByRole("button",{name:"Refresh profile",exact:true}).isDisabled(),true);
     assert.equal((await writes()).length,heldWrites);await profile().getByRole("button",{name:"Close profile",exact:true}).click();await page.evaluate(()=>window.actionFixture.releaseContactWrite());
     await open();assert.equal(await result().count(),0);await lookup();await actions().getByRole("button",{name:"Remove contact",exact:true}).click();
@@ -86,7 +87,7 @@ export async function checkContactManagement({page,screenshotDir,chooseTopic}){
     await panel().getByText("Изменение контакта подтверждено. Прочитайте данные снова, чтобы увидеть текущее состояние.",{exact:true}).waitFor();await panel().getByRole("button",{name:"Закрыть поиск",exact:true}).click();
     await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"en"}));await page.setViewportSize({width:1280,height:900});
     // Existing sender profile independently issues contact authority; own stays read-only.
-    await sender.scrollIntoViewIfNeeded();await sender.click();await profile().getByRole("button",{name:"Remove contact",exact:true}).waitFor();await profile().getByRole("button",{name:"Remove contact",exact:true}).click();
+    await composerReady();await clickVisibleSenderProfile(page);await profile().getByRole("button",{name:"Remove contact",exact:true}).waitFor();await profile().getByRole("button",{name:"Remove contact",exact:true}).click();
     await confirmation().getByText("Chats and messages will stay.",{exact:true}).waitFor();await confirmation().getByRole("button",{name:"Cancel",exact:true}).click();
     if(screenshotDir)await page.screenshot({path:join(screenshotDir,"contact-sender-profile.png"),fullPage:true});await profile().getByRole("button",{name:"Close profile",exact:true}).click();
     await button("My profile").click();await profile().getByRole("heading",{name:"Alpha owner <profile>",exact:true}).waitFor();assert.equal(await profile().locator('.contact-actions').count(),0);await profile().getByRole("button",{name:"Close profile",exact:true}).click();

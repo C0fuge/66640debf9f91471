@@ -1,0 +1,15 @@
+.account-sessions-panel > header,.account-sessions-panel > footer { flex: none; }
+.account-sessions-panel > .account-dialog-body { min-height: 0; flex: 1 1 auto; }
+.account-sessions-panel footer,.session-confirmation > div { display: flex; gap: 8px; flex-wrap: wrap; }
+.account-sessions-panel footer { padding: 15px 22px; }
+.sessions-context { color: var(--muted); overflow-wrap: anywhere; }
+.account-sessions-list { padding: 0; margin: 12px 0; list-style: none; }
+.account-sessions-list > li { padding: 14px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.account-sessions-list h3 { white-space: pre-wrap; overflow-wrap: anywhere; }
+.account-sessions-panel .session-current { color: var(--accent-text); }
+.session-fields { margin: 0 0 12px; }
+.session-fields > div { padding: 4px 0; }
+.session-fields dt { font-size: .8rem; color: var(--muted); }
+.session-fields dd { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.session-confirmation { margin-top: 12px; padding: 12px; background: var(--selected); border: 1px solid var(--control-border); border-radius: 8px; overflow-wrap: anywhere; }
+.account-sessions-panel button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }

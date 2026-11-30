@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
 import { defaultPreferencesView } from "../../src/preferences/model";
 import { draftFor, replySelection } from "../../src/components/composer/drafts";
-import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor,LookupContact,LookupView } from "../../src/core";
+import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor,LookupContact,LookupView,AccountSessionsView,SessionSummary } from "../../src/core";
 import "../../src/styles.css";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
@@ -66,6 +66,17 @@ const lookupCalls:{method:"lookupUsername"|"lookupPhone";accountId:string}[]=[],
 let nextLookup:"normal"|"hold"|"foreign"|"dual"|"empty"|"group"|"self"|"unknown"|"hidden"|"deleted"|"error"="normal",releaseLookup:(()=>void)|undefined;
 let nextContactWrite:"normal"|"hold"|"unknown"|"refused"|"malformed"="normal",releaseContactWrite:(()=>void)|undefined;
 const phoneDeadlines=new Map<string,number>();
+let accountSessionsEnabled=false,originalSessionsCapability:ControlCapability,sessionCounter=0;
+const sessionRows=new Map<string,SessionSummary[]>(),sessionEpochs=new Map<string,number>();
+const sessionContexts=new Map<string,{accountId:string;epoch:number;ids:Map<string,boolean>;used:boolean}>(),sessionWrites=new Set<string>();
+const sessionListCalls:CoreRequest[]=[],sessionTerminationCalls:CoreRequest[]=[];
+let nextSessionList:"normal"|"hold"|"readonly"|"empty"|"noCurrent"|"twoCurrent"|"duplicate"|"missing"|"foreign"|"many"|"error"="normal",releaseSessionList:(()=>void)|undefined;
+let nextSessionTermination:"normal"|"hold"|"unknown"|"refused"|"malformed"="normal",releaseSessionTermination:(()=>void)|undefined;
+function sessionRow(accountId:string,sessionId="-9223372036854775808",current=false):SessionSummary{
+  return {sessionId,current,device:accountId+(current?" current <device>":" native <device>"),platform:"Literal <native platform>",app:"Observed <app>",ip:current?null:"203.0.113.41",country:"",location:null,createdAt:"0",activeAt:null,official:current?true:null};
+}
+function storedSessions(accountId:string){let rows=sessionRows.get(accountId);if(!rows){rows=[sessionRow(accountId,"0",true),sessionRow(accountId)];sessionRows.set(accountId,rows);}return rows;}
+function sessionContext(accountId:string,rows:SessionSummary[]){const token="sessions-context-"+(++sessionCounter);sessionContexts.set(token,{accountId,epoch:sessionEpochs.get(accountId)??0,ids:new Map(rows.map(row=>[row.sessionId,row.current])),used:false});return token;}
 function observedContact(accountId:string,userId="resolved-private-id"):LookupContact{
   return structuredClone(contactState.get(userKey(accountId,userId))??{userId,displayName:accountId+" native <contact>",firstName:"Observed",lastName:"",username:"primary_alias",phone:null,
     isContact:userId==="sender-private-id",isBot:null,isDeleted:false,isVerified:null,isPremium:null});
@@ -276,6 +287,26 @@ const client: CoreClient = {
     const proof=userContext(params.accountId,new Map(items.map(item=>[item.userId,true])),"list",offset+32,mode!=="readonly");
     const result:BlockedUsersPage={accountId:params.accountId,items,nextCursor:mode==="empty"?null:offset===0||mode==="many"?proof:null,userContext:mode==="readonly"?null:proof};
     if(mode==="hold")await new Promise<void>(resolve=>{releaseBlocked=resolve;});if(mode==="error"||mode==="self")throw {code:"unsupported"};if(mode==="foreign")result.accountId="foreign";return result;
+  },
+  listAccountSessions:async params=>{
+    if(!accountSessionsEnabled||sessionWrites.has(params.accountId))throw {code:"conflict"};sessionListCalls.push(structuredClone({method:"listAccountSessions",params}));
+    const mode=nextSessionList;nextSessionList="normal";let items=structuredClone(storedSessions(params.accountId));
+    if(mode==="many"){items=[sessionRow(params.accountId,"0",true),...Array.from({length:31},(_,index)=>({...sessionRow(params.accountId,"many-"+index),device:"Long literal <device> "+index+" ж".repeat(40)}))];sessionRows.set(params.accountId,structuredClone(items));}
+    if(mode==="empty")items=[];if(mode==="noCurrent")items.forEach(row=>{row.current=false;});if(mode==="twoCurrent")items=[sessionRow(params.accountId,"first",true),sessionRow(params.accountId,"second",true)];
+    if(mode==="duplicate")items=[sessionRow(params.accountId,"same",true),sessionRow(params.accountId,"same")];
+    if(mode==="missing")delete (items[0] as unknown as Record<string,unknown>).official;
+    const value:AccountSessionsView={accountId:mode==="foreign"?"foreign":params.accountId,items,sessionContext:mode==="readonly"?null:sessionContext(params.accountId,items)};
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseSessionList=resolve;});if(mode==="error")throw {code:"unsupported",message:"private session details"};return value;
+  },
+  terminateAccountSessions:async params=>{
+    const context=sessionContexts.get(params.sessionContext);
+    if(!accountSessionsEnabled||!Object.hasOwn(params,"sessionId")||params.sessionId===undefined||!context||context.used||context.accountId!==params.accountId||context.epoch!==(sessionEpochs.get(params.accountId)??0)
+      ||params.sessionId!==null&&context.ids.get(params.sessionId)!==false||sessionWrites.has(params.accountId))throw {code:"conflict"};
+    context.used=true;sessionWrites.add(params.accountId);sessionEpochs.set(params.accountId,(sessionEpochs.get(params.accountId)??0)+1);sessionTerminationCalls.push(structuredClone({method:"terminateAccountSessions",params}));
+    try{const mode=nextSessionTermination;nextSessionTermination="normal";if(mode==="hold")await new Promise<void>(resolve=>{releaseSessionTermination=resolve;});if(mode==="refused")throw {code:"unsupported"};
+      const rows=storedSessions(params.accountId);sessionRows.set(params.accountId,rows.filter(row=>params.sessionId===null?row.current:row.sessionId!==params.sessionId));
+      if(mode==="unknown")throw {code:"unsupported",outcomeUnknown:true};if(mode==="malformed")return {} as unknown as null;return null;
+    }finally{sessionWrites.delete(params.accountId);}
   },
   lookupUsername:async params=>lookupContact(params.accountId,false),
   lookupPhone:async params=>lookupContact(params.accountId,true),
@@ -558,6 +589,17 @@ Object.assign(window, { actionFixture: {
   nextLookup(mode:typeof nextLookup){nextLookup=mode;},releaseLookup(){releaseLookup?.();releaseLookup=undefined;},
   nextContactWrite(mode:typeof nextContactWrite){nextContactWrite=mode;},releaseContactWrite(){releaseContactWrite?.();releaseContactWrite=undefined;},
   resetPhoneWindow(){phoneDeadlines.clear();},
+  accountSessions(enabled:boolean){
+    if(enabled&&!accountSessionsEnabled){originalSessionsCapability=plugin.capabilities!.sessions;plugin.capabilities!.sessions=true;}
+    accountSessionsEnabled=enabled;if(!enabled){if(originalSessionsCapability===undefined)delete plugin.capabilities!.sessions;else plugin.capabilities!.sessions=originalSessionsCapability;sessionRows.clear();sessionContexts.clear();sessionEpochs.clear();}
+    listeners.forEach(listener=>listener({kind:"inventory"}));
+  },
+  sessionListCalls:()=>sessionListCalls,sessionTerminationCalls:()=>sessionTerminationCalls,
+  nextSessionList(mode:typeof nextSessionList){nextSessionList=mode;},releaseSessionList(){releaseSessionList?.();releaseSessionList=undefined;},
+  nextSessionTermination(mode:typeof nextSessionTermination){nextSessionTermination=mode;},releaseSessionTermination(){releaseSessionTermination?.();releaseSessionTermination=undefined;},
+  addSyntheticSession(accountId:string,id:string){storedSessions(accountId).push({...sessionRow(accountId,id),device:"Newly observed <device>"});},
+  actualSessionIds(accountId:string){return storedSessions(accountId).map(row=>row.sessionId);},
+  invalidateSessions(accountId:string){sessionEpochs.set(accountId,(sessionEpochs.get(accountId)??0)+1);publish(accountId);},
   userControlCalls:()=>userControlCalls,commonCalls:()=>commonCalls,blockedCalls:()=>blockedCalls,
   nextUserWrite(mode:typeof nextUserWrite){nextUserWrite=mode;},releaseUserWrite(){releaseUserWrite?.();releaseUserWrite=undefined;},
   nextCommon(mode:typeof nextCommon){nextCommon=mode;},releaseCommon(){releaseCommon?.();releaseCommon=undefined;},
