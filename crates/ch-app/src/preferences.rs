@@ -14,8 +14,11 @@ const KEY:&str="app.preferences.v1";
 const MAX_DOCUMENT:usize=1024;
 const READS:u32=4;
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub(crate) enum Theme {Dark,Light,Day,DayBlue,Sakura,Sunrise,Lavender,Night,NightGreen,MidnightViolet,DeepForest,Ocean,RoseNight,Amoled}
+#[derive(Deserialize)]
 #[serde(rename_all="lowercase")]
-pub(crate) enum Theme {Dark,Light}
+enum LegacyTheme {Dark,Light}
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="lowercase")]
 pub(crate) enum Locale {En,Ru}
@@ -53,10 +56,28 @@ struct Stored {
     outgoing_bubble:Option<String>,locale:Locale,
 }
 impl Stored {
-    fn from_parts(revision:u64,p:Preferences)->Self {Self {version:1,revision,theme:p.theme,accent:p.accent,
+    fn from_parts(revision:u64,p:Preferences)->Self {Self {version:2,revision,theme:p.theme,accent:p.accent,
         incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale}}
     fn into_parts(self)->(u64,Preferences) {(self.revision,Preferences {theme:self.theme,accent:self.accent,
         incoming_bubble:self.incoming_bubble,outgoing_bubble:self.outgoing_bubble,locale:self.locale})}
+}
+// Probe only the bounded discriminator, then deserialize the ORIGINAL JSON.
+// Both full structs reject duplicate/unknown fields and require nullable values.
+#[derive(Deserialize)]
+struct StoredVersion {version:u32}
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct StoredV1 {
+    version:u32,revision:u64,theme:LegacyTheme,accent:String,
+    #[serde(deserialize_with="Option::deserialize")]
+    incoming_bubble:Option<String>,
+    #[serde(deserialize_with="Option::deserialize")]
+    outgoing_bubble:Option<String>,locale:Locale,
+}
+impl From<StoredV1> for Stored {
+    fn from(p:StoredV1)->Self {Self {version:p.version,revision:p.revision,
+        theme:match p.theme {LegacyTheme::Dark=>Theme::Dark,LegacyTheme::Light=>Theme::Light},accent:p.accent,
+        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale}}
 }
 fn revision(value:&str)->Result<u64> {
     if value.is_empty() || value.len()>20 || !value.bytes().all(|byte|byte.is_ascii_digit()) {return Err(Failure::Invalid);}
@@ -70,8 +91,12 @@ fn read(conn:&Connection)->Result<(u64,Preferences)> {
     let Some((length,raw))=row else {return Ok((0,Preferences::default()));};
     let raw=raw.ok_or(Failure::Internal)?;
     if length<0 || length as usize>=MAX_DOCUMENT {return Err(Failure::Internal);}
-    let record:Stored=serde_json::from_str(&raw).map_err(|_|Failure::Internal)?;
-    if record.version!=1 {return Err(Failure::Internal);}
+    let version:StoredVersion=serde_json::from_str(&raw).map_err(|_|Failure::Internal)?;
+    let record=match version.version {
+        1=>Stored::from(serde_json::from_str::<StoredV1>(&raw).map_err(|_|Failure::Internal)?),
+        2=>serde_json::from_str::<Stored>(&raw).map_err(|_|Failure::Internal)?,
+        _=>return Err(Failure::Internal),
+    };
     let (revision,mut preferences)=record.into_parts();preferences.validate().map_err(|_|Failure::Internal)?;
     Ok((revision,preferences))
 }

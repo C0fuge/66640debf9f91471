@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { checkNamedPalettes } from "./namedPaletteChecks.mjs";
 
 function contrast(left, right) {
   const luminance = value => value.match(/[\d.]+/g).slice(0, 3).map(Number).map(number => {
@@ -81,6 +82,7 @@ export async function checkCachedSearch({ page, screenshotDir, chooseTopic, show
   assert.equal((await opens()).at(-1).params.context, continuation.context);
   assert.equal((await opens()).at(-1).params.thread.topicId, "forum-remote");
   assert.equal(await composer.inputValue(), draft); assert.equal(await page.getByRole("textbox", { name: "File caption", exact: true }).inputValue(), caption);
+  await checkNamedPalettes({page,screenshotDir});
   // Scrolling a focused cache page must not invoke the native-capable Older path.
   await page.locator('.thread-scroll').evaluate(element => { element.scrollTop = element.scrollHeight; element.dispatchEvent(new Event('scroll')); element.scrollTop = 0; element.dispatchEvent(new Event('scroll')); });
   assert.equal((await histories()).length, historyCount);

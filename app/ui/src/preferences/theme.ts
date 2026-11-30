@@ -1,4 +1,5 @@
 import type { AppPreferences } from "./model";
+import { namedPalettes,namedPaletteIds,paletteMode,type NamedPaletteId } from "./palettes";
 const dark={surface:"#20252a",text:"#e9edef",muted:"#abb3b8",border:"#343a40",canvas:"#191d21",rail:"#171b1e",selected:"#30383b",quiet:"#8e999e",
   "avatar-tone-0":"#3d4856","avatar-tone-0-ink":"#c2d4ed","avatar-tone-1":"#46414e","avatar-tone-1-ink":"#dbcae7","avatar-tone-2":"#4b423b","avatar-tone-2-ink":"#e5cbb7","avatar-tone-3":"#364a47","avatar-tone-3-ink":"#c0dfd5","avatar-tone-4":"#4c3e43","avatar-tone-4-ink":"#edccd6",
   "rail-active":"#22282c","rail-hover":"#2a3034","avatar-surface":"#30383d","avatar-border":"#424b50","thread-avatar-surface":"#292f35",
@@ -19,20 +20,37 @@ function luminance(color:string){return parts(color).map(value=>{const c=value/2
 export function contrast(left:string,right:string){const a=luminance(left),b=luminance(right);return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05);}
 export function foreground(fill:string){return contrast(fill,"#000000")>=contrast(fill,"#ffffff")?"#000000":"#ffffff";}
 function mix(color:string,toward:string,amount:number){const a=parts(color),b=parts(toward);return "#"+a.map((value,index)=>Math.round(value+(b[index]-value)*amount).toString(16).padStart(2,"0")).join("");}
-function readableAccent(accent:string,fills:string[]){
-  if(fills.every(fill=>contrast(accent,fill)>=4.5))return accent;
-  const target=foreground(fills[0]);for(let step=1;step<=64;++step){const color=mix(accent,target,step/64);if(fills.every(fill=>contrast(color,fill)>=4.5))return color;}return target;
+function readableAccent(accent:string,fills:string[],minimum=4.5){
+  if(fills.every(fill=>contrast(accent,fill)>=minimum))return accent;
+  const target=foreground(fills[0]);for(let step=1;step<=64;++step){const color=mix(accent,target,step/64);if(fills.every(fill=>contrast(color,fill)>=minimum))return color;}return target;
 }
+type BaseTokens = Record<keyof typeof dark,string>;
+function namedMap(id:NamedPaletteId):BaseTokens {
+  const source=namedPalettes[id],fallback=source.mode==="light"?light:dark;
+  const fills=[source.surface,source.canvas,source.selected];
+  const muted=readableAccent(source.muted,fills),border=readableAccent(fallback.border,[source.surface,source.selected],3);
+  return {...fallback,surface:source.surface,rail:source.surface,canvas:source.canvas,selected:source.selected,
+    text:readableAccent(source.text,fills),muted,quiet:muted,border,
+    "rail-active":source.selected,"rail-hover":mix(source.surface,source.selected,.5),
+    "control-bg":source.selected,"control-border":border,"thread-avatar-surface":source.selected,
+    "bubble-in":source.incoming,"bubble-out":source.outgoing};
+}
+// Each named entry is complete; semantic status/overlay/avatar roles are independent
+// of both the palette's suggested accent and the user's chosen accent.
+const namedMaps=Object.fromEntries(namedPaletteIds.map(id=>[id,namedMap(id)])) as Record<NamedPaletteId,BaseTokens>;
 export function themeTokens(preferences:AppPreferences):Record<string,string>{
-  const base=preferences.theme==="light"?light:dark;
+  const source=preferences.theme==="dark"||preferences.theme==="light"?null:namedPalettes[preferences.theme];
+  const base=preferences.theme==="light"?light:preferences.theme==="dark"?dark:namedMaps[preferences.theme];
   const incoming=preferences.incomingBubble??base["bubble-in"],outgoing=preferences.outgoingBubble??base["bubble-out"];
   return {...base,"bubble-in":incoming,"bubble-out":outgoing,accent:preferences.accent,"accent-ink":foreground(preferences.accent),
     "accent-text":readableAccent(preferences.accent,[base.surface,base.canvas,base.rail,base.selected]),
-    "bubble-in-ink":foreground(incoming),"bubble-out-ink":foreground(outgoing),
-    "bubble-in-muted":readableAccent(base.muted,[incoming]),"bubble-out-muted":readableAccent(base.muted,[outgoing]),
+    "bubble-in-ink":source&&preferences.incomingBubble===null?readableAccent(source.incomingInk,[incoming]):foreground(incoming),
+    "bubble-out-ink":source&&preferences.outgoingBubble===null?readableAccent(source.outgoingInk,[outgoing]):foreground(outgoing),
+    "bubble-in-muted":readableAccent(source?.incomingDate??base.muted,[incoming]),"bubble-out-muted":readableAccent(source?.outgoingDate??base.muted,[outgoing]),
     "bubble-in-accent":readableAccent(preferences.accent,[incoming]),"bubble-out-accent":readableAccent(preferences.accent,[outgoing])};
 }
 export function applyTheme(preferences:AppPreferences){
   const root=document.documentElement;for(const [key,value] of Object.entries(themeTokens(preferences)))root.style.setProperty(`--${key}`,value);
-  root.dataset.theme=preferences.theme;root.style.colorScheme=preferences.theme;root.lang=preferences.locale;
+  root.dataset.theme=paletteMode(preferences.theme);root.dataset.palette=preferences.theme;
+  root.style.colorScheme=paletteMode(preferences.theme);root.lang=preferences.locale;
 }

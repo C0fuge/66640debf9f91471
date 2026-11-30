@@ -409,7 +409,7 @@ Object.assign(window, { actionFixture: {
     if(cachedSearchEnabled)return;cachedSearchEnabled=true;
     for(const accountId of ["Alpha","Beta"]){
       for(let index=0;index<400;++index)records.get(accountId)!.push({rowKey:String(10000+index),messageId:"cached-"+index,
-        topicId:index%2===0?"forum-remote":null,direction:index%2===0?"in":"out",sentAt:String(100+Math.floor(index/2)),senderName:"Cache sender",
+        topicId:index%2===0?"forum-remote":null,direction:index%4===0?"in":"out",sentAt:String(100+Math.floor(index/2)),senderName:"Cache sender",
         text:accountId+" real cached body "+index+" 😀 <literal>",entities:[],mediaKind:null,attachment:null,edited:false,deleted:false,delivery:null,replyTo:null});
       publish(accountId);
     }

@@ -1,5 +1,6 @@
+import { isThemeId,type ThemeId } from "./palettes";
 export interface AppPreferences {
-  theme: "dark" | "light"; accent: string; incomingBubble: string | null; outgoingBubble: string | null; locale: "en" | "ru";
+  theme: ThemeId; accent: string; incomingBubble: string | null; outgoingBubble: string | null; locale: "en" | "ru";
 }
 export interface PreferencesView { revision: string; preferences: AppPreferences }
 export const defaultPreferences: AppPreferences = {theme:"dark",accent:"#9dd6c4",incomingBubble:null,outgoingBubble:null,locale:"en"};
@@ -10,7 +11,7 @@ export const rgb=(value:unknown):value is string=>typeof value==="string"&&/^#[0
 export const revision=(value:unknown):value is string=>typeof value==="string"&&/^(0|[1-9]\d{0,19})$/.test(value)&&BigInt(value)<=18446744073709551615n;
 export function validPreferences(value:unknown):value is AppPreferences{
   return object(value)&&exact(value,["theme","accent","incomingBubble","outgoingBubble","locale"])
-    &&(value.theme==="dark"||value.theme==="light")&&rgb(value.accent)
+    &&isThemeId(value.theme)&&rgb(value.accent)
     &&(value.incomingBubble===null||rgb(value.incomingBubble))&&(value.outgoingBubble===null||rgb(value.outgoingBubble))
     &&(value.locale==="en"||value.locale==="ru");
 }

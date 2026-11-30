@@ -54,7 +54,7 @@ async fn defaults_are_global_read_only_and_five_field_save_is_canonical_atomic_a
     assert_eq!(saved["value"]["preferences"]["accent"],"#abcdef");assert_eq!(saved["value"]["preferences"]["outgoingBubble"],"#ffffff");
     assert_eq!(pref_events(&mut events),1);assert_eq!(app.dialog_locale().save_title(),"Сохранить новую копию");
     let stored:Value=serde_json::from_str(&raw(&app).await.unwrap()).unwrap();
-    assert_eq!(stored["version"],1);assert_eq!(stored["revision"],1);assert_eq!(stored.as_object().unwrap().len(),7);
+    assert_eq!(stored["version"],2);assert_eq!(stored["revision"],1);assert_eq!(stored.as_object().unwrap().len(),7);
     assert_eq!(stored["locale"],"ru");assert!(stored.get("preferences").is_none());
     assert_eq!(app.read(|db|Ok(ch_db::get_setting::<Value>(db.conn(),"other-setting")?)).await.unwrap(),before);
     let before=raw(&app).await;let stale=save(&app,"0",defaults()).await;
@@ -84,7 +84,7 @@ async fn strict_wire_bounds_required_nullable_colors_and_unknown_keys_never_writ
 async fn malformed_future_and_excessive_persisted_documents_are_preserved_and_fail_reads_and_saves() {
     let (_temp,app)=fixture().await;
     let good=Stored::from_parts(1,Preferences::default());let good=serde_json::to_value(good).unwrap();
-    let mut future=good.clone();future["version"]=json!(2);
+    let mut future=good.clone();future["version"]=json!(3);
     let mut corrupt=good.clone();corrupt["accent"]=json!("#bad");
     let mut unknown=good.clone();unknown["path"]=json!("/private");
     let mut missing=good;missing.as_object_mut().unwrap().remove("incomingBubble");
@@ -163,4 +163,84 @@ async fn cancelled_shutdown_waiter_still_drains_the_actual_preference_worker_and
     let second={let app=app.clone();tokio::spawn(async move{app.shutdown().await})};assert!(!second.is_finished());
     gate.release();assert_eq!(request.await.unwrap()["ok"],false);tokio::time::timeout(Duration::from_secs(5),second).await.unwrap().unwrap();
     assert_eq!(app.preferences.save.available_permits(),1);assert!(raw(&app).await.is_none());
+}
+
+fn versioned(version:u32,revision:u64,theme:&str)->Value {
+    json!({"version":version,"revision":revision,"theme":theme,"accent":"#abcdef",
+        "incomingBubble":null,"outgoingBubble":null,"locale":"en"})
+}
+
+#[tokio::test]
+async fn legacy_palette_reads_are_unchanged_and_only_explicit_cas_save_upgrades_the_key() {
+    let (_temp,app)=fixture().await;
+    app.read(|db| {ch_db::set_setting(db.conn(),"palette-unrelated",&json!({"keep":true}))?;Ok(())}).await.unwrap();
+    for theme in ["dark","light"] {
+        let mut legacy=versioned(1,9007199254740993,theme);
+        legacy["accent"]=json!("#ABCDEF");legacy["locale"]=json!("ru");
+        let encoded=legacy.to_string();set_raw(&app,&encoded).await;
+        let mut events=app.subscribe();
+        let before=app.read(|db|db.conn().query_row("SELECT total_changes()",[],|row|row.get::<_,i64>(0))
+            .map_err(ch_db::Error::from).map_err(Failure::from)).await.unwrap();
+        let view=get(&app).await;assert_eq!(view["ok"],true,"{view}");
+        assert_eq!(view["value"]["revision"],"9007199254740993");assert_eq!(view["value"]["preferences"]["theme"],theme);
+        assert_eq!(view["value"]["preferences"]["accent"],"#abcdef");
+        assert_eq!(app.dialog_locale().open_title(),"Выбрать файл");
+        assert_eq!(raw(&app).await.as_deref(),Some(encoded.as_str()));assert_eq!(pref_events(&mut events),0);
+        let after=app.read(|db|db.conn().query_row("SELECT total_changes()",[],|row|row.get::<_,i64>(0))
+            .map_err(ch_db::Error::from).map_err(Failure::from)).await.unwrap();assert_eq!(after,before);
+        assert_eq!(save(&app,"0",defaults()).await["error"]["code"],"conflict");
+        assert_eq!(raw(&app).await.as_deref(),Some(encoded.as_str()));assert_eq!(pref_events(&mut events),0);
+        let mut next=view["value"]["preferences"].clone();next["theme"]=json!("night_green");
+        let saved=save(&app,"9007199254740993",next).await;assert_eq!(saved["ok"],true,"{saved}");
+        assert_eq!(saved["value"]["revision"],"9007199254740994");assert_eq!(pref_events(&mut events),1);
+        let stored:Value=serde_json::from_str(&raw(&app).await.unwrap()).unwrap();
+        assert_eq!(stored["version"],2);assert_eq!(stored["revision"],9007199254740994u64);assert_eq!(stored["theme"],"night_green");
+        assert_eq!(stored.as_object().unwrap().len(),7);
+        assert_eq!(app.read(|db|Ok(ch_db::get_setting::<Value>(db.conn(),"palette-unrelated")?)).await.unwrap(),Some(json!({"keep":true})));
+    }
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn all_fourteen_palette_ids_roundtrip_version_two_without_aliasing_legacy_ids() {
+    let (_temp,app)=fixture().await;
+    let themes=["dark","light","day","day_blue","sakura","sunrise","lavender","night","night_green",
+        "midnight_violet","deep_forest","ocean","rose_night","amoled"];
+    for (index,theme) in themes.iter().enumerate() {
+        let mut preferences=defaults();preferences["theme"]=json!(theme);
+        preferences["incomingBubble"]=json!("#123456");preferences["outgoingBubble"]=json!("#654321");
+        let saved=save(&app,&index.to_string(),preferences).await;assert_eq!(saved["ok"],true,"{theme}: {saved}");
+        assert_eq!(saved["value"]["preferences"]["theme"],*theme);assert_eq!(get(&app).await["value"],saved["value"]);
+        let stored:Value=serde_json::from_str(&raw(&app).await.unwrap()).unwrap();
+        assert_eq!(stored["version"],2);assert_eq!(stored["theme"],*theme);assert_eq!(stored["revision"],index+1);
+        assert_eq!(stored["incomingBubble"],"#123456");assert_eq!(stored["outgoingBubble"],"#654321");
+    }
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn palette_document_versions_duplicates_and_unknown_ids_fail_without_downgrade_or_write() {
+    let (_temp,app)=fixture().await;
+    let mut invalid=Vec::new();
+    for (version,theme) in [(1,"night"),(1,"amoled"),(2,"future_palette"),(2,"Night"),(0,"dark"),(3,"dark")] {
+        invalid.push(versioned(version,4,theme).to_string());
+    }
+    for version in [1,2] {
+        let mut missing=versioned(version,4,"dark");missing.as_object_mut().unwrap().remove("outgoingBubble");invalid.push(missing.to_string());
+        let mut extra=versioned(version,4,"dark");extra["tokens"]=json!({"surface":"#000000"});invalid.push(extra.to_string());
+        let mut wrong=versioned(version,4,"dark");wrong["revision"]=json!("4");invalid.push(wrong.to_string());
+        // Deserialize the original source, not a Value that erased duplicate keys.
+        let raw=versioned(version,4,"dark").to_string();let prefix=&raw[..raw.len()-1];
+        for field in ["\"version\":2","\"revision\":5","\"theme\":\"night\"","\"accent\":\"#123456\"",
+            "\"incomingBubble\":null","\"outgoingBubble\":null","\"locale\":\"ru\""] {
+            invalid.push(format!("{prefix},{field}}}"));
+        }
+    }
+    for encoded in invalid {
+        set_raw(&app,&encoded).await;let mut events=app.subscribe();
+        assert_eq!(get(&app).await["ok"],false,"{encoded}");
+        assert_eq!(save(&app,"4",defaults()).await["ok"],false,"{encoded}");
+        assert_eq!(raw(&app).await.as_deref(),Some(encoded.as_str()));assert_eq!(pref_events(&mut events),0);
+    }
+    app.shutdown().await;
 }

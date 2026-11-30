@@ -2,18 +2,29 @@ import { useId,useLayoutEffect,useRef } from "react";
 import { localeSelectionReady,useLocale } from "../i18n";
 import { useAppPreferences } from "./PreferencesProvider";
 import { themeTokens } from "./theme";
+import { accentNames,accentPresets,isThemeId,namedPaletteIds,namedPalettes,paletteAccent } from "./palettes";
 import "./preferences.css";
 export function AppSettings(){const {state}=useAppPreferences();return state.open?<PreferencesDialog/>:null;}
 function PreferencesDialog(){
   const {store,state}=useAppPreferences(),{t,renderNotice}=useLocale();const dialog=useRef<HTMLDialogElement>(null),heading=useId();
   const preferences=state.draft,defaults=themeTokens({...preferences,incomingBubble:null,outgoingBubble:null});
+  const suggestions=accentPresets(preferences.theme),selectedAccent=suggestions.indexOf(preferences.accent);
   useLayoutEffect(()=>{const element=dialog.current!;element.showModal();return()=>element.close();},[]);
   return <dialog ref={dialog} className="preferences-dialog" aria-labelledby={heading} onCancel={event=>{event.preventDefault();store.cancel();}}>
     <h2 id={heading}>{t("App settings")}</h2><p>{t("Live preview. Changes are saved only when you press Save.")}</p>
     <fieldset disabled={state.saving}>
-      <label>{t("Theme")}<select aria-label={t("Theme")} value={preferences.theme} onChange={event=>store.edit({theme:event.target.value as "dark"|"light"})}>
-        <option value="dark">{t("Dark")}</option><option value="light">{t("Light")}</option></select></label>
+      <label>{t("Theme")}<select aria-label={t("Theme")} value={preferences.theme} onChange={event=>{if(isThemeId(event.target.value))store.edit({theme:event.target.value});}}>
+        <optgroup label={t("Classic palettes")}><option value="dark">{t("Classic dark")}</option><option value="light">{t("Classic light")}</option></optgroup>
+        {(["light","dark"] as const).map(mode=><optgroup key={mode} label={t(mode==="light"?"Light palettes":"Dark palettes")}>
+          {namedPaletteIds.filter(id=>namedPalettes[id].mode===mode).map(id=><option key={id} value={id}>{t(namedPalettes[id].label)}</option>)}
+        </optgroup>)}</select></label>
+      <div className="preferences-presets" role="group" aria-label={t("Accent suggestions")}>
+        {suggestions.map((colour,index)=><button key={colour} type="button" className="preferences-swatch" aria-pressed={preferences.accent===colour}
+          onClick={()=>store.edit({accent:colour})}><span aria-hidden="true" style={{backgroundColor:colour}}/>{t(accentNames[index])}</button>)}
+      </div>
+      <p className="preferences-accent-selection" role="status">{t("Selected accent")}: {selectedAccent<0?t("Custom"):t(accentNames[selectedAccent])}</p>
       <label className="preferences-colour">{t("Accent colour")}<input type="color" aria-label={t("Accent colour")} value={preferences.accent} onChange={event=>store.edit({accent:event.target.value.toLowerCase()})}/><span>{preferences.accent}</span></label>
+      <button type="button" className="preferences-palette-accent" onClick={()=>store.edit({accent:paletteAccent(preferences.theme)})}>{t("Use palette accent")}</button>
       <label className="preferences-colour">{t("Incoming bubble")}<input type="color" aria-label={t("Incoming bubble")} value={preferences.incomingBubble??defaults["bubble-in"]}
         onChange={event=>store.edit({incomingBubble:event.target.value.toLowerCase()})}/><span>{preferences.incomingBubble??defaults["bubble-in"]}</span></label>
       <label className="preferences-check"><input type="checkbox" aria-label={t("Use default incoming bubble")} checked={preferences.incomingBubble===null}

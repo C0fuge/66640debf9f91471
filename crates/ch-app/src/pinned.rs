@@ -1,4 +1,4 @@
-//! Bounded original-owner reads, with narrowly guarded partial topic metadata.
+//! Bounded original-owner App jobs and guarded canonical metadata.
 use crate::{DirectoryLifetime, projection, wire::{Failure,Result,Span,Thread}};
 use ch_core::{runtime::{AccountStorageBinding,AccountStorageObservation,Core}};
 use ch_db::{Db,ConversationRow,TopicRow};
@@ -25,6 +25,7 @@ pub(crate) struct Service {
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    OrdinaryAction(Box<ordinary_actions::Action>),
     TopicAction(Box<topic_management::Action>),
     CacheSearch(Box<cache_search::SearchJob>),
     OpenCached {thread:Thread,message_id:String,limit:u32,context:Option<String>},
@@ -110,6 +111,7 @@ impl Service {
             state.tasks.retain(|task|!task.is_finished());
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
+                    Job::OrdinaryAction(action)=>service.ordinary_work(*action,life).await,
                     Job::TopicAction(action)=>service.topic_action_work(*action,life).await,
                     Job::CacheSearch(job)=>service.cache_search_work(*job,life).await,
                     Job::OpenCached {thread,message_id,limit,context}=>service.open_cached_work(thread,message_id,limit,context,life).await,
@@ -233,3 +235,7 @@ pub(crate) use cache_search::SearchContext;
 #[path="topic_management.rs"]
 mod topic_management;
 pub(crate) use topic_management::Patch as TopicPatch;
+
+#[path="ordinary_actions.rs"]
+mod ordinary_actions;
+pub(crate) use ordinary_actions::Intent as OrdinaryIntent;

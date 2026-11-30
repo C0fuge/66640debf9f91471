@@ -2,7 +2,7 @@
 use crate::{App, bridge::validate_spans, events, wire::{Failure, Result, Span, Thread}};
 use ch_core::{host::{AccountPhase, HostError}, ingest::{Applied, Ingest, IngestError}};
 use ch_db::types::{AccountRow, MessageRow};
-use ch_protocol::{Empty, ErrorCode, common::is_valid_id, dto::Entity, methods::{MessagesEditParams, MessagesEditResult, MessagesDeleteParams, MessagesPinParams, MessagesUnpinParams}};
+use ch_protocol::{ErrorCode, common::is_valid_id, dto::Entity};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -80,47 +80,18 @@ impl App {
         if text.trim().is_empty() { return Err(Failure::Invalid); }
         let entities: Vec<Entity> = spans.into_iter().map(Entity::from).collect();
         validate_spans(&text, &entities)?;
-        let _lock = self.action_lock(&thread).await?;
-        let (owner, rows) = self.action_targets(&thread, std::slice::from_ref(&id)).await?;
-        let row = &rows[0];
-        if row.direction != "out" || row.text.is_none() || row.media.is_some() || row.action.is_some()
-            || row.poll.is_some() || row.location.is_some() || row.contact_card.is_some() || row.dice.is_some()
-            || row.deleted_at.is_some() || row.is_scheduled { return Err(Failure::Conflict); }
-        let params = MessagesEditParams { account_id: thread.account_id.clone(), chat_id: thread.chat_id.clone(),
-            message_id: id.clone(), text: Some(text), entities: Some(entities), ..Default::default() };
-        let result: MessagesEditResult = self.action_call(&owner, "messages.edit", &params).await?;
-        // MessageResult.message is REQUIRED; typed decoding rejects an absent message.
-        if result.message.id != id || result.message.chat_id != thread.chat_id || result.message.topic_id != thread.topic_id {
-            return Err(self.action_unknown(&thread.account_id));
-        }
-        let account = thread.account_id.clone();
-        self.action_apply(&account, move |ingest| ingest.apply_edited(&owner.plugin_id, &thread.account_id, &result.message)).await
+        let guard=self.action_lock(&thread).await?;
+        self.pinned.ordinary_action(thread,crate::pinned::OrdinaryIntent::Edit {id,text,entities},guard,self.changes.clone()).await
     }
 
     pub(crate) async fn delete_messages(&self, thread: Thread, ids: Vec<String>, revoke: bool) -> Result<Value> {
-        let _lock = self.action_lock(&thread).await?;
-        let (owner, _) = self.action_targets(&thread, &ids).await?;
-        let params = MessagesDeleteParams { account_id: thread.account_id.clone(), chat_id: thread.chat_id.clone(), message_ids: ids, revoke };
-        let _: Empty = self.action_call(&owner, "messages.delete", &params).await?;
-        let account = thread.account_id.clone();
-        // Intentionally uses the existing hard-delete rule, including remote tombstones.
-        self.action_apply(&account, move |ingest| ingest.apply_deleted(&thread.account_id, &thread.chat_id, &params.message_ids)).await
+        let guard=self.action_lock(&thread).await?;
+        self.pinned.ordinary_action(thread,crate::pinned::OrdinaryIntent::Delete {ids,revoke},guard,self.changes.clone()).await
     }
 
     pub(crate) async fn pin_message(&self, thread: Thread, id: String, silent: Option<bool>) -> Result<Value> {
-        let _lock = self.action_lock(&thread).await?;
-        let (owner, rows) = self.action_targets(&thread, std::slice::from_ref(&id)).await?;
-        if rows[0].deleted_at.is_some() { return Err(Failure::Conflict); }
-        let pinned = silent.is_some();
-        if let Some(silent) = silent {
-            let params = MessagesPinParams { account_id: thread.account_id.clone(), chat_id: thread.chat_id.clone(), message_id: id.clone(), silent: Some(silent), for_me_only: None };
-            let _: Empty = self.action_call(&owner, "messages.pin", &params).await?;
-        } else {
-            let params = MessagesUnpinParams { account_id: thread.account_id.clone(), chat_id: thread.chat_id.clone(), message_id: Some(id.clone()) };
-            let _: Empty = self.action_call(&owner, "messages.unpin", &params).await?;
-        }
-        let account = thread.account_id.clone();
-        self.action_apply(&account, move |ingest| ingest.apply_pinned(&thread.account_id, &thread.chat_id, Some(&id), pinned)).await
+        let guard=self.action_lock(&thread).await?;
+        self.pinned.ordinary_action(thread,crate::pinned::OrdinaryIntent::Pin {id,silent},guard,self.changes.clone()).await
     }
 }
 

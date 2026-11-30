@@ -85,7 +85,16 @@ export async function checkPreferences({page,screenshotDir,chooseTopic,showFiles
   await page.getByText(/Your send may have been accepted/).waitFor();
 
   await page.evaluate(()=>window.actionFixture.accountsVisible(false));await page.getByText("No accounts configured",{exact:true}).waitFor();
-  await button("App settings").click();await page.getByRole("heading",{name:"App settings",exact:true}).waitFor();assert.equal(await save().isDisabled(),true);await button("Cancel").click();
+  const zeroAccountPreferences=await page.evaluate(()=>structuredClone(window.actionFixture.preferences().preferences));
+  await button("App settings").click();await page.getByRole("heading",{name:"App settings",exact:true}).waitFor();assert.equal(await save().isDisabled(),true);
+  await dialog().getByRole("combobox",{name:"Theme",exact:true}).selectOption("day_blue");await save().click();
+  await dialog().getByText("Preferences saved.",{exact:true}).waitFor();await button("Cancel").click();
+  await page.getByText("No accounts configured",{exact:true}).waitFor();
+  assert.deepEqual((await page.evaluate(()=>window.actionFixture.preferences())).preferences,{...zeroAccountPreferences,theme:"day_blue"},"named palette is persisted with zero configured accounts, preserving the other four fields");
+  await button("App settings").click();assert.equal(await dialog().getByRole("combobox",{name:"Theme",exact:true}).inputValue(),"day_blue");
+  await dialog().getByRole("combobox",{name:"Theme",exact:true}).selectOption("amoled");await button("Cancel").click();
+  await page.waitForFunction(()=>document.documentElement.dataset.palette==="day_blue");
+  await page.evaluate(preferences=>window.actionFixture.externalPreferences(preferences),zeroAccountPreferences);
   await page.evaluate(()=>{window.actionFixture.preferenceReadMode("corrupt");window.actionFixture.externalPreferences({theme:"light"});});
   await button("App settings").click();await dialog().getByText("Could not read app preferences. Save is disabled.",{exact:true}).waitFor();assert.equal(await save().isDisabled(),true);
   await button("Reread latest").click();await dialog().getByText("Latest preferences loaded. Review your draft before saving.",{exact:true}).waitFor();await button("Cancel").click();

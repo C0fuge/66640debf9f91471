@@ -18,6 +18,7 @@
 //! then no-ops.
 
 mod local;
+mod owned_actions;
 pub mod merge;
 
 use std::sync::Arc;
@@ -30,6 +31,7 @@ use ch_protocol::{Event, Id};
 use rusqlite::Connection;
 
 pub use local::{ChatFlags, LocalEcho};
+pub use owned_actions::{MessageActionEffect, MessageActionTarget};
 
 /// What ingest should do beyond the bare DTO rules. Each maps to a user setting.
 #[derive(Clone)]

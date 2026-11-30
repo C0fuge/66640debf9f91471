@@ -50,6 +50,14 @@ test("a lost committed save response rereads actual value without optimistic suc
   assert.equal(f.saves.length,1);assert.equal(store.snapshot().committed?.preferences.theme,"light");assert.equal(store.snapshot().needsReview,true);assert.equal(store.canSave(),false);
   assert.notEqual(store.snapshot().notice,"Preferences saved.");store.reread();await tick();assert.equal(store.canSave(),false);store.cancel();assert.equal(store.snapshot().draft.theme,"light");stop();
 });
+test("named palette edit preserves custom accent/bubbles and uses the same exact five-field CAS save",async()=>{
+  const f=fixture(),original={...defaultPreferences,theme:"night" as const,accent:"#123456",incomingBubble:"#112233",outgoingBubble:"#aabbcc"};
+  f.set({revision:"9007199254740993",preferences:original});const store=new PreferencesStore(f.client),stop=store.connect();await tick();
+  store.open();store.edit({theme:"sakura"});assert.deepEqual(store.snapshot().draft,{...original,theme:"sakura"});assert.equal(f.saves.length,0);
+  store.cancel();assert.deepEqual(store.snapshot().draft,original);await tick();store.open();store.edit({theme:"amoled"});await store.save();await tick();
+  assert.deepEqual(f.saves,[{expectedRevision:"9007199254740993",preferences:{...original,theme:"amoled"}}]);
+  assert.equal(store.snapshot().committed?.revision,"9007199254740994");stop();
+});
 test("a delayed old read cannot replace a newer commit, and corrupt authoritative data disables Save",async()=>{
   const f=fixture();let release!:(view:PreferencesView)=>void,calls=0;
   const client={...f.client,getAppPreferences:()=>++calls===1?new Promise<PreferencesView>(resolve=>{release=resolve;}):Promise.resolve(structuredClone(f.get()))};
