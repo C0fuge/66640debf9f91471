@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from collections import deque
 import json
 import os
 from pathlib import Path
@@ -28,19 +29,22 @@ def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
 
 def run_logged(stage: str, command: list[str], log: Path) -> None:
     print(f"== {stage}; log: {log}", flush=True)
+    tail: deque[str] = deque(maxlen=25)
     with log.open("w") as stream:
         stream.write("+ " + shlex.join(command) + "\n")
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="replace") as process:
             assert process.stdout is not None
             for line in process.stdout:
-                print(line, end="", flush=True)
                 stream.write(line)
                 stream.flush()
+                tail.append(line.rstrip()[:240])
             status = process.wait()
     if status:
         print(f"FAILED {stage}; retained log: {log}", file=sys.stderr)
+        print("\n".join(tail), file=sys.stderr)
         raise subprocess.CalledProcessError(status, command)
+    print(f"PASSED {stage}; retained log: {log}", flush=True)
 
 
 def revision(source: Path) -> str:

@@ -1,0 +1,119 @@
+"""Fast stdlib-only report checks; no application imports, builds or real data."""
+import io
+import contextlib
+from pathlib import Path
+import tarfile
+import tempfile
+import sys
+import subprocess
+import unittest
+import zipfile
+
+import cloud_report as report
+import run as runner
+
+
+def elf(machine=62):
+    header = bytearray(1024)
+    header[:6] = b"\x7fELF\x02\x01"
+    header[16:18] = (3).to_bytes(2, "little")
+    header[18:20] = machine.to_bytes(2, "little")
+    return bytes(header)
+
+
+def archive(names=("ch", "contact-hub"), *, machine=62, link=False):
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as tar:
+        for name in names:
+            item = tarfile.TarInfo(name)
+            item.mode = 0o755
+            item.size = 1024
+            if link:
+                item.type = tarfile.SYMTYPE
+                item.linkname = "/outside"
+                item.size = 0
+            tar.addfile(item, None if link else io.BytesIO(elf(machine)))
+    data.seek(0)
+    return data
+
+
+class ReportTests(unittest.TestCase):
+    def test_runner_keeps_full_success_log_out_of_stdout(self):
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as out:
+            log = Path(temp) / "check.log"
+            runner.run_logged("synthetic", [sys.executable, "-c", "print('fixture-only-line\\n'*200)"], log)
+            self.assertNotIn("fixture-only-line", out.getvalue())
+            self.assertEqual(log.read_text().count("fixture-only-line"), 201)
+            self.assertIn("PASSED", out.getvalue())
+
+    def test_runner_retains_failure_exit_and_only_bounded_tail(self):
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as out:
+            log = Path(temp) / "check.log"
+            with self.assertRaises(subprocess.CalledProcessError):
+                runner.run_logged("synthetic", [sys.executable, "-c", "print('x\\n'*200);raise SystemExit(3)"], log)
+            self.assertLessEqual(len(out.getvalue().splitlines()), 26)
+            self.assertGreater(len(log.read_text().splitlines()), 200)
+
+    def test_success_requires_both_jobs_and_complete_artifacts(self):
+        run = {"status": "completed", "conclusion": "success", "jobs": [
+            {"name": name, "conclusion": "success"} for name in ("quick", "rust")]}
+        self.assertEqual(report.verdict(run, {}), "incomplete")
+        artifacts = {name: {"errors": []} for name in ("quick", "rust")}
+        self.assertEqual(report.verdict(run, artifacts), "passed")
+        artifacts["rust"]["errors"] = ["missing archive"]
+        self.assertEqual(report.verdict(run, artifacts), "incomplete")
+        run["conclusion"] = "failure"
+        self.assertEqual(report.verdict(run, artifacts), "failed")
+
+    def test_running_and_skipped_are_never_passed(self):
+        run = {"status": "in_progress", "conclusion": "", "jobs": []}
+        self.assertEqual(report.verdict(run, {}), "pending")
+        run.update(status="completed", conclusion="skipped")
+        self.assertEqual(report.verdict(run, {}), "failed")
+
+    def test_excerpts_are_bounded_and_keep_actual_error_context(self):
+        text = "normal output\n" * 2000 + "\x1b[31merror[E0507]: cannot move\x1b[0m\n  --> file.rs:4\n"
+        text += "FAILED test_case\n" * 300
+        data = report.evidence(text)
+        self.assertIn("file.rs:4", data["errorExcerpt"])
+        self.assertNotIn("\x1b", data["errorExcerpt"])
+        self.assertLessEqual(len(data["errorExcerpt"]), 3000)
+        self.assertLessEqual(len(data["errorExcerpt"].splitlines()), 24)
+
+    def test_pytest_failure_names_take_priority_over_repetitive_tracebacks(self):
+        data = report.evidence("E   generic awaited future\n" * 2000
+                               + "FAILED tests/test_example.py::actual_case - TimeoutError\n")
+        self.assertIn("tests/test_example.py::actual_case", data["errorExcerpt"])
+        self.assertLess(len(data["errorExcerpt"]), 300)
+
+    def test_real_archive_headers_are_checked_without_extraction(self):
+        self.assertEqual(len(report.binaries(archive())), 2)
+        for data in (archive(("ch",)), archive(machine=183), archive(link=True),
+                     archive(("../ch", "contact-hub")), archive(("ch", "ch"))):
+            with self.subTest(), self.assertRaises(ValueError):
+                report.binaries(data)
+
+    def test_green_job_cannot_hide_missing_or_failed_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "result.zip"
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("quick.txt", "UI and Python verification: success\n")
+            self.assertEqual(len(report.inspect_artifact(path, "quick")["errors"]), 2)
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("quick.txt", "UI and Python verification: failure\n")
+                z.writestr("quick.log", "127 passed in 1s\n")
+                z.writestr("browser.log", "Chromium passed\n")
+            self.assertTrue(report.inspect_artifact(path, "quick")["errors"])
+
+    def test_duplicate_zip_member_basename_is_ambiguous(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "result.zip"
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("one/quick.txt", "success")
+                z.writestr("two/quick.txt", "success")
+            with self.assertRaises(ValueError):
+                report.inspect_artifact(path, "quick")
+
+
+if __name__ == "__main__":
+    unittest.main()

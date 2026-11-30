@@ -23,3 +23,25 @@ Run meaningful checks for coherent source batches; avoid repeating full suites
 after every edit. Heavy builds normally run in GitHub Actions. Any explicitly
 authorized local fallback must keep power-saver unchanged and use one compile
 job, CPUQuota=40%, MemoryMax=4G, low CPU/I/O priority. Never change power profile.
+
+# Verification and context budget
+
+- Keep application feature work paused until the user resumes it explicitly.
+- Read `docs/verification.md` for the compact CI report command. Start with that
+  report, not full logs, artifact dumps or repeated model-driven status polling.
+- Let `cloud_report.py --wait` wait internally when waiting is authorized. A pending,
+  missing or invalid report is never success. Do not rerun passing suites without
+  a new change, failure or concrete unresolved concern.
+- Full logs stay in files. Read only the failed step and its bounded error excerpt;
+  expand the relevant part only when the excerpt cannot explain the failure.
+- Existing browser tests check behavior, geometry, focus and hit areas. Manually
+  inspect new/changed UI and concrete visual failures; do not repeatedly inspect
+  every screenshot or unchanged theme after backend/test-only changes.
+- Delegate self-contained implementation chunks with short briefs. Use one focused
+  independent review for risky changes. After its findings are closed, do not repeat
+  the same full source review in the parent session.
+- Batch coherent features before the required final CI. Keep scripts and reports
+  responsible for mechanical checks; reserve model reasoning for decisions and
+  specific failures. Do not design several future features while a batch is pending.
+- Preserve real data/sessions, the legacy application, VPN and intentional power
+  settings. Heavy application builds/tests remain in Actions.

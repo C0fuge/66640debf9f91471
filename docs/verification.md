@@ -1,4 +1,41 @@
-# Phase 2 verification
+# Verification
+
+## Compact cloud report: default for agents
+
+All heavy application tests/builds remain in GitHub Actions. Collect their result
+with one read-only command; this does not launch, retry, cancel or modify CI:
+
+```bash
+python3 tools/verification/cloud_report.py --repo OWNER/REPOSITORY --run RUN_ID --out /tmp/ch-ci-report
+# Only when waiting is authorized: wait inside the script, without model polling.
+python3 tools/verification/cloud_report.py --repo OWNER/REPOSITORY --run RUN_ID --out /tmp/ch-ci-report --wait
+```
+
+Requires Python 3.12+ and an authenticated `gh` CLI with read access. Stdout contains
+a few status/count lines and bounded failure context. `report.json` and `report.md`
+retain details. Full logs are processed by the script, not printed to the agent.
+The collector checks required job conclusions, exact SHA-named artifacts, nonempty
+logs, success summaries and both regular mode755 ELF64 x86-64 archive entries.
+It never executes artifacts or extracts their files into the checkout. Missing,
+expired, ambiguous or invalid evidence cannot become a passing result.
+Exit codes: **0 passed, 1 failed, 2 incomplete/read error, 75 pending/wait timeout**.
+Counts include independent invocations; skipped tests are not exercised support.
+
+`CI report` in the cloud mirror runs after `Verify`, uploads the small report and
+adds it to the Actions summary. It runs only report self-checks on reporting-code
+changes; it does not run application builds. Read this report first. Open only the
+specific failed log excerpt when necessary. Do not re-read every passing suite or
+recheck unchanged screenshots. Existing browser behavior/geometry/focus tests remain
+required; manual visual inspection targets new/changed UI and concrete failures.
+Reports do not replace source review or authorize automatic promotion.
+
+Fast isolated reporter checks (stdlib only, no app imports/dependencies/builds):
+
+```bash
+python3 tools/verification/test_cloud_report.py
+```
+
+## Original container runner
 
 `tools/verification/run.py` verifies an **explicit, committed integration checkout**.
 It never merges task branches. Integrate/review the outbox, history, conformance,

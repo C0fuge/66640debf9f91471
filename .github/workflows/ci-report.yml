@@ -1,0 +1,64 @@
+name: CI report
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Completed Verify run to summarize
+        required: true
+        type: string
+  workflow_run:
+    workflows: [Verify]
+    types: [completed]
+  push:
+    paths:
+      - tools/verification/cloud_report.py
+      - tools/verification/test_cloud_report.py
+      - tools/verification/run.py
+      - .github/workflows/ci-report.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  self-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 tools/verification/test_cloud_report.py
+  report:
+    needs: self-check
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TARGET_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
+      REPORT_DIR: ${{ runner.temp }}/compact-ci-report
+    steps:
+      # Always execute the trusted default-branch collector, not the tested head.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Collect completed verification evidence
+        run: >-
+          python3 tools/verification/cloud_report.py
+          --repo "$GITHUB_REPOSITORY" --run "$TARGET_RUN" --out "$REPORT_DIR"
+      - name: Publish concise summary
+        if: always()
+        run: |
+          if [ -f "$REPORT_DIR/report.md" ]; then
+            cat "$REPORT_DIR/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: verification-report-${{ github.event.workflow_run.id || inputs.run_id }}
+          path: ${{ env.REPORT_DIR }}/report.*
+          if-no-files-found: error
+          retention-days: 14
