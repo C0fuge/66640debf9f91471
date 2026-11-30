@@ -249,7 +249,7 @@ impl Service {
     }
     async fn response_work(self:&Arc<Self>,session:Arc<Session>,request:CachedMediaRequest,life:Arc<Life>)->Result<CachedMediaResponse> {
         session.control(self)?;let head=request.head;let service=self.clone();let held=session.clone();let actual=life.clone();let _life=life;
-        let response=tokio::task::spawn_blocking(move|| {
+        let response=tokio::task::spawn_blocking(move|| -> Result<CachedMediaResponse> {
             let _actual=actual;held.io_control(&service)?;
             service.snapshot(&held.binding,|db|held.target.check(db,&held.binding))?;
             let (code,offset,length,content_range)=if request.head {(200,0,held.length,None)} else {

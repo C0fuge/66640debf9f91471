@@ -61,6 +61,10 @@ try {
   assert.equal(beforeRefresh.activeIsOriginal, true, "Name must actually be focused before fixture refresh");
   await page.evaluate(() => window.accountFixture.refresh());
   await page.waitForFunction(() => document.activeElement?.value === "edited");
+  const refreshed = await page.evaluate(() => window.__accountFocusTrace.snapshot());
+  assert.equal(refreshed.openDialogs, 1, "Refresh must not duplicate an account dialog behind another modal");
+  assert.equal(refreshed.currentIsOriginal, true, "Refresh must preserve the actual edited Name input");
+  assert.equal(refreshed.activeIsOriginal, true, "Refresh must keep focus on that same edited input");
   await button("Save and restart").click();
   await dialog.waitFor({ state: "hidden" });
   assert.deepEqual(await page.evaluate(() => window.accountFixture.saved()), { name: "edited" });

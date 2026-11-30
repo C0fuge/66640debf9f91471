@@ -198,13 +198,13 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     {panel?.kind === "add" && inventory && <AddAccount client={client} plugins={inventory.plugins} close={closePanel}
       added={id => { setChosenAccount(id); setSelection(null); setShowThread(false); closePanel(); retry(); }} />}
     {account && platform && panel?.kind === "settings" && panel.id === accountId &&
-      <EditSettings key={accountId} client={client} account={account} plugin={platform} close={closePanel} />}
+      <EditSettings key={`settings:${accountId}`} client={client} account={account} plugin={platform} close={closePanel} />}
     {account && platform && panel?.kind === "profile" && panel.id === accountId &&
-      <ProfileCard key={accountId} client={client} target={{ kind: "own", accountId: account.accountId }} account={account} plugin={platform}
+      <ProfileCard key={`profile:${accountId}`} client={client} target={{ kind: "own", accountId: account.accountId }} account={account} plugin={platform}
         available={!error && profileAvailable(account, platform, "profile")} close={closePanel} />}
-    {account&&platform&&<BlockedUsersPanel key={accountId} client={client} account={account} plugin={platform}
+    {account&&platform&&<BlockedUsersPanel key={`blocked:${accountId}`} client={client} account={account} plugin={platform}
       visible={panel?.kind==="blocked"&&panel.id===accountId} available={!error&&profileAvailable(account,platform,"blocked")} close={closePanel}/>}
     {account && platform && panel?.kind === "auth" && panel.id === accountId &&
-      <SignIn key={accountId} client={client} account={account} plugin={platform} close={closePanel} />}
+      <SignIn key={`auth:${accountId}`} client={client} account={account} plugin={platform} close={closePanel} />}
   </main>;
 }

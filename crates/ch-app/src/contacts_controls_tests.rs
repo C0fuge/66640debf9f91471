@@ -12,14 +12,29 @@ async fn fixture(mode:&str)->(PathBuf,Arc<App>,Thread,Value) {
     std::fs::write(folder.join("plugin.json"),json!({"id":"users_fixture","name":"User controls fixture","version":"0.0.1","api_version":"1.0.0","entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
     let app=Arc::new(App::open(config(&root),Some(temp)).await.unwrap());app.core.accounts().set_spec_defaults(SpecDefaults {ghost:true,..Default::default()});app.core.accounts().add(NewAccount::new("users_fixture").id("owner")).await.unwrap();
     wait_for(||app.core.host().account("users_fixture","owner").is_some_and(|info|info.state==AccountState::Connected && (mode=="unknown-self" || info.me.is_some()))).await;
-    let thread=Thread {account_id:"owner".into(),chat_id:"chat".into(),topic_id:Some("topic".into())};let selection=seed(&app,&thread,if mode=="self-sender" {"self"} else {"peer"}).await;(root,app,thread,selection)
+    let thread=Thread {account_id:"owner".into(),chat_id:"chat".into(),topic_id:Some("topic".into())};let selection=seed(&app,&thread,if mode=="self-sender" {"self"} else {"peer"},mode).await;(root,app,thread,selection)
 }
-async fn seed(app:&App,thread:&Thread,user:&str)->Value {
-    let scope=thread.clone();let sender=user.to_owned();let row=app.read(move|db| {
-        let chat=ch_db::insert_conversation(db.conn(),&ConversationRow {account_id:scope.account_id,chat_id:scope.chat_id,kind:"group".into(),created_at:1,..Default::default()})?;
-        ch_db::insert_topic(db.conn(),&TopicRow {conversation_id:chat,topic_id:"topic".into(),title:"Closed".into(),closed:true,created_at:1,..Default::default()})?;
-        Ok(ch_db::insert_message(db.conn(),&ch_db::MessageRow {conversation_id:chat,message_id:"message".into(),topic_id:Some("topic".into()),direction:"in".into(),sender_id:Some(sender),sent_at:1,created_at:1,..Default::default()})?)
-    }).await.unwrap();let history=call(app,"history",json!({"thread":thread,"window":{"kind":"latest"},"limit":32})).await;assert_eq!(history["ok"],true,"{history}");json!({"messageId":"message","rowKey":row.to_string(),"ownerContext":history["value"]["ownerContext"]})
+async fn seed(app:&App,thread:&Thread,user:&str,fixture_mode:&str)->Value {
+    let scope=thread.clone();let sender=user.to_owned();
+    // Do not erase the actual SQLite error through Failure::Internal. The
+    // fixture writes only synthetic rows; return its typed error as data so a
+    // failed gate identifies the exact statement and transaction state.
+    let (seeded,autocommit)=app.read(move|db| {
+        let autocommit=db.conn().is_autocommit();
+        let result=(||->std::result::Result<i64,(&'static str,ch_db::Error)> {
+            let chat=ch_db::insert_conversation(db.conn(),&ConversationRow {account_id:scope.account_id,chat_id:scope.chat_id,kind:"group".into(),created_at:1,..Default::default()})
+                .map_err(|error|("insert_conversation",error))?;
+            ch_db::insert_topic(db.conn(),&TopicRow {conversation_id:chat,topic_id:"topic".into(),title:"Closed".into(),closed:true,created_at:1,..Default::default()})
+                .map_err(|error|("insert_topic",error))?;
+            ch_db::insert_message(db.conn(),&ch_db::MessageRow {conversation_id:chat,message_id:"message".into(),topic_id:Some("topic".into()),direction:"in".into(),sender_id:Some(sender),sent_at:1,created_at:1,..Default::default()})
+                .map_err(|error|("insert_message",error))
+        })();
+        Ok((result,autocommit))
+    }).await.unwrap_or_else(|error|panic!("synthetic contacts fixture {fixture_mode}: actual seed callback failed: {error:?}"));
+    let row=seeded.unwrap_or_else(|(statement,error)|panic!("synthetic contacts fixture {fixture_mode}: {statement} failed (initial autocommit={autocommit}): {error:?}"));
+    let history=call(app,"history",json!({"thread":thread,"window":{"kind":"latest"},"limit":32})).await;
+    assert_eq!(history["ok"],true,"synthetic contacts fixture {fixture_mode}: {history}");
+    json!({"messageId":"message","rowKey":row.to_string(),"ownerContext":history["value"]["ownerContext"]})
 }
 async fn call(app:&App,method:&str,params:Value)->Value {app.request(json!({"method":method,"params":params})).await}
 async fn sender(app:&App,thread:&Thread,selection:&Value)->Value {call(app,"getSenderProfile",json!({"thread":thread,"selection":selection})).await}
@@ -118,7 +133,7 @@ async fn received_common_page_and_set_replies_refuse_original_equal_birth_owner_
         let (_root,app,thread,selection)=fixture("good").await;let profile=sender(&app,&thread,&selection).await;let context=profile["value"]["userContext"].clone();let old=app.core.accounts().storage_observation_for("owner").await.unwrap();let birth=old.owner().created_at;
         let gate=checkpoint(&app,"user_control_reply");let caller=match method {"common"=>pending_common(app.clone(),context),"set"=>pending_set(app.clone(),"peer".into(),context,false),_=>{let app=app.clone();tokio::spawn(async move{page(&app,&Value::Null).await})}};gate.reached().await;
         tokio::time::timeout(Duration::from_secs(5),app.core.accounts().remove("owner")).await.unwrap().unwrap();app.core.accounts().add(NewAccount::new("users_fixture").id("owner").no_start()).await.unwrap();
-        app.read(move|db| {db.conn().execute("UPDATE account SET created_at=?1 WHERE account_id='owner'",[birth]).map_err(ch_db::Error::from)?;Ok(())}).await.unwrap();let _=seed(&app,&thread,"replacement").await;
+        app.read(move|db| {db.conn().execute("UPDATE account SET created_at=?1 WHERE account_id='owner'",[birth]).map_err(ch_db::Error::from)?;Ok(())}).await.unwrap();let _=seed(&app,&thread,"replacement","equal-birth replacement").await;
         let fresh=app.core.accounts().storage_observation_for("owner").await.unwrap();assert_ne!(old,fresh);assert_eq!(old.owner().created_at,fresh.owner().created_at);gate.release();let value=caller.await.unwrap();clear(&app);
         assert_eq!(value["ok"],false,"{method}: {value}");assert_eq!(value["error"]["outcomeUnknown"]==true,method=="set");assert!(lock(&app.pinned.user_controls).entries.values().all(|proof|proof.original.owner.is_revoked()));app.shutdown().await;
     }
