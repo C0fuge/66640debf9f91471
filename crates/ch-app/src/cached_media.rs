@@ -10,11 +10,14 @@ use tokio::{sync::{Notify,OwnedSemaphorePermit,Semaphore,oneshot},task::JoinHand
 use tokio_util::sync::CancellationToken;
 
 mod format;
+mod static_image;
 mod ranges;
 #[cfg(all(target_os="linux",any(test,feature="native-media-smoke")))]
 mod fixtures;
 #[cfg(all(target_os="linux",feature="native-media-smoke"))]
 mod smoke;
+#[cfg(all(target_os="linux",feature="native-media-smoke"))]
+mod thumbnail_smoke;
 #[cfg(all(target_os="linux",feature="native-media-smoke"))]
 pub use smoke::CachedMediaSmokeAsset;
 const FILE_LIMIT:u64=64*1024*1024;
@@ -65,12 +68,12 @@ struct Identity {
     parent:(i64,i64,String),topic:Option<(i64,i64)>,row:i64,birth:i64,conversation:i64,
     message:String,message_topic:Option<String>,sent:i64,direction:String,sender:Option<String>,
 }
-struct Target {thread:Thread,id:String,row_key:i64,identity:Identity,media:Media,path:PathBuf}
+struct HistoryTarget {thread:Thread,id:String,row_key:i64,identity:Identity,media:Media,path:PathBuf}
 fn owner_check(db:&Db,binding:&AccountStorageBinding)->Result<()> {
     let owner=binding.owner();
     if binding.is_revoked() || !ch_db::get_account(db.conn(),&owner.account_id)?.is_some_and(|current|current.plugin_id==owner.plugin_id&&current.created_at==owner.created_at) {return Err(Failure::Conflict);}Ok(())
 }
-impl Target {
+impl HistoryTarget {
     fn capture(db:&Db,binding:&AccountStorageBinding,thread:Thread,id:String,row_key:i64)->Result<Self> {
         owner_check(db,binding)?;
         let chat=ch_db::get_conversation(db.conn(),&thread.account_id,&thread.chat_id)?.filter(|row|!row.is_gone).ok_or(Failure::Missing)?;
@@ -95,6 +98,32 @@ impl Target {
         if current.identity!=self.identity || current.media!=self.media || current.path!=self.path {return Err(Failure::Conflict);}Ok(())
     }
 }
+/// Internal purpose target minted only by the original sticker-read proof.
+/// It carries no renderer-selected file or fabricated History/message identity.
+pub(crate) struct StickerThumbnailTarget {
+    pub(crate) owner:AccountStorageObservation,
+    pub(crate) run:CancellationToken,
+    pub(crate) scope:CancellationToken,
+    pub(crate) check:Arc<dyn Fn()->Result<()>+Send+Sync>,
+    pub(crate) admission:Arc<dyn Fn()->Result<()>+Send+Sync>,
+}
+enum Target {History(Box<HistoryTarget>),StickerThumbnail(Box<StickerThumbnailTarget>)}
+impl Target {
+    fn admission(&self)->Result<()> {match self {Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.admission)()}}
+    fn control(&self)->Result<()> {match self {Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.check)()}}
+    fn revocations(&self)->(CancellationToken,CancellationToken) {match self {
+        Self::History(_)=>(CancellationToken::new(),CancellationToken::new()),
+        Self::StickerThumbnail(target)=>(target.run.clone(),target.scope.clone()),
+    }}
+    fn check(&self,db:&Db,binding:&AccountStorageBinding)->Result<()> {match self {
+        Self::History(target)=>target.check(db,binding),
+        Self::StickerThumbnail(target)=>{
+            owner_check(db,binding)?;
+            if target.owner.is_revoked()||target.owner!=binding.observation() {return Err(Failure::Conflict);}
+            (target.check)()
+        },
+    }}
+}
 struct Session {
     // Close real descriptors before account lease/actual directory ownership.
     source:CacheRead,
@@ -105,7 +134,7 @@ struct Session {
 }
 impl Session {
     fn control(&self,service:&Service)->Result<()> {
-        service.control()?;
+        service.control()?;self.target.control()?;
         if self.cancel.is_cancelled()||self.binding.is_revoked()||Instant::now()>=self.born+HARD||Instant::now()>=*lock(&self.last)+IDLE {return Err(Failure::Conflict);}Ok(())
     }
     fn io_control(&self,service:&Service)->Result<()> {
@@ -140,7 +169,12 @@ impl Service {
                 event=changes.recv()=>match event {
                     Ok(CoreChange::StorageUnavailable)=>{if let Some(service)=weak.upgrade() {service.close();}break;},
                     Err(tokio::sync::broadcast::error::RecvError::Closed)=>break,
-                    _=>{if let Some(service)=weak.upgrade()&&service.core.storage_failed() {service.close();break;}},
+                    _=>{if let Some(service)=weak.upgrade() {
+                        if service.core.storage_failed() {service.close();break;}
+                        let mut state=lock(&service.state);state.entries.retain(|_,session| {
+                            if matches!(session.target,Target::StickerThumbnail(_))&&session.target.control().is_err() {session.cancel.cancel();false}else{true}
+                        });
+                    }},
                 },
             }}
         }));service
@@ -149,6 +183,7 @@ impl Service {
         if self.core.storage_failed() {return Err(Failure::StorageUnavailable);}
         if self.stop.is_cancelled() {return Err(Failure::Unavailable);}Ok(())
     }
+    #[cfg(test)] pub(crate) fn test_checkpoint(&self,hook:Option<MediaCheckpoint>) {*lock(&self.checkpoint)=hook;}
     #[cfg(test)] fn at(&self,phase:&'static str) {let hook=lock(&self.checkpoint).clone();if let Some(hook)=hook {hook(phase);}}
     fn life(&self,state:&State)->Result<Arc<Life>> {
         self.control()?;if state.closed {return Err(Failure::Unavailable);}
@@ -193,20 +228,65 @@ impl Service {
         let service=self.clone();let actual=life.clone();let _life=life;let session=tokio::task::spawn_blocking(move|| {
             let _actual=actual;service.control()?;
             service.core.stage_mutations().check_binding(&binding).map_err(|_|Failure::Conflict)?;
-            let target=service.snapshot(&binding,|db|Target::capture(db,&binding,thread,selection.message_id,row_key))?;
+            let target=service.snapshot(&binding,|db|HistoryTarget::capture(db,&binding,thread,selection.message_id,row_key))?;
             let root=service.core.host().config().cache_dir(&binding.owner().account_id);
             let source=CacheRead::open(&service.core,service.directory.clone(),&root,&target.path).map_err(cache_error)?;
             let length=source.file.metadata().byte_len;
             if length==0||length>FILE_LIMIT {return Err(Failure::Unsupported);}
             let header=source.file.read_range(0,length.min(65536) as u32,||service.control().is_ok()&&!binding.is_revoked()).map_err(cache_error)?;
             let format=format::recognize(&header,length,&target.media)?;
-            let now=Instant::now();let session=Arc::new(Session {source,binding,_capacity:capacity,target,format,length,cancel:CancellationToken::new(),born:now,last:Mutex::new(now),wake:Arc::new(Notify::new()),_directory:service.directory.clone()});
+            let now=Instant::now();let session=Arc::new(Session {source,binding,_capacity:capacity,target:Target::History(Box::new(target)),format,length,cancel:CancellationToken::new(),born:now,last:Mutex::new(now),wake:Arc::new(Notify::new()),_directory:service.directory.clone()});
             service.snapshot(&session.binding,|db|session.target.check(db,&session.binding))?;
             session.source.file.check_unchanged().map_err(cache_error)?;session.io_control(&service)?;
             #[cfg(test)] service.at("opened");
             Ok::<_,Failure>(session)
         }).await.map_err(|_|Failure::Internal)??;
         self.control()?;session.control(self)?;self.install(session)
+    }
+    pub(crate) async fn open_sticker_thumbnail(self:&Arc<Self>,target:StickerThumbnailTarget,path:PathBuf)->Result<Value> {
+        #[cfg(not(target_os="linux"))] {let _=(target,path);return Err(Failure::Unsupported);}
+        #[cfg(target_os="linux")]
+        {
+            (target.check)()?;(target.admission)()?;
+            let (send,receive)=oneshot::channel();
+            {
+                let mut state=lock(&self.state);let life=self.life(&state)?;
+                let capacity=self.capacity.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;let service=self.clone();
+                state.tasks.retain(|task|!task.is_finished());
+                state.tasks.push(tokio::spawn(async move {
+                    let result=AssertUnwindSafe(service.open_thumbnail_work(target,path,capacity,life)).catch_unwind().await.unwrap_or(Err(Failure::Internal));
+                    if let Err(Ok(value))=send.send(result)&&let Some(id)=value["sessionId"].as_str() {let _=service.close_session(id);}
+                }));
+            }
+            receive.await.map_err(|_|Failure::Unavailable)?
+        }
+    }
+    #[cfg(target_os="linux")]
+    async fn open_thumbnail_work(self:&Arc<Self>,target:StickerThumbnailTarget,path:PathBuf,capacity:OwnedSemaphorePermit,life:Arc<Life>)->Result<Value> {
+        self.control()?;(target.check)()?;(target.admission)()?;
+        let binding=Arc::new(self.core.accounts().storage_binding_for_observation(&target.owner).await?);
+        self.control()?;(target.check)()?;(target.admission)()?;
+        let service=self.clone();let actual=life.clone();let _life=life;
+        let session=tokio::task::spawn_blocking(move||->Result<Arc<Session>> {
+            let _actual=actual;service.control()?;(target.check)()?;(target.admission)()?;
+            service.core.stage_mutations().check_binding(&binding).map_err(|_|Failure::Conflict)?;
+            service.snapshot(&binding,|db| {owner_check(db,&binding)?;(target.check)()})?;
+            let root=service.core.host().config().cache_dir(&binding.owner().account_id);
+            let source=CacheRead::open(&service.core,service.directory.clone(),&root,&path).map_err(cache_error)?;
+            let length=source.file.metadata().byte_len;
+            if length==0||length>2*1024*1024 {return Err(Failure::Unsupported);}
+            let bytes=source.file.read_range(0,length as u32,|| {
+                #[cfg(test)] service.at("thumbnail_chunk");
+                service.control().is_ok()&&!binding.is_revoked()&&(target.check)().is_ok()&&(target.admission)().is_ok()
+            }).map_err(cache_error)?;
+            let format=static_image::recognize(&bytes)?;
+            let now=Instant::now();let session=Arc::new(Session {source,binding,_capacity:capacity,target:Target::StickerThumbnail(Box::new(target)),format,length,cancel:CancellationToken::new(),born:now,last:Mutex::new(now),wake:Arc::new(Notify::new()),_directory:service.directory.clone()});
+            service.snapshot(&session.binding,|db|session.target.check(db,&session.binding))?;
+            session.source.file.check_unchanged().map_err(cache_error)?;session.io_control(&service)?;
+            #[cfg(test)] service.at("thumbnail_opened");
+            Ok(session)
+        }).await.map_err(|_|Failure::Internal)??;
+        self.control()?;session.control(self)?;session.target.admission()?;self.install(session)
     }
     fn snapshot<T>(&self,binding:&AccountStorageBinding,read:impl FnOnce(&Db)->Result<T>)->Result<T> {
         self.control()?;let db=lock(&self.db);let tx=db.conn().unchecked_transaction().map_err(ch_db::Error::from)?;
@@ -215,8 +295,8 @@ impl Service {
     }
     fn install(self:&Arc<Self>,session:Arc<Session>)->Result<Value> {
         let id=random_token()?;let answer=session.descriptor(&id);let mut state=lock(&self.state);
-        if state.closed||state.entries.contains_key(&id) {return Err(Failure::Conflict);}session.control(self)?;
-        let weak=Arc::downgrade(self);let stop=self.stop.clone();let revoke=session.binding.revocation();let cancel=session.cancel.clone();let wake=session.wake.clone();let key=id.clone();
+        if state.closed||state.entries.contains_key(&id) {return Err(Failure::Conflict);}session.control(self)?;session.target.admission()?;
+        let weak=Arc::downgrade(self);let stop=self.stop.clone();let revoke=session.binding.revocation();let cancel=session.cancel.clone();let wake=session.wake.clone();let key=id.clone();let (target_run,target_scope)=session.target.revocations();
         state.entries.insert(id,session);state.tasks.retain(|task|!task.is_finished());
         state.tasks.push(tokio::spawn(async move {
             loop {
@@ -227,6 +307,8 @@ impl Service {
                     biased;
                     _=stop.cancelled()=>break,
                     _=revoke.cancelled()=>break,
+                    _=target_run.cancelled()=>break,
+                    _=target_scope.cancelled()=>break,
                     _=cancel.cancelled()=>break,
                     _=tokio::time::sleep_until(deadline)=>{let Some(service)=weak.upgrade() else {break;};let expired={let state=lock(&service.state);state.entries.get(&key).is_none_or(|session|session.control(&service).is_err())};if expired {break;}},
                     _=wake.notified()=>{},

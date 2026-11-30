@@ -77,6 +77,10 @@ def snapshot(source):
     return result
 
 
+cache_dirs = {}
+hold_thumbs = False
+
+
 def finish(frame):
     method, key, params = frame["method"], frame["id"], frame["params"]
     if method in ("stickers.recent", "stickers.favorites"):
@@ -84,6 +88,19 @@ def finish(frame):
             send({"id": key, "error": {"code": -32005, "message": "private-secret", "data": {"code": "FORBIDDEN", "outcome": "unknown"}}})
         else:
             send({"id": key, "result": snapshot(method)})
+        return
+    if method == "stickers.thumb":
+        if catalog_epoch and not params["sticker_id"].startswith("reissued."):
+            trace({"preflight_refused": True})
+            send({"id": key, "error": {"code": -32004, "message": "private-secret", "data": {"code": "NOT_FOUND"}}})
+            return
+        path = os.path.join(cache_dirs[params["account_id"]], "thumbnail.png")
+        if mode == "thumb-foreign":
+            path = os.path.join(os.path.dirname(cache_dirs[params["account_id"]]), "outside.png")
+        reply = {} if mode == "thumb-missing" else {"path": path}
+        if mode == "thumb-malformed":
+            reply = {"path": False}
+        send({"id": key, "result": reply})
         return
     if method != "stickers.set_favorite":
         raise AssertionError(method)
@@ -124,8 +141,9 @@ for line in sys.stdin:
         continue
     if method == "initialize":
         send({"id": key, "result": {"api_version": "1.0.0", "plugin_version": "0.0.1", "capabilities": {
-            "stickers": mode != "no-caps", "stickers.favorites": mode not in ("no-caps", "recent-only")}}})
+            "stickers": mode not in ("no-caps", "favorite-only"), "stickers.favorites": mode not in ("no-caps", "recent-only")}}})
     elif method == "account.start":
+        cache_dirs[params["account_id"]] = params["cache_dir"]
         send({"id": key, "result": {}})
         status(params["account_id"], None if mode == "unknown-self" else "self")
     elif method in ("account.stop", "ping", "shutdown"):
@@ -134,6 +152,8 @@ for line in sys.stdin:
         command = params["chat_id"]
         if command == "fixture-hold-lists":
             hold_lists = True
+        elif command == "fixture-hold-thumbs":
+            hold_thumbs = True
         elif command == "fixture-hold-write":
             hold_writes = True
         elif command == "fixture-new-self":
@@ -145,14 +165,14 @@ for line in sys.stdin:
         elif command == "fixture-reconnecting":
             status(params["account_id"], "self", True)
         elif command == "fixture-release":
-            hold_lists = hold_writes = False
+            hold_lists = hold_writes = hold_thumbs = False
             for held in list(pending.values()):
                 pending.pop(held["id"])
                 finish(held)
         send({"id": key, "result": {"messages": []}})
     else:
         trace({"method": method, "params": params})
-        if (hold_lists and method in ("stickers.recent", "stickers.favorites")) or (hold_writes and method == "stickers.set_favorite"):
+        if (hold_lists and method in ("stickers.recent", "stickers.favorites")) or (hold_writes and method == "stickers.set_favorite") or (hold_thumbs and method == "stickers.thumb"):
             pending[key] = frame
         else:
             finish(frame)

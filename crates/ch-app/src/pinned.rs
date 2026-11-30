@@ -30,6 +30,7 @@ pub(crate) struct Service {
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    StickerThumbnail(Box<sticker_favorites::ThumbnailJob>),
     Folders(Box<chat_folders::FolderJob>),
     StickerFavorite(Box<sticker_favorites::Job>),
     MessageExtra(Box<contacts_controls::bot_reads::message_extras::Job>),
@@ -133,8 +134,10 @@ impl Service {
             };
             let life=Arc::new(Life {_slot:slot,_directory:self.directory.clone()});let service=self.clone();
             state.tasks.retain(|task|!task.is_finished());
+            let orphan=match &job {Job::StickerThumbnail(job)=>Some(job.viewer()),_=>None};
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
+                    Job::StickerThumbnail(job)=>service.sticker_thumbnail_work(*job,life).await,
                     Job::Folders(job)=>service.folders_work(*job,life).await,
                     Job::MessageExtra(job)=>service.message_extra_work(*job,life).await,
                     Job::BotRead(job)=>service.bot_read_work(*job,life).await,
@@ -157,7 +160,7 @@ impl Service {
                     Job::SenderProfile {thread,selection,owner}=>service.sender_profile_work(thread,selection,*owner,life).await,
                 }};
                 let result=AssertUnwindSafe(work).catch_unwind().await.unwrap_or(Err(Failure::Internal));
-                let _=send.send(result);
+                if let Err(Ok(value))=send.send(result)&&let Some(viewer)=orphan&&let Some(id)=value["sessionId"].as_str() {let _=viewer.close_session(id);}
             }));
         }
         receive.await.map_err(|_|Failure::Unavailable)?

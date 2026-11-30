@@ -3,8 +3,10 @@
 This opt-in Linux binary uses the same `cached_media.rs` adapter as the ordinary
 application and real `App::request` open/close operations. Its fixture-only IPC
 commands report bounded progress and the smoke outcome; they are absent from the
-normal executable. The fixture Core uses MemorySecretStore, no account start, synthetic
-cache bytes and genuine History selections. WebKit profile and Tauri directories
+normal executable. The fixture Core uses MemorySecretStore, synthetic cache bytes,
+an offline History account and genuine History selections. ADR0048 additionally
+starts a separate disposable synthetic sticker peer with base stickers only; no
+real account/session or network client is started. WebKit profile and Tauri directories
 are separately temporary. No user path, account, network download or legacy data
 is used. Images use the production strict custom route. Audio/video use the
 production `cached_media_bytes` raw binary IPC command, then actual local Blob
@@ -40,8 +42,8 @@ covered separately by the adapter's unit tests. See the primary
 [HTML URL rewrite algorithm](https://html.spec.whatwg.org/multipage/nav-history-apis.html#can-have-its-url-rewritten).
 
 The final check requires an actual image-route200, exactly two successful raw
-binary materializations, and two feature-only fixed Range206 assertions. The
-last invoke `App.cached_media_response` through its real worker and compare all
+binary materializations, two original feature-only fixed Range206 assertions,
+and one separate thumbnail Range206 assertion. The last invoke `App.cached_media_response` through its real worker and compare all
 64 returned prefix bytes, actual full length/MIME and Content-Range against the
 embedded synthetic assets. They are absent from the normal executable and accept
 no arbitrary path/range/URL. This does not claim GStreamer supports ch-media:
@@ -94,3 +96,18 @@ and maps its empty asset path to `index.html`. Therefore the production exact-ro
 guard accepts that empty path as well as `/` and `/index.html`. The same tests
 continue to reject a bare root carrying user info, a port, query or fragment.
 Cloud execution is still required; source inspection does not prove codec support.
+
+ADR0048 extends the same executable with an actual purpose-specific thumbnail
+flow after all three original History gates. WebKit calls listStickerChoices,
+checks the exact six-field result with actionContext:null and previewContext
+present, and opens the issued row through openStickerThumbnail. The raw synthetic
+peer returns only the actual original account-cache PathResult; the App opens it
+through its real binding/CacheRead/FD and full<=2MiB static-container validation.
+The image must actually decode with positive natural dimensions via ch-media;
+the exact64-byte native range must match the embedded PNG. Binary image IPC must
+still refuse. Real Close must then give native404 and old-image decode refusal.
+No History row/selection, preview token or viewer descriptor is fabricated for
+this target. Its native success counter is independently required to equal1;
+all previous origin, History image, raw audio/video, Blob/play/seek/revoke and
+closed-session checks/counters remain required. The proof's five-minute TTL and
+job deadline cover installation; accepted sessions keep normal idle/hard limits.

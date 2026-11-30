@@ -236,7 +236,7 @@ Public IDs are opaque receipts scoped to this account runtime. A maximum 4096
 immutable references totaling 16 MiB are retained with LRU eviction; each reference
 is capped at 2 MiB. Whole responses are staged and checked against a 192 KiB wire
 budget before references are committed, so a successful response cannot evict its
-own entries. At most 16 catalog operations may be active/waiting per account.
+own entries. At most 16 catalog listing operations may be active/waiting per account.
 Evicted/foreign/stopped-runtime IDs return not-found. An evicted ID is never reused
 when the same object is fetched again. Reference issuance is bounded by a 64-bit
 counter; overflow requires an explicit account restart. There is no disk reference
@@ -264,12 +264,28 @@ Pinned Telethon's public `download_file` returns None on successful custom-strea
 writes; actual bytes establish completion, not that return value.
 [Preview constructors](https://core.telegram.org/api/files#handling-audio-video-and-vector-previews)
 
+Thumbnail admission is separate and does not wait for the catalog network lock:
+one actual job per account and at most four per plugin, with immediate busy
+refusal. The issued document, original account/client/catalog/capabilities and
+known connected self identity are captured before any await. Native self reads
+before and after the work and checks at queue, download and publication
+boundaries reject obsolete runs; there is no receipt healing or reference refresh.
+The fixed registry deadline and caller/stop cancellation revoke adoption, while
+the shielded actual job retains its download guard until native and filesystem
+work settles. Lost drain waiters cannot release this ownership. Start,
+reconnect, auth recovery and stop invalidate the original thumbnail control.
+
 Only JPEG/static PNG/static WebP containers are published. Container signatures,
 PNG chunk bounds/CRCs and PNG/WebP animation flags are checked; image decoding is
 not performed. The bounded download finishes in memory before the existing held
 directory/atomic cache writer publishes a private 0600 file. The returned inode is
 checked against its held descriptor. Cancellation/error before publication leaves
-no partial cache file. Paths stay inside this account's cache; no external URL
+no partial cache file. Actual filesystem work runs in one executor future per
+admitted job, retained even through repeated task cancellation; real flush/fsync
+is followed by an original-control check before atomic replacement. If revocation
+is observed after a file was actually published, no path is adopted and the
+already-published file is not fictionally rolled back or deleted.
+Paths stay inside this account's cache; no external URL
 download, SVG/TGS/WebM execution or renderer asset permissions are added.
 
 Constructors and custom-stream behavior were inspected in the locked
@@ -278,6 +294,10 @@ serialization, model projection, stale/foreign/evicted receipts, whole-response
 budgets, malformed/NotModified data, bounded waiters, static thumbnails,
 cancellation and schema-checked stdio. These tests passed full cloud verification; no live
 Telegram catalog/download or actual sticker rendering has been exercised.
+The added thumbnail lifetime regressions retain the previous static/custom-stream
+checks through the actual owned entry and exercise held queue/network/file-fsync,
+four global jobs, lost callers/drain waiters, repeated cancellation, stop and the
+actual deadline. Their dependency-backed cloud verification is pending.
 
 ## Remaining method groups
 

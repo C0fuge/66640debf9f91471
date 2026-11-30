@@ -74,6 +74,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     listMessageReaders: method("listMessageReaders"),
     translateMessage: method("translateMessage"),
     listStickerChoices: method("listStickerChoices"),
+    openStickerThumbnail: method("openStickerThumbnail"),
     setStickerFavorite: method("setStickerFavorite"),
     getAppPreferences: method("getAppPreferences"),
     saveAppPreferences: method("saveAppPreferences"),

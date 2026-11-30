@@ -63,7 +63,7 @@ async fn snapshot(app:&App)->(Vec<ch_db::HandleRow>,ConversationRow,ch_db::Messa
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn actual_recent_and_favorites_project_only_five_literal_nullable_fields_without_io_or_cache_writes() {
     let (_root,app)=fixture("good").await;let before=snapshot(&app).await;
-    let recent=list(&app,"recent").await;assert_eq!(recent["ok"],true,"{recent}");let view=&recent["value"];assert_eq!(view.as_object().unwrap().len(),5);assert_eq!(view["accountId"],"owner");assert_eq!(view["source"],"recent");assert_eq!(view["coverage"],"prefix");assert!(view["actionContext"].is_string());
+    let recent=list(&app,"recent").await;assert_eq!(recent["ok"],true,"{recent}");let view=&recent["value"];assert_eq!(view.as_object().unwrap().len(),6);assert_eq!(view["accountId"],"owner");assert_eq!(view["source"],"recent");assert_eq!(view["coverage"],"prefix");assert!(view["actionContext"].is_string());assert!(view["previewContext"].is_string());
     assert_eq!(view["items"][0],json!({"stickerId":"issued.static","emoji":"Literal <emoji> & text","format":"static","width":0,"height":512}));assert_eq!(view["items"][1],json!({"stickerId":"issued.animated","emoji":null,"format":"animated","width":null,"height":null}));assert_eq!(view["items"][2],json!({"stickerId":"issued.video","emoji":"","format":"video","width":1,"height":1}));
     for item in view["items"].as_array().unwrap() {assert_eq!(item.as_object().unwrap().len(),5);for forbidden in ["isFavorite","favorite","premium","packId","path","thumbPath","cachedContext"] {assert!(item.get(forbidden).is_none());}}
     for secret in ["private-secret","/private/","private-pack"] {assert!(!recent.to_string().contains(secret));}
@@ -235,4 +235,9 @@ async fn finite_write_deadline_cancels_but_retains_the_actual_host_call_guard_un
     tokio::time::timeout(Duration::from_secs(10),async {while !trace(&app).iter().any(|row|row.get("cancel").is_some()) {tokio::task::yield_now().await;}}).await.expect("whole deadline cancellation");
     assert!(!caller.is_finished());assert_eq!(app.pinned.slots.available_permits(),3);assert_eq!(lock(&app.pinned.sticker_favorites).writing.len(),1);control(&app,"fixture-release").await;
     let failure=step("actual timed Host settlement",caller).await.unwrap().unwrap_err();failed(&failure.reply(),true);wait_for(||app.pinned.slots.available_permits()==4).await;assert!(lock(&app.pinned.sticker_favorites).writing.is_empty());app.shutdown().await;
+}
+
+#[cfg(target_os="linux")]
+mod thumbnail_tests {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"),"/src/sticker_favorites_tests/thumbnail_tests.rs"));
 }

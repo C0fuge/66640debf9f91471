@@ -237,7 +237,7 @@ export interface MessageReadersView {source:ThreadKey;sourceMessageId:string;use
 export interface MessageTranslationView {source:ThreadKey;sourceMessageId:string;toLanguage:string;text:string;entities:TextEntity[];fromLanguage:string|null}
 export type StickerSource="recent"|"favorites";
 export interface StickerChoice {stickerId:string;emoji:string|null;format:"static"|"animated"|"video";width:number|null;height:number|null}
-export interface StickerChoicesView {accountId:string;source:StickerSource;items:StickerChoice[];coverage:"prefix";actionContext:string|null}
+export interface StickerChoicesView {accountId:string;source:StickerSource;items:StickerChoice[];coverage:"prefix";actionContext:string|null;previewContext:string|null}
 export type ContactFieldIntent={kind:"preserve"}|{kind:"set";value:string};
 export type ContactFields={firstName:ContactFieldIntent;lastName:ContactFieldIntent;phone:ContactFieldIntent};
 export type ContactChange={kind:"add"|"edit";fields:ContactFields}|{kind:"remove"};
@@ -386,6 +386,7 @@ export interface CoreOperations {
   listMessageReaders(params:InThread & {selection:ReplySelection}):Promise<MessageReadersView>;
   translateMessage(params:InThread & {selection:ReplySelection;toLanguage:string}):Promise<MessageTranslationView>;
   listStickerChoices(params:Account & {source:StickerSource}):Promise<StickerChoicesView>;
+  openStickerThumbnail(params:Account & {stickerId:string;previewContext:string}):Promise<CachedMediaDescriptor>;
   setStickerFavorite(params:Account & {stickerId:string;actionContext:string;favorite:boolean}):Promise<null>;
   inventory(params: Record<string, never>): Promise<Inventory>;
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;

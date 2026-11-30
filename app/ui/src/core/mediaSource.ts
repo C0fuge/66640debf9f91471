@@ -8,6 +8,9 @@ export function validCachedMedia(value:unknown):value is CachedMediaDescriptor{
     ||typeof value.mime!=="string"||!formats[value.kind].has(value.mime)||typeof value.byteLength!=="string"||!(/^[1-9]\d{0,19}$/).test(value.byteLength))return false;
   return BigInt(value.byteLength)<=67108864n;
 }
+export function validStickerThumbnail(value:unknown):value is CachedMediaDescriptor{
+  return validCachedMedia(value)&&value.kind==="image"&&BigInt(value.byteLength)<=2097152n;
+}
 const signature=(descriptor:CachedMediaDescriptor)=>JSON.stringify([descriptor.sessionId,descriptor.kind,descriptor.mime,descriptor.byteLength]);
 const owned=new WeakMap<object,{signature:string;disposed:boolean;dispose:()=>void}>();
 function resource(descriptor:CachedMediaDescriptor,url:string,release:()=>void):CachedMediaSource{

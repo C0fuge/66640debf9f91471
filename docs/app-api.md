@@ -706,8 +706,11 @@ is a source-reader closure/retirement/quota/cleanup grant.
 Feature `native-media-smoke` alone exports the Rust-only
 `CachedMediaSmokeAsset` and `App::cached_media_smoke_fixture` for the isolated
 native smoke executable: at most three static synthetic assets, fixed temporary
-paths, MemorySecretStore/no-start account and genuine History open parameters.
-It opens zero viewer sessions. Normal constructors and JSON cannot access it.
+paths, MemorySecretStore/an offline History account and genuine History open
+parameters. ADR0048 also starts one separate synthetic base-stickers-only peer
+and returns an account-only recipe; the harness obtains its preview proof via
+actual listStickerChoices before openStickerThumbnail. The constructor opens zero
+viewer sessions. Normal constructors and JSON cannot access it.
 
 ## Contact lookup and explicit editing (ADR0040)
 
@@ -940,3 +943,39 @@ even after caller loss. Folder cache changes emit only `{kind:'folders',accountI
 true account/reset lifecycle invalidations remain hard fences. No folder subset
 is passed to whole-list reconciliation, no thread/draft is changed, and this slice
 adds no folder mutations, dynamic state inference or membership freshness claim.
+
+## One static sticker preview (App69 candidate)
+
+ADR0048 adds only `openStickerThumbnail({accountId,stickerId,previewContext})`, an
+explicit read returning the existing four-field CachedMediaDescriptor, always
+kind=image with image/png, image/jpeg or image/webp and positive byteLength<=2MiB.
+Close uses the existing closeCachedMedia. The proven native ch-media image route
+is reused; binary audio/video IPC still rejects images. No path/URL/native document
+reference/History selection is accepted or returned by this operation.
+
+listStickerChoices now has exactly SIX required outer fields: previewContext is
+nullable independently of actionContext; each item keeps exactly FIVE fields.
+The read-only preview proof has its own128-entry fixed5min registry, no live
+eviction, original owner/run/caps/knownself/source and exact issued receipt/item.
+It requires base stickers only; unknown self produces null without permission
+healing. Neither purpose token substitutes for the other. Favorite admission
+revokes old preview scope, without changing favorite desired-state semantics.
+
+The existing shared four metadata jobs survive caller loss through native thumb
+settlement and actual guarded session adoption. No account-storage binding spans
+network IO. Private PathResult is bounded/untrusted, then opened only through the
+original account's anchored CacheRead/CacheFile. The purpose target uses no fake
+message, History proof, rowKey or stored SQL media. Original scope/run/caps/self
+remain checked during all real reads; account and scope revocation close logical
+sessions, retaining guards through actual settled work. Existing two native media
+sessions and four actual IO jobs remain unchanged, with no eviction/extra queue.
+Known undelivered descriptors close on actual waiter loss; finite idle/hard expiry
+still bounds delivery loss after a successful local response.
+
+The whole<=2MiB container is inspected: PNG chunk/order/CRC through exact IEND,
+APNG refusal, full WebP RIFF/chunks/canvas through EOF with animation refused even
+after image data, and bounded JPEG segments/scans through exact EOI. Dimensions
+must be positive and <=32million pixels. This recognizes supported static container
+structure; it is not codec/content authenticity proof. Real browser decode is a
+separate cloud gate. Animated/video sticker entries may have a static thumbnail;
+this operation never opens the main sticker file or starts animation/send/paid IO.

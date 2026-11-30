@@ -19,16 +19,33 @@ from sticker_stub import JPEG, pack_info, pack_response, sticker
 from telegram_plugin import sticker_thumbs as thumbs, stickers as catalog
 from telegram_plugin import cache as cache_files
 from telegram_plugin.session import disconnect, make_client, session_path
+from telegram_plugin.plugin import TelegramPlugin
 
 
 def owner(tmp_path):
-    return SimpleNamespace(data={}, cache_dir=tmp_path / "cache", progress=AsyncMock())
+    plugin = TelegramPlugin()
+    account = SimpleNamespace(id="a", running=True, state="connected", data={},
+        cache_dir=tmp_path / "cache", progress=AsyncMock(), plugin=plugin)
+    plugin.accounts["a"] = account
+    # Synthetic connected-owner observation, as established by the real
+    # supervisor before connected. Native self checks still execute per request.
+    catalog.catalog(account).me = 100
+    return account
+
+
+async def owned_thumb(account, client, params):
+    account.data["client"] = client
+    return await account.plugin.sticker_thumb(account, params)
 
 
 class Client:
     def __init__(self, *responses):
         self.responses, self.calls = list(responses), []
         self.download_file = AsyncMock()
+
+    async def get_me(self, **kwargs):
+        assert kwargs == {"input_peer": True}
+        return tl.InputPeerUser(100, 0)
 
     async def __call__(self, request):
         with BinaryReader(bytes(request)) as reader:
@@ -173,7 +190,7 @@ def test_static_thumbnail_identity_queue_and_none_returning_real_transport(tmp_p
             # Exactly the pinned public download_file custom-stream result.
             return None
         client.download_file.side_effect = download
-        result = await thumbs.thumbnail(account, client, dto.StickerParams(account_id="a", sticker_id=token))
+        result = await owned_thumb(account, client, dto.StickerParams(account_id="a", sticker_id=token))
         path = Path(result.path)
         assert path.is_relative_to(account.cache_dir) and path.read_bytes() == JPEG
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -181,7 +198,7 @@ def test_static_thumbnail_identity_queue_and_none_returning_real_transport(tmp_p
         assert account.data["download_queue"].active is False and state.waiters == 0
         client.download_file.reset_mock()
         with pytest.raises(rpc.NotFound):
-            await thumbs.thumbnail(account, client, dto.StickerParams(account_id="a", sticker_id="https://example.invalid/file"))
+            await owned_thumb(account, client, dto.StickerParams(account_id="a", sticker_id="https://example.invalid/file"))
         client.download_file.assert_not_awaited()
     asyncio.run(exercise())
 
@@ -205,7 +222,7 @@ def test_held_original_thumbnail_download_is_revoked_before_any_cache_publicatio
             entered.set()
             await release.wait()
         client.download_file.side_effect = download
-        call = asyncio.create_task(thumbs.thumbnail(account, client, dto.StickerParams(account_id="a", sticker_id=token)))
+        call = asyncio.create_task(owned_thumb(account, client, dto.StickerParams(account_id="a", sticker_id=token)))
         try:
             await entered.wait()
             catalog.revoke(account)
@@ -235,7 +252,7 @@ def test_held_real_download_queue_checks_original_catalog_before_starting_thumbn
         call = None
         try:
             async with queue.slot():
-                call = asyncio.create_task(thumbs.thumbnail(account, client, dto.StickerParams(account_id="a", sticker_id=token)))
+                call = asyncio.create_task(owned_thumb(account, client, dto.StickerParams(account_id="a", sticker_id=token)))
                 await queued.wait()
                 assert not call.done() and queue.active
                 catalog.revoke(account)
@@ -266,7 +283,7 @@ def test_thumbnail_fences_real_flush_publication_boundary_and_final_path_adoptio
         monkeypatch.setattr(cache_files.os, "fsync", checked_fsync)
         monkeypatch.setattr(cache_files.os, "replace", checked_replace)
         with pytest.raises(rpc.Unavailable):
-            await thumbs.thumbnail(account, client, dto.StickerParams(account_id="a", sticker_id=token))
+            await owned_thumb(account, client, dto.StickerParams(account_id="a", sticker_id=token))
         assert revoked and not old.live and old.waiters == 0
         assert not list(account.cache_dir.rglob("*.part"))
         paths = list((account.cache_dir / "telegram-media").iterdir())
@@ -301,7 +318,7 @@ def test_failed_thumbnail_never_publishes_a_path_or_partial_file(tmp_path, defec
             outside.mkdir()
             account.cache_dir.symlink_to(outside, target_is_directory=True)
         with pytest.raises((rpc.PluginError, OSError, asyncio.CancelledError)):
-            await thumbs.thumbnail(account, client, dto.StickerParams(account_id="a", sticker_id=token))
+            await owned_thumb(account, client, dto.StickerParams(account_id="a", sticker_id=token))
         if account.cache_dir.exists(): assert not list(account.cache_dir.rglob("*.part"))
         if outside.exists(): assert not list(outside.iterdir())
         assert catalog.catalog(account).waiters == 0 and account.data["download_queue"].active is False
@@ -317,7 +334,7 @@ def test_only_static_thumbnails_are_selected_and_missing_is_honestly_optional(tm
         batch = catalog.Batch(catalog.catalog(account))
         token = catalog.sticker_info(document, batch).id
         batch.commit({})
-        assert (await thumbs.thumbnail(account, client, dto.StickerParams(account_id="a", sticker_id=token))).path is None
+        assert (await owned_thumb(account, client, dto.StickerParams(account_id="a", sticker_id=token))).path is None
         client.download_file.assert_not_awaited()
         assert not account.cache_dir.exists()
         for payload in [b"<svg/>", b"\x1f\x8bgzip TGS", b"\x1aE\xdf\xa3webm"]:
@@ -356,8 +373,9 @@ def test_real_telethon_custom_stream_download_is_offline_and_scope_exact(tmp_pat
             yield JPEG[:3]
             yield JPEG[3:]
         client._iter_download = chunks
+        client.get_me = AsyncMock(return_value=tl.InputPeerUser(100, 0))
         try:
-            result = await thumbs.thumbnail(account, client, dto.StickerParams(account_id="a", sticker_id=token))
+            result = await owned_thumb(account, client, dto.StickerParams(account_id="a", sticker_id=token))
             assert Path(result.path).read_bytes() == JPEG
             assert len(seen) == 1 and seen[0].thumb_size == "s" and seen[0].id == 80
         finally:

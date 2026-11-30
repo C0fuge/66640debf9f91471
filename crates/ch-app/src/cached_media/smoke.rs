@@ -10,9 +10,15 @@ pub struct CachedMediaSmokeAsset {
 }
 impl App {
     /// Open a disposable no-start Core with MemorySecretStore and genuine History
-    /// selections. Returns complete openCachedMedia parameter objects in input
-    /// order and opens no viewer session; the harness exercises actual JSON ops.
-    pub async fn cached_media_smoke_fixture(assets:&'static [CachedMediaSmokeAsset])->std::io::Result<(App,Vec<Value>)> {
-        let values:Vec<_>=assets.iter().map(|asset|(asset.kind,asset.bytes)).collect();super::fixtures::build(&values).await
+    /// selections. Returns complete History-open params plus an account-only
+    /// thumbnail recipe. A separate synthetic peer is explicitly started; the
+    /// harness obtains its real sticker proof through ordinary JSON operations.
+    /// No viewer session or thumbnail proof is fabricated/pre-opened.
+    pub async fn cached_media_smoke_fixture(assets:&'static [CachedMediaSmokeAsset])->std::io::Result<(App,Vec<Value>,Value)> {
+        let image=assets.iter().find(|asset|asset.kind=="image").ok_or_else(||std::io::Error::other("synthetic thumbnail image is required"))?;
+        let values:Vec<_>=assets.iter().map(|asset|(asset.kind,asset.bytes)).collect();let (app,selections)=super::fixtures::build(&values).await?;
+        match super::thumbnail_smoke::prepare(&app,image.bytes).await {
+            Ok(recipe)=>Ok((app,selections,recipe)),Err(error)=>{app.shutdown().await;Err(error)},
+        }
     }
 }

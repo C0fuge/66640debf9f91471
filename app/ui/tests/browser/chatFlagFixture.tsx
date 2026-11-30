@@ -26,6 +26,7 @@ const client: CoreClient = {
   listMessageReplies: async () => { throw Error("Unexpected message replies read"); },
   listMessageReaders: async () => { throw Error("Unexpected message readers read"); },
   translateMessage: async () => { throw Error("Unexpected message translation read"); },
+  openStickerThumbnail: async () => { throw Error("Unexpected sticker thumbnail read"); },
   listStickerChoices: async () => { throw Error("Unexpected sticker choices read"); },
   listChatFolders: async ({accountId}) => ({accountId,context:null,status:"cached",items:[]}),
   refreshChatFolders: async () => { throw Error("Unexpected native folder refresh"); },

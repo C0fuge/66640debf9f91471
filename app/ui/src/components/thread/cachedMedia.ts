@@ -1,10 +1,11 @@
 import type { CachedMediaDescriptor,CachedMediaSource,CoreClient,Message,ReplyOwnerContext,ReplySelection,ThreadKey } from "../../core";
 import { isObject } from "../../core/adapters/client";
 import { failureCode } from "./shared";
-import { cachedMediaToken,validCachedMedia,validMediaResource,disposeMediaResource } from "../../core/mediaSource";
+import { cachedMediaToken,validCachedMedia,validStickerThumbnail,validMediaResource,disposeMediaResource } from "../../core/mediaSource";
 export { cachedMediaToken,validCachedMedia } from "../../core/mediaSource";
 
 export interface CachedMediaTarget {thread:ThreadKey;selection:ReplySelection;fingerprint:string;name:string|null}
+export interface StickerThumbnailTarget {purpose:"stickerThumbnail";accountId:string;stickerId:string;previewContext:string}
 const id=(value:string)=>value.length>0&&new TextEncoder().encode(value).length<=256;
 export function cachedMediaFingerprint(message:Message){const a=message.attachment;return JSON.stringify([message.rowKey,message.messageId,message.topicId,message.direction,message.sentAt,
   message.deleted,message.mediaKind,a?[a.kind,a.name,a.mime,a.bytes,a.width,a.height,a.durationSeconds,a.hasSpoiler]:null]);}
@@ -26,14 +27,15 @@ const lanes=new WeakMap<CoreClient,{busy:boolean;listeners:Set<()=>void>}>();
 export function cachedMediaWork(client:CoreClient){
   let lane=lanes.get(client);if(!lane){lane={busy:false,listeners:new Set()};lanes.set(client,lane);}const value=lane;
   return {busy:()=>value.busy,subscribe(listener:()=>void){value.listeners.add(listener);return()=>{value.listeners.delete(listener);};},
-    async open(target:CachedMediaTarget,current:()=>boolean,onDescriptor:(close:()=>Promise<void>)=>void){
+    async open(target:CachedMediaTarget|StickerThumbnailTarget,current:()=>boolean,onDescriptor:(close:()=>Promise<void>)=>void){
       if(value.busy)throw {code:"conflict"};value.busy=true;value.listeners.forEach(listener=>listener());
       let opened:unknown,resource:unknown,nativeId:string|null=null,closing:Promise<void>|null=null;
       const close=()=>closing??=(async()=>{if(nativeId!==null)try{await client.closeCachedMedia({sessionId:nativeId});}catch{/* Native ownership is still revoked/expired independently. */}})();
       try{
-        opened=await client.openCachedMedia({thread:{...target.thread},selection:{...target.selection,ownerContext:{...target.selection.ownerContext}}});
+        opened="purpose" in target?await client.openStickerThumbnail({accountId:target.accountId,stickerId:target.stickerId,previewContext:target.previewContext})
+          :await client.openCachedMedia({thread:{...target.thread},selection:{...target.selection,ownerContext:{...target.selection.ownerContext}}});
         if(isObject(opened)&&cachedMediaToken(opened.sessionId))nativeId=opened.sessionId;
-        if(!validCachedMedia(opened))throw {code:"internal"};
+        if(!validCachedMedia(opened)||"purpose" in target&&!validStickerThumbnail(opened))throw {code:"internal"};
         const descriptor=Object.freeze({...opened});if(!current()){await close();return null;}onDescriptor(close);
         if(typeof client.cachedMediaSource!=="function")throw {code:"unsupported"};
         resource=await client.cachedMediaSource(descriptor);

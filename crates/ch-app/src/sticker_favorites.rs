@@ -63,13 +63,18 @@ fn preview(sticker:Sticker)->Result<Preview> {
 #[derive(Clone)]
 struct Proof {original:Original,source:Source,issued:BTreeMap<String,Preview>,expires:Instant}
 #[derive(Default)]
-pub(super) struct Controls {entries:BTreeMap<String,Proof>,scopes:BTreeMap<String,Arc<Scope>>,writing:BTreeSet<String>}
+pub(super) struct Controls {entries:BTreeMap<String,Proof>,preview_entries:BTreeMap<String,Proof>,scopes:BTreeMap<String,Arc<Scope>>,writing:BTreeSet<String>}
 impl Controls {
-    pub(super) fn close(&mut self) {for scope in self.scopes.values() {scope.revoke.cancel();}self.entries.clear();self.scopes.clear();}
-    fn prune(&mut self) {let now=Instant::now();self.entries.retain(|_,proof|proof.expires>now&&!proof.original.owner.is_revoked()&&!proof.original.flight.run.is_cancelled()&&!proof.original.scope.revoke.is_cancelled());self.scopes.retain(|_,scope|Arc::strong_count(scope)>1);}
+    pub(super) fn close(&mut self) {for scope in self.scopes.values() {scope.revoke.cancel();}self.entries.clear();self.preview_entries.clear();self.scopes.clear();}
+    fn prune(&mut self) {let now=Instant::now();self.entries.retain(|_,proof|proof.expires>now&&!proof.original.owner.is_revoked()&&!proof.original.flight.run.is_cancelled()&&!proof.original.scope.revoke.is_cancelled());self.preview_entries.retain(|_,proof|proof.expires>now&&!proof.original.owner.is_revoked()&&!proof.original.flight.run.is_cancelled()&&!proof.original.scope.revoke.is_cancelled());self.scopes.retain(|_,scope|Arc::strong_count(scope)>1);}
     fn scope(&mut self,account:&str)->Arc<Scope> {self.prune();self.scopes.entry(account.into()).or_insert_with(||Arc::new(Scope {revoke:CancellationToken::new()})).clone()}
-    fn revoke(&mut self,account:&str) {if let Some(scope)=self.scopes.remove(account) {scope.revoke.cancel();}self.entries.retain(|_,proof|proof.original.flight.account!=account);}
-    fn issue(&mut self,proof:Proof)->Option<String> {self.prune();if self.entries.len()>=CONTEXTS||self.writing.contains(&proof.original.flight.account) {return None;}let token=token()?;if self.entries.contains_key(&token) {return None;}self.entries.insert(token.clone(),proof);Some(token)}
+    fn revoke(&mut self,account:&str) {if let Some(scope)=self.scopes.remove(account) {scope.revoke.cancel();}self.entries.retain(|_,proof|proof.original.flight.account!=account);self.preview_entries.retain(|_,proof|proof.original.flight.account!=account);}
+    fn issue_preview(&mut self,proof:Proof)->Option<String> {
+        self.prune();if self.preview_entries.len()>=CONTEXTS||self.writing.contains(&proof.original.flight.account) {return None;}
+        let token=token()?;if self.preview_entries.contains_key(&token)||self.entries.contains_key(&token) {return None;}
+        self.preview_entries.insert(token.clone(),proof);Some(token)
+    }
+    fn issue(&mut self,proof:Proof)->Option<String> {self.prune();if self.entries.len()>=CONTEXTS||self.writing.contains(&proof.original.flight.account) {return None;}let token=token()?;if self.entries.contains_key(&token)||self.preview_entries.contains_key(&token) {return None;}self.entries.insert(token.clone(),proof);Some(token)}
 }
 struct WriteGuard {controls:Arc<Mutex<Controls>>,account:String}
 impl Drop for WriteGuard {fn drop(&mut self) {lock(&self.controls).writing.remove(&self.account);}}
@@ -157,13 +162,15 @@ impl Service {
                 let mut seen=BTreeSet::new();let mut issued=BTreeMap::new();let mut items=Vec::new();
                 for (index,row) in result.stickers.into_iter().enumerate() {let row=preview(row)?;if !seen.insert(row.sticker_id.clone()) {return Err(Failure::Internal);}
                     if index<PREFIX {issued.insert(row.sticker_id.clone(),row.clone());items.push(row);}}
-                bounded(json!({"accountId":flight.account,"source":source,"items":items,"coverage":"prefix","actionContext":"0".repeat(32)}))?;
+                bounded(json!({"accountId":flight.account,"source":source,"items":items,"coverage":"prefix","actionContext":"0".repeat(32),"previewContext":"0".repeat(32)}))?;
                 let binding=self.core.accounts().storage_binding_for_observation(&original.owner).await?;job.live(self,&original,false)?;
                 let known=original.clone();let controls=self.sticker_favorites.clone();let service=self.clone();let account=flight.account.clone();let source=*source;let deadline=job.deadline;
                 let value=self.read("sticker_favorite_projection",life,binding,move|_| {
                     known.current(&service)?;if tokio::time::Instant::now()>=deadline {return Err(Failure::Unavailable);}
-                    let context=if known.flight.me.is_some()&&known.flight.caps.has("stickers.favorites")&&!issued.is_empty() {lock(&controls).issue(Proof {original:known.clone(),source,issued,expires:Instant::now()+TTL})}else{None};
-                    let value=bounded(json!({"accountId":account,"source":source,"items":items,"coverage":"prefix","actionContext":context}))?;known.current(&service)?;Ok(value)
+                    let proof=Proof {original:known.clone(),source,issued,expires:Instant::now()+TTL};
+                    let context=if known.flight.me.is_some()&&known.flight.caps.has("stickers.favorites")&&!proof.issued.is_empty() {lock(&controls).issue(proof.clone())}else{None};
+                    let preview_context=if known.flight.me.is_some()&&known.flight.caps.has("stickers")&&!proof.issued.is_empty() {lock(&controls).issue_preview(proof)}else{None};
+                    let value=bounded(json!({"accountId":account,"source":source,"items":items,"coverage":"prefix","actionContext":context,"previewContext":preview_context}))?;known.current(&service)?;Ok(value)
                 }).await?;
                 #[cfg(test)] self.at("sticker_favorite_projected");
                 job.live(self,&original,false)?;Ok(value)
@@ -174,3 +181,7 @@ impl Service {
 #[cfg(test)]
 #[path="sticker_favorites_tests.rs"]
 mod tests;
+
+#[path="sticker_thumbnail.rs"]
+mod thumbnail;
+pub(super) use thumbnail::ThumbnailJob;

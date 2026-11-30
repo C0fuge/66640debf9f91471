@@ -80,9 +80,14 @@ type ExtrasMode="normal"|"empty"|"plain"|"many"|"hold"|"foreign"|"duplicate"|"ma
 let nextReaderRead:ExtrasMode="normal",nextTranslationRead:ExtrasMode="normal",releaseReaderRead:(()=>void)|undefined,releaseTranslationRead:(()=>void)|undefined;
 const messageReaderCalls:CoreRequest[]=[],translationCalls:CoreRequest[]=[],extraChangedRows=new Map<string,Message>();
 let stickerChoicesEnabled=false,originalStickerCapabilities:Record<string,ControlCapability>|null=null,stickerSerial=0;
-type StickerListMode="normal"|"empty"|"many"|"max"|"readonly"|"hold"|"duplicate"|"foreign"|"malformed"|"path"|"long"|"error";
+type StickerListMode="normal"|"empty"|"many"|"max"|"readonly"|"noPreview"|"hold"|"duplicate"|"foreign"|"malformed"|"path"|"long"|"error";
 let nextStickerList:StickerListMode="normal",releaseStickerList:(()=>void)|undefined,nextStickerWrite:"normal"|"hold"|"unknown"|"refused"|"malformed"="normal",releaseStickerWrite:(()=>void)|undefined;
 const stickerListCalls:CoreRequest[]=[],stickerFavoriteCalls:CoreRequest[]=[],stickerEpochs=new Map<string,number>(),stickerWriting=new Set<string>();
+let stickerPreviewsEnabled=false,nextThumbnail:"normal"|"hold"|"missing"|"error"|"kind"|"large"|"decode"="normal",releaseThumbnail:(()=>void)|undefined;
+let nextThumbnailSource:"normal"|"hold"|"forged"="normal",releaseThumbnailSource:(()=>void)|undefined,thumbnailSourceCalls=0,thumbnailUnsafeRevocations=0,restoreThumbnailRevoke:(()=>void)|undefined;
+const thumbnailInventories=new Set<PluginSummary>();let thumbnailWritesWithAttachedImage=0;
+const thumbnailCalls:CoreRequest[]=[],thumbnailContexts=new Map<string,{accountId:string;source:StickerSource;generation:number;rows:Map<string,string>}>();
+const thumbnailResources:{resource:unknown;descriptor:CachedMediaDescriptor}[]=[];
 const favoriteDocuments=new Map<string,Set<string>>(),stickerContexts=new Map<string,{accountId:string;source:StickerSource;generation:number;rows:Map<string,string>;used:boolean}>();
 function favoritesFor(accountId:string){let rows=favoriteDocuments.get(accountId);if(!rows){rows=new Set(["shared-ordinary-document"]);favoriteDocuments.set(accountId,rows);}return rows;}
 // Synthetic actual cached rows and definition/source membership snapshots. No
@@ -351,6 +356,14 @@ const client: CoreClient = {
     if(mode==="hold")await new Promise<void>(resolve=>{releaseCommandRead=resolve;});if(mode==="empty")value.commands=[];if(mode==="foreign")value.accountId="foreign";
     if(mode==="scope")value.scope=scope==="private"?"conversation":"private";if(mode==="malformed")(value as unknown as Record<string,unknown>).commands=null;if(mode==="nonbot")throw {code:"unsupported"};return value;
   },
+  openStickerThumbnail:async params=>{thumbnailCalls.push(structuredClone({method:"openStickerThumbnail",params}));const proof=thumbnailContexts.get(params.previewContext);
+    if(!stickerPreviewsEnabled||plugin.capabilities?.stickers!==true||!proof||proof.accountId!==params.accountId||proof.generation!==(stickerEpochs.get(params.accountId)??0)||!proof.rows.has(params.stickerId))throw {code:"conflict"};
+    const mode=nextThumbnail;nextThumbnail="normal";if(mode==="missing")throw {code:"not_found"};if(mode==="error")throw {code:"unavailable",message:"private thumbnail source"};if(viewerSources.size>=2)throw {code:"conflict"};
+    const blob=mode==="decode"?new Blob([new Uint8Array([137,80,78,71,13,10,26,10])],{type:"image/png"}):await syntheticViewerAsset("image");
+    const sessionId=(++viewerSerial).toString(16).padStart(32,"0");viewerSources.set(sessionId,{blob,kind:"image"});
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseThumbnail=resolve;});
+    if(proof.generation!==(stickerEpochs.get(params.accountId)??0)){viewerSources.delete(sessionId);throw {code:"conflict"};}
+    return {sessionId,kind:mode==="kind"?"audio":"image",mime:mode==="kind"?"audio/wav":"image/png",byteLength:mode==="large"?"2097153":String(blob.size)};},
   listStickerChoices:async params=>{
     if(!stickerChoicesEnabled||stickerWriting.has(params.accountId)||plugin.capabilities?.[params.source==="recent"?"stickers":"stickers.favorites"]!==true)throw {code:"unsupported"};
     stickerListCalls.push(structuredClone({method:"listStickerChoices",params}));const mode=nextStickerList;nextStickerList="normal";const generation=stickerEpochs.get(params.accountId)??0,serial=++stickerSerial;
@@ -361,7 +374,9 @@ const client: CoreClient = {
     if(mode==="empty"){items.length=0;rows.clear();}if(mode==="long"&&items[0])items[0].emoji="Long literal <sticker> "+"длинная подпись ".repeat(30);
     const actionContext=mode==="readonly"||plugin.capabilities?.["stickers.favorites"]!==true?null:"sticker-proof-"+serial;
     if(actionContext)stickerContexts.set(actionContext,{accountId:params.accountId,source:params.source,generation,rows,used:false});
-    const value:StickerChoicesView={accountId:params.accountId,source:params.source,items,coverage:"prefix",actionContext};
+    const previewContext=stickerPreviewsEnabled&&mode!=="noPreview"&&plugin.capabilities?.stickers===true?"sticker-preview-"+serial:null;
+    if(previewContext)thumbnailContexts.set(previewContext,{accountId:params.accountId,source:params.source,generation,rows:new Map(rows)});
+    const value:StickerChoicesView={accountId:params.accountId,source:params.source,items,coverage:"prefix",actionContext,previewContext};
     if(mode==="duplicate"&&items[0])items.push(items[0]);if(mode==="foreign")value.accountId="foreign";if(mode==="malformed")(value as unknown as Record<string,unknown>).items=null;
     if(mode==="path"&&items[0])(items[0] as unknown as Record<string,unknown>).path="file:///private-sticker-file";
     if(mode==="hold")await new Promise<void>(resolve=>{releaseStickerList=resolve;});if(generation!==(stickerEpochs.get(params.accountId)??0))throw {code:"conflict"};if(mode==="error")throw {code:"unsupported",message:"private-sticker-error"};return value;
@@ -369,6 +384,7 @@ const client: CoreClient = {
   setStickerFavorite:async params=>{
     if(!stickerChoicesEnabled||stickerWriting.has(params.accountId))throw {code:"conflict"};const proof=stickerContexts.get(params.actionContext);
     if(!proof||proof.used||proof.accountId!==params.accountId||proof.generation!==(stickerEpochs.get(params.accountId)??0)||!proof.rows.has(params.stickerId)||typeof params.favorite!=="boolean"||params.favorite!==(proof.source==="recent"))throw {code:"conflict"};
+    if(stickerPreviewsEnabled&&document.querySelector('.sticker-static-preview img[src]'))++thumbnailWritesWithAttachedImage;
     proof.used=true;stickerEpochs.set(params.accountId,proof.generation+1);stickerWriting.add(params.accountId);stickerFavoriteCalls.push(structuredClone({method:"setStickerFavorite",params}));
     const mode=nextStickerWrite;nextStickerWrite="normal";
     try{if(mode==="hold")await new Promise<void>(resolve=>{releaseStickerWrite=resolve;});if(mode==="refused")throw {code:"unsupported",message:"private-sticker-refusal"};
@@ -621,7 +637,7 @@ const client: CoreClient = {
     if(mode === "error") throw Error("sensitive subscription fixture");
     listeners.add(listener); return () => { listeners.delete(listener); };
   },
-  inventory: async () => structuredClone({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts:accountsVisible?accounts:[] }),
+  inventory: async () => {const value=structuredClone({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts:accountsVisible?accounts:[] });if(stickerPreviewsEnabled)thumbnailInventories.add(value.plugins[0]);return value;},
   listChats: async ({ accountId }) => foldersEnabled?folderRows(accountId):[chat(accountId)],
   history: async params => {
     const {thread}=params;
@@ -778,6 +794,25 @@ Object.assign(window, { actionFixture: {
     if(enabled&&!originalStickerCapabilities){originalStickerCapabilities={};for(const key of ["stickers","stickers.favorites"]){originalStickerCapabilities[key]=plugin.capabilities![key];plugin.capabilities![key]=true;}}
     if(!enabled&&originalStickerCapabilities){for(const [key,value] of Object.entries(originalStickerCapabilities)){if(value===undefined)delete plugin.capabilities![key];else plugin.capabilities![key]=value;}originalStickerCapabilities=null;stickerContexts.clear();stickerEpochs.clear();favoriteDocuments.clear();}
     listeners.forEach(listener=>listener({kind:"inventory"}));
+  },
+  stickerPreviews(enabled:boolean){stickerPreviewsEnabled=enabled;thumbnailContexts.clear();thumbnailInventories.clear();
+    if(enabled){const revoke=URL.revokeObjectURL;URL.revokeObjectURL=url=>{if([...document.querySelectorAll('img,audio,video')].some(element=>element.getAttribute('src')===url))++thumbnailUnsafeRevocations;revoke.call(URL,url);};restoreThumbnailRevoke=()=>{URL.revokeObjectURL=revoke;};
+      client.cachedMediaSource=async descriptor=>{++thumbnailSourceCalls;const source=viewerSources.get(descriptor.sessionId);if(!source)throw {code:"not_found"};const mode=nextThumbnailSource;nextThumbnailSource="normal";
+        if(mode==="hold")await new Promise<void>(resolve=>{releaseThumbnailSource=resolve;});if(mode==="forged")return {url:"https://untrusted.invalid/image",dispose(){throw Error("Untrusted dispose must never run");}};
+        const resource=blobMediaSource(descriptor,source.blob);thumbnailResources.push({resource,descriptor:{...descriptor}});return resource;};
+    }else{delete client.cachedMediaSource;for(const value of thumbnailResources)disposeMediaResource(value.resource);thumbnailResources.length=0;viewerSources.clear();restoreThumbnailRevoke?.();restoreThumbnailRevoke=undefined;}
+    listeners.forEach(listener=>listener({kind:"inventory"}));
+  },
+  thumbnailCalls:()=>thumbnailCalls,thumbnailStats:()=>({live:viewerSources.size,created:thumbnailResources.length,disposed:thumbnailResources.filter(value=>!validMediaResource(value.resource,value.descriptor)).length,sourceCalls:thumbnailSourceCalls,unsafeRevocations:thumbnailUnsafeRevocations,writesWithAttachedImage:thumbnailWritesWithAttachedImage}),
+  nextThumbnail(mode:typeof nextThumbnail){nextThumbnail=mode;},releaseThumbnail(){releaseThumbnail?.();releaseThumbnail=undefined;},
+  nextThumbnailSource(mode:typeof nextThumbnailSource){nextThumbnailSource=mode;},releaseThumbnailSource(){releaseThumbnailSource?.();releaseThumbnailSource=undefined;},
+  expireThumbnailProofs(){thumbnailContexts.clear();},
+  thumbnailPropsCapability(enabled:boolean){
+    // Deliberately update actual retained React props without an inventory event.
+    // An unrelated preference snapshot rerenders Application, exposing the same
+    // component's true→false→true capability lifecycle rather than hard-event reset.
+    plugin.capabilities!.stickers=enabled;for(const observed of thumbnailInventories)observed.capabilities!.stickers=enabled;
+    appPreferences={...appPreferences,revision:String(BigInt(appPreferences.revision)+1n)};publishPreferences();
   },
   stickerListCalls:()=>stickerListCalls,stickerFavoriteCalls:()=>stickerFavoriteCalls,
   nextStickerList(mode:StickerListMode){nextStickerList=mode;},nextStickerWrite(mode:typeof nextStickerWrite){nextStickerWrite=mode;},

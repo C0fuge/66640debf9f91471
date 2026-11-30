@@ -4,29 +4,27 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `2eec806`, public
-`442197376a4c571cf192aab1cc4af6a412816140`,
-[Verify46362253351](https://github.com/C0fuge/66640debf9f91471/actions/runs/46362253351).
-926 workspace tests and all required private-D-Bus/no-default/Clippy/build/fake
-integration gates passed; exact711 build sources/modes/inventory and actual755 ELF
-binaries checked. The separate native WebKit gate passed image decode, bounded raw
-binary IPC-to-Blob audio/video playback/seek/disposal and exact206 probes. UI295,
-SDK97, fake9, MAX272, Telegram1015 and all8Chromium scenarios passed. All87 PNGs
-compared;32 changed images viewed; two new sticker screens fully reviewed in the
-preceding retry and unchanged. Conformance145/0/71 does not claim skipped support.
+Latest verified production source: `f5fcb0125a2395505c23f70778ff350e9da3bc0c`,
+public `8f46ee7e25afd480b6089594d03f07af88679fc8`,
+[Verify46368050005](https://github.com/C0fuge/66640debf9f91471/actions/runs/46368050005).
+966 workspace tests and all required private-D-Bus/no-default/Clippy/build/fake
+integration gates passed; exact729 build sources/modes/inventory and actual755 ELF
+binaries checked. Native WebKit passed image decode, bounded raw binary IPC-to-Blob
+audio/video playback/seek/disposal and exact206 probes. UI309 SDK127 fake9 MAX272
+Telegram1067 and all8Chromium scenarios passed. All89 PNGs compared;30 changed
+images viewed in five sheets, no new/missing. Folder RU375 unchanged after its
+full prior review. Conformance144/0/72 does not claim skipped support.
 
-App65 and Telegram66/120 (54 pending) now include ordinary sticker metadata and
-explicit favorite Add/Remove confirmation (ADR0045), preserving prior owned message
-controls/discovery/media/forums/preferences. Original receipts expire with their
-actual ownership; unknown outcomes do not trigger replay. This is not yet a visual
-sticker picker, animation, thumbnail UI, sticker sending or pack editing.
-
-Folder API1.3/schema13 foundation and read-only Stage1 (ADR0046/0047) are isolated
-accepted work with three agents; they have not passed the full cloud gate. Dynamic
-matching, other client features, notifications/tray/lock, backup/import/export,
-packaging/performance and actual account/desktop acceptance remain unfinished.
-MAX continuation still lacks authoritative pinned native evidence.
-The whole application and its continuous delivery goal remain unfinished.
+App68 and Telegram67/120 (53 pending), API1.3/schema13 now include read-only folder
+definitions, explicit guarded native refresh and partial cached membership tabs
+(ADR0046/0047), preserving earlier owned media/actions and sticker favorites.
+Category-dependent matches remain unknown; folder writes/full dynamic matching
+are unfinished. Static sticker thumbnail viewing (ADR0048) is assembled separately,
+not yet fully verified; sending, animation and pack editing remain pending.
+Other client features, notifications/tray/lock, backup/import/export, packaging/
+performance and actual account/desktop acceptance remain unfinished. MAX history
+continuation still lacks authoritative pinned native evidence. The whole app and
+its continuous delivery goal remain unfinished.
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 
 | Area | Release status | Required result |

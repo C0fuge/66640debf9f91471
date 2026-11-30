@@ -4,13 +4,13 @@ import type { CoreChange,CoreClient,StickerChoice,StickerChoicesView,StickerSour
 import { createNativeClient } from "../src/core/adapters/native";
 import { stickerChoices,stickerWork,validStickerChoices,watchStickerChoices,type StickerIntent } from "../src/components/accounts/stickerChoices";
 const account="owner",item=(stickerId="opaque-original"):StickerChoice=>({stickerId,emoji:"Literal <sticker> 😀",format:"static",width:null,height:0});
-const view=(source:StickerSource="recent",accountId=account):StickerChoicesView=>({accountId,source,items:[item()],coverage:"prefix",actionContext:"original-proof"});
+const view=(source:StickerSource="recent",accountId=account):StickerChoicesView=>({accountId,source,items:[item()],coverage:"prefix",actionContext:"original-proof",previewContext:null});
 const core=(values:Partial<CoreClient>)=>values as CoreClient,intent=(favorite=true,accountId=account):StickerIntent=>({accountId,stickerId:"opaque-original",actionContext:"original-proof",favorite});
 const tick=async()=>{for(let index=0;index<30;++index)await Promise.resolve();};
 
 test("sticker safe projection has exactly five observations and nullable fields, no membership/path/ext authority",()=>{
   assert.equal(validStickerChoices(view(),account,"recent"),true);assert.equal(validStickerChoices({...view("favorites"),actionContext:null},account,"favorites"),true);
-  const first=item();for(const value of [{...view(),source:"favorites"},{...view(),coverage:"complete"},{...view(),accountId:"other"},{...view(),actionContext:undefined},
+  const first=item();for(const value of [{...view(),source:"favorites"},{...view(),coverage:"complete"},{...view(),accountId:"other"},{...view(),actionContext:undefined},{...view(),previewContext:undefined},
     {...view(),items:[first,first]},{...view(),items:[{...first,emoji:undefined}]},{...view(),items:[{...first,width:undefined}]},{...view(),items:[{...first,height:9007199254740992}]},
     {...view(),items:[{...first,format:["static"]}]},{...view(),items:[{...first,format:"future"}]},{...view(),items:[{...first,path:"file:///private"}]},{...view(),items:[{...first,isFavorite:false}]},
     {...view(),items:[{...first,emoji:"\ud800"}]},{...view(),items:[{...first,emoji:"é".repeat(2049)}]},{...view(),ext:{path:"private"}}])assert.equal(validStickerChoices(value,account,"recent"),false);

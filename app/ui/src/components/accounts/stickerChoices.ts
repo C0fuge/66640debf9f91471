@@ -1,4 +1,4 @@
-import type { CoreClient,StickerChoice,StickerChoicesView,StickerSource } from "../../core";
+import type { CoreClient,PluginSummary,StickerChoice,StickerChoicesView,StickerSource } from "../../core";
 import { isObject } from "../../core/adapters/client";
 import { outcomeUnknown } from "../thread/actions";
 import { failureText } from "../thread/shared";
@@ -6,11 +6,12 @@ const bytes=(value:string)=>new TextEncoder().encode(value).length;
 const unicode=(value:string)=>!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(value);
 const text=(value:unknown,limit:number):value is string=>typeof value==="string"&&value.length<=limit&&unicode(value)&&bytes(value)<=limit;
 const id=(value:unknown):value is string=>text(value,256)&&value.length>0;
+export const stickerCapability=(plugin:PluginSummary|null|undefined,key:string)=>plugin?.capabilities?.[key]===true||isObject(plugin?.capabilities?.[key]);
 export const stickerProof=(value:unknown):value is string=>text(value,4096)&&value.length>0;
 const dimension=(value:unknown)=>value===null||typeof value==="number"&&Number.isSafeInteger(value)&&value>=0;
 export function validStickerChoices(value:unknown,accountId:string,source:StickerSource):value is StickerChoicesView{
-  if(!isObject(value)||Object.keys(value).length!==5||value.accountId!==accountId||value.source!==source||value.coverage!=="prefix"
-    ||!(value.actionContext===null||stickerProof(value.actionContext))||!Array.isArray(value.items)||value.items.length>200)return false;
+  if(!isObject(value)||Object.keys(value).length!==6||value.accountId!==accountId||value.source!==source||value.coverage!=="prefix"
+    ||!(value.actionContext===null||stickerProof(value.actionContext))||!(value.previewContext===null||stickerProof(value.previewContext))||!Array.isArray(value.items)||value.items.length>200)return false;
   try{if(bytes(JSON.stringify(value))>128*1024)return false;}catch{return false;}
   const seen=new Set<string>();return value.items.every(row=>{
     if(!isObject(row)||Object.keys(row).length!==5||!id(row.stickerId)||seen.has(row.stickerId)||!(row.emoji===null||text(row.emoji,4096))
@@ -56,23 +57,26 @@ export function stickerChoices(client:CoreClient,accountId:string,initial:Sticke
     origin(){const captured=origin;return()=>captured===origin;},
     current(row:StickerChoice){const captured=epoch,fingerprint=JSON.stringify(row);return()=>captured===epoch&&!stale&&value!==null&&value.source===source
       &&stickerProof(value.actionContext)&&value.items.includes(row)&&JSON.stringify(row)===fingerprint&&!ledger.reading(accountId)&&!ledger.writing(accountId);},
+    previewCurrent(row:StickerChoice){const captured=epoch,proof=value?.previewContext,fingerprint=JSON.stringify(row);return()=>captured===epoch&&!stale&&value!==null&&value.source===source
+      &&stickerProof(proof)&&value.previewContext===proof&&value.items.includes(row)&&JSON.stringify(row)===fingerprint&&!ledger.reading(accountId)&&!ledger.writing(accountId);},
     async read(){if(ledger.reading(accountId)||ledger.writing(accountId))return;invalidate("");const captured=epoch,requested=source;
       try{const result=await ledger.read(accountId,requested,()=>captured===epoch);if(captured!==epoch||result===null)return;value=result;stale=false;}
       catch(cause){if(captured===epoch)notice=failureText(cause);}
     },
   };
 }
-export function watchStickerChoices(client:CoreClient,accountId:string,session:ReturnType<typeof stickerChoices>,changed:()=>void,available:()=>boolean){
+export function watchStickerChoices(client:CoreClient,accountId:string,session:ReturnType<typeof stickerChoices>,changed:()=>void,available:()=>boolean,invalidated:()=>void=()=>{}){
   let disposed=false,watching=false,failed=false,stop:(()=>void)|undefined;
-  const unwatch=stickerWork(client).subscribe((id,write)=>{if(!disposed&&id===accountId){if(write)session.previous();changed();}});
+  const unwatch=stickerWork(client).subscribe((id,write)=>{if(!disposed&&id===accountId){if(write){invalidated();session.previous();}changed();}});
   async function read(){if(disposed||!watching||!available())return;const pending=session.read();changed();await pending;changed();}
   void(async()=>{try{const unsubscribe=await client.subscribe(change=>{
-    if(!disposed&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===accountId)){session.invalidate();changed();}
+    if(!disposed&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===accountId)){invalidated();session.invalidate();changed();}
   });if(disposed){unsubscribe();return;}stop=unsubscribe;watching=true;changed();}
   catch{if(!disposed){failed=true;watching=false;session.invalidate();changed();}}})();
   return {snapshot:()=>({watching,failed}),read,
     current(row:StickerChoice){const current=session.current(row);return()=>!disposed&&watching&&available()&&current();},
+    previewCurrent(row:StickerChoice){const current=session.previewCurrent(row);return()=>!disposed&&watching&&available()&&current();},
     origin(){const current=session.origin();return()=>!disposed&&watching&&available()&&current();},
-    dispose(){disposed=true;watching=false;session.invalidate();stop?.();unwatch();},
+    dispose(){disposed=true;watching=false;invalidated();session.invalidate();stop?.();unwatch();},
   };
 }

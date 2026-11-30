@@ -875,6 +875,17 @@ export const featureMessages = {
   "Chat search is too long.": {en:"Chat search is too long.",ru:"Слишком длинный поисковый запрос чатов."},
   "Matching this folder is not supported with the saved data.": {en:"Matching this folder is not supported with the saved data.",ru:"Сохранённых данных недостаточно для поддерживаемого отбора чатов этой папки."},
   "This folder uses unsupported matching rules.": {en:"This folder uses unsupported matching rules.",ru:"Правила отбора этой папки не поддерживаются."},
+  "Images load only when you request a static preview. Stickers are not sent.": {en:"Images load only when you request a static preview. Stickers are not sent.",ru:"Изображение загружается только по запросу статичного просмотра. Стикеры не отправляются."},
+  "Load static preview": {en:"Load static preview",ru:"Загрузить статичный просмотр"},
+  "Static sticker preview": {en:"Static sticker preview",ru:"Статичный просмотр стикера"},
+  "Close preview": {en:"Close preview",ru:"Закрыть просмотр"},
+  "Loading static preview…": {en:"Loading static preview…",ru:"Загрузка статичного просмотра…"},
+  "A media preview is still opening. Wait for it to finish.": {en:"A media preview is still opening. Wait for it to finish.",ru:"Просмотр медиа ещё открывается. Дождитесь завершения."},
+  "This static preview cannot be displayed by this app.": {en:"This static preview cannot be displayed by this app.",ru:"Приложение не может показать этот статичный просмотр."},
+  "This sticker observation changed or a media preview is busy. Read stickers again before another preview.": {en:"This sticker observation changed or a media preview is busy. Read stickers again before another preview.",ru:"Сведения о стикере изменились или просмотр медиа занят. Загрузите стикеры заново перед следующим просмотром."},
+  "A static preview is unavailable for this sticker or platform.": {en:"A static preview is unavailable for this sticker or platform.",ru:"Статичный просмотр недоступен для этого стикера или платформы."},
+  "No static preview was returned for this sticker.": {en:"No static preview was returned for this sticker.",ru:"Для этого стикера не получен статичный просмотр."},
+  "Could not load this static sticker preview.": {en:"Could not load this static sticker preview.",ru:"Не удалось загрузить статичный просмотр стикера."},
 } as const satisfies MessageCatalog;
 
 // All reachable feature controls/notices/date paths use this catalog/provider.

@@ -6,3 +6,8 @@
 .sticker-confirmation { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--border); }
 .sticker-confirmation > div { display: flex; gap: 8px; flex-wrap: wrap; }
 .sticker-choices-panel :is(button,select):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+.sticker-choice-list li > button { margin: 3px 6px 3px 0; }
+.sticker-static-preview { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--border); }
+.sticker-static-preview img { display: block; max-width: 100%; max-height: min(45vh,360px); width: auto; height: auto; margin: 10px auto; object-fit: contain; }
+.sticker-static-preview h3,.sticker-choice-list h3 { overflow-wrap: anywhere; }

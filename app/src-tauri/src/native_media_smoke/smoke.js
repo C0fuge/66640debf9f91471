@@ -160,6 +160,32 @@
         await mustRefuseBinary({ sessionId: closed, expectedMime: descriptor.mime, expectedLength: descriptor.byteLength });
       }
     }
+    kind = 'image'; mediaError = 0; coreError = 'none';
+    await at('thumbnail_list');
+    const choices = await request('listStickerChoices', { accountId: thumbnailRecipe.accountId, source: 'recent' });
+    check(Object.keys(choices).length === 6 && choices.actionContext === null && typeof choices.previewContext === 'string');
+    check(choices.items.length === 1 && Object.keys(choices.items[0]).length === 5 && choices.items[0].format === 'animated');
+    await at('thumbnail_open');
+    const thumbnail = await request('openStickerThumbnail', { accountId: thumbnailRecipe.accountId,
+      stickerId: choices.items[0].stickerId, previewContext: choices.previewContext });
+    check(Object.keys(thumbnail).length === 4 && thumbnail.kind === 'image' && thumbnail.mime === 'image/png');
+    check(/^[a-f0-9]{32}$/.test(thumbnail.sessionId) && /^[1-9][0-9]*$/.test(thumbnail.byteLength) && BigInt(thumbnail.byteLength) <= 2097152n);
+    active = thumbnail.sessionId;
+    const thumbnailImage = document.createElement('img'); document.body.append(thumbnailImage);
+    try {
+      await at('thumbnail_decode');
+      await event(thumbnailImage, 'load', () => { thumbnailImage.src = `ch-media://localhost/${active}`; });
+      check(thumbnailImage.naturalWidth > 0 && thumbnailImage.naturalHeight > 0);
+      check(await invoke('smoke_media_probe', { sessionId: active, assetIndex: 3, closed: false }) === null);
+      await mustRefuseBinary(binaryArgs(thumbnail));
+    } finally { thumbnailImage.removeAttribute('src'); thumbnailImage.remove(); }
+    await at('thumbnail_close'); check(await request('closeCachedMedia', { sessionId: active }) === null);
+    const closedThumbnail = active; active = null;
+    await at('thumbnail_closed');
+    check(await invoke('smoke_media_probe', { sessionId: closedThumbnail, assetIndex: 3, closed: true }) === null);
+    const staleThumbnail = document.createElement('img'); document.body.append(staleThumbnail);
+    try { await mustRefuse(staleThumbnail, 'load', `ch-media://localhost/${closedThumbnail}`); }
+    finally { staleThumbnail.removeAttribute('src'); staleThumbnail.remove(); }
     await at('complete');
     await invoke('smoke_result', { passed: true, diagnostic: diagnostic() });
   } catch (error) {
