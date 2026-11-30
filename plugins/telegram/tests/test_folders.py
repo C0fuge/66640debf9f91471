@@ -292,7 +292,7 @@ def test_actual_sdk_ndjson_definitions_preserve_chatlist_null_default_order_and_
     assert result["folders"][-1]["is_shared"] is None
     assert result["folders"][1]["title"] == "" and result["folders"][0]["matching"] == "telegram"
     assert len(core.all_events) == before
-    assert core.error("folders.create", {"account_id": "a", "title": "no write"})["data"]["code"] == "NOT_SUPPORTED"
+    assert core.error("folders.create", {"account_id": "a", "title": "no write", "chat_ids": []})["data"]["code"] == "NOT_SUPPORTED"
     assert core.call("ping") == {} and core.shutdown() == 0
 
 

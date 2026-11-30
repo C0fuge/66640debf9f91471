@@ -203,20 +203,22 @@ pub struct Draft {
 // ---- dto/folder.json ----
 
 str_enum! {
+    #[derive(Default)]
     FolderKind {
+    #[default]
     Custom = "custom",
     Default = "default",
     Chatlist = "chatlist",
     }
 }
-impl Default for FolderKind {fn default()->Self {Self::Custom}}
 str_enum! {
+    #[derive(Default)]
     FolderMatching {
+    #[default]
     Generic = "generic",
     Telegram = "telegram",
     }
 }
-impl Default for FolderMatching {fn default()->Self {Self::Generic}}
 fn folder_kind_is_default(value:&FolderKind)->bool {matches!(value,FolderKind::Custom)}
 fn folder_matching_is_default(value:&FolderMatching)->bool {matches!(value,FolderMatching::Generic)}
 // Serde's omitted-field default has the exact field type; explicit null remains None.

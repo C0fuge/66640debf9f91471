@@ -12,7 +12,7 @@ RAW = {"id": "2", "title": "Literal folder", "kind": "chatlist", "matching": "te
 def folder():
     if MODE == "bad":
         return {**RAW, "is_shared": 0}
-    if MODE in ("typed", "encoded", "known-encoded"):
+    if MODE in ("typed", "encoded"):
         return from_wire(T.Folder, RAW)
     return dict(RAW)
 
@@ -24,7 +24,9 @@ class FolderEcho(Echo):
         caps = super().get_capabilities()
         version = self.core_api_version
         if version is not None and version[0] == 1 and version[1] >= 3:
-            caps.update({"folders": True, "folders.matching": True})
+            # Synthetic create-result transport coverage needs its real frozen
+            # gate too. This does not enable a native folder mutation feature.
+            caps.update({"folders": True, "folders.matching": True, "folders.manage": True})
         return caps
 
     async def on_account_start(self, account):

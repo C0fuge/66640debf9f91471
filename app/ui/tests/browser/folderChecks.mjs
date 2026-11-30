@@ -30,6 +30,7 @@ export async function checkFolders({page,screenshotDir,chooseTopic}){
   const originalDraft=await composer.inputValue(),originalCaption=await caption().inputValue();
   await page.evaluate(scope=>window.actionFixture.crowdedComposer(scope,true),scope);await page.waitForFunction(()=>document.querySelectorAll('.composer-outbox-list > li').length===12);
   const original=await snapshot(),initial=await counts();
+  assert.notEqual(original.draft,originalDraft,'the crowded fixture deliberately replaces the draft until its finally cleanup');
   try{
     assert.equal(initial.native,0,'mount and local inventory reads never refresh native definitions');
     const order=await pane().locator('.chat-folders > button').allTextContents();assert.deepEqual(order.slice(0,3),['Literal <folder> & one','Inbox','Partial <folder>']);assert.equal(order.at(-1),'Archive');
@@ -94,7 +95,11 @@ export async function checkFolders({page,screenshotDir,chooseTopic}){
     await button('Beta, Fixture, connected').click();await reachable(folder('Generic <folder>'));before=await counts();await page.evaluate(()=>window.actionFixture.subscriptionMode('error'));await button('Alpha, Fixture, connected').click();
     await status().getByText('Could not watch folder changes. Reopen this account view.',{exact:true}).waitFor();assert.equal((await counts()).cache,before.cache);assert.equal(await refresh().isDisabled(),true);
     await page.evaluate(()=>window.actionFixture.subscriptionMode('normal'));await button('Beta, Fixture, connected').click();await button('Alpha, Fixture, connected').click();
-    await pane().getByRole('button').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');await ready();await files();assert.equal(await composer.inputValue(),originalDraft);assert.equal(await caption().inputValue(),originalCaption);
+    await pane().getByRole('button').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');await ready();await files();
+    // The crowded fixture is STILL active here. Navigation must preserve that
+    // actual long draft/reply/outbox, not restore the pre-fixture short draft.
+    const returned=await snapshot();for(const key of ['heading','draft','caption','reply','outbox','warning','sends','writes','media','viewer'])
+      assert.deepEqual(returned[key],original[key],`A→B→A preserves the active crowded composer ${key}`);
   }finally{
     await page.evaluate(({scope,preferences})=>{window.actionFixture.releaseFolderMembers();window.actionFixture.releaseFolderRefresh();window.actionFixture.subscriptionMode('normal');window.actionFixture.releaseSubscriptions();window.actionFixture.crowdedComposer(scope,false);window.actionFixture.accountPhase('Alpha','running');window.actionFixture.folders(false);window.actionFixture.externalPreferences(preferences);},{scope,preferences});
     await page.setViewportSize({width:1280,height:900});

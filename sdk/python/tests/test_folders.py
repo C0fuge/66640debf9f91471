@@ -83,6 +83,7 @@ def core(tmp_path, request):
 def test_real_ndjson_known_folder_positions_results_notifications_and_start_queue(core):
     init = core.initialize(api_version="1.3.0")
     assert init["api_version"] == "1.3.0" and init["capabilities"]["folders.matching"] is True
+    assert init["capabilities"]["folders.manage"] is True, "synthetic create must pass its actual frozen method gate"
     start = core.send_request("account.start", core.start_params(ACC["account_id"]))
     assert core.response(start)["result"] == {}
     assert core.event("folders.synced")["folders"] == [RAW]
@@ -98,6 +99,7 @@ def test_real_ndjson_known_folder_positions_results_notifications_and_start_queu
     created = core.call("folders.create", {**ACC, "title": "create", "chat_ids": []})
     assert created["folder"] == RAW and "unknown_omitted" not in created
     assert core.event("folders.synced")["folders"] == [RAW]
+    assert core.call("x-echo.folder_calls") == {"calls": 2}, "both exact result handlers really ran"
     assert core.shutdown() == 0
 
 
@@ -113,10 +115,12 @@ def test_real_ndjson_old_core_keeps_major_compat_but_never_enters_folder_handler
         result = core.initialize(api_version=core_version)
     assert result["api_version"] == "1.3.0"
     assert "folders" not in result["capabilities"] and "folders.matching" not in result["capabilities"]
+    assert "folders.manage" not in result["capabilities"]
     core.start(ACC["account_id"])
     assert core.call("ping") == {}
     error = core.error("folders.list", ACC)
     assert error["data"]["code"] == "NOT_SUPPORTED"
+    assert core.error("folders.create", {**ACC, "title": "No handler entry", "chat_ids": []})["data"]["code"] == "NOT_SUPPORTED"
     assert core.call("x-echo.folder_calls") == {"calls": 0}
     assert core.shutdown() == 0
 
@@ -125,6 +129,8 @@ def test_real_ndjson_ack_folder_null_is_preserved_and_error_is_not_success(core)
     core.initialize()
     core.start(ACC["account_id"])
     core.event("folders.synced")
+    startup = next(json.loads(line) for line in core.raw if json.loads(line).get("method") == "folders.synced")
+    assert "id" not in startup, "startup ack=True is queued as a notification, never a fabricated ACK request"
     core.auto_answer = False
     request_id = core.send_request("folders.create", {**ACC, "title": "ack", "chat_ids": []})
     ack = core.request("folders.synced")
