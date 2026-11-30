@@ -55,7 +55,7 @@ async fn chat_wide_exact_rows_edit_shapes_and_history_id_collision() {
     let edit=call(&app,"editScheduledMessage",json!({"thread":thread,"selection":selection(&view),"text":"Changed","scheduleAt":null})).await;assert_eq!(edit,json!({"ok":true,"value":null}));
     let first=trace(&app).into_iter().find(|row|row["method"]=="scheduled.edit").unwrap();assert_eq!(first["params"]["schedule_at"],"2030-01-01T00:00:00.000Z");assert!(first["params"].get("entities").is_none());
     let view=list(&app,&thread).await;let edit=call(&app,"editScheduledMessage",json!({"thread":thread,"selection":selection(&view),"text":null,"scheduleAt":"1893456060000"})).await;assert_eq!(edit["ok"],true,"{edit}");
-    let last=trace(&app).into_iter().filter(|row|row["method"]=="scheduled.edit").last().unwrap();assert_eq!(last["params"]["schedule_at"],"2030-01-01T00:01:00.000Z");assert!(last["params"].get("text").is_none());
+    let last=trace(&app).into_iter().rev().find(|row|row["method"]=="scheduled.edit").unwrap();assert_eq!(last["params"]["schedule_at"],"2030-01-01T00:01:00.000Z");assert!(last["params"].get("text").is_none());
     let view=list(&app,&thread).await;let sent=call(&app,"sendScheduledMessageNow",json!({"thread":thread,"selection":selection(&view)})).await;assert_eq!(sent,json!({"ok":true,"value":null}));
     let sent=trace(&app).into_iter().find(|row|row["method"]=="scheduled.send_now").unwrap();assert_eq!(sent["params"],json!({"account_id":"owner","chat_id":"-100123","message_ids":["7"]}));
     for row in trace(&app).into_iter().filter(|row|row["method"]=="scheduled.list") {assert_eq!(row["params"],json!({"account_id":"owner","chat_id":"-100123"}));}
