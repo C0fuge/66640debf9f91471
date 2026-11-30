@@ -133,10 +133,14 @@ class Guard:
     async def self_identity(self):
         self.check()
         try:
-            me = await self.client.get_me(input_peer=True)
+            me = await self.client.get_me()
         finally:
             self.check()
-        if not isinstance(me, tl.InputPeerUser) or type(me.user_id) is not int or me.user_id != self.me:
+        if (not isinstance(me, tl.User) or me.is_self is not True or me.min is not None and me.min is not False
+                or type(me.id) is not int or me.id != self.me):
+            raise rpc.Unavailable("The original Telegram thumbnail identity changed.")
+        peer = utils.get_input_peer(me, allow_self=False)
+        if not isinstance(peer, tl.InputPeerUser) or peer.user_id != self.me:
             raise rpc.Unavailable("The original Telegram thumbnail identity changed.")
 
 

@@ -27,9 +27,9 @@ def fixture(tmp_path, *, plugin=None, name="a", cached=False):
     state = {"me": 100, "self_calls": 0, "locations": []}
     client = AsyncMock()
     async def me(**kwargs):
-        assert kwargs == {"input_peer": True}
+        assert kwargs == {}
         state["self_calls"] += 1
-        return BinaryReader(bytes(tl.InputPeerUser(state["me"], 0))).tgread_object()
+        return BinaryReader(bytes(tl.User(state["me"], is_self=True, access_hash=1))).tgread_object()
     async def download(location, *, file, file_size, dc_id, progress_callback):
         actual = BinaryReader(bytes(location)).tgread_object()
         assert type(actual) is tl.InputDocumentFileLocation

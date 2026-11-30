@@ -27,9 +27,9 @@ class Native:
         self.calls, self.me, self.self_calls, self.hook, self.self_hook = [], 100, 0, None, None
 
     async def get_me(self, **kwargs):
-        assert kwargs == {"input_peer": True}
+        assert kwargs == {}
         self.self_calls += 1
-        value = codec(tl.InputPeerUser(self.me, 1))
+        value = codec(tl.User(self.me, is_self=True, access_hash=1))
         return await self.self_hook(value) if self.self_hook is not None else value
 
     async def __call__(self, request):

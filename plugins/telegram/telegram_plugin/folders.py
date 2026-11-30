@@ -82,12 +82,15 @@ class Guard:
     async def self_identity(self):
         self.check()
         try:
-            me = await self.client.get_me(input_peer=True)
+            me = await self.client.get_me()
         finally:
             self.check()
-        if not isinstance(me, tl.InputPeerUser):
+        if not isinstance(me, tl.User) or me.is_self is not True or me.min is not None and me.min is not False:
             raise rpc.AuthRequired()
-        uid = integer(me.user_id)
+        uid = integer(me.id)
+        peer = utils.get_input_peer(me, allow_self=False)
+        if not isinstance(peer, tl.InputPeerUser) or peer.user_id != uid:
+            raise rpc.AuthRequired()
         if (self.me is not None and self.me != uid
                 or self.work["me"] is not None and self.work["me"] != uid):
             raise rpc.Unavailable("The original Telegram folder identity changed.")

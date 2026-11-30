@@ -44,8 +44,8 @@ class Client:
         self.download_file = AsyncMock()
 
     async def get_me(self, **kwargs):
-        assert kwargs == {"input_peer": True}
-        return tl.InputPeerUser(100, 0)
+        assert kwargs == {}
+        return tl.User(100, is_self=True, access_hash=1)
 
     async def __call__(self, request):
         with BinaryReader(bytes(request)) as reader:
@@ -373,7 +373,7 @@ def test_real_telethon_custom_stream_download_is_offline_and_scope_exact(tmp_pat
             yield JPEG[:3]
             yield JPEG[3:]
         client._iter_download = chunks
-        client.get_me = AsyncMock(return_value=tl.InputPeerUser(100, 0))
+        client.get_me = AsyncMock(return_value=tl.User(100, is_self=True, access_hash=1))
         try:
             result = await owned_thumb(account, client, dto.StickerParams(account_id="a", sticker_id=token))
             assert Path(result.path).read_bytes() == JPEG

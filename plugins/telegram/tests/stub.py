@@ -119,7 +119,7 @@ class Stub:
         if not self.authorized:
             return None
         me = 101 if self.mode == 64 and self.authorization_reads >= 2 else 100
-        return tl.InputPeerUser(me, 0) if input_peer else tl.User(me, first_name="Owner", is_self=True)
+        return tl.InputPeerUser(me, 0) if input_peer else tl.User(me, first_name="Owner", is_self=True, access_hash=1)
 
     async def send_code_request(self, phone):
         if phone != "+19995550000":
