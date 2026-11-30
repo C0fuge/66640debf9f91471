@@ -366,7 +366,7 @@ async def invoke(account, client, p, kind):
     if pool["active"] >= 4:
         raise rpc.Unavailable("Too many topic actions are active.")
     pool["active"] += 1
-    task = asyncio.create_task(perform(account, client, work, pool, state, p, kind))
+    task = asyncio.create_task(perform(account, client, work, pool, state, p, kind, icon))
     pool["tasks"].add(task)
     def completed(task):
         pool["tasks"].discard(task)

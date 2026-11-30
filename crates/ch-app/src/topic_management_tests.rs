@@ -243,8 +243,10 @@ async fn four_actual_global_jobs_hold_after_caller_loss_and_fifth_does_not_consu
     for index in 0..5 {
         let thread=Thread {chat_id:format!("forum-{index}"),..parent.clone()};seed(&app,&thread).await;let token=proof(&app,&thread).await;scopes.push((thread,token));
     }
-    let mut callers=Vec::new();for (thread,token) in scopes.iter().take(4).cloned() {
-        let app=app.clone();callers.push(tokio::spawn(async move{create(&app,&thread,&token,"Held").await}));
+    let mut callers=Vec::new();for (thread,token) in scopes.iter().take(4) {
+        // Each spawned caller owns its scope beyond this borrowed iteration.
+        let owned_thread=thread.clone();let owned_token=token.clone();let app=app.clone();
+        callers.push(tokio::spawn(async move{create(&app,&owned_thread,&owned_token,"Held").await}));
     }
     wait_for(||writes(&app).len()==4).await;for caller in callers {caller.abort();let _=caller.await;}
     assert_eq!(app.pinned.slots.available_permits(),0);
