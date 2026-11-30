@@ -500,3 +500,44 @@ focuses the actual history row. Back to latest reads saved latest history; focus
 scrolling does not fetch remote pages. Query/account/topic/lifecycle changes reject
 late replies. Preference events only relabel. All controls and notices have RU/EN
 coverage. Remote search and remote preview hydration/media IO remain separate.
+
+## Ordinary forum topic management (ADR0033)
+
+Three mutations bring `CoreOperations` to49: `createChatTopic`, `editChatTopic`
+and `pinChatTopic`. Each requires an `actionContext` from a successful remote
+`listChatTopics` page. Cache/offline pages return null; old fixtures may omit the
+additive field. Proofs bind the original owner, parent, issued topic rows, run and
+capability identity. They expire after five minutes, are capped at128 without
+live eviction, hold no leases, and permit one actual attempt. Full proof capacity
+leaves browsing available with null proof. Busy non-admission consumes nothing.
+
+Create accepts a whole-parent thread, literal nonblank UTF-8 title up to128 bytes
+and a required one-of-six numeric native RGB color. Edit accepts an actual topic
+and exactly one non-null patch field: title, closed or hidden; hidden is General
+only. Pin accepts an actual topic and required boolean pinned. Unknown fields and
+wrong/null types fail. Success is the existing safe TopicSummary, with exact
+scope/title/color/requested fields after original-owned canonical materialization.
+No direct emoji-ID picker/reset, topic deletion or forum conversion is exposed.
+
+The shared four actual jobs and nonwaiting per-forum slot survive caller loss
+through native settlement, metadata and final projection. A consumed proof is
+never replayed. Create has no frozen client ID: loss after dispatch may mean a
+real topic already exists. No retry or title-based identity deduction is safe.
+The UI retains the original form, offers explicit Reload, and treats another
+creation as a separate intention. Successful creation offers explicit Open only
+in the current matching scope; it never switches topics or sends implicitly.
+
+Native edit/pin success attests mandatory acknowledged verified metadata, even
+for an already-matching no-op. App also checks actual original-owned stored scope
+and desired fields; Change events or timestamps are not invented ACK receipts.
+Frozen Empty ignores object extensions; false/null/missing/list/scalar RPC
+results fail instead of being normalized to successful Empty. Real SDK ACK-window
+and native NDJSON regressions cover this boundary. Missing canonical state or
+post-dispatch transport/owner/run/projection failure is outcomeUnknown.
+
+Own topics-cache invalidation marks pagination/proofs stale without discarding a
+valid pending mutation reply. Hard lifecycle/scope/disposal epochs reject late
+receipts and prevent same-ID resurrection. Text/reply/file/topic drafts remain
+separate, and preference changes only relabel. All controls have RU/EN and
+responsive/keyboard checks. Generic custom-icon known-clear synchronization and
+the native icon catalog remain explicit unfinished parity work.

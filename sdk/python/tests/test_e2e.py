@@ -378,3 +378,53 @@ def test_upload_still_works_without_the_optional_source_promise(core, tmp_path):
     reply = core.call("messages.send_file", {**ACC, "chat_id":"c", "path":str(path)})
     assert reply["message"]["media"]["bytes"] == 9
     assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("ack_result,missing", [(False, False), (None, False), (True, False),
+                                               ([], False), ("synthetic invalid ACK", False),
+                                               (None, True)])
+def test_malformed_event_ack_is_not_success_and_releases_actual_ack_window(core, ack_result, missing):
+    core.initialize()
+    start(core, secrets={"session": "synthetic-sdk-session"})
+    core.event("status", account_id="acc#1", state="connected")
+    core.auto_answer = False
+
+    rids = [core.send_request("messages.send", {**ACC, "chat_id": "synthetic-chat", "text": f"first ACK body {index}"})
+            for index in range(4)]
+    upserts = [core.request("messages.upsert") for _ in range(4)]
+    assert len({upsert["id"] for upsert in upserts}) == 4
+    # FakeCore.answer normalizes falsey values to {}; send actual wire frames
+    # through a real Connection, with all four real ACK slots occupied.
+    for upsert in upserts:
+        frame = {"jsonrpc": "2.0", "id": upsert["id"]}
+        if not missing:
+            frame["result"] = ack_result
+        core.send(frame)
+    for rid in rids:
+        reply = core.response(rid)
+        assert "result" not in reply
+        assert reply["error"]["message"] == "Malformed RPC result"
+        assert reply["error"]["data"] == {"code": "INTERNAL", "outcome": "unknown", "retry_safe": False}
+
+    # The same account can subsequently complete a real acknowledged operation;
+    # neither the invalid acknowledgement nor its exception leaves a window held.
+    next_id = core.send_request("messages.send", {**ACC, "chat_id": "synthetic-chat", "text": "second ACK body"})
+    next_upsert = core.request("messages.upsert")
+    assert next_upsert["id"] not in {upsert["id"] for upsert in upserts}
+    core.answer(next_upsert, {})
+    assert core.response(next_id)["result"]["message"]["text"] == "second ACK body"
+    assert len([frame for frame in frames(core) if frame.get("method") == "messages.upsert"]) == 5
+
+
+@pytest.mark.parametrize("extension", [{"future": {"revision": "1"}}, {"accepted": False}])
+def test_empty_event_ack_ignores_object_extensions_for_frozen_compatibility(core, extension):
+    core.initialize()
+    start(core, secrets={"session": "synthetic-sdk-session"})
+    core.event("status", account_id="acc#1", state="connected")
+    core.auto_answer = False
+    rid = core.send_request("messages.send", {**ACC, "chat_id": "synthetic-chat", "text": "compatible ACK"})
+    upsert = core.request("messages.upsert")
+    # Empty explicitly ignores unknown object fields. In particular an unknown
+    # accepted:false member is not an RPC error or a protocol-defined negative ACK.
+    core.send({"jsonrpc": "2.0", "id": upsert["id"], "result": extension})
+    assert core.response(rid)["result"]["message"]["text"] == "compatible ACK"

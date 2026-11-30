@@ -26,6 +26,7 @@ function step(accountId: string, kind: string, stepId: string) {
 }
 const unused = async () => { throw new Error("Unexpected thread operation"); };
 const client: CoreClient = {
+  createChatTopic: unused, editChatTopic: unused, pinChatTopic: unused,
   getAppPreferences: async()=>defaultPreferencesView(), saveAppPreferences: async()=>{throw {code:"unsupported"};},
   getOwnProfile: unused, getSenderProfile: unused,
   listChatTopics: unused, getChatTopic: unused,

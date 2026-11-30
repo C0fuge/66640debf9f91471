@@ -20,6 +20,7 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | Capability | Methods | Behavior |
 | --- | --- | --- |
 | `topics` | `topics.list` | Bounded ordinary full supergroup forum pages, exact native triple/mode cursor and safe observed topic/draft metadata; no hydration, cache/upsert or management claim. |
+| `topics.manage`, `topics.pin` | `topics.create`, `topics.edit`, `topics.pin` | Candidate original-run ordinary forum writes: one actual write per forum/four total, exact create random-ID correlation and full post-read; edits/pins await canonical partial metadata ACK even for no-ops. Unknown creation never retries. Awaiting combined cloud gate. |
 | SDK lifecycle | `initialize`, `ping`, `account.start`, `account.stop`, `shutdown` | Background connection, sign-in state, bounded network reconnect, initial sync, per-account stop and EOF cleanup. A failed initial sync reports a status error or retry. |
 | `auth.interactive` | `auth.begin`, `auth.submit`, `auth.cancel` | Phone/code and QR login, including rejected input, expiring QR tokens, and Telegram's optional two-step password challenge. |
 | `contacts.info`, `profile` | `contacts.info`, `profile.get` | Exact full-user and authenticated own-profile metadata. Bounded original-run reads, no photo download; verified in combined cloud run46316723398. |
@@ -273,7 +274,7 @@ Telegram catalog/download or actual sticker rendering has been exercised.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers49/120 after full cloud run46324321750. The71 core-to-plugin methods below remain unimplemented. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations (52/120), awaiting its combined cloud gate; the 68 methods below remain unimplemented. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -281,13 +282,54 @@ The registry contains 122 methods: 120 core-to-plugin methods and two host servi
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.commands`, `bots.press_button` |
 | Scheduling | `scheduled.list`, `scheduled.edit`, `scheduled.delete`, `scheduled.send_now` |
-| Replies and forums | `replies.list`, `topics.create`, `topics.edit`, `topics.pin` |
+| Replies and forums | `replies.list` |
 | Chat settings and folders | Mute fields of `chats.set_flags`, `chats.clear_history`, `chats.leave`, `chats.set_auto_delete`, `chats.reorder_pinned`, `folders.list`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
 | Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
 | Contacts, profile, privacy and sessions | `lookup.username`, `lookup.phone`, `contacts.set`, `contacts.common_chats`, `blocked.list`, `blocked.set`, `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `sessions.list`, `sessions.terminate`, `ghost.apply`, `account.sign_out` |
 | Stickers, GIFs and emoji | `stickers.favorites`, `stickers.search`, `stickers.install`, `stickers.set_favorite`, `stickers.clip`, `stickers.send`, `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 
 ## Verification boundary
+
+### Candidate ordinary forum management
+
+Only full ordinary supergroup forums are supported; basic/private/bot/monoforum
+peers are rejected. Titles are nonblank and bounded to 128 UTF-8 bytes. Creation uses
+the six real fallback colors. Edit accepts one explicit field at a time; closed
+and General-only hidden are separate boolean actions. Native permission checks
+distinguish creator/manage_topics, permitted ordinary creation/boost exemptions
+and own-topic editing; message-pin rights alone do not permit topic pinning.
+
+The native create call has one generated random_id, correlated through an exact
+UpdateMessageID and same-channel TopicCreate service message. The returned Topic
+comes from a full exact-ID native observation with real flags/counters, not from
+fabricated service-message defaults. Frozen topics.create has no caller clientID:
+another call is a new operation and may create a duplicate. No title matching,
+automatic retry, restart replay or retry-safe claim is provided.
+
+Edit/pin success, including an unchanged observation, requires canonical
+topics.upsert with complete:false and a successful Empty object response
+(including forward-compatible unknown object fields, never a non-object result).
+Draft/ext are omitted; no complete snapshot, service-message import, receipt or
+typing event is emitted. Lost response/post-read/metadata ACK or original-run
+loss after a possible write reports outcome_unknown/retry_safe:false.
+
+Actual owned tasks retain their four-job and canonical-forum slots after caller
+cancellation until settlement or the 60-second deadline. Run invalidation does
+not reset actual held counts. Stop invalidates the run, disconnects the pinned
+client and drains owned mutation tasks; old replies never attach to a reconnect.
+
+Positive full-width custom emoji IDs remain native optional fields, but reset 0
+is explicitly unsupported before dispatch: frozen Topic null means unchanged
+and cannot clear an old cached icon. General has a fixed special icon. Existing
+color is immutable; a proper icon catalog/picker and known-clear observation
+contract remain separate, without a raw-ID UI placeholder. This candidate and
+its added native/schema/wire tests have not yet passed their combined cloud gate.
+The tests depend on the companion SDK ACK shape validation, retaining
+the SDK's existing four-ACK semaphore and public emitter signatures.
+
+[Create](https://core.telegram.org/method/messages.createForumTopic) ·
+[Edit](https://core.telegram.org/method/messages.editForumTopic) ·
+[Pin](https://core.telegram.org/method/messages.updatePinnedForumTopic).
 
 The tests inject a client factory, exercise the SDK through schema-checked stdio, and construct a real Telethon client with a fresh synthetic SQLite session offline. Fixtures isolate HOME, data and XDG paths and prohibit network connections. They cover account isolation, login and cancellation, reconnect, shutdown, sparse updates, peer and topic IDs, UTF-16, history boundaries, confirmation and redacted errors. Action regressions cover cross-chat mutation prevention, edit retries, forward correlation and flags, paged unpinning, activity scopes and draft clearing. Media regressions cover metadata, packed waveforms, static thumbnails, malicious filenames/peers, symlink rejection, atomic writes, cancelled transfers, cache eviction, byte limits and queued priorities. Real Telethon upload/download helpers are exercised with only their MTProto transport replaced; path validation and mutation/cancellation regressions exercise held local descriptors. The 72-test foundation/media/poll/ordinary-reaction baseline passed offline CI. Poll additions cover locked constructor serialization, sparse results, scoped opaque IDs, quiz/UTF-16 validation, create/vote/retract/close, unknown outcomes and live-account/topic isolation; they passed the baseline CI run. Reaction additions cover full/minimal/unknown snapshot semantics, literal emoji/custom IDs, full-set acknowledgement and explicit clearing, server continuations on short/empty pages, scoped cursor rejection and live topic/account isolation; those regressions passed the baseline CI. Unread additions cover locked offset/request serialization, oldest bounded slices without invented completion, group/bot/General topic identity, cross-account isolation, foreign/duplicate/unavailable rows, explicit completion and continuation, cancellation and redacted unknown failures; their dependency-backed CI is pending. Live account sign-in, server-side delivery and proxy connectivity still need a separately authorized smoke test.
 

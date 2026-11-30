@@ -218,3 +218,10 @@
 .thread-search-target { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 @media (max-width: 600px) { .cached-search-body { padding: 10px; } .cached-search-footer { padding: 8px 10px; } .cached-search-form label { flex-basis: 100%; } }
 @media (max-height: 720px) { .thread-pane:has(.cached-search-panel) .thread-header { max-height: 72px; } }
+.topic-management { border-top: 1px solid var(--border); margin-block: 12px; padding-top: 12px; overflow-wrap: anywhere; }
+.topic-management h3 { margin-block: 0 8px; }
+.topic-management-form { display: grid; gap: 8px; margin-block: 12px; min-width: 0; }
+.topic-management :is(input,select) { width: 100%; min-width: 0; padding: 8px; color: var(--text); background: var(--control-bg); border: 1px solid var(--control-border); border-radius: 6px; }
+.topic-management button { max-width: 100%; white-space: normal; }
+.topic-management-unknown { border: 1px solid var(--warning-border); padding: 10px; color: var(--warning-text); background: var(--warning-bg); border-radius: 6px; }
+.topic-management-result { border: 1px solid var(--border); padding: 10px; border-radius: 6px; }

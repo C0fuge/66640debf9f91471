@@ -276,7 +276,12 @@ class Connection:
             fut.set_exception(PluginError.from_wire(msg["error"]))
         else:
             res = msg.get("result")
-            fut.set_result(res if isinstance(res, dict) else {})
+            if not isinstance(res, dict):
+                # Every frozen result is an object. Never turn false/null/missing
+                # or another malformed payload into a successful Empty result.
+                fut.set_exception(Internal("Malformed RPC result", outcome="unknown", retry_safe=False))
+            else:
+                fut.set_result(res)
 
     async def _serve(self, ctx: RequestContext) -> None:
         token = _current.set(ctx)

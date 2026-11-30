@@ -20,10 +20,12 @@ pub(crate) struct Service {
     core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,
     slots:Arc<Semaphore>,state:Mutex<State>,stop:CancellationToken,
     topic_cursors:Mutex<topic_picker::Cursors>,
+    topic_actions:Arc<Mutex<topic_management::Actions>>,
     cache_sessions:Arc<Mutex<cache_search::Sessions>>,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    TopicAction(Box<topic_management::Action>),
     CacheSearch(Box<cache_search::SearchJob>),
     OpenCached {thread:Thread,message_id:String,limit:u32,context:Option<String>},
     Topics {thread:Thread,source:TopicSource,limit:u32,cursor:Option<String>},
@@ -71,13 +73,14 @@ fn previews(scope:&Thread,messages:Vec<ch_protocol::dto::Message>)->Result<Vec<V
 }
 impl Service {
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>)->Arc<Self> {
-        Arc::new(Self {core,db,directory,slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),
+        Arc::new(Self {core,db,directory,slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),topic_actions:Arc::default(),
             cache_sessions:Arc::default(),history,replies,
             #[cfg(test)] checkpoint:Arc::default()})
     }
     pub(crate) fn close(&self) {
         self.state.lock().unwrap_or_else(|e|e.into_inner()).closed=true;self.stop.cancel();
         self.topic_cursors.lock().unwrap_or_else(|e|e.into_inner()).clear();
+        self.topic_actions.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner()).clear();
     }
     pub(crate) async fn drain(&self) {
@@ -97,10 +100,17 @@ impl Service {
             let mut state=self.state.lock().unwrap_or_else(|e|e.into_inner());
             if state.closed {return Err(Failure::Unavailable);}
             let slot=self.slots.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;
+            // Both actual admissions precede one-use proof consumption. Failed
+            // global/forum admission leaves the page's proof untouched.
+            let job=match job {
+                Job::TopicAction(action)=>Job::TopicAction(Box::new(action.admit(self.topic_actions.clone())?)),
+                other=>other,
+            };
             let life=Arc::new(Life {_slot:slot,_directory:self.directory.clone()});let service=self.clone();
             state.tasks.retain(|task|!task.is_finished());
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
+                    Job::TopicAction(action)=>service.topic_action_work(*action,life).await,
                     Job::CacheSearch(job)=>service.cache_search_work(*job,life).await,
                     Job::OpenCached {thread,message_id,limit,context}=>service.open_cached_work(thread,message_id,limit,context,life).await,
                     Job::Topics {thread,source,limit,cursor}=>service.topics_work(thread,source,limit,cursor,life).await,
@@ -146,6 +156,7 @@ impl Service {
                 if _phase=="profile_projection" {hook("profile_projected");}
                 if _phase=="media_projection" {hook("media_projected");}
                 if _phase=="topics_cache" {hook("topics_projected");}
+                if _phase=="topic_action_projection" {hook("topic_action_projected");}
             }
             check()?;tx.commit().map_err(ch_db::Error::from)?;Ok(value)
         }).await
@@ -218,3 +229,7 @@ pub(crate) use topic_picker::Source as TopicSource;
 #[path="cache_search.rs"]
 mod cache_search;
 pub(crate) use cache_search::SearchContext;
+
+#[path="topic_management.rs"]
+mod topic_management;
+pub(crate) use topic_management::Patch as TopicPatch;

@@ -213,10 +213,19 @@ export async function checkCachedSearch({ page, screenshotDir, chooseTopic, show
   await page.evaluate(() => window.actionFixture.crowdedComposer({ accountId: "Alpha", chatId: "chat", topicId: "forum-remote" }, true));
   try {
     await page.waitForFunction(() => document.querySelectorAll('.composer-outbox-list > li').length === 12);
-    await openPanel(); await search("saved long");
     for (const [width, height, locale] of [[1280, 900, "en"], [375, 667, "ru"]]) {
       await page.evaluate(locale => window.actionFixture.externalPreferences({ locale }), locale);
       await page.setViewportSize({ width, height }); await page.waitForFunction(locale => document.documentElement.lang === locale, locale);
+      assert.equal(await panel().count(), 0, "crowded composer exists before search is mounted");
+      const searchButton = page.locator('.thread-header').getByRole("button", { name: locale === "ru" ? "Поиск в сохранённых сообщениях" : "Search saved messages", exact: true });
+      await searchButton.scrollIntoViewIfNeeded();
+      assert.equal(await searchButton.evaluate(element => {
+        const box = element.getBoundingClientRect(), hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        const composer = element.closest('.thread-column').querySelector('.thread-composer');
+        return (hit === element || element.contains(hit)) && box.bottom <= composer.getBoundingClientRect().top;
+      }), true, "ordinary crowded composer cannot cover the Search entry point");
+      await searchButton.click(); await ready();
+      await panel().locator('.cached-search-form input').fill("saved long"); await panel().locator('.cached-search-form button').click(); await ready();
       await checkContainedLayout(`${width}×${height}/${locale} crowded composer`);
       const count = await results().count();
       await button(locale === "ru" ? "Загрузить ещё сохранённые сообщения" : "Load more saved messages").click();
@@ -239,6 +248,7 @@ export async function checkCachedSearch({ page, screenshotDir, chooseTopic, show
       await reachable(composer); assert.ok((await composer.boundingBox()).height >= 145, "long draft is rendered at its real 150px limit");
       assert.match(await composer.inputValue(), /Long preserved draft line 31/);
       if (screenshotDir) await page.screenshot({ path: join(screenshotDir, `cached-search-crowded-composer-${width}.png`), fullPage: true });
+      await panel().getByRole("button", { name: locale === "ru" ? "Закрыть поиск" : "Close search", exact: true }).click(); await panel().waitFor({ state: "hidden" });
     }
   } finally {
     await page.evaluate(preferences => {

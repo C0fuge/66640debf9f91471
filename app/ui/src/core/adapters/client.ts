@@ -41,7 +41,8 @@ function unpack(reply: unknown, mutation: boolean): unknown {
 }
 
 const messageMutations = new Set<keyof CoreOperations>(["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
-  "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile"]);
+  "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
+  "createChatTopic", "editChatTopic", "pinChatTopic"]);
 
 export function createClient(send: Request, subscribe: CoreClient["subscribe"]): CoreClient {
   function method<K extends keyof CoreOperations>(name: K) {
@@ -67,6 +68,9 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     openCachedMessage: method("openCachedMessage"),
     listChatTopics: method("listChatTopics"),
     getChatTopic: method("getChatTopic"),
+    createChatTopic: method("createChatTopic"),
+    editChatTopic: method("editChatTopic"),
+    pinChatTopic: method("pinChatTopic"),
     listChatMembers: method("listChatMembers"),
     searchMedia: method("searchMedia"),
     listPinnedMessages: method("listPinnedMessages"),

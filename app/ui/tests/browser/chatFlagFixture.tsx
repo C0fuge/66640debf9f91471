@@ -18,6 +18,7 @@ const flags = new Map<string, { pinned: boolean; markedUnread: boolean; archived
 const current = (t: ThreadKey) => flags.get(JSON.stringify(t)) ?? { pinned: false, markedUnread: false, archived: t.chatId === "100" };
 const unused = async () => { throw Error("Unexpected fixture operation"); };
 const client: CoreClient = {
+  createChatTopic: unused, editChatTopic: unused, pinChatTopic: unused,
   getAppPreferences: async()=>defaultPreferencesView(), saveAppPreferences: async()=>{throw {code:"unsupported"};},
   getOwnProfile: unused, getSenderProfile: unused,
   listChatTopics: unused, getChatTopic: unused,

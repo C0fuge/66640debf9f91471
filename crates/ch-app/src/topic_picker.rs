@@ -16,7 +16,7 @@ impl Parent {
 #[derive(Clone)]
 enum Point {Cache(ch_db::TopicPageKey),Remote {cursor:String,run:CancellationToken}}
 #[derive(Clone)]
-struct Remote {owner:AccountStorageObservation,caps:Arc<Capabilities>,run:CancellationToken}
+pub(super) struct Remote {pub(super) owner:AccountStorageObservation,pub(super) caps:Arc<Capabilities>,pub(super) run:CancellationToken}
 #[derive(Clone)]
 struct Context {owner:AccountStorageObservation,thread:Thread,source:Source,parent:Parent,point:Point,expires:Instant}
 #[derive(Default)]
@@ -38,11 +38,11 @@ impl Cursors {
         self.0.insert(token.clone(),Context {owner,thread,source,parent,point,expires:Instant::now()+Duration::from_secs(600)});Ok(token)
     }
 }
-fn parent(db:&Db,thread:&Thread)->Result<ConversationRow> {
+pub(super) fn parent(db:&Db,thread:&Thread)->Result<ConversationRow> {
     let row=ch_db::get_conversation(db.conn(),&thread.account_id,&thread.chat_id)?.filter(|row|!row.is_gone).ok_or(Failure::Missing)?;
     if row.kind!="group" || row.is_forum!=Some(true) {return Err(Failure::Unsupported);}Ok(row)
 }
-fn summary(thread:&Thread,row:TopicRow)->Result<Value> {
+pub(super) fn summary(thread:&Thread,row:TopicRow)->Result<Value> {
     if !is_valid_id(&row.topic_id) || row.topic_id.starts_with("local:") || row.is_gone
         || row.title.len()>32768 || row.icon_emoji.as_ref().is_some_and(|value|value.len()>32768)
         || row.last_message_preview.as_ref().is_some_and(|value|value.len()>32768)
@@ -111,11 +111,16 @@ impl Service {
             Source::Remote=>self.remote_topics(remote.ok_or(Failure::Internal)?,thread.clone(),chat,limit,previous,life).await?,
         };
         if self.stop.is_cancelled() || owner.is_revoked() {return Err(Failure::Unavailable);}
+        let identities=rows.clone();let parent_identity=(target.row,target.birth);
         let items=rows.into_iter().map(|row|summary(&thread,row)).collect::<Result<Vec<_>>>()?;
         let next=next.map(|point|self.topic_cursors.lock().unwrap_or_else(|e|e.into_inner()).issue(owner.clone(),thread.clone(),source,target,point)).transpose()?;
         if self.stop.is_cancelled() || owner.is_revoked() {return Err(Failure::Unavailable);}
-        if let Some(remote)=final_remote {self.live(&owner,&remote.run,&remote.caps,"topics")?;}
-        Ok(json!({"thread":thread,"source":source,"items":items,"nextCursor":next}))
+        if let Some(remote)=&final_remote {self.live(&owner,&remote.run,&remote.caps,"topics")?;}
+        // Issue only for an otherwise successful page. These identities came
+        // from its original materialization transaction, never a new cache read.
+        let action_context=final_remote.and_then(|remote|self.topic_actions.lock().unwrap_or_else(|e|e.into_inner())
+            .issue(remote,thread.clone(),parent_identity.0,parent_identity.1,&identities));
+        Ok(json!({"thread":thread,"source":source,"items":items,"nextCursor":next,"actionContext":action_context}))
     }
     async fn remote_topics(&self,remote:Remote,thread:Thread,chat:ConversationRow,limit:u32,previous:Option<Context>,life:Arc<Life>)->Result<(Vec<TopicRow>,Option<Point>)> {
         let Remote {owner,caps,run}=remote;let plugin=owner.owner().plugin_id.clone();

@@ -140,6 +140,9 @@ impl App {
             Request::SearchMedia {thread,kind,query,limit,cursor}=>self.pinned.search_media(thread,kind,query,limit,cursor).await,
             Request::ListChatTopics {thread,source,limit,cursor}=>self.pinned.topics(thread,source,limit,cursor).await,
             Request::GetChatTopic {thread}=>self.pinned.get_topic(thread).await,
+            Request::CreateChatTopic {thread,title,icon_color,action_context}=>self.pinned.create_topic(thread,title,icon_color,action_context).await,
+            Request::EditChatTopic {thread,patch,action_context}=>self.pinned.edit_topic(thread,patch,action_context).await,
+            Request::PinChatTopic {thread,pinned,action_context}=>self.pinned.pin_topic(thread,pinned,action_context).await,
             Request::ListChatMembers {thread,filter,limit,cursor}=>self.pinned.list_members(thread,filter,limit,cursor).await,
             Request::GetOwnProfile {account_id}=>self.pinned.own_profile(account_id).await,
             Request::GetSenderProfile {thread,selection}=>{

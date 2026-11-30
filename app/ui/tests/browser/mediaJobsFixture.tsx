@@ -47,6 +47,7 @@ function reserve(params: MediaStart, kind: "download" | "save"): MediaJob {
 }
 const unused = async () => { throw new Error("Unexpected fixture mutation"); };
 const client: CoreClient = {
+  createChatTopic: unused, editChatTopic: unused, pinChatTopic: unused,
   getAppPreferences: async()=>defaultPreferencesView(), saveAppPreferences: async()=>{throw {code:"unsupported"};},
   getOwnProfile: unused, getSenderProfile: unused,
   listChatTopics: unused, getChatTopic: unused,

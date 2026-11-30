@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { checkPreferences } from "./preferencesChecks.mjs";
 import { checkCachedSearch } from "./cachedSearchChecks.mjs";
+import { checkTopicManagement } from "./topicManagementChecks.mjs";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -729,6 +730,7 @@ try {
   assert.equal((await calls()).length,5);assert.equal((await page.evaluate(()=>window.actionFixture.sends())).length,2,"topic navigation never sends/imports native drafts");
   await checkPreferences({page,screenshotDir,chooseTopic,showFiles,composer});
   await checkCachedSearch({page,screenshotDir,chooseTopic,showFiles});
+  await checkTopicManagement({page,screenshotDir,showFiles,chooseTopic});
   assert.deepEqual(errors, []);
   console.log("Message actions passed Chromium checks.");
 } catch (error) {

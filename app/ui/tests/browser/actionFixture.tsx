@@ -23,6 +23,12 @@ function publishPreferences(){listeners.forEach(listener=>listener({kind:"prefer
 const topicCalls:CoreRequest[]=[];const getTopicCalls:CoreRequest[]=[];const topicHistoryCalls:ThreadKey[]=[];
 const forumPosting=new Map<string,boolean|null>();const forums=new Set<string>();const topicCache=new Map<string,TopicSummary[]>();
 let nextTopics:"normal"|"hold"|"error"|"foreign"|"empty"="normal",releaseTopics:(()=>void)|undefined;
+let topicManagementEnabled=false,topicProofsEnabled=true,topicProofCounter=0,createdTopicId=100;
+const topicManagementCalls:CoreRequest[]=[];
+let nextTopicMutation:"normal"|"hold"|"unknown"|"reject"|"foreign"|"wrongColor"="normal",releaseTopicMutation:(()=>void)|undefined;
+const topicMutationBusy=new Set<string>(),topicRunEpoch=new Map<string,number>();
+interface TopicProof {parent:ThreadKey;epoch:number;issued:Map<string,TopicSummary>}
+const topicProofs=new Map<string,TopicProof>();
 let nextTopicGet:"normal"|"hold"|"error"="normal",releaseTopicGet:(()=>void)|undefined;
 function topic(accountId:string,id:string,title:string,closed=false):TopicSummary{
   return {thread:{accountId,chatId:"chat",topicId:id},title,iconEmoji:"💬",iconCustomEmojiId:null,iconColor:0,
@@ -118,7 +124,39 @@ function pinnedPage(thread: ThreadKey, cursor: string | null): PinnedPage {
   }
   return {thread:structuredClone(thread),items:[message],nextCursor:cursor===null?next:null};
 }
+async function topicMutation(request:CoreRequest,effect:()=>TopicSummary):Promise<TopicSummary>{
+  const params=request.params as {thread:ThreadKey;actionContext:string};
+  const proof=topicProofs.get(params.actionContext),key=JSON.stringify([params.thread.accountId,params.thread.chatId]);
+  if(topicMutationBusy.has(key))throw {code:"conflict"};
+  if(!proof||proof.parent.accountId!==params.thread.accountId||proof.parent.chatId!==params.thread.chatId
+    ||proof.epoch!==(topicRunEpoch.get(params.thread.accountId)??0)
+    ||params.thread.topicId!==null&&proof.issued.get(params.thread.topicId)!==topicCache.get(params.thread.accountId)?.find(row=>row.thread.topicId===params.thread.topicId))throw {code:"conflict"};
+  if(request.method!=="createChatTopic"&&(!params.thread.topicId||!proof.issued.has(params.thread.topicId)))throw {code:"conflict"};
+  topicProofs.delete(params.actionContext);topicMutationBusy.add(key);topicManagementCalls.push(structuredClone(request));
+  const mode=nextTopicMutation;nextTopicMutation="normal";
+  try{
+    if(mode==="reject")throw {code:"unsupported",message:"private native rights refusal"};
+    const observed=effect();publishTopics(params.thread.accountId); // Own canonical commit precedes valid mutation reply.
+    const result=structuredClone(observed);
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseTopicMutation=resolve;});
+    if(mode==="unknown")throw {code:"unavailable",outcomeUnknown:true,message:"private possible dispatch"};
+    if(mode==="foreign")result.thread.accountId="foreign";
+    if(mode==="wrongColor")result.iconColor=result.iconColor===0x6fb9f0?0xffd67e:0x6fb9f0;
+    return result;
+  }finally{topicMutationBusy.delete(key);}
+}
 const client: CoreClient = {
+  createChatTopic:params=>topicMutation({method:"createChatTopic",params},()=>{
+    const row=topic(params.thread.accountId,String(createdTopicId++),params.title);row.iconEmoji=null;row.iconColor=params.iconColor;
+    row.unreadCount="7";row.lastMessagePreview="Observed canonical metadata";topicCache.get(params.thread.accountId)!.push(row);return row;
+  }),
+  editChatTopic:params=>topicMutation({method:"editChatTopic",params},()=>{
+    const row=topicCache.get(params.thread.accountId)!.find(topic=>topic.thread.topicId===params.thread.topicId)!;
+    Object.assign(row,params.patch);if(params.patch.hidden===true)row.closed=true;return row;
+  }),
+  pinChatTopic:params=>topicMutation({method:"pinChatTopic",params},()=>{
+    const row=topicCache.get(params.thread.accountId)!.find(topic=>topic.thread.topicId===params.thread.topicId)!;row.pinned=params.pinned;return row;
+  }),
   getAppPreferences:async()=>{
     const mode=preferenceReadMode;preferenceReadMode="normal";const view=structuredClone(appPreferences);
     if(mode==="hold")await new Promise<void>(resolve=>{releasePreferenceRead=resolve;});
@@ -140,9 +178,11 @@ const client: CoreClient = {
     const mode=nextTopics;nextTopics="normal";
     const index=params.cursor===null?0:JSON.parse(params.cursor)[2];
     if(params.cursor!==null&&params.cursor!==JSON.stringify([params.thread,params.source,index]))throw {code:"invalid_request"};
-    const rows=params.source==="cache"?topicCache.get(params.thread.accountId)!:[topic(params.thread.accountId,"forum-remote",params.thread.accountId+" Remote <topic>")];
+    const rows=params.source==="cache"?topicCache.get(params.thread.accountId)!:topicManagementEnabled
+      ?topicCache.get(params.thread.accountId)!.filter(row=>/^[1-9]\d*$/.test(row.thread.topicId!)).slice().sort((left,right)=>Number(right.pinned)-Number(left.pinned)||Number(left.thread.topicId)-Number(right.thread.topicId))
+      :[topic(params.thread.accountId,"forum-remote",params.thread.accountId+" Remote <topic>")];
     const items=rows.slice(index,index+1),nextCursor=index+1<rows.length?JSON.stringify([params.thread,params.source,index+1]):null;
-    const result:TopicPage={thread:structuredClone(params.thread),source:params.source,items:structuredClone(items),nextCursor};
+    const result:TopicPage={thread:structuredClone(params.thread),source:params.source,items:structuredClone(items),nextCursor,actionContext:null};
     if(mode==="hold")await new Promise<void>(resolve=>{releaseTopics=resolve;});
     if(mode==="error")throw {code:"unavailable",message:"sensitive topic fixture"};
     if(mode==="foreign")return {...result,source:params.source==="cache"?"remote":"cache"};
@@ -151,6 +191,12 @@ const client: CoreClient = {
       const cached=topicCache.get(params.thread.accountId)!;
       for(const item of items)if(!cached.some(row=>row.thread.topicId===item.thread.topicId))cached.push(structuredClone(item));
       publishTopics(params.thread.accountId); // Actual commit notification precedes remote response.
+      if(topicManagementEnabled&&topicProofsEnabled){
+        const proof="topic-proof-"+(++topicProofCounter);
+        topicProofs.set(proof,{parent:structuredClone(params.thread),epoch:topicRunEpoch.get(params.thread.accountId)??0,
+          issued:new Map(items.map(item=>[item.thread.topicId!,cached.find(row=>row.thread.topicId===item.thread.topicId)!]))});
+        result.actionContext=proof;
+      }
     }
     return result;
   },
@@ -322,6 +368,26 @@ const client: CoreClient = {
   getSettings: unused, saveSettings: unused, getAuthStep: unused, beginAuth: unused, submitAuth: unused, cancelAuth: unused,
 };
 Object.assign(window, { actionFixture: {
+  topicManagementCalls:()=>topicManagementCalls,topicProofCount:()=>topicProofCounter,
+  nextTopicMutation(mode:typeof nextTopicMutation){nextTopicMutation=mode;},releaseTopicMutation(){releaseTopicMutation?.();releaseTopicMutation=undefined;},
+  topicProofsEnabled(value:boolean){topicProofsEnabled=value;},
+  revokeTopicRun(accountId:string){topicRunEpoch.set(accountId,(topicRunEpoch.get(accountId)??0)+1);publish(accountId);},
+  managedTopics(accountId:string){return structuredClone(topicCache.get(accountId)!.filter(row=>/^[1-9]\d*$/.test(row.thread.topicId!)));},
+  enableTopicManagement(){
+    if(topicManagementEnabled)return;topicManagementEnabled=true;
+    for(const accountId of ["Alpha","Beta"]){
+      const general=topic(accountId,"1",accountId+" General");general.isGeneral=true;
+      topicCache.get(accountId)!.push(general,topic(accountId,"20",accountId+" Existing managed topic"));
+    }
+    plugin.capabilities!["topics.manage"]=true;plugin.capabilities!["topics.pin"]=true;
+    listeners.forEach(listener=>listener({kind:"inventory"}));
+  },
+  seedManagedMessage(accountId:string,id:string){
+    if(!topicCache.get(accountId)!.some(row=>row.thread.topicId===id))throw Error("No actual cached topic for history seed");
+    records.get(accountId)!.push({rowKey:String(20000+Number(id)),messageId:"managed-message-"+id,topicId:id,direction:"in",sentAt:"1000",
+      senderName:"Managed topic sender",text:"Observed cached message for new topic",entities:[],mediaKind:null,edited:false,deleted:false,delivery:null,replyTo:null});
+    publishTopics(accountId);
+  },
   crowdedComposer(thread:ThreadKey,enabled:boolean){
     if(!enabled){restoreCrowdedComposer?.();return;}
     if(restoreCrowdedComposer)throw Error("Crowded composer fixture already active");

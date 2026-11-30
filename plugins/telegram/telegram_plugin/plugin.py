@@ -3,7 +3,7 @@ import asyncio
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, chat_flags, downloads, history, media_search, members, mentions, pins, polls, profiles, reactions, sticker_thumbs, stickers, sync, topics, unread_reactions, uploads
+from . import actions, activity, chat_flags, downloads, history, media_search, members, mentions, pins, polls, profiles, reactions, sticker_thumbs, stickers, sync, topic_manage, topics, unread_reactions, uploads
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -19,6 +19,7 @@ class TelegramPlugin(Plugin):
         "forward": True, "forward.drop_author": True, "pin": True, "unpin": True,
         "read_receipts": True, "typing": {"actions": list(activity.TYPING)}, "drafts.sync": True,
         "media.download": True, "avatars": True, "media.search": {"kinds": list(media_search.FILTERS)}, "topics": True,
+        "topics.manage": True, "topics.pin": True,
         "send.file": {"max_bytes": 2 * 1024**3, "source_release": "on_success"}, "send.as_file": True, "send.spoiler": True,
         "send.voice": True, "send.ttl": True, "send.album": {"max": 10},
         "polls.create": {"quiz": True, "multiple": True, "anonymous": True, "max_options": polls.MAX_OPTIONS},
@@ -36,6 +37,7 @@ class TelegramPlugin(Plugin):
         self.factory = factory
 
     async def on_account_start(self, account):
+        topic_manage.invalidate(account)
         account.data.pop("pin_pages", None)
         account.data.pop("profile_work", None)
         account.data.pop("media_pages", None)
@@ -68,6 +70,7 @@ class TelegramPlugin(Plugin):
             account.data.pop("media_pages", None)
             account.data.pop("member_pages", None)
             account.data.pop("topic_pages", None)
+            topic_manage.invalidate(account)
             try:
                 await client.connect()
                 me = await client.get_me()
@@ -91,6 +94,7 @@ class TelegramPlugin(Plugin):
                         raise rpc.AuthRequired()
                 async with account.data["sync_lock"]:
                     await sync.sync_all(account, client)
+                account.data["topic_mutation_ready"] = True
                 await account.status("connected", me=contact(me))
                 live, backoff = True, 1
                 await client.disconnected
@@ -100,6 +104,7 @@ class TelegramPlugin(Plugin):
             account.data.pop("media_pages", None)
             account.data.pop("member_pages", None)
             account.data.pop("topic_pages", None)
+            topic_manage.invalidate(account)
             account.auth.cancel()
             try:
                 await disconnect(client)
@@ -120,13 +125,17 @@ class TelegramPlugin(Plugin):
             await account.status("connecting", reconnecting=live)
 
     async def on_account_stop(self, account):
+        topic_manage.invalidate(account)
         account.data.pop("sticker_catalog", None)
         account.data.pop("profile_work", None)
         account.data.pop("media_pages", None)
         account.data.pop("member_pages", None)
         account.data.pop("topic_pages", None)
         with platform_errors():
-            await disconnect(account.data["client"])
+            try:
+                await disconnect(account.data["client"])
+            finally:
+                await topic_manage.drain(account)
 
     async def on_auth_begin(self, account, method):
         if account.state == "connected":
@@ -364,6 +373,18 @@ class TelegramPlugin(Plugin):
         with platform_errors():
             async with asyncio.timeout(METHODS["topics.list"].timeout_seconds):
                 return await topics.list_topics(account, self.ready(account), params)
+
+    @method("topics.create")
+    async def create_topic(self, account, params):
+        return await topic_manage.invoke(account, self.ready(account), params, "create")
+
+    @method("topics.edit")
+    async def edit_topic(self, account, params):
+        await topic_manage.invoke(account, self.ready(account), params, "edit")
+
+    @method("topics.pin")
+    async def pin_topic(self, account, params):
+        await topic_manage.invoke(account, self.ready(account), params, "pin")
 
     @method("media.search")
     async def search_media(self, account, params):

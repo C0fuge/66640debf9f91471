@@ -76,3 +76,29 @@ test("both adapters share strict topics-event validation and exact typed list/ge
   await client.listChatTopics({thread,source:"cache",limit:32,cursor:null});await client.getChatTopic({thread:topic().thread});
   assert.deepEqual(requests,[{method:"listChatTopics",params:{thread,source:"cache",limit:32,cursor:null}},{method:"getChatTopic",params:{thread:topic().thread}}]);
 });
+test("only a successful remote page issues one-use management proof; old cache DTOs still browse",async()=>{
+  const session=topicPages(core({listChatTopics:async params=>({...page([topic("2")]),source:params.source,
+    ...(params.source==="remote"?{actionContext:"page-proof"}:{})})}),thread);
+  await session.read(true);assert.equal(session.snapshot().loaded,true);assert.equal(session.proofFor(),null);
+  session.configure("remote");await session.read(true);assert.equal(session.proofFor("2"),"page-proof");
+  const generation=session.snapshot().generation;assert.equal(session.consumeProof("foreign"),false);
+  assert.equal(session.consumeProof("page-proof"),true);assert.equal(session.consumeProof("page-proof"),false);
+  assert.equal(session.snapshot().generation,generation,"own mutation consumption must not invalidate its valid pending reply");
+  assert.equal(session.proofFor("2"),null);assert.equal(session.snapshot().canLoad,false);
+});
+test("cache events stale remote action proof without advancing the mutation generation",async()=>{
+  let listener!:(change:CoreChange)=>void;
+  const client=core({subscribe:async accept=>{listener=accept;return()=>{};},listChatTopics:async params=>({...page([topic("2")]),source:params.source,
+    actionContext:params.source==="remote"?"page-proof":null})});
+  const session=topicPages(client,thread),watch=watchTopics(client,thread,session,()=>{},()=>true);await tick();
+  session.configure("remote");await watch.read(true);const generation=session.snapshot().generation;
+  listener({kind:"topics",accountId:thread.accountId,chatId:thread.chatId});assert.equal(session.proofFor("2"),null);
+  assert.equal(session.snapshot().generation,generation);assert.equal(session.snapshot().stale,true);
+  listener({kind:"account",accountId:thread.accountId});assert.notEqual(session.snapshot().generation,generation);watch.dispose();
+});
+test("malformed proof or proof attached to cache never becomes management authority",async()=>{
+  for(const [source,proof] of [["cache","wrong"],["remote",3],["remote",""]] as const){
+    const session=topicPages(core({listChatTopics:async()=>({...page([topic("2")]),source,actionContext:proof} as unknown as TopicPage)}),thread);
+    session.configure(source);await session.read(true);assert.equal(session.snapshot().loaded,false);assert.equal(session.proofFor("2"),null);
+  }
+});

@@ -236,7 +236,9 @@ export interface TopicSummary {
   unreadCount: string; unreadMentions: string; unreadReactions: string;
   lastMessageAt: Millis | null; lastMessagePreview: string | null;
 }
-export interface TopicPage { thread: ThreadKey; source: TopicSource; items: TopicSummary[]; nextCursor: string | null }
+export interface TopicPage { thread: ThreadKey; source: TopicSource; items: TopicSummary[]; nextCursor: string | null; actionContext?: string | null }
+export type TopicPatch = { title: string; closed?: never; hidden?: never } | { closed: boolean; title?: never; hidden?: never }
+  | { hidden: boolean; title?: never; closed?: never };
 
 export interface ReplyOwnerContext { accountId: string; sessionId: string; contextToken: string }
 export interface ReplySelection { messageId: string; rowKey: string; ownerContext: ReplyOwnerContext }
@@ -341,6 +343,9 @@ export interface CoreOperations {
   openCachedMessage(params: InThread & { messageId: string; limit: number; context?: string | null }): Promise<HistoryPage>;
   listChatTopics(params: InThread & { source: TopicSource; limit: number; cursor: string | null }): Promise<TopicPage>;
   getChatTopic(params: InThread): Promise<TopicSummary>;
+  createChatTopic(params: InThread & { title: string; iconColor: number; actionContext: string }): Promise<TopicSummary>;
+  editChatTopic(params: InThread & { patch: TopicPatch; actionContext: string }): Promise<TopicSummary>;
+  pinChatTopic(params: InThread & { pinned: boolean; actionContext: string }): Promise<TopicSummary>;
   listChatMembers(params: InThread & { filter: MemberFilter; limit: number; cursor: string | null }): Promise<MemberPage>;
   searchMedia(params: InThread & { kind: MediaSearchKind; query: string | null; limit: number; cursor: string | null }): Promise<MediaSearchPage>;
   listPinnedMessages(params: InThread & { limit: number; cursor: string | null }): Promise<PinnedPage>;

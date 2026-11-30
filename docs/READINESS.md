@@ -24,6 +24,13 @@ of Verify46327593023; its quick job stopped at an old unformatted count assertio
 Exact localized BigInt assertions are corrected. The reviewed search layer and
 those corrections now require one full gate on their exact combined source;
 neither App43/45 nor App46 is promoted based on partial jobs.
+The following reviewed candidate adds ordinary forum create/edit/pin (App49,
+Telegram52/120) under ADR0033, plus SDK malformed-result failure without changing
+Empty object-extension compatibility. All three implementation layers and paired
+reviews are committed; runtime verification is pending. The App46 source passed
+725 workspace cases and the complete Rust gate in Verify46329435314; successive
+browser runs exposed responsive composer/search issues now fixed with real short-
+screen/crowded-state checks. No candidate is promoted from partial jobs.
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 
 | Area | Release status | Required result |

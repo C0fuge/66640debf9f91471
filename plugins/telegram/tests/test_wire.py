@@ -38,6 +38,8 @@ elif sys.argv[1] == 'without-mentions':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'mentions.unread'}
 elif sys.argv[1] == 'without-topics':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'topics'}
+elif sys.argv[1] == 'without-topic-management':
+    plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k not in ('topics.manage', 'topics.pin')}
 elif sys.argv[1] == 'without-members':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'members'}
 elif sys.argv[1] == 'without-media-search':
@@ -928,4 +930,99 @@ def test_topics_list_sdk_cancel_has_no_write_outcome_or_partial_events(core):
     error = core.response(request)["error"]
     assert error["data"]["code"] == "CANCELLED" and error["data"].get("outcome") != "unknown"
     assert len(core.all_events) == before
+    assert core.shutdown() == 0
+
+
+def test_topic_management_actual_sdk_schema_create_edit_close_pin_and_general_hide(core):
+    caps = core.initialize()["capabilities"]
+    assert caps["topics.manage"] is True and caps["topics.pin"] is True and caps["topics"] is True
+    start(core,mode=31)
+    p = {"account_id":"a","chat_id":"-1000000000008"}
+    before = len(core.all_events)
+    created = core.call("topics.create",{**p,"title":"Literal <new> 😀","icon_color":0x6FB9F0})["topic"]
+    assert created["id"] == "500" and created["title"] == "Literal <new> 😀" and created["chat_id"] == p["chat_id"]
+    assert (created["unread_count"],created["unread_mentions"],created["unread_reactions"]) == (7,2,1)
+    assert all(created[name] is False for name in ("is_general","closed","hidden","pinned"))
+    assert len(core.all_events) == before and "draft" not in created and "ext" not in created
+    for method,change in [("topics.edit",{"title":"Renamed <literal> 😀"}),
+                           ("topics.edit",{"closed":True}),("topics.edit",{"closed":False}),
+                           ("topics.pin",{"pinned":True}),("topics.pin",{"pinned":False})]:
+        assert core.call(method,{**p,"topic_id":"500",**change}) == {}
+        event = core.all_events[-1]
+        assert event["method"] == "topics.upsert" and "id" in event
+        assert event["params"]["complete"] is False and event["params"]["topics"][0]["id"] == "500"
+        assert all(event["params"]["topics"][0][field] == desired for field,desired in change.items())
+        assert "draft" not in event["params"]["topics"][0] and "ext" not in event["params"]["topics"][0]
+    for hidden in (True,False):
+        assert core.call("topics.edit",{**p,"topic_id":"1","hidden":hidden}) == {}
+        assert core.all_events[-1]["params"]["topics"][0]["hidden"] is hidden
+    other = core.call("topics.create",{**p,"title":"Literal <new> 😀","icon_color":0x6FB9F0})["topic"]
+    assert other["id"] == "501", "a fresh explicit create is not title-based deduplication"
+    assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("acknowledgement", [{},{"future":"extension"},{"accepted":False},False,None,[]])
+def test_topic_noop_empty_attests_the_actual_validated_sdk_ack_even_without_a_cache_change(core,acknowledgement):
+    core.initialize();start(core,mode=31);core.auto_answer = False
+    request = core.send_request("topics.edit",{"account_id":"a","chat_id":"-1000000000008","topic_id":"50","title":"Before"})
+    event = core.request("topics.upsert")
+    assert event["params"]["topics"][0]["title"] == "Before" and event["params"]["complete"] is False
+    # FakeCore.answer intentionally defaults falsey results to{}. Send the real
+    # NDJSON shape so SDK validation, semaphore and native attestation are tested.
+    core.send({"jsonrpc":"2.0","id":event["id"],"result":acknowledgement})
+    result = core.response(request)
+    # Frozen Empty accepts object extensions; their unknown fields do not
+    # acquire negative-ACK semantics. Actual RPC errors remain rejection.
+    if isinstance(acknowledgement,dict):
+        assert result["result"] == {}
+    else:
+        assert result["error"]["data"]["reason"] == "outcome_unknown"
+        assert result["error"]["data"]["retry_safe"] is False
+    core.auto_answer = True
+    assert core.call("topics.pin",{"account_id":"a","chat_id":"-1000000000008","topic_id":"50","pinned":False}) == {}
+    assert core.shutdown() == 0
+
+
+def test_topic_noop_rejected_or_lost_ack_is_never_an_empty_success(core):
+    core.initialize();start(core,mode=31);core.auto_answer = False
+    params = {"account_id":"a","chat_id":"-1000000000008","topic_id":"50","title":"Before"}
+    for cancel in (False,True):
+        request = core.send_request("topics.edit",params)
+        event = core.request("topics.upsert")
+        if cancel:
+            core.cancel(request)
+        else:
+            core.answer(event,error={"code":-32007,"message":"Synthetic timeout","data":{"code":"TIMEOUT"}})
+        error = core.response(request)["error"]["data"]
+        assert error["reason"] == "outcome_unknown" and error["retry_safe"] is False
+        if cancel:
+            # Its owned worker remains held in the actual metadata ACK after
+            # caller cancellation; settle it before another action/shutdown.
+            core.answer(event)
+            core.call("ping")
+    core.auto_answer = True
+    assert core.shutdown() == 0
+
+
+def test_unidentified_created_topic_is_unknown_without_automatic_retry_or_fabricated_result(core):
+    core.initialize();start(core,mode=32)
+    p = {"account_id":"a","chat_id":"-1000000000008"}
+    error = core.error("topics.create",{**p,"title":"Created but unidentified","icon_color":0x6FB9F0})["data"]
+    assert error["reason"] == "outcome_unknown" and error["retry_safe"] is False
+    actual = core.call("topics.list",p)["topics"]
+    assert [value["id"] for value in actual if value["title"] == "Created but unidentified"] == ["500"]
+    assert not [event for event in core.all_events if event["method"] in ("topics.upsert","message.edited","messages.upsert")
+                and event["params"].get("chat_id") == p["chat_id"]]
+    assert core.shutdown() == 0
+
+
+@pytest.mark.parametrize("core", ["without-topic-management"],indirect=True)
+def test_missing_exact_management_capabilities_reject_before_account_or_native_lookup(core):
+    caps = core.initialize()["capabilities"]
+    assert caps["topics"] is True and not caps.get("topics.manage") and not caps.get("topics.pin")
+    for method,params,cap in [("topics.create",{"title":"New"},"topics.manage"),
+        ("topics.edit",{"topic_id":"50","title":"New"},"topics.manage"),
+        ("topics.pin",{"topic_id":"50","pinned":True},"topics.pin")]:
+        error = core.error(method,{"account_id":"missing","chat_id":"invalid",**params})["data"]
+        assert error == {"code":"NOT_SUPPORTED","capability":cap}
     assert core.shutdown() == 0

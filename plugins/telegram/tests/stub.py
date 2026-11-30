@@ -44,6 +44,13 @@ class Stub:
         self.messages = {i: row(i) for i in range(1, 11)}
         self.messages[100] = row(100, media=tl.MessageMediaDocument(document=document(tl.DocumentAttributeFilename("../../remote.bin"))))
         self.messages[101] = row(101, media=tl.MessageMediaPhoto(photo=photo(), spoiler=True))
+        self.topic_records = {(8, tid): self.topic_record(8, tid, title="General" if tid == 1 else "Before") for tid in (1, 50)}
+        self.topic_next = 500
+
+    @staticmethod
+    def topic_record(cid, tid, *, title="Before", color=0x6FB9F0, icon=None):
+        return tl.ForumTopic(tid, NOW, tl.PeerChannel(cid), title, color, 90, 41, 42, 7, 2, 1, 0,
+            tl.PeerUser(100), tl.PeerNotifySettings(), my=True, icon_emoji_id=icon)
 
     async def connect(self):
         self.attempt += 1
@@ -212,7 +219,31 @@ class Stub:
             return tl.contacts.Contacts([tl.Contact(17, True)], 1, [USER])
         if isinstance(req, functions.channels.GetChannelsRequest):
             return tl.messages.Chats([tl.Channel(id=channel.channel_id, title="Forum fixture", photo=tl.ChatPhotoEmpty(), date=NOW,
-                                                 megagroup=True, forum=True) for channel in req.id])
+                megagroup=True, forum=True, admin_rights=tl.ChatAdminRights(manage_topics=True) if self.mode >= 31 else None) for channel in req.id])
+        if isinstance(req, functions.messages.GetForumTopicsByIDRequest):
+            assert isinstance(req.peer,tl.InputPeerChannel) and len(req.topics) == 1
+            values = [self.topic_records.get((req.peer.channel_id,tid),tl.ForumTopicDeleted(tid)) for tid in req.topics]
+            return tl.messages.ForumTopics(len(values),values,[],[],[],1)
+        if isinstance(req, functions.messages.CreateForumTopicRequest):
+            assert isinstance(req.peer,tl.InputPeerChannel) and req.send_as is None and not req.title_missing
+            if self.mode == 34: raise errors.ChatAdminRequiredError(req)
+            tid = self.topic_next;self.topic_next += 1
+            color = req.icon_color if req.icon_color is not None else 0x6FB9F0
+            self.topic_records[(req.peer.channel_id,tid)] = self.topic_record(req.peer.channel_id,tid,title=req.title,color=color,icon=req.icon_emoji_id)
+            self.topic_records[(req.peer.channel_id,tid)].top_message = tid
+            service = tl.MessageService(id=tid,peer_id=tl.PeerChannel(req.peer.channel_id),date=NOW,
+                action=tl.MessageActionTopicCreate(req.title,color,icon_emoji_id=req.icon_emoji_id))
+            updates = [tl.UpdateMessageID(id=tid,random_id=req.random_id),tl.UpdateNewChannelMessage(message=service,pts=1,pts_count=1)]
+            if self.mode == 32: updates.pop(0)
+            return tl.Updates(updates,[],[],NOW,1)
+        if isinstance(req, functions.messages.EditForumTopicRequest):
+            target = self.topic_records[(req.peer.channel_id,req.topic_id)]
+            for name in ("title","closed","hidden","icon_emoji_id"):
+                if getattr(req,name) is not None: setattr(target,name,getattr(req,name))
+            return tl.Updates([],[],[],NOW,1)
+        if isinstance(req, functions.messages.UpdatePinnedForumTopicRequest):
+            self.topic_records[(req.peer.channel_id,req.topic_id)].pinned = req.pinned
+            return tl.Updates([],[],[],NOW,1)
         if isinstance(req, functions.channels.GetParticipantsRequest):
             assert req.channel.channel_id == 8 and req.hash == 0
             if self.mode == 21:
@@ -257,6 +288,12 @@ class Stub:
                 raise OSError("synthetic-private-topics-marker")
             if self.mode == 20:
                 await asyncio.Future()
+            if self.mode >= 31:
+                values = [value for (cid,_),value in self.topic_records.items() if cid == req.peer.channel_id]
+                values.sort(key=lambda value:value.id,reverse=True)
+                count = len(values)
+                if req.offset_topic: values = [value for value in values if value.id < req.offset_topic]
+                return tl.messages.ForumTopics(count,values[:req.limit],[],[],[],1,order_by_create_date=True)
             selected = [(50, 90), (1, 70)] if not req.offset_topic else [(60, 40)] if req.offset_topic == 1 else []
             values, messages = [], []
             for tid, mid in selected[:req.limit]:
