@@ -109,6 +109,7 @@ export function FileComposer({ client, chat }: { client: CoreClient; chat: ChatS
     });
   }
   function move(next: string | null) { cursor.current = next; reads.reload(); }
+  const visibleNotice = reads.error || notice;
   return <div className="composer-files" data-thread={threadId(thread)}>
     <div className="composer-file-toolbar">
       <button type="button" disabled={!choose} onClick={begin}>{t("Choose file")}</button>
@@ -130,7 +131,7 @@ export function FileComposer({ client, chat }: { client: CoreClient; chat: ChatS
         {cursor.current !== null && <button type="button" disabled={reads.busy} onClick={() => move(null)}>{t("Newest files")}</button>}
         {page?.nextCursor && <button type="button" disabled={reads.busy} onClick={() => move(page.nextCursor)}>{t("Older files")}</button>}
       </div>
-      {(reads.error || notice) && <p className="composer-status" role="status">{renderNotice(reads.error || notice)}</p>}
+      {visibleNotice && <p className="composer-status" role="status">{renderNotice(visibleNotice)}</p>}
     </div>}
   </div>;
 }
