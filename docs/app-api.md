@@ -649,3 +649,49 @@ Common/list/confirmation controls preserve the selected account/platform/thread,
 text/reply/caption/Ready/unknown send/outbox state. Preferences relabel/restyle
 without issuing work. English/Russian and reachable375x667 keyboard/pointer
 controls are required; no cross-platform thread merge or new media IO is implied.
+
+## Bounded cached media viewer (ADR0039)
+
+Two additive operations bring the candidate App surface to54. This feature still
+requires the combined native/UI/FD cloud gate before being called verified.
+
+- `openCachedMedia({thread,selection})` uses the existing exact History selection
+  `{messageId,rowKey,ownerContext}` and returns only
+  `{sessionId,kind,mime,byteLength}`. Kind is image/audio/video, size is an actual
+  canonical decimal byte length, and the random lower-hex128-bit token is local
+  to this application process. Cached original owners work offline and disabled;
+  no native request, download, receipt, ingest or cache write is performed.
+- `closeCachedMedia({sessionId}) -> null` revokes local access and is idempotent
+  for a syntactically valid unknown token. It does not certify that an already
+  running filesystem syscall finished or that delivered WebView bytes vanished.
+
+Opening requires an eligible original cached message, exact row/parent/topic
+incarnation and media fingerprint/path, a genuine Accounts binding and actual
+held safe cache descriptor. Actual headers must identify JPEG/PNG/WebP, supported
+MP4/WebM/Ogg/MPEG-audio/WAV containers and agree with the selected category and
+reported MIME when supplied; HTML/SVG/unknowns refuse. Raster dimensions are
+bounded to32M pixels. Codec decoding can still be unsupported by the WebView.
+The first slice is Linux-only,64MiB per actual file, two actual sessions and four
+actual owned jobs,60s idle and30min hard expiry. Explicit Download/Save are separate.
+
+The internal public Rust seam `App::cached_media_response(CachedMediaRequest)`
+accepts only an opened token, optional one bytes range and HEAD flag; it returns
+`CachedMediaResponse {status,content_type,content_length,content_range,body}`.
+This is not a JSON operation or arbitrary file/URL access. HEAD ignores Range;
+full GET is a complete bounded200 body; a genuine single-range206 is capped to
+1MiB with truthful bounds; invalid/unsatisfiable ranges416. No auto replay or
+physical-write outcomeUnknown is added to these reads. Native Tauri owns trusted
+main-origin/route/CSP checks; tokens never turn into asset/file URLs.
+
+Sessions retain actual file/StageReadScope/account binding/directory ownership.
+Owner revocation, idle expiry, close and storage failure release registry owners;
+held workers retain their real descriptors through actual completion after caller
+loss. The application revokes and drains all such jobs before Core teardown.
+Neither a metadata read callback, DirectoryLifetime nor a negative read scope
+is a source-reader closure/retirement/quota/cleanup grant.
+
+Feature `native-media-smoke` alone exports the Rust-only
+`CachedMediaSmokeAsset` and `App::cached_media_smoke_fixture` for the isolated
+native smoke executable: at most three static synthetic assets, fixed temporary
+paths, MemorySecretStore/no-start account and genuine History open parameters.
+It opens zero viewer sessions. Normal constructors and JSON cannot access it.

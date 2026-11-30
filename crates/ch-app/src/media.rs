@@ -1,5 +1,5 @@
 //! Bounded, ephemeral attachment jobs. Paths never cross the application wire.
-use crate::{App, cache_file::{CacheFile, CacheFileError, MAX_CACHE_FILE_BYTES}, events,
+use crate::{App, cache_file::{CacheFileError, MAX_CACHE_FILE_BYTES}, cache_read::CacheRead, events,
     save_file::{self, SaveFileError}, wire::{Failure, Result, Thread}};
 use ch_core::{host::{AccountPhase, HostError}, ingest::{Applied, Change}, runtime::Core};
 use ch_db::{Db, types::{AccountRow, MessageRow}};
@@ -236,37 +236,6 @@ impl App {
 
 struct Worker { core:Arc<Core>, db:Arc<Mutex<Db>>, closed:Arc<AtomicBool>,downloads:Arc<Semaphore>,provider:Option<Arc<dyn SaveDialog>>,directory:crate::DirectoryLifetime }
 
-// Retain negative accounting through every actual cache descriptor, including
-// the save chooser and an owned blocking copy after its async waiter is lost.
-// The file and its anchored directories close before the scope, then the real
-// directory lock. Accounting grants no historical-reader closure or deletion.
-struct CacheRead {
-    file: CacheFile,
-    #[cfg(target_os="linux")]
-    _read_scope: ch_core::managed_stage::StageReadScope,
-    // Also retain the real process lock (and isolated demo root) after shutdown
-    // aborts an async waiter while its blocking filesystem work still runs.
-    #[cfg(target_os="linux")]
-    owner_root:std::path::PathBuf,
-    _directory:crate::DirectoryLifetime,
-}
-impl CacheRead {
-    fn open(core:&Core, directory:crate::DirectoryLifetime, root:&std::path::Path, path:&std::path::Path)
-        -> std::result::Result<Self,CacheFileError> {
-        #[cfg(target_os="linux")]
-        let read_scope=core.stage_mutations().read_scope().map_err(|error|match error {
-            ch_core::managed_stage::Error::TargetChanged=>CacheFileError::Changed,
-            _=>CacheFileError::Cancelled,
-        })?;
-        #[cfg(not(target_os="linux"))]
-        let _=core;
-        #[cfg(target_os="linux")]
-        directory.0.check_for(core.data_dir()).map_err(|_|CacheFileError::Changed)?;
-        let file=CacheFile::open(root,path)?;
-        Ok(Self {file,#[cfg(target_os="linux")] _read_scope:read_scope,
-            #[cfg(target_os="linux")] owner_root:core.data_dir().to_owned(),_directory:directory})
-    }
-}
 impl Worker {
     async fn check(&self,job:&Arc<Job>)->Result<Target> { let db=self.db.clone();let j=job.clone();let closed=self.closed.clone();crate::projection::blocking(move||{if closed.load(Ordering::Acquire){return Err(Failure::Unavailable);}MediaJobs::checked(&lock(&db),&j)}).await }
     async fn run(self,job:Arc<Job>) {

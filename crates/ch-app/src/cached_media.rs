@@ -1,0 +1,283 @@
+//! Original-owned, bounded cached media sessions. No native RPC, write or path wire.
+use crate::{App,DirectoryLifetime,cache_read::CacheRead,replies::Selection,wire::{Failure,Result,Thread}};
+use ch_core::runtime::{AccountStorageBinding,AccountStorageObservation,Core,CoreChange};
+use ch_db::{Db,types::MessageRow};
+use ch_protocol::{common::is_valid_id,dto::Media};
+use futures_util::FutureExt;
+use serde_json::{Value,json};
+use std::{collections::BTreeMap,panic::AssertUnwindSafe,path::PathBuf,sync::{Arc,Mutex},time::Duration};
+use tokio::{sync::{Notify,OwnedSemaphorePermit,Semaphore,oneshot},task::JoinHandle,time::Instant};
+use tokio_util::sync::CancellationToken;
+
+mod format;
+mod ranges;
+#[cfg(all(target_os="linux",any(test,feature="native-media-smoke")))]
+mod fixtures;
+#[cfg(all(target_os="linux",feature="native-media-smoke"))]
+mod smoke;
+#[cfg(all(target_os="linux",feature="native-media-smoke"))]
+pub use smoke::CachedMediaSmokeAsset;
+const FILE_LIMIT:u64=64*1024*1024;
+const JOBS:u32=4;
+const SESSIONS:usize=2;
+const IDLE:Duration=Duration::from_secs(60);
+const HARD:Duration=Duration::from_secs(30*60);
+
+/// Internal native transport input. It grants no path or arbitrary URL access.
+pub struct CachedMediaRequest {
+    /// Opaque token issued by this application's actual cached-media open.
+    pub session_id:String,
+    /// One bounded HTTP bytes range; HEAD ignores its value.
+    pub range:Option<String>,
+    /// Validate metadata and send no bytes when true.
+    pub head:bool,
+}
+/// Finite response for the trusted native adapter; no filesystem detail escapes.
+pub struct CachedMediaResponse {
+    /// HTTP status from a fixed response vocabulary.
+    pub status:u16,
+    /// Safe content type proved from actual bounded file headers, or static text.
+    pub content_type:&'static str,
+    /// Exact response length; HEAD reports the corresponding GET length.
+    pub content_length:u64,
+    /// Truthful single-range bounds, or an unsatisfied range's full length.
+    pub content_range:Option<String>,
+    /// Complete bounded response buffer, empty for HEAD. Not a streaming body.
+    pub body:Vec<u8>,
+}
+fn lock<T>(value:&Mutex<T>)->std::sync::MutexGuard<'_,T> {value.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
+fn valid_token(token:&str)->bool {token.len()==32&&token.bytes().all(|byte|byte.is_ascii_digit()||(b'a'..=b'f').contains(&byte))}
+fn random_token()->Result<String> {let mut bytes=[0u8;16];getrandom::fill(&mut bytes).map_err(|_|Failure::Internal)?;Ok(bytes.iter().map(|byte|format!("{byte:02x}")).collect())}
+fn cache_error(error:crate::cache_file::CacheFileError)->Failure {match error {
+    crate::cache_file::CacheFileError::TooLarge|crate::cache_file::CacheFileError::Unsupported=>Failure::Unsupported,
+    _=>Failure::Conflict,
+}}
+impl CachedMediaResponse {
+    fn error(status:u16,head:bool)->Self {
+        let text=b"Cached media is unavailable.";
+        Self {status,content_type:"text/plain; charset=utf-8",content_length:text.len() as u64,content_range:None,body:if head {Vec::new()} else {text.to_vec()}}
+    }
+}
+fn status(error:Failure)->u16 {match error {Failure::Invalid=>400,Failure::Missing=>404,Failure::Unsupported=>415,Failure::Conflict=>409,Failure::Internal=>500,_=>503}}
+
+#[derive(Clone,PartialEq)]
+struct Identity {
+    parent:(i64,i64,String),topic:Option<(i64,i64)>,row:i64,birth:i64,conversation:i64,
+    message:String,message_topic:Option<String>,sent:i64,direction:String,sender:Option<String>,
+}
+struct Target {thread:Thread,id:String,row_key:i64,identity:Identity,media:Media,path:PathBuf}
+fn owner_check(db:&Db,binding:&AccountStorageBinding)->Result<()> {
+    let owner=binding.owner();
+    if binding.is_revoked() || !ch_db::get_account(db.conn(),&owner.account_id)?.is_some_and(|current|current.plugin_id==owner.plugin_id&&current.created_at==owner.created_at) {return Err(Failure::Conflict);}Ok(())
+}
+impl Target {
+    fn capture(db:&Db,binding:&AccountStorageBinding,thread:Thread,id:String,row_key:i64)->Result<Self> {
+        owner_check(db,binding)?;
+        let chat=ch_db::get_conversation(db.conn(),&thread.account_id,&thread.chat_id)?.filter(|row|!row.is_gone).ok_or(Failure::Missing)?;
+        let row=ch_db::get_message(db.conn(),chat.id,&id)?.ok_or(Failure::Missing)?;
+        let topic=row.topic_id.as_ref().map(|id|ch_db::get_topic(db.conn(),chat.id,id)).transpose()?.flatten();
+        if row.topic_id.is_some()&&topic.as_ref().is_none_or(|row|row.is_gone) {return Err(Failure::Missing);}
+        if row.id!=row_key || thread.topic_id.is_some()&&row.topic_id!=thread.topic_id || row.is_deleted() || row.is_scheduled || id.starts_with("local:")
+            || !matches!(row.direction.as_str(),"in"|"out") || matches!(row.delivery.as_deref(),Some("sending"|"failed")) {return Err(Failure::Conflict);}
+        let mut media=row.media.clone().ok_or(Failure::Missing)?;
+        if serde_json::to_vec(&media).map_err(|_|Failure::Internal)?.len()>16384 {return Err(Failure::Unsupported);}
+        let path=media.path.take().filter(|path|!path.is_empty()&&path.len()<=8192).ok_or(Failure::Missing)?;
+        media.thumb_path=None;
+        let identity=Self::identity((chat.id,chat.created_at,chat.kind),topic.map(|row|(row.id,row.created_at)),&row);
+        Ok(Self {thread,id,row_key,identity,media,path:PathBuf::from(path)})
+    }
+    fn identity(parent:(i64,i64,String),topic:Option<(i64,i64)>,row:&MessageRow)->Identity {
+        Identity {parent,topic,row:row.id,birth:row.created_at,conversation:row.conversation_id,message:row.message_id.clone(),
+            message_topic:row.topic_id.clone(),sent:row.sent_at,direction:row.direction.clone(),sender:row.sender_id.clone()}
+    }
+    fn check(&self,db:&Db,binding:&AccountStorageBinding)->Result<()> {
+        let current=Self::capture(db,binding,self.thread.clone(),self.id.clone(),self.row_key)?;
+        if current.identity!=self.identity || current.media!=self.media || current.path!=self.path {return Err(Failure::Conflict);}Ok(())
+    }
+}
+struct Session {
+    // Close real descriptors before account lease/actual directory ownership.
+    source:CacheRead,
+    binding:Arc<AccountStorageBinding>,
+    _capacity:OwnedSemaphorePermit,
+    target:Target,format:format::Format,length:u64,cancel:CancellationToken,
+    born:Instant,last:Mutex<Instant>,wake:Arc<Notify>,_directory:DirectoryLifetime,
+}
+impl Session {
+    fn control(&self,service:&Service)->Result<()> {
+        service.control()?;
+        if self.cancel.is_cancelled()||self.binding.is_revoked()||Instant::now()>=self.born+HARD||Instant::now()>=*lock(&self.last)+IDLE {return Err(Failure::Conflict);}Ok(())
+    }
+    fn io_control(&self,service:&Service)->Result<()> {
+        self.control(service)?;
+        #[cfg(target_os="linux")]
+        {
+            service.core.stage_mutations().check_binding(&self.binding).map_err(|_|Failure::Conflict)?;
+            self.source._directory.0.check_for(&self.source.owner_root).map_err(|_|Failure::Conflict)?;
+        }
+        Ok(())
+    }
+    fn descriptor(&self,id:&str)->Value {json!({"sessionId":id,"kind":self.format.kind,"mime":self.format.mime,"byteLength":self.length.to_string()})}
+}
+struct Life {_job:OwnedSemaphorePermit,_directory:DirectoryLifetime}
+#[derive(Default)]
+struct State {closed:bool,entries:BTreeMap<String,Arc<Session>>,tasks:Vec<JoinHandle<()>>}
+pub(crate) struct Service {
+    core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,stop:CancellationToken,
+    jobs:Arc<Semaphore>,capacity:Arc<Semaphore>,state:Mutex<State>,
+    #[cfg(test)] checkpoint:Mutex<Option<Arc<dyn Fn(&'static str)+Send+Sync>>>,
+}
+impl Service {
+    pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime)->Arc<Self> {
+        let mut changes=core.subscribe();
+        let service=Arc::new(Self {core,db,directory,stop:CancellationToken::new(),jobs:Arc::new(Semaphore::new(JOBS as usize)),capacity:Arc::new(Semaphore::new(SESSIONS)),state:Mutex::default(),#[cfg(test)] checkpoint:Mutex::default()});
+        let weak=Arc::downgrade(&service);let stop=service.stop.clone();
+        lock(&service.state).tasks.push(tokio::spawn(async move {
+            loop {tokio::select! {
+                _=stop.cancelled()=>break,
+                event=changes.recv()=>match event {
+                    Ok(CoreChange::StorageUnavailable)=>{if let Some(service)=weak.upgrade() {service.close();}break;},
+                    Err(tokio::sync::broadcast::error::RecvError::Closed)=>break,
+                    _=>{if let Some(service)=weak.upgrade()&&service.core.storage_failed() {service.close();break;}},
+                },
+            }}
+        }));service
+    }
+    fn control(&self)->Result<()> {
+        if self.core.storage_failed() {return Err(Failure::StorageUnavailable);}
+        if self.stop.is_cancelled() {return Err(Failure::Unavailable);}Ok(())
+    }
+    #[cfg(test)] fn at(&self,phase:&'static str) {let hook=lock(&self.checkpoint).clone();if let Some(hook)=hook {hook(phase);}}
+    fn life(&self,state:&State)->Result<Arc<Life>> {
+        self.control()?;if state.closed {return Err(Failure::Unavailable);}
+        let job=self.jobs.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;
+        Ok(Arc::new(Life {_job:job,_directory:self.directory.clone()}))
+    }
+    pub(crate) fn close(&self) {
+        let mut state=lock(&self.state);state.closed=true;self.stop.cancel();
+        for session in state.entries.values() {session.cancel.cancel();}state.entries.clear();
+    }
+    pub(crate) async fn drain(&self) {
+        self.close();let tasks=std::mem::take(&mut lock(&self.state).tasks);for task in tasks {let _=task.await;}
+        let _settled=self.jobs.clone().acquire_many_owned(JOBS).await;
+    }
+    pub(crate) fn close_session(&self,id:&str)->Result<Value> {
+        if !valid_token(id) {return Err(Failure::Invalid);}
+        if let Some(session)=lock(&self.state).entries.remove(id) {session.cancel.cancel();}Ok(Value::Null)
+    }
+    pub(crate) async fn open(self:&Arc<Self>,thread:Thread,selection:Selection,owner:AccountStorageObservation)->Result<Value> {
+        if !is_valid_id(&thread.account_id)||!is_valid_id(&thread.chat_id)||thread.topic_id.as_deref().is_some_and(|id|!is_valid_id(id))||owner.owner().account_id!=thread.account_id {return Err(Failure::Invalid);}
+        #[cfg(not(target_os="linux"))] {let _=(selection,owner);return Err(Failure::Unsupported);}
+        #[cfg(target_os="linux")]
+        {
+            let (send,receive)=oneshot::channel();
+            {
+                let mut state=lock(&self.state);let life=self.life(&state)?;
+                let capacity=self.capacity.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;let service=self.clone();
+                state.tasks.retain(|task|!task.is_finished());
+                state.tasks.push(tokio::spawn(async move {
+                    let result=AssertUnwindSafe(service.open_work(thread,selection,owner,capacity,life)).catch_unwind().await.unwrap_or(Err(Failure::Internal));let _=send.send(result);
+                }));
+            }
+            receive.await.map_err(|_|Failure::Unavailable)?
+        }
+    }
+    #[cfg(target_os="linux")]
+    async fn open_work(self:&Arc<Self>,thread:Thread,selection:Selection,owner:AccountStorageObservation,capacity:OwnedSemaphorePermit,life:Arc<Life>)->Result<Value> {
+        self.control()?;
+        let binding=Arc::new(self.core.accounts().storage_binding_for_observation(&owner).await?);
+        self.control()?;if owner.is_revoked() {return Err(Failure::Conflict);}
+        let row_key=selection.row_key.parse::<i64>().map_err(|_|Failure::Invalid)?;
+        let service=self.clone();let actual=life.clone();let _life=life;let session=tokio::task::spawn_blocking(move|| {
+            let _actual=actual;service.control()?;
+            service.core.stage_mutations().check_binding(&binding).map_err(|_|Failure::Conflict)?;
+            let target=service.snapshot(&binding,|db|Target::capture(db,&binding,thread,selection.message_id,row_key))?;
+            let root=service.core.host().config().cache_dir(&binding.owner().account_id);
+            let source=CacheRead::open(&service.core,service.directory.clone(),&root,&target.path).map_err(cache_error)?;
+            let length=source.file.metadata().byte_len;
+            if length==0||length>FILE_LIMIT {return Err(Failure::Unsupported);}
+            let header=source.file.read_range(0,length.min(65536) as u32,||service.control().is_ok()&&!binding.is_revoked()).map_err(cache_error)?;
+            let format=format::recognize(&header,length,&target.media)?;
+            let now=Instant::now();let session=Arc::new(Session {source,binding,_capacity:capacity,target,format,length,cancel:CancellationToken::new(),born:now,last:Mutex::new(now),wake:Arc::new(Notify::new()),_directory:service.directory.clone()});
+            service.snapshot(&session.binding,|db|session.target.check(db,&session.binding))?;
+            session.source.file.check_unchanged().map_err(cache_error)?;session.io_control(&service)?;
+            #[cfg(test)] service.at("opened");
+            Ok::<_,Failure>(session)
+        }).await.map_err(|_|Failure::Internal)??;
+        self.control()?;session.control(self)?;self.install(session)
+    }
+    fn snapshot<T>(&self,binding:&AccountStorageBinding,read:impl FnOnce(&Db)->Result<T>)->Result<T> {
+        self.control()?;let db=lock(&self.db);let tx=db.conn().unchecked_transaction().map_err(ch_db::Error::from)?;
+        owner_check(&db,binding)?;let value=read(&db)?;owner_check(&db,binding)?;self.control()?;
+        tx.commit().map_err(ch_db::Error::from)?;Ok(value)
+    }
+    fn install(self:&Arc<Self>,session:Arc<Session>)->Result<Value> {
+        let id=random_token()?;let answer=session.descriptor(&id);let mut state=lock(&self.state);
+        if state.closed||state.entries.contains_key(&id) {return Err(Failure::Conflict);}session.control(self)?;
+        let weak=Arc::downgrade(self);let stop=self.stop.clone();let revoke=session.binding.revocation();let cancel=session.cancel.clone();let wake=session.wake.clone();let key=id.clone();
+        state.entries.insert(id,session);state.tasks.retain(|task|!task.is_finished());
+        state.tasks.push(tokio::spawn(async move {
+            loop {
+                let Some(service)=weak.upgrade() else {break;};
+                let deadline={let state=lock(&service.state);let Some(session)=state.entries.get(&key) else {break;};let last=*lock(&session.last);(session.born+HARD).min(last+IDLE)};
+                drop(service);
+                tokio::select! {
+                    biased;
+                    _=stop.cancelled()=>break,
+                    _=revoke.cancelled()=>break,
+                    _=cancel.cancelled()=>break,
+                    _=tokio::time::sleep_until(deadline)=>{let Some(service)=weak.upgrade() else {break;};let expired={let state=lock(&service.state);state.entries.get(&key).is_none_or(|session|session.control(&service).is_err())};if expired {break;}},
+                    _=wake.notified()=>{},
+                }
+            }
+            if let Some(service)=weak.upgrade() {let _=service.close_session(&key);}
+        }));Ok(answer)
+    }
+    pub(crate) async fn response(self:&Arc<Self>,request:CachedMediaRequest)->CachedMediaResponse {
+        if !valid_token(&request.session_id) {return CachedMediaResponse::error(404,request.head);}
+        let head=request.head;let (send,receive)=oneshot::channel();
+        {
+            let mut state=lock(&self.state);let life=match self.life(&state) {Ok(life)=>life,Err(error)=>return CachedMediaResponse::error(status(error),head)};
+            let Some(session)=state.entries.get(&request.session_id).cloned() else {return CachedMediaResponse::error(404,head);};
+            let service=self.clone();state.tasks.retain(|task|!task.is_finished());
+            state.tasks.push(tokio::spawn(async move {
+                let result=AssertUnwindSafe(service.response_work(session.clone(),request,life)).catch_unwind().await.unwrap_or(Err(Failure::Internal));
+                let answer=match result {Ok(answer)=>answer,Err(error)=>{session.cancel.cancel();CachedMediaResponse::error(status(error),head)}};let _=send.send(answer);
+            }));
+        }
+        receive.await.unwrap_or_else(|_|CachedMediaResponse::error(503,head))
+    }
+    async fn response_work(self:&Arc<Self>,session:Arc<Session>,request:CachedMediaRequest,life:Arc<Life>)->Result<CachedMediaResponse> {
+        session.control(self)?;let head=request.head;let service=self.clone();let held=session.clone();let actual=life.clone();let _life=life;
+        let response=tokio::task::spawn_blocking(move|| {
+            let _actual=actual;held.io_control(&service)?;
+            service.snapshot(&held.binding,|db|held.target.check(db,&held.binding))?;
+            let (code,offset,length,content_range)=if request.head {(200,0,held.length,None)} else {
+                match ranges::parse(request.range.as_deref(),held.length) {
+                    Some(value)=>value,None=>{let mut response=CachedMediaResponse::error(416,false);response.content_range=Some(format!("bytes */{}",held.length));return Ok(response);},
+                }
+            };
+            let body=if request.head {Vec::new()} else {
+                held.source.file.read_range(offset,length as u32,|| {
+                    #[cfg(test)] service.at("range_chunk");
+                    held.io_control(&service).is_ok()
+                }).map_err(cache_error)?
+            };
+            service.snapshot(&held.binding,|db|held.target.check(db,&held.binding))?;
+            held.source.file.check_unchanged().map_err(cache_error)?;held.io_control(&service)?;
+            #[cfg(test)] service.at("range_final");
+            Ok(CachedMediaResponse {status:code,content_type:held.format.mime,content_length:length,content_range,body})
+        }).await.map_err(|_|Failure::Internal)??;
+        session.control(self)?;
+        if !head&&response.status!=416&&!response.body.is_empty() {*lock(&session.last)=Instant::now();session.wake.notify_one();}Ok(response)
+    }
+}
+impl Drop for Service {fn drop(&mut self) {self.stop.cancel();}}
+impl App {
+    /// Read only bytes from a genuine opened cached-media session. The actual
+    /// finite read survives loss of this caller; shutdown drains it before Core.
+    pub async fn cached_media_response(&self,request:CachedMediaRequest)->CachedMediaResponse {self.cached_media.response(request).await}
+}
+
+#[cfg(all(test,target_os="linux"))]
+mod tests;

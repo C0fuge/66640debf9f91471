@@ -1,5 +1,6 @@
 [package]
 name = "contact-hub"
+default-run = "contact-hub"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
@@ -8,6 +9,12 @@ rust-version.workspace = true
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+native-media-smoke = ["ch-app/native-media-smoke", "dep:tempfile"]
+
+[[bin]]
+name = "cached-media-native-smoke"
+path = "src/native_media_smoke.rs"
+required-features = ["native-media-smoke"]
 
 [build-dependencies]
 tauri-build = "2.7"
@@ -17,6 +24,7 @@ tauri = "2.12"
 ch-app = { path = "../../crates/ch-app" }
 serde_json.workspace = true
 tokio.workspace = true
+tempfile = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "=4.4.0"

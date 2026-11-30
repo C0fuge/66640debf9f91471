@@ -19,6 +19,8 @@ import { SharedMediaPanel } from "./thread/SharedMediaPanel";
 import { mediaKinds } from "./thread/sharedMedia";
 import { PinnedPanel } from "./thread/PinnedPanel";
 import { CachedSearchPanel } from "./thread/CachedSearchPanel";
+import { CachedMediaViewer } from "./thread/CachedMediaViewer";
+import { cachedMediaFingerprint,cachedMediaOwnerChanged,cachedMediaTarget,cachedMediaWork,type CachedMediaTarget } from "./thread/cachedMedia";
 import { previewNavigation } from "./thread/previewNavigation";
 import { ProfileCard, profileAvailable } from "./profiles/ProfileCard";
 import { senderSelection } from "./profiles/profileRead";
@@ -38,17 +40,20 @@ function chatKind(kind: string, render: (value: string) => string) {
   }
 }
 
-function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile }: {
+function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile,selectViewer,viewerBusy }: {
   thread: ThreadKey; message: Message; date: ReturnType<typeof messageDate>; showSender: boolean;
   client: CoreClient; plugin?: PluginSummary | null; disabled: boolean; select: (action: ActionSelection) => void; selectPoll: (poll: PollSelection) => void;
   mediaAccess?: MediaAccess; selectMedia: (media: MediaSelection) => void;
   selectReactions: (selection: ReactionSelection) => void;
   ownerContext: ReplyOwnerContext | null; profileOwnerContext: ReplyOwnerContext | null;
   selectProfile?: (selection: ReplySelection) => void;
+  selectViewer:(target:CachedMediaTarget)=>void;viewerBusy:boolean;
 }) {
   const { t, renderNotice } = useLocale();
   const sender = message.direction === "out" ? t("You") : message.senderName;
   const profile = senderSelection(thread, message, profileOwnerContext);
+  const viewer=typeof client.cachedMediaUrl==="function"&&typeof client.openCachedMedia==="function"&&typeof client.closeCachedMedia==="function"
+    ?cachedMediaTarget(thread,message,profileOwnerContext):null;
   const reply = replySelection(thread, message, ownerContext);
   const draft = draftFor(client, thread);
   return <article className={'thread-bubble thread-bubble-' + message.direction} aria-label={sender || t("Incoming message")}>
@@ -57,6 +62,7 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
       {message.replyTo && <div className="thread-secondary">{t("Reply to message {id}", { id: message.replyTo.messageId })}</div>}
       <AttachmentSummary thread={thread} message={message}>
         <AttachmentActions thread={thread} message={message} client={client} plugin={plugin} mediaAccess={mediaAccess} disabled={disabled} select={selectMedia} />
+        {viewer&&<button type="button" className="thread-attachment-action" disabled={disabled||viewerBusy} onClick={()=>selectViewer(viewer)}>{t("Open saved media")}</button>}
       </AttachmentSummary>
       <PollSummary thread={thread} message={message} disabled={disabled} select={selectPoll} />
       {message.text && <div className="thread-message-body" dir="auto">
@@ -108,6 +114,10 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const [action, setAction] = useState<ActionSelection | null>(null);
   const [poll, setPoll] = useState<PollSelection | null>(null);
   const [media, setMedia] = useState<MediaSelection | null>(null);
+  const [viewer,setViewer]=useState<CachedMediaTarget|null>(null);
+  const viewerWork=useMemo(()=>cachedMediaWork(client),[client]);
+  const [,renderViewer]=useState(0);
+  useEffect(()=>viewerWork.subscribe(()=>renderViewer(value=>value+1)),[viewerWork]);
   const [reaction, setReaction] = useState<ReactionSelection | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [reloadRequired, setReloadRequired] = useState(false);
@@ -322,6 +332,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const profileCurrent = !!(profile && profileMessage?.kind === "message"
     && senderSelection(thread, profileMessage.message, page?.ownerContext ?? null)
     && JSON.stringify(page?.ownerContext) === JSON.stringify(profile.ownerContext));
+  const observedViewerTarget=viewer&&page?.items.find(item=>item.kind==="message"&&item.message.messageId===viewer.selection.messageId);
+  const viewerChanged=!!(viewer&&(cachedMediaOwnerChanged(viewer,page?.ownerContext)
+    ||observedViewerTarget?.kind==="message"&&cachedMediaFingerprint(observedViewerTarget.message)!==viewer.fingerprint));
   const hasMembers = typeof client.listChatMembers === "function" && plugin?.capabilities?.members === true
     && ["group", "channel"].includes(chat.kind);
   const canReadMembers = hasMembers && plugin?.phase === "running" && account?.enabled === true
@@ -390,6 +403,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
                 : <>{row.day && <div className="thread-day">{row.day}</div>}
                   <Bubble thread={thread} message={row.item.message} date={row.date} showSender={row.showSender} client={client} plugin={plugin} mediaAccess={mediaAccess}
                     profileOwnerContext={page?.ownerContext ?? null}
+                    viewerBusy={viewerWork.busy()} selectViewer={setViewer}
                     selectProfile={canReadProfile ? setProfile : undefined}
                     ownerContext={chat.canPost === false ? null : page?.ownerContext ?? null}
                     disabled={reads.busy || !reads.subscribed || actionBusy || reloadRequired} select={setAction} selectPoll={setPoll} selectMedia={setMedia} selectReactions={setReaction} /></>}
@@ -416,6 +430,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
     {poll && <PollPanel selection={poll} client={client} plugin={plugin} close={() => setPoll(null)} />}
     {media && <MediaJobsPanel selection={media} client={client} plugin={plugin} account={account} mediaAccess={mediaAccess}
       changed={mediaChanged} close={() => setMedia(null)} />}
+    {viewer&&<CachedMediaViewer client={client} target={viewer} available={!viewerChanged} close={()=>setViewer(null)}/>}
     {reaction && <ReactionPanel selection={reaction} client={client} plugin={plugin} account={account} unavailable={reactionUnavailable} close={() => setReaction(null)} />}
     {action && <MessageActionDialog selection={action} busy={actionBusy} close={() => setAction(null)} submit={submitAction} />}
   </section>;

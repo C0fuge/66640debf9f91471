@@ -52,7 +52,7 @@ mod platform {
         ffi::{CStr, CString, OsStr},
         fs::{File, Metadata},
         io::{Read, Seek, SeekFrom},
-        os::{fd::{AsRawFd, FromRawFd, RawFd}, unix::{ffi::OsStrExt, fs::MetadataExt}},
+        os::{fd::{AsRawFd, FromRawFd, RawFd}, unix::{ffi::OsStrExt, fs::{FileExt, MetadataExt}}},
     };
 
     const MAX_COMPONENTS: usize = 64;
@@ -208,6 +208,32 @@ mod platform {
             Ok(())
         }
 
+        /// Read one exact, bounded range from this descriptor without changing
+        /// its seek position. False control checks cancel before returning bytes.
+        pub(crate) fn read_range(&self, offset: u64, length: u32, mut check: impl FnMut() -> bool) -> Result<Vec<u8>> {
+            let end = offset.checked_add(u64::from(length)).ok_or(CacheFileError::TooLarge)?;
+            if end > self.fingerprint.size || u64::from(length) > MAX_CACHE_FILE_BYTES {
+                return Err(CacheFileError::TooLarge);
+            }
+            if !check() { return Err(CacheFileError::Cancelled); }
+            self.validate()?;
+            let mut result = vec![0; length as usize];
+            let mut done = 0;
+            while done < result.len() {
+                if !check() { return Err(CacheFileError::Cancelled); }
+                self.validate_file()?;
+                let count = (result.len() - done).min(CHUNK);
+                let count = self.file.read_at(&mut result[done..done + count], offset + done as u64)
+                    .map_err(|_| CacheFileError::Io)?;
+                if count == 0 { return Err(CacheFileError::Changed); }
+                done += count;
+                self.validate_file()?;
+            }
+            self.validate()?;
+            if !check() { return Err(CacheFileError::Cancelled); }
+            Ok(result)
+        }
+
         /// Copy exactly the opened file's bytes, bounded by both caps. A caller
         /// must discard the destination on any error; this method never publishes.
         pub(crate) fn copy_to<W: Write>(
@@ -248,6 +274,7 @@ mod platform {
         pub(crate) fn open(_: &Path, _: &Path) -> Result<Self, CacheFileError> { Err(CacheFileError::Unsupported) }
         pub(crate) fn metadata(&self) -> CacheMetadata { CacheMetadata { byte_len: 0 } }
         pub(crate) fn check_unchanged(&self) -> Result<(), CacheFileError> { Err(CacheFileError::Unsupported) }
+        pub(crate) fn read_range(&self, _: u64, _: u32, _: impl FnMut() -> bool) -> Result<Vec<u8>, CacheFileError> { Err(CacheFileError::Unsupported) }
         pub(crate) fn copy_to<W: Write>(&mut self, _: &mut W, _: u64, _: impl FnMut() -> bool) -> Result<u64, CacheFileError> {
             Err(CacheFileError::Unsupported)
         }

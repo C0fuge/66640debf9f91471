@@ -47,6 +47,38 @@ mod unix {
     }
 
     #[test]
+    fn positional_ranges_are_exact_bounded_and_leave_copy_position_independent() {
+        let (_temporary, cache, candidate) = fixture();
+        let mut source = CacheFile::open(&cache, &candidate).unwrap();
+        assert_eq!(source.read_range(10, 5, || true).unwrap(), b"cache");
+        assert_eq!(source.read_range(0, 9, || true).unwrap(), b"synthetic");
+        assert!(source.read_range(20, 2, || true).is_err());
+        assert!(source.read_range(u64::MAX, 1, || true).is_err());
+        assert_eq!(source.read_range(21, 0, || true).unwrap(), b"");
+        assert!(matches!(source.read_range(0, 1, || false), Err(CacheFileError::Cancelled)));
+        let mut copy = Vec::new();
+        source.copy_to(&mut copy, 21, || false).unwrap();
+        assert_eq!(copy, b"synthetic cache bytes");
+    }
+
+    #[test]
+    fn positional_range_cancellation_and_inode_change_discard_partial_bytes() {
+        let (_temporary, cache, candidate) = fixture();
+        fs::write(&candidate, vec![42; 192 * 1024]).unwrap();
+        let source = CacheFile::open(&cache, &candidate).unwrap();
+        let calls = Cell::new(0);
+        let result = source.read_range(0, 192 * 1024, || {
+            let next = calls.get() + 1; calls.set(next); next < 3
+        });
+        assert!(matches!(result, Err(CacheFileError::Cancelled)));
+        assert_eq!(calls.get(), 3, "control is checked between actual 64KiB chunks");
+        let replacement = cache.join("replacement");
+        fs::write(&replacement, vec![42; 192 * 1024]).unwrap();
+        fs::rename(&replacement, &candidate).unwrap();
+        assert!(matches!(source.read_range(0, 1, || true), Err(CacheFileError::Changed)));
+    }
+
+    #[test]
     fn outside_state_traversal_relative_and_ambiguous_paths_are_rejected() {
         let (temporary, cache, _) = fixture();
         let state = temporary.path().canonicalize().unwrap().join("state");

@@ -6,6 +6,8 @@ use tokio::sync::broadcast::error::RecvError;
 
 #[cfg(target_os = "linux")]
 mod save_dialog;
+#[cfg(target_os = "linux")]
+mod cached_media;
 
 #[tauri::command]
 async fn core_request(request: Value, app: tauri::State<'_, Arc<App>>) -> Result<Value, ()> {
@@ -22,7 +24,10 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let app=tauri::Builder::default()
+    let builder=tauri::Builder::default();
+    #[cfg(target_os = "linux")]
+    let builder=cached_media::register(builder);
+    let app=builder
         .setup(move|tauri_app|{
             let plugins=tauri_app.path().resource_dir()?.join("plugins");
             #[cfg(target_os = "linux")]

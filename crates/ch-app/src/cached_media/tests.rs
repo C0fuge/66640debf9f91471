@@ -1,0 +1,226 @@
+//! Actual isolated cache files, original Accounts leases and finite reader jobs.
+use super::*;
+use std::sync::{Condvar,atomic::{AtomicUsize,Ordering}};
+const PNG:&[u8]=&[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,4,0,0,0,181,28,12,2,0,0,0,11,73,68,65,84,120,218,99,252,255,31,0,3,3,2,0,239,163,69,153,0,0,0,0,73,69,78,68,174,66,96,130];
+async fn fixture()->(Arc<App>,Value) {let (app,mut selections)=fixtures::build(&[("image",PNG)]).await.unwrap();(Arc::new(app),selections.remove(0))}
+async fn open(app:&App,params:&Value)->Value {app.request(json!({"method":"openCachedMedia","params":params})).await}
+async fn close(app:&App,id:&str)->Value {app.request(json!({"method":"closeCachedMedia","params":{"sessionId":id}})).await}
+async fn bytes(app:&App,id:&str,range:Option<&str>,head:bool)->CachedMediaResponse {app.cached_media_response(CachedMediaRequest {session_id:id.into(),range:range.map(str::to_owned),head}).await}
+fn id(value:&Value)->String {assert_eq!(value["ok"],true,"{value}");value["value"]["sessionId"].as_str().unwrap().to_owned()}
+async fn wait_for(mut ready:impl FnMut()->bool) {tokio::time::timeout(Duration::from_secs(5),async {while !ready() {tokio::time::sleep(Duration::from_millis(5)).await;}}).await.unwrap();}
+async fn footprint(app:&App)->Vec<i64> {app.read(|db| {let mut rows=Vec::new();for table in ["message","message_version","media_file","outbox"] {rows.push(db.conn().query_row(&format!("SELECT count(*) FROM {table}"),[],|row|row.get(0)).map_err(ch_db::Error::from)?);}rows.push(db.conn().query_row("SELECT total_changes()",[],|row|row.get(0)).map_err(ch_db::Error::from)?);Ok(rows)}).await.unwrap()}
+#[derive(Default)] struct Gate {count:AtomicUsize,open:Mutex<bool>,wake:Condvar}
+impl Gate {
+    fn hold(&self) {self.count.fetch_add(1,Ordering::SeqCst);let mut open=lock(&self.open);while !*open {open=self.wake.wait(open).unwrap_or_else(std::sync::PoisonError::into_inner);}}
+    fn release(&self) {*lock(&self.open)=true;self.wake.notify_all();}
+    async fn reached(&self,count:usize) {wait_for(||self.count.load(Ordering::SeqCst)>=count).await;}
+}
+struct Checkpoint {gate:Arc<Gate>}
+impl std::ops::Deref for Checkpoint {type Target=Gate;fn deref(&self)->&Gate {&self.gate}}
+impl Drop for Checkpoint {fn drop(&mut self) {self.gate.release();}}
+fn checkpoint(app:&App,phase:&'static str)->Checkpoint {let gate=Arc::new(Gate::default());let held=gate.clone();*lock(&app.cached_media.checkpoint)=Some(Arc::new(move|at|if at==phase {held.hold();}));Checkpoint {gate}}
+fn clear(app:&App) {*lock(&app.cached_media.checkpoint)=None;}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn genuine_cached_raster_opens_offline_disabled_and_reads_without_host_or_writes() {
+    let (app,params)=fixture().await;app.core.accounts().set_enabled("owner",false).await.unwrap();
+    let before=footprint(&app).await;let opened=open(&app,&params).await;let session=id(&opened);
+    assert_eq!(opened["value"]["kind"],"image");assert_eq!(opened["value"]["mime"],"image/png");assert_eq!(opened["value"]["byteLength"],PNG.len().to_string());
+    assert_eq!(opened["value"].as_object().unwrap().len(),4);assert!(!opened.to_string().contains("fixture-"));
+    let full=bytes(&app,&session,None,false).await;assert_eq!(full.status,200);assert_eq!(full.content_length,PNG.len() as u64);assert_eq!(full.body,PNG);
+    let part=bytes(&app,&session,Some("bytes=1-7"),false).await;assert_eq!(part.status,206);assert_eq!(part.body,&PNG[1..8]);assert_eq!(part.content_range,Some(format!("bytes 1-7/{}",PNG.len())));
+    let head=bytes(&app,&session,Some("not a range"),true).await;assert_eq!(head.status,200);assert_eq!(head.content_length,PNG.len() as u64);assert!(head.body.is_empty());
+    assert_eq!(footprint(&app).await,before);assert!(app.core.host().running_account_token("media_fixture","owner").is_none());
+    assert_eq!(close(&app,&session).await["ok"],true);assert_eq!(bytes(&app,&session,None,false).await.status,404);assert_eq!(close(&app,&session).await["ok"],true);app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn third_actual_session_refuses_until_descriptor_closes_and_invalid_ranges_preserve_session() {
+    let (app,params)=fixture().await;let first=id(&open(&app,&params).await);let second=id(&open(&app,&params).await);
+    assert_eq!(open(&app,&params).await["error"]["code"],"conflict");
+    for range in ["bytes=999-","bytes=0-1,4-5","bytes=18446744073709551616-","bytes=-0","Bytes=1-2","bytes=2-1"] {
+        let result=bytes(&app,&first,Some(range),false).await;assert_eq!(result.status,416,"{range}");assert_eq!(result.content_range,Some(format!("bytes */{}",PNG.len())));
+    }
+    assert_eq!(bytes(&app,&first,Some("bytes=-8"),false).await.body,&PNG[PNG.len()-8..]);
+    close(&app,&first).await;let third=id(&open(&app,&params).await);close(&app,&second).await;close(&app,&third).await;app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn descriptor_and_original_target_changes_refuse_bytes_without_reopen() {
+    for change in ["replace","inplace","truncate","media","path","sender","sent","parent","uncached","gone","deleted","scheduled","row"] {
+        let (app,params)=fixture().await;let session=id(&open(&app,&params).await);let file=app.core.host().config().cache_dir("owner").join("fixture-0.bin");
+        match change {
+            "replace"=>{let other=file.with_file_name("replacement");std::fs::write(&other,PNG).unwrap();std::fs::rename(&other,&file).unwrap();},
+            "inplace"=>{let mut content=PNG.to_vec();let last=content.len()-1;content[last]^=1;std::fs::write(&file,content).unwrap();},
+            "truncate"=>{std::fs::OpenOptions::new().write(true).open(&file).unwrap().set_len(10).unwrap();},
+            _=>{let change=change.to_owned();app.read(move|db| {
+                let chat=ch_db::conversation_rowid(db.conn(),"owner","chat")?.unwrap();let mut row=ch_db::get_message(db.conn(),chat,"media-0")?.unwrap();
+                match change.as_str() {
+                    "media"=>row.media.as_mut().unwrap().title=Some("Changed".into()),
+                    "path"=>row.media.as_mut().unwrap().path=Some("/does/not/authorize/a/path".into()),
+                    "uncached"=>row.media.as_mut().unwrap().path=None,
+                    "sender"=>row.sender_id=Some("different".into()),"sent"=>row.sent_at+=1,"deleted"=>row.deleted_at=Some(2),"scheduled"=>row.is_scheduled=true,
+                    "parent"=>{db.conn().execute("UPDATE conversation SET created_at=created_at+1 WHERE id=?1",[chat]).map_err(ch_db::Error::from)?;},
+                    "gone"=>{db.conn().execute("UPDATE conversation SET is_gone=1 WHERE id=?1",[chat]).map_err(ch_db::Error::from)?;},
+                    "row"=>{row.created_at+=1;},_=>{},
+                }ch_db::update_message(db.conn(),&row)?;Ok(())
+            }).await.unwrap();},
+        }
+        let result=bytes(&app,&session,None,false).await;assert_ne!(result.status,200,"{change}");assert_ne!(result.body.as_slice(),PNG);
+        close(&app,&session).await;app.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn forged_selection_and_unsafe_actual_cache_paths_never_open() {
+    let (app,params)=fixture().await;
+    for change in ["owner","row","scope","rawpath"] {
+        let mut forged=params.clone();match change {
+            "owner"=>forged["selection"]["ownerContext"]["contextToken"]=json!("0".repeat(32)),
+            "row"=>forged["selection"]["rowKey"]=json!("999"),"scope"=>forged["thread"]["chatId"]=json!("foreign"),
+            _=>forged["path"]=json!("/arbitrary/path"),
+        }assert_eq!(open(&app,&forged).await["ok"],false,"{change}");
+    }
+    let cache=app.core.host().config().cache_dir("owner");let file=cache.join("fixture-0.bin");let other=cache.join("actual");std::fs::rename(&file,&other).unwrap();std::os::unix::fs::symlink(&other,&file).unwrap();
+    assert_eq!(open(&app,&params).await["ok"],false);app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn held_real_range_retains_all_four_jobs_after_caller_loss_and_close() {
+    let (app,params)=fixture().await;let session=id(&open(&app,&params).await);let gate=checkpoint(&app,"range_chunk");
+    let mut callers=Vec::new();for _ in 0..JOBS {let app=app.clone();let session=session.clone();callers.push(tokio::spawn(async move{bytes(&app,&session,Some("bytes=0-15"),false).await}));}
+    gate.reached(JOBS as usize).await;assert_eq!(bytes(&app,&session,None,false).await.status,409);
+    assert!(app.core.bind_data_directory_lock(&app._lock).is_err(),"actual descriptor holds the real counted reader gate");
+    for caller in callers {caller.abort();assert!(matches!(caller.await,Err(error) if error.is_cancelled()));}
+    assert_eq!(close(&app,&session).await["ok"],true);
+    assert_eq!(open(&app,&params).await["error"]["code"],"conflict","lost callers did not free actual four jobs");
+    gate.release();clear(&app);wait_for(||app.cached_media.jobs.available_permits()==JOBS as usize).await;
+    let fresh=id(&open(&app,&params).await);close(&app,&fresh).await;app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn removal_revokes_idle_session_and_waits_for_actual_lost_range_before_recreation() {
+    let (app,params)=fixture().await;let session=id(&open(&app,&params).await);let original=app.core.accounts().storage_observation_for("owner").await.unwrap();
+    let gate=checkpoint(&app,"range_chunk");let held={let app=app.clone();let session=session.clone();tokio::spawn(async move{bytes(&app,&session,None,false).await})};gate.reached(1).await;held.abort();assert!(matches!(held.await,Err(error) if error.is_cancelled()));
+    let mut removing={let core=app.core.clone();tokio::spawn(async move{core.accounts().remove("owner").await})};
+    tokio::time::timeout(Duration::from_secs(5),original.revocation().cancelled()).await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_millis(30),&mut removing).await.is_err(),"real account binding survives lost caller");
+    gate.release();clear(&app);tokio::time::timeout(Duration::from_secs(5),removing).await.unwrap().unwrap().unwrap();
+    assert_ne!(bytes(&app,&session,None,false).await.status,200);assert_eq!(open(&app,&params).await["ok"],false);
+    app.core.accounts().add(ch_core::runtime::NewAccount::new("media_fixture").id("owner").no_start()).await.unwrap();
+    assert_eq!(open(&app,&params).await["ok"],false,"old History owner cannot adopt new owner");app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn lost_shutdown_waiter_does_not_release_held_descriptor_or_directory() {
+    let (app,params)=fixture().await;let session=id(&open(&app,&params).await);let root=app.core.data_dir().to_owned();let gate=checkpoint(&app,"range_chunk");
+    let held={let app=app.clone();let session=session.clone();tokio::spawn(async move{bytes(&app,&session,None,false).await})};gate.reached(1).await;
+    let caller={let app=app.clone();tokio::spawn(async move{app.shutdown().await})};wait_for(||app.cached_media.stop.is_cancelled()).await;caller.abort();assert!(matches!(caller.await,Err(error) if error.is_cancelled()));
+    let next=App::open(ch_core::runtime::CoreConfig::new(&root,Arc::new(ch_core::host::MemorySecretStore::new())),None).await;assert!(next.is_err(),"must not open the live directory with another issuer");
+    gate.release();clear(&app);assert_ne!(held.await.unwrap().status,200);tokio::time::timeout(Duration::from_secs(5),app.shutdown()).await.unwrap();
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn idle_expiry_and_storage_control_close_actual_sessions_without_ui_callback() {
+    let (app,params)=fixture().await;let session=id(&open(&app,&params).await);
+    {let state=lock(&app.cached_media.state);let source=state.entries.get(&session).unwrap();*lock(&source.last)=Instant::now()-IDLE-Duration::from_secs(1);source.wake.notify_one();}
+    wait_for(||lock(&app.cached_media.state).entries.is_empty()).await;assert_eq!(bytes(&app,&session,None,false).await.status,404);
+    let session=id(&open(&app,&params).await);app.core.bus().publish(CoreChange::StorageUnavailable);
+    wait_for(||app.cached_media.stop.is_cancelled()).await;assert!(lock(&app.cached_media.state).entries.is_empty());assert_ne!(bytes(&app,&session,None,false).await.status,200);app.shutdown().await;
+}
+
+#[test]
+fn single_range_arithmetic_caps_are_exact_and_do_not_turn_short_ranges_into_eof() {
+    for malformed in ["bytes=","bytes=-0","bytes=1-0","bytes=1-2,3-4","bytes=+1-2","bytes= 1-2","bytes=18446744073709551616-","bytes=0-18446744073709551616"] {assert!(ranges::parse(Some(malformed),5).is_none(),"{malformed}");}
+    assert_eq!(ranges::parse(Some("bytes=1-999"),5),Some((206,1,4,Some("bytes 1-4/5".into()))));
+    assert_eq!(ranges::parse(Some("bytes=-999"),5),Some((206,0,5,Some("bytes 0-4/5".into()))));
+    assert_eq!(ranges::parse(Some("bytes=1-"),FILE_LIMIT),Some((206,1,1024*1024,Some(format!("bytes 1-1048576/{FILE_LIMIT}")))));
+    assert_eq!(ranges::parse(None,FILE_LIMIT),Some((200,0,FILE_LIMIT,None)));
+}
+
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn whole_chat_topic_message_binds_actual_topic_not_only_requested_scope() {
+    for change in ["birth","gone","deleted"] {
+        let (app,mut params)=fixture().await;
+        app.read(|db| {
+            let chat=ch_db::conversation_rowid(db.conn(),"owner","chat")?.unwrap();
+            ch_db::insert_topic(db.conn(),&ch_db::types::TopicRow {conversation_id:chat,topic_id:"actual-topic".into(),title:"Literal topic".into(),created_at:1,..Default::default()})?;
+            let mut row=ch_db::get_message(db.conn(),chat,"media-0")?.unwrap();row.topic_id=Some("actual-topic".into());ch_db::update_message(db.conn(),&row)?;Ok(())
+        }).await.unwrap();
+        let history=app.request(json!({"method":"history","params":{"thread":params["thread"],"window":{"kind":"latest"},"limit":32}})).await;
+        assert_eq!(history["ok"],true,"{history}");params["selection"]["ownerContext"]=history["value"]["ownerContext"].clone();
+        let session=id(&open(&app,&params).await);assert_eq!(bytes(&app,&session,None,false).await.body,PNG);
+        let mut foreign=params.clone();foreign["thread"]["topicId"]=json!("different-topic");assert_eq!(open(&app,&foreign).await["ok"],false);
+        let change=change.to_owned();app.read(move|db| {
+            let chat=ch_db::conversation_rowid(db.conn(),"owner","chat")?.unwrap();let sql=match change.as_str() {
+                "birth"=>"UPDATE topic SET created_at=created_at+1 WHERE conversation_id=?1 AND topic_id='actual-topic'",
+                "gone"=>"UPDATE topic SET is_gone=1 WHERE conversation_id=?1 AND topic_id='actual-topic'",
+                _=>"DELETE FROM topic WHERE conversation_id=?1 AND topic_id='actual-topic'",
+            };db.conn().execute(sql,[chat]).map_err(ch_db::Error::from)?;Ok(())
+        }).await.unwrap();assert_ne!(bytes(&app,&session,None,false).await.status,200);close(&app,&session).await;app.shutdown().await;
+    }
+}
+
+fn wave_asset()->Vec<u8> {
+    let data=[0u8;32];let mut bytes=b"RIFF".to_vec();bytes.extend((36+data.len() as u32).to_le_bytes());bytes.extend(b"WAVEfmt ");bytes.extend(16u32.to_le_bytes());
+    bytes.extend(1u16.to_le_bytes());bytes.extend(1u16.to_le_bytes());bytes.extend(8000u32.to_le_bytes());bytes.extend(16000u32.to_le_bytes());bytes.extend(2u16.to_le_bytes());bytes.extend(16u16.to_le_bytes());bytes.extend(b"data");bytes.extend((data.len() as u32).to_le_bytes());bytes.extend(data);bytes
+}
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn actual_audio_video_headers_are_classified_and_real_files_read_without_decode_claims() {
+    let audio=wave_asset();
+    // A bounded MP4 container header tests classification/IO, not codec playback;
+    // the native WebKit harness supplies actual decodable WebM separately.
+    let video=b"\0\0\0\x18ftypisom\0\0\0\0isommp42\0\0\0\x08mdat";
+    for (kind,body,mime) in [("audio",audio.as_slice(),"audio/wav"),("video",video.as_slice(),"video/mp4")] {
+        let (app,params)=fixtures::build(&[(kind,body)]).await.unwrap();let opened=open(&app,&params[0]).await;let session=id(&opened);
+        assert_eq!(opened["value"]["kind"],kind);assert_eq!(opened["value"]["mime"],mime);assert_eq!(bytes(&app,&session,None,false).await.body,body);
+        close(&app,&session).await;app.shutdown().await;
+    }
+}
+
+#[test]
+fn header_recognition_refuses_svg_declared_mismatch_and_excessive_pixels() {
+    let media=|kind:&str,mime:Option<&str>|serde_json::from_value::<Media>(json!({"kind":kind,"mime":mime})).unwrap();
+    assert!(format::recognize(b"<svg xmlns='http://www.w3.org/2000/svg'/>",40,&media("photo",Some("image/png"))).is_err());
+    assert!(format::recognize(PNG,PNG.len() as u64,&media("photo",Some("image/jpeg"))).is_err());
+    assert!(format::recognize(PNG,PNG.len() as u64,&media("video",None)).is_err());
+    let mut huge=PNG.to_vec();huge[16..20].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert!(format::recognize(&huge,huge.len() as u64,&media("photo",None)).is_err());
+    assert!(format::recognize(&PNG[..23],23,&media("photo",None)).is_err());
+    assert_eq!(format::recognize(PNG,PNG.len() as u64,&media("document",None)).unwrap().mime,"image/png");
+    let wav=wave_asset();assert_eq!(format::recognize(&wav,wav.len() as u64,&media("voice",None)).unwrap().mime,"audio/wav");
+    let webm=b"\x1a\x45\xdf\xa3\x87\x42\x82\x84webm\x18\x53\x80\x67\xff";
+    assert_eq!(format::recognize(webm,webm.len() as u64,&media("video",None)).unwrap().mime,"video/webm");
+    assert_eq!(format::recognize(webm,webm.len() as u64,&media("music",None)).unwrap().mime,"audio/webm");
+    let mut wrong=webm.to_vec();wrong[8]=b'x';assert!(format::recognize(&wrong,wrong.len() as u64,&media("video",None)).is_err());
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn hard_expiry_sql_read_failure_and_late_open_loss_do_not_resurrect_sessions() {
+    let (app,params)=fixture().await;let session=id(&open(&app,&params).await);
+    {
+        let mut state=lock(&app.cached_media.state);let source=Arc::get_mut(state.entries.get_mut(&session).unwrap()).expect("idle waiter retains no descriptor Arc");
+        source.born=Instant::now()-HARD-Duration::from_secs(1);source.wake.notify_one();
+    }
+    wait_for(||lock(&app.cached_media.state).entries.is_empty()).await;assert_eq!(bytes(&app,&session,None,false).await.status,404);
+    let session=id(&open(&app,&params).await);
+    app.read(|db| {db.conn().execute_batch("ALTER TABLE message RENAME TO hidden_message").map_err(ch_db::Error::from)?;Ok(())}).await.unwrap();
+    assert_ne!(bytes(&app,&session,None,false).await.status,200);wait_for(||app.cached_media.capacity.available_permits()==SESSIONS).await;
+    app.read(|db| {db.conn().execute_batch("ALTER TABLE hidden_message RENAME TO message").map_err(ch_db::Error::from)?;Ok(())}).await.unwrap();
+    let gate=checkpoint(&app,"opened");let caller={let app=app.clone();let params=params.clone();tokio::spawn(async move{open(&app,&params).await})};gate.reached(1).await;caller.abort();assert!(matches!(caller.await,Err(error) if error.is_cancelled()));
+    assert_eq!(app.cached_media.capacity.available_permits(),SESSIONS-1,"lost open still owns actual FD reservation");gate.release();clear(&app);
+    wait_for(||!lock(&app.cached_media.state).entries.is_empty()).await;
+    {let state=lock(&app.cached_media.state);for source in state.entries.values() {*lock(&source.last)=Instant::now()-IDLE-Duration::from_secs(1);source.wake.notify_one();}}
+    wait_for(||app.cached_media.capacity.available_permits()==SESSIONS).await;app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn actual_file_size_and_declared_mime_limits_are_not_guessed_from_cached_metadata() {
+    for change in ["empty","too-large","mime"] {
+        let (app,params)=fixture().await;let file=app.core.host().config().cache_dir("owner").join("fixture-0.bin");
+        if change=="mime" {app.read(|db| {let chat=ch_db::conversation_rowid(db.conn(),"owner","chat")?.unwrap();let mut row=ch_db::get_message(db.conn(),chat,"media-0")?.unwrap();row.media.as_mut().unwrap().mime=Some("image/jpeg".into());ch_db::update_message(db.conn(),&row)?;Ok(())}).await.unwrap();}
+        else {std::fs::OpenOptions::new().write(true).open(&file).unwrap().set_len(if change=="empty" {0}else{FILE_LIMIT+1}).unwrap();}
+        let result=open(&app,&params).await;assert_eq!(result["error"]["code"],"unsupported","{change}: {result}");assert_eq!(app.cached_media.capacity.available_permits(),SESSIONS);app.shutdown().await;
+    }
+}

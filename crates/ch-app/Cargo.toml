@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+native-media-smoke = []
+
 [dependencies]
 ch-core = { path = "../ch-core" }
 ch-db = { path = "../ch-db" }

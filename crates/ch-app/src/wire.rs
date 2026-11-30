@@ -210,6 +210,8 @@ pub(crate) enum Request {
         limit: u32,
     },
     OpenCachedMessage {thread:Thread,message_id:String,limit:u32,context:Option<String>},
+    OpenCachedMedia {thread:Thread,selection:crate::replies::Selection},
+    CloseCachedMedia {session_id:String},
     FillGap {
         thread: Thread,
         gap_id: String,

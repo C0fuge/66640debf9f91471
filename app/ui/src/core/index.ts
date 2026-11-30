@@ -218,6 +218,7 @@ export interface ProfileSummary {
   status: { state: string; lastSeenAt: Millis | null; until: Millis | null } | null;
 }
 export interface ProfileView { accountId: string; profile: ProfileSummary; userContext?: string | null }
+export interface CachedMediaDescriptor {sessionId:string;kind:"image"|"audio"|"video";mime:string;byteLength:string}
 export interface CommonChatSummary {chatId:string;kind:"group"|"channel";title:string|null;username:string|null;isForum:boolean|null}
 export interface CommonChatsView {accountId:string;userId:string;items:CommonChatSummary[];coverage:"prefix";limit:number}
 export interface BlockedUserSummary {userId:string;displayName:string|null;firstName:string|null;lastName:string|null;username:string|null;isDeleted:boolean|null;isBot:boolean|null}
@@ -349,6 +350,8 @@ export interface CoreOperations {
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;
   openCachedMessage(params: InThread & { messageId: string; limit: number; context?: string | null }): Promise<HistoryPage>;
+  openCachedMedia(params:InThread&{selection:ReplySelection}):Promise<CachedMediaDescriptor>;
+  closeCachedMedia(params:{sessionId:string}):Promise<null>;
   listChatTopics(params: InThread & { source: TopicSource; limit: number; cursor: string | null }): Promise<TopicPage>;
   getChatTopic(params: InThread): Promise<TopicSummary>;
   createChatTopic(params: InThread & { title: string; iconColor: number; actionContext: string }): Promise<TopicSummary>;
@@ -393,6 +396,7 @@ export interface CoreOperations {
 }
 
 export interface CoreClient extends CoreOperations {
+  cachedMediaUrl?(sessionId:string):string;
   subscribe(onChange: (change: CoreChange) => void): Promise<() => void>;
 }
 

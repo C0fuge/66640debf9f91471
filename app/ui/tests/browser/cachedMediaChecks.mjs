@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+
+// Explicitly synthetic Blob transport. App FD containment/native scheme/CSP and
+// native WebKit seeking have a separate actual native verification gate.
+export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
+  const button=name=>page.getByRole("button",{name,exact:true}),dialog=()=>page.locator('.cached-media-viewer');
+  const composer=page.locator('.composer-form textarea'),caption=()=>page.locator('.composer-file-review textarea');
+  const scope={accountId:"Alpha",chatId:"chat",topicId:"forum-remote"},preferences=await page.evaluate(()=>structuredClone(window.actionFixture.preferences().preferences));
+  const calls=()=>page.evaluate(()=>window.actionFixture.viewerCalls()),closes=()=>page.evaluate(()=>window.actionFixture.viewerCloses());
+  const ready=()=>page.waitForFunction(()=>{const element=document.querySelector('.composer-form textarea');return element&&!element.disabled;});
+  async function files(){const disclosure=page.locator('.composer-files .composer-disclosure');if(await disclosure.getAttribute('aria-expanded')!=="true")await disclosure.click();await caption().waitFor();}
+  async function bottom(){const scroll=page.locator('.thread-scroll');await scroll.focus();await page.keyboard.press("End");await page.getByText("Synthetic cached uncached caption",{exact:true}).waitFor();}
+  const row=id=>page.locator(`[data-message-id="viewer-${id}"]`);
+  const openButton=id=>row(id).getByRole("button",{name:"Open saved media",exact:true});
+  async function open(id){await bottom();await openButton(id).scrollIntoViewIfNeeded();await openButton(id).click();await dialog().waitFor();}
+  async function close(){await dialog().getByRole("button",{name:/^(Close viewer|Закрыть просмотр)$/,exact:true}).click();await dialog().waitFor({state:"hidden"});}
+  const snapshot=()=>page.evaluate(()=>({draft:document.querySelector('.composer-form textarea').value,caption:document.querySelector('.composer-file-review textarea').value,
+    heading:document.querySelector('.thread-heading h2').textContent,reply:document.querySelector('.composer-reply')?.textContent??null,
+    outbox:document.querySelectorAll('.composer-outbox-list > li').length,warning:document.querySelector('.composer-warning')?.textContent??null,
+    sends:window.actionFixture.sends().length,mutations:window.actionFixture.calls().length}));
+  assert.equal(await page.getByRole("button",{name:"Open saved media",exact:true}).count(),0,"ordinary browser transport exposes no cached viewer source");
+  await page.evaluate(()=>window.actionFixture.cachedViewer(true));await chooseTopic("Alpha Remote <topic>");await ready();await files();
+  const draft=await composer.inputValue(),fileCaption=await caption().inputValue();await page.evaluate(scope=>window.actionFixture.crowdedComposer(scope,true),scope);
+  await page.waitForFunction(()=>document.querySelectorAll('.composer-outbox-list > li').length===12);const original=await snapshot();
+  try{
+    await bottom();assert.equal(await page.locator('img,audio,video').count(),0,"attachment metadata never auto-loads viewer bytes");assert.equal((await calls()).length,0);
+    const spoiler=row("spoiler");assert.equal(await spoiler.getByRole("button",{name:"Open saved media",exact:true}).count(),0);
+    await spoiler.getByRole("button",{name:"Reveal attachment details",exact:true}).click();assert.equal((await calls()).length,0,"reveal is metadata-only");
+    await spoiler.getByRole("button",{name:"Open saved media",exact:true}).waitFor();
+    if(await button("Pinned messages").count()){await button("Pinned messages").scrollIntoViewIfNeeded();await button("Pinned messages").click();
+      await page.locator('.pinned-panel').waitFor();assert.equal(await page.locator('.pinned-panel').getByRole("button",{name:"Open saved media",exact:true}).count(),0,"a remote preview has no media IO authority");
+      await page.locator('.pinned-panel').getByRole("button",{name:"Close panel",exact:true}).click();}
+    for(const [kind,tag] of [["image","img"],["audio","audio"],["video","video"]]){
+      await open(kind);await dialog().locator(tag).waitFor();
+      if(kind==="image")await page.waitForFunction(()=>{const image=document.querySelector('.cached-media-viewer img');return image&&image.complete&&image.naturalWidth===32;});
+      else await page.waitForFunction(tag=>{const player=document.querySelector('.cached-media-viewer '+tag);return player&&player.readyState>=1;},tag);
+      const source=await dialog().locator(tag).getAttribute('src');assert.match(source,/^blob:/,"only fixture-issued Blob source is used in Chromium UX");
+      const request=(await calls()).at(-1).params;assert.equal(request.thread.topicId,"forum-remote");assert.equal(request.selection.messageId,"viewer-"+kind);assert.match(request.selection.rowKey,/^2000[0-2]$/);
+      assert.equal(request.selection.ownerContext.accountId,"Alpha");assert.match(request.selection.ownerContext.contextToken,/^[a-f0-9]{32}$/);
+      assert.equal((await dialog().textContent()).includes("ch-media:"),false);assert.equal((await dialog().textContent()).includes("blob:"),false);assert.equal(await dialog().locator('script,iframe,a').count(),0);
+      if(kind!=="image"){assert.equal(await dialog().locator(tag).getAttribute('autoplay'),null);assert.equal(await dialog().locator(tag).evaluate(element=>element.controls&&element.paused),true,"native player controls do not autoplay");}
+      assert.deepEqual(await snapshot(),original);if(screenshotDir)await page.screenshot({path:join(screenshotDir,`cached-${kind}-synthetic-desktop.png`),fullPage:true});
+      const count=(await closes()).length;await close();await page.waitForFunction(count=>window.actionFixture.viewerCloses().length===count+1,count);assert.equal(await page.evaluate(()=>window.actionFixture.viewerLive()),0);
+    }
+    // A missing cache is a read error; it never enqueues Download or sends a draft.
+    const beforeMissing=(await calls()).length;await open("uncached");await dialog().getByText("This attachment is not saved here. Download it explicitly first, then open it again.",{exact:true}).waitFor();
+    assert.equal((await calls()).length,beforeMissing+1);assert.equal(await dialog().getByRole("button",{name:/Retry|Download|Save/}).count(),0);assert.equal(await dialog().locator('img,audio,video').count(),0);await close();
+    for(const mode of ["unsupported","malformed","decode"]){await page.evaluate(mode=>window.actionFixture.nextViewer(mode),mode);await open("image");
+      await dialog().getByRole("status").filter({hasText:mode==="unsupported"?"This saved media format, size or platform is unsupported.":mode==="decode"?"This saved file cannot be displayed or played by this app.":"Could not open this saved attachment."}).waitFor();
+      assert.equal(await dialog().locator('img,audio,video').count(),0);assert.equal(await page.evaluate(()=>window.actionFixture.viewerLive()),0);await close();}
+    // A closed modal cannot invent completion of its actual pending open.
+    await page.evaluate(()=>window.actionFixture.nextViewer("hold"));const heldBefore=(await calls()).length;await open("image");
+    await page.waitForFunction(count=>window.actionFixture.viewerCalls().length===count+1,heldBefore);await close();
+    await bottom();assert.equal(await openButton("audio").isDisabled(),true);assert.equal((await calls()).length,heldBefore+1);
+    await page.evaluate(()=>window.actionFixture.releaseViewer());await page.waitForFunction(()=>window.actionFixture.viewerLive()===0);
+    await page.waitForFunction(()=>[...document.querySelectorAll('[data-message-id="viewer-audio"] button')].some(button=>button.textContent==='Open saved media'&&!button.disabled));
+    assert.equal(await dialog().count(),0,"late valid reply is closed, never displayed or automatically reopened");
+    // Actual watch setup gates Open; disposing a held setup sends no request.
+    const beforeWatch=(await calls()).length;await page.evaluate(()=>window.actionFixture.subscriptionMode("hold"));await open("image");await dialog().getByText("Preparing the cached viewer…",{exact:true}).waitFor();
+    assert.equal((await calls()).length,beforeWatch);await page.keyboard.press("Escape");await dialog().waitFor({state:"hidden"});await page.evaluate(()=>window.actionFixture.releaseSubscriptions());assert.equal((await calls()).length,beforeWatch);
+    await page.evaluate(()=>window.actionFixture.subscriptionMode("error"));await open("image");await dialog().getByText("Could not watch the cached viewer. Close it and open the attachment again.",{exact:true}).waitFor();assert.equal((await calls()).length,beforeWatch);await close();await page.evaluate(()=>window.actionFixture.subscriptionMode("normal"));
+    // Unrelated message/locale/appearance and native stop/restart keep the same
+    // local media node/source; targeted metadata and hard reset revoke it.
+    await open("image");await dialog().locator('img').waitFor();const stable=await dialog().locator('img').getAttribute('src'),opens=(await calls()).length;
+    await page.evaluate(()=>window.actionFixture.viewerUnrelated("Alpha"));assert.equal(await dialog().locator('img').getAttribute('src'),stable);assert.equal((await calls()).length,opens);
+    await page.evaluate(()=>{window.actionFixture.accountPhase("Alpha","stopped");window.actionFixture.accountPhase("Alpha","running");});assert.equal(await dialog().locator('img').getAttribute('src'),stable);assert.equal((await calls()).length,opens);
+    await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"ru",theme:"sakura"}));await page.setViewportSize({width:375,height:667});
+    await dialog().getByRole("heading",{name:"Сохранённое вложение",exact:true}).waitFor();assert.equal(await dialog().locator('img').getAttribute('src'),stable);
+    await dialog().getByText("Literal <cached> image.fixture",{exact:true}).waitFor();assert.equal(await dialog().evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);
+    const closeRu=dialog().getByRole("button",{name:"Закрыть просмотр",exact:true});await closeRu.scrollIntoViewIfNeeded();await closeRu.focus();
+    assert.equal(await closeRu.evaluate(element=>{const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);return document.activeElement===element&&(hit===element||element.contains(hit));}),true);
+    if(screenshotDir)await page.screenshot({path:join(screenshotDir,"cached-image-synthetic-russian-375.png"),fullPage:true});await page.keyboard.press("Escape");await dialog().waitFor({state:"hidden"});
+    await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"en"}));await page.setViewportSize({width:1280,height:900});await ready();
+    // A new actual History owner proof revokes old bytes even when account,
+    // selected row and every visible attachment field stay identical.
+    await open("image");await dialog().locator('img').waitFor();const ownerOpens=(await calls()).length,ownerCloses=(await closes()).length;
+    await page.evaluate(()=>window.actionFixture.viewerReplaceOwner("Alpha"));
+    await dialog().getByText("This saved attachment changed. Close the viewer and open it again.",{exact:true}).waitFor();
+    assert.equal(await dialog().locator('img').count(),0);await page.waitForFunction(count=>window.actionFixture.viewerCloses().length===count+1,ownerCloses);
+    assert.equal((await calls()).length,ownerOpens,"new owner proof never automatically reopens the old selection");await close();
+    await ready();const beforeHeldOwner=(await calls()).length;await page.evaluate(()=>window.actionFixture.nextViewer("hold"));await open("image");
+    await page.waitForFunction(count=>window.actionFixture.viewerCalls().length===count+1,beforeHeldOwner);const heldOwnerCalls=beforeHeldOwner+1;
+    await page.evaluate(()=>window.actionFixture.viewerReplaceOwner("Alpha"));
+    await dialog().getByText("This saved attachment changed. Close the viewer and open it again.",{exact:true}).waitFor();
+    await page.evaluate(()=>window.actionFixture.releaseViewer());await page.waitForFunction(()=>window.actionFixture.viewerLive()===0);
+    assert.equal(await dialog().locator('img,audio,video').count(),0);assert.equal((await calls()).length,heldOwnerCalls,"late old-owner descriptor is closed rather than displayed");await close();
+    // Restore only the synthetic fixture's original proof, preserving all original
+    // composer assertions below; production never heals an old owner context.
+    await page.evaluate(()=>window.actionFixture.viewerReplaceOwner("Alpha",true));await ready();
+    await open("image");await dialog().locator('img').waitFor();await page.evaluate(()=>window.actionFixture.viewerTargetChanged("Alpha","viewer-image"));
+    await dialog().getByText("This saved attachment changed. Close the viewer and open it again.",{exact:true}).waitFor();assert.equal(await dialog().locator('img').count(),0);await close();
+    await open("audio");await dialog().locator('audio').waitFor();await page.evaluate(()=>window.actionFixture.viewerReset());
+    await dialog().getByText("The cached viewer is no longer available. Close it and open the attachment again.",{exact:true}).waitFor();assert.equal(await dialog().locator('audio').count(),0);await close();
+    await ready();await page.evaluate(()=>window.actionFixture.nextViewer("hold"));await open("video");const oldAccount=(await calls()).length;
+    await page.evaluate(()=>document.querySelector('[aria-label="Beta, Fixture, connected"]').click());await page.getByRole("button").filter({hasText:"Beta chat"}).click();
+    await page.evaluate(()=>window.actionFixture.releaseViewer());await page.waitForFunction(()=>window.actionFixture.viewerLive()===0);assert.equal(await dialog().count(),0);assert.equal((await calls()).length,oldAccount);
+    await button("Alpha, Fixture, connected").click();await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await ready();await files();
+    assert.deepEqual(await snapshot(),original);
+  }finally{
+    if(await dialog().count())await close();await page.evaluate(({scope,preferences})=>{window.actionFixture.releaseViewer();window.actionFixture.releaseSubscriptions();window.actionFixture.subscriptionMode("normal");
+      window.actionFixture.crowdedComposer(scope,false);window.actionFixture.cachedViewer(false);window.actionFixture.externalPreferences(preferences);},{scope,preferences});
+    await page.setViewportSize({width:1280,height:900});await page.waitForFunction(locale=>document.documentElement.lang===locale,preferences.locale);
+  }
+  assert.equal(await composer.inputValue(),draft);assert.equal(await caption().inputValue(),fileCaption);
+}

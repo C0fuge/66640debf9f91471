@@ -3,6 +3,22 @@ import type { MessageCatalog } from "./types";
 // Combined notices enumerate the controlled failure + recovery suffixes, so a
 // previously stored notice changes language without parsing native payloads.
 export const featureMessages = {
+  "Open saved media": {en:"Open saved media",ru:"Открыть сохранённое медиа"},
+  "Saved attachment": {en:"Saved attachment",ru:"Сохранённое вложение"},
+  "Saved image": {en:"Saved image",ru:"Сохранённое изображение"},
+  "Saved audio": {en:"Saved audio",ru:"Сохранённое аудио"},
+  "Saved video": {en:"Saved video",ru:"Сохранённое видео"},
+  "Close viewer": {en:"Close viewer",ru:"Закрыть просмотр"},
+  "Preparing the cached viewer…": {en:"Preparing the cached viewer…",ru:"Подготовка просмотра сохранённого файла…"},
+  "Opening saved attachment…": {en:"Opening saved attachment…",ru:"Открытие сохранённого вложения…"},
+  "This attachment is not saved here. Download it explicitly first, then open it again.": {en:"This attachment is not saved here. Download it explicitly first, then open it again.",ru:"Вложение не сохранено здесь. Сначала загрузите его вручную, затем откройте снова."},
+  "This saved attachment changed or the viewer is busy. Close and open it again.": {en:"This saved attachment changed or the viewer is busy. Close and open it again.",ru:"Сохранённое вложение изменилось или просмотр занят. Закройте окно и откройте снова."},
+  "This saved media format, size or platform is unsupported.": {en:"This saved media format, size or platform is unsupported.",ru:"Формат, размер сохранённого медиа или платформа не поддерживаются."},
+  "Could not open this saved attachment.": {en:"Could not open this saved attachment.",ru:"Не удалось открыть сохранённое вложение."},
+  "This saved file cannot be displayed or played by this app.": {en:"This saved file cannot be displayed or played by this app.",ru:"Приложение не может показать или воспроизвести этот сохранённый файл."},
+  "This saved attachment changed. Close the viewer and open it again.": {en:"This saved attachment changed. Close the viewer and open it again.",ru:"Сохранённое вложение изменилось. Закройте просмотр и откройте его снова."},
+  "The cached viewer is no longer available. Close it and open the attachment again.": {en:"The cached viewer is no longer available. Close it and open the attachment again.",ru:"Просмотр кэша больше недоступен. Закройте его и откройте вложение снова."},
+  "Could not watch the cached viewer. Close it and open the attachment again.": {en:"Could not watch the cached viewer. Close it and open the attachment again.",ru:"Не удалось отслеживать состояние просмотра. Закройте его и откройте вложение снова."},
   "Blocked users": {en:"Blocked users",ru:"Заблокированные пользователи"},
   "User actions": {en:"User actions",ru:"Действия с пользователем"},
   "Too many user actions are pending. Wait for them to finish.": {en:"Too many user actions are pending. Wait for them to finish.",ru:"Выполняется слишком много действий с пользователями. Дождитесь их завершения."},

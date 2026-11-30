@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { CachedMediaDescriptor,CoreClient,Message,ThreadKey } from "../src/core";
+import { cachedMediaFingerprint,cachedMediaOwnerChanged,cachedMediaTarget,cachedMediaToken,cachedMediaView,cachedMediaWork,validCachedMedia } from "../src/components/thread/cachedMedia";
+import { createNativeClient } from "../src/core/adapters/native";
+import { createClient } from "../src/core/adapters/client";
+const thread:ThreadKey={accountId:"owner",chatId:"chat",topicId:null},owner={accountId:"owner",sessionId:"a".repeat(32),contextToken:"b".repeat(32)};
+const message:Message={rowKey:"1",messageId:"message",topicId:"topic",direction:"in",senderName:"Sender",sentAt:"0",text:"Literal <caption>",entities:[],mediaKind:"photo",
+  attachment:{kind:"photo",name:"Literal <image>.png",mime:"image/png",bytes:"5",width:1,height:1,durationSeconds:null,hasSpoiler:false},edited:false,deleted:false,delivery:null,replyTo:null};
+const target=()=>cachedMediaTarget(thread,message,owner)!,descriptor=(kind:"image"|"audio"|"video"="image"):CachedMediaDescriptor=>({sessionId:"c".repeat(32),kind,mime:kind==="image"?"image/png":kind==="audio"?"audio/wav":"video/webm",byteLength:"5"});
+const core=(values:Partial<CoreClient>)=>({cachedMediaUrl:(id:string)=>`ch-media://localhost/${id}`,...values}) as CoreClient;
+
+test("cached viewer requires an actual positive cached row and original History selection, preserving parent scope",()=>{
+  assert.deepEqual(target().thread,thread);assert.deepEqual(target().selection,{messageId:"message",rowKey:"1",ownerContext:owner});
+  for(const changed of [{...message,deleted:true},{...message,messageId:"local:echo"},{...message,rowKey:"0"},{...message,rowKey:"01"},
+    {...message,rowKey:"9223372036854775808"},{...message,delivery:"sending"},{...message,delivery:"failed"},{...message,attachment:null,mediaKind:null}])assert.equal(cachedMediaTarget(thread,changed,owner),null);
+  assert.equal(cachedMediaTarget(thread,message,null),null);assert.equal(cachedMediaTarget(thread,message,{...owner,accountId:"other"}),null);
+  assert.equal(cachedMediaTarget({...thread,topicId:"foreign"},message,owner),null);
+});
+test("descriptor admits only finite exact MIME/category/actual size observations, never a URL/path",()=>{
+  for(const kind of ["image","audio","video"] as const)assert.equal(validCachedMedia(descriptor(kind)),true);
+  assert.equal(validCachedMedia({...descriptor(),byteLength:"67108864"}),true);
+  for(const value of [{...descriptor(),sessionId:"../path"},{...descriptor(),sessionId:"A".repeat(32)},{...descriptor(),sessionId:"c".repeat(31)},
+    {...descriptor(),mime:"image/svg+xml"},{...descriptor(),mime:"image/png; charset=utf-8"},{...descriptor(),kind:"audio"},{...descriptor(),byteLength:"0"},
+    {...descriptor(),byteLength:"01"},{...descriptor(),byteLength:"67108865"},{...descriptor(),url:"file:///private"}])assert.equal(validCachedMedia(value),false);
+});
+test("native URL hook has exactly one fixed token route; plain client has no viewer source",()=>{
+  const native=createNativeClient();assert.equal(native.cachedMediaUrl("c".repeat(32)),"ch-media://localhost/"+"c".repeat(32));
+  for(const token of ["c".repeat(32)+"?x","c".repeat(32)+"#x","%63".repeat(32),"C".repeat(32),"../private","localhost/"+"c".repeat(32)]){
+    assert.equal(cachedMediaToken(token),false);assert.throws(()=>native.cachedMediaUrl(token));}
+  assert.equal(createClient(async()=>({ok:true,value:null}),async()=>()=>{}).cachedMediaUrl,undefined);
+});
+test("open is one exact read, source is adapter-local, and invalidation requests idempotent native close",async()=>{
+  const calls:unknown[]=[],closed:string[]=[];const client=core({openCachedMedia:async params=>{calls.push(params);return descriptor();},closeCachedMedia:async({sessionId})=>{closed.push(sessionId);return null;}});
+  const viewer=cachedMediaView(client,target());await viewer.open(()=>true);assert.deepEqual(calls,[{thread,selection:target().selection}]);
+  assert.equal(viewer.snapshot().source,"ch-media://localhost/"+"c".repeat(32));viewer.invalidate();assert.equal(viewer.snapshot().source,null);assert.equal(closed.length,1);viewer.invalidate();assert.equal(closed.length,1);
+});
+test("close/account switch cannot release a held actual open; late descriptor is closed instead of displayed",async()=>{
+  let complete!:(value:CachedMediaDescriptor)=>void,calls=0;const closed:string[]=[];
+  const client=core({openCachedMedia:()=>{++calls;return new Promise(resolve=>{complete=resolve;});},closeCachedMedia:async({sessionId})=>{closed.push(sessionId);return null;}});
+  const old=cachedMediaView(client,target()),pending=old.open(()=>true);old.invalidate();
+  const replacement=cachedMediaView(client,target());await replacement.open(()=>true);assert.equal(calls,1);assert.equal(cachedMediaWork(client).busy(),true);
+  complete(descriptor());await pending;assert.equal(old.snapshot().source,null);assert.equal(replacement.snapshot().source,null);assert.deepEqual(closed,["c".repeat(32)]);assert.equal(cachedMediaWork(client).busy(),false);
+});
+test("malformed/unsafe source closes the allocated descriptor and never assigns plugin URLs",async()=>{
+  for(const mode of ["malformed","external","file","wrongToken"]){let closed=0;const client=core({openCachedMedia:async()=>mode==="malformed"?{...descriptor(),mime:"image/svg+xml"}:descriptor(),
+    closeCachedMedia:async()=>{++closed;return null;},cachedMediaUrl:()=>mode==="external"?"https://outside.invalid/image":mode==="file"?"file:///private":"ch-media://localhost/"+"d".repeat(32)});
+    const viewer=cachedMediaView(client,target());await viewer.open(()=>true);assert.equal(viewer.snapshot().source,null);assert.equal(closed,1);assert.ok(viewer.snapshot().notice);
+  }
+});
+test("missing/unsupported/read failure has no auto retry/download or physical-write unknown claim",async()=>{
+  for(const code of ["not_found","unsupported","unavailable","conflict"]){let calls=0;const viewer=cachedMediaView(core({openCachedMedia:async()=>{++calls;throw {code,private:"secret"};}}),target());
+    await viewer.open(()=>true);assert.equal(calls,1);assert.equal(viewer.snapshot().source,null);assert.doesNotMatch(viewer.snapshot().notice,/secret|Outcome unknown|accepted/);
+  }
+});
+test("decoder failure clears source and requests closure without reopening or rewriting media metadata",async()=>{
+  let opens=0,closes=0;const viewer=cachedMediaView(core({openCachedMedia:async()=>{++opens;return descriptor();},closeCachedMedia:async()=>{++closes;return null;}}),target());
+  await viewer.open(()=>true);viewer.decodeFailed();assert.equal(viewer.snapshot().source,null);assert.equal(closes,1);assert.equal(opens,1);assert.match(viewer.snapshot().notice,/cannot be displayed/);
+});
+test("unrelated text/read-tick/name changes preserve target, actual attachment/delete changes revoke it",()=>{
+  const original=cachedMediaFingerprint(message);assert.equal(cachedMediaFingerprint({...message,text:"updated",edited:true,delivery:"read",senderName:"Renamed"}),original);
+  assert.notEqual(cachedMediaFingerprint({...message,deleted:true}),original);assert.notEqual(cachedMediaFingerprint({...message,attachment:{...message.attachment!,bytes:"6"}}),original);
+});
+test("viewer JSON operations are reads on both success and lost transport",async()=>{
+  const requests:unknown[]=[];const native=createNativeClient(async(_,args)=>{requests.push(args.request);return {ok:true,value:null};});
+  await native.openCachedMedia({thread,selection:target().selection});await native.closeCachedMedia({sessionId:"c".repeat(32)});
+  assert.deepEqual(requests.map(value=>(value as {method:string}).method),["openCachedMedia","closeCachedMedia"]);
+  const lost=createNativeClient(async()=>{throw Error("lost read");});await assert.rejects(lost.openCachedMedia({thread,selection:target().selection}),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);
+  await assert.rejects(lost.closeCachedMedia({sessionId:"c".repeat(32)}),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);
+});
+
+
+test("only an observed non-null different History owner revokes equal-label cached media",()=>{
+  const original=target();
+  for(const observed of [null,undefined,owner,{...owner}])assert.equal(cachedMediaOwnerChanged(original,observed),false);
+  for(const observed of [{...owner,accountId:"replaced"},{...owner,sessionId:"d".repeat(32)},{...owner,contextToken:"e".repeat(32)}]){
+    assert.equal(cachedMediaOwnerChanged(original,observed),true);
+    assert.equal(original.fingerprint,cachedMediaFingerprint(message),"visible row fields deliberately stay identical");
+  }
+});
+
+test("observed new owner clears an already displayed source without another open",async()=>{
+  const closed:string[]=[];let opens=0;const original=target();
+  const viewer=cachedMediaView(core({openCachedMedia:async()=>{++opens;return descriptor();},closeCachedMedia:async({sessionId})=>{closed.push(sessionId);return null;}}),original);
+  await viewer.open(()=>true);assert.ok(viewer.snapshot().source);
+  if(cachedMediaOwnerChanged(original,{...owner,contextToken:"d".repeat(32)}))viewer.invalidate();
+  assert.equal(viewer.snapshot().source,null);assert.deepEqual(closed,[descriptor().sessionId]);assert.equal(opens,1);
+});
+
+test("same-row held open cannot display after a newly observed owner proof",async()=>{
+  let finish!:(value:CachedMediaDescriptor)=>void;const closed:string[]=[];const original=target();let observed={...owner};
+  const viewer=cachedMediaView(core({openCachedMedia:()=>new Promise(resolve=>{finish=resolve;}),closeCachedMedia:async({sessionId})=>{closed.push(sessionId);return null;}}),original);
+  const pending=viewer.open(()=>!cachedMediaOwnerChanged(original,observed));observed={...owner,contextToken:"e".repeat(32)};
+  if(cachedMediaOwnerChanged(original,observed))viewer.invalidate();
+  finish(descriptor());await pending;assert.equal(viewer.snapshot().source,null);assert.deepEqual(closed,[descriptor().sessionId]);
+});

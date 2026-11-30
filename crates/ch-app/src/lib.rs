@@ -11,6 +11,11 @@ mod pinned;
 mod preferences;
 pub use preferences::NativeDialogLocale;
 mod cache_file;
+mod cache_read;
+mod cached_media;
+pub use cached_media::{CachedMediaRequest,CachedMediaResponse};
+#[cfg(all(target_os="linux",feature="native-media-smoke"))]
+pub use cached_media::CachedMediaSmokeAsset;
 mod save_file;
 mod media;
 pub use media::{SaveDialog, SaveDialogCallback, SaveDialogError};
@@ -53,6 +58,7 @@ use wire::{Failure, Request};
 pub struct App {
     core: Arc<Core>,
     media: Arc<media::MediaJobs>,
+    cached_media: Arc<cached_media::Service>,
     ingress: Arc<ingress::Service>,
     reactions: Arc<reactions::Service>,
     chat_flags: Arc<chat_flags::Service>,
@@ -168,6 +174,7 @@ impl App {
         let stop = CancellationToken::new();
         let db = Arc::new(Mutex::new(db));
         let media = media::MediaJobs::new(core.clone(), db.clone(), changes.clone(), directory.clone())?;
+        let cached_media=cached_media::Service::new(core.clone(),db.clone(),directory.clone());
         let reactions = Arc::new(reactions::Service::new()?);
         let ingress = ingress::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone()).await?;
         let chat_flags = Arc::new(chat_flags::Service::new()?);
@@ -194,6 +201,7 @@ impl App {
             preferences,
             ingress,
             media,
+            cached_media,
             reactions,
             chat_flags,
             history,
@@ -246,12 +254,14 @@ impl App {
             self.stop.cancel();
             self.ingress.close();
             self.media.close();
+            self.cached_media.close();
             self.reactions.close();
             self.chat_flags.close();
             self.history.close();
             self.text_admissions.close();
             self.pinned.close();
             self.preferences.close();
+            let cached_media=self.cached_media.clone();
             let pinned=self.pinned.clone();
             let preferences=self.preferences.clone();
             let text_admissions = self.text_admissions.clone();
@@ -265,6 +275,7 @@ impl App {
                 let _directory = directory;
                 ingress.drain().await;
                 text_admissions.drain().await;
+                cached_media.drain().await;
                 pinned.drain().await;
                 preferences.drain().await;
                 history.drain().await;

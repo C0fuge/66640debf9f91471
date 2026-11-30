@@ -6,6 +6,7 @@ import { checkCachedSearch } from "./cachedSearchChecks.mjs";
 import { checkTopicManagement } from "./topicManagementChecks.mjs";
 import { checkPreviewNavigation } from "./previewNavigationChecks.mjs";
 import { checkUserControls } from "./userControlsChecks.mjs";
+import { checkCachedMedia } from "./cachedMediaChecks.mjs";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -736,6 +737,7 @@ try {
   await checkPreviewNavigation({page,screenshotDir,chooseTopic,showFiles});
   await checkTopicManagement({page,screenshotDir,showFiles,chooseTopic});
   await checkUserControls({page,screenshotDir,chooseTopic});
+  await checkCachedMedia({page,screenshotDir,chooseTopic});
   assert.deepEqual(errors, []);
   console.log("Message actions passed Chromium checks.");
 } catch (error) {

@@ -136,6 +136,11 @@ impl App {
                 context,
             } => self.pinned.search_cache(thread,query,offset,limit,utc_offset_minutes,context).await,
             Request::OpenCachedMessage {thread,message_id,limit,context}=>self.pinned.open_cached(thread,message_id,limit,context).await,
+            Request::OpenCachedMedia {thread,selection}=>{
+                let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
+                self.cached_media.open(thread,selection,owner).await
+            },
+            Request::CloseCachedMedia {session_id}=>self.cached_media.close_session(&session_id),
             Request::EnqueueText { thread, text, entities, reply_to } => self.enqueue_text(thread,text,entities,reply_to).await,
             Request::SearchMedia {thread,kind,query,limit,cursor}=>self.pinned.search_media(thread,kind,query,limit,cursor).await,
             Request::ListChatTopics {thread,source,limit,cursor}=>self.pinned.topics(thread,source,limit,cursor).await,

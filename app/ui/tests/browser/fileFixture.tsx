@@ -25,6 +25,8 @@ function chat(accountId: string): ChatSummary {
 }
 const unused = async () => { throw { code: "unsupported" }; };
 const client: CoreClient = {
+  openCachedMedia: async () => { throw Error("Unexpected cached-media fixture read"); },
+  closeCachedMedia: async () => { throw Error("Unexpected cached-media fixture close"); },
   listCommonChats: async () => { throw Error("Unexpected common-chat fixture read"); },
   listBlockedUsers: async () => { throw Error("Unexpected blocked-user fixture read"); },
   setUserBlocked: async () => { throw Error("Unexpected blocked-user fixture write"); },

@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
 import { defaultPreferencesView } from "../../src/preferences/model";
 import { draftFor, replySelection } from "../../src/components/composer/drafts";
-import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView } from "../../src/core";
+import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor } from "../../src/core";
 import "../../src/styles.css";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
@@ -103,11 +103,40 @@ let previewNavigationEnabled=false,previewCounter=0,nextPreviewProof:"normal"|"m
 type SavedCapability=NonNullable<PluginSummary["capabilities"]>[string]|undefined;
 let originalPreviewCapabilities:{pins:SavedCapability;media:SavedCapability}|null=null;
 function cachedRows(thread:ThreadKey){return records.get(thread.accountId)!.filter(row=>thread.topicId===null||row.topicId===thread.topicId);}
+const viewerOwnerTokens=new Map<string,string>();let viewerOwnerSerial=0;
+function historyOwner(accountId:string){return {accountId,sessionId:"a".repeat(32),contextToken:viewerOwnerTokens.get(accountId)??(accountId==="Alpha"?"b":"c").repeat(32)};}
 function actualHistory(thread:ThreadKey,rows:Message[],target:string|null=null):HistoryPage {
   return {target,items:structuredClone(rows).map(message=>({kind:"message" as const,message})),moreOlder:target!==null,moreNewer:target!==null,
-    ownerContext:{accountId:thread.accountId,sessionId:"a".repeat(32),contextToken:(thread.accountId==="Alpha"?"b":"c").repeat(32)}};
+    ownerContext:historyOwner(thread.accountId)};
 }
 const records = new Map<string, Message[]>();
+let viewerEnabled=false,viewerSerial=0,nextViewer:"normal"|"hold"|"missing"|"unsupported"|"malformed"|"decode"="normal",releaseViewer:(()=>void)|undefined;
+let viewerOriginal:Map<string,Message[]>|null=null;
+const viewerCalls:CoreRequest[]=[],viewerCloses:string[]=[];
+const viewerSources=new Map<string,{url:string;kind:CachedMediaDescriptor["kind"]}>(),viewerAssets=new Map<string,Promise<Blob>>();
+// Deliberately synthetic browser assets. They exercise renderer UX only, not
+// App CacheFile/FD containment, native protocol transport or WebKit codecs.
+function syntheticViewerAsset(kind:CachedMediaDescriptor["kind"]):Promise<Blob>{
+  let existing=viewerAssets.get(kind);if(existing)return existing;
+  existing=(async()=>{
+    if(kind==="audio"){
+      const buffer=new ArrayBuffer(44+16000),view=new DataView(buffer),write=(offset:number,value:string)=>{for(let index=0;index<value.length;++index)view.setUint8(offset+index,value.charCodeAt(index));};
+      write(0,"RIFF");view.setUint32(4,buffer.byteLength-8,true);write(8,"WAVEfmt ");view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true);
+      view.setUint32(24,8000,true);view.setUint32(28,16000,true);view.setUint16(32,2,true);view.setUint16(34,16,true);write(36,"data");view.setUint32(40,16000,true);
+      return new Blob([buffer],{type:"audio/wav"});
+    }
+    const canvas=document.createElement("canvas");canvas.width=32;canvas.height=24;const context=canvas.getContext("2d")!;
+    context.fillStyle="#40a7e3";context.fillRect(0,0,32,24);
+    if(kind==="image")return await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(Error("synthetic PNG failed")),"image/png"));
+    return await new Promise<Blob>((resolve,reject)=>{
+      const stream=canvas.captureStream(10),recorder=new MediaRecorder(stream,{mimeType:"video/webm;codecs=vp8"}),chunks:Blob[]=[];
+      let frame=0;const timer=setInterval(()=>{context.fillStyle=++frame%2?"#52b440":"#40a7e3";context.fillRect(0,0,32,24);},50);
+      const stop=()=>{clearInterval(timer);stream.getTracks().forEach(track=>track.stop());};
+      recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data);};recorder.onerror=()=>{stop();reject(Error("synthetic WebM failed"));};
+      recorder.onstop=()=>{stop();resolve(new Blob(chunks,{type:"video/webm"}));};recorder.start();setTimeout(()=>{if(recorder.state!=="inactive")recorder.stop();},300);
+    });
+  })();viewerAssets.set(kind,existing);return existing;
+}
 let contrastOriginal: Message[] | null = null;
 for (const account of accounts) {
   records.set(account.accountId, [
@@ -186,6 +215,19 @@ async function topicMutation(request:CoreRequest,effect:()=>TopicSummary):Promis
   }finally{topicMutationBusy.delete(key);}
 }
 const client: CoreClient = {
+  openCachedMedia:async params=>{
+    viewerCalls.push(structuredClone({method:"openCachedMedia",params}));const row=cachedRows(params.thread).find(item=>item.messageId===params.selection.messageId&&item.rowKey===params.selection.rowKey);
+    if(!viewerEnabled||!row||row.deleted||row.messageId.startsWith("local:")||params.selection.ownerContext.accountId!==params.thread.accountId||params.selection.ownerContext.sessionId!=="a".repeat(32)
+      ||params.selection.ownerContext.contextToken!==historyOwner(params.thread.accountId).contextToken)throw {code:"conflict"};
+    const mode=nextViewer;nextViewer="normal";if(mode==="missing"||row.messageId==="viewer-uncached")throw {code:"not_found",reason:"notCached"};if(mode==="unsupported")throw {code:"unsupported"};
+    if(viewerSources.size>=2)throw {code:"conflict"};
+    const kind:CachedMediaDescriptor["kind"]=row.mediaKind==="voice"?"audio":row.mediaKind==="video"?"video":"image";
+    const blob=mode==="decode"?new Blob([new Uint8Array([137,80,78,71,13,10,26,10])],{type:"image/png"}):await syntheticViewerAsset(kind);
+    const sessionId=(++viewerSerial).toString(16).padStart(32,"0"),url=URL.createObjectURL(blob);viewerSources.set(sessionId,{url,kind});
+    const value:CachedMediaDescriptor={sessionId,kind,mime:kind==="image"?"image/png":kind==="audio"?"audio/wav":"video/webm",byteLength:String(blob.size)};
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseViewer=resolve;});if(mode==="malformed")value.mime="image/svg+xml";return value;
+  },
+  closeCachedMedia:async({sessionId})=>{viewerCloses.push(sessionId);const source=viewerSources.get(sessionId);if(source){viewerSources.delete(sessionId);URL.revokeObjectURL(source.url);}return null;},
   listCommonChats:async params=>{
     commonCalls.push(structuredClone({method:"listCommonChats",params}));const context=controlContext(params.accountId,params.userContext),mode=nextCommon;nextCommon="normal";
     if(!userControlsEnabled||context.source!=="profile"||params.limit!==32)throw {code:"invalid_request"};
@@ -371,7 +413,7 @@ const client: CoreClient = {
     if(cachedSearchEnabled)return actualHistory(thread,cachedRows(thread).slice(-params.limit));
     const rows=forums.has(thread.accountId)&&thread.topicId!==null?records.get(thread.accountId)!.filter(row=>row.topicId===thread.topicId):records.get(thread.accountId)!;
     return { items: structuredClone(rows).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false,
-      ownerContext: {accountId:thread.accountId,sessionId:"a".repeat(32),contextToken:(thread.accountId==="Alpha"?"b":"c").repeat(32)} };
+      ownerContext:historyOwner(thread.accountId) };
   },
   listOutbox: async ({thread}) => structuredClone(crowdedOutbox.filter(item => JSON.stringify(item.thread) === JSON.stringify(thread))),
   editText: params => mutate({ method: "editText", params }, () => {
@@ -438,6 +480,26 @@ const client: CoreClient = {
   getSettings: unused, saveSettings: unused, getAuthStep: unused, beginAuth: unused, submitAuth: unused, cancelAuth: unused,
 };
 Object.assign(window, { actionFixture: {
+  cachedViewer(enabled:boolean){viewerEnabled=enabled;
+    if(enabled&&!viewerOriginal){viewerOriginal=new Map([...records].map(([id,rows])=>[id,structuredClone(rows)]));
+      for(const accountId of ["Alpha","Beta"])for(const [index,id] of ["image","audio","video","spoiler","uncached"].entries())records.get(accountId)!.push({rowKey:String(20000+index),messageId:"viewer-"+id,
+        topicId:"forum-remote",direction:index%2?"out":"in",sentAt:String(2000+index),senderName:"Synthetic media sender",text:"Synthetic cached "+id+" caption",entities:[],
+        mediaKind:id==="audio"?"voice":id==="video"?"video":"photo",attachment:{kind:id==="audio"?"voice":id==="video"?"video":"photo",
+          name:"Literal <cached> "+id+".fixture",mime:id==="audio"?"audio/wav":id==="video"?"video/webm":"image/png",bytes:"100",width:null,height:null,durationSeconds:null,hasSpoiler:id==="spoiler"},
+        edited:false,deleted:false,delivery:null,replyTo:null});
+      client.cachedMediaUrl=sessionId=>{if(!/^[a-f0-9]{32}$/.test(sessionId))throw {code:"invalid_request"};const source=viewerSources.get(sessionId);if(!source)throw {code:"not_found"};return source.url;};
+    }
+    if(!enabled){delete client.cachedMediaUrl;viewerOwnerTokens.clear();if(viewerOriginal){for(const [id,rows] of viewerOriginal)records.set(id,rows);viewerOriginal=null;}
+      for(const source of viewerSources.values())URL.revokeObjectURL(source.url);viewerSources.clear();}
+    publish("Alpha");publish("Beta");
+  },
+  viewerCalls:()=>viewerCalls,viewerCloses:()=>viewerCloses,viewerLive:()=>viewerSources.size,
+  nextViewer(mode:typeof nextViewer){nextViewer=mode;},releaseViewer(){releaseViewer?.();releaseViewer=undefined;},
+  viewerTargetChanged(accountId:string,id:string,remove=false){const row=records.get(accountId)!.find(message=>message.messageId===id)!;
+    if(remove)row.deleted=true;else row.attachment={...row.attachment!,name:"Changed literal <file>.fixture"};publish(accountId);},
+  viewerUnrelated(accountId:string){const row=records.get(accountId)!.find(message=>message.messageId==="viewer-image")!;row.text="Unrelated text edit while media remains identical";row.edited=true;publish(accountId);},
+  viewerReset(){listeners.forEach(listener=>listener({kind:"reset"}));},
+  viewerReplaceOwner(accountId:string,restore=false){if(restore)viewerOwnerTokens.delete(accountId);else viewerOwnerTokens.set(accountId,(65536+(++viewerOwnerSerial)).toString(16).padStart(32,"0"));publish(accountId);},
   userControls(enabled:boolean){userControlsEnabled=enabled;userContexts.clear();controlsProfileMode="normal";
     if(enabled&&!originalUserCapabilities){originalUserCapabilities={};for(const key of ["profile","contacts.info","common_chats","blocked"]){originalUserCapabilities[key]=plugin.capabilities![key];plugin.capabilities![key]=true;}}
     if(!enabled&&originalUserCapabilities){for(const [key,value] of Object.entries(originalUserCapabilities)){if(value===undefined)delete plugin.capabilities![key];else plugin.capabilities![key]=value;}originalUserCapabilities=null;}
