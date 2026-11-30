@@ -34,6 +34,7 @@ export function CachedSearchPanel({ client, thread, visible, historyBusy, beginN
     if (page && currentNavigation()) opened(page);
   }
   return <section className="cached-search-panel" aria-labelledby={heading}>
+    <div className="cached-search-body" tabIndex={0} aria-label={t("Saved message results")}>
     <div className="cached-search-heading"><h3 id={heading}>{t("Search saved messages")}</h3>
       <button type="button" onClick={() => { clearHighlight(); close(); }}>{t("Close search")}</button></div>
     <p className="thread-secondary">{t("Only saved messages in this conversation are searched. The cache may be incomplete.")}</p>
@@ -57,8 +58,11 @@ export function CachedSearchPanel({ client, thread, visible, historyBusy, beginN
           <span>{t("Open saved message")}</span>
         </button>
       </li>)}</ul>
+    </div>
+    <div className="cached-search-footer">
     {state.more && <button type="button" disabled={disabled || state.stale} onClick={() => void current?.read(false)}>{t("Load more saved messages")}</button>}
     {state.capped ? <p>{t("Review limit reached. More saved messages may match; narrow the query or search again.")}</p>
       : state.loaded && !state.stale && !state.more && <p>{t("End of current saved-message results.")}</p>}
+    </div>
   </section>;
 }

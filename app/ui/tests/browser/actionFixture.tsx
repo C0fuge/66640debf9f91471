@@ -2,7 +2,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
 import { defaultPreferencesView } from "../../src/preferences/model";
-import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage } from "../../src/core";
+import { draftFor, replySelection } from "../../src/components/composer/drafts";
+import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem } from "../../src/core";
 import "../../src/styles.css";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
@@ -60,6 +61,7 @@ let releasePinned: (() => void) | undefined;
 let next: "normal" | "unknown" | "hold" = "normal";
 let release: (() => void) | undefined;
 let historyAvailable = true;
+let crowdedOutbox: OutboxItem[] = [], restoreCrowdedComposer: (() => void) | null = null;
 const cachedSearchCalls:CoreRequest[]=[],cachedOpenCalls:CoreRequest[]=[],cachedHistoryCalls:CoreRequest[]=[];
 let cachedSearchEnabled=false,searchCounter=0;
 let nextCachedSearch:"normal"|"hold"|"error"|"foreign"|"malformed"|"missingContext"="normal",releaseCachedSearch:(()=>void)|undefined;
@@ -256,7 +258,7 @@ const client: CoreClient = {
     return { items: structuredClone(rows).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false,
       ownerContext: {accountId:thread.accountId,sessionId:"a".repeat(32),contextToken:(thread.accountId==="Alpha"?"b":"c").repeat(32)} };
   },
-  listOutbox: async () => [],
+  listOutbox: async ({thread}) => structuredClone(crowdedOutbox.filter(item => JSON.stringify(item.thread) === JSON.stringify(thread))),
   editText: params => mutate({ method: "editText", params }, () => {
     const message = target(params.thread, params.messageId); message.text = params.text; message.entities = params.entities; message.edited = true;
   }),
@@ -291,7 +293,7 @@ const client: CoreClient = {
     const rows=params.query==="missing"?[]:cachedRows(params.thread).filter(row=>row.messageId.startsWith("cached-")).slice().reverse();
     const selected=rows.slice(params.offset,params.offset+32);
     for(const row of selected)context.targets.set(row.messageId,row.rowKey);
-    const result:SearchPage={hits:selected.map(row=>{const snippet="Saved hit "+row.messageId+" 😀 <script>";return {
+    const result:SearchPage={hits:selected.map(row=>{const snippet="Saved hit "+row.messageId+" 😀 <script>"+(params.query.includes("long")?" Long observed snippet with literal <content>".repeat(16):"");return {
       thread:{...params.thread,topicId:row.topicId},messageId:row.messageId,sentAt:row.sentAt,snippet,snippetHighlights:[{offset:snippet.indexOf("😀"),length:2}]};}),
       nextOffset:params.offset+32<rows.length&&params.offset<224?params.offset+32:null,context:token,invalidFilters:params.query.includes("before:bad")?["before:bad"]:[]};
     context.offset=params.offset+32;
@@ -320,6 +322,19 @@ const client: CoreClient = {
   getSettings: unused, saveSettings: unused, getAuthStep: unused, beginAuth: unused, submitAuth: unused, cancelAuth: unused,
 };
 Object.assign(window, { actionFixture: {
+  crowdedComposer(thread:ThreadKey,enabled:boolean){
+    if(!enabled){restoreCrowdedComposer?.();return;}
+    if(restoreCrowdedComposer)throw Error("Crowded composer fixture already active");
+    const entry=draftFor(client,thread),original=structuredClone(entry.snapshot()),outbox=structuredClone(crowdedOutbox);
+    const message=cachedRows(thread).find(row=>row.topicId===thread.topicId&&!row.deleted&&!row.messageId.startsWith("local:"))!;
+    const reply=replySelection(thread,message,actualHistory(thread,[message]).ownerContext);
+    if(!reply)throw Error("Expected an actual cached reply source");
+    restoreCrowdedComposer=()=>{entry.update(original);crowdedOutbox=outbox;restoreCrowdedComposer=null;publish(thread.accountId);};
+    crowdedOutbox=Array.from({length:12},(_,index)=>({thread:structuredClone(thread),id:"crowded-file-"+index,kind:"sendFile" as const,state:"failed" as const,
+      doneBytes:"4",totalBytes:"8",outcomeUnknown:true,echoRowKey:null,nextAttemptAt:null}));
+    entry.update({text:Array.from({length:32},(_,index)=>"Long preserved draft line "+index+" <literal> 😀").join("\n"),reply,
+      uncertain:"review",pending:false,error:null,outboxPhase:null});publish(thread.accountId);
+  },
   cachedSearchCalls:()=>cachedSearchCalls,cachedOpenCalls:()=>cachedOpenCalls,cachedHistoryCalls:()=>cachedHistoryCalls,
   nextCachedSearch(mode:typeof nextCachedSearch){nextCachedSearch=mode;},releaseCachedSearch(){releaseCachedSearch?.();releaseCachedSearch=undefined;},
   nextCachedOpen(mode:typeof nextCachedOpen){nextCachedOpen=mode;},releaseCachedOpen(){releaseCachedOpen?.();releaseCachedOpen=undefined;},

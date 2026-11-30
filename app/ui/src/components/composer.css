@@ -78,3 +78,10 @@
 .composer-reply > div { min-width: 0; overflow-wrap: anywhere; }
 
 .composer-warning { color: var(--warning-text); }
+
+/* Search, history and an expanded composer share the actual column height.
+   Keep every group at its natural size and scroll the outer composer, including
+   when outbox, recovery notice, reply and a long draft are all present. */
+.thread-column:has(.cached-search-panel) > .thread-composer { display: flex; flex-direction: column; min-height: 0; max-height: 40%; overflow: auto; }
+.thread-column:has(.cached-search-panel) > .thread-composer > * { flex-shrink: 0; }
+@media (max-height: 720px) { .thread-column:has(.cached-search-panel) > .thread-composer { max-height: 30%; } }

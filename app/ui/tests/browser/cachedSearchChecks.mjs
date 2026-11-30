@@ -17,6 +17,25 @@ export async function checkCachedSearch({ page, screenshotDir, chooseTopic, show
   const searches = () => page.evaluate(() => window.actionFixture.cachedSearchCalls());
   const opens = () => page.evaluate(() => window.actionFixture.cachedOpenCalls());
   const histories = () => page.evaluate(() => window.actionFixture.cachedHistoryCalls());
+  async function checkContainedLayout(label) {
+    const geometry = await panel().evaluate(element => {
+      const panel = element.getBoundingClientRect(), pane = element.closest('.thread-pane').getBoundingClientRect();
+      const composer = element.closest('.thread-column').querySelector('.thread-composer').getBoundingClientRect();
+      const body = element.querySelector('.cached-search-body'), pager = element.querySelector('.cached-search-footer button');
+      const bodyStyle = getComputedStyle(body);
+      const paging = pager.getBoundingClientRect(), hit = document.elementFromPoint(paging.x + paging.width / 2, paging.y + paging.height / 2);
+      return { panelBottom: panel.bottom, paneBottom: pane.bottom, composerTop: composer.top, pagingBottom: paging.bottom,
+        hit: hit === pager || pager.contains(hit), bodyHeight: body.clientHeight - Number.parseFloat(bodyStyle.paddingTop) - Number.parseFloat(bodyStyle.paddingBottom), bodyScrolls: body.scrollHeight > body.clientHeight,
+        historyHeight: element.closest('.thread-pane').querySelector('.thread-stage').getBoundingClientRect().height };
+    });
+    assert.ok(geometry.panelBottom <= geometry.paneBottom + 1 && geometry.panelBottom <= geometry.composerTop + 1, `${label}: search stays inside its actual history allocation`);
+    assert.ok(geometry.pagingBottom <= geometry.panelBottom + 1 && geometry.hit, `${label}: actual pager is visible and receives pointer events`);
+    assert.ok(geometry.bodyHeight > 20 && geometry.bodyScrolls, `${label}: results have a nonzero independent scroll viewport`);
+    assert.ok(geometry.historyHeight >= 79, `${label}: search does not erase the ordinary history viewport`);
+    const body = panel().locator('.cached-search-body'); await body.focus(); await page.keyboard.press("End");
+    assert.ok(await body.evaluate(element => element.scrollTop) > 0, `${label}: keyboard scroll reaches results without moving the pager under the composer`);
+    assert.equal(await page.locator('.composer-file-toolbar .composer-disclosure').getAttribute('aria-expanded'), "true", `${label}: file composer remains expanded`);
+  }
   const ready = () => page.waitForFunction(() => {
     const button = document.querySelector('.cached-search-form button'); return button && !button.disabled;
   });
@@ -42,6 +61,7 @@ export async function checkCachedSearch({ page, screenshotDir, chooseTopic, show
   const firstSearch = (await searches()).at(-1).params;
   assert.equal(firstSearch.context, null); assert.equal(firstSearch.offset, 0); assert.equal(firstSearch.limit, 32);
   assert.equal(firstSearch.thread.topicId, "forum-remote");
+  await checkContainedLayout("desktop with prepared-file caption");
   await button("Load more saved messages").click(); await ready();
   const continuation = (await searches()).at(-1).params;
   assert.equal(typeof continuation.context, "string"); assert.equal(continuation.offset, 32);
@@ -119,6 +139,7 @@ export async function checkCachedSearch({ page, screenshotDir, chooseTopic, show
   assert.equal(await submit().isDisabled(), true); await closePanel(); await page.evaluate(() => window.actionFixture.subscriptionMode("normal")); await openPanel();
   await search();
   // Locale/theme updates relabel an existing session; they do not restart reads.
+  await search("saved long");
   const localeSearches = (await searches()).length;
   await page.evaluate(() => window.actionFixture.externalPreferences({ locale: "ru", theme: "light", accent: "#ffffff" }));
   await panel().getByRole("heading", { name: "Поиск в сохранённых сообщениях", exact: true }).waitFor();
@@ -126,6 +147,9 @@ export async function checkCachedSearch({ page, screenshotDir, chooseTopic, show
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
   assert.equal(await panel().evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
+  await checkContainedLayout("mobile RU long results with expanded files");
+  await button("Загрузить ещё сохранённые сообщения").click();
+  await page.waitForFunction(() => document.querySelectorAll('.cached-search-results [data-result-id]').length === 64);
   await results().first().focus(); await page.keyboard.press("Enter");
   await page.locator('.thread-search-target').waitFor();
   for (const [theme, accent] of [["light", "#ffffff"], ["dark", "#000000"]]) {
@@ -166,6 +190,61 @@ export async function checkCachedSearch({ page, screenshotDir, chooseTopic, show
   await button("Alpha, Fixture, connected").click(); await page.getByRole("button").filter({ hasText: "Alpha chat" }).click();
   await page.evaluate(() => window.actionFixture.releaseCachedSearch()); assert.equal(await panel().count(), 0);
   await chooseTopic("Alpha Remote <topic>"); await showFiles();
+  assert.equal(await composer.inputValue(), draft); assert.equal(await page.getByRole("textbox", { name: "File caption", exact: true }).inputValue(), caption);
+  // An expanded outbox + unknown result + reply + 150px text draft must not
+  // shrink the file group out of existence. Exercise actual pointer/focus paths.
+  const previousPreferences = await page.evaluate(() => structuredClone(window.actionFixture.preferences().preferences));
+  const outboxBeforeControl = page.locator('.composer-outbox > .composer-disclosure');
+  const outboxBefore = await outboxBeforeControl.count() ? await outboxBeforeControl.getAttribute('aria-expanded') : null;
+  async function reachable(control, click = true) {
+    await control.scrollIntoViewIfNeeded();
+    if (click) await control.click(); else await control.focus();
+    assert.equal(await control.evaluate(element => {
+      const box = element.getBoundingClientRect(), hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return document.activeElement === element && (hit === element || element.contains(hit));
+    }), true, "real control is focused and receives pointer events after ordinary nested scrolling");
+  }
+  await page.evaluate(() => window.actionFixture.crowdedComposer({ accountId: "Alpha", chatId: "chat", topicId: "forum-remote" }, true));
+  try {
+    await page.waitForFunction(() => document.querySelectorAll('.composer-outbox-list > li').length === 12);
+    await openPanel(); await search("saved long");
+    for (const [width, height, locale] of [[1280, 900, "en"], [375, 667, "ru"]]) {
+      await page.evaluate(locale => window.actionFixture.externalPreferences({ locale }), locale);
+      await page.setViewportSize({ width, height }); await page.waitForFunction(locale => document.documentElement.lang === locale, locale);
+      await checkContainedLayout(`${width}×${height}/${locale} crowded composer`);
+      const count = await results().count();
+      await button(locale === "ru" ? "Загрузить ещё сохранённые сообщения" : "Load more saved messages").click();
+      await page.waitForFunction(count => document.querySelectorAll('.cached-search-results [data-result-id]').length === count + 32, count);
+      const title = page.locator('.thread-heading h2'); await title.scrollIntoViewIfNeeded();
+      assert.equal(await title.evaluate(element => {
+        const box = element.getBoundingClientRect(), hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return box.width >= 160 && (hit === element || element.contains(hit));
+      }), true, "bounded toolbar keeps the real topic title reachable");
+      const outer = page.locator('.thread-composer');
+      assert.equal(await outer.evaluate(element => element.scrollHeight > element.clientHeight), true);
+      const outbox = page.locator('.composer-outbox > .composer-disclosure'); await reachable(outbox, false);
+      assert.equal(await outbox.getAttribute('aria-expanded'), "true");
+      assert.equal(await page.locator('.composer-warning').filter({ hasText: locale === "ru" ? "Отправка уже могла быть принята" : "Your send may have been accepted" }).count(), 1);
+      await page.locator('.composer-reply').scrollIntoViewIfNeeded();
+      assert.ok((await page.locator('.composer-reply').boundingBox()).height > 20);
+      const fileCaption = page.locator('.composer-file-review textarea'); await reachable(fileCaption);
+      assert.equal(await fileCaption.inputValue(), caption);
+      assert.ok((await page.locator('.composer-file-panel').boundingBox()).height >= 52, "file group retains a usable actual caption viewport");
+      await reachable(composer); assert.ok((await composer.boundingBox()).height >= 145, "long draft is rendered at its real 150px limit");
+      assert.match(await composer.inputValue(), /Long preserved draft line 31/);
+      if (screenshotDir) await page.screenshot({ path: join(screenshotDir, `cached-search-crowded-composer-${width}.png`), fullPage: true });
+    }
+  } finally {
+    await page.evaluate(preferences => {
+      window.actionFixture.crowdedComposer({ accountId: "Alpha", chatId: "chat", topicId: "forum-remote" }, false);
+      window.actionFixture.externalPreferences(preferences);
+    }, previousPreferences);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.waitForFunction(() => document.querySelectorAll('.composer-outbox-list > li').length <= 1);
+    const outbox = page.locator('.composer-outbox > .composer-disclosure');
+    if (outboxBefore !== "true" && await outbox.count() && await outbox.getAttribute('aria-expanded') === "true") await outbox.click();
+    if (await panel().count()) await closePanel();
+  }
   assert.equal(await composer.inputValue(), draft); assert.equal(await page.getByRole("textbox", { name: "File caption", exact: true }).inputValue(), caption);
   assert.equal((await page.evaluate(() => window.actionFixture.sends())).length, initialSends);
   assert.equal((await page.evaluate(() => window.actionFixture.calls())).length, initialMutations);
