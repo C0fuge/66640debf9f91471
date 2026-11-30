@@ -3,6 +3,7 @@ import type { MessageCatalog } from "./types";
 // Combined notices enumerate the controlled failure + recovery suffixes, so a
 // previously stored notice changes language without parsing native payloads.
 export const featureMessages = {
+  "Composer details": { en: "Composer details", ru: "Дополнительные параметры сообщения" },
   "Blue": { en: "Blue", ru: "Синий" },
   "Yellow": { en: "Yellow", ru: "Жёлтый" },
   "Purple": { en: "Purple", ru: "Фиолетовый" },

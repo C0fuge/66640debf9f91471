@@ -235,14 +235,24 @@ export async function checkCachedSearch({ page, screenshotDir, chooseTopic, show
         const box = element.getBoundingClientRect(), hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
         return box.width >= 160 && (hit === element || element.contains(hit));
       }), true, "bounded toolbar keeps the real topic title reachable");
-      const outer = page.locator('.thread-composer');
-      assert.equal(await outer.evaluate(element => element.scrollHeight > element.clientHeight), true);
+      const auxiliary = page.locator('.composer-auxiliary');
+      assert.equal(await auxiliary.evaluate(element => element.scrollHeight > element.clientHeight), true);
+      async function fixedMessageForm() {
+        assert.equal(await composer.evaluate(element => {
+          const box = element.getBoundingClientRect(), parent = element.closest('.thread-composer').getBoundingClientRect();
+          const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          return box.top >= parent.top && box.bottom <= parent.bottom + 1 && box.top >= 0 && box.bottom <= innerHeight && hit === element;
+        }), true, "message form stays visible and unobstructed while its auxiliary content scrolls");
+      }
+      await fixedMessageForm();
       const outbox = page.locator('.composer-outbox > .composer-disclosure'); await reachable(outbox, false);
+      await fixedMessageForm();
       assert.equal(await outbox.getAttribute('aria-expanded'), "true");
       assert.equal(await page.locator('.composer-warning').filter({ hasText: locale === "ru" ? "Отправка уже могла быть принята" : "Your send may have been accepted" }).count(), 1);
       await page.locator('.composer-reply').scrollIntoViewIfNeeded();
       assert.ok((await page.locator('.composer-reply').boundingBox()).height > 20);
       const fileCaption = page.locator('.composer-file-review textarea'); await reachable(fileCaption);
+      await fixedMessageForm();
       assert.equal(await fileCaption.inputValue(), caption);
       assert.ok((await page.locator('.composer-file-panel').boundingBox()).height >= 52, "file group retains a usable actual caption viewport");
       await reachable(composer); assert.ok((await composer.boundingBox()).height >= 145, "long draft is rendered at its real 150px limit");

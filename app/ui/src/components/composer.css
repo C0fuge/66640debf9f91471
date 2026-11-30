@@ -79,9 +79,10 @@
 
 .composer-warning { color: var(--warning-text); }
 
-/* History and an expanded composer always share the actual column height.
-   Keep every group at its natural size and scroll the outer composer, including
-   before Search opens, when its toolbar must still be reachable. */
-.thread-column > .thread-composer { display: flex; flex-direction: column; min-height: 0; max-height: 40%; overflow: auto; }
-.thread-column > .thread-composer > * { flex-shrink: 0; }
-@media (max-height: 720px) { .thread-column > .thread-composer { max-height: 30%; } }
+/* The message form stays visible. Outbox, files, recovery and reply details
+   scroll together above it without shrinking their own content or losing state.
+   Even a 150px draft leaves a usable details viewport on a 375×667 screen. */
+.thread-column > .thread-composer { display: flex; flex-direction: column; min-height: 0; max-height: 40%; overflow: hidden; }
+.composer-auxiliary { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.composer-auxiliary:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+.thread-composer > .composer-form { flex: none; }

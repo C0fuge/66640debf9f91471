@@ -73,6 +73,7 @@ function SelectedComposer({ client, chat }: { client: CoreClient; chat: ChatSumm
 
   const attention = items.filter(item => item.state === "failed" || item.state === "queued" || item.state === "sending").length;
   return <section className="thread-composer" aria-label={t("Message composer")}>
+    <div className="composer-auxiliary" role="region" tabIndex={0} aria-label={t("Composer details")}>
     {(items.length > 0 || outbox.error || open) && <div className="composer-outbox">
       <button type="button" className="composer-disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>
         {t("Outbox")}{attention ? " · " + t("{count} pending or failed", { count: formatNumber(attention) }) : " · " + formatNumber(items.length)} {open ? "▴" : "▾"}
@@ -116,6 +117,7 @@ function SelectedComposer({ client, chat }: { client: CoreClient; chat: ChatSumm
       <div><strong>{t("Reply to message")}</strong><div dir="auto">{draft.reply.previewLabel ? renderNotice(draft.reply.previewLabel) : draft.reply.preview}</div></div>
       <button type="button" disabled={draft.pending || draft.uncertain !== null} onClick={() => entry.update({ reply: null })}>{t("Remove reply")}</button>
     </div>}
+    </div>
     <form className="composer-form" onSubmit={event => { event.preventDefault(); send(); }}>
       <textarea ref={textarea} rows={1} aria-label={t("Message")} placeholder={restricted ? t("Read-only conversation") : t("Write a message…")}
         disabled={restricted} readOnly={draft.pending || draft.uncertain !== null}
