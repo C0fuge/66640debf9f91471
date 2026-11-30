@@ -790,13 +790,13 @@ async fn sticker_send_existing_option_gates_precede_actual_ndjson_handler() {
         if enabled {for key in ["send.silent","send.schedule","quote_reply"] {builder=builder.capability_with(key,&json!({}));}}
         let mut core=FakeCore::new(builder.build().unwrap());core.initialize().await.unwrap();core.start("a",json!({})).await.unwrap();
         while core.event("status").await["state"]!="connected" {}
-        for (extra,key) in [(json!({"silent":false}),"send.silent"),(json!({"schedule_at":0}),"send.schedule"),
+        for (extra,key) in [(json!({"silent":false}),"send.silent"),(json!({"schedule_at":"2030-01-02T03:04:05Z"}),"send.schedule"),
             (json!({"reply_to":{"message_id":"7","quote_text":""}}),"quote_reply"),
             (json!({"reply_to":{"message_id":"7","quote_offset":0}}),"quote_reply")] {
             let before=entered.load(Ordering::SeqCst);let mut params=json!({"account_id":"a","chat_id":"c","sticker_id":"issued"});params.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
             let result=core.call("stickers.send",params).await;
             if enabled {assert!(result.is_ok());assert_eq!(entered.load(Ordering::SeqCst),before+1);} else {
-                let error=result.unwrap_err();assert_eq!(error.data.unwrap().capability.as_deref(),Some(key));assert_eq!(entered.load(Ordering::SeqCst),before);
+                let error=result.unwrap_err();assert_eq!(error.data.as_ref().unwrap().capability.as_deref(),Some(key));assert_eq!(entered.load(Ordering::SeqCst),before);
             }
         }
         core.call("stickers.send",json!({"account_id":"a","chat_id":"c","sticker_id":"issued","silent":null,"schedule_at":null,"reply_to":{"message_id":"7","quote_text":null,"quote_offset":null}})).await.unwrap();

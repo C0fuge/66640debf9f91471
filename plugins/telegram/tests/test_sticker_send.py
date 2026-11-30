@@ -14,7 +14,7 @@ from contact_hub_sdk.testing import FakeCore, schema_check
 from contact_hub_sdk.wire import to_wire
 from telethon import errors as tg, functions, types as tl
 
-from sticker_send_native import Native
+from sticker_send_native import Native, codec
 from sticker_stub import sticker
 from stub import NOW
 from telegram_plugin import sticker_send as sending, stickers
@@ -49,6 +49,17 @@ async def send(fix, **kwargs):
 
 def writes(native):
     return [q for q in native.calls if type(q) is functions.messages.SendMediaRequest]
+
+
+def test_actual_tl_absent_clear_draft_flag_roundtrips_to_false_without_setting_bit():
+    request = functions.messages.SendMediaRequest(tl.InputPeerUser(17, 999),
+        tl.InputMediaDocument(tl.InputDocument(80, 81, b"synthetic-reference")), "")
+    assert request.clear_draft is None
+    encoded = bytes(request)
+    assert int.from_bytes(encoded[4:8], "little") & (1 << 7) == 0
+    decoded = codec(request)
+    assert decoded.clear_draft is False
+    assert bytes(decoded) == encoded
 
 
 @pytest.mark.parametrize("kind", ["dm", "saved", "group", "mega", "forum", "broadcast"])
@@ -345,8 +356,8 @@ def test_actual_sdk_ndjson_recent_receipt_one_send_and_full_or_short_result(send
 
 
 @pytest.mark.parametrize("send_core", ["without-options"], indirect=True)
-@pytest.mark.parametrize("extra,cap", [({"silent":False},"send.silent"),({"schedule_at":0},"send.schedule"),({"reply_to":{"message_id":"7","quote_text":""}},"quote_reply"),({"reply_to":{"message_id":"7","quote_offset":0}},"quote_reply")])
-def test_actual_sdk_presence_gates_before_handler_even_for_false_zero_and_empty(send_core, extra, cap):
+@pytest.mark.parametrize("extra,cap", [({"silent":False},"send.silent"),({"schedule_at":"2030-01-02T03:04:05Z"},"send.schedule"),({"reply_to":{"message_id":"7","quote_text":""}},"quote_reply"),({"reply_to":{"message_id":"7","quote_offset":0}},"quote_reply")])
+def test_actual_sdk_schema_valid_presence_gates_before_handler_for_false_time_zero_and_empty(send_core, extra, cap):
     core=send_core;core.initialize();core.start("a",{"api_id":110},{"api_hash":"0"*32});core.event("status",account_id="a",state="connected")
     # Invalid opaque token would fail inside the handler. Gate must win first.
     p={"account_id":"a","chat_id":"17","sticker_id":"never-issued",**extra}

@@ -99,8 +99,8 @@ Cloud execution is still required; source inspection does not prove codec suppor
 
 ADR0048 extends the same executable with an actual purpose-specific thumbnail
 flow after all three original History gates. WebKit calls listStickerChoices,
-checks the exact six-field result with actionContext:null and previewContext
-present, and opens the issued row through openStickerThumbnail. The raw synthetic
+checks the exact seven-field result with actionContext:null, sendContext:null
+and previewContext present, and opens the issued row through openStickerThumbnail. The raw synthetic
 peer returns only the actual original account-cache PathResult; the App opens it
 through its real binding/CacheRead/FD and full<=2MiB static-container validation.
 The image must actually decode with positive natural dimensions via ch-media;

@@ -62,7 +62,8 @@ class Native:
             assert type(request) is functions.messages.SendMediaRequest
             assert type(request.media) is tl.InputMediaDocument and type(request.media.id) is tl.InputDocument
             assert (request.media.id.id, request.media.id.access_hash, request.media.id.file_reference) == (80, 81, b"synthetic-sticker-reference")
-            assert request.message == "" and request.clear_draft is None and request.send_as is None and request.allow_paid_stars is None
+            # flags.N?true decodes as bool(False), not the constructor's None.
+            assert request.message == "" and request.clear_draft is False and request.send_as is None and request.allow_paid_stars is None
             if self.error is not None: raise self.error
             sender = None if self.sender == "absent" else self.peer() if self.sender == "channel" else tl.PeerUser(100)
             reply = request.reply_to.reply_to_msg_id if request.reply_to is not None else None
