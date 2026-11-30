@@ -133,7 +133,7 @@ fn membership(db:&Db,account:&str,folder:&str,context:&str,query:&str,snapshot:&
     let value=json!({"accountId":account,"folderId":folder,"context":context,"query":query,"items":items,"stats":{"known":total.to_string(),"unknown":unknown.to_string(),"missingExplicit":missing.to_string()},"truncated":truncated});
     if serde_json::to_vec(&value).map_err(|_|Failure::Internal)?.len()>1024*1024 {return Err(Failure::Unsupported);}Ok(value)
 }
-enum Intent {List {account:String},Chats {account:String,folder:String,token:String,query:String},Refresh {context:Context,remote:Remote}}
+enum Intent {List {account:String},Chats {account:String,folder:String,token:String,query:String},Refresh {context:Box<Context>,remote:Box<Remote>}}
 pub(super) struct FolderJob {intent:Intent,deadline:tokio::time::Instant}
 impl Service {
     pub(crate) async fn list_chat_folders(self:&Arc<Self>,account:String)->Result<Value> {
@@ -146,7 +146,7 @@ impl Service {
     pub(crate) async fn refresh_chat_folders(self:&Arc<Self>,account:String,token:String)->Result<Value> {
         if !is_valid_id(&account)||token.is_empty()||token.len()>4096 {return Err(Failure::Invalid);}
         let context=lock(&self.folder_contexts).resolve(&account,&token)?;let remote=Remote::capture(self,&context)?;
-        self.admit(Job::Folders(Box::new(FolderJob {intent:Intent::Refresh {context,remote},deadline:tokio::time::Instant::now()+DEADLINE}))).await
+        self.admit(Job::Folders(Box::new(FolderJob {intent:Intent::Refresh {context:Box::new(context),remote:Box::new(remote)},deadline:tokio::time::Instant::now()+DEADLINE}))).await
     }
     pub(super) async fn folders_work(self:&Arc<Self>,job:FolderJob,life:Arc<Life>)->Result<Value> {
         let _actual=life.clone();deadline_live(job.deadline)?;
@@ -173,7 +173,7 @@ impl Service {
                         cached_live(&service,&context.owner)?;deadline_live(deadline)?;if context.expires<=Instant::now() {return Err(Failure::Conflict);}Ok(())})?;context_current(&context,&snapshot)?;cached_live(&service,&context.owner)?;deadline_live(deadline)?;Ok(value)
                 }).await?;cached_live(self,&original)?;deadline_live(job.deadline)?;if expires<=Instant::now() {return Err(Failure::Conflict);}Ok(value)
             },
-            Intent::Refresh {context,remote}=>self.refresh_folders_work(context,remote,job.deadline,life).await,
+            Intent::Refresh {context,remote}=>self.refresh_folders_work(*context,*remote,job.deadline,life).await,
         }
     }
     async fn refresh_folders_work(self:&Arc<Self>,context:Context,remote:Remote,deadline:tokio::time::Instant,life:Arc<Life>)->Result<Value> {

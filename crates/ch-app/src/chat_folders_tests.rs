@@ -184,7 +184,7 @@ async fn native_capabilities_and_known_current_self_are_required_without_affecti
 async fn real_whole_read_deadline_cancels_but_keeps_actual_host_job_until_settlement() {
     let (_root,app)=fixture("good",true).await;let view=list(&app).await;let before=revision(&app).await;control(&app,"hold").await;
     let context=lock(&app.pinned.folder_contexts).resolve("owner",view["value"]["context"].as_str().unwrap()).unwrap();let remote=Remote::capture(&app.pinned,&context).unwrap();
-    let job=FolderJob {intent:Intent::Refresh {context,remote},deadline:tokio::time::Instant::now()+Duration::from_secs(5)};
+    let job=FolderJob {intent:Intent::Refresh {context:Box::new(context),remote:Box::new(remote)},deadline:tokio::time::Instant::now()+Duration::from_secs(5)};
     let caller={let service=app.pinned.clone();tokio::spawn(async move{service.admit(Job::Folders(Box::new(job))).await})};wait(||calls(&app)==1).await;
     tokio::time::timeout(Duration::from_secs(10),async {while !trace(&app).iter().any(|row|row.get("cancel").is_some()) {tokio::task::yield_now().await;}}).await.expect("actual deadline cancellation");
     assert!(!caller.is_finished());assert_eq!(app.pinned.slots.available_permits(),3);control(&app,"release").await;let error=step("actual native settlement",caller).await.unwrap().unwrap_err();failed(&error.reply());wait(||app.pinned.slots.available_permits()==4).await;assert_eq!(revision(&app).await,before);app.shutdown().await;
