@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from telethon import errors, functions, types as tl, utils
 from telethon.sessions import SQLiteSession
 from telethon.extensions import BinaryReader
+from bot_reply_native import Native as BotReplyNative
 
 NOW = datetime(2025, 1, 1, tzinfo=UTC)
 PEER = tl.PeerUser(17)
@@ -38,6 +39,20 @@ class Stub:
         self.authorization_ids = [0, 9007199254740993, -(2**63)]
         if self.mode == 68: self.authorization_ids = [0]
         self.authorization_reads = 0
+        self.bot_reply = BotReplyNative(forum=self.mode == 71)
+        self.bot_reply.commands_absent = self.mode == 72
+        self.bot_reply.bot_present = self.mode != 73
+        self.bot_reply.complete = self.mode == 78
+        async def bot_hook(req, result):
+            if self.mode == 74 and isinstance(req,functions.messages.GetDiscussionMessageRequest): result.messages[-1].fwd_from.channel_post = 31
+            if self.mode == 75 and isinstance(req,functions.messages.GetRepliesRequest): result.messages[0].reply_to.reply_to_top_id = 51
+            if self.mode == 76 and isinstance(req,functions.messages.GetRepliesRequest): await self.disconnected
+            if self.mode == 77 and isinstance(req,functions.users.GetFullUserRequest): result.full_user.bot_info.commands[0].command = "/start"
+            if self.mode == 79 and isinstance(req,functions.messages.GetRepliesRequest):
+                for raw in result.messages:
+                    if raw.id == 50: raw.reply_to = tl.MessageReplyHeader(reply_to_msg_id=49,reply_to_top_id=49)
+            return result
+        self.bot_reply.hook = bot_hook
         self.uploaded, self.stored_media = {}, {}
         self.dialog_flags = {"pinned": False, "unread_mark": False, "folder_id": None}
         self.poll_solutions = {}
@@ -125,6 +140,7 @@ class Stub:
             asyncio.get_running_loop().call_later(.15, self._lost.set_result, None)
 
     async def get_input_entity(self, chat):
+        if 70 <= self.mode <= 79: return await self.bot_reply.entity(chat)
         if self.mode >= 40 and isinstance(chat,tl.PeerUser) and type(chat.user_id) is int and 0 < chat.user_id < 2**63:
             return tl.InputPeerUser(chat.user_id,0)
         if chat in (tl.PeerUser(17), tl.PeerUser(18), tl.PeerUser(100), tl.PeerUser(2**40)):
@@ -201,6 +217,10 @@ class Stub:
 
     async def __call__(self, req):
         target = tl.InputDialogPeer(tl.InputPeerUser(17, 0))
+        if 70 <= self.mode <= 79 and isinstance(req,(functions.users.GetFullUserRequest,
+                functions.messages.GetFullChatRequest,functions.channels.GetFullChannelRequest,
+                functions.channels.GetMessagesRequest,functions.messages.GetDiscussionMessageRequest,functions.messages.GetRepliesRequest)):
+            return await self.bot_reply(req)
         if isinstance(req,functions.account.GetAuthorizationsRequest):
             self.authorization_reads += 1
             ids = self.authorization_ids + [0] if self.mode == 65 else self.authorization_ids

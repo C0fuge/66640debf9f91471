@@ -224,7 +224,11 @@ export interface LookupContact {
   isContact:boolean|null;isBot:boolean|null;isDeleted:boolean|null;isVerified:boolean|null;isPremium:boolean|null;
 }
 export interface LookupConversation {chatId:string;kind:"group"|"channel";title:string|null;username:string|null;isForum:boolean|null}
-export interface LookupView {accountId:string;contact:LookupContact|null;conversation:LookupConversation|null;contactContext:string|null}
+export interface LookupView {accountId:string;contact:LookupContact|null;conversation:LookupConversation|null;contactContext:string|null;botContext?:string|null}
+export type BotCommandSource={kind:"sender";thread:ThreadKey;selection:ReplySelection;scope:"private"|"conversation"}|{kind:"lookup";accountId:string;botContext:string};
+export interface BotCommandsView {accountId:string;scope:"private"|"conversation";sourceChatId:string|null;commands:{command:string;description:string}[]}
+export type ReplyPreview=Omit<PinnedPreview,"cachedContext">;
+export interface MessageRepliesView {source:ThreadKey;sourceMessageId:string;threadChatId:string;items:ReplyPreview[];nextCursor:string|null}
 export type ContactFieldIntent={kind:"preserve"}|{kind:"set";value:string};
 export type ContactFields={firstName:ContactFieldIntent;lastName:ContactFieldIntent;phone:ContactFieldIntent};
 export type ContactChange={kind:"add"|"edit";fields:ContactFields}|{kind:"remove"};
@@ -367,6 +371,8 @@ export interface CoreOperations {
   setContact(params:Account & {userId:string;contactContext:string;change:ContactChange}):Promise<null>;
   listAccountSessions(params:Account):Promise<AccountSessionsView>;
   terminateAccountSessions(params:Account & {sessionContext:string;sessionId:string|null}):Promise<null>;
+  listBotCommands(params:{source:BotCommandSource}):Promise<BotCommandsView>;
+  listMessageReplies(params:InThread & {selection:ReplySelection;limit:32;cursor:string|null}):Promise<MessageRepliesView>;
   inventory(params: Record<string, never>): Promise<Inventory>;
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;

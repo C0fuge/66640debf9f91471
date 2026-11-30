@@ -1,19 +1,18 @@
-import { useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState } from "react";
+import { useEffect,useId,useLayoutEffect,useMemo,useRef,useState } from "react";
 import type { CoreClient } from "../../core";
 import { useLocale } from "../../i18n";
 import { attachmentBytes } from "./AttachmentSummary";
 import { cachedMediaView,type CachedMediaTarget } from "./cachedMedia";
+import { cachedMediaPlayer } from "./cachedMediaPlayer";
 import "./cached-media.css";
 
 export function CachedMediaViewer({client,target,available,close}: {client:CoreClient;target:CachedMediaTarget;available:boolean;close:()=>void}){
   const {t,renderNotice,locale}=useLocale(),heading=useId(),dialog=useRef<HTMLDialogElement>(null);
-  const player=useRef<HTMLImageElement|HTMLMediaElement|null>(null),allowed=useRef(available);
+  const allowed=useRef(available);
   const controller=useMemo(()=>cachedMediaView(client,target),[client,target]);
   const [,render]=useState(0),[watching,setWatching]=useState(false);
   const state=controller.snapshot();
-  const clearPlayer=useCallback(()=>{const element=player.current;if(!element)return;
-    if(element instanceof HTMLMediaElement){element.pause();element.removeAttribute("src");element.load();}else element.removeAttribute("src");},[]);
-  const retainPlayer=useCallback((element:HTMLImageElement|HTMLMediaElement|null)=>{if(element===null)clearPlayer();player.current=element;},[clearPlayer]);
+  const {clear:clearPlayer,retain:retainPlayer}=useMemo(()=>cachedMediaPlayer(()=>controller.snapshot().source),[controller]);
   useLayoutEffect(()=>{allowed.current=available;if(!available){clearPlayer();controller.invalidate("This saved attachment changed. Close the viewer and open it again.");}},[available,controller]);
   useLayoutEffect(()=>{const element=dialog.current!;element.showModal();return()=>{clearPlayer();element.close();};},[]);
   useEffect(()=>controller.subscribe(()=>render(value=>value+1)),[controller]);

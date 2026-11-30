@@ -12,6 +12,11 @@ async fn fixture(mode:&str)->(PathBuf,Arc<App>,Thread,Value) {
     std::fs::write(folder.join("plugin.json"),json!({"id":"users_fixture","name":"User controls fixture","version":"0.0.1","api_version":"1.0.0","entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
     let app=Arc::new(App::open(config(&root),Some(temp)).await.unwrap());app.core.accounts().set_spec_defaults(SpecDefaults {ghost:true,..Default::default()});app.core.accounts().add(NewAccount::new("users_fixture").id("owner")).await.unwrap();
     wait_for(||app.core.host().account("users_fixture","owner").is_some_and(|info|info.state==AccountState::Connected && (mode=="unknown-self" || info.me.is_some()))).await;
+    let known_self=mode!="unknown-self";
+    tokio::time::timeout(Duration::from_secs(5),async {loop {
+        if app.read(move|db|Ok(ch_db::get_account(db.conn(),"owner")?.is_some_and(|row|row.state=="connected"&&row.me_user_id.as_deref()==if known_self {Some("self")}else{None}))).await.unwrap() {break;}
+        tokio::task::yield_now().await;
+    }}).await.expect("committed synthetic startup status");
     let thread=Thread {account_id:"owner".into(),chat_id:"chat".into(),topic_id:Some("topic".into())};let selection=seed(&app,&thread,if mode=="self-sender" {"self"} else {"peer"}).await;(root,app,thread,selection)
 }
 async fn seed(app:&App,thread:&Thread,user:&str)->Value {
@@ -46,11 +51,25 @@ fn pending_change(app:Arc<App>,context:Value,intent:Value)->JoinHandle<Value> {t
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn lookup_preserves_actual_nullable_aliases_and_issues_only_private_minimal_authority() {
     for by_phone in [false,true] {
-        let (_root,app,_,_)=fixture("good").await;let value=lookup(&app,by_phone).await;assert_eq!(value["ok"],true,"{value}");let result=&value["value"];
+        let (_root,app,_,_)=fixture("good").await;
+        let before=app.read(|db| {
+            let handles=ch_db::list_handles(db.conn(),"owner")?;assert_eq!(handles.iter().map(|row|row.user_id.as_str()).collect::<Vec<_>>(),vec!["self"],"startup status creates only the actual self contact");
+            let parent=ch_db::get_conversation(db.conn(),"owner","chat")?.unwrap();let topic=ch_db::get_topic(db.conn(),parent.id,"topic")?.unwrap();let message=ch_db::get_message(db.conn(),parent.id,"message")?.unwrap();
+            assert_eq!(db.conn().query_row("SELECT count(*) FROM outbox",[],|row|row.get::<_,i64>(0)).map_err(ch_db::Error::from)?,0);
+            Ok((handles,parent,topic,message))
+        }).await.unwrap();
+        let value=lookup(&app,by_phone).await;assert_eq!(value["ok"],true,"{value}");let result=&value["value"];
         assert_eq!(result["contact"]["userId"],"peer");assert_eq!(result["contact"]["username"],"observed-alias");assert!(result["contact"]["phone"].is_null());assert_eq!(result["contact"]["lastName"],"");assert_eq!(result["contact"]["isContact"],false);assert!(result["contactContext"].is_string());assert!(result["conversation"].is_null());
         for private in ["private-secret","avatar","+1234567890","@LiteralAlias"] {assert!(!value.to_string().contains(private),"{private}");}
         {let registry=lock(&app.pinned.user_controls);let proof=registry.contact_entries.values().next().unwrap();assert_eq!(proof.user,"peer");assert!(!proof.membership);assert!(proof.source.is_none());}
-        assert_eq!(calls(&app,"contacts.set"),0);app.read(|db| {assert!(ch_db::get_conversation(db.conn(),"owner","group")?.is_none());assert_eq!(db.conn().query_row("SELECT count(*) FROM platform_handle",[],|row|row.get::<_,i64>(0)).map_err(ch_db::Error::from)?,0);Ok(())}).await.unwrap();app.shutdown().await;
+        assert_eq!(calls(&app,"contacts.set"),0);app.read(move|db| {
+            assert!(ch_db::get_conversation(db.conn(),"owner","group")?.is_none());
+            assert_eq!(ch_db::list_handles(db.conn(),"owner")?,before.0,"lookup must neither import its contact nor alter self");
+            assert_eq!(ch_db::get_conversation(db.conn(),"owner","chat")?,Some(before.1.clone()));
+            assert_eq!(ch_db::get_topic(db.conn(),before.1.id,"topic")?,Some(before.2));
+            assert_eq!(ch_db::get_message(db.conn(),before.1.id,"message")?,Some(before.3));
+            assert_eq!(db.conn().query_row("SELECT count(*) FROM outbox",[],|row|row.get::<_,i64>(0)).map_err(ch_db::Error::from)?,0);Ok(())
+        }).await.unwrap();app.shutdown().await;
     }
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]

@@ -5,6 +5,8 @@ import { ContactActions } from "./ContactActions";
 import { contactLookup,watchLookup } from "./contactLookup";
 import { profileAvailable } from "./ProfileCard";
 import { userWork } from "./userControls";
+import { BotCommandsBox } from "../thread/BotCommandsBox";
+import { discoveryProof } from "../thread/discoveryReads";
 import "./profile.css";
 export function lookupAvailable(account:AccountSummary,plugin:PluginSummary,mode:"username"|"phone"){
   return profileAvailable(account,plugin,mode==="username"?"lookup.username":"lookup.phone");
@@ -53,7 +55,9 @@ export function ContactLookupPanel({client,account,plugin,available,close}: {
       {state.value&&<section className="lookup-result" aria-label={t("Lookup result")}>
         {state.value.contact&&<><ContactFacts contact={state.value.contact}/>{plugin.capabilities?.["contacts.edit"]===true&&<ContactActions client={client} accountId={account.accountId} user={state.value.contact}
           context={state.value.contactContext} fresh={!state.stale&&!!watching?.watching&&available&&lookupAvailable(account,plugin,mode)}
-          proofCurrent={controller?.current()??(()=>false)} originCurrent={controller?.origin()??(()=>false)}/>}</>}
+          proofCurrent={controller?.current()??(()=>false)} originCurrent={controller?.origin()??(()=>false)}/>}
+          {state.value.contact.isBot===true&&discoveryProof(state.value.botContext)&&plugin.capabilities?.["bots.commands"]===true&&<BotCommandsBox client={client}
+            source={{kind:"lookup",accountId:account.accountId,botContext:state.value.botContext}} available={available&&lookupAvailable(account,plugin,mode)} fresh={!state.stale&&!!watching?.watching}/>}</>}
         {state.value.conversation&&<><h3 dir="auto">{state.value.conversation.title||t("Unnamed chat")}</h3>
           <p>{t(state.value.conversation.kind==="group"?"Group":"Channel")}</p>
           {state.value.conversation.username!==null&&<p dir="auto">{t("Username")}: {state.value.conversation.username}</p>}

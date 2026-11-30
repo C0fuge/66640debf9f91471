@@ -4,7 +4,7 @@ import { App } from "../../src/App";
 import { defaultPreferencesView } from "../../src/preferences/model";
 import { draftFor, replySelection } from "../../src/components/composer/drafts";
 import { binaryMediaSource,blobMediaSource,disposeMediaResource,validMediaResource } from "../../src/core/mediaSource";
-import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor,LookupContact,LookupView,AccountSessionsView,SessionSummary } from "../../src/core";
+import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor,LookupContact,LookupView,AccountSessionsView,SessionSummary,BotCommandsView,MessageRepliesView } from "../../src/core";
 import "../../src/styles.css";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
@@ -67,6 +67,12 @@ const lookupCalls:{method:"lookupUsername"|"lookupPhone";accountId:string}[]=[],
 let nextLookup:"normal"|"hold"|"foreign"|"dual"|"empty"|"group"|"self"|"unknown"|"hidden"|"deleted"|"error"="normal",releaseLookup:(()=>void)|undefined;
 let nextContactWrite:"normal"|"hold"|"unknown"|"refused"|"malformed"="normal",releaseContactWrite:(()=>void)|undefined;
 const phoneDeadlines=new Map<string,number>();
+let discoveryEnabled=false,discoveryCounter=0,originalDiscoveryCapabilities:Record<string,ControlCapability>|null=null;
+const botReadProofs=new Map<string,{accountId:string;generation:number}>(),replyReadProofs=new Map<string,{thread:ThreadKey;selection:string;peer:string;offset:number;generation:number}>();
+const botCommandCalls:CoreRequest[]=[],messageReplyCalls:CoreRequest[]=[];
+let nextCommandRead:"normal"|"empty"|"hold"|"foreign"|"scope"|"malformed"|"nonbot"="normal",releaseCommandRead:(()=>void)|undefined;
+let nextReplyRead:"normal"|"short"|"empty"|"hold"|"many"|"foreign"|"peer"|"duplicate"|"cycle"|"child"|"spoiler"="normal",releaseReplyRead:(()=>void)|undefined;
+let botLookupMode:"normal"|"unknown"|"nonbot"|"legacy"|"self"|"deleted"="normal";
 let accountSessionsEnabled=false,originalSessionsCapability:ControlCapability,sessionCounter=0;
 const sessionRows=new Map<string,SessionSummary[]>(),sessionEpochs=new Map<string,number>();
 const sessionContexts=new Map<string,{accountId:string;epoch:number;ids:Map<string,boolean>;used:boolean}>(),sessionWrites=new Set<string>();
@@ -87,12 +93,17 @@ function contactContext(accountId:string,user:LookupContact){
   const token="contact-context-"+(++contactSerial);contactContexts.set(token,{accountId,userId:user.userId,generation:userGenerations.get(accountId)??0,member:user.isContact,used:false});return token;
 }
 async function lookupContact(accountId:string,byPhone:boolean):Promise<LookupView>{
-  if(!contactManagementEnabled)throw {code:"unsupported"};
+  if(!contactManagementEnabled&&!discoveryEnabled)throw {code:"unsupported"};
   if(byPhone){if((phoneDeadlines.get(accountId)??0)>performance.now())throw {code:"unavailable"};phoneDeadlines.set(accountId,performance.now()+3000);}
   // Deliberately do not retain the submitted phone/query even in the fixture log.
   lookupCalls.push({method:byPhone?"lookupPhone":"lookupUsername",accountId});const mode=nextLookup;nextLookup="normal";
   const user=observedContact(accountId);if(mode==="self")user.userId="owner-private-id";if(mode==="unknown")user.isContact=null;if(mode==="deleted")user.isDeleted=true;if(mode==="hidden")user.phone=null;
   const value:LookupView={accountId,contact:user,conversation:null,contactContext:contactContext(accountId,user)};
+  if(discoveryEnabled){user.isContact=null;user.isBot=botLookupMode==="unknown"?null:botLookupMode!=="nonbot";user.isDeleted=botLookupMode==="deleted";value.contactContext=null;
+    if(botLookupMode==="self")user.userId="owner-private-id";
+    if(botLookupMode!=="legacy"){value.botContext=null;if(user.isBot===true&&!user.isDeleted&&botLookupMode!=="self"){
+      const proof="bot-read-proof-"+(++discoveryCounter);botReadProofs.set(proof,{accountId,generation:userGenerations.get(accountId)??0});value.botContext=proof;}}
+  }
   if(mode==="empty")Object.assign(value,{contact:null,contactContext:null});
   if(mode==="group"||mode==="dual"){value.conversation={chatId:"uncached-native-group",kind:"group",title:"Literal <native group>",username:"group_primary",isForum:null};if(mode==="group"){value.contact=null;value.contactContext=null;}}
   if(mode==="hold")await new Promise<void>(resolve=>{releaseLookup=resolve;});if(mode==="error")throw {code:"unsupported",message:"private query should not leak"};if(mode==="foreign")value.accountId="foreign";return value;
@@ -291,6 +302,31 @@ const client: CoreClient = {
     const proof=userContext(params.accountId,new Map(items.map(item=>[item.userId,true])),"list",offset+32,mode!=="readonly");
     const result:BlockedUsersPage={accountId:params.accountId,items,nextCursor:mode==="empty"?null:offset===0||mode==="many"?proof:null,userContext:mode==="readonly"?null:proof};
     if(mode==="hold")await new Promise<void>(resolve=>{releaseBlocked=resolve;});if(mode==="error"||mode==="self")throw {code:"unsupported"};if(mode==="foreign")result.accountId="foreign";return result;
+  },
+  listBotCommands:async params=>{
+    if(!discoveryEnabled)throw {code:"unsupported"};const source=params.source,accountId=source.kind==="lookup"?source.accountId:source.thread.accountId;
+    if(source.kind==="lookup"){const proof=botReadProofs.get(source.botContext);if(!proof||proof.accountId!==accountId||proof.generation!==(userGenerations.get(accountId)??0))throw {code:"conflict"};}
+    else{const row=cachedRows(source.thread).find(row=>row.messageId===source.selection.messageId&&row.rowKey===source.selection.rowKey);
+      if(!row||row.deleted||JSON.stringify(source.selection.ownerContext)!==JSON.stringify(historyOwner(accountId)))throw {code:"conflict"};}
+    botCommandCalls.push(structuredClone({method:"listBotCommands",params}));const mode=nextCommandRead;nextCommandRead="normal";
+    const scope=source.kind==="sender"?source.scope:"private",value:BotCommandsView={accountId,scope,sourceChatId:source.kind==="sender"&&scope==="conversation"?source.thread.chatId:null,
+      commands:[{command:"help",description:"Literal <script> commands & 😀"},{command:"start",description:"Read-only native command"}]};
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseCommandRead=resolve;});if(mode==="empty")value.commands=[];if(mode==="foreign")value.accountId="foreign";
+    if(mode==="scope")value.scope=scope==="private"?"conversation":"private";if(mode==="malformed")(value as unknown as Record<string,unknown>).commands=null;if(mode==="nonbot")throw {code:"unsupported"};return value;
+  },
+  listMessageReplies:async params=>{
+    if(!discoveryEnabled||params.limit!==32||!Object.hasOwn(params,"cursor"))throw {code:"invalid_request"};
+    const row=cachedRows(params.thread).find(row=>row.messageId===params.selection.messageId&&row.rowKey===params.selection.rowKey);
+    if(!row||row.deleted||JSON.stringify(params.selection.ownerContext)!==JSON.stringify(historyOwner(params.thread.accountId)))throw {code:"conflict"};
+    messageReplyCalls.push(structuredClone({method:"listMessageReplies",params}));const mode=nextReplyRead;nextReplyRead="normal";const generation=userGenerations.get(params.thread.accountId)??0;
+    let peer=chatScopes.get(params.thread.accountId)?.kind==="channel"?"actual-discussion-private-id":params.thread.chatId,offset=0;
+    if(params.cursor!==null){const proof=replyReadProofs.get(params.cursor);if(!proof||proof.generation!==generation||JSON.stringify(proof.thread)!==JSON.stringify(params.thread)||proof.selection!==JSON.stringify(params.selection))throw {code:"conflict"};offset=proof.offset;peer=proof.peer;}
+    const preview:PinnedPreview={messageId:"reply-"+offset,topicId:peer===params.thread.chatId?params.thread.topicId:null,direction:"in",sentAt:"0",senderName:"Literal <reply sender>",text:"Literal remote <reply> 😀",entities:[],mediaKind:null,attachment:null};
+    if(mode==="spoiler"){preview.text="Reply spoiler text";preview.entities=[{type:"spoiler",offset:6,length:7}];preview.mediaKind="document";preview.attachment={kind:"document",name:"Private <reply>.txt",mime:"text/plain",bytes:"7",width:null,height:null,durationSeconds:null,hasSpoiler:true};}
+    const value:MessageRepliesView={source:structuredClone(params.thread),sourceMessageId:params.selection.messageId,threadChatId:peer,items:mode==="short"||mode==="empty"?[]:[preview],nextCursor:null};
+    if(mode!=="empty"&&(params.cursor===null||mode==="many"||mode==="short")){const token="reply-app-cursor-"+(++discoveryCounter);replyReadProofs.set(token,{thread:structuredClone(params.thread),selection:JSON.stringify(params.selection),peer,offset:offset+1,generation});value.nextCursor=token;}
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseReplyRead=resolve;});if(mode==="foreign")value.source.accountId="foreign";if(mode==="peer")value.threadChatId="changed-discussion";
+    if(mode==="duplicate")value.items=[{...preview,messageId:"reply-0"}];if(mode==="cycle")value.nextCursor=params.cursor;if(mode==="child")throw {code:"invalid_request"};return value;
   },
   listAccountSessions:async params=>{
     if(!accountSessionsEnabled||sessionWrites.has(params.accountId))throw {code:"conflict"};sessionListCalls.push(structuredClone({method:"listAccountSessions",params}));
@@ -605,6 +641,15 @@ Object.assign(window, { actionFixture: {
   nextLookup(mode:typeof nextLookup){nextLookup=mode;},releaseLookup(){releaseLookup?.();releaseLookup=undefined;},
   nextContactWrite(mode:typeof nextContactWrite){nextContactWrite=mode;},releaseContactWrite(){releaseContactWrite?.();releaseContactWrite=undefined;},
   resetPhoneWindow(){phoneDeadlines.clear();},
+  discoveryReads(enabled:boolean){discoveryEnabled=enabled;botReadProofs.clear();replyReadProofs.clear();botLookupMode="normal";
+    if(enabled&&!originalDiscoveryCapabilities){originalDiscoveryCapabilities={};for(const key of ["bots.commands","replies.list","contacts.info","profile","lookup.username"]){originalDiscoveryCapabilities[key]=plugin.capabilities![key];plugin.capabilities![key]=true;}}
+    if(!enabled&&originalDiscoveryCapabilities){for(const [key,value] of Object.entries(originalDiscoveryCapabilities)){if(value===undefined)delete plugin.capabilities![key];else plugin.capabilities![key]=value;}originalDiscoveryCapabilities=null;}
+    listeners.forEach(listener=>listener({kind:"inventory"}));
+  },
+  botCommandCalls:()=>botCommandCalls,messageReplyCalls:()=>messageReplyCalls,
+  nextCommandRead(mode:typeof nextCommandRead){nextCommandRead=mode;},releaseCommandRead(){releaseCommandRead?.();releaseCommandRead=undefined;},
+  nextReplyRead(mode:typeof nextReplyRead){nextReplyRead=mode;},releaseReplyRead(){releaseReplyRead?.();releaseReplyRead=undefined;},
+  botLookupMode(mode:typeof botLookupMode){botLookupMode=mode;},
   accountSessions(enabled:boolean){
     if(enabled&&!accountSessionsEnabled){originalSessionsCapability=plugin.capabilities!.sessions;plugin.capabilities!.sessions=true;}
     accountSessionsEnabled=enabled;if(!enabled){if(originalSessionsCapability===undefined)delete plugin.capabilities!.sessions;else plugin.capabilities!.sessions=originalSessionsCapability;sessionRows.clear();sessionContexts.clear();sessionEpochs.clear();}

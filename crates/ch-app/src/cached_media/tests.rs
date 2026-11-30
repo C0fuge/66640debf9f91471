@@ -62,8 +62,14 @@ async fn descriptor_and_original_target_changes_refuse_bytes_without_reopen() {
                     "sender"=>row.sender_id=Some("different".into()),"sent"=>row.sent_at+=1,"deleted"=>row.deleted_at=Some(2),"scheduled"=>row.is_scheduled=true,
                     "parent"=>{db.conn().execute("UPDATE conversation SET created_at=created_at+1 WHERE id=?1",[chat]).map_err(ch_db::Error::from)?;},
                     "gone"=>{db.conn().execute("UPDATE conversation SET is_gone=1 WHERE id=?1",[chat]).map_err(ch_db::Error::from)?;},
-                    "row"=>{row.created_at+=1;},_=>{},
-                }ch_db::update_message(db.conn(),&row)?;Ok(())
+                    // The ordinary mutable-column writer intentionally keeps
+                    // birth immutable. Change the actual isolated DB identity,
+                    // not an in-memory value that update_message ignores.
+                    "row"=>{assert_eq!(db.conn().execute("UPDATE message SET created_at=created_at+1 WHERE id=?1",[row.id]).map_err(ch_db::Error::from)?,1);},_=>{},
+                }
+                if change=="row" {let actual=ch_db::get_message(db.conn(),chat,"media-0")?.unwrap();assert_eq!(actual.id,row.id);assert_eq!(actual.created_at,row.created_at+1,"birth mutation really persisted before the byte check");}
+                else {ch_db::update_message(db.conn(),&row)?;}
+                Ok(())
             }).await.unwrap();},
         }
         let result=bytes(&app,&session,None,false).await;assert_ne!(result.status,200,"{change}");assert_ne!(result.body.as_slice(),PNG);

@@ -4,6 +4,7 @@ import type { AccountSummary, CoreClient, PluginSummary, ProfileSummary } from "
 import { profileRead, watchProfile, type ProfileTarget } from "./profileRead";
 import { UserProfileActions } from "./UserProfileActions";
 import { ContactActions } from "./ContactActions";
+import { BotCommandsBox } from "../thread/BotCommandsBox";
 import { userWork } from "./userControls";
 import "./profile.css";
 
@@ -71,7 +72,9 @@ export function ProfileCard({ client, target, account, plugin, available, close 
           proofCurrent={currentWatch.current()} originCurrent={currentWatch.origin()}/>}
         {target.kind==="sender"&&currentWatch&&plugin?.capabilities?.["contacts.edit"]===true&&<ContactActions client={client} accountId={state.value.accountId}
           user={state.value.profile} context={state.value.contactContext} fresh={!state.proofStale&&!state.busy}
-          proofCurrent={currentWatch.current()} originCurrent={currentWatch.origin()}/>}</>}
+          proofCurrent={currentWatch.current()} originCurrent={currentWatch.origin()}/>}
+        {target.kind==="sender"&&plugin?.capabilities?.["bots.commands"]===true&&<BotCommandsBox client={client}
+          source={{kind:"sender",thread:target.thread,selection:target.selection,scope:"private"}} available={available} fresh={!state.proofStale&&!state.busy}/>}</>}
     </div>
     <footer><button type="button" onClick={close}>{t("Close profile")}</button>
       <button type="button" disabled={!available || !watching?.watching || state.busy||userWork(client).writing(account?.accountId??"")} onClick={() => void currentWatch?.read()}>{t("Refresh profile")}</button></footer>

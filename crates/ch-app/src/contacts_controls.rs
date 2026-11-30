@@ -237,3 +237,6 @@ mod tests;
 
 #[path="contact_management.rs"]
 pub(in crate::pinned) mod contact_management;
+
+#[path="bot_reads.rs"]
+pub(in crate::pinned) mod bot_reads;

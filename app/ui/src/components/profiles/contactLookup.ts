@@ -10,6 +10,8 @@ const text=(value:unknown)=>value===null||typeof value==="string"&&unicode(value
 const flag=(value:unknown)=>value===null||typeof value==="boolean";
 export function validLookup(value:unknown,accountId:string,mode:"username"|"phone"):value is LookupView{
   if(!isObject(value)||value.accountId!==accountId||!(value.contactContext===null||userProof(value.contactContext)))return false;
+  if(!(value.botContext===undefined||value.botContext===null||userProof(value.botContext)))return false;
+  if(userProof(value.botContext)&&(!isObject(value.contact)||value.contact.isBot!==true||value.contact.isDeleted===true))return false;
   try{if(bytes(JSON.stringify(value))>128*1024)return false;}catch{return false;}
   if(value.contact===null&&value.conversation===null)return value.contactContext===null;
   if(value.contact!==null){const p=value.contact;

@@ -33,10 +33,16 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
       await page.locator('.pinned-panel').waitFor();assert.equal(await page.locator('.pinned-panel').getByRole("button",{name:"Open saved media",exact:true}).count(),0,"a remote preview has no media IO authority");
       await page.locator('.pinned-panel').getByRole("button",{name:"Close panel",exact:true}).click();}
     for(const [kind,tag] of [["image","img"],["audio","audio"],["video","video"]]){
+      const beforePlayer=await resources(),beforeOpen=(await calls()).length,beforeClose=(await closes()).length;
       await open(kind);await dialog().locator(tag).waitFor();
       if(kind==="image")await page.waitForFunction(()=>{const image=document.querySelector('.cached-media-viewer img');return image&&image.complete&&image.naturalWidth===32;});
       else await page.waitForFunction(tag=>{const player=document.querySelector('.cached-media-viewer '+tag);return player&&player.readyState>=1;},tag);
       const source=await dialog().locator(tag).getAttribute('src');assert.match(source,/^blob:/,"only fixture-issued Blob source is used in Chromium UX");
+      // The real App fixture runs under React StrictMode: newly mounted host
+      // refs detach/reattach without another JSX src update. Decoding above
+      // must survive that replay using the same live owned resource/session.
+      const afterPlayer=await resources();assert.equal(afterPlayer.sourceCalls,beforePlayer.sourceCalls+1);assert.equal(afterPlayer.created,beforePlayer.created+1);
+      assert.equal(afterPlayer.disposed,beforePlayer.disposed);assert.equal((await calls()).length,beforeOpen+1);assert.equal((await closes()).length,beforeClose);
       const request=(await calls()).at(-1).params;assert.equal(request.thread.topicId,"forum-remote");assert.equal(request.selection.messageId,"viewer-"+kind);assert.match(request.selection.rowKey,/^2000[0-2]$/);
       assert.equal(request.selection.ownerContext.accountId,"Alpha");assert.match(request.selection.ownerContext.contextToken,/^[a-f0-9]{32}$/);
       assert.equal((await dialog().textContent()).includes("ch-media:"),false);assert.equal((await dialog().textContent()).includes("blob:"),false);assert.equal(await dialog().locator('script,iframe,a').count(),0);

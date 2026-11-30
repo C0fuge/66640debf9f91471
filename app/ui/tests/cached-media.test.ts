@@ -5,11 +5,32 @@ import { cachedMediaFingerprint,cachedMediaOwnerChanged,cachedMediaTarget,cached
 import { createNativeClient } from "../src/core/adapters/native";
 import { createClient } from "../src/core/adapters/client";
 import { binaryMediaSource,blobMediaSource,nativeImageSource,validMediaResource,disposeMediaResource } from "../src/core/mediaSource";
+import { cachedMediaPlayer } from "../src/components/thread/cachedMediaPlayer";
 const thread:ThreadKey={accountId:"owner",chatId:"chat",topicId:null},owner={accountId:"owner",sessionId:"a".repeat(32),contextToken:"b".repeat(32)};
 const message:Message={rowKey:"1",messageId:"message",topicId:"topic",direction:"in",senderName:"Sender",sentAt:"0",text:"Literal <caption>",entities:[],mediaKind:"photo",
   attachment:{kind:"photo",name:"Literal <image>.png",mime:"image/png",bytes:"5",width:1,height:1,durationSeconds:null,hasSpoiler:false},edited:false,deleted:false,delivery:null,replyTo:null};
 const target=()=>cachedMediaTarget(thread,message,owner)!,descriptor=(kind:"image"|"audio"|"video"="image"):CachedMediaDescriptor=>({sessionId:"c".repeat(32),kind,mime:kind==="image"?"image/png":kind==="audio"?"audio/wav":"video/webm",byteLength:"5"});
 const core=(values:Partial<CoreClient>)=>({cachedMediaSource:async(value:CachedMediaDescriptor)=>nativeImageSource(value),...values}) as CoreClient;
+
+test("StrictMode host ref replay restores the same live image/media source, never a revoked source",async()=>{
+  for(const media of [false,true]){
+    const value=descriptor(media?"audio":"image"),resource=media?binaryMediaSource(value,new Uint8Array(5)):nativeImageSource(value);let closes=0;
+    const viewer=cachedMediaView(core({openCachedMedia:async()=>value,cachedMediaSource:async()=>resource,closeCachedMedia:async()=>{++closes;return null;}}),target());
+    await viewer.open(()=>true);const source=viewer.snapshot().source!;let attribute:string|null=source;const events:string[]=[];
+    const element={getAttribute:()=>attribute,setAttribute:(_name:string,value:string)=>{events.push("src:"+value);attribute=value;},
+      removeAttribute:()=>{events.push("remove");attribute=null;},
+      ...(media?{pause:()=>events.push("pause"),load:()=>events.push("load")}: {})} as unknown as HTMLImageElement|HTMLMediaElement;
+    const player=cachedMediaPlayer(()=>viewer.snapshot().source);player.retain(element);assert.deepEqual(events,[],"initial JSX source needs no extra load");
+    // React 19 replays a newly mounted ref without reapplying unchanged props.
+    player.retain(null);assert.equal(attribute,null);assert.deepEqual(events,media?["pause","remove","load"]:["remove"]);
+    player.retain(element);assert.equal(attribute,source);assert.deepEqual(events,media?["pause","remove","load","src:"+source,"load"]:["remove","src:"+source]);
+    // Disposal must observe a detached decoder, and later ref setup must read
+    // current ownership rather than a URL captured before the invalidation.
+    player.clear();assert.equal(attribute,null);viewer.invalidate();assert.equal(validMediaResource(resource,value),false);assert.equal(closes,1);
+    player.retain(null);player.retain(element);assert.equal(attribute,null);
+    assert.equal(events.filter(event=>event.startsWith("src:")).length,1,"revoked URL is never reattached");
+  }
+});
 
 test("cached viewer requires an actual positive cached row and original History selection, preserving parent scope",()=>{
   assert.deepEqual(target().thread,thread);assert.deepEqual(target().selection,{messageId:"message",rowKey:"1",ownerContext:owner});

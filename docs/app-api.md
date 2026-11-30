@@ -772,3 +772,55 @@ outcomeUnknown. Old observations remain previous until explicit fresh read; no
 automatic list, reissue, retry or replay. Caller loss/Close/shutdown cancellation
 retain actual Host wait, callback/binding/account guard and directory ownership
 until the same owned job settles; those jobs drain before Core teardown.
+
+## Original-owned bot commands and reply previews (ADR0042 candidate)
+
+The candidate adds exactly two reads (App59→61):
+`listBotCommands({source})` and
+`listMessageReplies({thread,selection,limit:32,cursor:string|null})`. All fields
+are required; absent cursor is invalid. The source is either
+`{kind:"sender",thread,selection,scope:"private"|"conversation"}` with a genuine
+History selection, or `{kind:"lookup",accountId,botContext}`. Sender commands
+resolve the actual cached sender; they do not assert bot classification. Lookup
+commands require a purpose-specific proof from the genuine lookup observation.
+Conversation scope uses only the bound source parent; private scope omits native
+chat_id. The response is `{accountId,scope,sourceChatId,commands}`, with nullable
+sourceChatId, literal command/description strings and no slash rewriting. There
+are at most128 commands,4KiB per string and128KiB per projected result. A genuine
+empty command list is distinct from unavailable native command evidence.
+
+Lookup results add optional nullable `botContext`, independent of contactContext.
+Only an actually reported nondeleted, nonself bot with known current-run Host.me
+and command capability receives it. Unknown contact membership or unavailable
+contact editing does not suppress this read proof. Its metadata contains only
+the exact resolved user ID and original controls, never the lookup query, phone
+or display labels. Other profile/user/contact tokens cannot substitute for it.
+
+Replies require an exact confirmed cached group/channel message, including an
+actual topic-create service root without a user sender. The response is
+`{source,sourceMessageId,threadChatId,items,nextCursor}`. The actual discussion
+peer may differ from the source parent and must be explicitly observed in the
+native result; every preview row must match it. Preview fields are messageId,
+topicId, direction, sentAt, senderName, text, entities, mediaKind and attachment.
+No cachedContext, rowKey, ownerContext, writable thread, media path or navigation
+proof is manufactured. Source and actual topic incarnation remain bound even
+when the source selection is Whole chat. Invalid direction, peer, UTF-16 spans,
+duplicate IDs, changed routing or excessive pages fail wholly.
+
+Bot proofs and reply cursors share one128-entry registry with fixed five-minute
+expiry, no live eviction or leases. App reply cursors wrap original native
+continuations with source/owner/run/caps/self and bounded seen-ID/cursor metadata;
+there is no raw native fallback. Each cursor is single-use after actual shared
+four-job admission. At most8 successful pages/256 rows are reviewed. Empty/short
+pages with a native cursor remain pageable; the eighth page retains its truthful
+opaque continuation even though another read is refused by the review budget.
+Null denotes only the observed native query ending. Refresh is an explicit new
+read. Contact/block negative source epochs also invalidate lookup bot proofs.
+
+Both operations retain the same actual pinned-service job, DirectoryLifetime
+and bound metadata callbacks through Host settlement and final projection,
+including caller loss. Original owner, parent, actual topic, message birth,
+run, capability identity and current Host.me are rechecked. Shutdown signals
+native cancellation and drains real jobs before Core teardown. No receipt,
+join, send, ingestion, contact creation, file IO or automatic retry occurs.
+Read failures remain sanitized read errors, never write outcomeUnknown.

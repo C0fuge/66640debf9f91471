@@ -157,6 +157,14 @@ impl App {
             Request::LookupUsername {account_id,username}=>self.pinned.lookup_contact(account_id,username,false).await,
             Request::LookupPhone {account_id,phone}=>self.pinned.lookup_contact(account_id,phone,true).await,
             Request::SetContact {account_id,user_id,contact_context,change}=>self.pinned.set_contact(account_id,user_id,contact_context,change).await,
+            Request::ListBotCommands {source}=>{
+                let owner=match &source {crate::pinned::BotCommandSource::Sender {thread,selection,..}=>Some(self.text_admissions.replies.resolve(&thread.account_id,selection)?),_=>None};
+                self.pinned.bot_commands(source,owner).await
+            },
+            Request::ListMessageReplies {thread,selection,limit,cursor}=>{
+                let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
+                self.pinned.message_replies(thread,selection,owner,limit,cursor).await
+            },
             Request::GetOwnProfile {account_id}=>self.pinned.own_profile(account_id).await,
             Request::GetSenderProfile {thread,selection}=>{
                 let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;

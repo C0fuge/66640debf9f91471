@@ -118,15 +118,16 @@ impl Service {
             if !valid_user(&chat.id)||!matches!(chat.kind.as_str(),"group"|"channel") {return Err(Failure::Unsupported);}
             bounded(json!({"chatId":chat.id,"kind":chat.kind,"title":chat.title,"username":chat.username,"isForum":chat.is_forum}))
         }).transpose()?;
-        let account=account.to_owned();bounded(json!({"accountId":account,"contact":contact_value,"conversation":conversation,"contactContext":null}))?;
+        let account=account.to_owned();bounded(json!({"accountId":account,"contact":contact_value,"conversation":conversation,"contactContext":"0".repeat(32),"botContext":"0".repeat(32)}))?;
         let binding=self.core.accounts().storage_binding_for_observation(&original.owner).await?;let expected=original.clone();let service=self.clone();let registry=self.user_controls.clone();
         let answer=self.read("contact_lookup_projection",life,binding,move|_| {
             expected.current(&service.core,&service.stop)?;
+            let bot_context=result.contact.as_ref().and_then(|contact|bot_reads::issue_lookup(&service,&expected,contact));
             let context=result.contact.and_then(|contact| {
                 if !can_issue(&expected,&contact.id,contact.is_contact,contact.is_deleted,&service.core,&service.stop) {return None;}
                 lock(&registry).issue_contact(ContactProof {original:expected.clone(),user:contact.id,membership:contact.is_contact?,source:None,expires:Instant::now()+TTL})
             });
-            let value=bounded(json!({"accountId":account,"contact":contact_value,"conversation":conversation,"contactContext":context}))?;expected.current(&service.core,&service.stop)?;Ok(value)
+            let value=bounded(json!({"accountId":account,"contact":contact_value,"conversation":conversation,"contactContext":context,"botContext":bot_context}))?;expected.current(&service.core,&service.stop)?;Ok(value)
         }).await?;original.current(&self.core,&self.stop)?;Ok(answer)
     }
 }

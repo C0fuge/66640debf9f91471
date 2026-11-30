@@ -11,7 +11,14 @@ async fn fixture(mode:&str)->(PathBuf,Arc<App>) {
     let temp=tempfile::tempdir().unwrap();let root=temp.path().to_owned();let plugin=root.join("plugins/sessions_fixture");std::fs::create_dir_all(&plugin).unwrap();let script=Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/account_sessions_plugin.py");
     std::fs::write(plugin.join("plugin.json"),json!({"id":"sessions_fixture","name":"Synthetic sessions","version":"0.0.1","api_version":"1.0.0","entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
     let app=Arc::new(App::open(config(&root),Some(temp)).await.unwrap());app.core.accounts().add(NewAccount::new("sessions_fixture").id("owner")).await.unwrap();
-    wait_for(||app.core.host().account("sessions_fixture","owner").is_some_and(|info|info.state==AccountState::Connected&&(mode=="unknown-self"||info.me.is_some()))).await;(root,app)
+    wait_for(||app.core.host().account("sessions_fixture","owner").is_some_and(|info|info.state==AccountState::Connected&&(mode=="unknown-self"||info.me.is_some()))).await;
+    // Host observation precedes the independent Core status transaction. Wait
+    // for its actual committed state/me before taking a read-only DB baseline.
+    let known_self=mode!="unknown-self";
+    tokio::time::timeout(Duration::from_secs(5),async {loop {
+        if app.read(move|db|Ok(ch_db::get_account(db.conn(),"owner")?.is_some_and(|row|row.state=="connected"&&row.me_user_id.as_deref()==if known_self {Some("self")}else{None}))).await.unwrap() {break;}
+        tokio::task::yield_now().await;
+    }}).await.expect("committed synthetic startup status");(root,app)
 }
 async fn call(app:&App,method:&str,params:Value)->Value {app.request(json!({"method":method,"params":params})).await}
 async fn list(app:&App)->Value {call(app,"listAccountSessions",json!({"accountId":"owner"})).await}
@@ -33,13 +40,21 @@ fn clear(app:&App) {*app.pinned.checkpoint.lock().unwrap()=None;}
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn whole_list_projects_exact_required_nullable_observations_with_no_cache_or_native_extra_calls() {
     for mode in ["good","minimal","unknown-self"] {
-        let (_root,app)=fixture(mode).await;let value=list(&app).await;assert_eq!(value["ok"],true,"{value}");let view=&value["value"];assert_eq!(view["items"].as_array().unwrap().len(),3);
+        let (_root,app)=fixture(mode).await;
+        let known_self=mode!="unknown-self";let before=app.read(move|db| {
+            let handles=ch_db::list_handles(db.conn(),"owner")?;
+            assert_eq!(handles.iter().map(|row|row.user_id.as_str()).collect::<Vec<_>>(),if known_self {vec!["self"]}else{vec![]},"status.me alone owns the initial handle");
+            for table in ["message","conversation","outbox"] {assert_eq!(db.conn().query_row(&format!("SELECT count(*) FROM {table}"),[],|row|row.get::<_,i64>(0)).map_err(ch_db::Error::from)?,0,"baseline {table}");}
+            Ok(handles)
+        }).await.unwrap();
+        let value=list(&app).await;assert_eq!(value["ok"],true,"{value}");let view=&value["value"];assert_eq!(view["items"].as_array().unwrap().len(),3);
         assert_eq!(view["items"][1]["sessionId"],"-9223372036854775808");assert_eq!(view["items"][2]["sessionId"],"9223372036854775807");assert_eq!(view["items"][0].as_object().unwrap().len(),11);
         assert_eq!(view["items"][0]["platform"],"");assert_eq!(view["items"][0]["device"],"Literal <device>");assert_eq!(view["items"][0]["current"],true);assert!(!value.to_string().contains("private-secret"));
         if mode=="minimal" {for field in ["ip","country","location","createdAt","activeAt","official"] {assert!(view["items"][0][field].is_null());}}
         else {assert_eq!(view["items"][0]["createdAt"],"0");assert_eq!(view["items"][0]["official"],false);assert_eq!(view["items"][0]["ip"],"");}
         assert_eq!(view["sessionContext"].is_null(),mode=="unknown-self");assert_eq!(calls(&app,"sessions.list"),1);assert_eq!(calls(&app,"sessions.terminate"),0);
-        app.read(|db| {for table in ["message","conversation","platform_handle","outbox"] {assert_eq!(db.conn().query_row(&format!("SELECT count(*) FROM {table}"),[],|row|row.get::<_,i64>(0)).map_err(ch_db::Error::from)?,0);}Ok(())}).await.unwrap();app.shutdown().await;
+        app.read(move|db| {for table in ["message","conversation","outbox"] {assert_eq!(db.conn().query_row(&format!("SELECT count(*) FROM {table}"),[],|row|row.get::<_,i64>(0)).map_err(ch_db::Error::from)?,0,"after read {table}");}
+            assert_eq!(ch_db::list_handles(db.conn(),"owner")?,before,"session read must neither add nor alter the committed self handle");Ok(())}).await.unwrap();app.shutdown().await;
     }
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]

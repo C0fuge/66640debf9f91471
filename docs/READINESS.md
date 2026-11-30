@@ -4,33 +4,28 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `93b37ab`, public `679fdc2`,
-[Verify46324321750](https://github.com/C0fuge/66640debf9f91471/actions/runs/46324321750).
-685 workspace tests and all required native/no-default/Clippy/build/conformance
-checks passed; exact571 sources, actual ELF binaries/summaries and36 screenshots
-compared/checked. UI127 SDK89 fake9 MAX272 Telegram497 and eight browser scenarios
-passed. App41 integrates own/sender profiles, pinned/shared-media discovery and
-member lists; Telegram49/120 (71 pending). Native topic listing is verified; its
-usable cache/picker App43 remains a separately reviewed candidate. App45 global
-appearance/RU-EN preferences are in an isolated following batch, not production.
-Pinned navigation, remote preview media IO and member management/search remain
-pending. Folder matching still needs its precise amendment. Basic replies and
-managed file lifecycle remain verified. The whole application is unfinished;
-method/operation counts do not express a completion percentage.
-Current combined candidate also includes reviewed cached-message search and exact
-history navigation (App46, ADR0032). The preceding App45/topic43 source passed709
-workspace tests, native portal/no-default/Clippy/build/conformance in the Rust job
-of Verify46327593023; its quick job stopped at an old unformatted count assertion.
-Exact localized BigInt assertions are corrected. The reviewed search layer and
-those corrections now require one full gate on their exact combined source;
-neither App43/45 nor App46 is promoted based on partial jobs.
-The following reviewed candidate adds ordinary forum create/edit/pin (App49,
-Telegram52/120) under ADR0033, plus SDK malformed-result failure without changing
-Empty object-extension compatibility. All three implementation layers and paired
-reviews are committed; runtime verification is pending. The App46 source passed
-725 workspace cases and the complete Rust gate in Verify46329435314; successive
-browser runs exposed responsive composer/search issues now fixed with real short-
-screen/crowded-state checks. No candidate is promoted from partial jobs.
+Latest verified production source: `60f09f6`, public
+`a5c03790b07650a193b788f9ed0c1e1830175f2e`,
+[Verify46337020343](https://github.com/C0fuge/66640debf9f91471/actions/runs/46337020343).
+770 workspace tests and all required native/no-default/Clippy/build/conformance
+checks passed; exact617 committed sources/modes/inventory, actual regular755 ELF
+binaries and64 browser screenshots were checked (30 changed/new actually viewed).
+UI188 SDK97 fake9 MAX272 Telegram574 and all eight browser scenarios passed.
+Conformance144 passed/0 failed/72 skipped does not claim exercised skipped support.
+App49 and Telegram52/120 (68 pending) include forum management, exact cached
+search/navigation, global RU/EN preferences, fourteen named palettes, eight accents
+and original-owned ordinary message actions. Counts are not release percentages.
+
+The current isolated App59/Telegram60 candidate combines original-owned poll/
+reaction metadata, preview navigation, user/common-chat/blocking/contact controls,
+account session controls and saved image/audio/video viewing. Accepted ADR0043
+uses a fixed image route and bounded owned binary IPC-to-Blob audio/video sources.
+Its real native WebKit gate passed metadata/play/seek/dispose/Close and separate
+exact range probes in Verify46352419566; that run failed three App tests and the
+browser viewer scenario, so the candidate is not promoted. Source review and
+individual passing jobs are not release gates. The following App61/Telegram62
+command/reply preview batch remains isolated and unverified in runtime.
+The whole application remains unfinished.
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 
 | Area | Release status | Required result |
@@ -41,7 +36,7 @@ Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 | Telegram parity | Partial | Close the pinned method/feature matrix and matching UI, including remaining media/creation/sticker/folder/topic and related client features. Method count is not UI readiness. |
 | MAX parity | Partial | Complete history continuation and the remaining pinned client features; retain acknowledged-only mutations and honest unsupported/unknown states. |
 | Thread/composer/media UX | Partial | Complete the agreed inventory in REBUILD_PROMPT sections6/9 with paired backend capabilities, keyboard/accessibility and responsive checks. |
-| Themes/settings/i18n | Pending release verification and completion | Finish settings, Russian/English, theme controls and persistence; accents affect accents only; both message directions stay left-aligned. |
+| Themes/settings/i18n | Appearance and RU/EN verified; broader settings incomplete | Preserve explicit-save preferences and accent-only colors; finish remaining settings. Both message directions stay left-aligned. |
 | Notifications/tray/app lock | Pending | Implement and verify desktop lifecycle, notification controls and locking without interrupting required sync. |
 | Backup/restore/export/import | Pending | Isolated meaningful tests, WAL-safe backup/restore and a reviewable legacy import/switch-over procedure. |
 | Packaging/performance | Development binaries build | Produce an installable release and verify clean install/update/start/close with isolated data; profile within resource constraints. |

@@ -24,6 +24,7 @@ import { cachedMediaFingerprint,cachedMediaOwnerChanged,cachedMediaTarget,cached
 import { previewNavigation } from "./thread/previewNavigation";
 import { ProfileCard, profileAvailable } from "./profiles/ProfileCard";
 import { senderSelection } from "./profiles/profileRead";
+import { MessageRepliesPanel } from "./thread/MessageRepliesPanel";
 import "./thread.css";
 
 function deliveryLabel(value: string, render: (value: string) => string) {
@@ -40,13 +41,14 @@ function chatKind(kind: string, render: (value: string) => string) {
   }
 }
 
-function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile,selectViewer,viewerBusy }: {
+function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile,selectReplies,selectViewer,viewerBusy }: {
   thread: ThreadKey; message: Message; date: ReturnType<typeof messageDate>; showSender: boolean;
   client: CoreClient; plugin?: PluginSummary | null; disabled: boolean; select: (action: ActionSelection) => void; selectPoll: (poll: PollSelection) => void;
   mediaAccess?: MediaAccess; selectMedia: (media: MediaSelection) => void;
   selectReactions: (selection: ReactionSelection) => void;
   ownerContext: ReplyOwnerContext | null; profileOwnerContext: ReplyOwnerContext | null;
   selectProfile?: (selection: ReplySelection) => void;
+  selectReplies?: (selection: ReplySelection) => void;
   selectViewer:(target:CachedMediaTarget)=>void;viewerBusy:boolean;
 }) {
   const { t, renderNotice } = useLocale();
@@ -82,6 +84,7 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
       const current = draft.snapshot();
       if (!current.pending && !current.uncertain) draft.update({ reply, error: null });
     } : undefined} />
+    {profile&&selectReplies&&<div className="thread-message-actions"><button type="button" disabled={disabled} onClick={()=>selectReplies(profile)}>{t("Check replies")}</button></div>}
   </article>;
 }
 
@@ -94,6 +97,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const { thread } = chat;
   const [page, setPage] = useState<HistoryPage | null>(null);
   const [profile, setProfile] = useState<ReplySelection | null>(null);
+  const [replySource,setReplySource]=useState<ReplySelection|null>(null);
   const [membersOpen, setMembersOpen] = useState(false);
   const [sharedMediaOpen, setSharedMediaOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -235,7 +239,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   });
 
   function showCachedMessage(next: HistoryPage) {
-    setCachedFocus(true); setNotice(""); setAction(null); setProfile(null); setPoll(null); setReaction(null);
+    setCachedFocus(true); setNotice(""); setAction(null); setProfile(null); setReplySource(null); setPoll(null); setReaction(null);
     focusRow.current = next.target ?? null; scrollTarget.current = null;
     latestLimit.current = pageSize;
     setPage(next);
@@ -332,6 +336,11 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const profileCurrent = !!(profile && profileMessage?.kind === "message"
     && senderSelection(thread, profileMessage.message, page?.ownerContext ?? null)
     && JSON.stringify(page?.ownerContext) === JSON.stringify(profile.ownerContext));
+  const replyMessage=replySource&&page?.items.find(item=>item.kind==="message"&&item.message.rowKey===replySource.rowKey&&item.message.messageId===replySource.messageId);
+  const replyCurrent=!!(replySource&&replyMessage?.kind==="message"&&senderSelection(thread,replyMessage.message,page?.ownerContext??null)
+    &&JSON.stringify(page?.ownerContext)===JSON.stringify(replySource.ownerContext));
+  const hasReplies=plugin?.capabilities?.["replies.list"]===true&&["group","channel"].includes(chat.kind);
+  const canReadReplies=hasReplies&&plugin?.phase==="running"&&account?.enabled===true&&account.phase==="running"&&account.state==="connected"&&!account.reconnecting;
   const observedViewerTarget=viewer&&page?.items.find(item=>item.kind==="message"&&item.message.messageId===viewer.selection.messageId);
   const viewerChanged=!!(viewer&&(cachedMediaOwnerChanged(viewer,page?.ownerContext)
     ||observedViewerTarget?.kind==="message"&&cachedMediaFingerprint(observedViewerTarget.message)!==viewer.fingerprint));
@@ -405,6 +414,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
                     profileOwnerContext={page?.ownerContext ?? null}
                     viewerBusy={viewerWork.busy()} selectViewer={setViewer}
                     selectProfile={canReadProfile ? setProfile : undefined}
+                    selectReplies={canReadReplies?setReplySource:undefined}
                     ownerContext={chat.canPost === false ? null : page?.ownerContext ?? null}
                     disabled={reads.busy || !reads.subscribed || actionBusy || reloadRequired} select={setAction} selectPoll={setPoll} selectMedia={setMedia} selectReactions={setReaction} /></>}
             </div>;
@@ -420,6 +430,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
     </div>
     {profile && <ProfileCard client={client} target={{ kind: "sender", thread, selection: profile }} account={account} plugin={plugin}
       available={canReadProfile && profileCurrent && reads.subscribed} close={() => setProfile(null)} />}
+    {replySource&&<MessageRepliesPanel client={client} thread={thread} selection={replySource} available={canReadReplies&&replyCurrent&&reads.subscribed}
+      title={chat.title} context={`${account?.label||t("Selected account")} · ${plugin?.name||t("Messenger")}`} close={()=>setReplySource(null)}/>}
     {membersOpen && <MembersPanel client={client} thread={{ ...thread, topicId: null }} account={account} plugin={plugin} title={chat.title}
       available={canReadMembers} close={() => setMembersOpen(false)} />}
     <SharedMediaPanel client={client} thread={thread} account={account} plugin={plugin} title={chat.title} visible={sharedMediaOpen}

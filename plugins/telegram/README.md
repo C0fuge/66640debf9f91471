@@ -23,6 +23,7 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | `topics.manage`, `topics.pin` | `topics.create`, `topics.edit`, `topics.pin` | Candidate original-run ordinary forum writes: one actual write per forum/four total, exact create random-ID correlation and full post-read; edits/pins await canonical partial metadata ACK even for no-ops. Unknown creation never retries. Awaiting combined cloud gate. |
 | SDK lifecycle | `initialize`, `ping`, `account.start`, `account.stop`, `shutdown` | Background connection, sign-in state, bounded network reconnect, initial sync, per-account stop and EOF cleanup. A failed initial sync reports a status error or retry. |
 | `sessions` | `sessions.list`, `sessions.terminate` | Native-only candidate: bounded observed device authorizations, explicit noncurrent termination or all-other termination; true ACK and fresh final native read. No App/UI controls yet. |
+| `bots.commands`, `replies.list` | `bots.commands`, `replies.list` | Native-only candidate: personal full-info command contexts and exact native reply-root pages, including verified broadcast discussion routing; no button writes or App/UI yet. |
 | `auth.interactive` | `auth.begin`, `auth.submit`, `auth.cancel` | Phone/code and QR login, including rejected input, expiring QR tokens, and Telegram's optional two-step password challenge. |
 | `contacts.info`, `profile` | `contacts.info`, `profile.get` | Exact full-user and authenticated own-profile metadata. Bounded original-run reads, no photo download; verified in combined cloud run46316723398. |
 | `common_chats`, `blocked` | `contacts.common_chats`, `blocked.list`, `blocked.set` | Candidate bounded native common-chat prefix and anchored main user-blocklist pages; block/unblock requires actual BoolTrue and exact full-profile post-read, with no automatic retry. Awaiting combined cloud verification. |
@@ -277,15 +278,14 @@ Telegram catalog/download or actual sticker rendering has been exercised.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations, three user-list/blocking methods, three lookup/contact-edit methods and two session methods (60/120), awaiting their combined cloud gates; the 60 methods below remain unimplemented. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations, three user-list/blocking methods, three lookup/contact-edit methods two session methods and two read-only bot-command/reply methods (62/120), awaiting their combined cloud gates; the 58 methods below remain unimplemented. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
 | Message extras | `messages.seen_by`, `messages.translate`, `messages.transcribe` |
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
-| Bots | `bots.commands`, `bots.press_button` |
+| Bots | `bots.press_button` |
 | Scheduling | `scheduled.list`, `scheduled.edit`, `scheduled.delete`, `scheduled.send_now` |
-| Replies and forums | `replies.list` |
 | Chat settings and folders | Mute fields of `chats.set_flags`, `chats.clear_history`, `chats.leave`, `chats.set_auto_delete`, `chats.reorder_pinned`, `folders.list`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
 | Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
 | Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
@@ -550,3 +550,67 @@ All implementation evidence comes from the locked Telethon1.46.0/layer233
 constructors and the primary method/authorization descriptions above. Synthetic
 unit and schema-checked SDK/NDJSON tests are source-prepared; cloud execution and
 real server acceptance remain unverified. This is no App/UI completion claim.
+
+
+## Personal bot commands and exact reply roots (candidate)
+
+This accepted protocol slice adds exactly the frozen read-only `bots.commands` and
+`replies.list`; it does not add App/UI operations, bot buttons, sending, joins,
+read receipts, complete-sync events or Core cache writes.
+
+A personal account reads commands from full `UserFull.bot_info` or the explicitly
+requested group's `ChatFull`/`ChannelFull.bot_info`, following the
+[primary bot-command description](https://core.telegram.org/api/bots/commands).
+The similarly named [bots.getBotCommands](https://core.telegram.org/method/bots.getBotCommands)
+is bot-only and is never used to query another bot. Resolve the exact positive
+bot ID, require one full non-min bot User, then select exactly one observed BotInfo
+for that bot in the actual full group context. An absent command vector stays
+unknown/refused; an explicit empty vector is empty. A missing group entry never
+falls back to the bot's private commands. Other private chats are unsupported.
+Commands/descriptions retain literal content, without slash insertion or label
+cleanup. Invalid/duplicate commands, vectors over128, text over4096 UTF-8 bytes,
+auxiliary vectors over1024 or command DTOs over256KiB fail whole, never truncate.
+The server supplies this personal client's visible context; no owner/admin or
+language scope is invented from the optional chat ID.
+
+For replies, `message_id` selects an actual addressed root. Primary explicitly
+accepted refusal when a real header identifies another top/parent; no walking,
+parent reinterpretation or silent child-as-root fallback occurs. An actual
+ordinary forum topic-create service/root preserves its real topic. General=1,
+bot-private forums and monoforum roots are not guessed. A changed root header in
+the returned page also refuses even when ID/date/peer match the addressed root.
+
+A broadcast post is mapped to its actual discussion group by
+[messages.getDiscussionMessage](https://core.telegram.org/method/messages.getDiscussionMessage).
+The documented last decreasing-ID message is used only after every returned row
+is proved to share the actual linked group, with exact native source channel/post
+correlation and a fresh addressed copy of that root. Arbitrary forwards, a global
+minimum across peers and the broadcast post ID reused in the group are not routing
+proofs. `thread_chat_id` and all Message.chat_id values retain the real discussion
+peer; ordinary thread-root IDs are never injected into Message.topic_id.
+
+[messages.getReplies](https://core.telegram.org/method/messages.getReplies) reads
+newest first with exclusive offset_id, zero add_offset/min_id/max_id/hash and at
+most min(requestedLimit,100) rows. Every row must be an actual root or matching
+reply in that peer, with strict decreasing IDs, valid root/topic headers and safe
+existing DTO projection. Empty/minimal/foreign/contradictory/unmappable records,
+NotModified, excessive auxiliary metadata or approximately2MiB projected pages
+fail whole before issuing continuation; bounded JSON room is reserved for its
+fixed-length cursor. Nonempty short/count-equal/inexact slices continue; count is
+never invented or treated as remaining history. Full Messages or a validated
+empty native query can end visible results, not complete persistent coverage.
+See [native pagination semantics](https://core.telegram.org/api/offsets) and
+[actual discussion routing](https://core.telegram.org/api/discussion).
+
+The pair shares four nonwaiting actual owned jobs/account. Original SDK Account,
+client/run/capabilities and known actual self identity remain bound across awaits,
+stop and reconnect. Caller loss/native cancellation does not release a held job;
+actual drain retains it through settlement. Frozen60s/120s deadlines cover all
+work; post-await checks refuse late success even if native work ignored the
+cancellation until it actually returned. Read failures have no mutation-unknown
+marker. HMAC-protected opaque metadata cursors bind source/root/actual peer/self/
+run/offset with a fixed original five-minute expiry, at most128 live entries and
+no live eviction or fresh-root adoption. No cursor contains an access hash, file
+path or later mutation permission. Tests use pinned1.46.0/layer233 TL byte codecs,
+real held coroutines and schema-checked SDK/NDJSON; only source validation has run
+for this candidate. No native/server/App/UI readiness is claimed before its gate.
