@@ -33,7 +33,7 @@ impl Controls {
     }
     pub(super) fn issue(&mut self,proof:Proof,target:SendTarget,rows:SendTargetRows)->Option<String> {
         self.entries.retain(|_,p|p.proof.expires>Instant::now()&&!p.proof.original.owner.is_revoked()&&!p.proof.original.scope.revoke.is_cancelled()&&!p.proof.original.flight.run.is_cancelled());
-        if self.entries.len()>=128||self.writing.contains(&proof.original.flight.account){return None;}
+        if !proof.valid_origin()||self.entries.len()>=128||self.writing.contains(&proof.original.flight.account){return None;}
         let account=&proof.original.flight.account;let service=self.service.as_ref()?;
         if proof.original.owner.is_revoked(){return None;}
         if let Some(fence)=self.owners.get_mut(account) {

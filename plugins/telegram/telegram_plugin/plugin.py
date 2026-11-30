@@ -3,7 +3,7 @@ import asyncio
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, bot_replies, chat_flags, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, sessions, sticker_favorites, sticker_send, sticker_thumbs, stickers, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, bot_replies, chat_flags, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, sessions, sticker_favorites, sticker_packs, sticker_send, sticker_thumbs, stickers, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -60,6 +60,7 @@ class TelegramPlugin(Plugin):
         folders.invalidate(account)
         sticker_thumbs.invalidate(account)
         sticker_send.invalidate(account)
+        sticker_packs.invalidate(account)
         account.data.pop("pin_pages", None)
         account.data.pop("profile_work", None)
         account.data.pop("media_pages", None)
@@ -102,6 +103,7 @@ class TelegramPlugin(Plugin):
             folders.invalidate(account)
             sticker_thumbs.invalidate(account)
             sticker_send.invalidate(account)
+            sticker_packs.invalidate(account)
             try:
                 await client.connect()
                 me = await client.get_me()
@@ -135,6 +137,7 @@ class TelegramPlugin(Plugin):
                 account.data["folder_read_ready"] = True
                 account.data["sticker_thumb_ready"] = True
                 account.data["sticker_send_ready"] = True
+                account.data["sticker_pack_ready"] = True
                 stickers.catalog(account).me = me.id
                 await account.status("connected", me=contact(me))
                 live, backoff = True, 1
@@ -155,6 +158,7 @@ class TelegramPlugin(Plugin):
             folders.invalidate(account)
             sticker_thumbs.invalidate(account)
             sticker_send.invalidate(account)
+            sticker_packs.invalidate(account)
             account.auth.cancel()
             try:
                 await disconnect(client)
@@ -185,6 +189,7 @@ class TelegramPlugin(Plugin):
         folders.invalidate(account)
         sticker_thumbs.invalidate(account)
         sticker_send.invalidate(account)
+        sticker_packs.invalidate(account)
         account.data.pop("profile_work", None)
         account.data.pop("media_pages", None)
         account.data.pop("member_pages", None)
@@ -193,7 +198,7 @@ class TelegramPlugin(Plugin):
             try:
                 await disconnect(account.data["client"])
             finally:
-                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account), sticker_thumbs.drain(account), sticker_send.drain(account))
+                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account), sticker_thumbs.drain(account), sticker_send.drain(account), sticker_packs.drain(account))
 
     async def on_auth_begin(self, account, method):
         if account.state == "connected":
@@ -250,12 +255,12 @@ class TelegramPlugin(Plugin):
     @method("stickers.packs")
     async def sticker_packs(self, account, params):
         with platform_errors():
-            return await stickers.packs(account, self.ready(account))
+            return await sticker_packs.invoke(self, account, self.ready(account), params, "stickers.packs")
 
     @method("stickers.pack")
     async def sticker_pack(self, account, params):
         with platform_errors():
-            return await stickers.pack(account, self.ready(account), params)
+            return await sticker_packs.invoke(self, account, self.ready(account), params, "stickers.pack")
 
     @method("stickers.send")
     async def sticker_send(self, account, params):

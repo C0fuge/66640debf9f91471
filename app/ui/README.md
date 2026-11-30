@@ -15,3 +15,18 @@ separately. These UI handles do not promise recovery after a process restart.
 Browser fixture images and send journals are synthetic UI checks. Native transport,
 original ownership, durable commits and actual cancellation/drain are separate
 cloud gates.
+
+**Sticker packs** reads installed ordinary pack observations explicitly. Opening a
+listed pack uses its original opaque receipt; detail metadata stays independent of
+the earlier list. Local Show more reveals32 additional observed rows without a
+native query. A single static image loads only on request. From the composer,
+**Choose from sticker packs** captures the same destination/reply and uses the
+existing separate send confirmation. Pack rows have no favorite or install action.
+
+**Past sticker attempts** reads cached historical journal pages, including while
+an account is offline or disabled. Each explicit **Older saved attempts** replaces
+the visible page (up to32 rows); **Refresh saved attempts** starts a new high-water
+snapshot. Saved states do not claim that a worker is running. This view exposes no
+resend, message jump or recovered sending permission and does not replace the
+current composer's original receipt handles. No read occurs merely by opening,
+scrolling, focusing or switching locale.

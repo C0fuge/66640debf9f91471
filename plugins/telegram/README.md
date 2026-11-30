@@ -237,11 +237,36 @@ Public IDs are opaque receipts scoped to this account runtime. A maximum 4096
 immutable references totaling 16 MiB are retained with LRU eviction; each reference
 is capped at 2 MiB. Whole responses are staged and checked against a 192 KiB wire
 budget before references are committed, so a successful response cannot evict its
-own entries. At most 16 catalog listing operations may be active/waiting per account.
+own entries. The internal Catalog lock has at most 16 finite active/waiting slots;
+the public installed-pack reads have the stronger actual-work admission below.
 Evicted/foreign/stopped-runtime IDs return not-found. An evicted ID is never reused
 when the same object is fetched again. Reference issuance is bounded by a 64-bit
 counter; overflow requires an explicit account restart. There is no disk reference
 map, arbitrary TL deserialization from public IDs or renderer path/URL resolution.
+
+`stickers.packs` and `stickers.pack` share one nonwaiting actual read per account
+ID and four actual reads per plugin, independently of thumbnail/send pools. The
+original Account/client/Catalog/capability object/known self are captured before
+any await; detail resolves the exact issued `p` reference synchronously then uses
+that immutable InputStickerSetID even if another bounded batch evicts its token.
+It never resolves a current replacement or uses a numeric/short-name fallback.
+Fresh full native GetMe surrounds the single hash-zero pack RPC; cached input-peer
+self is not attestation. Original control, fixed registry deadline and cancellation
+are checked after Catalog admission/RPC/self awaits and immediately before the
+synchronous whole-result reference commit. Recent/favorite read semantics remain
+separate and unchanged; no new native method, capability or API version is added.
+
+Lost callers signal cancellation while shielded jobs keep their actual lanes and
+Catalog/RPC work until settlement. Start/reconnect/auth/stop revoke that original
+work; stop disconnects and drains retained jobs, including cancellation-resistant
+RPC and a disappeared drain waiter. No automatic replay, reference refresh, cache
+write/event, receipt, thumbnail or animated-file IO occurs in either pack read.
+The native full pack remains complete under its existing validation; App prefix
+projection/installed-pack browsing is a separate paired layer, not completed by
+this native prerequisite. Source tests include real TL constructors/codecs, actual
+SDK NDJSON/schema, full/foreign/malformed suffixes, exact-token reissue, observed
+installation changes, cached-self bypass refusal, held slots/native IO, four jobs,
+lost callers/drain and deadline settlement. Runtime verification is cloud-only.
 
 `pack_id` can be followed when an actual stable input-set ID/access hash was
 observed. A recent short-name/special reference leaves its numeric pack identity

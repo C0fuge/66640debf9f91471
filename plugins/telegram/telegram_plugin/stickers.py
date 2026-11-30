@@ -252,9 +252,11 @@ async def recent(account, client, params):
         return batch.commit(dto.StickersResult(stickers=[sticker_info(raw, batch) for raw in rows[:limit]]))
 
 
-async def packs(account, client):
-    state = catalog(account)
+async def packs(account, client, *, state=None, check=None):
+    state = state if state is not None else catalog(account)
+    check = check if check is not None else state.check
     async with state.slot():
+        check()
         response = await client(functions.messages.GetAllStickersRequest(hash=0))
         if not isinstance(response, tl.messages.AllStickers):
             raise rpc.Internal("Telegram did not return a fresh installed sticker catalog.")
@@ -262,13 +264,26 @@ async def packs(account, client):
         if len({raw.id for raw in rows}) != len(rows):
             raise rpc.Internal("Telegram returned duplicate sticker pack IDs.")
         batch = Batch(state)
-        return batch.commit(dto.PacksResult(packs=[pack_info(raw, batch, installed=True) for raw in rows]))
+        result = dto.PacksResult(packs=[pack_info(raw, batch, installed=True) for raw in rows])
+        check()
+        return batch.commit(result)
 
 
 async def pack(account, client, params):
     state = catalog(account)
+    # Legacy internal callers keep their existing semantics. The owned public
+    # entry captures this immutable native reference before its first await.
+    reference = state.resolve(params.pack_id, "p")
+    return await pack_reference(state, client, reference)
+
+
+async def pack_reference(state, client, reference, *, check=None):
+    """Read the exact already-resolved receipt, never a replacement Catalog entry."""
+    check = check if check is not None else state.check
+    if not isinstance(reference, tl.InputStickerSetID):
+        raise rpc.Internal("The sticker pack reference is invalid.")
     async with state.slot():
-        reference = state.resolve(params.pack_id, "p")
+        check()
         response = await client(functions.messages.GetStickerSetRequest(stickerset=reference, hash=0))
         if not isinstance(response, tl.messages.StickerSet) or not isinstance(response.set, tl.StickerSet):
             raise rpc.Internal("Telegram did not return a fresh complete sticker pack.")
@@ -285,4 +300,5 @@ async def pack(account, client, params):
         batch = Batch(state)
         result = dto.PackResult(pack=pack_info(raw, batch),
                 stickers=[sticker_info(document, batch, raw) for document in rows])
+        check()
         return batch.commit(result)

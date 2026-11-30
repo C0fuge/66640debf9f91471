@@ -12,6 +12,8 @@ import { BlockedUsersPanel } from "./components/profiles/BlockedUsersPanel";
 import { ContactLookupPanel,lookupAvailable } from "./components/profiles/ContactLookupPanel";
 import { AccountSessionsPanel,sessionsAvailable } from "./components/accounts/AccountSessionsPanel";
 import { stickerCapability } from "./components/accounts/stickerChoices";
+import { StickerPacksPanel } from "./components/accounts/StickerPacksPanel";
+import { StickerReceiptHistoryPanel } from "./components/accounts/StickerReceiptHistoryPanel";
 import { StickerChoicesPanel,stickersAvailable } from "./components/accounts/StickerChoicesPanel";
 import { TopicPicker } from "./components/thread/TopicPicker";
 import { topicChat, validTopic, watchSelectedTopic } from "./components/thread/topics";
@@ -21,7 +23,7 @@ import { PreferencesProvider,useAppPreferences } from "./preferences/Preferences
 import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
-type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "stickers"; id: string };
+type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "stickers" | "packs" | "stickerHistory"; id: string };
 const anyChange = (change: CoreChange) => change.kind !== "preferences";
 
 function accountStatus(account: AccountSummary) {
@@ -174,9 +176,12 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
               onClick={()=>setPanel({kind:"sessions",id:account.accountId})} aria-label={t("Sessions")}><UserRound size={17}/>{t("Sessions")}</button>}
             {(stickerCapability(platform,"stickers")||stickerCapability(platform,"stickers.favorites"))&&typeof client.listStickerChoices==="function"&&<button disabled={!!error||!stickersAvailable(account,platform)}
               onClick={()=>setPanel({kind:"stickers",id:account.accountId})} aria-label={t("Stickers")}><Star size={17}/>{t("Stickers")}</button>}
+            {stickerCapability(platform,"stickers")&&typeof client.listInstalledStickerPacks==="function"&&typeof client.getStickerPackChoices==="function"&&<button disabled={!!error||!stickersAvailable(account,platform)}
+              onClick={()=>setPanel({kind:"packs",id:account.accountId})} aria-label={t("Sticker packs")}><Star size={17}/>{t("Sticker packs")}</button>}
             {account.enabled && account.phase === "running" && account.state === "auth_required" && supportsSignIn(platform) &&
               <button disabled={!!error} onClick={() => setPanel({ kind: "auth", id: account.accountId })}><LogIn size={17} />{t("Sign in")}</button>}
           </>}
+          {account&&typeof client.listStickerSendReceipts==="function"&&<button disabled={!!error} onClick={()=>setPanel({kind:"stickerHistory",id:account.accountId})} aria-label={t("Past sticker attempts")}><Star size={17}/>{t("Past sticker attempts")}</button>}
         </div>
       </nav>
       <div className="chat-column">
@@ -221,6 +226,10 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
       available={!error&&sessionsAvailable(account,platform)} close={closePanel}/>}
     {account&&platform&&panel?.kind==="stickers"&&panel.id===accountId&&<StickerChoicesPanel key={`stickers:${accountId}`} client={client} account={account} plugin={platform}
       available={!error&&stickersAvailable(account,platform)} close={closePanel}/>}
+    {account&&platform&&panel?.kind==="packs"&&panel.id===accountId&&<StickerPacksPanel key={`packs:${accountId}`} client={client} account={account} plugin={platform}
+      available={!error&&stickersAvailable(account,platform)} close={closePanel}/>}
+    {account&&panel?.kind==="stickerHistory"&&panel.id===accountId&&<StickerReceiptHistoryPanel key={`stickerHistory:${accountId}`} client={client} account={account}
+      available={!error} close={closePanel}/>}
     {account && platform && panel?.kind === "auth" && panel.id === accountId &&
       <SignIn key={`auth:${accountId}`} client={client} account={account} plugin={platform} close={closePanel} />}
   </main>;

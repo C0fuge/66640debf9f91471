@@ -5,17 +5,22 @@ import { failureText } from "../thread/shared";
 const bytes=(value:string)=>new TextEncoder().encode(value).length;
 const unicode=(value:string)=>!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(value);
 const text=(value:unknown,limit:number):value is string=>typeof value==="string"&&value.length<=limit&&unicode(value)&&bytes(value)<=limit;
-const id=(value:unknown):value is string=>text(value,256)&&value.length>0;
+export const stickerId=(value:unknown):value is string=>text(value,256)&&value.length>0;
+const id=stickerId;
+export const stickerText=text;
 export const stickerCapability=(plugin:PluginSummary|null|undefined,key:string)=>plugin?.capabilities?.[key]===true||isObject(plugin?.capabilities?.[key]);
 export const stickerProof=(value:unknown):value is string=>text(value,4096)&&value.length>0;
 const dimension=(value:unknown)=>value===null||typeof value==="number"&&Number.isSafeInteger(value)&&value>=0;
+export function validStickerItem(row:unknown):row is StickerChoice{
+  return isObject(row)&&Object.keys(row).length===5&&id(row.stickerId)&&(row.emoji===null||text(row.emoji,4096))
+    &&(row.format==="static"||row.format==="animated"||row.format==="video")&&dimension(row.width)&&dimension(row.height);
+}
 export function validStickerChoices(value:unknown,accountId:string,source:StickerSource):value is StickerChoicesView{
   if(!isObject(value)||Object.keys(value).length!==7||value.accountId!==accountId||value.source!==source||value.coverage!=="prefix"
     ||!(value.actionContext===null||stickerProof(value.actionContext))||!(value.previewContext===null||stickerProof(value.previewContext))||!(value.sendContext===null||stickerProof(value.sendContext))||!Array.isArray(value.items)||value.items.length>200)return false;
   try{if(bytes(JSON.stringify(value))>128*1024)return false;}catch{return false;}
   const seen=new Set<string>();return value.items.every(row=>{
-    if(!isObject(row)||Object.keys(row).length!==5||!id(row.stickerId)||seen.has(row.stickerId)||!(row.emoji===null||text(row.emoji,4096))
-      ||!(row.format==="static"||row.format==="animated"||row.format==="video")||!dimension(row.width)||!dimension(row.height))return false;
+    if(!validStickerItem(row)||seen.has(row.stickerId))return false;
     seen.add(row.stickerId);return true;
   });
 }

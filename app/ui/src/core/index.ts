@@ -238,6 +238,11 @@ export interface MessageTranslationView {source:ThreadKey;sourceMessageId:string
 export type StickerSource="recent"|"favorites";
 export interface StickerChoice {stickerId:string;emoji:string|null;format:"static"|"animated"|"video";width:number|null;height:number|null}
 export interface StickerChoicesView {accountId:string;source:StickerSource;items:StickerChoice[];coverage:"prefix";actionContext:string|null;previewContext:string|null;sendContext:string|null}
+export interface StickerPackSummary {packId:string;title:string;shortName:string|null;count:string|null;installed:boolean|null}
+export interface InstalledStickerPacks {accountId:string;items:StickerPackSummary[];coverage:"prefix";packContext:string|null}
+export interface StickerPackChoices {accountId:string;pack:StickerPackSummary;items:StickerChoice[];coverage:"prefix";actionContext:null;previewContext:string|null;sendContext:string|null}
+export interface PastStickerReceipt {sendId:string;thread:ThreadKey;destinationTitle:string|null;status:Exclude<StickerSendReceipt["status"],"pending">;messageId:string|null;errorCode:StickerSendReceipt["errorCode"];createdAt:Millis;updatedAt:Millis}
+export interface PastStickerReceiptPage {accountId:string;source:"cachedJournal";historicalOnly:true;items:PastStickerReceipt[];nextCursor:string|null}
 export interface StickerSendTarget {thread:ThreadKey;replyTo:ReplySelection|null}
 export interface StickerSendIntent extends StickerSendTarget {stickerId:string;sendContext:string;requestKey:string}
 export interface StickerSendReceipt {requestKey:string;status:"pending"|"queued"|"sending"|"sent"|"refused"|"unknown";sendId:string|null;messageId:string|null;errorCode:null|"conflict"|"unavailable"|"unsupported"|"invalidResult"|"outcomeUnknown"}
@@ -389,6 +394,9 @@ export interface CoreOperations {
   listMessageReaders(params:InThread & {selection:ReplySelection}):Promise<MessageReadersView>;
   translateMessage(params:InThread & {selection:ReplySelection;toLanguage:string}):Promise<MessageTranslationView>;
   listStickerChoices(params:Account & {source:StickerSource;sendTarget?:StickerSendTarget}):Promise<StickerChoicesView>;
+  listInstalledStickerPacks(params:Account):Promise<InstalledStickerPacks>;
+  getStickerPackChoices(params:Account & {packId:string;packContext:string;sendTarget?:StickerSendTarget}):Promise<StickerPackChoices>;
+  listStickerSendReceipts(params:Account & {limit:32;cursor:string|null}):Promise<PastStickerReceiptPage>;
   enqueueSticker(params:StickerSendIntent):Promise<StickerSendReceipt>;
   getStickerAdmission(params:StickerSendIntent):Promise<StickerSendReceipt>;
   openStickerThumbnail(params:Account & {stickerId:string;previewContext:string}):Promise<CachedMediaDescriptor>;

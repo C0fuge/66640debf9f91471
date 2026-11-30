@@ -91,6 +91,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "0014_sticker_send",
         sql: include_str!("../migrations/0014_sticker_send.sql"),
     },
+    Migration {
+        version: 15,
+        name: "0015_sticker_send_history",
+        sql: include_str!("../migrations/0015_sticker_send_history.sql"),
+    },
 ];
 
 /// The newest schema version this build knows.

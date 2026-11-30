@@ -4,33 +4,30 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `f5fcb0125a2395505c23f70778ff350e9da3bc0c`,
-public `8f46ee7e25afd480b6089594d03f07af88679fc8`,
-[Verify46368050005](https://github.com/C0fuge/66640debf9f91471/actions/runs/46368050005).
-966 workspace tests and all required private-D-Bus/no-default/Clippy/build/fake
-integration gates passed; exact729 build sources/modes/inventory and actual755 ELF
-binaries checked. Native WebKit passed image decode, bounded raw binary IPC-to-Blob
-audio/video playback/seek/disposal and exact206 probes. UI309 SDK127 fake9 MAX272
-Telegram1067 and all8Chromium scenarios passed. All89 PNGs compared;30 changed
-images viewed in five sheets, no new/missing. Folder RU375 unchanged after its
-full prior review. Conformance144/0/72 does not claim skipped support.
+Latest verified production source: `16b10af472d12ee968839401b43cd494f9ff970c`,
+public `6501bd25a3ae72102db56e2191766a972f13fc5b`,
+[Verify46381642328](https://github.com/C0fuge/66640debf9f91471/actions/runs/46381642328).
+1013 workspace tests, actual private D-Bus/no-default Core304/Clippy/build/fake
+integration gates passed; exact757 build sources/modes/inventory and regular755
+ELF binaries checked. Native WebKit retained image decode, bounded binary IPC-to-
+Blob audio/video playback/seek/disposal and exact206 probes; added actual purpose-
+issued static sticker thumbnail decode/probe/Close/404. UI336 SDK127 fake9 MAX272
+Telegram1172 and all8Chromium scenarios passed. All93 PNGs compared;35 changed
+images viewed in six sheets, no new/missing. Desktop send confirmation and RU375
+unchanged from prior full review. Conformance146/0/74 does not claim skipped support.
 
-App68 and Telegram67/120 (53 pending), API1.3/schema13 now include read-only folder
-definitions, explicit guarded native refresh and partial cached membership tabs
-(ADR0046/0047), preserving earlier owned media/actions and sticker favorites.
-Category-dependent matches remain unknown; folder writes/full dynamic matching
-are unfinished. Static sticker thumbnail viewing (ADR0048) is assembled separately,
-not yet fully verified; sending, animation and pack editing remain pending.
-Other client features, notifications/tray/lock, backup/import/export, packaging/
-performance and actual account/desktop acceptance remain unfinished. MAX history
-continuation still lacks authoritative pinned native evidence. The whole app and
-its continuous delivery goal remain unfinished.
-The next isolated candidate (App71/TG68, schema14, still API1.3) combines explicit
-static sticker viewing and one-attempt composer sends with durable local receipts.
-It passed scoped source review; full paired runtime verification is pending.
-The previous preview run passed UI/Python/Chromium/native WebKit but failed an older
-file-send test timeout, whose exact-state diagnostic preserves all original checks.
-No verified release or complete restart-visible sticker history is claimed here.
+App71 and Telegram68/120 (52 pending), API1.3/schema14 include selected static
+sticker preview and one-attempt ordinary sends with durable original admission
+receipts (ADR0048/0049), preserving folders/owned media/actions/favorites. Unknown
+outcomes never authorize resend. Live composer retains original unresolved check
+identities; restart-visible receipt enumeration is not yet released.
+The next isolated candidateApp74/schema15 (ADR0050/0051) adds installed-pack reads
+and offline cached receipt history; source review is complete, runtime gate pending. Native/App/UI and browser changes
+are assembled on verified App71; migration15 is index-only.
+Animation/pack management, full folder matching/writes, other client features,
+notifications/tray/lock, backup/import/export, packaging/performance and actual
+account/desktop acceptance remain unfinished. MAX history continuation still lacks
+authoritative pinned native evidence. Whole app and continuous goal are unfinished.
 
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 

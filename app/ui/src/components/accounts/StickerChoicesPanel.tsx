@@ -11,7 +11,7 @@ export function stickersAvailable(account:AccountSummary,plugin:PluginSummary){
   return account.enabled&&account.phase==="running"&&account.state==="connected"&&!account.reconnecting&&plugin.phase==="running"
     &&(stickerCapability(plugin,"stickers")||stickerCapability(plugin,"stickers.favorites"));
 }
-function ObservedSticker({item}:{item:StickerChoice}){
+export function ObservedSticker({item}:{item:StickerChoice}){
   const {t,formatNumber}=useLocale();return <>
     <h3 dir="auto">{item.emoji===null?t("Sticker without an emoji label"):item.emoji}</h3>
     <p>{t(item.format==="static"?"Static sticker":item.format==="animated"?"Animated sticker":"Video sticker")}

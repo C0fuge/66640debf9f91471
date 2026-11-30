@@ -14,7 +14,7 @@ const DEADLINE:Duration=Duration::from_secs(60);
 #[derive(Clone,Copy,Deserialize,Serialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase")]
 pub(crate) enum Source {Recent,Favorites}
-impl Source {fn method(self)->&'static str {match self {Self::Recent=>"stickers.recent",Self::Favorites=>"stickers.favorites"}}fn desired(self)->bool {self==Self::Recent}}
+impl Source {fn method(self)->&'static str {match self {Self::Recent=>"stickers.recent",Self::Favorites=>"stickers.favorites"}}}
 fn lock<T>(value:&Mutex<T>)->std::sync::MutexGuard<'_,T> {value.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
 pub(super) fn token()->Option<String> {let mut bytes=[0u8;16];getrandom::fill(&mut bytes).ok()?;Some(bytes.iter().map(|byte|format!("{byte:02x}")).collect())}
 fn valid_context(value:&str)->bool {!value.is_empty()&&value.len()<=4096}
@@ -23,14 +23,14 @@ fn me(service:&Service,plugin:&str,account:&str)->Option<String> {service.core.h
 #[derive(Clone)]
 pub(super) struct Flight {pub(super) plugin:String,pub(super) account:String,pub(super) run:CancellationToken,pub(super) caps:Arc<Capabilities>,pub(super) me:Option<String>}
 impl Flight {
-    fn capture(service:&Service,account:&str)->Result<Self> {
+    pub(super) fn capture(service:&Service,account:&str)->Result<Self> {
         let mut accounts=service.core.host().accounts().into_iter().filter(|row|row.account_id==account);
         let info=accounts.next().ok_or(Failure::Unavailable)?;if accounts.next().is_some() {return Err(Failure::Conflict);}
         let caps=service.core.host().plugin_state(&info.plugin_id).and_then(|state|state.capabilities().cloned()).ok_or(Failure::Unavailable)?;
         let run=service.core.host().running_account_token(&info.plugin_id,account).ok_or(Failure::Unavailable)?;
         let flight=Self {me:info.me.map(|me|me.id).filter(|id|is_valid_id(id)),plugin:info.plugin_id,account:account.into(),run,caps};flight.control(service)?;Ok(flight)
     }
-    fn control(&self,service:&Service)->Result<()> {
+    pub(super) fn control(&self,service:&Service)->Result<()> {
         if service.core.storage_failed() {return Err(Failure::StorageUnavailable);}
         if service.stop.is_cancelled()||self.run.is_cancelled() {return Err(Failure::Unavailable);}
         let info=service.core.host().account(&self.plugin,&self.account).ok_or(Failure::Unavailable)?;
@@ -47,13 +47,13 @@ pub(super) struct Scope {pub(super) revoke:CancellationToken}
 #[derive(Clone)]
 pub(super) struct Original {pub(super) owner:AccountStorageObservation,pub(super) flight:Flight,pub(super) scope:Arc<Scope>}
 impl Original {
-    fn control(&self,service:&Service)->Result<()> {if self.owner.is_revoked() {return Err(Failure::Unavailable);}self.flight.control(service)}
+    pub(super) fn control(&self,service:&Service)->Result<()> {if self.owner.is_revoked() {return Err(Failure::Unavailable);}self.flight.control(service)}
     pub(super) fn current(&self,service:&Service)->Result<()> {if self.scope.revoke.is_cancelled() {return Err(Failure::Conflict);}self.control(service)}
 }
 #[derive(Clone,PartialEq,Serialize)]
 #[serde(rename_all="camelCase")]
 pub(super) struct Preview {sticker_id:String,emoji:Option<String>,format:StickerFormat,width:Option<u64>,height:Option<u64>}
-fn preview(sticker:Sticker)->Result<Preview> {
+pub(super) fn preview(sticker:Sticker)->Result<Preview> {
     if !is_valid_id(&sticker.id)||sticker.pack_id.as_deref().is_some_and(|id|!is_valid_id(id))
         ||!matches!(&sticker.format,StickerFormat::Static|StickerFormat::Animated|StickerFormat::Video)
         ||sticker.emoji.as_ref().is_some_and(|value|value.len()>4096)
@@ -61,15 +61,21 @@ fn preview(sticker:Sticker)->Result<Preview> {
     Ok(Preview {sticker_id:sticker.id,emoji:sticker.emoji,format:sticker.format,width:sticker.width,height:sticker.height})
 }
 #[derive(Clone)]
-pub(super) struct Proof {pub(super) original:Original,source:Source,pub(super) issued:BTreeMap<String,Preview>,pub(super) expires:Instant}
+pub(super) enum Origin {Recent,Favorites,Pack {id:String}}
+impl Origin {fn desired(&self)->Option<bool>{match self {Self::Recent=>Some(true),Self::Favorites=>Some(false),Self::Pack {..}=>None}}}
+impl From<Source> for Origin {fn from(value:Source)->Self {match value {Source::Recent=>Self::Recent,Source::Favorites=>Self::Favorites}}}
+#[derive(Clone)]
+pub(super) struct Proof {pub(super) original:Original,pub(super) source:Origin,pub(super) issued:BTreeMap<String,Preview>,pub(super) expires:Instant}
+impl Proof {pub(super) fn valid_origin(&self)->bool {match &self.source {Origin::Recent|Origin::Favorites=>true,Origin::Pack {id}=>is_valid_id(id)}}}
 #[derive(Default)]
 pub(super) struct Controls {entries:BTreeMap<String,Proof>,preview_entries:BTreeMap<String,Proof>,scopes:BTreeMap<String,Arc<Scope>>,writing:BTreeSet<String>}
 impl Controls {
     pub(super) fn close(&mut self) {for scope in self.scopes.values() {scope.revoke.cancel();}self.entries.clear();self.preview_entries.clear();self.scopes.clear();}
     fn prune(&mut self) {let now=Instant::now();self.entries.retain(|_,proof|proof.expires>now&&!proof.original.owner.is_revoked()&&!proof.original.flight.run.is_cancelled()&&!proof.original.scope.revoke.is_cancelled());self.preview_entries.retain(|_,proof|proof.expires>now&&!proof.original.owner.is_revoked()&&!proof.original.flight.run.is_cancelled()&&!proof.original.scope.revoke.is_cancelled());self.scopes.retain(|_,scope|Arc::strong_count(scope)>1);}
-    fn scope(&mut self,account:&str)->Arc<Scope> {self.prune();self.scopes.entry(account.into()).or_insert_with(||Arc::new(Scope {revoke:CancellationToken::new()})).clone()}
+    pub(super) fn scope(&mut self,account:&str)->Arc<Scope> {self.prune();self.scopes.entry(account.into()).or_insert_with(||Arc::new(Scope {revoke:CancellationToken::new()})).clone()}
+    pub(super) fn read_scope(&mut self,account:&str)->Result<Arc<Scope>> {if self.writing.contains(account){return Err(Failure::Conflict);}Ok(self.scope(account))}
     fn revoke(&mut self,account:&str) {if let Some(scope)=self.scopes.remove(account) {scope.revoke.cancel();}self.entries.retain(|_,proof|proof.original.flight.account!=account);self.preview_entries.retain(|_,proof|proof.original.flight.account!=account);}
-    fn issue_preview(&mut self,proof:Proof)->Option<String> {
+    pub(super) fn issue_preview(&mut self,proof:Proof)->Option<String> {
         self.prune();if self.preview_entries.len()>=CONTEXTS||self.writing.contains(&proof.original.flight.account) {return None;}
         let token=token()?;if self.preview_entries.contains_key(&token)||self.entries.contains_key(&token) {return None;}
         self.preview_entries.insert(token.clone(),proof);Some(token)
@@ -91,7 +97,7 @@ impl Job {
                 if controls.writing.contains(account) {return Err(Failure::Conflict);}
                 let proof=controls.entries.get(context).filter(|proof|proof.original.flight.account==*account).cloned().ok_or(Failure::Conflict)?;proof.original.current(service)?;
                 if proof.original.flight.me.is_none() {return Err(Failure::Unsupported);}
-                if proof.source.desired()!=*favorite||!proof.issued.contains_key(sticker) {return Err(Failure::Invalid);}
+                if proof.source.desired()!=Some(*favorite)||!proof.issued.contains_key(sticker) {return Err(Failure::Invalid);}
                 proof.original.flight.require("stickers.set_favorite",&json!({"account_id":account,"sticker_id":sticker,"favorite":favorite}))?;
                 controls.writing.insert(account.clone());self.guard=Some(Arc::new(WriteGuard {controls:service.sticker_favorites.clone(),account:account.clone()}));
                 controls.revoke(account);self.proof=Some(proof);
@@ -170,7 +176,7 @@ impl Service {
                 let known=original.clone();let controls=self.sticker_favorites.clone();let service=self.clone();let account=flight.account.clone();let source=*source;let deadline=job.deadline;let send_target=send_target.clone();
                 let value=self.read("sticker_favorite_projection",life,binding,move|db| {
                     known.current(&service)?;if tokio::time::Instant::now()>=deadline {return Err(Failure::Unavailable);}
-                    let proof=Proof {original:known.clone(),source,issued,expires:Instant::now()+TTL};
+                    let proof=Proof {original:known.clone(),source:source.into(),issued,expires:Instant::now()+TTL};
                     let context=if known.flight.me.is_some()&&known.flight.caps.has("stickers.favorites")&&!proof.issued.is_empty() {lock(&controls).issue(proof.clone())}else{None};
                     let preview_context=if known.flight.me.is_some()&&known.flight.caps.has("stickers")&&!proof.issued.is_empty() {lock(&controls).issue_preview(proof.clone())}else{None};
                     let send_context=if self::send_eligible(&known,&proof)&&service.sticker_ready {

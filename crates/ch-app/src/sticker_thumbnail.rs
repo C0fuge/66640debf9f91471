@@ -12,7 +12,7 @@ impl ThumbnailJob {
     }
     fn original(&self,service:&Service)->Result<()> {
         self.proof.original.current(service)?;
-        if self.proof.original.flight.me.is_none()||self.proof.issued.get(&self.sticker)!=Some(&self.selected) {return Err(Failure::Conflict);}
+        if !self.proof.valid_origin()||self.proof.original.flight.me.is_none()||self.proof.issued.get(&self.sticker)!=Some(&self.selected) {return Err(Failure::Conflict);}
         self.proof.original.flight.require("stickers.thumb",&json!({"account_id":self.proof.original.flight.account,"sticker_id":self.sticker}))
     }
 }

@@ -234,3 +234,39 @@ impl Ingest {
 #[cfg(test)]
 #[path="sticker_sends_tests.rs"]
 mod tests;
+
+/// Historical destination labels only; this is never a navigation or send permission.
+pub struct HistoricalDestination {
+    /// Original recorded chat ID for display only.
+    pub chat_id:String,
+    /// Original recorded topic ID for display only.
+    pub topic_id:Option<String>,
+    /// Current literal cached chat title only when its original incarnation still matches.
+    pub title:Option<String>,
+}
+/// Decode one bounded journal target and conditionally attach a current cache label.
+/// A gone/replaced destination loses its label, not the historical receipt.
+pub fn historical_destination(conn:&Connection,account:&str,raw:&str)->Result<HistoricalDestination> {
+    if raw.len()>4096{return Err(conflict());}
+    let target:Target=serde_json::from_str(raw).map_err(|_|conflict())?;
+    let node=|n:&Node|n.id>0&&ch_protocol::common::is_valid_id(&n.remote);
+    if !node(&target.chat)||target.kind.is_empty()||target.kind.len()>256||target.topic.as_ref().is_some_and(|t|!node(t))
+        ||target.reply.as_ref().is_some_and(|r|!node(&r.node)||!matches!(r.direction.as_str(),"in"|"out")||r.sender.as_deref().is_some_and(|s|!ch_protocol::common::is_valid_id(s))||r.topic!=target.topic.as_ref().map(|t|t.remote.clone())) {return Err(conflict());}
+    let mut title=None;
+    let mut statement=conn.prepare("SELECT id,created_at,is_gone,kind=?3,length(CAST(title AS BLOB)),CASE WHEN length(CAST(title AS BLOB))<=4096 THEN title ELSE NULL END FROM conversation WHERE account_id=?1 AND chat_id=?2").map_err(ch_db::Error::from)?;
+    let mut rows=statement.query(rusqlite::params![account,target.chat.remote,target.kind]).map_err(ch_db::Error::from)?;
+    if let Some(row)=rows.next().map_err(ch_db::Error::from)? {
+        let matches=row.get::<_,i64>(0).map_err(ch_db::Error::from)?==target.chat.id
+            &&row.get::<_,i64>(1).map_err(ch_db::Error::from)?==target.chat.birth
+            &&!row.get::<_,bool>(2).map_err(ch_db::Error::from)?&&row.get::<_,bool>(3).map_err(ch_db::Error::from)?;
+        let topic_matches=if matches {if let Some(t)=&target.topic {
+            use rusqlite::OptionalExtension;
+            conn.query_row("SELECT id,created_at,is_gone FROM topic WHERE conversation_id=?1 AND topic_id=?2",rusqlite::params![target.chat.id,t.remote],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,bool>(2)?))).optional().map_err(ch_db::Error::from)?.is_some_and(|(id,birth,gone)|id==t.id&&birth==t.birth&&!gone)
+        }else{true}}else{false};
+        if matches&&topic_matches {
+            if row.get::<_,Option<i64>>(4).map_err(ch_db::Error::from)?.is_some_and(|bytes|bytes<0||bytes>4096){return Err(conflict());}
+            title=row.get(5).map_err(ch_db::Error::from)?;
+        }
+    }
+    Ok(HistoricalDestination {chat_id:target.chat.remote,topic_id:target.topic.map(|t|t.remote),title})
+}

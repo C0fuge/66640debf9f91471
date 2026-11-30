@@ -17,6 +17,8 @@ struct Life {_slot:OwnedSemaphorePermit,_directory:DirectoryLifetime}
 #[derive(Default)]
 struct State {closed:bool,tasks:Vec<JoinHandle<()>>}
 pub(crate) struct Service {
+    sticker_packs:Mutex<sticker_packs::Contexts>,
+    sticker_history:Mutex<sticker_history::Cursors>,
     sticker_ready:bool,sticker_sends:Arc<Mutex<sticker_sends::Controls>>,
     core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,
     slots:Arc<Semaphore>,state:Mutex<State>,stop:CancellationToken,
@@ -31,6 +33,8 @@ pub(crate) struct Service {
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    StickerPack(Box<sticker_packs::Job>),
+    StickerHistory(Box<sticker_history::Job>),
     StickerThumbnail(Box<sticker_favorites::ThumbnailJob>),
     Folders(Box<chat_folders::FolderJob>),
     StickerFavorite(Box<sticker_favorites::Job>),
@@ -90,12 +94,14 @@ fn previews(scope:&Thread,messages:Vec<ch_protocol::dto::Message>)->Result<Vec<V
 }
 impl Service {
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,sticker_ready:bool)->Arc<Self> {
-        Arc::new(Self {core,db,directory,sticker_ready,sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),topic_actions:Arc::default(),
+        Arc::new(Self {core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),topic_actions:Arc::default(),
             cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),sticker_favorites:Arc::default(),bot_reads:Arc::default(),history,replies,
             #[cfg(test)] checkpoint:Arc::default()})
     }
     pub(crate) fn close(&self) {
         self.state.lock().unwrap_or_else(|e|e.into_inner()).closed=true;self.stop.cancel();
+        self.sticker_packs.lock().unwrap_or_else(|e|e.into_inner()).clear();
+        self.sticker_history.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.folder_contexts.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.topic_cursors.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.topic_actions.lock().unwrap_or_else(|e|e.into_inner()).clear();
@@ -139,6 +145,8 @@ impl Service {
             let orphan=match &job {Job::StickerThumbnail(job)=>Some(job.viewer()),_=>None};
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
+                    Job::StickerPack(job)=>service.sticker_pack_work(*job,life).await,
+                    Job::StickerHistory(job)=>service.sticker_history_work(*job,life).await,
                     Job::StickerThumbnail(job)=>service.sticker_thumbnail_work(*job,life).await,
                     Job::Folders(job)=>service.folders_work(*job,life).await,
                     Job::MessageExtra(job)=>service.message_extra_work(*job,life).await,
@@ -305,3 +313,9 @@ pub(crate) use sticker_favorites::Source as StickerSource;
 #[path="sticker_sends.rs"]
 mod sticker_sends;
 pub(crate) use sticker_sends::{SendTarget as StickerSendTarget,SendIntent as StickerSendIntent};
+
+#[path="sticker_history.rs"]
+mod sticker_history;
+
+#[path="sticker_packs.rs"]
+mod sticker_packs;

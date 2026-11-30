@@ -7,7 +7,7 @@ import { binaryMediaSource,blobMediaSource,disposeMediaResource,validMediaResour
 import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor,LookupContact,LookupView,AccountSessionsView,SessionSummary,BotCommandsView,MessageRepliesView } from "../../src/core";
 import "../../src/styles.css";
 import type { MessageReadersView,MessageTranslationView } from "../../src/core";
-import type { StickerSendIntent,StickerSendReceipt,StickerSendTarget,FolderCacheView,FolderChatsView,FolderSummary,StickerChoice,StickerChoicesView,StickerSource } from "../../src/core";
+import type { InstalledStickerPacks,StickerPackSummary,StickerPackChoices,PastStickerReceipt,PastStickerReceiptPage,StickerSendIntent,StickerSendReceipt,StickerSendTarget,FolderCacheView,FolderChatsView,FolderSummary,StickerChoice,StickerChoicesView,StickerSource } from "../../src/core";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
   capabilities: { edit: true, "send.entities": true, delete: true, "delete.for_me": false, pin: true, unpin: true } };
@@ -99,10 +99,24 @@ function checkSendTarget(accountId:string,target:StickerSendTarget){
   if(target.replyTo!==null){const row=cachedRows(target.thread).find(row=>row.messageId===target.replyTo!.messageId&&row.rowKey===target.replyTo!.rowKey);
     if(!row||row.topicId!==target.thread.topicId||row.deleted||JSON.stringify(target.replyTo.ownerContext)!==JSON.stringify(historyOwner(accountId)))throw {code:"conflict"};}
 }
+// Distinct actual issued pack receipts/documents and cold saved journal rows.
+let packsEnabled=false,packSerial=0,nextPackList:"normal"|"hold"|"readonly"|"malformed"="normal",releasePackList:(()=>void)|undefined;
+let nextPackDetail:"normal"|"hold"|"malformed"|"nullProof"="normal",releasePackDetail:(()=>void)|undefined;
+const installedPackCalls:CoreRequest[]=[],packDetailCalls:CoreRequest[]=[],pastStickerCalls:CoreRequest[]=[];
+const packContexts=new Map<string,{accountId:string;generation:number;rows:Map<string,StickerPackSummary>}>();
+let nextPastSticker:"normal"|"hold"|"malformed"|"foreign"="normal",releasePastSticker:(()=>void)|undefined,pastSerial=0,pastGeneration=0;
+const pastCursors=new Map<string,{accountId:string;highWater:number;before:number;generation:number}>();
+const coldStickerRows=new Map<string,PastStickerReceipt[]>();
+function coldRows(accountId:string){let rows=coldStickerRows.get(accountId);if(!rows){rows=Array.from({length:70},(_,index):PastStickerReceipt=>({
+  sendId:(0xf000+index).toString(16).padStart(32,"0"),thread:{accountId,chatId:"original-cold-destination",topicId:index===1?"old-topic":null},
+  destinationTitle:index===1?null:"Cold saved <destination> "+index,status:index===0?"refused":index===1?"unknown":index===2?"sending":"sent",
+  messageId:index>2?String(index):null,errorCode:index===0?"unsupported":index===1?"outcomeUnknown":null,
+  createdAt:index===2?"-9223372036854775808":"0",updatedAt:String(-index),
+}));coldStickerRows.set(accountId,rows);}return rows;}
 let stickerPreviewsEnabled=false,nextThumbnail:"normal"|"hold"|"missing"|"error"|"kind"|"large"|"decode"="normal",releaseThumbnail:(()=>void)|undefined;
 let nextThumbnailSource:"normal"|"hold"|"forged"="normal",releaseThumbnailSource:(()=>void)|undefined,thumbnailSourceCalls=0,thumbnailUnsafeRevocations=0,restoreThumbnailRevoke:(()=>void)|undefined;
 const thumbnailInventories=new Set<PluginSummary>();let thumbnailWritesWithAttachedImage=0;
-const thumbnailCalls:CoreRequest[]=[],thumbnailContexts=new Map<string,{accountId:string;source:StickerSource;generation:number;rows:Map<string,string>}>();
+const thumbnailCalls:CoreRequest[]=[],thumbnailContexts=new Map<string,{accountId:string;source:StickerSource|"pack";generation:number;rows:Map<string,string>}>();
 const thumbnailResources:{resource:unknown;descriptor:CachedMediaDescriptor}[]=[];
 const favoriteDocuments=new Map<string,Set<string>>(),stickerContexts=new Map<string,{accountId:string;source:StickerSource;generation:number;rows:Map<string,string>;used:boolean}>();
 function favoritesFor(accountId:string){let rows=favoriteDocuments.get(accountId);if(!rows){rows=new Set(["shared-ordinary-document"]);favoriteDocuments.set(accountId,rows);}return rows;}
@@ -371,6 +385,47 @@ const client: CoreClient = {
       commands:[{command:"help",description:"Literal <script> commands & 😀"},{command:"start",description:"Read-only native command"}]};
     if(mode==="hold")await new Promise<void>(resolve=>{releaseCommandRead=resolve;});if(mode==="empty")value.commands=[];if(mode==="foreign")value.accountId="foreign";
     if(mode==="scope")value.scope=scope==="private"?"conversation":"private";if(mode==="malformed")(value as unknown as Record<string,unknown>).commands=null;if(mode==="nonbot")throw {code:"unsupported"};return value;
+  },
+  listInstalledStickerPacks:async params=>{
+    if(!packsEnabled||!plugin.capabilities?.stickers)throw {code:"unsupported"};installedPackCalls.push(structuredClone({method:"listInstalledStickerPacks",params}));
+    const generation=stickerEpochs.get(params.accountId)??0,serial=++packSerial,mode=nextPackList;nextPackList="normal";
+    const items:StickerPackSummary[]=Array.from({length:70},(_,index)=>({packId:"issued-pack-"+serial+"-"+index,title:"Installed <pack> "+index,
+      shortName:index===0?"literal_pack_name":null,count:index===0?"18446744073709551615":null,installed:index===0?true:null}));
+    const packContext=mode==="readonly"?null:"installed-pack-proof-"+serial;
+    if(packContext)packContexts.set(packContext,{accountId:params.accountId,generation,rows:new Map(items.map(row=>[row.packId,structuredClone(row)]))});
+    const result:InstalledStickerPacks={accountId:params.accountId,items,coverage:"prefix",packContext};
+    if(mode==="hold")await new Promise<void>(resolve=>{releasePackList=resolve;});
+    if(mode==="malformed")(result.items[69] as unknown as Record<string,unknown>).path="file:///never-visible";
+    return result;
+  },
+  getStickerPackChoices:async params=>{
+    if(!packsEnabled||!plugin.capabilities?.stickers)throw {code:"unsupported"};packDetailCalls.push(structuredClone({method:"getStickerPackChoices",params}));
+    const proof=packContexts.get(params.packContext),original=proof?.rows.get(params.packId),generation=stickerEpochs.get(params.accountId)??0;
+    if(!proof||!original||proof.accountId!==params.accountId||proof.generation!==generation)throw {code:"conflict"};
+    if(params.sendTarget)checkSendTarget(params.accountId,params.sendTarget);
+    const serial=++packSerial,mode=nextPackDetail;nextPackDetail="normal";const rows=new Map<string,string>();
+    const items:StickerChoice[]=Array.from({length:70},(_,index)=>{const stickerId="issued-pack-document-"+serial+"-"+index;rows.set(stickerId,"actual-pack-doc-"+index);
+      return {stickerId,emoji:"Actual pack sticker "+index,format:index%3===0?"static":index%3===1?"animated":"video",width:null,height:128};});
+    const previewContext=mode!=="nullProof"&&stickerPreviewsEnabled?"pack-preview-"+serial:null;
+    if(previewContext)thumbnailContexts.set(previewContext,{accountId:params.accountId,source:"pack",generation,rows:new Map(rows)});
+    const sendContext=mode!=="nullProof"&&stickerSendingEnabled&&params.sendTarget?"pack-send-"+serial:null;
+    if(sendContext)stickerSendProofs.set(sendContext,{accountId:params.accountId,target:structuredClone(params.sendTarget!),generation,rows:new Map(rows),used:false});
+    const result:StickerPackChoices={accountId:params.accountId,pack:{...original,title:"Actual detail <title>",installed:false,count:"70"},items,coverage:"prefix",actionContext:null,previewContext,sendContext};
+    if(mode==="hold")await new Promise<void>(resolve=>{releasePackDetail=resolve;});
+    if(mode==="malformed")result.pack.packId="reissued-but-not-the-requested-id";
+    return result;
+  },
+  listStickerSendReceipts:async params=>{
+    pastStickerCalls.push(structuredClone({method:"listStickerSendReceipts",params}));if(params.limit!==32||!Object.hasOwn(params,"cursor"))throw {code:"invalid_request"};
+    const rows=coldRows(params.accountId),generation=pastGeneration,mode=nextPastSticker;nextPastSticker="normal";
+    const old=params.cursor===null?null:pastCursors.get(params.cursor);if(params.cursor!==null&&(!old||old.accountId!==params.accountId||old.generation!==generation))throw {code:"conflict"};
+    const highWater=old?.highWater??rows.length,before=old?.before??highWater,start=Math.max(0,before-32),items=structuredClone(rows.slice(start,before).reverse());
+    const nextCursor=start>0?"saved-page-"+(++pastSerial):null;if(nextCursor)pastCursors.set(nextCursor,{accountId:params.accountId,highWater,before:start,generation});
+    const result:PastStickerReceiptPage={accountId:params.accountId,source:"cachedJournal",historicalOnly:true,items,nextCursor};
+    if(mode==="hold")await new Promise<void>(resolve=>{releasePastSticker=resolve;});
+    if(mode==="malformed"&&items[0])(items[0] as unknown as Record<string,unknown>).requestKey="must-not-be-rendered";
+    if(mode==="foreign")result.accountId="foreign";
+    return result;
   },
   enqueueSticker:async params=>{stickerSendCalls.push(structuredClone({method:"enqueueSticker",params}));const identity=sendIdentity(params),old=stickerJournal.get(sendKey(params));
     if(old){if(sendIdentity(old.intent)!==identity)throw {code:"conflict"};return structuredClone(old.receipt);}
@@ -827,6 +882,13 @@ Object.assign(window, { actionFixture: {
   nextFolderMembers(mode:typeof nextFolderMembers){nextFolderMembers=mode;},releaseFolderMembers(){releaseFolderMembers?.();releaseFolderMembers=undefined;},
   nextFolderRefresh(mode:typeof nextFolderRefresh){nextFolderRefresh=mode;},releaseFolderRefresh(){releaseFolderRefresh?.();releaseFolderRefresh=undefined;},
   folderCacheChanged(accountId:string){publishFolders(accountId);},
+  stickerPacks(enabled:boolean){packsEnabled=enabled;if(!enabled){packContexts.clear();coldStickerRows.clear();pastCursors.clear();++pastGeneration;}},
+  installedPackCalls:()=>installedPackCalls,packDetailCalls:()=>packDetailCalls,pastStickerCalls:()=>pastStickerCalls,
+  nextPackList(mode:typeof nextPackList){nextPackList=mode;},releasePackList(){releasePackList?.();releasePackList=undefined;},
+  nextPackDetail(mode:typeof nextPackDetail){nextPackDetail=mode;},releasePackDetail(){releasePackDetail?.();releasePackDetail=undefined;},
+  nextPastSticker(mode:typeof nextPastSticker){nextPastSticker=mode;},releasePastSticker(){releasePastSticker?.();releasePastSticker=undefined;},
+  newColdSticker(accountId:string){coldRows(accountId).push({sendId:"e".repeat(32),thread:{accountId,chatId:"cold-new",topicId:null},destinationTitle:"New cold admission <literal>",status:"refused",messageId:null,errorCode:"conflict",createdAt:"0",updatedAt:"0"});},
+  coldAccountAvailable(accountId:string,enabled:boolean){const row=accounts.find(row=>row.accountId===accountId)!;row.enabled=enabled;row.phase=enabled?"running":"stopped";row.state=enabled?"connected":"disconnected";listeners.forEach(listener=>listener({kind:"inventory"}));},
   stickerChoices(enabled:boolean){stickerChoicesEnabled=enabled;
     if(enabled&&!originalStickerCapabilities){originalStickerCapabilities={};for(const key of ["stickers","stickers.favorites"]){originalStickerCapabilities[key]=plugin.capabilities![key];plugin.capabilities![key]=true;}}
     if(!enabled&&originalStickerCapabilities){for(const [key,value] of Object.entries(originalStickerCapabilities)){if(value===undefined)delete plugin.capabilities![key];else plugin.capabilities![key]=value;}originalStickerCapabilities=null;stickerContexts.clear();stickerEpochs.clear();favoriteDocuments.clear();}

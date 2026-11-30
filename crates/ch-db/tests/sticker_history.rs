@@ -1,0 +1,19 @@
+//! Actual SQLite index plan, finite VM work, cutoff and migration15 rollback in temporary DBs.
+use ch_db::*;
+use rusqlite::StatementStatus;
+fn seed(db:&Db){db.conn().execute_batch("INSERT INTO plugin(plugin_id,name,first_seen_at,last_seen_at) VALUES('fixture','Fixture',0,0);INSERT INTO account(account_id,plugin_id,created_at,updated_at) VALUES('owner','fixture',1,1),('foreign','fixture',1,1);").unwrap();}
+fn item(n:usize,account:&str)->StickerSendRow{StickerSendRow {id:format!("{n:032x}"),account_id:account.into(),request_key:format!("key-{n}"),proof_hash:vec![1;32],intent_hash:vec![2;32],plugin_id:"fixture".into(),account_created_at:1,target_json:"{}".into(),phase:"queued".into(),message_id:None,error_code:None,created_at:1000-n as i64,updated_at:1000-n as i64}}
+#[test]
+fn index_only_migration_replays_through_engine_guard_and_failed_creation_rolls_back_version() {
+    let temp=tempfile::tempdir().unwrap();let path=temp.path().join("isolated.db");let db=Db::open_unmigrated(&path).unwrap();db.migrate_to(14).unwrap();seed(&db);insert_sticker_send(db.conn(),&item(1,"owner")).unwrap();db.conn().execute("CREATE TABLE ix_sticker_send_account(value INTEGER)",[]).unwrap();assert!(db.migrate_to(15).is_err());assert_eq!(db.schema_version().unwrap(),14);assert_eq!(get_sticker_send(db.conn(),"owner","key-1").unwrap().unwrap().phase,"queued");db.conn().execute("DROP TABLE ix_sticker_send_account",[]).unwrap();db.migrate_to(15).unwrap();db.migrate_to(15).unwrap();drop(db);let db=Db::open(path).unwrap();assert_eq!(db.schema_version().unwrap(),15);assert_eq!(sticker_send_high_water(db.conn(),"owner").unwrap(),1);
+}
+#[test]
+fn real_explain_and_statement_counters_prove_indexed_bounded_physical_visits() {
+    let db=Db::open_in_memory().unwrap();seed(&db);let tx=db.transaction().unwrap();for n in 1..=5000 {insert_sticker_send(&tx,&item(n,"foreign")).unwrap();}for n in 5001..=5100 {insert_sticker_send(&tx,&item(n,"owner")).unwrap();}tx.commit().unwrap();let high=sticker_send_high_water(db.conn(),"owner").unwrap();
+    let plan=db.conn().prepare(&format!("EXPLAIN QUERY PLAN {STICKER_HISTORY_SQL}")).unwrap().query_map(rusqlite::params!["owner",high],|r|r.get::<_,String>(3)).unwrap().collect::<std::result::Result<Vec<_>,_>>().unwrap().join(" ");assert!(plan.contains("ix_sticker_send_account"),"{plan}");assert!(!plan.contains("TEMP B-TREE"),"{plan}");
+    let mut statement=db.conn().prepare(STICKER_HISTORY_SQL).unwrap();{let mut rows=statement.query(rusqlite::params!["owner",high]).unwrap();let mut visits=0;while rows.next().unwrap().is_some(){visits+=1;}assert_eq!(visits,33);}assert_eq!(statement.get_status(StatementStatus::FullscanStep),0);assert_eq!(statement.get_status(StatementStatus::Sort),0);assert!(statement.get_status(StatementStatus::VmStep)<10000);assert_eq!(sticker_send_history_page(db.conn(),"owner",high,None).unwrap().len(),33);
+}
+#[test]
+fn high_water_excludes_new_admissions_while_each_page_observes_current_saved_phases() {
+    let db=Db::open_in_memory().unwrap();seed(&db);for n in 1..=70 {insert_sticker_send(db.conn(),&item(n,"owner")).unwrap();}let high=sticker_send_high_water(db.conn(),"owner").unwrap();let first=sticker_send_history_page(db.conn(),"owner",high,None).unwrap();assert_eq!(first[0].id,format!("{:032x}",70));let before=first[31].row_id;insert_sticker_send(db.conn(),&item(71,"owner")).unwrap();transition_sticker_send(db.conn(),&format!("{:032x}",38),"queued","refused",None,Some("unavailable")).unwrap();let second=sticker_send_history_page(db.conn(),"owner",high,Some(before)).unwrap();assert_eq!(second[0].id,format!("{:032x}",38));assert_eq!(second[0].phase,"refused");assert!(second.iter().all(|r|r.row_id<before&&r.row_id<=high));assert!(!second.iter().any(|r|r.id==format!("{:032x}",71)));assert!(second[0].created_at>first[0].created_at,"admission order intentionally differs from wall clock");
+}

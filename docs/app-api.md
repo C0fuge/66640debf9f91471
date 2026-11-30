@@ -1019,3 +1019,45 @@ a fresh observation/stamp without healing any old context, even with equal SQL
 birth. Parsing this context grants no permission. Foreign-Service contexts may
 only perform exact hashed cold descriptive lookup. Completed keys remain only in the durable journal;
 active attempt metadata remains bounded by the four actual jobs.
+
+## Installed ordinary packs and historical sticker attempts (ADR0050/0051, candidate74)
+
+`listInstalledStickerPacks({accountId})` returns exactly
+`{accountId,items,coverage:'prefix',packContext:null|string}`. Each pack has exactly
+`{packId,title,shortName,count,installed}` with literal labels, nullable shortName,
+observed u64 decimal count or null when absent, and nullable observed installed.
+Only ordinary sticker packs are supported. Validate the whole native vector before
+returning a prefix of at most200; local Show more does not claim completeness.
+
+`getStickerPackChoices({accountId,packId,packContext,sendTarget?})` returns exactly
+`{accountId,pack,items,coverage:'prefix',actionContext:null,previewContext,sendContext}`.
+The safe summary echoes the originally requested opaque packId while its other
+fields reflect actual detail observations, including changed installation state.
+Represented document/pack links must match the actual returned pack. Reissued
+native pack tokens never become new App authority. Choice items keep their exact
+five fields. Independent preview/send proofs have genuine internal Pack origin,
+not Recent/Favorites membership; favorite controls remain unavailable. Absent
+sendTarget yields null sendContext. Existing Recent/Favorites contracts stay exact.
+
+Pack context registry is independent128/fixed5min/no live eviction and requires
+original owner/run/caps/known self. Both reads use existing shared FOUR actual App
+jobs and owned lifetimes, no account binding across native RPC. No IO or send occurs
+just from either metadata read. All caption/text/reply/file/outbox state is preserved.
+
+`listStickerSendReceipts({accountId,limit:32,cursor:null|string})` is a cached read
+that supports offline/disabled accounts without Host/native calls. It returns
+`{accountId,source:'cachedJournal',historicalOnly:true,items,nextCursor}`. Each item
+has exactly `{sendId,thread,destinationTitle,status,messageId,errorCode,createdAt,updatedAt}`.
+These are saved historical phases, never current-worker/permission assertions.
+Destination title is nullable and requires the recorded incarnation still to match.
+Rows expose no key/hash/raw target/History or native permission, and authorize no
+resend or message navigation. Existing phase/null invariants apply; pending is not
+a journal row. Dates are decimal local milliseconds.
+
+Schema15 adds only the account index. Indexed rowid keyset paging fixes admission
+membership/order at a first-snapshot high-water; each later page reads its own
+current saved phases. Cursor registry128/fixed5min holds only original current
+owner and metadata. It retains no MVCC/account lease across UI waits. Reads fetch
+33 rows to emit32/real nextCursor, validate whole pages and raw target bounds, and
+fail closed on original-owner loss, malformed rows or capacity. Empty cached history
+never proves no earlier send. Source/runtime verification awaits the full cloud gate.

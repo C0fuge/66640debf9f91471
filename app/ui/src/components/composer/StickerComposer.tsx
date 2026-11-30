@@ -1,6 +1,7 @@
 import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState } from "react";
 import type { AccountSummary,ChatSummary,CoreClient,PluginSummary,ReplySelection,StickerChoice,StickerSendIntent,StickerSendReceipt,StickerSendTarget } from "../../core";
 import { useLocale } from "../../i18n";
+import { StickerPacksPanel } from "../accounts/StickerPacksPanel";
 import { StickerChoicesPanel,stickersAvailable } from "../accounts/StickerChoicesPanel";
 import { stickerCapability } from "../accounts/stickerChoices";
 import { failureText,threadId } from "../thread/shared";
@@ -17,7 +18,7 @@ function Receipt({record,checking,check,canCheck}:{record:StickerSendRecord;chec
     <button type="button" disabled={!canCheck||checking} onClick={check}>{t(checking?"Checking sticker receipt…":"Check sticker status")}</button>
   </section>;
 }
-type Selection={target:StickerSendTarget;label:string|null;replyPreview:string|null};
+type Selection={catalog:"choices"|"packs";target:StickerSendTarget;label:string|null;replyPreview:string|null};
 type Confirmation={intent:Readonly<StickerSendIntent>;item:StickerChoice;label:string|null;replyPreview:string|null;current:()=>boolean;previous:()=>void};
 export function StickerComposer({client,chat,account,plugin,reply}:{client:CoreClient;chat:ChatSummary;account:AccountSummary|null|undefined;plugin:PluginSummary|null|undefined;reply:(ReplySelection&{preview:string})|null}){
   const {t,renderNotice}=useLocale(),ledger=useMemo(()=>stickerSends(client),[client]),[,render]=useState(0),[selection,setSelection]=useState<Selection|null>(null),[confirmation,setConfirmation]=useState<Confirmation|null>(null),[notice,setNotice]=useState("");
@@ -56,7 +57,7 @@ export function StickerComposer({client,chat,account,plugin,reply}:{client:CoreC
     catch{if(!disposed){setWatchFailed(true);watchingRef.current=false;setWatching(false);}}})();
     return()=>{disposed=true;mounted.current=false;watchingRef.current=false;++origin.current;ledger.historical(chat.thread.accountId);stop?.();};
   },[client,ledger,chat.thread.accountId]);
-  function open(){if(!available||!watching||state.busy)return;setNotice("");setConfirmation(null);setSelection({target:structuredClone(target),label:chat.title,replyPreview:reply?.preview??null});}
+  function open(catalog:"choices"|"packs",button:HTMLButtonElement){if(!available||!watching||state.busy)return;setNotice("");setConfirmation(null);opener.current=button;setSelection({catalog,target:structuredClone(target),label:chat.title,replyPreview:reply?.preview??null});}
   function close(){setSelection(null);setConfirmation(null);opener.current?.focus();}
   function choose(item:StickerChoice,context:string,current:()=>boolean,previous:()=>void){
     if(!selection||busy||!allowed.current||!current())return;
@@ -72,13 +73,15 @@ export function StickerComposer({client,chat,account,plugin,reply}:{client:CoreC
   }
   async function check(record:StickerSendRecord){if(!watchingRef.current)return;const epoch=origin.current;try{await ledger.check(record,()=>mounted.current&&watchingRef.current&&epoch===origin.current);}catch(cause){setNotice(failureText(cause));}}
   const receipt=records.map(record=><Receipt key={record.intent.requestKey} record={record} checking={state.reading} check={()=>void check(record)} canCheck={watching}/>);
+  const Catalog=selection?.catalog==="packs"?StickerPacksPanel:StickerChoicesPanel;
   if(!available&&!records.length&&!state.busy)return null;
   return <div className="composer-stickers">
-    <button type="button" ref={opener} disabled={!available||!watching||state.busy} onClick={open}>{t("Choose a sticker to send")}</button>
+    <button type="button" disabled={!available||!watching||state.busy} onClick={event=>open("choices",event.currentTarget)}>{t("Choose a sticker to send")}</button>
+    {plugin&&stickerCapability(plugin,"stickers")&&typeof client.listInstalledStickerPacks==="function"&&typeof client.getStickerPackChoices==="function"&&<button type="button" disabled={!available||!watching||state.busy} onClick={event=>open("packs",event.currentTarget)}>{t("Choose from sticker packs")}</button>}
     {watchFailed&&<p role="status">{t("Could not watch sticker sends. Reopen this conversation.")}</p>}
     {notice&&<p role="status">{renderNotice(notice)}</p>}{state.busy&&!records.length&&<p role="status">{t("A sticker admission is still pending for this account.")}</p>}
     {!selection&&receipt}
-    {selection&&account&&plugin&&<StickerChoicesPanel client={client} account={account} plugin={plugin} available={stickersAvailable(account,plugin)} close={close}
+    {selection&&account&&plugin&&<Catalog client={client} account={account} plugin={plugin} available={stickersAvailable(account,plugin)} close={close}
       send={{target:selection.target,available,busy,invalidate:invalidateConfirmation,choose,content:<>
         {confirmation&&<section ref={confirmationGroup} className="sticker-send-confirmation" role="group" aria-label={t("Confirm sticker send")}>
           <h3>{t("Send this sticker to the selected conversation?")}</h3><p dir="auto">{account.label||t("Selected account")} · {plugin.name||t("Messenger")}</p>
