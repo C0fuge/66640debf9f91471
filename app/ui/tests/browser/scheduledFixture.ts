@@ -26,7 +26,7 @@ export function scheduledFixture(plugin: PluginSummary, listeners: Set<(change: 
       if (request.method === "editScheduledMessage") {
         const params = request.params; items[index] = { ...items[index], text: params.text ?? items[index].text, scheduledAt: params.scheduleAt ?? items[index].scheduledAt };
       } else items.splice(index, 1);
-      if (mode === "malformed") return {} as null;
+      if (mode === "malformed") return {} as unknown as null;
       return null;
     } finally { busy.delete(thread.accountId); }
   }

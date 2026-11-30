@@ -11,7 +11,7 @@ from contact_hub_sdk.registry import METHODS
 from contact_hub_sdk.wire import to_wire
 from telethon import errors as tg, functions, types as tl
 
-from scheduled_native import Native, NOW, PLANNED, row
+from scheduled_native import Native, NOW, PLANNED, codec, row
 from telegram_plugin import scheduled, sync
 from telegram_plugin.plugin import TelegramPlugin
 from test_wire import core, start
@@ -55,7 +55,9 @@ def test_list_complete_scheduled_provenance_marked_peer_and_readonly_rows():
         plugin, owner, client, native = fixture()
         native.rows[31] = row(31, entities=[tl.MessageEntityBold(0, 3)])
         native.rows[32] = row(32, date=datetime.fromtimestamp(scheduled.ONLINE, UTC))
-        native.rows[33] = row(33, media=tl.MessageMediaEmpty())
+        # MessageMediaEmpty becomes None in Telethon's real Message decoder;
+        # use actual opaque media that survives the transport boundary.
+        native.rows[33] = row(33, media=tl.MessageMediaUnsupported())
         native.rows[34] = row(34, ttl_period=60)
         result = to_wire(await listing(plugin, owner))
         assert len(result["messages"]) == 5
@@ -339,3 +341,19 @@ def test_scheduled_capabilities_gate_real_dispatch(core):
     for method, extra in [("scheduled.list", {}), ("scheduled.edit", {"message_id": "30", "text": "New"}),
                           ("scheduled.delete", {"message_ids": ["30"]}), ("scheduled.send_now", {"message_ids": ["30"]})]:
         assert core.error(method, {**params, **extra})["data"]["code"] == "NOT_SUPPORTED"
+
+
+@pytest.mark.parametrize("kind", ["edit", "delete", "send_now"])
+def test_opaque_media_survives_pinned_codec_and_never_grants_write_authority(kind):
+    async def run():
+        plugin, owner, _, native = fixture()
+        opaque = row(media=tl.MessageMediaUnsupported())
+        decoded = codec(opaque)
+        assert isinstance(decoded.media, tl.MessageMediaUnsupported)
+        native.rows = {30: decoded}
+        result = to_wire(await listing(plugin, owner))["messages"][0]
+        assert result["media"] == {"kind": "other"}
+        assert result["ext"]["telegram"]["scheduled_manageable"] is False
+        with pytest.raises(rpc.NotSupported): await mutation(plugin, owner, kind)
+        assert not writes(native)
+    asyncio.run(asyncio.wait_for(run(), 5))

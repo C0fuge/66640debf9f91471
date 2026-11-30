@@ -77,7 +77,7 @@ test("uncertainty stays honest through a fresh empty queue; malformed success is
   for (const result of ["lost", "malformed", "refused"]) {
     let reads = 0, writes = 0;
     const manager = new ScheduledMessages(core({ listScheduledMessages: async () => ++reads === 1 ? view() : { ...view(), items: [] }, deleteScheduledMessage: async () => {
-      ++writes; if (result === "lost") throw { code: "unavailable", outcomeUnknown: true }; if (result === "refused") throw { code: "unsupported" }; return {} as null;
+      ++writes; if (result === "lost") throw { code: "unavailable", outcomeUnknown: true }; if (result === "refused") throw { code: "unsupported" }; return {} as unknown as null;
     } }), thread);
     await selected(manager); await manager.perform({ kind: "delete" }, current); assert.equal(manager.snapshot().unknown, result !== "refused");
     await manager.refresh(current); assert.equal(manager.snapshot().unknown, result !== "refused"); assert.equal(writes, 1); assert.equal(manager.canAct(), false);

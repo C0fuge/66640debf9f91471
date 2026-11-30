@@ -11,6 +11,8 @@ export function ScheduledMessagesPanel({ client, thread, available, canEdit, can
 }) {
   const { t, renderNotice, locale } = useLocale(), heading = useId(), textId = useId(), dateId = useId(), helpId = useId();
   const dialog = useRef<HTMLDialogElement>(null), allowed = useRef(available), confirmButton = useRef<HTMLButtonElement>(null), origin = useRef<HTMLElement | null>(null);
+  const refreshButton = useRef<HTMLButtonElement>(null), closeButton = useRef<HTMLButtonElement>(null);
+  const initialFocusPending = useRef(true), interacted = useRef(false);
   const manager = useMemo(() => scheduledMessagesFor(client, thread), [client, threadId(thread)]);
   const state = useSyncExternalStore(manager.subscribe, manager.snapshot), [, render] = useState(0);
   const watch = useRef<ReturnType<typeof watchDiscovery> | null>(null);
@@ -25,6 +27,13 @@ export function ScheduledMessagesPanel({ client, thread, available, canEdit, can
   }, [manager]);
   useLayoutEffect(() => { if (confirmation) confirmButton.current?.focus(); }, [confirmation]);
   const disabled = !available || !watching?.watching || state.busy;
+  useLayoutEffect(() => {
+    if (!watching?.watching || !initialFocusPending.current) return;
+    initialFocusPending.current = false;
+    // showModal initially focuses Close while Refresh waits for the watch.
+    // Transfer that default focus once, preserving any deliberate interaction.
+    if (!disabled && !interacted.current && document.activeElement === closeButton.current) refreshButton.current?.focus();
+  }, [watching?.watching, disabled]);
   const row = manager.selected(), editable = manager.canAct() && !disabled, edit = manager.edit();
   const actionAllowed = (action: ScheduledAction) => action.kind === "edit" ? canEdit : action.kind === "delete" ? canDelete : canSendNow;
   function review(action: ScheduledAction) {
@@ -40,6 +49,7 @@ export function ScheduledMessagesPanel({ client, thread, available, canEdit, can
   }
   function date(time: string | null) { return time === null ? t("Planned time unavailable") : new Date(Number(time)).toLocaleString(locale); }
   return <dialog ref={dialog} className="account-dialog scheduled-messages-panel" aria-labelledby={heading}
+    onPointerDownCapture={() => { interacted.current = true; }} onKeyDownCapture={() => { interacted.current = true; }}
     onCancel={event => { event.preventDefault(); if (confirmation) cancel(); else close(); }}>
     <header><h2 id={heading}>{t("Scheduled messages")}</h2></header>
     <div className="account-dialog-body">
@@ -79,7 +89,7 @@ export function ScheduledMessagesPanel({ client, thread, available, canEdit, can
         <button type="button" onClick={cancel}>{t("Cancel scheduled action")}</button>
       </section>}
     </div>
-    <footer><button type="button" onClick={close}>{t("Close scheduled messages")}</button>
-      <button type="button" autoFocus disabled={disabled || !!confirmation} onClick={() => { const controller = watch.current; if (controller) void controller.read(() => manager.refresh(() => allowed.current && controller.snapshot().watching)); }}>{t("Refresh scheduled messages")}</button></footer>
+    <footer><button ref={closeButton} type="button" onClick={close}>{t("Close scheduled messages")}</button>
+      <button ref={refreshButton} type="button" autoFocus disabled={disabled || !!confirmation} onClick={() => { const controller = watch.current; if (controller) void controller.read(() => manager.refresh(() => allowed.current && controller.snapshot().watching)); }}>{t("Refresh scheduled messages")}</button></footer>
   </dialog>;
 }
