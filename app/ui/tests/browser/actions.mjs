@@ -341,8 +341,10 @@ try {
   assert.equal(await profile().locator("h3").count(),0);
   assert.equal(await profile().getByRole("button",{name:"Refresh profile",exact:true}).isDisabled(),true);
   await page.evaluate(()=>window.actionFixture.accountPhase("Beta","running"));
-  await page.waitForFunction(()=>[...document.querySelectorAll('.profile-card button')].some(element=>element.textContent==="Refresh profile"&&!element.disabled));
+  assert.equal(await profile().getByRole("button",{name:"Refresh profile",exact:true}).isDisabled(),true,
+    "a restarted account cannot complete an actual held profile read");
   await page.evaluate(()=>window.actionFixture.releaseProfile());
+  await page.waitForFunction(()=>[...document.querySelectorAll('.profile-card button')].some(element=>element.textContent==="Refresh profile"&&!element.disabled));
   assert.equal(await profile().locator("h3").count(),0,"late old-run result stays invalid after account restarts");
   await profile().getByRole("button",{name:"Refresh profile",exact:true}).click();
   await profile().getByRole("heading",{name:profileName("Beta","sender"),exact:true}).waitFor();

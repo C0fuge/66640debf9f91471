@@ -113,11 +113,11 @@ fn mp4(bytes:&[u8],size:u64)->bool {
         let Some(length)=u32be(header).map(u64::from) else {return false;};
         if length<8||(position as u64).checked_add(length).is_none_or(|end|end>size) {return false;}
         if &header[4..8]==b"ftyp" {
-            if length<16||length>4096||!length.is_multiple_of(4) {return false;}
+            if !(16..=4096).contains(&length)||!length.is_multiple_of(4) {return false;}
             let Some(box_bytes)=usize::try_from(length).ok().and_then(|length|bytes.get(position..position+length)) else {return false;};
             let brands=[b"isom",b"iso2",b"iso4",b"iso5",b"iso6",b"mp41",b"mp42",b"avc1",b"M4V ",b"M4A ",b"dash"];
             return brands.iter().any(|brand|&box_bytes[8..12]==*brand)
-                ||box_bytes[16..].chunks_exact(4).any(|brand|brands.iter().any(|known|brand==*known));
+                ||box_bytes[16..].as_chunks::<4>().0.iter().any(|brand|brands.iter().any(|known|brand==*known));
         }
         if !matches!(&header[4..8],b"free"|b"skip"|b"wide") {return false;}
         let Some(next)=usize::try_from(length).ok().and_then(|length|position.checked_add(length)) else {return false;};position=next;
