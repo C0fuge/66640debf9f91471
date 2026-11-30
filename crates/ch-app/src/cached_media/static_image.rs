@@ -34,7 +34,10 @@ fn png(bytes:&[u8])->Option<()> {
             b"IDAT"=>{if ended_data||length==0||color==3&&!palette {return None;}idat=true;},
             b"IEND"=>return (idat&&length==0&&next==bytes.len()).then_some(()),
             b"acTL"|b"fcTL"|b"fdAT"=>return None,
-            _=>{if tag[0]&32==0 {return None;}if idat {ended_data=true;}},
+            _=>{
+                if tag[0]&32==0 {return None;}
+                if idat {ended_data=true;}
+            },
         }
         position=next;
     }
