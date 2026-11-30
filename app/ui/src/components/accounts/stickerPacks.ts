@@ -50,8 +50,8 @@ export function stickerPacks(client:CoreClient,accountId:string,sendTarget?:Stic
     },
     canInspect:()=>choice!==undefined&&choice.current(),
     managementOrigin(){const captured=managementScope;return()=>captured===managementScope;},
-    managementCurrent(){const original=epoch,doc=detailEpoch,value=detail,proof=detail?.managementContext,stamp=JSON.stringify(detail?.pack);
-      return()=>original===epoch&&doc===detailEpoch&&(viewKind!=="choice"||choice?.origin())&&!stale&&detail!==null&&value===detail&&typeof detail.pack.installed==="boolean"&&stickerProof(proof)
+    managementCurrent():()=>boolean{const original=epoch,doc=detailEpoch,value=detail,proof=detail?.managementContext,stamp=JSON.stringify(detail?.pack);
+      return()=>original===epoch&&doc===detailEpoch&&(viewKind!=="choice"||choice?.origin()===true)&&!stale&&detail!==null&&value===detail&&typeof detail.pack.installed==="boolean"&&stickerProof(proof)
         &&detail.managementContext===proof&&JSON.stringify(detail.pack)===stamp&&!work.busy(accountId)&&!favorites.writing(accountId);},
     async inspect(){if(!choice||!choice.current()||work.busy(accountId)||favorites.writing(accountId))return;if(viewKind!=="choice")++managementScope;invalidate();viewKind="choice";notice="";
       const original=epoch,doc=detailEpoch;let dispatched=false;const current=()=>original===epoch&&doc===detailEpoch&&choice.current();
@@ -60,10 +60,10 @@ export function stickerPacks(client:CoreClient,accountId:string,sendTarget?:Stic
         if(!validPackChoices(result,accountId,null,target!==undefined))throw {code:"internal"};detail=result;selected=result.pack;stale=false;
       }catch(cause){if(original===epoch&&doc===detailEpoch)notice=failureText(cause);}
     },
-    previewCurrent(row:StickerChoice){const original=epoch,doc=detailEpoch,value=detail,proof=detail?.previewContext,stamp=JSON.stringify(row);
-      return()=>original===epoch&&doc===detailEpoch&&(viewKind!=="choice"||choice?.origin())&&!stale&&detail!==null&&value===detail&&stickerProof(proof)&&detail?.previewContext===proof&&detail.items.includes(row)&&JSON.stringify(row)===stamp&&!work.busy(accountId)&&!favorites.writing(accountId);},
-    sendCurrent(row:StickerChoice){const original=epoch,doc=detailEpoch,value=detail,proof=detail?.sendContext,stamp=JSON.stringify(row);
-      return()=>target!==undefined&&original===epoch&&doc===detailEpoch&&(viewKind!=="choice"||choice?.origin())&&!stale&&detail!==null&&value===detail&&stickerProof(proof)&&detail?.sendContext===proof&&detail.items.includes(row)&&JSON.stringify(row)===stamp&&!work.busy(accountId)&&!favorites.writing(accountId);},
+    previewCurrent(row:StickerChoice):()=>boolean{const original=epoch,doc=detailEpoch,value=detail,proof=detail?.previewContext,stamp=JSON.stringify(row);
+      return()=>original===epoch&&doc===detailEpoch&&(viewKind!=="choice"||choice?.origin()===true)&&!stale&&detail!==null&&value===detail&&stickerProof(proof)&&detail?.previewContext===proof&&detail.items.includes(row)&&JSON.stringify(row)===stamp&&!work.busy(accountId)&&!favorites.writing(accountId);},
+    sendCurrent(row:StickerChoice):()=>boolean{const original=epoch,doc=detailEpoch,value=detail,proof=detail?.sendContext,stamp=JSON.stringify(row);
+      return()=>target!==undefined&&original===epoch&&doc===detailEpoch&&(viewKind!=="choice"||choice?.origin()===true)&&!stale&&detail!==null&&value===detail&&stickerProof(proof)&&detail?.sendContext===proof&&detail.items.includes(row)&&JSON.stringify(row)===stamp&&!work.busy(accountId)&&!favorites.writing(accountId);},
     async read(){if(work.busy(accountId)||favorites.writing(accountId))return;if(viewKind!=="installed")++managementScope;invalidate();viewKind="installed";notice="";const original=epoch;
       try{const result=await work.run(accountId,()=>client.listInstalledStickerPacks({accountId}),()=>original===epoch);if(original!==epoch||result===null)return;
         if(!validInstalledPacks(result,accountId))throw {code:"internal"};list=result;

@@ -26,6 +26,7 @@ from telegram_plugin.plugin import TelegramPlugin
 def fixture(*, plugin=None, name="a", cache_dir=None):
     plugin = plugin or TelegramPlugin(); native = Native()
     client = AsyncMock(side_effect=native.__call__); client.get_me.side_effect = native.get_me
+    client.get_input_entity.side_effect = native.sender.entity
     client.session = SimpleNamespace(close=lambda: None)
     owner = SimpleNamespace(id=name, running=True, state="connected", data={"client": client},cache_dir=cache_dir,progress=AsyncMock())
     plugin.accounts[name] = owner; catalog = stickers.catalog(owner); catalog.me = 100

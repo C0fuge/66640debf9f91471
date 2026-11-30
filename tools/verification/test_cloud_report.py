@@ -80,6 +80,11 @@ class ReportTests(unittest.TestCase):
         self.assertLessEqual(len(data["errorExcerpt"]), 3000)
         self.assertLessEqual(len(data["errorExcerpt"].splitlines()), 24)
 
+    def test_typescript_root_error_is_retained_before_later_wrapper_failure(self):
+        data = report.evidence("src/panel.tsx(51,2): error TS2322: expected boolean\n"
+                               "  Type undefined is not boolean\nerror: proc macro panicked\n")
+        self.assertIn("error TS2322", data["errorExcerpt"])
+
     def test_pytest_failure_names_take_priority_over_repetitive_tracebacks(self):
         data = report.evidence("E   generic awaited future\n" * 2000
                                + "FAILED tests/test_example.py::actual_case - TimeoutError\n")

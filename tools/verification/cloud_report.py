@@ -14,7 +14,7 @@ import time
 import zipfile
 
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-ERROR = re.compile(r"(?:^|\s)(?:error(?:\[E\d+\])?:|FAILED\s|E\s{3}|thread .* panicked|##\[error\]|Traceback \()")
+ERROR = re.compile(r"(?:^|\s)(?:error(?: TS\d+|\[E\d+\])?:|FAILED\s|E\s{3}|thread .* panicked|##\[error\]|Traceback \()")
 SUMMARY = re.compile(r"(?:test result:|^# (?:tests|pass|fail) |\d+ passed(?:,| in )|passed Chromium|passed$)")
 MAX_LOG = 16 * 1024 * 1024
 MAX_ARCHIVE = 256 * 1024 * 1024
@@ -37,7 +37,7 @@ def evidence(text: str) -> dict:
     summaries = [line.strip()[:220] for line in lines if SUMMARY.search(line)]
     selected = set()
     anchors = [i for i, line in enumerate(lines) if re.search(
-        r"^\s*(?:FAILED |error(?:\[E\d+\])?:|thread .* panicked|##\[error\])", line)]
+        r"^\s*(?:FAILED |error(?: TS\d+|\[E\d+\])?:|thread .* panicked|##\[error\])|\berror TS\d+:", line)]
     if not anchors:
         anchors = [i for i, line in enumerate(lines) if ERROR.search(line)]
     for index in anchors:
