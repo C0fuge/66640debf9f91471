@@ -77,7 +77,7 @@ pub(crate) fn register(builder:tauri::Builder<tauri::Wry>)->tauri::Builder<tauri
         // URL dispatcher getters run on the async worker; never block the UI
         // thread on App IO or add a second IO pool/queue here.
         tauri::async_runtime::spawn(async move {
-            let Some(webview)=handle.get_webview("main") else {responder.respond(wire(denied(403,head),None));return;};
+            let Some(webview)=handle.get_webview_window("main") else {responder.respond(wire(denied(403,head),None));return;};
             let origin=webview.url().ok().as_ref().and_then(trusted_origin);
             let Some(origin)=origin.filter(|origin|origin_matches(&request,origin)) else {
                 responder.respond(wire(denied(403,head),None));return;

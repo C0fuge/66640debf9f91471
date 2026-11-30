@@ -115,6 +115,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ci-result"
           bash tools/cloud/ci.sh rust 2>&1 | tee "$RUNNER_TEMP/ci-result/rust.log"
       - name: Native WebKit cached media
+        if: ${{ !cancelled() }}
         timeout-minutes: 10
         run: |
           mkdir -p "$RUNNER_TEMP/ci-result"

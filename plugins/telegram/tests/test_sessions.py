@@ -156,7 +156,10 @@ def test_definite_native_rejection_vs_possible_write_unknown_no_replay(kind, unk
         elif kind == "fresh": state["write_error"] = tg.FreshResetAuthorisationForbiddenError(None)
         elif kind == "hash": state["write_error"] = tg.HashInvalidError(None)
         elif kind == "flood": state["write_error"] = tg.FloodWaitError(None, capture=23)
-        else: state["write_error"] = rpc.Forbidden("private detail", outcome="unknown")
+        else:
+            marked = tg.HashInvalidError(None)
+            marked.data = {"outcome": "unknown"}
+            state["write_error"] = marked
         with pytest.raises(rpc.PluginError) as caught: await plugin.terminate_session(account, request())
         assert (caught.value.data.get("outcome") == "unknown") is unknown
         assert "private" not in str(caught.value) and "203.0.113.4" not in str(caught.value)
