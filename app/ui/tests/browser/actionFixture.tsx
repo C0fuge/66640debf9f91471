@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
 import { defaultPreferencesView } from "../../src/preferences/model";
 import { draftFor, replySelection } from "../../src/components/composer/drafts";
-import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor } from "../../src/core";
+import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor,LookupContact,LookupView } from "../../src/core";
 import "../../src/styles.css";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
@@ -60,6 +60,31 @@ function userContext(accountId:string,users:Map<string,boolean|null>,source:"pro
 }
 function controlContext(accountId:string,token:string){const value=userContexts.get(token);
   if(!value||value.accountId!==accountId||value.generation!==(userGenerations.get(accountId)??0))throw {code:"conflict"};return value;}
+let contactManagementEnabled=false,contactSerial=0,originalContactCapabilities:Record<string,ControlCapability>|null=null,originalContactUserControls=false;
+const contactContexts=new Map<string,{accountId:string;userId:string;generation:number;member:boolean;used:boolean}>(),contactState=new Map<string,LookupContact>();
+const lookupCalls:{method:"lookupUsername"|"lookupPhone";accountId:string}[]=[],contactCalls:CoreRequest[]=[];
+let nextLookup:"normal"|"hold"|"foreign"|"dual"|"empty"|"group"|"self"|"unknown"|"hidden"|"deleted"|"error"="normal",releaseLookup:(()=>void)|undefined;
+let nextContactWrite:"normal"|"hold"|"unknown"|"refused"|"malformed"="normal",releaseContactWrite:(()=>void)|undefined;
+const phoneDeadlines=new Map<string,number>();
+function observedContact(accountId:string,userId="resolved-private-id"):LookupContact{
+  return structuredClone(contactState.get(userKey(accountId,userId))??{userId,displayName:accountId+" native <contact>",firstName:"Observed",lastName:"",username:"primary_alias",phone:null,
+    isContact:userId==="sender-private-id",isBot:null,isDeleted:false,isVerified:null,isPremium:null});
+}
+function contactContext(accountId:string,user:LookupContact){
+  if(user.isContact===null||user.isDeleted===true||user.userId==="owner-private-id")return null;
+  const token="contact-context-"+(++contactSerial);contactContexts.set(token,{accountId,userId:user.userId,generation:userGenerations.get(accountId)??0,member:user.isContact,used:false});return token;
+}
+async function lookupContact(accountId:string,byPhone:boolean):Promise<LookupView>{
+  if(!contactManagementEnabled)throw {code:"unsupported"};
+  if(byPhone){if((phoneDeadlines.get(accountId)??0)>performance.now())throw {code:"unavailable"};phoneDeadlines.set(accountId,performance.now()+3000);}
+  // Deliberately do not retain the submitted phone/query even in the fixture log.
+  lookupCalls.push({method:byPhone?"lookupPhone":"lookupUsername",accountId});const mode=nextLookup;nextLookup="normal";
+  const user=observedContact(accountId);if(mode==="self")user.userId="owner-private-id";if(mode==="unknown")user.isContact=null;if(mode==="deleted")user.isDeleted=true;if(mode==="hidden")user.phone=null;
+  const value:LookupView={accountId,contact:user,conversation:null,contactContext:contactContext(accountId,user)};
+  if(mode==="empty")Object.assign(value,{contact:null,contactContext:null});
+  if(mode==="group"||mode==="dual"){value.conversation={chatId:"uncached-native-group",kind:"group",title:"Literal <native group>",username:"group_primary",isForum:null};if(mode==="group"){value.contact=null;value.contactContext=null;}}
+  if(mode==="hold")await new Promise<void>(resolve=>{releaseLookup=resolve;});if(mode==="error")throw {code:"unsupported",message:"private query should not leak"};if(mode==="foreign")value.accountId="foreign";return value;
+}
 let nextProfile: "normal" | "hold" | "error" | "foreign" | "nullable" | "null" = "normal";
 let releaseProfile: (() => void) | undefined;
 async function profileRead(request: CoreRequest, accountId: string, kind: "owner" | "sender"): Promise<ProfileView> {
@@ -74,14 +99,17 @@ async function profileRead(request: CoreRequest, accountId: string, kind: "owner
   if (mode === "hold") await new Promise<void>(resolve => { releaseProfile = resolve; });
   if (mode === "error") throw {code:"unsupported",message:"sensitive profile fixture"};
   if (mode === "null") return {accountId,profile:null} as unknown as ProfileView;
+  if(contactManagementEnabled&&kind==="sender"){const contact=observedContact(accountId,profile.userId);Object.assign(profile,{displayName:contact.displayName??"",firstName:contact.firstName,lastName:contact.lastName,phone:contact.phone,isContact:contact.isContact});}
+  const result:ProfileView={accountId:mode === "foreign" ? "foreign" : accountId,profile};
+  if(contactManagementEnabled&&kind==="sender")result.contactContext=contactContext(accountId,observedContact(accountId,profile.userId));
   if(userControlsEnabled){
     profile.isBlocked=blockedState.get(userKey(accountId,profile.userId))??false;
     if(controlsProfileMode==="unknown")profile.isBlocked=null;
     if(controlsProfileMode==="self")profile.userId="owner-private-id";
-    if(kind==="sender"&&controlsProfileMode!=="legacy")return {accountId,profile,userContext:controlsProfileMode==="self"||controlsProfileMode==="noIdentity"?null:
-      userContext(accountId,new Map([[profile.userId,profile.isBlocked]]),"profile")};
+    if(kind==="sender"&&controlsProfileMode!=="legacy")result.userContext=controlsProfileMode==="self"||controlsProfileMode==="noIdentity"?null:
+      userContext(accountId,new Map([[profile.userId,profile.isBlocked]]),"profile");
   }
-  return {accountId:mode === "foreign" ? "foreign" : accountId,profile};
+  return result;
 }
 const pinnedAttachments = new Map<string, Attachment>();
 let nextPinned: "normal" | "hold" | "error" | "foreign" | "empty" = "normal";
@@ -248,6 +276,19 @@ const client: CoreClient = {
     const proof=userContext(params.accountId,new Map(items.map(item=>[item.userId,true])),"list",offset+32,mode!=="readonly");
     const result:BlockedUsersPage={accountId:params.accountId,items,nextCursor:mode==="empty"?null:offset===0||mode==="many"?proof:null,userContext:mode==="readonly"?null:proof};
     if(mode==="hold")await new Promise<void>(resolve=>{releaseBlocked=resolve;});if(mode==="error"||mode==="self")throw {code:"unsupported"};if(mode==="foreign")result.accountId="foreign";return result;
+  },
+  lookupUsername:async params=>lookupContact(params.accountId,false),
+  lookupPhone:async params=>lookupContact(params.accountId,true),
+  setContact:async params=>{
+    const proof=contactContexts.get(params.contactContext),change=params.change;
+    if(!contactManagementEnabled||!proof||proof.accountId!==params.accountId||proof.userId!==params.userId||proof.used||proof.generation!==(userGenerations.get(params.accountId)??0)
+      ||proof.member!==(change.kind!=="add"))throw {code:"conflict"};
+    proof.used=true;userGenerations.set(params.accountId,(userGenerations.get(params.accountId)??0)+1);contactCalls.push(structuredClone({method:"setContact",params}));
+    const mode=nextContactWrite;nextContactWrite="normal";if(mode==="hold")await new Promise<void>(resolve=>{releaseContactWrite=resolve;});if(mode==="refused")throw {code:"unsupported"};
+    const user=observedContact(params.accountId,params.userId);user.isContact=change.kind!=="remove";
+    if(change.kind!=="remove")for(const field of ["firstName","lastName","phone"] as const){const intent=change.fields[field];if(intent.kind==="set")user[field]=intent.value;}
+    contactState.set(userKey(params.accountId,params.userId),user);
+    if(mode==="unknown")throw {code:"unsupported",outcomeUnknown:true};if(mode==="malformed")return {} as unknown as null;return null;
   },
   setUserBlocked:async params=>{
     const context=controlContext(params.accountId,params.userContext),observed=context.users.get(params.userId);
@@ -505,6 +546,18 @@ Object.assign(window, { actionFixture: {
     if(!enabled&&originalUserCapabilities){for(const [key,value] of Object.entries(originalUserCapabilities)){if(value===undefined)delete plugin.capabilities![key];else plugin.capabilities![key]=value;}originalUserCapabilities=null;}
     listeners.forEach(listener=>listener({kind:"inventory"}));
   },
+  contactManagement(enabled:boolean){
+    contactManagementEnabled=enabled;contactContexts.clear();phoneDeadlines.clear();
+    if(enabled&&!originalContactCapabilities){originalContactCapabilities={};originalContactUserControls=userControlsEnabled;userControlsEnabled=true;
+      for(const key of ["lookup.username","lookup.phone","contacts.edit","contacts.info","profile","common_chats","blocked"]){originalContactCapabilities[key]=plugin.capabilities![key];plugin.capabilities![key]=true;}}
+    if(!enabled&&originalContactCapabilities){for(const [key,value] of Object.entries(originalContactCapabilities)){if(value===undefined)delete plugin.capabilities![key];else plugin.capabilities![key]=value;}
+      originalContactCapabilities=null;userControlsEnabled=originalContactUserControls;contactState.clear();}
+    listeners.forEach(listener=>listener({kind:"inventory"}));
+  },
+  lookupCalls:()=>lookupCalls,contactCalls:()=>contactCalls,
+  nextLookup(mode:typeof nextLookup){nextLookup=mode;},releaseLookup(){releaseLookup?.();releaseLookup=undefined;},
+  nextContactWrite(mode:typeof nextContactWrite){nextContactWrite=mode;},releaseContactWrite(){releaseContactWrite?.();releaseContactWrite=undefined;},
+  resetPhoneWindow(){phoneDeadlines.clear();},
   userControlCalls:()=>userControlCalls,commonCalls:()=>commonCalls,blockedCalls:()=>blockedCalls,
   nextUserWrite(mode:typeof nextUserWrite){nextUserWrite=mode;},releaseUserWrite(){releaseUserWrite?.();releaseUserWrite=undefined;},
   nextCommon(mode:typeof nextCommon){nextCommon=mode;},releaseCommon(){releaseCommon?.();releaseCommon=undefined;},

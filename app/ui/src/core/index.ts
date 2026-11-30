@@ -217,7 +217,17 @@ export interface ProfileSummary {
   commonChatsCount: string | null;
   status: { state: string; lastSeenAt: Millis | null; until: Millis | null } | null;
 }
-export interface ProfileView { accountId: string; profile: ProfileSummary; userContext?: string | null }
+export interface ProfileView { accountId: string; profile: ProfileSummary; userContext?: string | null; contactContext?: string | null }
+
+export interface LookupContact {
+  userId:string;displayName:string|null;firstName:string|null;lastName:string|null;username:string|null;phone:string|null;
+  isContact:boolean|null;isBot:boolean|null;isDeleted:boolean|null;isVerified:boolean|null;isPremium:boolean|null;
+}
+export interface LookupConversation {chatId:string;kind:"group"|"channel";title:string|null;username:string|null;isForum:boolean|null}
+export interface LookupView {accountId:string;contact:LookupContact|null;conversation:LookupConversation|null;contactContext:string|null}
+export type ContactFieldIntent={kind:"preserve"}|{kind:"set";value:string};
+export type ContactFields={firstName:ContactFieldIntent;lastName:ContactFieldIntent;phone:ContactFieldIntent};
+export type ContactChange={kind:"add"|"edit";fields:ContactFields}|{kind:"remove"};
 export interface CachedMediaDescriptor {sessionId:string;kind:"image"|"audio"|"video";mime:string;byteLength:string}
 export interface CommonChatSummary {chatId:string;kind:"group"|"channel";title:string|null;username:string|null;isForum:boolean|null}
 export interface CommonChatsView {accountId:string;userId:string;items:CommonChatSummary[];coverage:"prefix";limit:number}
@@ -346,6 +356,9 @@ export interface CoreOperations {
   listCommonChats(params: Account & {userContext:string;limit:number}):Promise<CommonChatsView>;
   listBlockedUsers(params: Account & {limit:number;cursor:string|null}):Promise<BlockedUsersPage>;
   setUserBlocked(params: Account & {userId:string;userContext:string;blocked:boolean}):Promise<null>;
+  lookupUsername(params:Account & {username:string}):Promise<LookupView>;
+  lookupPhone(params:Account & {phone:string}):Promise<LookupView>;
+  setContact(params:Account & {userId:string;contactContext:string;change:ContactChange}):Promise<null>;
   inventory(params: Record<string, never>): Promise<Inventory>;
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;

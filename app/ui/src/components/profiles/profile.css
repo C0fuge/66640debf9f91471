@@ -17,3 +17,15 @@
 .user-block-confirmation > div,.blocked-users-panel footer { display: flex; gap: 8px; flex-wrap: wrap; }
 .blocked-users-panel footer { padding: 15px 22px; }
 .profile-card :is(button,summary):focus-visible,.blocked-users-panel button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.contact-lookup-panel > header,.contact-lookup-panel > footer { flex: none; }
+.contact-lookup-panel > .account-dialog-body { min-height: 0; flex: 1 1 auto; }
+.contact-lookup-panel footer { display: flex; flex-wrap: wrap; padding: 15px 22px; }
+.contact-lookup-form,.contact-actions { display: grid; gap: 12px; }
+.contact-lookup-form label { display: grid; gap: 5px; }
+.contact-lookup-form :is(input,select),.contact-field :is(input,select) { min-width: 0; width: 100%; box-sizing: border-box; }
+.contact-actions { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 12px; overflow-wrap: anywhere; }
+.contact-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.contact-field { display: grid; gap: 6px; padding: 10px 0; }
+.contact-submitted { padding: 10px; border: 1px solid var(--control-border); border-radius: 8px; }
+.lookup-result h3 { overflow-wrap: anywhere; }
+.contact-lookup-panel :is(button,input,select):focus-visible,.contact-actions :is(button,input,select):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }

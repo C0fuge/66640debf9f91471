@@ -15,7 +15,8 @@ function decimal(value: unknown, signed: boolean): value is string {
 }
 export function validProfile(value: unknown, accountId: string): value is ProfileView {
   if (!object(value) || value.accountId !== accountId || !object(value.profile)
-    || !(value.userContext===undefined||value.userContext===null||userProof(value.userContext))) return false;
+    || !(value.userContext===undefined||value.userContext===null||userProof(value.userContext))
+    || !(value.contactContext===undefined||value.contactContext===null||userProof(value.contactContext))) return false;
   const p = value.profile;
   return typeof p.userId === "string" && p.userId.length > 0 && new TextEncoder().encode(p.userId).length <= 256
     && typeof p.displayName === "string"

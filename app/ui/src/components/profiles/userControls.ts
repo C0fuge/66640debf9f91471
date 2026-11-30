@@ -1,4 +1,4 @@
-import type { BlockedUserSummary,BlockedUsersPage,CommonChatsView,CoreClient } from "../../core";
+import type { BlockedUserSummary,BlockedUsersPage,CommonChatsView,CoreClient,ContactChange,LookupView } from "../../core";
 import { isObject } from "../../core/adapters/client";
 import { failureText } from "../thread/shared";
 import { outcomeUnknown } from "../thread/actions";
@@ -20,14 +20,23 @@ export function validBlockedPage(value:unknown,accountId:string):value is Blocke
 }
 export type BlockIntent={accountId:string;userId:string;userContext:string;blocked:boolean};
 export type BlockResult={kind:"confirmed"|"unknown"|"refused";notice:string};
+export type ContactIntent={accountId:string;userId:string;contactContext:string;change:ContactChange};
 const ledgers=new WeakMap<CoreClient,ReturnType<typeof createUserWork>>();
 export function userWork(client:CoreClient){let value=ledgers.get(client);if(!value){value=createUserWork(client);ledgers.set(client,value);}return value;}
 function createUserWork(client:CoreClient){
-  const writes=new Map<string,string>(),common=new Map<string,string>(),lists=new Set<string>(),listeners=new Set<(accountId:string,write:boolean)=>void>();
+  const writes=new Map<string,string>(),contactWrites=new Set<string>(),lookups=new Set<string>(),common=new Map<string,string>(),lists=new Set<string>(),listeners=new Set<(accountId:string,write:boolean)=>void>();
   const key=(accountId:string,userId:string)=>JSON.stringify([accountId,userId]),changed=(accountId:string,write:boolean)=>listeners.forEach(listener=>listener(accountId,write));
   return {
     subscribe(listener:(accountId:string,write:boolean)=>void){listeners.add(listener);return()=>{listeners.delete(listener);};},
     writing(accountId:string,userId?:string){return userId===undefined?[...writes.values()].includes(accountId):writes.has(key(accountId,userId));},
+    contactWriting(accountId:string){return [...contactWrites].some(target=>writes.get(target)===accountId);},
+    readingLookup(accountId:string){return lookups.has(accountId);},
+    async lookup(accountId:string,mode:"username"|"phone",value:string,current:()=>boolean):Promise<LookupView|null>{
+      if(lookups.has(accountId)||!current())return null;if(lookups.size>=4)throw {code:"conflict"};
+      lookups.add(accountId);changed(accountId,false);
+      try{const result=mode==="username"?await client.lookupUsername({accountId,username:value}):await client.lookupPhone({accountId,phone:value});return current()?result:null;}
+      finally{lookups.delete(accountId);changed(accountId,false);}
+    },
     readingCommon(accountId:string,userId:string){return common.has(key(accountId,userId));},
     readingBlocked(accountId:string){return lists.has(accountId);},
     async blocked(accountId:string,cursor:string|null,current:()=>boolean):Promise<BlockedUsersPage|null>{
@@ -55,6 +64,17 @@ function createUserWork(client:CoreClient){
       }catch(cause){return current()?outcomeUnknown(cause)?{kind:"unknown",notice:"The blocking action may have completed. Refresh before another action."}
         :{kind:"refused",notice:failureText(cause)}:null;
       }finally{writes.delete(target);changed(intent.accountId,true);}
+    },
+    async contact(input:ContactIntent,current:()=>boolean):Promise<BlockResult|null>{
+      const intent=structuredClone(input),target=key(intent.accountId,intent.userId);
+      if(writes.has(target)||!userProof(intent.contactContext)||!current())return null;
+      if(writes.size>=4)return {kind:"refused",notice:"Too many user actions are pending. Wait for them to finish."};
+      writes.set(target,intent.accountId);contactWrites.add(target);changed(intent.accountId,true);
+      try{const result=await client.setContact(intent);if(result!==null)throw {code:"internal",outcomeUnknown:true};
+        return current()?{kind:"confirmed",notice:"Contact change confirmed. Read again for current details."}:null;
+      }catch(cause){return current()?outcomeUnknown(cause)?{kind:"unknown",notice:"The contact change may have completed. Read again before another action."}
+        :{kind:"refused",notice:failureText(cause)}:null;
+      }finally{contactWrites.delete(target);writes.delete(target);changed(intent.accountId,true);}
     },
   };
 }

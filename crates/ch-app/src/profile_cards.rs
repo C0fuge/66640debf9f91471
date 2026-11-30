@@ -91,14 +91,18 @@ impl Service {
         let mut value=self.read("profile_projection",life,binding,move|db| {
             if let (Some(target),Some((thread,selection)))=(&target,&sender) {target.check(db,thread,selection)?;}
             let projected=summary(result.profile.clone())?;
+            let contact_context=match (&target,&sender,user_original.clone()) {
+                (Some(target),Some((thread,selection)),Some(original))=>contacts_controls::contact_management::issue_sender(&registry,original,&core,&stop,db,(thread,selection,target),&result.profile),
+                _=>None,
+            };
             let context=match (&target,&sender,user_original) {
                 (Some(target),Some((thread,selection)),Some(original))=>contacts_controls::issue_sender(&registry,original,&core,&stop,db,(thread,selection,target),&result.profile),
                 _=>None,
             };
-            Ok(json!({"accountId":account_id,"profile":projected,"userContext":context}))
+            Ok(json!({"accountId":account_id,"profile":projected,"userContext":context,"contactContext":contact_context}))
         }).await?;
         self.live(&owner,&run,&caps,capability)?;
-        if value["userContext"].is_string() && final_user_control.as_ref().is_some_and(|original|original.current(&self.core,&self.stop).is_err()) {value["userContext"]=Value::Null;}
+        if final_user_control.as_ref().is_some_and(|original|original.current(&self.core,&self.stop).is_err()) {value["userContext"]=Value::Null;value["contactContext"]=Value::Null;}
         Ok(value)
     }
 }

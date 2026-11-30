@@ -9,6 +9,7 @@ import { AddAccount, EditSettings } from "./components/accounts/AccountSettings"
 import { SignIn, supportsSignIn } from "./components/accounts/SignIn";
 import { ProfileCard, profileAvailable } from "./components/profiles/ProfileCard";
 import { BlockedUsersPanel } from "./components/profiles/BlockedUsersPanel";
+import { ContactLookupPanel,lookupAvailable } from "./components/profiles/ContactLookupPanel";
 import { TopicPicker } from "./components/thread/TopicPicker";
 import { topicChat, validTopic, watchSelectedTopic } from "./components/thread/topics";
 import { failureCode, threadId } from "./components/thread/shared";
@@ -17,7 +18,7 @@ import { PreferencesProvider,useAppPreferences } from "./preferences/Preferences
 import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
-type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked"; id: string };
+type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup"; id: string };
 const anyChange = (change: CoreChange) => change.kind !== "preferences";
 
 function accountStatus(account: AccountSummary) {
@@ -163,6 +164,9 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
                 onClick={() => setPanel({ kind: "profile", id: account.accountId })} aria-label={t("My profile")}><UserRound size={17} />{t("Profile")}</button>}
             {platform.capabilities?.blocked===true&&typeof client.listBlockedUsers==="function"&&<button disabled={!!error||!profileAvailable(account,platform,"blocked")}
               onClick={()=>setPanel({kind:"blocked",id:account.accountId})} aria-label={t("Blocked users")}><UserRound size={17}/>{t("Blocked users")}</button>}
+            {(platform.capabilities?.["lookup.username"]===true||platform.capabilities?.["lookup.phone"]===true)&&<button
+              disabled={!!error||!lookupAvailable(account,platform,"username")&&!lookupAvailable(account,platform,"phone")}
+              onClick={()=>setPanel({kind:"lookup",id:account.accountId})} aria-label={t("Find a user or chat")}><UserRound size={17}/>{t("Find")}</button>}
             {account.enabled && account.phase === "running" && account.state === "auth_required" && supportsSignIn(platform) &&
               <button disabled={!!error} onClick={() => setPanel({ kind: "auth", id: account.accountId })}><LogIn size={17} />{t("Sign in")}</button>}
           </>}
@@ -204,6 +208,8 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
         available={!error && profileAvailable(account, platform, "profile")} close={closePanel} />}
     {account&&platform&&<BlockedUsersPanel key={`blocked:${accountId}`} client={client} account={account} plugin={platform}
       visible={panel?.kind==="blocked"&&panel.id===accountId} available={!error&&profileAvailable(account,platform,"blocked")} close={closePanel}/>}
+    {account&&platform&&panel?.kind==="lookup"&&panel.id===accountId&&<ContactLookupPanel key={`lookup:${accountId}`} client={client} account={account} plugin={platform}
+      available={!error} close={closePanel}/>}
     {account && platform && panel?.kind === "auth" && panel.id === accountId &&
       <SignIn key={`auth:${accountId}`} client={client} account={account} plugin={platform} close={closePanel} />}
   </main>;

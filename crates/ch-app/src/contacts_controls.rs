@@ -66,13 +66,14 @@ type UserKey=(String,String,String);
 /// Only bounded lease-free observations survive a request. Active guards are
 /// released by the actual job/callback, never by invalidation or a dropped caller.
 #[derive(Default)]
-pub(super) struct Registry {entries:BTreeMap<String,Proof>,scopes:BTreeMap<(String,String),Arc<Scope>>,users:BTreeSet<UserKey>}
+pub(super) struct Registry {entries:BTreeMap<String,Proof>,scopes:BTreeMap<(String,String),Arc<Scope>>,users:BTreeSet<UserKey>,contact_entries:BTreeMap<String,contact_management::ContactProof>}
 impl Registry {
-    pub(super) fn close(&mut self) {for scope in self.scopes.values() {scope.revoked.cancel();}self.entries.clear();self.scopes.clear();}
-    fn prune(&mut self) {let now=Instant::now();self.entries.retain(|_,proof|proof.expires>now&&!proof.original.owner.is_revoked()&&!proof.original.run.is_cancelled()&&!proof.original.scope.revoked.is_cancelled());self.scopes.retain(|_,scope|Arc::strong_count(scope)>1);}
+    pub(super) fn close(&mut self) {for scope in self.scopes.values() {scope.revoked.cancel();}self.entries.clear();self.contact_entries.clear();self.scopes.clear();}
+    fn prune(&mut self) {let now=Instant::now();self.prune_contacts(now);self.entries.retain(|_,proof|proof.expires>now&&!proof.original.owner.is_revoked()&&!proof.original.run.is_cancelled()&&!proof.original.scope.revoked.is_cancelled());self.scopes.retain(|_,scope|Arc::strong_count(scope)>1);}
     fn scope(&mut self,owner:&AccountStorageObservation)->Arc<Scope> {self.prune();self.scopes.entry((owner.owner().plugin_id.clone(),owner.owner().account_id.clone())).or_insert_with(||Arc::new(Scope {revoked:CancellationToken::new()})).clone()}
-    fn issue(&mut self,proof:Proof)->Option<String> {self.prune();if self.entries.len()>=CONTEXTS {return None;}let token=token()?;if self.entries.contains_key(&token) {return None;}self.entries.insert(token.clone(),proof);Some(token)}
+    fn issue(&mut self,proof:Proof)->Option<String> {self.prune();if self.entries.len()>=CONTEXTS {return None;}let token=token()?;if self.entries.contains_key(&token)||self.contact_entries.contains_key(&token) {return None;}self.entries.insert(token.clone(),proof);Some(token)}
     fn invalidate_account(&mut self,account:&str) {
+        self.invalidate_contacts(account);
         for ((_,id),scope) in &self.scopes {if id==account {scope.revoked.cancel();}}
         self.entries.retain(|_,proof|proof.original.owner.owner().account_id!=account);self.scopes.retain(|(_,id),_|id!=account);
     }
@@ -233,3 +234,6 @@ impl Service {
 #[cfg(test)]
 #[path="contacts_controls_tests.rs"]
 mod tests;
+
+#[path="contact_management.rs"]
+pub(in crate::pinned) mod contact_management;

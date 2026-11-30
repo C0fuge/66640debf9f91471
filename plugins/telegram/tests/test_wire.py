@@ -50,6 +50,8 @@ elif sys.argv[1] == 'without-profile-reads':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k not in ('profile', 'contacts.info')}
 elif sys.argv[1] == 'without-user-lists':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k not in ('common_chats', 'blocked')}
+elif sys.argv[1] == 'without-sessions':
+    plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k != 'sessions'}
 elif sys.argv[1] == 'without-contact-edit':
     plugin.capabilities = {k: v for k, v in plugin.capabilities.items() if k not in ('lookup.username', 'lookup.phone', 'contacts.edit')}
 elif sys.argv[1] == 'fixed-contact-clock':

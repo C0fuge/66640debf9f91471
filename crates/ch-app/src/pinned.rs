@@ -26,6 +26,7 @@ pub(crate) struct Service {
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    ContactControl(Box<contacts_controls::contact_management::Job>),
     UserControl(Box<contacts_controls::Job>),
     OrdinaryAction(Box<ordinary_actions::Action>),
     PollAction(Box<metadata_actions::PollAction>),
@@ -109,6 +110,7 @@ impl Service {
             // Both actual admissions precede one-use proof consumption. Failed
             // global/forum admission leaves the page's proof untouched.
             let job=match job {
+                Job::ContactControl(job)=>Job::ContactControl(Box::new(job.admit(self)?)),
                 Job::UserControl(job)=>Job::UserControl(Box::new(job.admit(self)?)),
                 Job::TopicAction(action)=>Job::TopicAction(Box::new(action.admit(self.topic_actions.clone())?)),
                 other=>other,
@@ -117,6 +119,7 @@ impl Service {
             state.tasks.retain(|task|!task.is_finished());
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
+                    Job::ContactControl(job)=>service.contact_work(*job,life).await,
                     Job::UserControl(job)=>service.user_control_work(*job,life).await,
                     Job::OrdinaryAction(action)=>service.ordinary_work(*action,life).await,
                     Job::PollAction(action)=>service.poll_work(*action,life).await,
@@ -258,3 +261,5 @@ pub(crate) mod reaction_actions;
 
 #[path="contacts_controls.rs"]
 mod contacts_controls;
+
+pub(crate) use contacts_controls::contact_management::Change as ContactChange;

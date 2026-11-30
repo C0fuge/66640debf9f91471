@@ -13,7 +13,32 @@ export async function checkUserControls({page,screenshotDir,chooseTopic}){
   const composerReady=()=>page.waitForFunction(()=>{const element=document.querySelector('.composer-form textarea');return element&&!element.disabled;});
   async function files(){const disclosure=page.locator('.composer-files .composer-disclosure');if(await disclosure.getAttribute('aria-expanded')!=="true")await disclosure.click();await caption().waitFor();}
   async function profileReady(){await page.waitForFunction(()=>{const element=document.querySelector('.profile-card');return element&&element.querySelector('h3')&&[...element.querySelectorAll('button')].some(button=>button.textContent==='Refresh profile'&&!button.disabled);});}
-  async function openSender(){await composerReady();const control=page.locator('.thread-message-actions button:not([disabled])').filter({hasText:/^View user profile$/}).first();await control.scrollIntoViewIfNeeded();await control.click();await profileReady();}
+  async function openSender(){
+    await composerReady();
+    // The first mounted row can be offscreen overscan. Scrolling that row during
+    // a responsive remeasure may legitimately unmount it; choose a real visible
+    // control only after the actual History read and dialog close have settled.
+    const observed=await page.waitForFunction(()=>{
+      const history=document.querySelector('.thread-scroll');if(!history||history.getAttribute('aria-busy')!=="false")return false;
+      const clip=history.getBoundingClientRect();
+      for(const control of history.querySelectorAll('.thread-message-actions button')){
+        if(control.disabled||control.textContent.trim()!=="View user profile")continue;
+        const box=control.getBoundingClientRect(),x=box.x+box.width/2,y=box.y+box.height/2;
+        if(box.width<=0||box.height<=0||box.left<Math.max(clip.left,0)||box.right>Math.min(clip.right,innerWidth)
+          ||box.top<Math.max(clip.top,0)||box.bottom>Math.min(clip.bottom,innerHeight))continue;
+        const hit=document.elementFromPoint(x,y),row=control.closest('[data-message-id]');
+        if(row?.dataset.messageId&&(hit===control||control.contains(hit)))return row.dataset.messageId;
+      }
+      return false;
+    });
+    const messageId=await observed.jsonValue();await observed.dispose();
+    const control=page.locator('.thread-scroll').locator(`[data-message-id=${JSON.stringify(messageId)}]`).getByRole("button",{name:"View user profile",exact:true});
+    await control.focus();assert.equal(await control.evaluate(element=>{
+      const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
+      return !element.disabled&&document.activeElement===element&&(hit===element||element.contains(hit));
+    }),true,"actual visible History profile button is enabled, keyboard focused and unobstructed");
+    await control.click();await profileReady();
+  }
   async function refreshProfile(){await profile().getByRole("button",{name:"Refresh profile",exact:true}).click();await profileReady();}
   const closeProfile=()=>profile().getByRole("button",{name:"Close profile",exact:true}).click();
   const commonButton=()=>profile().getByRole("button",{name:/^(Common chats|Refresh common chats)$/});

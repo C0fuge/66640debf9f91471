@@ -695,3 +695,30 @@ Feature `native-media-smoke` alone exports the Rust-only
 native smoke executable: at most three static synthetic assets, fixed temporary
 paths, MemorySecretStore/no-start account and genuine History open parameters.
 It opens zero viewer sessions. Normal constructors and JSON cannot access it.
+
+## Contact lookup and explicit editing (ADR0040)
+
+The candidate adds exactly three operations (App57 after its54-operation parent):
+`lookupUsername({accountId,username})`, `lookupPhone({accountId,phone})` and
+`setContact({accountId,userId,contactContext,change}) -> null`. Lookup is a bounded
+explicit read and never imports/upserts a contact or chat. It returns the exact
+nullable safe LookupContact/LookupConversation projection in ADR0040; both-null
+means not found or unavailable, not a phone-registration claim. No query is
+retained in proof storage or copied into the discovered phone. Phone attempt
+cooldown is native-authoritative and no automatic retry/debounce is added.
+
+Contact authority is separate from userContext and optional on sender ProfileView;
+own profiles remain read-only. A genuine original-run nonself identity, known
+membership and contacts.edit capability are required. A separate128-entry/fixed5min
+contact registry retains no query/name/phone/payload/lease, shares the same actual
+four jobs, per-user guard and account invalidation epoch with blocking controls.
+
+`change` is strict add/edit with three required preserve/set field intents, or
+remove alone. Preserve OMITs the native field; set forwards only explicit literal
+validated input. Remove sends no name/phone fields. No clear/null/empty workaround
+or no-change edit is accepted. Existing hidden fields can cause native Unsupported
+before write; new missing fields have only the separately documented native new
+contact initialization semantics. Actual object Empty plus final original-bound
+source check confirms the method, not refreshed details. Possible-write uncertainty
+is unknown and authority remains consumed until an explicit fresh observation;
+there is no cache patch, invented change event, automatic lookup or replay.

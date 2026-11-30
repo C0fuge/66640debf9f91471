@@ -22,6 +22,7 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | `topics` | `topics.list` | Bounded ordinary full supergroup forum pages, exact native triple/mode cursor and safe observed topic/draft metadata; no hydration, cache/upsert or management claim. |
 | `topics.manage`, `topics.pin` | `topics.create`, `topics.edit`, `topics.pin` | Candidate original-run ordinary forum writes: one actual write per forum/four total, exact create random-ID correlation and full post-read; edits/pins await canonical partial metadata ACK even for no-ops. Unknown creation never retries. Awaiting combined cloud gate. |
 | SDK lifecycle | `initialize`, `ping`, `account.start`, `account.stop`, `shutdown` | Background connection, sign-in state, bounded network reconnect, initial sync, per-account stop and EOF cleanup. A failed initial sync reports a status error or retry. |
+| `sessions` | `sessions.list`, `sessions.terminate` | Native-only candidate: bounded observed device authorizations, explicit noncurrent termination or all-other termination; true ACK and fresh final native read. No App/UI controls yet. |
 | `auth.interactive` | `auth.begin`, `auth.submit`, `auth.cancel` | Phone/code and QR login, including rejected input, expiring QR tokens, and Telegram's optional two-step password challenge. |
 | `contacts.info`, `profile` | `contacts.info`, `profile.get` | Exact full-user and authenticated own-profile metadata. Bounded original-run reads, no photo download; verified in combined cloud run46316723398. |
 | `common_chats`, `blocked` | `contacts.common_chats`, `blocked.list`, `blocked.set` | Candidate bounded native common-chat prefix and anchored main user-blocklist pages; block/unblock requires actual BoolTrue and exact full-profile post-read, with no automatic retry. Awaiting combined cloud verification. |
@@ -276,7 +277,7 @@ Telegram catalog/download or actual sticker rendering has been exercised.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations, three user-list/blocking methods and three lookup/contact-edit methods (58/120), awaiting their combined cloud gates; the 62 methods below remain unimplemented. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers 49/120 after full cloud run 46324321750. The current candidate adds three topic mutations, three user-list/blocking methods, three lookup/contact-edit methods and two session methods (60/120), awaiting their combined cloud gates; the 60 methods below remain unimplemented. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -287,7 +288,7 @@ The registry contains 122 methods: 120 core-to-plugin methods and two host servi
 | Replies and forums | `replies.list` |
 | Chat settings and folders | Mute fields of `chats.set_flags`, `chats.clear_history`, `chats.leave`, `chats.set_auto_delete`, `chats.reorder_pinned`, `folders.list`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
 | Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
-| Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `sessions.list`, `sessions.terminate`, `ghost.apply`, `account.sign_out` |
+| Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
 | Stickers, GIFs and emoji | `stickers.favorites`, `stickers.search`, `stickers.install`, `stickers.set_favorite`, `stickers.clip`, `stickers.send`, `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 
 ## Verification boundary
@@ -502,3 +503,50 @@ These reads and matching App self/sender cards passed full run46324321750.
 Profile editing and other contact-management controls remain separate work.
 [Get full user](https://core.telegram.org/method/users.getFullUser) ·
 [User full](https://core.telegram.org/constructor/userFull).
+
+
+## Bounded native session authorizations (candidate)
+
+`sessions.list` reads actual [logged-in authorizations](https://core.telegram.org/method/account.getAuthorizations),
+not web login-widget tokens or MTProto transport connection IDs. Its full native
+`Authorization` fields map literally: hash→signed 64-bit decimal id,
+device_model→device, platform→platform, app_name→app, ip/country/region→the optional
+location observations, native date_created/date_active→dates, decoded current and
+official_app→booleans. Device/app version strings and api_id are not concatenated
+into labels or exported through ext; secrets, auth keys and raw TL dictionaries
+never become output. Unavailable dates stay absent; a decoded native zero date retains its actual
+1970 epoch value. No current time is substituted. Incomplete/malformed/duplicate pages, anything other than exactly one
+current session, more than256 sessions, fields over4096 UTF-8 bytes or projected
+metadata over1MiB refuse the whole operation rather than truncate a list.
+
+`sessions.terminate` without session_id (or with null) means **all other** sessions,
+using the actual [auth.resetAuthorizations](https://core.telegram.org/method/auth.resetAuthorizations).
+An explicit hash must be a canonical signed64 string and occur in a fresh full
+list for this account; foreign/missing hashes refuse. Explicit current/zero
+termination is unavailable before mutation. A fresh full preflight containing
+only the current session permits a no-op for all-other termination; stale or
+missing data never supplies that attestation. A selected other session uses one
+[account.resetAuthorization](https://core.telegram.org/method/account.resetAuthorization).
+Success requires native Bool True and an actual fresh full post-read confirming
+target absence (or no other sessions) while the original current identity remains.
+No automatic retry, web authorization termination, sign-out or session-file deletion
+is performed. Telegram's native fresh-authorization restriction is a definite
+refusal; no locally invented age window replaces server authority.
+
+The official bulk-reset documentation requires re-registering an existing PUSH
+device afterwards. This plugin registers no PUSH device/token, so there is no such
+registration to restore and no invented registerDevice call or token is sent.
+This does not promise desktop notifications or PUSH support.
+
+The pair shares four nonwaiting actual owned jobs per account and one nonwaiting
+mutation lane. Original SDK Account object, client/run marker, capability object
+and actual self identity are checked across awaits; reconnect/stop invalidates
+old work. Caller cancellation cannot release actual pending slots or the mutation
+lane. Stop waits for real owned tasks after disconnect, and lost drain waiters do
+not detach work. Each method has its frozen60-second coroutine deadline. A failure
+after a possible write, incomplete ACK/post-read or obsolete original control is
+unknown with retry_safe:false unless a genuine native definite refusal was received.
+All implementation evidence comes from the locked Telethon1.46.0/layer233
+constructors and the primary method/authorization descriptions above. Synthetic
+unit and schema-checked SDK/NDJSON tests are source-prepared; cloud execution and
+real server acceptance remain unverified. This is no App/UI completion claim.

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from telethon import errors, functions, types as tl, utils
 from telethon.sessions import SQLiteSession
+from telethon.extensions import BinaryReader
 
 NOW = datetime(2025, 1, 1, tzinfo=UTC)
 PEER = tl.PeerUser(17)
@@ -34,6 +35,9 @@ class Stub:
         self.attempt = 0
         self.handlers = []
         self.sent = {}
+        self.authorization_ids = [0, 9007199254740993, -(2**63)]
+        if self.mode == 68: self.authorization_ids = [0]
+        self.authorization_reads = 0
         self.uploaded, self.stored_media = {}, {}
         self.dialog_flags = {"pinned": False, "unread_mark": False, "folder_id": None}
         self.poll_solutions = {}
@@ -83,7 +87,8 @@ class Stub:
     async def get_me(self, input_peer=False):
         if not self.authorized:
             return None
-        return tl.InputPeerUser(100, 0) if input_peer else tl.User(100, first_name="Owner", is_self=True)
+        me = 101 if self.mode == 64 and self.authorization_reads >= 2 else 100
+        return tl.InputPeerUser(me, 0) if input_peer else tl.User(me, first_name="Owner", is_self=True)
 
     async def send_code_request(self, phone):
         if phone != "+19995550000":
@@ -196,6 +201,24 @@ class Stub:
 
     async def __call__(self, req):
         target = tl.InputDialogPeer(tl.InputPeerUser(17, 0))
+        if isinstance(req,functions.account.GetAuthorizationsRequest):
+            self.authorization_reads += 1
+            ids = self.authorization_ids + [0] if self.mode == 65 else self.authorization_ids
+            rows = [tl.Authorization(key,"Literal <device> 😀","Observed OS","system-version",1234,"Observed app","app-version",
+                NOW,NOW,"203.0.113.4","Country","Region",current=key==0,official_app=True) for key in ids]
+            if self.mode == 69:
+                for value in rows: value.current = False
+            return BinaryReader(bytes(tl.account.Authorizations(180,rows))).tgread_object()
+        if isinstance(req,(functions.account.ResetAuthorizationRequest,functions.auth.ResetAuthorizationsRequest)):
+            # Real pinned request serialization, only native transport is fake.
+            req = BinaryReader(bytes(req)).tgread_object()
+            if self.mode == 63: raise errors.FreshResetAuthorisationForbiddenError(req)
+            if self.mode == 67: raise OSError("synthetic-private-error 203.0.113.4")
+            if self.mode == 66: await self.disconnected
+            if self.mode != 61:
+                self.authorization_ids = [key for key in self.authorization_ids if key==0 or
+                    isinstance(req,functions.account.ResetAuthorizationRequest) and key!=req.hash]
+            return False if self.mode == 62 else True
         if isinstance(req,functions.contacts.ResolveUsernameRequest):
             assert req.referer is None
             if self.mode == 52: raise errors.UsernameNotOccupiedError(req)
