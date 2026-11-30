@@ -12,7 +12,7 @@ export function ScheduledMessagesPanel({ client, thread, available, canEdit, can
   const { t, renderNotice, locale } = useLocale(), heading = useId(), textId = useId(), dateId = useId(), helpId = useId();
   const dialog = useRef<HTMLDialogElement>(null), allowed = useRef(available), confirmButton = useRef<HTMLButtonElement>(null), origin = useRef<HTMLElement | null>(null);
   const refreshButton = useRef<HTMLButtonElement>(null), closeButton = useRef<HTMLButtonElement>(null);
-  const initialFocusPending = useRef(true), interacted = useRef(false);
+  const initialFocusPending = useRef(true), interacted = useRef(false), restoreOriginFocus = useRef(false);
   const manager = useMemo(() => scheduledMessagesFor(client, thread), [client, threadId(thread)]);
   const state = useSyncExternalStore(manager.subscribe, manager.snapshot), [, render] = useState(0);
   const watch = useRef<ReturnType<typeof watchDiscovery> | null>(null);
@@ -25,7 +25,10 @@ export function ScheduledMessagesPanel({ client, thread, available, canEdit, can
     watch.current = controller;
     return () => { controller.dispose(); if (watch.current === controller) watch.current = null; };
   }, [manager]);
-  useLayoutEffect(() => { if (confirmation) confirmButton.current?.focus(); }, [confirmation]);
+  useLayoutEffect(() => {
+    if (confirmation) confirmButton.current?.focus();
+    else if (restoreOriginFocus.current) { restoreOriginFocus.current = false; origin.current?.focus(); }
+  }, [confirmation]);
   const disabled = !available || !watching?.watching || state.busy;
   useLayoutEffect(() => {
     if (!watching?.watching || !initialFocusPending.current) return;
@@ -40,7 +43,7 @@ export function ScheduledMessagesPanel({ client, thread, available, canEdit, can
     if (!editable || !row || !actionAllowed(action)) return;
     origin.current = document.activeElement as HTMLElement; setConfirmation({ action, id: row.scheduledId });
   }
-  function cancel() { setConfirmation(null); origin.current?.focus(); }
+  function cancel() { restoreOriginFocus.current = true; setConfirmation(null); }
   async function confirm() {
     const controller = watch.current;
     if (!confirmation || !controller || disabled || !actionAllowed(confirmation.action) || manager.selected()?.scheduledId !== confirmation.id) return;

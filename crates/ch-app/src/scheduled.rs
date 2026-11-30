@@ -134,7 +134,7 @@ impl Mutation {
     fn change(&self,row:&Message)->bool {match self {Self::Edit {text,schedule}=>text.as_ref().is_some_and(|text|Some(text)!=row.text.as_ref())
         ||schedule.is_some_and(|time|time!=row.sent_at),_=>true}}
 }
-enum Intent {List {flight:Flight,scope:Option<Arc<Scope>>},Write {selection:Selection,mutation:Mutation}}
+enum Intent {List {flight:Box<Flight>,scope:Option<Arc<Scope>>},Write {selection:Selection,mutation:Mutation}}
 pub(super) struct Job {thread:Thread,intent:Intent,proof:Option<Proof>,guard:Option<Arc<Guard>>,started:Instant,deadline:tokio::time::Instant}
 impl Job {
     fn new(thread:Thread,intent:Intent)->Self {Self {thread,intent,proof:None,guard:None,started:Instant::now(),deadline:tokio::time::Instant::now()+DEADLINE}}
@@ -169,7 +169,7 @@ impl Service {
     pub(crate) async fn list_scheduled(self:&Arc<Self>,thread:Thread)->Result<Value> {
         if !valid_thread(&thread) {return Err(Failure::Invalid);}
         let flight=Flight::capture(self,&thread.account_id)?;
-        self.admit(super::Job::Scheduled(Box::new(Job::new(thread,Intent::List {flight,scope:None})))).await
+        self.admit(super::Job::Scheduled(Box::new(Job::new(thread,Intent::List {flight:Box::new(flight),scope:None})))).await
     }
     pub(crate) async fn edit_scheduled(self:&Arc<Self>,thread:Thread,selection:Selection,text:Option<String>,schedule:Option<String>)->Result<Value> {
         if text.as_deref().is_some_and(|text|!valid_text(text))||text.is_none()&&schedule.is_none() {return Err(Failure::Invalid);}
@@ -224,7 +224,7 @@ impl Service {
                 if scope.revoke.is_cancelled() {return Err(Failure::Conflict);}
                 let owner=self.core.accounts().storage_observation_for(&flight.account).await?;flight.live(self)?;
                 if owner.owner().plugin_id!=flight.plugin||owner.owner().account_id!=flight.account {return Err(Failure::Conflict);}
-                let original=Original {owner,flight:flight.clone(),scope};
+                let original=Original {owner,flight:flight.as_ref().clone(),scope};
                 let target=self.scheduled_check(job,&original,None,life.clone(),false).await?;
                 // topicId identifies the UI origin; native discovery is chat-wide.
                 let params=json!({"account_id":job.thread.account_id,"chat_id":job.thread.chat_id});

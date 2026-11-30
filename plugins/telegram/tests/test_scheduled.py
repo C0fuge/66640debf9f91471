@@ -64,7 +64,7 @@ def test_list_complete_scheduled_provenance_marked_peer_and_readonly_rows():
         assert all(item["chat_id"] == CHAT and item["is_scheduled"] is True for item in result["messages"])
         assert [item["ext"]["telegram"]["scheduled_manageable"] for item in result["messages"]] == [True, False, False, False, False]
         assert result["messages"][0]["text"] == "Literal <scheduled> 😀"
-        assert result["messages"][3]["media"] == {"kind": "other"}
+        assert result["messages"][3]["media"] == {"kind": "other", "has_spoiler": False}
         assert isinstance(native.calls[0], functions.messages.GetScheduledHistoryRequest)
         assert native.calls[0].peer == tl.InputPeerChannel(8, 0) and native.calls[0].hash == 0
         assert client.get_me.await_count == 2 and not writes(native)
@@ -352,7 +352,7 @@ def test_opaque_media_survives_pinned_codec_and_never_grants_write_authority(kin
         assert isinstance(decoded.media, tl.MessageMediaUnsupported)
         native.rows = {30: decoded}
         result = to_wire(await listing(plugin, owner))["messages"][0]
-        assert result["media"] == {"kind": "other"}
+        assert result["media"] == {"kind": "other", "has_spoiler": False}
         assert result["ext"]["telegram"]["scheduled_manageable"] is False
         with pytest.raises(rpc.NotSupported): await mutation(plugin, owner, kind)
         assert not writes(native)
