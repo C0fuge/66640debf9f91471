@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
+import { defaultPreferencesView } from "../../src/preferences/model";
 import type { Attachment, ChatSummary, CoreChange, CoreClient, Message } from "../../src/core";
 import "../../src/styles.css";
 
@@ -39,6 +40,7 @@ function records(accountId: string): Message[] {
 }
 const unused = async () => { throw new Error("Unexpected fixture mutation"); };
 const client: CoreClient = {
+  getAppPreferences: async()=>defaultPreferencesView(), saveAppPreferences: async()=>{throw {code:"unsupported"};},
   getOwnProfile: unused, getSenderProfile: unused,
   listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,

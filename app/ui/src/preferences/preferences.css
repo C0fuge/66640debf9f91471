@@ -1,0 +1,19 @@
+.preferences-dialog { width: min(480px,calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 22px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: 0 24px 80px var(--shadow); }
+.preferences-dialog::backdrop { background: var(--overlay); }
+.preferences-dialog h2 { margin: 0 0 12px; font-size: 1.3rem; }
+.preferences-dialog p { color: var(--muted); line-height: 1.5; }
+.preferences-dialog fieldset { padding: 0; border: 0; min-width: 0; display: grid; gap: 12px; }
+.preferences-dialog label { display: grid; gap: 5px; }
+.preferences-dialog select { width: 100%; min-width: 0; border: 1px solid var(--control-border); background: var(--control-bg); color: var(--text); padding: 8px; border-radius: 7px; }
+.preferences-dialog .preferences-colour { grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: 9px; }
+.preferences-dialog input[type=color] { width: 42px; height: 32px; padding: 2px; background: var(--control-bg); border: 1px solid var(--control-border); border-radius: 5px; }
+.preferences-colour span { font-size: .8rem; font-variant-numeric: tabular-nums; }
+.preferences-dialog .preferences-check { display: flex; align-items: center; gap: 7px; font-size: .85rem; }
+.preferences-dialog input[type=checkbox] { accent-color: var(--accent); }
+.preferences-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+.preferences-actions button { background: var(--selected); border: 1px solid var(--control-border); border-radius: 7px; padding: 8px 12px; }
+.preferences-actions .preferences-save { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.preferences-dialog button:disabled { opacity: .55; }
+.app-settings-button { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; padding: 5px; color: var(--accent-text); background: transparent; }
+.app-bar-tools { display: flex; align-items: center; gap: 14px; min-width: 0; }
+@media(max-width:500px) { .app-settings-button span { display: none; } .app-bar-tools { gap: 8px; } .preferences-dialog .preferences-colour { grid-template-columns: minmax(0,1fr) auto; } .preferences-colour span { grid-column: 1 / -1; } }

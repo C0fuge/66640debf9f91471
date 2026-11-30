@@ -1,0 +1,170 @@
+//! Global, bounded and actually owned appearance preferences. No account authority.
+use crate::{DirectoryLifetime,events::Invalidation,wire::{Failure,Result}};
+use ch_core::runtime::Core;
+use ch_db::Db;
+use futures_util::FutureExt;
+use ch_db::rusqlite::{Connection,OptionalExtension};
+use serde::{Deserialize,Serialize};
+use serde_json::{Value,json};
+use std::{panic::AssertUnwindSafe,sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}}};
+use tokio::{sync::{Semaphore,OwnedSemaphorePermit,broadcast,oneshot},task::JoinHandle};
+use tokio_util::sync::CancellationToken;
+
+const KEY:&str="app.preferences.v1";
+const MAX_DOCUMENT:usize=1024;
+const READS:u32=4;
+#[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="lowercase")]
+pub(crate) enum Theme {Dark,Light}
+#[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="lowercase")]
+pub(crate) enum Locale {En,Ru}
+#[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub(crate) struct Preferences {
+    theme:Theme,accent:String,
+    #[serde(deserialize_with="Option::deserialize")]
+    incoming_bubble:Option<String>,
+    #[serde(deserialize_with="Option::deserialize")]
+    outgoing_bubble:Option<String>,
+    locale:Locale,
+}
+impl Default for Preferences {
+    fn default()->Self {Self {theme:Theme::Dark,accent:"#9dd6c4".into(),incoming_bubble:None,outgoing_bubble:None,locale:Locale::En}}
+}
+impl Preferences {
+    fn validate(&mut self)->Result<()> {
+        fn color(value:&mut String)->Result<()> {
+            if value.len()!=7 || !value.starts_with('#') || !value.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit) {return Err(Failure::Invalid);}
+            value.make_ascii_lowercase();Ok(())
+        }
+        color(&mut self.accent)?;
+        for value in [&mut self.incoming_bubble,&mut self.outgoing_bubble].into_iter().flatten() {color(value)?;}
+        Ok(())
+    }
+}
+#[derive(Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct Stored {
+    version:u32,revision:u64,theme:Theme,accent:String,
+    #[serde(deserialize_with="Option::deserialize")]
+    incoming_bubble:Option<String>,
+    #[serde(deserialize_with="Option::deserialize")]
+    outgoing_bubble:Option<String>,locale:Locale,
+}
+impl Stored {
+    fn from_parts(revision:u64,p:Preferences)->Self {Self {version:1,revision,theme:p.theme,accent:p.accent,
+        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale}}
+    fn into_parts(self)->(u64,Preferences) {(self.revision,Preferences {theme:self.theme,accent:self.accent,
+        incoming_bubble:self.incoming_bubble,outgoing_bubble:self.outgoing_bubble,locale:self.locale})}
+}
+fn revision(value:&str)->Result<u64> {
+    if value.is_empty() || value.len()>20 || !value.bytes().all(|byte|byte.is_ascii_digit()) {return Err(Failure::Invalid);}
+    let number=value.parse::<u64>().map_err(|_|Failure::Invalid)?;
+    if number.to_string()!=value {return Err(Failure::Invalid);}Ok(number)
+}
+fn read(conn:&Connection)->Result<(u64,Preferences)> {
+    let row:Option<(i64,Option<String>)>=conn.query_row(
+        "SELECT length(CAST(value_json AS BLOB)),CASE WHEN length(CAST(value_json AS BLOB)) < 1024 THEN value_json END FROM settings WHERE key=?1",
+        [KEY],|row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(ch_db::Error::from)?;
+    let Some((length,raw))=row else {return Ok((0,Preferences::default()));};
+    let raw=raw.ok_or(Failure::Internal)?;
+    if length<0 || length as usize>=MAX_DOCUMENT {return Err(Failure::Internal);}
+    let record:Stored=serde_json::from_str(&raw).map_err(|_|Failure::Internal)?;
+    if record.version!=1 {return Err(Failure::Internal);}
+    let (revision,mut preferences)=record.into_parts();preferences.validate().map_err(|_|Failure::Internal)?;
+    Ok((revision,preferences))
+}
+fn snapshot(revision:u64,preferences:&Preferences)->Value {json!({"revision":revision.to_string(),"preferences":preferences})}
+
+/// App-owned title locale, captured by a native dialog when it opens.
+#[derive(Clone,Default)]
+pub struct NativeDialogLocale(Arc<AtomicBool>);
+impl NativeDialogLocale {
+    pub fn save_title(&self)->&'static str {if self.0.load(Ordering::Acquire) {"Сохранить новую копию"} else {"Save a new copy"}}
+    pub fn open_title(&self)->&'static str {if self.0.load(Ordering::Acquire) {"Выбрать файл"} else {"Choose a file"}}
+    fn set(&self,locale:Locale) {self.0.store(locale==Locale::Ru,Ordering::Release);}
+}
+struct Lifetime {_slot:OwnedSemaphorePermit,_directory:DirectoryLifetime}
+#[derive(Default)]
+struct State {closed:bool,jobs:Vec<JoinHandle<()>>}
+#[cfg(test)]
+type Checkpoint=dyn Fn(&str)+Send+Sync;
+pub(crate) struct Service {
+    core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,changes:broadcast::Sender<Invalidation>,
+    state:Mutex<State>,reads:Arc<Semaphore>,save:Arc<Semaphore>,stop:CancellationToken,
+    locale:NativeDialogLocale,
+    #[cfg(test)] checkpoint:Mutex<Option<Arc<Checkpoint>>>,
+}
+enum Operation {Read,Save(u64,Preferences)}
+impl Service {
+    pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,changes:broadcast::Sender<Invalidation>)->Arc<Self> {
+        Arc::new(Self {core,db,directory,changes,state:Mutex::default(),reads:Arc::new(Semaphore::new(READS as usize)),
+            save:Arc::new(Semaphore::new(1)),stop:CancellationToken::new(),locale:NativeDialogLocale::default(),
+            #[cfg(test)] checkpoint:Mutex::default()})
+    }
+    pub(crate) fn locale(&self)->NativeDialogLocale {self.locale.clone()}
+    pub(crate) fn close(&self) {self.state.lock().unwrap_or_else(|e|e.into_inner()).closed=true;self.stop.cancel();}
+    pub(crate) async fn drain(&self) {
+        self.close();let jobs=std::mem::take(&mut self.state.lock().unwrap_or_else(|e|e.into_inner()).jobs);
+        for job in jobs {let _=job.await;}
+        let _read=self.reads.clone().acquire_many_owned(READS).await;
+        let _save=self.save.clone().acquire_owned().await;
+    }
+    pub(crate) async fn get(self:&Arc<Self>)->Result<Value> {self.admit(Operation::Read).await}
+    pub(crate) async fn save(self:&Arc<Self>,expected:String,mut preferences:Preferences)->Result<Value> {
+        let expected=revision(&expected)?;preferences.validate()?;self.admit(Operation::Save(expected,preferences)).await
+    }
+    async fn admit(self:&Arc<Self>,operation:Operation)->Result<Value> {
+        let (send,receive)=oneshot::channel();
+        {
+            let mut state=self.state.lock().unwrap_or_else(|e|e.into_inner());
+            if state.closed {return Err(Failure::Unavailable);}
+            let slots=if matches!(&operation,Operation::Save(..)) {&self.save} else {&self.reads};
+            let slot=slots.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;
+            let life=Lifetime {_slot:slot,_directory:self.directory.clone()};let service=self.clone();
+            state.jobs.retain(|job|!job.is_finished());
+            state.jobs.push(tokio::spawn(async move {
+                let work=async {
+                    tokio::task::spawn_blocking(move|| {let _life=life;service.work(operation)}).await.map_err(|_|Failure::Internal)?
+                };
+                let result=AssertUnwindSafe(work).catch_unwind().await.unwrap_or(Err(Failure::Internal));let _=send.send(result);
+            }));
+        }
+        receive.await.map_err(|_|Failure::Unavailable)?
+    }
+    fn check(&self)->Result<()> {
+        if self.core.storage_failed() {return Err(Failure::StorageUnavailable);}
+        if self.stop.is_cancelled() {return Err(Failure::Unavailable);}Ok(())
+    }
+    fn work(&self,operation:Operation)->Result<Value> {
+        self.check()?;
+        #[cfg(test)] self.at("before_lock");
+        let db=self.db.lock().unwrap_or_else(|e|e.into_inner());self.check()?;
+        let tx=db.conn().unchecked_transaction().map_err(ch_db::Error::from)?;
+        let (current,preferences)=read(&tx)?;
+        let result=match operation {
+            Operation::Read=>{self.check()?;tx.commit().map_err(ch_db::Error::from)?;self.locale.set(preferences.locale);snapshot(current,&preferences)}
+            Operation::Save(expected,preferences)=>{
+                if current!=expected {return Err(Failure::Conflict);}
+                let next=current.checked_add(1).ok_or(Failure::Conflict)?;
+                let record=Stored::from_parts(next,preferences.clone());
+                if serde_json::to_vec(&record).map_err(|_|Failure::Internal)?.len()>=MAX_DOCUMENT {return Err(Failure::Invalid);}
+                self.check()?;ch_db::set_setting(&tx,KEY,&record)?;
+                #[cfg(test)] self.at("before_commit");
+                self.check()?;tx.commit().map_err(ch_db::Error::from)?;
+                // Physical commit is authoritative even when the IPC waiter disappeared.
+                self.locale.set(preferences.locale);let _=self.changes.send(Invalidation::Preferences);
+                #[cfg(test)] self.at("committed");
+                snapshot(next,&preferences)
+            }
+        };Ok(result)
+    }
+    #[cfg(test)]
+    fn at(&self,phase:&str) {let hook=self.checkpoint.lock().unwrap_or_else(|e|e.into_inner()).clone();if let Some(hook)=hook {hook(phase);}}
+}
+impl crate::App {pub fn dialog_locale(&self)->NativeDialogLocale {self.preferences.locale()}}
+
+#[cfg(test)]
+#[path="preferences_tests.rs"]
+mod tests;

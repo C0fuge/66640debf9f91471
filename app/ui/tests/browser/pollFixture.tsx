@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
+import { defaultPreferencesView } from "../../src/preferences/model";
 import type { ChatSummary, CoreChange, CoreClient, CoreRequest, Message, PluginSummary, PollSnapshot, ThreadKey } from "../../src/core";
 import "../../src/styles.css";
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
@@ -44,6 +45,7 @@ async function pollCall(request: CoreRequest) {
   return { poll: next === "missing" ? null : structuredClone(row.poll!) };
 }
 const client: CoreClient = {
+  getAppPreferences: async()=>defaultPreferencesView(), saveAppPreferences: async()=>{throw {code:"unsupported"};},
   getOwnProfile: unused, getSenderProfile: unused,
   listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,

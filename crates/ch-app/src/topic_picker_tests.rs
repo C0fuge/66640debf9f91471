@@ -194,14 +194,44 @@ async fn original_run_change_at_actual_precommit_rolls_back_materialization() {
 }
 
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
-async fn actual_materialization_lease_drains_after_original_owner_revocation_and_lost_shutdown_waiter() {
-    let (root,app,thread)=fixture("good").await;let owner=app.core.accounts().storage_observation_for("owner").await.unwrap();
+async fn actual_materialization_lease_drains_before_original_owner_removal_completes() {
+    let (_root,app,thread)=fixture("good").await;let owner=app.core.accounts().storage_observation_for("owner").await.unwrap();
+    let account_root=app.core.host().config().state_dir("owner").parent().unwrap().to_owned();assert!(account_root.is_dir());
     let gate=checkpoint(&app,"topics_before_commit");let request=pending(app.clone(),thread);gate.reached().await;
     let removing={let app=app.clone();tokio::spawn(async move{app.core.accounts().remove("owner").await})};
     tokio::time::timeout(Duration::from_secs(5),owner.revocation().cancelled()).await.unwrap();assert!(!removing.is_finished());
+    assert!(account_root.is_dir());assert_eq!(app.pinned.slots.available_permits(),JOBS as usize-1);
+    // Removal still needs a confirmed native stop after the storage lease drains.
+    // Do not race that positive deletion proof with Core's independent host close.
+    gate.release();assert_eq!(request.await.unwrap()["ok"],false);
+    tokio::time::timeout(Duration::from_secs(5),removing).await.unwrap().unwrap().unwrap();clear_checkpoint(&app);
+    assert!(!account_root.exists());
+    assert!(app.read(|db|Ok(ch_db::get_account(db.conn(),"owner")?)).await.unwrap().is_none());
+    assert_eq!(app.pinned.slots.available_permits(),JOBS as usize);app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn actual_materialization_and_directory_drain_survive_a_lost_shutdown_waiter() {
+    let (root,app,thread)=fixture("good").await;
+    // Keep the test directory itself after App drops, without retaining its lock.
+    let demo=app._demo.clone();let retained_app=app.clone();let retained_core=app.core.clone();let retained_pins=app.pinned.clone();
+    let gate=checkpoint(&app,"topics_before_commit");let request=pending(app.clone(),thread);gate.reached().await;
     let closing={let app=app.clone();tokio::spawn(async move{app.shutdown().await})};tokio::time::timeout(Duration::from_secs(5),app.pinned.stop.cancelled()).await.unwrap();
-    closing.abort();let _=closing.await;assert!(App::open(config(&root),None).await.is_err());assert_eq!(app.pinned.slots.available_permits(),JOBS as usize-1);
-    gate.release();assert_eq!(request.await.unwrap()["ok"],false);removing.await.unwrap().unwrap();app.shutdown().await;
+    assert!(!closing.is_finished());closing.abort();assert!(closing.await.unwrap_err().is_cancelled());
+    assert!(App::open(config(&root),None).await.is_err());assert_eq!(app.pinned.slots.available_permits(),JOBS as usize-1);
+    gate.release();assert_eq!(request.await.unwrap()["ok"],false);
+    tokio::time::timeout(Duration::from_secs(5),app.shutdown()).await.unwrap();clear_checkpoint(&app);
+    assert_eq!(app.pinned.slots.available_permits(),JOBS as usize);
+    // Completion does not revoke genuine cloned handle ownership. Only dropping
+    // every App/service/Core owner may make the same physical directory reusable.
+    drop(app);assert!(App::open(config(&root),None).await.is_err());
+    drop(retained_app);assert!(App::open(config(&root),None).await.is_err());
+    drop(retained_pins);assert!(App::open(config(&root),None).await.is_err());
+    drop(retained_core);let reopened=App::open(config(&root),None).await.unwrap();
+    assert!(ch_db::get_account(reopened.db.lock().unwrap().conn(),"owner").unwrap().is_some());
+    let titles=titles(&reopened).await;assert!(titles.contains(&"Cached old".to_owned()));
+    assert!(!titles.contains(&"Literal <topic> 😀".to_owned()));
+    reopened.shutdown().await;drop(reopened);drop(demo);
 }
 
 

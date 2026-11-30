@@ -1,3 +1,4 @@
+import type { Locale } from "../../i18n";
 import type { HistoryItem, HistoryPage } from "../../core";
 
 export const pageSize = 50;
@@ -22,11 +23,11 @@ export function prependPage(older: HistoryPage, current: HistoryItem[]) {
   return distinctItems([...older.items, ...(firstMessage < 0 ? [] : current.slice(firstMessage))]);
 }
 
-const dayFormat = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "long", day: "numeric" });
-const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
-export function messageDate(millis: string) {
+export function messageDate(millis: string, locale: Locale = "en") {
   if (!/^-?\d+$/.test(millis)) return null;
   const date = new Date(Number(millis));
   if (!Number.isFinite(date.getTime())) return null;
-  return { day: dayFormat.format(date), time: timeFormat.format(date), iso: date.toISOString() };
+  const language = locale === "ru" ? "ru-RU" : "en-US";
+  return { day: new Intl.DateTimeFormat(language, { year: "numeric", month: "long", day: "numeric" }).format(date),
+    time: new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit" }).format(date), iso: date.toISOString() };
 }

@@ -1,0 +1,166 @@
+use super::*;
+use crate::App;
+use ch_core::{host::MemorySecretStore,runtime::CoreConfig};
+use std::{path::Path,sync::{Condvar,atomic::AtomicUsize},time::Duration};
+use tokio::sync::Notify;
+
+fn config(path:&Path)->CoreConfig {CoreConfig::new(path,Arc::new(MemorySecretStore::new()))}
+async fn fixture()->(tempfile::TempDir,Arc<App>) {
+    let temp=tempfile::tempdir().unwrap();let app=Arc::new(App::open(config(temp.path()),None).await.unwrap());(temp,app)
+}
+fn defaults()->Value {json!({"theme":"dark","accent":"#9dd6c4","incomingBubble":null,"outgoingBubble":null,"locale":"en"})}
+fn chosen()->Value {json!({"theme":"light","accent":"#ABCDEF","incomingBubble":"#000000","outgoingBubble":"#FFFFFF","locale":"ru"})}
+async fn get(app:&App)->Value {app.request(json!({"method":"getAppPreferences","params":{}})).await}
+async fn save(app:&App,expected:&str,preferences:Value)->Value {
+    app.request(json!({"method":"saveAppPreferences","params":{"expectedRevision":expected,"preferences":preferences}})).await
+}
+async fn raw(app:&App)->Option<String> {
+    app.read(|db|db.conn().query_row("SELECT value_json FROM settings WHERE key=?1",[KEY],|row|row.get(0))
+        .optional().map_err(ch_db::Error::from).map_err(Failure::from)).await.unwrap()
+}
+async fn set_raw(app:&App,value:&str) {
+    let value=value.to_owned();app.read(move|db| {db.conn().execute("INSERT INTO settings(key,value_json,updated_at) VALUES(?1,?2,0)
+        ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",[KEY,&value]).map_err(ch_db::Error::from)?;Ok(())}).await.unwrap();
+}
+fn pref_events(rx:&mut broadcast::Receiver<Invalidation>)->usize {
+    let mut count=0;while let Ok(event)=rx.try_recv() {if matches!(event,Invalidation::Preferences) {count+=1;}}count
+}
+#[derive(Default)]
+struct Gate {count:AtomicUsize,reached:Notify,open:Mutex<bool>,ready:Condvar}
+impl Gate {
+    fn hold(&self) {self.count.fetch_add(1,Ordering::SeqCst);self.reached.notify_waiters();let mut open=self.open.lock().unwrap();while !*open {open=self.ready.wait(open).unwrap();}}
+    fn release(&self) {*self.open.lock().unwrap()=true;self.ready.notify_all();}
+    async fn reached(&self,count:usize) {tokio::time::timeout(Duration::from_secs(5),async {loop {
+        let next=self.reached.notified();if self.count.load(Ordering::SeqCst)>=count {break;}next.await;
+    }}).await.unwrap();}
+}
+struct Release(Arc<Gate>);
+impl Drop for Release {fn drop(&mut self) {self.0.release();}}
+fn hold(app:&App,phase:&'static str)->(Arc<Gate>,Release) {
+    let gate=Arc::new(Gate::default());let captured=gate.clone();
+    *app.preferences.checkpoint.lock().unwrap()=Some(Arc::new(move|at|if at==phase {captured.hold();}));
+    (gate.clone(),Release(gate))
+}
+
+#[tokio::test]
+async fn defaults_are_global_read_only_and_five_field_save_is_canonical_atomic_and_evented() {
+    let (_temp,app)=fixture().await;let mut events=app.subscribe();
+    app.read(|db| {ch_db::set_setting(db.conn(),"other-setting",&json!({"keep":true}))?;Ok(())}).await.unwrap();
+    let before=app.read(|db|Ok(ch_db::get_setting::<Value>(db.conn(),"other-setting")?)).await.unwrap();
+    assert_eq!(get(&app).await,json!({"ok":true,"value":{"revision":"0","preferences":defaults()}}));
+    assert!(raw(&app).await.is_none());assert_eq!(pref_events(&mut events),0);
+    assert_eq!(app.dialog_locale().open_title(),"Choose a file");
+    let saved=save(&app,"0",chosen()).await;assert_eq!(saved["ok"],true,"{saved}");assert_eq!(saved["value"]["revision"],"1");
+    assert_eq!(saved["value"]["preferences"]["accent"],"#abcdef");assert_eq!(saved["value"]["preferences"]["outgoingBubble"],"#ffffff");
+    assert_eq!(pref_events(&mut events),1);assert_eq!(app.dialog_locale().save_title(),"Сохранить новую копию");
+    let stored:Value=serde_json::from_str(&raw(&app).await.unwrap()).unwrap();
+    assert_eq!(stored["version"],1);assert_eq!(stored["revision"],1);assert_eq!(stored.as_object().unwrap().len(),7);
+    assert_eq!(stored["locale"],"ru");assert!(stored.get("preferences").is_none());
+    assert_eq!(app.read(|db|Ok(ch_db::get_setting::<Value>(db.conn(),"other-setting")?)).await.unwrap(),before);
+    let before=raw(&app).await;let stale=save(&app,"0",defaults()).await;
+    assert_eq!(stale["error"]["code"],"conflict");assert_eq!(raw(&app).await,before);assert_eq!(pref_events(&mut events),0);
+    assert_eq!(get(&app).await["value"],saved["value"]);assert_eq!(pref_events(&mut events),0);app.shutdown().await;
+}
+
+#[tokio::test]
+async fn strict_wire_bounds_required_nullable_colors_and_unknown_keys_never_write() {
+    let (_temp,app)=fixture().await;let mut events=app.subscribe();
+    for field in ["theme","accent","incomingBubble","outgoingBubble","locale"] {
+        let mut bad=defaults();bad.as_object_mut().unwrap().remove(field);assert_eq!(save(&app,"0",bad).await["ok"],false,"{field}");
+    }
+    for (field,value) in [("theme",json!("system")),("locale",json!("de")),("accent",json!("#123")),("accent",json!("#12345678")),
+        ("accent",json!("red")),("incomingBubble",json!("url(file:///private)")),("accent",json!("x".repeat(2048))),
+        ("outgoingBubble",json!(4)),("accountId",json!("fake"))] {
+        let mut bad=defaults();bad[field]=value;assert_eq!(save(&app,"0",bad).await["error"]["code"],"invalid_request","{field}");
+    }
+    for revision in ["","01","+1","-1","18446744073709551616"," 0"] {assert_eq!(save(&app,revision,defaults()).await["error"]["code"],"invalid_request");}
+    for params in [json!({"expectedRevision":0,"preferences":defaults()}),json!({"expectedRevision":"0","preferences":defaults(),"path":"/private"})] {
+        assert_eq!(app.request(json!({"method":"saveAppPreferences","params":params})).await["ok"],false);
+    }
+    assert!(raw(&app).await.is_none());assert_eq!(pref_events(&mut events),0);app.shutdown().await;
+}
+
+#[tokio::test]
+async fn malformed_future_and_excessive_persisted_documents_are_preserved_and_fail_reads_and_saves() {
+    let (_temp,app)=fixture().await;
+    let good=Stored::from_parts(1,Preferences::default());let good=serde_json::to_value(good).unwrap();
+    let mut future=good.clone();future["version"]=json!(2);
+    let mut corrupt=good.clone();corrupt["accent"]=json!("#bad");
+    let mut unknown=good.clone();unknown["path"]=json!("/private");
+    let mut missing=good;missing.as_object_mut().unwrap().remove("incomingBubble");
+    for bad in ["{not-json".into(),future.to_string(),corrupt.to_string(),unknown.to_string(),missing.to_string()," ".repeat(1024)] {
+        set_raw(&app,&bad).await;let mut events=app.subscribe();
+        assert_eq!(get(&app).await["ok"],false);assert_eq!(save(&app,"1",chosen()).await["ok"],false);
+        assert_eq!(raw(&app).await,Some(bad));assert_eq!(pref_events(&mut events),0);
+    }app.shutdown().await;
+}
+
+#[tokio::test]
+async fn revisions_preserve_u64_precision_and_exhaustion_does_not_wrap() {
+    let (_temp,app)=fixture().await;
+    set_raw(&app,&serde_json::to_string(&Stored::from_parts(9007199254740993,Preferences::default())).unwrap()).await;
+    assert_eq!(get(&app).await["value"]["revision"],"9007199254740993");
+    assert_eq!(save(&app,"9007199254740993",defaults()).await["value"]["revision"],"9007199254740994");
+    set_raw(&app,&serde_json::to_string(&Stored::from_parts(u64::MAX,Preferences::default())).unwrap()).await;
+    let before=raw(&app).await;assert_eq!(save(&app,"18446744073709551615",chosen()).await["error"]["code"],"conflict");
+    assert_eq!(raw(&app).await,before);app.shutdown().await;
+}
+
+#[tokio::test]
+async fn saved_preferences_and_native_dialog_locale_survive_reopen_without_implicit_writes() {
+    let temp=tempfile::tempdir().unwrap();let app=App::open(config(temp.path()),None).await.unwrap();
+    let saved=save(&app,"0",chosen()).await;let stored=raw(&app).await;app.shutdown().await;drop(app);
+    let reopened=App::open(config(temp.path()),None).await.unwrap();
+    assert_eq!(get(&reopened).await["value"],saved["value"]);assert_eq!(raw(&reopened).await,stored);
+    assert_eq!(reopened.dialog_locale().open_title(),"Выбрать файл");reopened.shutdown().await;
+}
+
+#[tokio::test]
+async fn actual_sqlite_write_failure_does_not_publish_or_change_preferences() {
+    let (_temp,app)=fixture().await;let mut events=app.subscribe();
+    app.read(|db| {db.conn().execute_batch("CREATE TRIGGER refuse_preferences BEFORE INSERT ON settings
+        WHEN NEW.key='app.preferences.v1' BEGIN SELECT RAISE(ABORT,'synthetic-private-preference-error'); END;").map_err(ch_db::Error::from)?;Ok(())}).await.unwrap();
+    let result=save(&app,"0",chosen()).await;assert_eq!(result["ok"],false);assert!(!result.to_string().contains("synthetic-private"));
+    assert!(raw(&app).await.is_none());assert_eq!(pref_events(&mut events),0);assert_eq!(app.dialog_locale().open_title(),"Choose a file");app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn cancelled_save_caller_retains_actual_single_save_until_commit_and_emits_one_real_event() {
+    let (_temp,app)=fixture().await;let mut events=app.subscribe();let (gate,_release)=hold(&app,"before_commit");
+    let request={let app=app.clone();tokio::spawn(async move{save(&app,"0",chosen()).await})};gate.reached(1).await;
+    request.abort();let _=request.await;assert_eq!(app.preferences.save.available_permits(),0);
+    assert_eq!(save(&app,"0",defaults()).await["error"]["code"],"conflict");gate.release();
+    let saved=tokio::time::timeout(Duration::from_secs(5),get(&app)).await.unwrap();
+    assert_eq!(saved["value"]["revision"],"1");assert_eq!(saved["value"]["preferences"]["locale"],"ru");
+    assert_eq!(pref_events(&mut events),1);assert_eq!(app.preferences.save.available_permits(),1);app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn four_actual_metadata_reads_are_bounded_even_after_their_callers_disappear() {
+    let (_temp,app)=fixture().await;let (gate,_release)=hold(&app,"before_lock");let mut tasks=Vec::new();
+    for _ in 0..READS {let app=app.clone();tasks.push(tokio::spawn(async move{get(&app).await}));}gate.reached(READS as usize).await;
+    for task in tasks {task.abort();let _=task.await;}
+    assert_eq!(app.preferences.reads.available_permits(),0);assert_eq!(get(&app).await["error"]["code"],"conflict");
+    gate.release();tokio::time::timeout(Duration::from_secs(5),async {while app.preferences.reads.available_permits()!=READS as usize {tokio::time::sleep(Duration::from_millis(5)).await;}}).await.unwrap();
+    assert!(raw(&app).await.is_none());app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn stop_before_commit_rolls_back_and_never_emits_preferences_invalidation() {
+    let (_temp,app)=fixture().await;let mut events=app.subscribe();let (gate,_release)=hold(&app,"before_commit");
+    let request={let app=app.clone();tokio::spawn(async move{save(&app,"0",chosen()).await})};gate.reached(1).await;
+    app.preferences.close();gate.release();assert_eq!(request.await.unwrap()["ok"],false);
+    assert!(raw(&app).await.is_none());assert_eq!(pref_events(&mut events),0);assert_eq!(app.dialog_locale().open_title(),"Choose a file");app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn cancelled_shutdown_waiter_still_drains_the_actual_preference_worker_and_directory() {
+    let (temp,app)=fixture().await;let (gate,_release)=hold(&app,"before_lock");
+    let request={let app=app.clone();tokio::spawn(async move{save(&app,"0",chosen()).await})};gate.reached(1).await;
+    let closing={let app=app.clone();tokio::spawn(async move{app.shutdown().await})};
+    tokio::time::timeout(Duration::from_secs(5),app.preferences.stop.cancelled()).await.unwrap();assert!(!closing.is_finished());
+    closing.abort();let _=closing.await;assert!(App::open(config(temp.path()),None).await.is_err());
+    let second={let app=app.clone();tokio::spawn(async move{app.shutdown().await})};assert!(!second.is_finished());
+    gate.release();assert_eq!(request.await.unwrap()["ok"],false);tokio::time::timeout(Duration::from_secs(5),second).await.unwrap().unwrap();
+    assert_eq!(app.preferences.save.available_permits(),1);assert!(raw(&app).await.is_none());
+}

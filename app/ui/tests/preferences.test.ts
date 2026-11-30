@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { CoreChange,CoreClient,PreferencesView } from "../src/core";
+import { defaultPreferences,defaultPreferencesView,validPreferences,validPreferencesView } from "../src/preferences/model";
+import { PreferencesStore } from "../src/preferences/store";
+import { contrast,themeTokens } from "../src/preferences/theme";
+import { renderAppNotice } from "../src/i18n";
+import { isChange } from "../src/core/adapters/client";
+const tick=async()=>{for(let index=0;index<30;++index)await Promise.resolve();};
+function fixture(){
+  let view=defaultPreferencesView(),mode:"normal"|"conflict"|"lost"="normal";const listeners=new Set<(event:CoreChange)=>void>();const saves:unknown[]=[];
+  const publish=()=>listeners.forEach(listener=>listener({kind:"preferences"}));
+  const client={subscribe:async(listener:(event:CoreChange)=>void)=>{listeners.add(listener);return()=>{listeners.delete(listener);};},
+    getAppPreferences:async()=>structuredClone(view),saveAppPreferences:async (params:Parameters<CoreClient["saveAppPreferences"]>[0])=>{
+      saves.push(structuredClone(params));
+      if(mode==="conflict"){mode="normal";view={revision:String(BigInt(view.revision)+1n),preferences:{...view.preferences,accent:"#aabbcc"}};publish();throw {code:"conflict"};}
+      assert.equal(params.expectedRevision,view.revision);view={revision:String(BigInt(view.revision)+1n),preferences:structuredClone(params.preferences)};publish();
+      if(mode==="lost"){mode="normal";throw {code:"unavailable"};}return structuredClone(view);
+    }} as unknown as CoreClient;
+  return {client,saves,get:()=>view,set:(next:PreferencesView)=>{view=next;publish();},mode:(next:typeof mode)=>{mode=next;},
+    reset:(next?:PreferencesView)=>{if(next)view=next;listeners.forEach(listener=>listener({kind:"reset"}));}};
+}
+test("preferences reject arbitrary fields, unnormalized RGB, malformed enums/revisions and preserve full u64",()=>{
+  assert.equal(validPreferencesView(defaultPreferencesView()),true);assert.equal(isChange({kind:"preferences"}),true);
+  assert.equal(validPreferencesView({...defaultPreferencesView(),revision:"18446744073709551615"}),true);
+  for(const bad of [{...defaultPreferences,css:"url(secret)"},{...defaultPreferences,accent:"#ABCDEF"},{...defaultPreferences,incomingBubble:"red"},
+    {...defaultPreferences,locale:"unknown"},{...defaultPreferences,theme:undefined}])assert.equal(validPreferences(bad),false);
+  for(const bad of [{...defaultPreferencesView(),revision:"01"},{...defaultPreferencesView(),revision:"18446744073709551616"},
+    {...defaultPreferencesView(),version:2}])assert.equal(validPreferencesView(bad),false);
+});
+test("read defaults never save; Cancel restores latest committed document rather than opening snapshot",async()=>{
+  const f=fixture(),store=new PreferencesStore(f.client),stop=store.connect();await tick();assert.equal(store.snapshot().ready,true);assert.equal(f.saves.length,0);
+  store.open();store.edit({accent:"#000000"});f.set({revision:"1",preferences:{...defaultPreferences,theme:"light",accent:"#ffffff"}});await tick();
+  assert.equal(store.snapshot().draft.accent,"#000000");assert.equal(store.snapshot().needsReview,true);store.cancel();
+  assert.equal(store.snapshot().draft.theme,"light");assert.equal(store.snapshot().draft.accent,"#ffffff");assert.equal(f.saves.length,0);stop();
+});
+test("CAS save has exact decimal revision and accepts own commit event before reply",async()=>{
+  const f=fixture();f.set({revision:"9007199254740993",preferences:{...defaultPreferences}});
+  const store=new PreferencesStore(f.client),stop=store.connect();await tick();store.open();store.edit({accent:"#000000"});await store.save();await tick();
+  assert.deepEqual(f.saves,[{expectedRevision:"9007199254740993",preferences:{...defaultPreferences,accent:"#000000"}}]);
+  assert.equal(store.snapshot().committed?.revision,"9007199254740994");assert.equal(store.snapshot().needsReview,false);assert.equal(store.canSave(),false);stop();
+});
+test("a concurrent conflict retains draft and requires acknowledged reread before explicit save",async()=>{
+  const f=fixture(),store=new PreferencesStore(f.client),stop=store.connect();await tick();store.open();store.edit({accent:"#000000"});f.mode("conflict");
+  await store.save();await tick();assert.equal(store.snapshot().draft.accent,"#000000");assert.equal(store.canSave(),false);assert.equal(f.saves.length,1);
+  store.reread();await tick();assert.equal(store.canSave(),true);await store.save();await tick();assert.equal(f.saves.length,2);assert.equal(f.get().preferences.accent,"#000000");stop();
+});
+test("a lost committed save response rereads actual value without optimistic success or replay",async()=>{
+  const f=fixture(),store=new PreferencesStore(f.client),stop=store.connect();await tick();store.open();store.edit({theme:"light"});f.mode("lost");await store.save();await tick();
+  assert.equal(f.saves.length,1);assert.equal(store.snapshot().committed?.preferences.theme,"light");assert.equal(store.snapshot().needsReview,true);assert.equal(store.canSave(),false);
+  assert.notEqual(store.snapshot().notice,"Preferences saved.");store.reread();await tick();assert.equal(store.canSave(),false);store.cancel();assert.equal(store.snapshot().draft.theme,"light");stop();
+});
+test("a delayed old read cannot replace a newer commit, and corrupt authoritative data disables Save",async()=>{
+  const f=fixture();let release!:(view:PreferencesView)=>void,calls=0;
+  const client={...f.client,getAppPreferences:()=>++calls===1?new Promise<PreferencesView>(resolve=>{release=resolve;}):Promise.resolve(structuredClone(f.get()))};
+  const store=new PreferencesStore(client),stop=store.connect();await tick();store.open();store.edit({accent:"#000000"});
+  f.set({revision:"1",preferences:{...defaultPreferences,theme:"light"}});release(defaultPreferencesView());await tick();
+  assert.equal(store.snapshot().committed?.revision,"1");assert.equal(store.snapshot().draft.accent,"#000000");assert.equal(store.canSave(),false);stop();
+  const invalid=new PreferencesStore({...f.client,getAppPreferences:async()=>({...defaultPreferencesView(),version:2}) as unknown as PreferencesView});
+  const close=invalid.connect();await tick();invalid.open();invalid.edit({theme:"light"});assert.equal(invalid.snapshot().ready,false);assert.equal(invalid.canSave(),false);close();
+});
+test("preferences watch must settle before reads; late disposed setup and rejected watches admit no read",async()=>{
+  let release!:(stop:()=>void)=>void,calls=0,stops=0;
+  const client={subscribe:()=>new Promise<()=>void>(resolve=>{release=resolve;}),getAppPreferences:async()=>{++calls;return defaultPreferencesView();}} as unknown as CoreClient;
+  const store=new PreferencesStore(client),stop=store.connect();store.open();store.reread();assert.equal(calls,0);stop();release(()=>{++stops;});await tick();assert.equal(calls,0);assert.equal(stops,1);
+  const failed=new PreferencesStore({...client,subscribe:async()=>{throw Error("private details");}});const close=failed.connect();await tick();failed.open();assert.equal(calls,0);assert.equal(failed.canSave(),false);close();
+});
+test("complete theme maps keep neutral fills/bubbles independent of accent and derive readable ink",()=>{
+  for(const theme of ["dark","light"] as const){
+    const base=themeTokens({...defaultPreferences,theme});
+    for(const accent of ["#000000","#ffffff","#9dd6c4"]){const next=themeTokens({...defaultPreferences,theme,accent});
+      for(const key of Object.keys(base))if(!key.startsWith("accent")&&!key.endsWith("-accent"))assert.equal(next[key],base[key],`${theme} neutral ${key} remains independent of accent`);
+      assert.ok(contrast(next.accent,next["accent-ink"])>=4.5);assert.ok(contrast(next.surface,next["accent-text"])>=4.5);
+    }
+    for(const fill of ["#000000","#ffffff"]){const next=themeTokens({...defaultPreferences,theme,incomingBubble:fill});
+      for(const key of Object.keys(base))if(!key.startsWith("bubble-in"))assert.equal(next[key],base[key],`incoming override cannot change ${key}`);
+      assert.ok(contrast(next["bubble-in"],next["bubble-in-ink"])>=4.5);assert.ok(contrast(next["bubble-in"],next["bubble-in-muted"])>=4.5);
+    }
+    assert.ok(contrast(base["control-bg"],base.text)>=4.5);assert.ok(contrast(base.surface,base.muted)>=4.5);
+    for(let index=0;index<5;++index)assert.ok(contrast(base[`avatar-tone-${index}`],base[`avatar-tone-${index}-ink`])>=4.5);
+  }
+});
+test("existing controlled notices change display language without translating native content",()=>{
+  const notice="Preferences changed elsewhere. Reread latest before saving.";
+  assert.notEqual(renderAppNotice("ru",notice),notice);assert.equal(renderAppNotice("en",notice),notice);
+  assert.equal(renderAppNotice("ru","Literal <native bio> & user text"),"Literal <native bio> & user text");
+});
+
+test("transport reset rereads authoritative preferences before allowing another save",async()=>{
+  const f=fixture();let reads=0;const client={...f.client,getAppPreferences:async()=>{++reads;return f.client.getAppPreferences({});}};
+  const store=new PreferencesStore(client),stop=store.connect();await tick();store.open();store.edit({accent:"#000000"});assert.equal(store.canSave(),true);
+  f.reset();assert.equal(store.canSave(),false);await tick();assert.equal(reads,2);assert.equal(store.canSave(),false);
+  assert.equal(store.snapshot().draft.accent,"#000000");assert.equal(store.snapshot().needsReview,true);
+  store.reread();await tick();assert.equal(store.canSave(),true);assert.equal(f.saves.length,0);stop();
+});
+test("reset accepts a new authority's lower or equal different revision while preserving draft for explicit review",async()=>{
+  for(const revision of ["0","7"]){
+    const f=fixture(),old={revision:"7",preferences:{...defaultPreferences,theme:"light" as const}};
+    f.set(old);const store=new PreferencesStore(f.client),stop=store.connect();await tick();store.open();store.edit({locale:"ru"});
+    const draft=structuredClone(store.snapshot().draft),next={revision,preferences:{...defaultPreferences,accent:"#112233"}};
+    f.reset(next);assert.equal(store.snapshot().ready,false);assert.deepEqual(store.snapshot().committed,old);
+    assert.deepEqual(store.snapshot().draft,draft);await tick();assert.deepEqual(store.snapshot().committed,next);
+    assert.deepEqual(store.snapshot().draft,draft);assert.equal(store.snapshot().needsReview,true);assert.equal(store.canSave(),false);
+    store.reread();await tick();assert.equal(store.snapshot().baseRevision,revision);assert.equal(store.canSave(),true);
+    store.cancel();assert.deepEqual(store.snapshot().draft,next.preferences);assert.equal(f.saves.length,0);stop();
+  }
+});
+test("reset replaces a clean visible snapshot only after its new authoritative read",async()=>{
+  const f=fixture();f.set({revision:"9",preferences:{...defaultPreferences,theme:"light"}});
+  const store=new PreferencesStore(f.client),stop=store.connect();await tick();store.open();
+  f.reset();await tick();assert.equal(store.snapshot().ready,true);assert.equal(store.snapshot().needsReview,false);
+  const next=defaultPreferencesView();f.reset(next);assert.equal(store.snapshot().draft.theme,"light");await tick();
+  assert.deepEqual(store.snapshot().committed,next);assert.deepEqual(store.snapshot().draft,next.preferences);
+  assert.equal(store.snapshot().baseRevision,"0");assert.equal(store.canSave(),false);assert.equal(f.saves.length,0);stop();
+});
+test("ordinary preferences events retain revision ordering and cannot replace equal revisions with different values",async()=>{
+  const f=fixture(),current={revision:"7",preferences:{...defaultPreferences,theme:"light" as const}};f.set(current);
+  const store=new PreferencesStore(f.client),stop=store.connect();await tick();store.open();store.edit({locale:"ru"});
+  f.set(defaultPreferencesView());await tick();assert.deepEqual(store.snapshot().committed,current);assert.equal(store.canSave(),false);
+  f.set({revision:"7",preferences:{...defaultPreferences}});await tick();assert.deepEqual(store.snapshot().committed,current);
+  assert.equal(store.snapshot().ready,false);assert.equal(store.canSave(),false);assert.equal(f.saves.length,0);stop();
+});
+test("held old-authority reads and pending acknowledgments cannot cross reset",async()=>{
+  const f=fixture();f.set({revision:"7",preferences:{...defaultPreferences,theme:"light"}});
+  let release!:(value:PreferencesView)=>void,calls=0;
+  const client={...f.client,getAppPreferences:()=>++calls===2?new Promise<PreferencesView>(resolve=>{release=resolve;}):Promise.resolve(structuredClone(f.get()))};
+  const store=new PreferencesStore(client),stop=store.connect();await tick();store.open();store.edit({locale:"ru"});
+  store.reread();await tick();f.reset(defaultPreferencesView());release({revision:"8",preferences:{...defaultPreferences,accent:"#112233"}});await tick();
+  assert.deepEqual(store.snapshot().committed,defaultPreferencesView());assert.equal(store.snapshot().draft.locale,"ru");
+  assert.equal(store.snapshot().needsReview,true);assert.equal(store.canSave(),false);assert.equal(calls,3);
+  store.reread();await tick();assert.equal(store.canSave(),true);assert.equal(f.saves.length,0);stop();
+});
+test("held old-authority save success or failure cannot update the new authority or finish its save",async()=>{
+  for(const outcome of ["success","failure"] as const){
+    const f=fixture();f.set({revision:"7",preferences:{...defaultPreferences}});
+    const calls:Parameters<CoreClient["saveAppPreferences"]>[0][]=[];
+    let releaseOld!:(value:PreferencesView)=>void,rejectOld!:(cause:unknown)=>void,releaseNew!:(value:PreferencesView)=>void;
+    const client={...f.client,saveAppPreferences:(params:Parameters<CoreClient["saveAppPreferences"]>[0])=>{
+      calls.push(structuredClone(params));return calls.length===1?new Promise<PreferencesView>((resolve,reject)=>{releaseOld=resolve;rejectOld=reject;}):new Promise<PreferencesView>(resolve=>{releaseNew=resolve;});
+    }};
+    const store=new PreferencesStore(client),stop=store.connect();await tick();store.open();store.edit({locale:"ru"});const oldSave=store.save();
+    const draft=structuredClone(store.snapshot().draft);assert.equal(store.snapshot().saving,true);
+    f.reset(defaultPreferencesView());await tick();assert.equal(store.snapshot().saving,false);assert.deepEqual(store.snapshot().draft,draft);
+    assert.deepEqual(store.snapshot().committed,defaultPreferencesView());assert.equal(store.canSave(),false);assert.equal(calls.length,1);
+    store.reread();await tick();assert.equal(store.canSave(),true);const newSave=store.save();assert.equal(store.snapshot().saving,true);
+    const pending=store.snapshot();if(outcome==="success")releaseOld({revision:"8",preferences:draft});else rejectOld({code:"conflict"});
+    await oldSave;await tick();assert.deepEqual(store.snapshot(),pending);assert.equal(store.snapshot().saving,true);assert.equal(calls.length,2);
+    releaseNew({revision:"1",preferences:draft});await newSave;await tick();assert.equal(store.snapshot().committed?.revision,"1");
+    assert.equal(store.snapshot().saving,false);assert.equal(store.snapshot().notice,"Preferences saved.");
+    assert.deepEqual(calls.map(call=>call.expectedRevision),["7","0"]);stop();
+  }
+});

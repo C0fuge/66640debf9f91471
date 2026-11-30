@@ -1,3 +1,4 @@
+import { translate, type Locale } from "../../i18n";
 import type { CoreClient, FileStage, FileStagePage, Inventory, OutboxItem, ThreadKey } from "../../core";
 import { isObject } from "../../core/adapters/client";
 import { failureCode, threadId } from "../thread/shared";
@@ -135,9 +136,11 @@ export function stageNotice(s: FileStage) {
   };
   return s.error ? messages[s.error.reason] : null;
 }
-export function uploadNotice(item: OutboxItem) {
+export function uploadNotice(item: OutboxItem, locale: Locale = "en") {
   if (item.kind !== "sendFile" || item.state !== "sending" || !bytes(item.doneBytes)) return null;
   const done = BigInt(item.doneBytes);
   const total = bytes(item.totalBytes) && BigInt(item.totalBytes) >= done ? BigInt(item.totalBytes) : null;
-  return `Uploaded ${done.toLocaleString()} bytes${total === null ? "" : ` of ${total.toLocaleString()}`}`;
+  const number = new Intl.NumberFormat(locale === "ru" ? "ru-RU" : "en-US");
+  return total === null ? translate(locale, "Uploaded {done} bytes", { done: number.format(done) })
+    : translate(locale, "Uploaded {done} bytes of {total}", { done: number.format(done), total: number.format(total) });
 }

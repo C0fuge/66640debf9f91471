@@ -10,8 +10,8 @@ function decimal(value: unknown, signed: boolean): value is string {
   const number = BigInt(value);
   return signed ? number >= -9223372036854775808n && number <= 9223372036854775807n : number <= 18446744073709551615n;
 }
-export function memberName(member: MemberPreview) {
-  return member.displayName || [member.firstName,member.lastName].filter(name=>name!==null&&name.length>0).join(" ") || "Name unavailable";
+export function memberName(member: MemberPreview, fallback = "Name unavailable") {
+  return member.displayName || [member.firstName,member.lastName].filter(name=>name!==null&&name.length>0).join(" ") || fallback;
 }
 export function validMemberPage(value: unknown, thread: ThreadKey, filter: MemberFilter): value is MemberPage {
   if (thread.topicId !== null || !object(value) || !object(value.thread) || value.thread.accountId !== thread.accountId

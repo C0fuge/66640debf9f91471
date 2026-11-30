@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
+import { defaultPreferencesView } from "../../src/preferences/model";
 import type { AccountSettings, AccountSummary, AuthStep, CoreChange, CoreClient, JsonObject, PluginSummary } from "../../src/core";
 import "../../src/styles.css";
 
@@ -25,6 +26,7 @@ function step(accountId: string, kind: string, stepId: string) {
 }
 const unused = async () => { throw new Error("Unexpected thread operation"); };
 const client: CoreClient = {
+  getAppPreferences: async()=>defaultPreferencesView(), saveAppPreferences: async()=>{throw {code:"unsupported"};},
   getOwnProfile: unused, getSenderProfile: unused,
   listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,

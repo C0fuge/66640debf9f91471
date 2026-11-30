@@ -1,6 +1,7 @@
 // With playwright-core available, run from app/ui: node tests/browser/actions.mjs.
 // Uses the real App/ThreadPane/dialog/Composer and synthetic in-memory CoreClient.
 import assert from "node:assert/strict";
+import { checkPreferences } from "./preferencesChecks.mjs";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -725,6 +726,7 @@ try {
   await page.getByRole("heading",{name:"Alpha Remote <topic>",exact:true}).waitFor();assert.equal(await composer.inputValue(),"Remote topic draft");
   await page.getByRole("button",{name:"Whole chat",exact:true}).click();assert.equal(await composer.inputValue(),"Uncertain reply stays");
   assert.equal((await calls()).length,5);assert.equal((await page.evaluate(()=>window.actionFixture.sends())).length,2,"topic navigation never sends/imports native drafts");
+  await checkPreferences({page,screenshotDir,chooseTopic,showFiles,composer});
   assert.deepEqual(errors, []);
   console.log("Message actions passed Chromium checks.");
 } catch (error) {

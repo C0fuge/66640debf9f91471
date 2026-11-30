@@ -21,6 +21,7 @@ pub enum Invalidation {
     StorageUnavailable,
     Reset,
     Inventory,
+    Preferences,
     Account { account_id: String },
     Topics { account_id:String,chat_id:String },
 }

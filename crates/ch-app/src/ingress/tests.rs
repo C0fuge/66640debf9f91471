@@ -1100,6 +1100,12 @@ async fn critical_live_journal_refusal_is_sticky_visible_and_never_unlinks_or_ac
         loop {if matches!(events.recv().await.unwrap(),crate::Invalidation::StorageUnavailable) {break;}}
     }).await.unwrap();
     assert!(app.core.storage_failed());
+    // Preferences cannot bypass the same actual sticky Core failure, even when
+    // invoking their owned worker directly rather than the App request guard.
+    assert!(matches!(app.preferences.get().await,Err(crate::wire::Failure::StorageUnavailable)));
+    let preferences=serde_json::from_value(json!({"theme":"dark","accent":"#9dd6c4",
+        "incomingBubble":null,"outgoingBubble":null,"locale":"en"})).unwrap();
+    assert!(matches!(app.preferences.save("0".into(),preferences).await,Err(crate::wire::Failure::StorageUnavailable)));
     assert_eq!(call(&app,"inventory",json!({})).await["error"]["code"],"unavailable");
     assert_eq!(call(&app,"inventory",json!({})).await["error"]["reason"],"storageUnavailable");
     let mut late=app.subscribe();

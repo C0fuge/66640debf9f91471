@@ -198,6 +198,8 @@ impl From<Entity> for Span {
 )]
 pub(crate) enum Request {
     Inventory {},
+    GetAppPreferences {},
+    SaveAppPreferences {expected_revision:String,preferences:crate::preferences::Preferences},
     ListChats {
         account_id: String,
         archived: Option<bool>,

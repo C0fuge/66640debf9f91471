@@ -1,4 +1,22 @@
+import { translate, type Locale } from "../../i18n";
 import type { AccountSettings, Json, JsonObject } from "../../core";
+
+// Keep field labels literal and validation reasons structured so existing errors
+// change locale without parsing or translating connector-provided text.
+type SettingsIssueKind = "required" | "choice" | "integer" | "number" | "json" | "object" | "array";
+export class SettingsIssue extends Error {
+  constructor(readonly kind: SettingsIssueKind, readonly title: string, english: string) {
+    super(english);
+  }
+}
+export function settingsIssueText(issue: SettingsIssue, locale: Locale): string {
+  const keys = {
+    required: "{field} is required.", choice: "Choose a value for {field}.",
+    integer: "Enter a valid integer for {field}.", number: "Enter a valid number for {field}.",
+    json: "Enter valid JSON for {field}.", object: "{field} must be a JSON object.", array: "{field} must be a JSON array.",
+  } as const;
+  return translate(locale, keys[issue.kind], { field: issue.title });
+}
 
 export interface Field {
   name: string;
@@ -54,40 +72,40 @@ export function settingsPayload(fields: Field[], settings: AccountSettings, edit
       values.delete(name);
       if (raw === null || raw) values.set(name, raw);
       if (field.required && !raw && (raw === null || !settings.secretsSet.includes(name))) {
-        throw new Error(`${title} is required.`);
+        throw new SettingsIssue("required", title, `${title} is required.`);
       }
       continue;
     }
     if (raw === undefined) {
       if (field.required && original(field, settings) === undefined) {
         if (schema.type === "boolean" && !Array.isArray(schema.enum)) values.set(name, false);
-        else throw new Error(`${title} is required.`);
+        else throw new SettingsIssue("required", title, `${title} is required.`);
       }
       continue;
     }
     if (raw === null || (raw === "" && (schema.type !== "string" || Array.isArray(schema.enum)))) {
-      if (field.required) throw new Error(`${title} is required.`);
+      if (field.required) throw new SettingsIssue("required", title, `${title} is required.`);
       values.delete(name);
       continue;
     }
     let value: Json;
     if (Array.isArray(schema.enum)) {
       const index = Number(raw);
-      if (!Number.isInteger(index) || index < 0 || index >= schema.enum.length) throw new Error(`Choose a value for ${title}.`);
+      if (!Number.isInteger(index) || index < 0 || index >= schema.enum.length) throw new SettingsIssue("choice", title, `Choose a value for ${title}.`);
       value = schema.enum[index];
     } else if (schema.type === "number" || schema.type === "integer") {
       value = Number(raw);
       if (!Number.isFinite(value) || (schema.type === "integer" && !Number.isSafeInteger(value))) {
-        throw new Error(`Enter a valid ${schema.type} for ${title}.`);
+        throw new SettingsIssue(schema.type === "integer" ? "integer" : "number", title, `Enter a valid ${schema.type} for ${title}.`);
       }
     } else if (schema.type === "boolean") {
       value = raw === "true";
     } else if (schema.type === "string") {
       value = raw;
     } else {
-      try { value = JSON.parse(raw); } catch { throw new Error(`Enter valid JSON for ${title}.`); }
+      try { value = JSON.parse(raw); } catch { throw new SettingsIssue("json", title, `Enter valid JSON for ${title}.`); }
       if (schema.type === "object" && !object(value) || schema.type === "array" && !Array.isArray(value)) {
-        throw new Error(`${title} must be a JSON ${schema.type}.`);
+        throw new SettingsIssue(schema.type === "object" ? "object" : "array", title, `${title} must be a JSON ${schema.type}.`);
       }
     }
     values.set(name, value);

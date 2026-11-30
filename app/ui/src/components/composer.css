@@ -39,7 +39,7 @@
   min-height: 38px;
   padding: 6px 15px;
   background: var(--accent);
-  color: var(--accent-ink, #15211e);
+  color: var(--accent-ink);
   border-color: transparent;
   font-weight: 650;
 }
@@ -76,3 +76,5 @@
 .composer-file-review input { accent-color: var(--accent); }
 .composer-reply { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-left: 3px solid var(--accent); }
 .composer-reply > div { min-width: 0; overflow-wrap: anywhere; }
+
+.composer-warning { color: var(--warning-text); }

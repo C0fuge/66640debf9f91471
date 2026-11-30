@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
+import { defaultPreferencesView } from "../../src/preferences/model";
 import { draftFor } from "../../src/components/composer/drafts";
 import { fileDraft } from "../../src/components/composer/fileIngress";
 import type { ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, OutboxItem, ThreadKey } from "../../src/core";
@@ -24,6 +25,7 @@ function chat(accountId: string): ChatSummary {
 }
 const unused = async () => { throw { code: "unsupported" }; };
 const client: CoreClient = {
+  getAppPreferences: async()=>defaultPreferencesView(), saveAppPreferences: async()=>{throw {code:"unsupported"};},
   getOwnProfile: unused, getSenderProfile: unused,
   listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,

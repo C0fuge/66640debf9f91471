@@ -24,7 +24,7 @@
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: var(--bubble-in);
+  background: var(--thread-avatar-surface);
   border: 1px solid var(--border);
   font-weight: 650;
   font-size: 15px;
@@ -61,8 +61,8 @@
   border-radius: 13px 13px 13px 4px;
   overflow-wrap: anywhere;
 }
-.thread-bubble-in { background: var(--bubble-in); }
-.thread-bubble-out { background: var(--bubble-out); }
+.thread-bubble-in { background: var(--bubble-in); color: var(--bubble-in-ink); --message-ink: var(--bubble-in-ink); --message-muted: var(--bubble-in-muted); --message-accent: var(--bubble-in-accent); }
+.thread-bubble-out { background: var(--bubble-out); color: var(--bubble-out-ink); --message-ink: var(--bubble-out-ink); --message-muted: var(--bubble-out-muted); --message-accent: var(--bubble-out-accent); }
 .thread-sender { font-size: .79rem; font-weight: 650; margin-bottom: 2px; }
 .thread-message-body { white-space: pre-wrap; line-height: 1.45; unicode-bidi: plaintext; }
 .thread-message-meta { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-top: 2px; font-size: .69rem; color: var(--muted); }
@@ -70,9 +70,9 @@
 .thread-attachment { display: grid; gap: 2px; font-style: normal; margin: 3px 0; }
 .thread-attachment-name { color: var(--text); overflow-wrap: anywhere; unicode-bidi: plaintext; }
 .thread-attachment-facts { font-size: .78rem; overflow-wrap: anywhere; }
-.thread-attachment-reveal { border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; background: transparent; color: var(--accent); font: inherit; font-size: .82rem; cursor: pointer; }
-.thread-attachment-reveal:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.thread-attachment-action { justify-self: start; border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; color: var(--accent); background: transparent; font: inherit; }
+.thread-attachment-reveal { border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; background: transparent; color: var(--accent-text); font: inherit; font-size: .82rem; cursor: pointer; }
+.thread-attachment-reveal:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.thread-attachment-action { justify-self: start; border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; color: var(--accent-text); background: transparent; font: inherit; }
 .media-jobs-panel { max-height: 85dvh; overflow-y: auto; }
 .media-jobs-panel > label { display: grid; gap: 5px; }
 .media-job-caption { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -81,11 +81,11 @@
 .media-job-starts { margin: 12px 0; }
 .media-job-list { display: grid; gap: 10px; padding: 0; list-style: none; }
 .media-job, .media-job-recovery { border: 1px solid var(--border); border-radius: 8px; padding: 10px; overflow-wrap: anywhere; }
-.media-job progress { width: 100%; accent-color: var(--accent); }
+.media-job progress { width: 100%; accent-color: var(--accent-text); }
 .reaction-summary { display: grid; gap: 4px; margin-top: 6px; font-size: .8rem; }
 .reaction-summary ul { display: flex; flex-wrap: wrap; gap: 4px; padding: 0; margin: 0; list-style: none; }
 .reaction-summary li { border: 1px solid var(--border); border-radius: 7px; padding: 3px 6px; overflow-wrap: anywhere; }
-.reaction-summary > button { justify-self: start; border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; background: transparent; color: var(--accent); font: inherit; }
+.reaction-summary > button { justify-self: start; border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; background: transparent; color: var(--accent-text); font: inherit; }
 .reaction-panel { max-height: 85dvh; overflow-y: auto; }
 .reaction-caption { white-space: pre-wrap; overflow-wrap: anywhere; }
 .reaction-panel fieldset, .reaction-reactors { display: grid; gap: 7px; margin: 12px 0; }
@@ -96,7 +96,7 @@
 .reaction-confirmation { border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
 .thread-empty { display: grid; place-items: center; text-align: center; padding: 24px 12px; }
 .thread-pane.thread-empty { display: grid; }
-.thread-latest { position: absolute; right: 14px; bottom: 12px; box-shadow: 0 2px 8px #0002; }
+.thread-latest { position: absolute; right: 14px; bottom: 12px; box-shadow: 0 2px 8px var(--shadow); }
 .thread-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; font-size: .82rem; background: var(--surface); }
 
 .thread-message-body pre { margin: .25em 0; white-space: pre-wrap; }
@@ -107,7 +107,7 @@
 }
 .thread-quote > summary { cursor: pointer; color: var(--muted); }
 .thread-quote > summary::after { content: attr(aria-label); }
-.thread-reference { color: var(--accent); }
+.thread-reference { color: var(--accent-text); }
 .thread-spoiler {
   max-width: 100%;
   border: 0;
@@ -123,11 +123,11 @@
 }
 .thread-spoiler > span { visibility: hidden; }
 .thread-message-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 5px; }
-.thread-message-actions button { color: var(--accent); background: transparent; border: 0; padding: 3px 5px; font-size: 12px; cursor: pointer; }
+.thread-message-actions button { color: var(--accent-text); background: transparent; border: 0; padding: 3px 5px; font-size: 12px; cursor: pointer; }
 .thread-message-actions button:disabled { color: var(--muted); cursor: default; opacity: .6; }
-.thread-message-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.thread-message-actions button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .message-action-dialog { color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 24px; width: min(440px, calc(100vw - 32px)); }
-.message-action-dialog::backdrop { background: #0008; }
+.message-action-dialog::backdrop { background: var(--overlay); }
 .message-action-dialog h2 { margin-top: 0; font-size: 19px; }
 .message-action-dialog label { display: block; margin: 10px 0; }
 .message-action-dialog textarea { display: block; box-sizing: border-box; width: 100%; min-height: 120px; margin-top: 8px; padding: 8px; color: inherit; background: var(--canvas); border: 1px solid var(--border); border-radius: 6px; font: inherit; resize: vertical; }
@@ -184,3 +184,15 @@
 .topic-choice span { font-size: .8rem; color: var(--muted); white-space: pre-wrap; }
 .topic-picker .message-action-buttons { flex-wrap: wrap; }
 .topic-picker .message-action-buttons button { max-width: 100%; white-space: normal; }
+
+/* Bubble overrides affect only that bubble and its readable foregrounds. Neither
+   direction has an automatic start margin: both keep the same left edge. */
+.thread-bubble :is(.thread-secondary,.thread-message-meta,.thread-media,.thread-quote > summary) { color: var(--message-muted); }
+.thread-bubble .thread-attachment-name { color: var(--message-ink); }
+.thread-bubble :is(.thread-attachment-reveal,.thread-attachment-action,.thread-reference,.reaction-summary > button,.thread-message-actions button) { color: var(--message-accent); }
+.thread-bubble .thread-message-body blockquote { border-inline-start-color: var(--message-accent); }
+.thread-bubble .thread-spoiler { background: var(--message-muted); }
+.thread-bubble .thread-message-actions button:disabled { color: var(--message-muted); }
+.thread-bubble :is(button,summary):focus-visible { outline: 2px solid var(--message-accent); outline-offset: 2px; }
+.message-action-buttons { flex-wrap: wrap; }
+.message-action-buttons button { max-width: 100%; white-space: normal; }

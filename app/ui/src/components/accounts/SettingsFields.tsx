@@ -1,3 +1,4 @@
+import { useLocale } from "../../i18n";
 import { useId } from "react";
 import type { AccountSettings } from "../../core";
 import { displayValue, type Edits, type Field } from "./settings";
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export function SettingsField({ field, settings, edits, edit }: Props) {
+  const { t } = useLocale();
   const id = useId();
   const { name, schema, required, secret } = field;
   const value = displayValue(field, settings, edits);
@@ -25,12 +27,12 @@ export function SettingsField({ field, settings, edits, edit }: Props) {
   if (secret) {
     control = <><input {...common} {...lengths} type="password" autoComplete="new-password"
       required={required && !configured} value={value} disabled={clearing}
-      placeholder={configured ? "Configured" : undefined} onChange={e => set(e.target.value)} />
+      placeholder={configured ? t("Configured") : undefined} onChange={e => set(e.target.value)} />
       {configured && !required && <label className="account-check"><input type="checkbox" checked={clearing}
-        onChange={e => set(e.target.checked ? null : "")} />Clear stored value</label>}</>;
+        onChange={e => set(e.target.checked ? null : "")} />{t("Clear stored value")}</label>}</>;
   } else if (Array.isArray(schema.enum)) {
     control = <select {...common} value={value} onChange={e => set(e.target.value)}>
-      <option value="">Select a value</option>
+      <option value="">{t("Select a value")}</option>
       {schema.enum.map((option, i) => <option key={i} value={i}>{typeof option === "string" ? option : JSON.stringify(option)}</option>)}
     </select>;
   } else if (schema.type === "boolean") {

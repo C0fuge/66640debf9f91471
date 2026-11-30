@@ -1,3 +1,6 @@
+import type { AppPreferences, PreferencesView } from "../preferences/model";
+export type { AppPreferences, PreferencesView } from "../preferences/model";
+
 // JSON contract shared by the desktop and development adapters. See docs/app-api.md.
 export type Json = null | boolean | number | string | Json[] | JsonObject;
 export interface JsonObject { [key: string]: Json }
@@ -288,7 +291,8 @@ export type CoreChange =
   | { kind: "reset" }
   | { kind: "inventory" }
   | { kind: "account"; accountId: string }
-  | { kind: "topics"; accountId: string; chatId: string };
+  | { kind: "topics"; accountId: string; chatId: string }
+  | { kind: "preferences" };
 
 export interface CoreFailure {
   code: "invalid_request" | "not_found" | "unsupported" | "conflict"
@@ -313,6 +317,8 @@ export interface ChatFlagContext extends InThread {
 }
 
 export interface CoreOperations {
+  getAppPreferences(params: Record<string, never>): Promise<PreferencesView>;
+  saveAppPreferences(params: { expectedRevision: string; preferences: AppPreferences }): Promise<PreferencesView>;
   refreshChatFlags(params: InThread): Promise<ChatFlagContext>;
   setChatFlag(params: InThread & { sessionId: string; contextToken: string; flag: ChatFlag; value: boolean }): Promise<null>;
   getOwnProfile(params: Account): Promise<ProfileView>;

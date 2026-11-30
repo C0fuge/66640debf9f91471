@@ -1,3 +1,4 @@
+import { useLocale } from "../../i18n";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CoreClient, PinnedPreview, ThreadKey } from "../../core";
 import { pinnedPages } from "./pinnedPages";
@@ -15,18 +16,20 @@ function attachmentKey(thread: ThreadKey, message: PinnedPreview) {
 function focusDetails(element: HTMLParagraphElement | null) { element?.focus({ preventScroll: true }); }
 
 function PinnedAttachment({ message }: { message: PinnedPreview }) {
+  const { t } = useLocale();
   const [revealed, setRevealed] = useState(false);
   if (message.attachment?.hasSpoiler && !revealed) return <button type="button"
-    className="thread-attachment-reveal" onClick={() => setRevealed(true)}>Reveal attachment details</button>;
+    className="thread-attachment-reveal" onClick={() => setRevealed(true)}>{t("Reveal attachment details")}</button>;
   return <p dir="auto" ref={message.attachment?.hasSpoiler ? focusDetails : undefined}
     tabIndex={message.attachment?.hasSpoiler ? -1 : undefined}>
-    {message.attachment?.name || message.mediaKind || "Attachment"}
+    {message.attachment?.name || message.mediaKind || t("Attachment")}
   </p>;
 }
 
 export function PinnedPanel({ client, thread, available, close }: {
   client: CoreClient; thread: ThreadKey; available: boolean; close: () => void;
 }) {
+  const { t, renderNotice, locale } = useLocale();
   const session = useMemo(() => pinnedPages(client, thread), [client, threadId(thread)]);
   const alive = useRef(false), dialog = useRef<HTMLDialogElement>(null);
   const [, render] = useState(0); const heading = useId();
@@ -41,23 +44,23 @@ export function PinnedPanel({ client, thread, available, close }: {
   useEffect(() => { if (!available) { session.invalidate(); render(value => value + 1); } }, [available, session]);
   return <dialog ref={dialog} className="message-action-dialog pinned-panel" aria-labelledby={heading}
     onCancel={event => { event.preventDefault(); close(); }}>
-    <h2 id={heading}>Pinned messages</h2>
-    {state.notice && <p role="status">{state.notice}</p>}
-    {state.busy && <p role="status">Loading pinned messages…</p>}
-    {!state.busy && state.loaded && !state.stale && !state.items.length && <p>No pinned messages were returned.</p>}
-    <ul className="pinned-preview-list" aria-label="Pinned message previews">{state.items.map(message => <li key={message.messageId}>
-      <div className="thread-secondary" dir="auto">{message.senderName || (message.direction === "out" ? "You" : "Message")}
-        {messageDate(message.sentAt) && ` · ${messageDate(message.sentAt)!.time}`}
-        {thread.topicId === null && message.topicId !== null && ` · Topic ${message.topicId}`}</div>
+    <h2 id={heading}>{t("Pinned messages")}</h2>
+    {state.notice && <p role="status">{renderNotice(state.notice)}</p>}
+    {state.busy && <p role="status">{t("Loading pinned messages…")}</p>}
+    {!state.busy && state.loaded && !state.stale && !state.items.length && <p>{t("No pinned messages were returned.")}</p>}
+    <ul className="pinned-preview-list" aria-label={t("Pinned message previews")}>{state.items.map(message => <li key={message.messageId}>
+      <div className="thread-secondary" dir="auto">{message.senderName || (message.direction === "out" ? t("You") : t("Message"))}
+        {messageDate(message.sentAt, locale) && ` · ${messageDate(message.sentAt, locale)!.time}`}
+        {thread.topicId === null && message.topicId !== null && ` · ${t("Topic {id}", { id: message.topicId })}`}</div>
       {message.text && <div dir="auto"><RichText text={message.text} entities={message.entities} /></div>}
       {(message.attachment || message.mediaKind) && <PinnedAttachment key={attachmentKey(thread, message)} message={message} />}
-      {!message.text && !message.attachment && !message.mediaKind && <p>Message {message.messageId}</p>}
+      {!message.text && !message.attachment && !message.mediaKind && <p>{t("Message {id}", { id: message.messageId })}</p>}
     </li>)}</ul>
-    {state.capped && <p>More pinned messages may exist. Refresh to start another review.</p>}
+    {state.capped && <p>{t("More pinned messages may exist. Refresh to start another review.")}</p>}
     <div className="message-action-buttons">
-      <button type="button" onClick={close}>Close panel</button>
-      <button type="button" disabled={state.busy || !available} onClick={() => void read(true)}>Refresh pinned messages</button>
-      {state.more && <button type="button" disabled={!state.canLoad || !available} onClick={() => void read(false)}>Load more pinned messages</button>}
+      <button type="button" onClick={close}>{t("Close panel")}</button>
+      <button type="button" disabled={state.busy || !available} onClick={() => void read(true)}>{t("Refresh pinned messages")}</button>
+      {state.more && <button type="button" disabled={!state.canLoad || !available} onClick={() => void read(false)}>{t("Load more pinned messages")}</button>}
     </div>
   </dialog>;
 }

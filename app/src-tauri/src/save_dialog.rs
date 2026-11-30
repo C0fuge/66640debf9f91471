@@ -3,7 +3,7 @@
 //! Request subscription/response semantics follow the first-party portal specifications:
 //! https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Request.html
 //! https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileChooser.html
-use ch_app::{OpenFileDialog, SaveDialog, SaveDialogCallback, SaveDialogError};
+use ch_app::{NativeDialogLocale, OpenFileDialog, SaveDialog, SaveDialogCallback, SaveDialogError};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -27,6 +27,7 @@ enum DialogKind { Save, Open }
 #[derive(Default)]
 pub(crate) struct PortalSaveDialog {
     busy: Arc<AtomicBool>,
+    locale: NativeDialogLocale,
 }
 
 // The callback is taken outside the lock. A spawn failure can still settle it exactly once.
@@ -64,6 +65,7 @@ impl OpenFileDialog for PortalSaveDialog {
 }
 
 impl PortalSaveDialog {
+    pub(crate) fn with_locale(locale: NativeDialogLocale) -> Self { Self { locale, ..Self::default() } }
     fn start(&self, kind: DialogKind, suggested_name: Option<String>, callback: SaveDialogCallback) {
         if self
             .busy
@@ -78,11 +80,12 @@ impl PortalSaveDialog {
             callback: Mutex::new(Some(callback)),
         });
         let worker = completion.clone();
+        let title = match kind { DialogKind::Save => self.locale.save_title(), DialogKind::Open => self.locale.open_title() };
         if std::thread::Builder::new()
             .name("file-portal".into())
             .spawn(move || {
                 let mut settled = true;
-                let result = choose_portal(kind, suggested_name.as_deref(), &mut settled);
+                let result = choose_portal(kind, suggested_name.as_deref(), title, &mut settled);
                 worker.finish(
                     if settled { result } else { Err(SaveDialogError::Uncertain) },
                     settled,
@@ -98,6 +101,7 @@ impl PortalSaveDialog {
 fn choose_portal(
     kind: DialogKind,
     suggested_name: Option<&str>,
+    title: &str,
     settled: &mut bool,
 ) -> Result<Option<PathBuf>, SaveDialogError> {
     let connection = Connection::session().map_err(|error| unavailable_at("session_connection", error))?;
@@ -141,15 +145,15 @@ fn choose_portal(
         ("handle_token", Value::from(token.as_str())),
         ("modal", Value::from(false)),
     ]);
-    let (method, title) = match kind {
+    let method = match kind {
         DialogKind::Save => {
             options.insert("current_name", Value::from(name.as_str()));
-            ("SaveFile", "Save a new copy")
+            "SaveFile"
         }
         DialogKind::Open => {
             options.insert("multiple", Value::from(false));
             options.insert("directory", Value::from(false));
-            ("OpenFile", "Choose a file")
+            "OpenFile"
         }
     };
     // From this point a transport error cannot prove the chooser disappeared. Keep
@@ -428,7 +432,7 @@ mod tests {
 
     #[test]
     fn busy_provider_rejects_without_starting_a_worker() {
-        let provider = PortalSaveDialog { busy: Arc::new(AtomicBool::new(true)) };
+        let provider = PortalSaveDialog { busy: Arc::new(AtomicBool::new(true)), ..PortalSaveDialog::default() };
         let (sender, receiver) = std::sync::mpsc::channel();
         provider.choose("example".into(), Box::new(move |result| { sender.send(result.is_err()).unwrap(); }));
         assert!(receiver.try_recv().unwrap());

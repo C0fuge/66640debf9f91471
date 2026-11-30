@@ -15,7 +15,7 @@ export function isReactionKey(value: unknown): value is OrdinaryReactionKey {
     : value.kind === "custom" && opaque(value.id));
 }
 export const reactionKeyId = (key: OrdinaryReactionKey) => JSON.stringify(key.kind === "emoji" ? [key.kind, key.emoji] : [key.kind, key.id]);
-export const reactionKeyLabel = (key: OrdinaryReactionKey) => key.kind === "emoji" ? key.emoji : `Custom emoji ${key.id}`;
+export const reactionKeyLabel = (key: OrdinaryReactionKey, custom: (id: string) => string = id => `Custom emoji ${id}`) => key.kind === "emoji" ? key.emoji : custom(key.id);
 export function isReactionItem(value: unknown): value is ReactionItem {
   return isObject(value) && isReactionKey(value.key) && (value.count === null || uint(value.count))
     && (value.mine === null || typeof value.mine === "boolean");

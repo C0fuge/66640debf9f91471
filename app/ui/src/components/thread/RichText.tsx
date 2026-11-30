@@ -1,3 +1,4 @@
+import { useLocale } from "../../i18n";
 import { toTree } from "@telegraf/entity";
 import { Fragment, useMemo, useState } from "react";
 import type { ReactNode } from "react";
@@ -76,17 +77,18 @@ function focusRevealedText(element: HTMLSpanElement | null) {
 }
 
 function Spoiler({ text, children }: { text: string; children: ReactNode }) {
+  const { t } = useLocale();
   const [revealed, setRevealed] = useState(false);
   if (revealed) return <span ref={focusRevealedText} tabIndex={-1}>{children}</span>;
-  return <button type="button" className="thread-spoiler" aria-label="Reveal spoiler" onClick={() => setRevealed(true)}>
+  return <button type="button" className="thread-spoiler" aria-label={t("Reveal spoiler")} onClick={() => setRevealed(true)}>
     <span aria-hidden="true">{text}</span>
   </button>;
 }
 
-function renderTree(tree: Tree): ReactNode {
+function renderTree(tree: Tree, quoteLabel: string): ReactNode {
   return tree.map((node, i) => {
     if (typeof node === "string") return node;
-    const children = renderTree(node.children);
+    const children = renderTree(node.children, quoteLabel);
     switch (node.type) {
       case "bold": return <strong key={i}>{children}</strong>;
       case "italic": return <em key={i}>{children}</em>;
@@ -96,7 +98,7 @@ function renderTree(tree: Tree): ReactNode {
       case "pre": return <pre key={i}><code>{children}</code></pre>;
       case "blockquote": return <blockquote key={i}>{children}</blockquote>;
       case "expandable_blockquote": return <details className="thread-quote" key={i}>
-        <summary aria-label="Quoted text" /><blockquote>{children}</blockquote>
+        <summary aria-label={quoteLabel} /><blockquote>{children}</blockquote>
       </details>;
       case "spoiler": return <Spoiler key={node.offset + ":" + node.text} text={node.text}>{children}</Spoiler>;
       case "url": case "text_link": case "mention": case "hashtag": case "cashtag":
@@ -108,5 +110,6 @@ function renderTree(tree: Tree): ReactNode {
 }
 
 export function RichText({ text, entities }: { text: string; entities: readonly TextEntity[] }) {
-  return useMemo(() => renderTree(messageTree(text, entities)), [text, entities]);
+  const { t } = useLocale();
+  return useMemo(() => renderTree(messageTree(text, entities), t("Quoted text")), [text, entities, t]);
 }

@@ -1,3 +1,4 @@
+import { useLocale } from "../../i18n";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import type { AccountSummary, AuthStep, CoreClient, PluginSummary } from "../../core";
@@ -19,6 +20,7 @@ export function supportsSignIn(plugin: PluginSummary | undefined) {
 }
 
 function Credential({ step, disabled, send }: { step: AuthStep; disabled: boolean; send: (value: string) => void }) {
+  const { t, renderNotice } = useLocale();
   const [value, setValue] = useState("");
   const id = useId();
   const [label, type] = inputs.get(step.kind)!;
@@ -28,13 +30,13 @@ function Credential({ step, disabled, send }: { step: AuthStep; disabled: boolea
     send(value);
     setValue("");
   }}>
-    <label className="account-field" htmlFor={id}>{label}
+    <label className="account-field" htmlFor={id}>{renderNotice(label)}
       <input id={id} type={type} value={value} placeholder={step.placeholder ?? undefined}
         autoFocus autoComplete="off" autoCapitalize="none" spellCheck={false} required
         minLength={step.minLength ?? undefined} maxLength={step.maxLength ?? undefined}
         disabled={disabled} onChange={e => setValue(e.target.value)} />
     </label>
-    <button className="account-primary" disabled={disabled || !value}>Continue</button>
+    <button className="account-primary" disabled={disabled || !value}>{t("Continue")}</button>
   </form>;
 }
 
@@ -52,6 +54,7 @@ function useExpired(at: number | null) {
 function AuthPanel({ client, accountId, methods, retry, close }: {
   client: CoreClient; accountId: string; methods: string[]; retry: () => void; close: () => void;
 }) {
+  const { t, renderNotice, formatDate } = useLocale();
   const [view, setView] = useState(initialAuth);
   const session = useRef<ReturnType<typeof openAuthSession> | null>(null);
   const [chosen, choose] = useState("");
@@ -72,38 +75,38 @@ function AuthPanel({ client, accountId, methods, retry, close }: {
     void session.current?.act(step, action);
   }
   const resend = step && !done && (step.canResend || expired && step.kind === "qr");
-  const methodPicker = <label className="account-field">Sign-in method<select disabled={view.busy} value={method}
+  const methodPicker = <label className="account-field">{t("Sign-in method")}<select disabled={view.busy} value={method}
     onChange={e => choose(e.target.value)}>
-    <option value="" disabled>Choose a method</option>
-    {methods.map(m => <option key={m} value={m}>{methodLabels.get(m) ?? m}</option>)}
+    <option value="" disabled>{t("Choose a method")}</option>
+    {methods.map(m => <option key={m} value={m}>{methodLabels.has(m) ? renderNotice(methodLabels.get(m)!) : m}</option>)}
   </select></label>;
   return <>
-    {view.error && <p className="account-error" role="alert">{view.error} {!view.ready && <button onClick={retry}>Retry</button>}</p>}
-    {!view.ready && !view.error && <p role="status">Loading sign-in…</p>}
+    {view.error && <p className="account-error" role="alert">{renderNotice(view.error)} {!view.ready && <button onClick={retry}>{t("Retry")}</button>}</p>}
+    {!view.ready && !view.error && <p role="status">{t("Loading sign-in…")}</p>}
     {view.ready && !step && <>
-      {view.awaiting && <p role="status">Waiting for the next sign-in step…</p>}
+      {view.awaiting && <p role="status">{t("Waiting for the next sign-in step…")}</p>}
       {methodPicker}
       <button className="account-primary" disabled={!method || view.busy}
-        onClick={() => act({ kind: "begin", method })}>{view.awaiting ? "Restart sign-in" : "Start sign-in"}</button>
+        onClick={() => act({ kind: "begin", method })}>{view.awaiting ? t("Restart sign-in") : t("Start sign-in")}</button>
     </>}
     {view.ready && step && !done && <>
       {step.title && <h3>{step.title}</h3>}
       {step.hint && <p>{step.hint}</p>}
       {step.error && <p role="alert" className="account-error">{step.error}</p>}
-      {at !== null && <p role="status">{expired ? "This step has expired." : <>Expires at <time dateTime={new Date(at).toISOString()}>{new Date(at).toLocaleTimeString()}</time></>}</p>}
+      {at !== null && <p role="status">{expired ? t("This step has expired.") : <>{t("Expires at")} <time dateTime={new Date(at).toISOString()}>{formatDate(at, { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</time></>}</p>}
       {inputs.has(step.kind) ? <Credential key={JSON.stringify([accountId, step.flow, step.stepId, step.kind])} step={step}
         disabled={view.busy || view.awaiting || expired} send={value => act({ kind: "submit", value })} />
         : step.kind === "qr" ? !expired && (step.data && new TextEncoder().encode(step.data).length <= 2953
-          ? <QRCodeSVG value={step.data} level="L" size={208} marginSize={4} className="account-qr" role="img" title="Scan to sign in" />
-          : <p role="alert">The platform did not provide a usable QR code.</p>)
-        : step.kind === "info" ? !step.hint && !step.title && <p>Waiting for confirmation from the platform.</p>
-        : <p role="alert">This version cannot display the “{step.kind}” sign-in step.</p>}
-      {view.awaiting && <p role="status">Waiting for the next sign-in step…</p>}
+          ? <QRCodeSVG value={step.data} level="L" size={208} marginSize={4} className="account-qr" role="img" title={t("Scan to sign in")} />
+          : <p role="alert">{t("The platform did not provide a usable QR code.")}</p>)
+        : step.kind === "info" ? !step.hint && !step.title && <p>{t("Waiting for confirmation from the platform.")}</p>
+        : <p role="alert">{t("This version cannot display the “{kind}” sign-in step.", { kind: step.kind })}</p>}
+      {view.awaiting && <p role="status">{t("Waiting for the next sign-in step…")}</p>}
       {resend && !methods.includes(startedMethod) && methods.length > 1 && methodPicker}
       <div className="account-auth-actions">{resend && <button disabled={view.busy || !method} onClick={() => act({ kind: "resend", method })}>
-        {step.kind === "qr" ? "Get new QR code" : "Resend code"}
+        {step.kind === "qr" ? t("Get new QR code") : t("Resend code")}
       </button>}
-      <button disabled={view.busy} onClick={() => act({ kind: "cancel" })}>Cancel sign-in</button></div>
+      <button disabled={view.busy} onClick={() => act({ kind: "cancel" })}>{t("Cancel sign-in")}</button></div>
     </>}
   </>;
 }
@@ -111,12 +114,13 @@ function AuthPanel({ client, accountId, methods, retry, close }: {
 export function SignIn({ client, account, plugin, close }: {
   client: CoreClient; account: AccountSummary; plugin: PluginSummary; close: () => void;
 }) {
+  const { t } = useLocale();
   const [attempt, setAttempt] = useState(0);
   const connected = account.state === "connected";
   useEffect(() => { if (connected) close(); }, [connected, close]);
-  return <AccountDialog title="Sign in" subtitle={account.label || account.accountId} close={close}>
+  return <AccountDialog title={t("Sign in")} subtitle={account.label || account.accountId} close={close}>
     {supportsSignIn(plugin) && account.phase === "running" ? <AuthPanel key={attempt} client={client} accountId={account.accountId}
       methods={plugin.authMethods.filter(m => m !== "none")} retry={() => setAttempt(n => n + 1)} close={close} />
-      : <p>Interactive sign-in is unavailable for this account.</p>}
+      : <p>{t("Interactive sign-in is unavailable for this account.")}</p>}
   </AccountDialog>;
 }

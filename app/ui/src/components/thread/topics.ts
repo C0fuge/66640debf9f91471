@@ -17,7 +17,7 @@ export function validTopic(value:unknown,parent:ThreadKey,topicId?:string):value
     &&(value.lastMessageAt===null||decimal(value.lastMessageAt,true))&&text(value.lastMessagePreview);
 }
 export function topicChat(parent:ChatSummary,topic:TopicSummary,checked:boolean):ChatSummary{
-  return {...parent,thread:topic.thread,title:topic.title||"Unnamed topic",pinned:topic.pinned,
+  return {...parent,thread:topic.thread,title:topic.title,pinned:topic.pinned,
     canPost:!checked||parent.canPost===false||topic.closed?false:parent.canPost,
     unreadCount:Number(BigInt(topic.unreadCount)>BigInt(Number.MAX_SAFE_INTEGER)?BigInt(Number.MAX_SAFE_INTEGER):BigInt(topic.unreadCount)),
     markedUnread:null,lastMessageAt:topic.lastMessageAt,lastMessagePreview:topic.lastMessagePreview,lastMessageKind:null};

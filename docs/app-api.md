@@ -424,3 +424,37 @@ parent. Unknown verification disables sending; parent denial/closed topic also
 disables it. Otherwise nullable parent canPost is retained. Existing full-thread
 text/reply/file drafts stay independent; selecting real topics uses ordinary
 History/composer. Opening picker issues no receipt/typing/draft sync or icon IO.
+
+## Global appearance and language preferences
+
+[ADR0031](adr/0031-global-appearance-and-locale.md) adds exactly two operations,
+bringing `CoreOperations` to45: `getAppPreferences({})` and
+`saveAppPreferences({expectedRevision,preferences})`. Both return
+`{revision,preferences}`. Revision is a canonical u64 decimal string, never a JS
+number. Preferences has exactly five required fields: `theme` (`dark` or `light`),
+`accent` (six-digit RGB), nullable `incomingBubble`, nullable `outgoingBubble`, and
+`locale` (`en` or `ru`). Colours normalize to lowercase `#rrggbb`. Unknown fields,
+missing nullable fields, invalid values and revision overflow fail.
+
+The global settings key `app.preferences.v1` stores a versioned document below1KiB.
+An absent row reads revision0/dark/#9dd6c4/null/null/en without writing. Invalid or
+future-version data is preserved and blocks Save until an authoritative read.
+Save compares the expected revision and changes only that settings key in one
+transaction, preserving unrelated settings and accounts. One actual save and four
+reads may be admitted; caller loss does not release an active worker. Shutdown
+drains actual work before closing Core. No account or plugin capability is needed.
+
+A committed save emits only `{kind:"preferences"}`. It is not an account, history
+or lifecycle invalidation. Subscribe before reading. Keep local preview/draft and
+committed values separate; a lost reply requires an actual reread, never an
+automatic replay. A concurrent update retains the draft and requires review. Cancel
+restores the latest committed value; Restore defaults only edits the draft until
+explicit Save. Preferences remain available with zero accounts and offline.
+
+Theme tokens keep surfaces, canvas, avatars and both bubble fills independent of
+accent changes. Bubble overrides affect their respective direction; both message
+directions remain left-aligned. Foregrounds follow actual fill contrast. The
+complete typed RU/EN catalog changes application-owned controls, notices and dates;
+user/platform/schema content stays literal. Changes preserve selected topic,
+text/reply/file drafts and pending operations. Native Open/Save titles follow the
+committed locale, with no new renderer paths, locale arguments or IO authority.

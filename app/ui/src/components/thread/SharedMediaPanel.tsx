@@ -1,3 +1,4 @@
+import { useLocale } from "../../i18n";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AccountSummary, CoreClient, MediaSearchKind, PinnedPreview, PluginSummary, ThreadKey } from "../../core";
 import { attachmentFacts } from "./AttachmentSummary";
@@ -9,19 +10,21 @@ import { threadId } from "./shared";
 const labels: Record<MediaSearchKind, string> = {photo:"Photos", video:"Videos", music:"Music", voice:"Voice messages",
   document:"Documents", link:"Links", gif:"GIFs", round:"Video notes"};
 function PreviewAttachment({message}: {message:PinnedPreview}) {
+  const { t, renderNotice, locale } = useLocale();
   const [revealed,setRevealed]=useState(false),attachment=message.attachment;
   if (attachment?.hasSpoiler && !revealed) return <button type="button" className="thread-attachment-reveal"
-    onClick={()=>setRevealed(true)}>Reveal attachment details</button>;
+    onClick={()=>setRevealed(true)}>{t("Reveal attachment details")}</button>;
   return <div className="thread-attachment" dir="auto" tabIndex={attachment?.hasSpoiler ? -1 : undefined}
     ref={attachment?.hasSpoiler ? element => element?.focus({preventScroll:true}) : undefined}>
-    <strong>{attachment?.name || (message.mediaKind && Object.hasOwn(labels,message.mediaKind) ? labels[message.mediaKind as MediaSearchKind] : "Attachment")}</strong>
-    {attachment && <span className="thread-attachment-facts">{attachmentFacts(attachment).join(" · ")}</span>}
+    <strong>{attachment?.name || (message.mediaKind && Object.hasOwn(labels,message.mediaKind) ? renderNotice(labels[message.mediaKind as MediaSearchKind]) : t("Attachment"))}</strong>
+    {attachment && <span className="thread-attachment-facts">{attachmentFacts(attachment, locale).join(" · ")}</span>}
   </div>;
 }
 export function SharedMediaPanel({client, thread, account, plugin, title, available, close}: {
   client:CoreClient;thread:ThreadKey;account?:AccountSummary|null;plugin?:PluginSummary|null;title:string|null;
   available:boolean;close:()=>void;
 }) {
+  const { t, renderNotice, locale } = useLocale();
   const kinds=mediaKinds(plugin), kindsKey=kinds.join(",");
   const [kind,setKind]=useState<MediaSearchKind>(kinds[0]??"photo"),[query,setQuery]=useState("");
   const [,render]=useState(0),heading=useId(),filterId=useId(),queryId=useId();
@@ -47,32 +50,32 @@ export function SharedMediaPanel({client, thread, account, plugin, title, availa
   const disabled=!eligible||!watching?.watching||state.busy;
   return <dialog ref={dialog} className="message-action-dialog shared-media-panel" aria-labelledby={heading}
     onCancel={event=>{event.preventDefault();close();}}>
-    <h2 id={heading}>Shared media</h2>
-    <p className="thread-secondary" dir="auto">{account?.label||"Selected account"} · {plugin?.name||"Messenger"} · {title||"Conversation"}</p>
+    <h2 id={heading}>{t("Shared media")}</h2>
+    <p className="thread-secondary" dir="auto">{account?.label||t("Selected account")} · {plugin?.name||t("Messenger")} · {title||t("Conversation")}</p>
     <form className="shared-media-filters" onSubmit={event=>{event.preventDefault();if(!disabled)void currentWatch?.read(true);}}>
-      <label htmlFor={filterId}>Media type</label><select id={filterId} value={kind} disabled={!kinds.length}
-        onChange={event=>configure(event.target.value as MediaSearchKind,query)}>{kinds.map(value=><option key={value} value={value}>{labels[value]}</option>)}</select>
-      <label htmlFor={queryId}>Search shared media</label><input id={queryId} value={query} onChange={event=>configure(kind,event.target.value)} />
-      {!queryValid(query) && <p role="status">Use a shorter search query.</p>}
-      <button type="submit" disabled={disabled}>Search media</button>
+      <label htmlFor={filterId}>{t("Media type")}</label><select id={filterId} value={kind} disabled={!kinds.length}
+        onChange={event=>configure(event.target.value as MediaSearchKind,query)}>{kinds.map(value=><option key={value} value={value}>{renderNotice(labels[value])}</option>)}</select>
+      <label htmlFor={queryId}>{t("Search shared media")}</label><input id={queryId} value={query} onChange={event=>configure(kind,event.target.value)} />
+      {!queryValid(query) && <p role="status">{t("Use a shorter search query.")}</p>}
+      <button type="submit" disabled={disabled}>{t("Search media")}</button>
     </form>
-    {!watching?.watching&&!watching?.failed&&<p role="status">Watching account changes…</p>}
-    {watching?.failed&&<p role="status">Could not watch account changes. Close and reopen shared media.</p>}
-    {state.busy&&<p role="status">Searching shared media…</p>}
-    {state.notice&&!watching?.failed&&<p role="status">{state.notice}</p>}
-    {!state.busy&&!state.loaded&&!state.notice&&<p>Choose a media type and search.</p>}
-    {!state.busy&&state.loaded&&!state.stale&&!state.items.length&&<p>No shared media was returned.</p>}
-    <ul className="pinned-preview-list" aria-label="Shared media previews">{state.items.map(message=><li key={message.messageId}>
-      <div className="thread-secondary" dir="auto">{message.senderName||(message.direction==="out"?"You":"Message")}
-        {messageDate(message.sentAt)&&` · ${messageDate(message.sentAt)!.time}`}</div>
+    {!watching?.watching&&!watching?.failed&&<p role="status">{t("Watching account changes…")}</p>}
+    {watching?.failed&&<p role="status">{t("Could not watch account changes. Close and reopen shared media.")}</p>}
+    {state.busy&&<p role="status">{t("Searching shared media…")}</p>}
+    {state.notice&&!watching?.failed&&<p role="status">{renderNotice(state.notice)}</p>}
+    {!state.busy&&!state.loaded&&!state.notice&&<p>{t("Choose a media type and search.")}</p>}
+    {!state.busy&&state.loaded&&!state.stale&&!state.items.length&&<p>{t("No shared media was returned.")}</p>}
+    <ul className="pinned-preview-list" aria-label={t("Shared media previews")}>{state.items.map(message=><li key={message.messageId}>
+      <div className="thread-secondary" dir="auto">{message.senderName||(message.direction==="out"?t("You"):t("Message"))}
+        {messageDate(message.sentAt, locale)&&` · ${messageDate(message.sentAt, locale)!.time}`}</div>
       {message.text&&<div dir="auto"><RichText key={JSON.stringify([state.generation,threadId(thread),message.messageId,message.text,message.entities])} text={message.text} entities={message.entities}/></div>}
       {(message.attachment||message.mediaKind)&&<PreviewAttachment key={JSON.stringify([state.generation,threadId(thread),message.messageId,message.attachment,message.mediaKind])} message={message}/>}
-      {!message.text&&!message.attachment&&!message.mediaKind&&<p>No text preview</p>}
+      {!message.text&&!message.attachment&&!message.mediaKind&&<p>{t("No text preview")}</p>}
     </li>)}</ul>
-    {state.loaded&&!state.stale&&!state.more&&<p>End of shared media results.</p>}
-    {state.capped&&<p>More results may exist. Refresh to start another review.</p>}
-    <div className="message-action-buttons"><button type="button" onClick={close}>Close shared media</button>
-      <button type="button" disabled={disabled} onClick={()=>void currentWatch?.read(true)}>Refresh shared media</button>
-      {state.more&&<button type="button" disabled={disabled||!state.canLoad} onClick={()=>void currentWatch?.read(false)}>Load more media</button>}</div>
+    {state.loaded&&!state.stale&&!state.more&&<p>{t("End of shared media results.")}</p>}
+    {state.capped&&<p>{t("More results may exist. Refresh to start another review.")}</p>}
+    <div className="message-action-buttons"><button type="button" onClick={close}>{t("Close shared media")}</button>
+      <button type="button" disabled={disabled} onClick={()=>void currentWatch?.read(true)}>{t("Refresh shared media")}</button>
+      {state.more&&<button type="button" disabled={disabled||!state.canLoad} onClick={()=>void currentWatch?.read(false)}>{t("Load more media")}</button>}</div>
   </dialog>;
 }

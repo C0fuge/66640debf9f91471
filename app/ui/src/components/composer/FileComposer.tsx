@@ -1,3 +1,4 @@
+import { useLocale, translate, type Locale } from "../../i18n";
 import { useRef, useState } from "react";
 import type { ChatSummary, CoreClient, FileStage, FileStagePage, Inventory } from "../../core";
 import { failureText, threadId } from "../thread/shared";
@@ -8,13 +9,16 @@ import { changeFile, fileAccess, fileAction, fileDraft, fileInProgress, isFileSt
 const labels: Record<FileStage["state"], string> = { choosing: "Choosing file…", copying: "Copying file…", ready: "Ready to send",
   verifying: "Checking saved file…", enqueuing: "Adding to outbox…", enqueued: "Added to outbox", admissionUnknown: "Admission unconfirmed",
   cancelling: "Cancelling…", cancelled: "Cancelled", failed: "File preparation failed" };
-function size(n: string | null) { return n === null ? "Size unknown" : `${BigInt(n).toLocaleString()} bytes`; }
+function size(n: string | null, locale: Locale) {
+  return n === null ? translate(locale, "Size unknown") : translate(locale, "{count} bytes", { count: new Intl.NumberFormat(locale === "ru" ? "ru-RU" : "en-US").format(BigInt(n)) });
+}
 type Access = ReturnType<typeof fileAccess>;
 
 function StageRow({ client, stage, access, restricted, busy, mutate }: {
   client: CoreClient; stage: FileStage; access: Access; restricted: boolean; busy: boolean;
   mutate: (stage: FileStage, kind: "send" | "cancel", intent?: FileSend) => void;
 }) {
+  const { t, renderNotice, locale } = useLocale();
   const [draft, setDraft] = useState(() => fileDraft(client, stage));
   const action = fileAction(client, stage);
   const [draftError, setDraftError] = useState<string | null>(null);
@@ -30,29 +34,30 @@ function StageRow({ client, stage, access, restricted, busy, mutate }: {
   const canCancel = ["choosing", "copying", "ready", "verifying"].includes(stage.state) && !action?.pending && action?.kind !== "cancel";
   const notice = stageNotice(stage);
   return <li className="composer-file-stage">
-    <div className="composer-outbox-row"><strong>{stage.name ?? "Selected file"}</strong><span>{labels[stage.state]}</span></div>
-    {stage.bytes !== null && <div className="composer-file-meta">{size(stage.bytes)}
-      {stage.format !== null && <span> · {stage.format === "other" ? "File" : `${stage.format.toUpperCase()} header`}</span>}</div>}
-    {stage.state === "copying" && <div className="composer-status">{stage.copiedBytes === null ? "Copy progress unavailable." : `Copied ${size(stage.copiedBytes)}${stage.bytes === null ? "" : ` of ${size(stage.bytes)}`}`}</div>}
-    {notice && <div className="composer-warning" role="status">{notice}</div>}
+    <div className="composer-outbox-row"><strong>{stage.name ?? t("Selected file")}</strong><span>{renderNotice(labels[stage.state])}</span></div>
+    {stage.bytes !== null && <div className="composer-file-meta">{size(stage.bytes, locale)}
+      {stage.format !== null && <span> · {stage.format === "other" ? t("File") : t("{format} header", { format: stage.format.toUpperCase() })}</span>}</div>}
+    {stage.state === "copying" && <div className="composer-status">{stage.copiedBytes === null ? t("Copy progress unavailable.") : stage.bytes === null ? t("Copied {done}", { done: size(stage.copiedBytes, locale) }) : t("Copied {done} of {total}", { done: size(stage.copiedBytes, locale), total: size(stage.bytes, locale) })}</div>}
+    {notice && <div className="composer-warning" role="status">{renderNotice(notice)}</div>}
     {action && !action.pending && <div className="composer-warning" role="status">
-      The {action.kind === "send" ? "send" : "cancel"} request could not be confirmed. Reload file status; it will not be repeated automatically.
+      {action.kind === "send" ? t("The send request could not be confirmed. Reload file status; it will not be repeated automatically.") : t("The cancel request could not be confirmed. Reload file status; it will not be repeated automatically.")}
     </div>}
-    {draftError && <div className="composer-warning" role="alert">{draftError}</div>}
+    {draftError && <div className="composer-warning" role="alert">{renderNotice(draftError)}</div>}
     {stage.state === "ready" && <div className="composer-file-review">
-      <label>File caption<textarea rows={2} aria-label="File caption" value={draft.caption} readOnly={!editable}
+      <label>{t("File caption")}<textarea rows={2} aria-label={t("File caption")} value={draft.caption} readOnly={!editable}
         onChange={e => update({ caption: e.target.value })} /></label>
-      {!validCaption(draft.caption) && <span role="status">Caption is too long (up to 1,024 characters).</span>}
-      {(access.asFile || draft.asFile) && <label><input type="checkbox" checked={draft.asFile} disabled={!editable} onChange={e => update({ asFile: e.target.checked })} /> Send as file</label>}
-      {(access.spoiler || draft.spoiler) && <label><input type="checkbox" checked={draft.spoiler} disabled={!editable} onChange={e => update({ spoiler: e.target.checked })} /> Spoiler</label>}
-      {tooLarge && <span role="status">This file exceeds the current account limit.</span>}
-      <button type="button" disabled={!send} onClick={() => mutate(stage, "send", { ...draft })}>Send file</button>
+      {!validCaption(draft.caption) && <span role="status">{t("Caption is too long (up to 1,024 characters).")}</span>}
+      {(access.asFile || draft.asFile) && <label><input type="checkbox" checked={draft.asFile} disabled={!editable} onChange={e => update({ asFile: e.target.checked })} /> {t("Send as file")}</label>}
+      {(access.spoiler || draft.spoiler) && <label><input type="checkbox" checked={draft.spoiler} disabled={!editable} onChange={e => update({ spoiler: e.target.checked })} /> {t("Spoiler")}</label>}
+      {tooLarge && <span role="status">{t("This file exceeds the current account limit.")}</span>}
+      <button type="button" disabled={!send} onClick={() => mutate(stage, "send", { ...draft })}>{t("Send file")}</button>
     </div>}
-    {canCancel && <button type="button" disabled={busy} onClick={() => mutate(stage, "cancel")}>{stage.state === "ready" ? "Remove unsent file" : "Cancel file preparation"}</button>}
+    {canCancel && <button type="button" disabled={busy} onClick={() => mutate(stage, "cancel")}>{stage.state === "ready" ? t("Remove unsent file") : t("Cancel file preparation")}</button>}
   </li>;
 }
 
 export function FileComposer({ client, chat }: { client: CoreClient; chat: ChatSummary }) {
+  const { t, renderNotice, formatNumber } = useLocale();
   const [inventory, setInventory] = useState<Inventory | null>(null);
   const [page, setPage] = useState<FileStagePage | null>(null);
   const [open, setOpen] = useState(false);
@@ -106,26 +111,26 @@ export function FileComposer({ client, chat }: { client: CoreClient; chat: ChatS
   function move(next: string | null) { cursor.current = next; reads.reload(); }
   return <div className="composer-files" data-thread={threadId(thread)}>
     <div className="composer-file-toolbar">
-      <button type="button" disabled={!choose} onClick={begin}>Choose file</button>
-      <button type="button" className="composer-disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>Files{page?.items.length ? ` · ${page.items.length}` : ""} {open ? "▴" : "▾"}</button>
+      <button type="button" disabled={!choose} onClick={begin}>{t("Choose file")}</button>
+      <button type="button" className="composer-disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>{t("Files")}{page?.items.length ? ` · ${formatNumber(page.items.length)}` : ""} {open ? "▴" : "▾"}</button>
     </div>
-    {open && <div className="composer-file-panel" aria-label="Files for this conversation">
-      <p className="composer-file-meta">Choose a file, review it, then send. Each account can hold up to 16 temporary files. Copies with uncertain delivery are kept.</p>
-      {!access.canChoose && <p className="composer-status">File selection is available in the desktop app.</p>}
-      {page && page.remainingRequestKeys === 0 && <p className="composer-status">The selection limit for this app session was reached.</p>}
+    {open && <div className="composer-file-panel" aria-label={t("Files for this conversation")}>
+      <p className="composer-file-meta">{t("Choose a file, review it, then send. Each account can hold up to 16 temporary files. Copies with uncertain delivery are kept.")}</p>
+      {!access.canChoose && <p className="composer-status">{t("File selection is available in the desktop app.")}</p>}
+      {page && page.remainingRequestKeys === 0 && <p className="composer-status">{t("The selection limit for this app session was reached.")}</p>}
       {starts.map(intent => <div key={intent.requestKey} className="composer-warning" role="status">
-        {intent.pending ? "Waiting for the selection request…" : "Selection could not be confirmed. Reload to find the original request; choosing again may open another dialog."}
-        {page && intent.sessionId !== page.sessionId && !intent.pending && <button type="button" onClick={() => { reviewOldFileIntent(client, intent, page.sessionId); changed(n => n + 1); }}>Review complete; allow a new selection</button>}
+        {intent.pending ? t("Waiting for the selection request…") : t("Selection could not be confirmed. Reload to find the original request; choosing again may open another dialog.")}
+        {page && intent.sessionId !== page.sessionId && !intent.pending && <button type="button" onClick={() => { reviewOldFileIntent(client, intent, page.sessionId); changed(n => n + 1); }}>{t("Review complete; allow a new selection")}</button>}
       </div>)}
       <ul className="composer-file-list">{page?.items.map(stage => <StageRow key={JSON.stringify([stage.sessionId, stage.stageId])}
         client={client} stage={stage} access={access} restricted={chat.canPost === false} busy={reads.busy || !reads.subscribed} mutate={mutate} />)}</ul>
-      {page?.items.length === 0 && !starts.length && <p className="composer-status">No prepared files for this conversation.</p>}
+      {page?.items.length === 0 && !starts.length && <p className="composer-status">{t("No prepared files for this conversation.")}</p>}
       <div className="composer-file-toolbar">
-        <button type="button" disabled={reads.busy} onClick={reads.reload}>Reload file status</button>
-        {cursor.current !== null && <button type="button" disabled={reads.busy} onClick={() => move(null)}>Newest files</button>}
-        {page?.nextCursor && <button type="button" disabled={reads.busy} onClick={() => move(page.nextCursor)}>Older files</button>}
+        <button type="button" disabled={reads.busy} onClick={reads.reload}>{t("Reload file status")}</button>
+        {cursor.current !== null && <button type="button" disabled={reads.busy} onClick={() => move(null)}>{t("Newest files")}</button>}
+        {page?.nextCursor && <button type="button" disabled={reads.busy} onClick={() => move(page.nextCursor)}>{t("Older files")}</button>}
       </div>
-      {(reads.error || notice) && <p className="composer-status" role="status">{reads.error || notice}</p>}
+      {(reads.error || notice) && <p className="composer-status" role="status">{renderNotice(reads.error || notice)}</p>}
     </div>}
   </div>;
 }

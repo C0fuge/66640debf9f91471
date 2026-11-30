@@ -1,3 +1,4 @@
+import { useLocale } from "../../i18n";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AccountSummary, CoreClient, PluginSummary, ProfileSummary } from "../../core";
 import { profileRead, watchProfile, type ProfileTarget } from "./profileRead";
@@ -11,28 +12,30 @@ const statuses: Record<string, string> = {
   online: "Online", offline: "Offline", recently: "Recently", within_week: "Within a week",
   within_month: "Within a month", long_ago: "A long time ago", hidden: "Hidden",
 };
-function observedTime(value: string | null | undefined) {
+function observedTime(value: string | null | undefined, format: (date: Date) => string, unknown: string) {
   if (value === null || value === undefined) return null;
   const number = Number(value), time = new Date(number);
-  return Number.isSafeInteger(number) && !Number.isNaN(time.getTime()) ? time.toLocaleString() : "Time unavailable";
+  return Number.isSafeInteger(number) && !Number.isNaN(time.getTime()) ? format(time) : unknown;
 }
 function Observations({ profile: p }: { profile: ProfileSummary }) {
+  const { t, renderNotice, formatDate, formatNumber } = useLocale();
   const fields: [string, string | boolean | null][] = [
     ["First name", p.firstName], ["Last name", p.lastName], ["Username", p.username], ["Phone", p.phone],
     ["Bio", p.bio], ["Birthday", p.birthday], ["Blocked", p.isBlocked], ["Contact", p.isContact],
-    ["Premium", p.isPremium], ["Common chats", p.commonChatsCount],
-    ["Status", p.status ? (Object.hasOwn(statuses, p.status.state) ? statuses[p.status.state] : "Unknown status") : null],
-    ["Last seen", observedTime(p.status?.lastSeenAt)], ["Online until", observedTime(p.status?.until)],
+    ["Premium", p.isPremium], ["Common chats", p.commonChatsCount === null ? null : formatNumber(BigInt(p.commonChatsCount))],
+    ["Status", p.status ? (Object.hasOwn(statuses, p.status.state) ? renderNotice(statuses[p.status.state]) : t("Unknown status")) : null],
+    ["Last seen", observedTime(p.status?.lastSeenAt, date => formatDate(date, { dateStyle: "medium", timeStyle: "short" }), t("Time unavailable"))], ["Online until", observedTime(p.status?.until, date => formatDate(date, { dateStyle: "medium", timeStyle: "short" }), t("Time unavailable"))],
   ];
-  return <><h3 dir="auto">{p.displayName || "Name unavailable"}</h3>
+  return <><h3 dir="auto">{p.displayName || t("Name unavailable")}</h3>
     <dl className="profile-fields">{fields.filter(([, value]) => value !== null).map(([label, value]) =>
-      <div key={label}><dt>{label}</dt><dd dir="auto">{typeof value === "boolean" ? value ? "Yes" : "No" : value}</dd></div>)}</dl></>;
+      <div key={label}><dt>{renderNotice(label)}</dt><dd dir="auto">{typeof value === "boolean" ? value ? t("Yes") : t("No") : value}</dd></div>)}</dl></>;
 }
 
 export function ProfileCard({ client, target, account, plugin, available, close }: {
   client: CoreClient; target: ProfileTarget; account?: AccountSummary | null; plugin?: PluginSummary | null;
   available: boolean; close: () => void;
 }) {
+  const { t, renderNotice } = useLocale();
   const targetKey = JSON.stringify(target);
   const session = useMemo(() => profileRead(client, target), [client, targetKey]);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -52,16 +55,16 @@ export function ProfileCard({ client, target, account, plugin, available, close 
   }, [session]);
   return <dialog ref={dialog} className="account-dialog profile-card" aria-labelledby={heading}
     onCancel={event => { event.preventDefault(); close(); }}>
-    <header><h2 id={heading}>{target.kind === "own" ? "My profile" : "User profile"}</h2></header>
+    <header><h2 id={heading}>{target.kind === "own" ? t("My profile") : t("User profile")}</h2></header>
     <div className="account-dialog-body">
-      <p className="profile-context" dir="auto">{account?.label || "Selected account"} · {plugin?.name || "Messenger"}</p>
-      {!watching?.watching && !watching?.failed && <p role="status">Watching account changes…</p>}
-      {watching?.failed && <p role="status">Could not watch account changes. Close and reopen the profile.</p>}
-      {state.busy && <p role="status">Loading profile…</p>}
-      {state.notice && !watching?.failed && <p role="status">{state.notice}</p>}
+      <p className="profile-context" dir="auto">{account?.label || t("Selected account")} · {plugin?.name || t("Messenger")}</p>
+      {!watching?.watching && !watching?.failed && <p role="status">{t("Watching account changes…")}</p>}
+      {watching?.failed && <p role="status">{t("Could not watch account changes. Close and reopen the profile.")}</p>}
+      {state.busy && <p role="status">{t("Loading profile…")}</p>}
+      {state.notice && !watching?.failed && <p role="status">{renderNotice(state.notice)}</p>}
       {state.value && available && watching?.watching && <Observations profile={state.value.profile} />}
     </div>
-    <footer><button type="button" onClick={close}>Close profile</button>
-      <button type="button" disabled={!available || !watching?.watching || state.busy} onClick={() => void currentWatch?.read()}>Refresh profile</button></footer>
+    <footer><button type="button" onClick={close}>{t("Close profile")}</button>
+      <button type="button" disabled={!available || !watching?.watching || state.busy} onClick={() => void currentWatch?.read()}>{t("Refresh profile")}</button></footer>
   </dialog>;
 }

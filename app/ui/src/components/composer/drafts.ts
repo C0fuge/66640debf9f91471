@@ -4,7 +4,7 @@ import { outcomeUnknown } from "../thread/actions";
 import { notifyLocalHistory } from "../thread/historySignal";
 
 interface Draft {
-  reply: (ReplySelection & { preview: string }) | null;
+  reply: (ReplySelection & { preview: string; previewLabel?: "Message" | null }) | null;
   revision: number;
   text: string;
   pending: boolean;
@@ -36,7 +36,8 @@ export function replySelection(thread: ThreadKey, message: Message, context: Rep
     || message.deleted || message.messageId.startsWith("local:") || !message.messageId
     || !/^[1-9]\d{0,18}$/.test(message.rowKey) || ["sending", "failed"].includes(message.delivery ?? "")) return null;
   return { messageId: message.messageId, rowKey: message.rowKey, ownerContext: context,
-    preview: (message.text || message.mediaKind || "Message").slice(0, 180) };
+    preview: (message.text || message.mediaKind || "Message").slice(0, 180),
+    previewLabel: !message.text && !message.mediaKind ? "Message" as const : null };
 }
 
 const stores = new WeakMap<CoreClient, Map<string, DraftEntry>>();

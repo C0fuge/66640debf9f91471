@@ -8,6 +8,8 @@ mod chat_flags;
 mod text_admission;
 mod replies;
 mod pinned;
+mod preferences;
+pub use preferences::NativeDialogLocale;
 mod cache_file;
 mod save_file;
 mod media;
@@ -57,6 +59,7 @@ pub struct App {
     chat_flags: Arc<chat_flags::Service>,
     text_admissions: Arc<text_admission::Service>,
     pinned:Arc<pinned::Service>,
+    preferences:Arc<preferences::Service>,
     history: History,
     search: Search,
     db: Arc<Mutex<ch_db::Db>>,
@@ -172,6 +175,10 @@ impl App {
         let chat_flags = Arc::new(chat_flags::Service::new()?);
         let text_admissions = text_admission::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone(), directory.clone());
         let pinned=pinned::Service::new(core.clone(),db.clone(),directory.clone());
+        let preferences=preferences::Service::new(core.clone(),db.clone(),directory.clone(),changes.clone());
+        // Corrupt/future appearance data must not prevent opening the application.
+        // The authoritative UI read still fails; native titles retain safe EN defaults.
+        let _=preferences.get().await;
         let pump = tokio::spawn(events::pump(
             core.subscribe(),
             outbox.subscribe(),
@@ -186,6 +193,7 @@ impl App {
             core,
             text_admissions,
             pinned,
+            preferences,
             ingress,
             media,
             reactions,
@@ -246,7 +254,9 @@ impl App {
             self.history.close();
             self.text_admissions.close();
             self.pinned.close();
+            self.preferences.close();
             let pinned=self.pinned.clone();
+            let preferences=self.preferences.clone();
             let text_admissions = self.text_admissions.clone();
             let chat_flags = self.chat_flags.clone();
             let history = self.history.clone();
@@ -259,6 +269,7 @@ impl App {
                 ingress.drain().await;
                 text_admissions.drain().await;
                 pinned.drain().await;
+                preferences.drain().await;
                 history.drain().await;
                 outbox.shutdown().await;
                 core.shutdown().await;

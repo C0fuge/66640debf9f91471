@@ -54,7 +54,7 @@ try {
   await page.keyboard.press("Control+k");
   assert.equal(await password.evaluate(el => el === document.activeElement), true);
   await page.keyboard.press("Escape");
-  await button("Beta, Fixture, auth_required").click();
+  await button("Beta, Fixture, sign-in required").click();
   await button("Sign in").click();
   await page.getByLabel("Sign-in method").selectOption("qr");
   await button("Start sign-in").click();
@@ -67,7 +67,7 @@ try {
   await page.getByLabel("Account label").fill("Gamma");
   await dialog.getByRole("button", { name: "Add account", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
-  assert.equal(await button("Gamma, Fixture, auth_required").getAttribute("aria-pressed"), "true");
+  assert.equal(await button("Gamma, Fixture, sign-in required").getAttribute("aria-pressed"), "true");
   assert.deepEqual(errors, []);
   console.log("Account dialogs passed Chromium checks.");
 } finally {

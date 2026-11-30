@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, LogIn, MessagesSquare, PanelsTopLeft, Plus, Settings, UserRound } from "lucide-react";
-import type { AccountSummary, ChatSummary, CoreClient, TopicSummary } from "./core";
+import type { AccountSummary, ChatSummary, CoreChange, CoreClient, TopicSummary } from "./core";
 import { ChatListPane, initials } from "./components/ChatListPane";
 import { ThreadPane } from "./components/ThreadPane";
 import { Composer } from "./components/Composer";
@@ -11,10 +11,13 @@ import { ProfileCard, profileAvailable } from "./components/profiles/ProfileCard
 import { TopicPicker } from "./components/thread/TopicPicker";
 import { topicChat, validTopic, watchSelectedTopic } from "./components/thread/topics";
 import { failureCode, threadId } from "./components/thread/shared";
+import { useLocale,type MessageKey } from "./i18n";
+import { PreferencesProvider,useAppPreferences } from "./preferences/PreferencesProvider";
+import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
 type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile"; id: string };
-const anyChange = () => true;
+const anyChange = (change: CoreChange) => change.kind !== "preferences";
 
 function accountStatus(account: AccountSummary) {
   if (!account.enabled) return "Disabled";
@@ -27,7 +30,14 @@ function pluginColor(color: string | null | undefined) {
   return color && /^#[\da-f]{6}$/i.test(color) ? color : undefined;
 }
 
-export function App({ client, missingToken = false }: { client: CoreClient; missingToken?: boolean }) {
+export function App(props: {client:CoreClient;missingToken?:boolean}) {
+  return <PreferencesProvider client={props.client}><Application {...props}/></PreferencesProvider>;
+}
+const statusKeys:Record<string,MessageKey>={Disabled:"Disabled",Reconnecting:"Reconnecting",connected:"connected",connecting:"connecting",disconnected:"disconnected",
+  auth_required:"auth_required",unavailable:"unavailable",error:"error",stopped:"stopped",starting:"starting",stopping:"stopping",running:"running"};
+function Application({ client, missingToken = false }: { client: CoreClient; missingToken?: boolean }) {
+  const {t,renderNotice}=useLocale();const {store:preferences}=useAppPreferences();
+  const statusLabel=(value:string)=>t(Object.hasOwn(statusKeys,value)?statusKeys[value]:"Status unavailable");
   const [storageUnavailable, setStorageUnavailable] = useState(false);
   const failed = useCallback((cause: unknown) => {
     if (cause !== null && typeof cause === "object" && "code" in cause && cause.code === "unavailable"
@@ -105,30 +115,31 @@ export function App({ client, missingToken = false }: { client: CoreClient; miss
   }, []);
 
   if (storageUnavailable) return <main className="hub">
-    <header className="app-bar"><div className="app-name"><MessagesSquare size={23} aria-hidden="true" />Contact Hub</div></header>
+    <header className="app-bar"><div className="app-name"><MessagesSquare size={23} aria-hidden="true" />{t("Contact Hub")}</div></header>
     <section className="storage-failure" role="alert">
-      <h1>Storage is unavailable</h1>
-      <p>Contact Hub stopped after a storage error. Close and reopen the app to continue.</p>
-      <p>Files will not be sent again automatically.</p>
+      <h1>{t("Storage is unavailable")}</h1>
+      <p>{t("Contact Hub stopped after a storage error. Close and reopen the app to continue.")}</p>
+      <p>{t("Files will not be sent again automatically.")}</p>
     </section>
   </main>;
 
   return <main className="hub" data-thread-open={!!chat && showThread}>
     <header className="app-bar">
-      <div className="app-name"><MessagesSquare size={23} aria-hidden="true" />Contact Hub</div>
-      {account && <div className="bar-status" role="status"><span className="status-dot" data-online={!error && status.toLowerCase() === "connected"} />{error ? "Core offline" : status}</div>}
+      <div className="app-name"><MessagesSquare size={23} aria-hidden="true" />{t("Contact Hub")}</div>
+      <div className="app-bar-tools">{account && <div className="bar-status" role="status"><span className="status-dot" data-online={!error && status.toLowerCase() === "connected"} />{error ? t("Core offline") : statusLabel(status)}</div>}
+        <button type="button" className="app-settings-button" aria-label={t("App settings")} onClick={preferences.open}><Settings size={18}/><span>{t("App settings")}</span></button></div>
     </header>
     <div className="workspace">
-      <nav className="account-rail" aria-label="Accounts">
-        <span className="rail-title">Accounts</span>
+      <nav className="account-rail" aria-label={t("Accounts")}>
+        <span className="rail-title">{t("Accounts")}</span>
         <div className="account-list">{inventory?.accounts.map(a => {
           const plugin = inventory.plugins.find(p => p.pluginId === a.pluginId);
           const name = a.label || a.accountId;
           const current = a.accountId === accountId;
           const state = accountStatus(a);
           return <button key={a.accountId} aria-pressed={current} className="account-button"
-            aria-label={`${name}, ${plugin?.name || a.pluginId}, ${state}`}
-            title={`${name} · ${a.accountId} · ${state}`}
+            aria-label={`${name}, ${plugin?.name || a.pluginId}, ${statusLabel(state)}`}
+            title={`${name} · ${a.accountId} · ${statusLabel(state)}`}
             onClick={() => {
               if (!current) {
                 setChosenAccount(a.accountId);
@@ -142,40 +153,41 @@ export function App({ client, missingToken = false }: { client: CoreClient; miss
           </button>;
         })}</div>
         <div className="account-tools">
-          <button disabled={!inventory || !!error} onClick={() => setPanel({ kind: "add" })} aria-label="Add account"><Plus size={18} />Add</button>
+          <button disabled={!inventory || !!error} onClick={() => setPanel({ kind: "add" })} aria-label={t("Add account")}><Plus size={18} />{t("Add")}</button>
           {account && platform && <>
-            <button disabled={!!error} onClick={() => setPanel({ kind: "settings", id: account.accountId })} aria-label="Account settings">
-              <Settings size={17} />Settings</button>
+            <button disabled={!!error} onClick={() => setPanel({ kind: "settings", id: account.accountId })} aria-label={t("Account settings")}>
+              <Settings size={17} />{t("Settings")}</button>
             {platform.capabilities?.profile === true && typeof client.getOwnProfile === "function" &&
               <button disabled={!!error || !profileAvailable(account, platform, "profile")}
-                onClick={() => setPanel({ kind: "profile", id: account.accountId })} aria-label="My profile"><UserRound size={17} />Profile</button>}
+                onClick={() => setPanel({ kind: "profile", id: account.accountId })} aria-label={t("My profile")}><UserRound size={17} />{t("Profile")}</button>}
             {account.enabled && account.phase === "running" && account.state === "auth_required" && supportsSignIn(platform) &&
-              <button disabled={!!error} onClick={() => setPanel({ kind: "auth", id: account.accountId })}><LogIn size={17} />Sign in</button>}
+              <button disabled={!!error} onClick={() => setPanel({ kind: "auth", id: account.accountId })}><LogIn size={17} />{t("Sign in")}</button>}
           </>}
         </div>
       </nav>
       <div className="chat-column">
-        {error && <div className="pane-error" role="status"><span>{missingToken ? "Open the development URL with its #token fragment to connect." : "Could not connect to the core."}</span>
-          {!missingToken && <button onClick={retry}>Retry</button>}</div>}
-        {!inventory && !error ? <div className="pane-message" role="status">Loading accounts…</div>
-          : inventory && !inventory.accounts.length ? <div className="pane-message"><PanelsTopLeft /><p>No accounts configured</p></div>
+        {error && <div className="pane-error" role="status"><span>{missingToken ? t("Open the development URL with its #token fragment to connect.") : t("Could not connect to the core.")}</span>
+          {!missingToken && <button onClick={retry}>{t("Retry")}</button>}</div>}
+        {!inventory && !error ? <div className="pane-message" role="status">{t("Loading accounts…")}</div>
+          : inventory && !inventory.accounts.length ? <div className="pane-message"><PanelsTopLeft /><p>{t("No accounts configured")}</p></div>
           : <ChatListPane account={error ? null : account} plugin={platform} client={client} accountId={accountId} selectedThread={chat?.thread ?? null}
               accountName={account?.label || accountId || undefined} platformName={platform?.name} platformColor={pluginColor(platform?.brandColor)}
               onSnapshot={reconcile} onSelectChat={selectChat} />}
       </div>
       <div className="thread-column">
-        {chat && <button className="back-to-chats" onClick={() => setShowThread(false)}><ArrowLeft size={16} />Chats</button>}
-        {hasTopics && <nav className="topic-navigation" aria-label="Forum navigation">
-          <button type="button" onClick={()=>setTopicsOpen(true)}>Topics</button>
-          {topic && <><button type="button" onClick={()=>{setSelectedTopic(null);setTopicNotice("");}}>Whole chat</button>
-            <span dir="auto">{parent?.title||"Forum"} · {topic.title||"Unnamed topic"}{topic.closed?" · Closed":""}</span></>}
+        {chat && <button className="back-to-chats" onClick={() => setShowThread(false)}><ArrowLeft size={16} />{t("Chats")}</button>}
+        {hasTopics && <nav className="topic-navigation" aria-label={t("Forum navigation")}>
+          <button type="button" onClick={()=>setTopicsOpen(true)}>{t("Topics")}</button>
+          {topic && <><button type="button" onClick={()=>{setSelectedTopic(null);setTopicNotice("");}}>{t("Whole chat")}</button>
+            <span dir="auto">{parent?.title||t("Forum")} · {topic.title||t("Unnamed topic")}{topic.closed?" · "+t("Closed"):""}</span></>}
         </nav>}
-        {topicNotice && <div className="thread-status" role="status"><span>{topicNotice}</span>
-          {topic && <button type="button" onClick={()=>setTopicAttempt(value=>value+1)}>Recheck topic</button>}</div>}
+        {topicNotice && <div className="thread-status" role="status"><span>{renderNotice(topicNotice)}</span>
+          {topic && <button type="button" onClick={()=>setTopicAttempt(value=>value+1)}>{t("Recheck topic")}</button>}</div>}
         <ThreadPane client={client} chat={chat} plugin={platform} account={account} mediaAccess={inventory?.mediaAccess} />
         <Composer client={client} chat={chat} />
       </div>
     </div>
+    <AppSettings/>
     {topicsOpen && hasTopics && parent && <TopicPicker key={threadId(parent.thread)} client={client} thread={{...parent.thread,topicId:null}}
       account={account} plugin={platform} title={parent.title} remoteAvailable={remoteTopics} close={()=>setTopicsOpen(false)}
       whole={()=>{setSelectedTopic(null);setTopicNotice("");setTopicsOpen(false);}}

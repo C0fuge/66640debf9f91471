@@ -1,7 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
-import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary } from "../../src/core";
+import { defaultPreferencesView } from "../../src/preferences/model";
+import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences } from "../../src/core";
 import "../../src/styles.css";
 
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running", authMethods: [], settingsSchema: null,
@@ -13,6 +14,11 @@ const heldSubscriptions: {resolve:()=>void;reject:(cause:unknown)=>void}[] = [];
 const calls: CoreRequest[] = [];
 const sends: CoreRequest[] = [];
 const pinnedCalls: CoreRequest[] = [];
+let appPreferences=defaultPreferencesView();const preferencesCalls:CoreRequest[]=[];
+let preferencesMode:"normal"|"lost"|"conflict"|"hold"="normal",releasePreferences:(()=>void)|undefined;
+let preferenceReadMode:"normal"|"hold"|"error"|"corrupt"="normal",releasePreferenceRead:(()=>void)|undefined;
+let accountsVisible=true;
+function publishPreferences(){listeners.forEach(listener=>listener({kind:"preferences"}));}
 const topicCalls:CoreRequest[]=[];const getTopicCalls:CoreRequest[]=[];const topicHistoryCalls:ThreadKey[]=[];
 const forumPosting=new Map<string,boolean|null>();const forums=new Set<string>();const topicCache=new Map<string,TopicSummary[]>();
 let nextTopics:"normal"|"hold"|"error"|"foreign"|"empty"="normal",releaseTopics:(()=>void)|undefined;
@@ -55,6 +61,7 @@ let next: "normal" | "unknown" | "hold" = "normal";
 let release: (() => void) | undefined;
 let historyAvailable = true;
 const records = new Map<string, Message[]>();
+let contrastOriginal: Message[] | null = null;
 for (const account of accounts) {
   records.set(account.accountId, [
     { rowKey: "1", messageId: "outgoing", topicId: null, direction: "out", senderName: null, sentAt: "0", text: account.accountId + " original 😀", entities: [{ type: "bold", offset: 0, length: 5 }], mediaKind: null, edited: false, deleted: false, delivery: "sent", replyTo: null },
@@ -98,6 +105,21 @@ function pinnedPage(thread: ThreadKey, cursor: string | null): PinnedPage {
   return {thread:structuredClone(thread),items:[message],nextCursor:cursor===null?next:null};
 }
 const client: CoreClient = {
+  getAppPreferences:async()=>{
+    const mode=preferenceReadMode;preferenceReadMode="normal";const view=structuredClone(appPreferences);
+    if(mode==="hold")await new Promise<void>(resolve=>{releasePreferenceRead=resolve;});
+    if(mode==="error")throw {code:"unavailable"};
+    if(mode==="corrupt")return {...view,preferences:{...view.preferences,css:"forbidden"}} as unknown as typeof view;
+    return view;
+  },
+  saveAppPreferences:async params=>{
+    preferencesCalls.push(structuredClone({method:"saveAppPreferences",params}));const mode=preferencesMode;preferencesMode="normal";
+    if(mode==="hold")await new Promise<void>(resolve=>{releasePreferences=resolve;});
+    if(mode==="conflict"){appPreferences={revision:String(BigInt(appPreferences.revision)+1n),preferences:{...appPreferences.preferences,accent:"#aabbcc"}};publishPreferences();throw {code:"conflict"};}
+    if(params.expectedRevision!==appPreferences.revision)throw {code:"conflict"};
+    appPreferences={revision:String(BigInt(appPreferences.revision)+1n),preferences:structuredClone(params.preferences)};publishPreferences();
+    if(mode==="lost")throw {code:"unavailable"};return structuredClone(appPreferences);
+  },
   listChatTopics:async params=>{
     topicCalls.push(structuredClone({method:"listChatTopics",params}));
     if(!forums.has(params.thread.accountId)||params.thread.topicId!==null)throw {code:"unsupported"};
@@ -207,7 +229,7 @@ const client: CoreClient = {
     if(mode === "error") throw Error("sensitive subscription fixture");
     listeners.add(listener); return () => { listeners.delete(listener); };
   },
-  inventory: async () => structuredClone({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts }),
+  inventory: async () => structuredClone({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts:accountsVisible?accounts:[] }),
   listChats: async ({ accountId }) => [chat(accountId)],
   history: async ({ thread }) => {
     if (!historyAvailable) throw { code: "unavailable" };
@@ -253,6 +275,24 @@ Object.assign(window, { actionFixture: {
     subscriptionMode="normal";
     for(const held of heldSubscriptions.splice(0)) {if(reject)held.reject(Error("late sensitive subscription"));else held.resolve();}
   },
+  contrastMessages(enabled:boolean){
+    if(enabled&&contrastOriginal===null){
+      contrastOriginal=structuredClone(records.get("Alpha")!);
+      const text="Synthetic quoted source";
+      records.set("Alpha",(["in","out"] as const).map((direction,index):Message=>({
+        rowKey:String(801+index),messageId:"contrast-"+direction,topicId:null,direction,senderName:"Synthetic sender",sentAt:String(index),text,
+        entities:[{type:"blockquote",offset:0,length:text.length,collapsed:true}],mediaKind:"document",
+        attachment:{kind:"document",name:"private synthetic filename",mime:"text/plain",bytes:"7",width:null,height:null,durationSeconds:null,hasSpoiler:true},
+        edited:false,deleted:false,delivery:direction==="out"?"sent":null,replyTo:null,
+      })));
+    }else if(!enabled&&contrastOriginal!==null){records.set("Alpha",contrastOriginal);contrastOriginal=null;}
+    publish("Alpha");
+  },
+  preferencesCalls:()=>preferencesCalls,preferences:()=>appPreferences,
+  preferencesMode(mode:typeof preferencesMode){preferencesMode=mode;},releasePreferences(){releasePreferences?.();releasePreferences=undefined;},
+  preferenceReadMode(mode:typeof preferenceReadMode){preferenceReadMode=mode;},releasePreferenceRead(){releasePreferenceRead?.();releasePreferenceRead=undefined;},
+  externalPreferences(change:Partial<AppPreferences>){appPreferences={revision:String(BigInt(appPreferences.revision)+1n),preferences:{...appPreferences.preferences,...change}};publishPreferences();},
+  accountsVisible(value:boolean){accountsVisible=value;listeners.forEach(listener=>listener({kind:"inventory"}));},
   topicCalls:()=>topicCalls,getTopicCalls:()=>getTopicCalls,topicHistoryCalls:()=>topicHistoryCalls,
   nextTopics(mode:typeof nextTopics){nextTopics=mode;},releaseTopics(){releaseTopics?.();releaseTopics=undefined;},
   nextTopicGet(mode:typeof nextTopicGet){nextTopicGet=mode;},releaseTopicGet(){releaseTopicGet?.();releaseTopicGet=undefined;},

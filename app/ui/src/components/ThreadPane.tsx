@@ -1,3 +1,4 @@
+import { useLocale } from "../i18n";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { AccountSummary, ChatSummary, CoreClient, HistoryItem, HistoryPage, MediaAccess, Message, PluginSummary, ReplyOwnerContext, ReplySelection, ThreadKey, ThreadPaneProps } from "../core";
@@ -21,12 +22,17 @@ import { ProfileCard, profileAvailable } from "./profiles/ProfileCard";
 import { senderSelection } from "./profiles/profileRead";
 import "./thread.css";
 
-function chatKind(kind: string) {
+function deliveryLabel(value: string, render: (value: string) => string) {
+  const labels: Record<string, string> = { sending: "Sending", sent: "Sent", delivered: "Delivered", read: "Read", failed: "Failed" };
+  return Object.hasOwn(labels, value) ? render(labels[value]) : value;
+}
+
+function chatKind(kind: string, render: (value: string) => string) {
   switch (kind) {
-    case "private": case "direct": case "dm": return "Direct message";
-    case "group": case "supergroup": return "Group";
-    case "channel": return "Channel";
-    default: return kind || "Chat";
+    case "private": case "direct": case "dm": return render("Direct message");
+    case "group": case "supergroup": return render("Group");
+    case "channel": return render("Channel");
+    default: return kind || render("Chat");
   }
 }
 
@@ -38,14 +44,15 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
   ownerContext: ReplyOwnerContext | null; profileOwnerContext: ReplyOwnerContext | null;
   selectProfile?: (selection: ReplySelection) => void;
 }) {
-  const sender = message.direction === "out" ? "You" : message.senderName;
+  const { t, renderNotice } = useLocale();
+  const sender = message.direction === "out" ? t("You") : message.senderName;
   const profile = senderSelection(thread, message, profileOwnerContext);
   const reply = replySelection(thread, message, ownerContext);
   const draft = draftFor(client, thread);
-  return <article className={'thread-bubble thread-bubble-' + message.direction} aria-label={sender || "Incoming message"}>
+  return <article className={'thread-bubble thread-bubble-' + message.direction} aria-label={sender || t("Incoming message")}>
     {showSender && sender && <div className="thread-sender" dir="auto">{sender}</div>}
-    {message.deleted ? <span className="thread-secondary">Deleted message</span> : <>
-      {message.replyTo && <div className="thread-secondary">Reply to message {message.replyTo.messageId}</div>}
+    {message.deleted ? <span className="thread-secondary">{t("Deleted message")}</span> : <>
+      {message.replyTo && <div className="thread-secondary">{t("Reply to message {id}", { id: message.replyTo.messageId })}</div>}
       <AttachmentSummary thread={thread} message={message}>
         <AttachmentActions thread={thread} message={message} client={client} plugin={plugin} mediaAccess={mediaAccess} disabled={disabled} select={selectMedia} />
       </AttachmentSummary>
@@ -54,13 +61,13 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
         <RichText text={message.text} entities={message.entities} />
       </div>}
       <ReactionSummary client={client} thread={thread} message={message} plugin={plugin} disabled={disabled} select={selectReactions} />
-      {!message.mediaKind && !message.attachment && !message.poll && !message.text && <span className="thread-secondary">Empty message</span>}
+      {!message.mediaKind && !message.attachment && !message.poll && !message.text && <span className="thread-secondary">{t("Empty message")}</span>}
     </>}
     <footer className="thread-message-meta">
-      {message.isPinned && !message.deleted && <span>Pinned</span>}
-      {message.edited && !message.deleted && <span>edited</span>}
-      {date ? <time dateTime={date.iso}>{date.time}</time> : <span>Unknown time</span>}
-      {message.direction === "out" && message.delivery && <span>{message.delivery}</span>}
+      {message.isPinned && !message.deleted && <span>{t("Pinned")}</span>}
+      {message.edited && !message.deleted && <span>{t("edited")}</span>}
+      {date ? <time dateTime={date.iso}>{date.time}</time> : <span>{t("Unknown time")}</span>}
+      {message.direction === "out" && message.delivery && <span>{deliveryLabel(message.delivery, renderNotice)}</span>}
     </footer>
     <MessageActionButtons client={client} plugin={plugin} message={message} disabled={disabled} select={select}
       profile={profile && selectProfile ? () => selectProfile(profile) : undefined} reply={reply ? () => {
@@ -75,6 +82,7 @@ type ScrollTarget = { bottom: true } | { key: string; inset: number };
 function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   client: CoreClient; chat: ChatSummary; plugin?: PluginSummary | null; account?: AccountSummary | null; mediaAccess?: MediaAccess;
 }) {
+  const { t, renderNotice, locale } = useLocale();
   const { thread } = chat;
   const [page, setPage] = useState<HistoryPage | null>(null);
   const [profile, setProfile] = useState<ReplySelection | null>(null);
@@ -105,8 +113,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
         return { key: historyKey(item), item, date: null, day: null, showSender: false };
       }
       const message = item.message;
-      const date = messageDate(message.sentAt);
-      const day = date?.day ?? "Unknown date";
+      const date = messageDate(message.sentAt, locale);
+      const day = date?.day ?? t("Unknown date");
       const sender = JSON.stringify([message.direction, message.senderName, message.topicId]);
       const showSender = sender !== previousSender || day !== previousDay;
       const newDay = day !== previousDay;
@@ -114,7 +122,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
       previousDay = day;
       return { key: historyKey(item), item, date, day: newDay ? day : null, showSender };
     });
-  }, [page]);
+  }, [page, locale, t]);
 
   const hasOlder = Boolean(page?.moreOlder);
   const leading = hasOlder ? 1 : 0;
@@ -255,7 +263,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
     });
   }
 
-  const title = chat.title || thread.chatId;
+  const title = chat.title || (thread.topicId !== null ? t("Unnamed topic") : thread.chatId);
   const canReadProfile = typeof client.getSenderProfile === "function" && profileAvailable(account, plugin, "contacts.info");
   const profileMessage = profile && page?.items.find(item => item.kind === "message" && item.message.rowKey === profile.rowKey
     && item.message.messageId === profile.messageId);
@@ -281,26 +289,26 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const reactionUnavailable = !!(currentReaction?.kind === "message" && (currentReaction.message.deleted
     || currentReaction.message.messageId.startsWith("local:") || ["sending", "failed"].includes(currentReaction.message.delivery ?? "")));
   const initials = title.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]).join("");
-  return <section className="thread-pane" aria-label="Conversation">
+  return <section className="thread-pane" aria-label={t("Conversation")}>
     <header className={'thread-header' + (hasMembers || hasMediaSearch || plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" ? ' thread-header-with-pins' : '')}>
       <span className="thread-avatar" aria-hidden="true">{initials || "#"}</span>
       <div className="thread-heading"><h2 dir="auto">{title}</h2>
-        <span>{chatKind(chat.kind)}{thread.topicId !== null && " · Topic"}</span>
+        <span>{chatKind(chat.kind, renderNotice)}{thread.topicId !== null && <> · {t("Topic")}</>}</span>
       </div>
-      {hasMembers && <button type="button" className="thread-action" disabled={!canReadMembers} onClick={() => setMembersOpen(true)}>Members</button>}
-      {hasMediaSearch && <button type="button" className="thread-action" disabled={!canSearchMedia} onClick={() => setSharedMediaOpen(true)}>Shared media</button>}
-      {typeof client.listMediaJobs === "function" && <button type="button" className="thread-action" onClick={() => setMedia({ thread, message: null })}>Attachment jobs</button>}
+      {hasMembers && <button type="button" className="thread-action" disabled={!canReadMembers} onClick={() => setMembersOpen(true)}>{t("Members")}</button>}
+      {hasMediaSearch && <button type="button" className="thread-action" disabled={!canSearchMedia} onClick={() => setSharedMediaOpen(true)}>{t("Shared media")}</button>}
+      {typeof client.listMediaJobs === "function" && <button type="button" className="thread-action" onClick={() => setMedia({ thread, message: null })}>{t("Attachment jobs")}</button>}
       {plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" &&
-        <button type="button" className="thread-action" disabled={!canReadPins} onClick={() => setPinned(true)}>Pinned messages</button>}
-      <button type="button" className="thread-action" onClick={refresh} disabled={reads.busy || !reads.subscribed}>Refresh</button>
+        <button type="button" className="thread-action" disabled={!canReadPins} onClick={() => setPinned(true)}>{t("Pinned messages")}</button>}
+      <button type="button" className="thread-action" onClick={refresh} disabled={reads.busy || !reads.subscribed}>{t("Refresh")}</button>
     </header>
     {(reads.error || notice) && <div className="thread-status" role="status">
-      <span>{reads.error || notice}</span>
-      {reads.error && <button type="button" onClick={reads.reload} disabled={reads.busy}>Reload history</button>}
-      {reloadRequired && <button type="button" onClick={reloadActions} disabled={reads.busy || !reads.subscribed}>Reload before another action</button>}
+      <span>{renderNotice(reads.error || notice)}</span>
+      {reads.error && <button type="button" onClick={reads.reload} disabled={reads.busy}>{t("Reload history")}</button>}
+      {reloadRequired && <button type="button" onClick={reloadActions} disabled={reads.busy || !reads.subscribed}>{t("Reload before another action")}</button>}
     </div>}
     <div className="thread-stage">
-      <div ref={scroller} className="thread-scroll" tabIndex={0} aria-label="Message history"
+      <div ref={scroller} className="thread-scroll" tabIndex={0} aria-label={t("Message history")}
         aria-busy={reads.busy} onScroll={event => {
           const el = event.currentTarget;
           const upward = el.scrollTop < lastScroll.current;
@@ -313,9 +321,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
             const row = rows[cell.index - leading];
             return <div className="thread-row" key={cell.key} data-index={cell.index} ref={virtual.measureElement}
               style={{ transform: 'translateY(' + cell.start + 'px)' }}>
-              {!row ? <button type="button" className="thread-page-button" onClick={loadOlder} disabled={reads.busy}>Load earlier messages</button>
+              {!row ? <button type="button" className="thread-page-button" onClick={loadOlder} disabled={reads.busy}>{t("Load earlier messages")}</button>
                 : row.item.kind === "gap" ? <button type="button" className="thread-page-button" disabled={reads.busy}
-                  onClick={() => { if (row.item.kind === "gap") fillGap(row.item.gapId); }}>Load missing messages</button>
+                  onClick={() => { if (row.item.kind === "gap") fillGap(row.item.gapId); }}>{t("Load missing messages")}</button>
                 : <>{row.day && <div className="thread-day">{row.day}</div>}
                   <Bubble thread={thread} message={row.item.message} date={row.date} showSender={row.showSender} client={client} plugin={plugin} mediaAccess={mediaAccess}
                     profileOwnerContext={page?.ownerContext ?? null}
@@ -326,12 +334,12 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
           })}
         </div>
         {rows.length === 0 && <div className="thread-empty" role="status">
-          {reads.busy ? "Loading history…" : page ? "No cached messages" : "History unavailable"}
+          {reads.busy ? t("Loading history…") : page ? t("No cached messages") : t("History unavailable")}
         </div>}
       </div>
       {away && rows.length > 0 && <button type="button" className="thread-latest" onClick={() => {
         virtual.scrollToIndex(rows.length - 1 + leading, { align: "end" });
-      }}>Latest ↓</button>}
+      }}>{t("Latest ↓")}</button>}
     </div>
     {profile && <ProfileCard client={client} target={{ kind: "sender", thread, selection: profile }} account={account} plugin={plugin}
       available={canReadProfile && profileCurrent && reads.subscribed} close={() => setProfile(null)} />}
@@ -349,6 +357,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
 }
 
 export function ThreadPane({ client, chat, plugin, account, mediaAccess }: ThreadPaneProps) {
-  if (!chat) return <section className="thread-pane thread-empty" aria-label="Conversation">Select a conversation</section>;
+  const { t } = useLocale();
+  if (!chat) return <section className="thread-pane thread-empty" aria-label={t("Conversation")}>{t("Select a conversation")}</section>;
   return <SelectedThread key={threadId(chat.thread)} client={client} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} />;
 }

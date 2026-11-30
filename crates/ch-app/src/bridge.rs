@@ -58,6 +58,8 @@ impl App {
             Request::CancelFileSelection {thread,session_id,stage_id}=>self.ingress.cancel(thread,session_id,stage_id).await,
             Request::EnqueueFile {thread,session_id,stage_id,caption,as_file,spoiler}=>self.ingress.send(thread,session_id,stage_id,caption,as_file,spoiler).await,
             Request::Inventory {} => self.inventory().await,
+            Request::GetAppPreferences {} => self.preferences.get().await,
+            Request::SaveAppPreferences {expected_revision,preferences} => self.preferences.save(expected_revision,preferences).await,
             Request::RefreshChatFlags { thread } => self.chat_flags(thread, None).await,
             Request::SetChatFlag { thread, session_id, context_token, flag, value } => self.chat_flags(thread, Some(crate::chat_flags::Set { session:session_id, token:context_token, flag, value })).await,
             Request::RefreshMessageReactions { thread, message_id } => self.reaction_operation(thread,message_id,crate::reactions::Operation::Refresh).await,
