@@ -2,7 +2,17 @@
 (async () => {
   const invoke = window.__TAURI_INTERNALS__.invoke;
   let stage = 'boot', kind = 'none', mediaError = 0, coreError = 'none';
-  const diagnostic = (failure = 'none', exception = 'none') => ({ stage, kind, failure, exception, mediaError, coreError });
+  let loopEvents = null;
+  const milliseconds = value => Number.isFinite(value) && value >= 0 && value <= 60 ? Math.round(value * 1000) : -1;
+  const diagnostic = (failure = 'none', exception = 'none') => ({
+    stage, kind, failure, exception, mediaError, coreError,
+    media: activeMedia ? {
+      timeMs: milliseconds(activeMedia.currentTime), durationMs: milliseconds(activeMedia.duration),
+      paused: activeMedia.paused, ended: activeMedia.ended, seeking: activeMedia.seeking,
+      readyState: activeMedia.readyState, networkState: activeMedia.networkState,
+    } : null,
+    loopEvents: loopEvents ? {...loopEvents} : null,
+  });
   const fault = (failure, cause) => Object.assign(new Error('Native smoke assertion failed'), {
     smokeFailure: failure, nativeException: cause?.name ?? 'none',
   });
@@ -22,23 +32,29 @@
     return reply.value;
   };
   const event = (element, name, act) => new Promise((resolve, reject) => {
+    let observed = false, completed = false, settled = false;
     const timer = setTimeout(() => finish(fault('event_timeout')), 20000);
-    const success = () => finish();
+    const success = () => { observed = true; if (completed) finish(); };
     const errorListener = () => {
       const code = element.error?.code;
       mediaError = Number.isInteger(code) && code >= 1 && code <= 4 ? code : 0;
       finish(fault('media_error'));
     };
     const finish = (error) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer); element.removeEventListener(name, success); element.removeEventListener('error', errorListener);
       error ? reject(error) : resolve();
     };
     element.addEventListener(name, success, { once: true }); element.addEventListener('error', errorListener, { once: true });
     try {
       const pending = act();
-      // Keep the actual rejected play() exception category. No synthetic error
-      // event substitutes for native playing/metadata/seek completion.
-      if (pending?.catch) pending.catch((error) => finish(fault('javascript', error)));
+      // The playing event can precede settlement of play(). Await both before
+      // a caller pauses/seeks; a later rejection must not be silently ignored
+      // because the event already resolved this assertion.
+      Promise.resolve(pending).then(() => {
+        completed = true; if (observed) finish();
+      }, error => finish(fault('javascript', error)));
     } catch (error) { finish(fault('javascript', error)); }
   });
   const mustRefuse = (element, successName, url) => new Promise((resolve, reject) => {
@@ -222,15 +238,38 @@
     await at('clip_seek'); await frame(1.1);
     check(pixel(0, 0)[3] <= 4 && pixel(112, 256)[3] <= 4 && red(pixel(272, 256)));
     await at('clip_play'); await event(video, 'playing', () => video.play()); video.pause();
-    await at('clip_loop'); video.loop = true;
+    await at('clip_loop_seek'); video.loop = true;
+    // Fixed counters distinguish a stuck seek/play from automatic loop seeks
+    // or an ended/stalled decoder. No URLs, bytes or exception text are logged.
+    loopEvents = {timeupdate: 0, seeking: 0, seeked: 0, playing: 0, pause: 0, ended: 0, waiting: 0, stalled: 0};
+    for (const name of Object.keys(loopEvents)) {
+      video.addEventListener(name, () => {loopEvents[name] = Math.min(255, loopEvents[name] + 1);});
+    }
     await event(video, 'seeked', () => {video.currentTime = 1.8;});
-    await event(video, 'playing', () => video.play());
-    await new Promise((resolve, reject) => {
-      const finish = error => {clearTimeout(timer); video.removeEventListener('timeupdate', wrapped); error ? reject(error) : resolve();};
-      const wrapped = () => {if(video.currentTime < 0.5)finish();};
-      const timer = setTimeout(() => finish(fault('event_timeout')), 6000);
+    check(Math.abs(video.currentTime - 1.8) < 0.3);
+    await at('clip_loop_play');
+    let loopTimer, wrapped, loopError;
+    const looped = new Promise((resolve, reject) => {
+      wrapped = () => {if(video.currentTime < 0.5)resolve();};
+      loopError = () => {
+        const code = video.error?.code;
+        mediaError = Number.isInteger(code) && code >= 1 && code <= 4 ? code : 0;
+        reject(fault('media_error'));
+      };
+      loopTimer = setTimeout(() => reject(fault('event_timeout')), 6000);
+      // Arm before play(): the first wrap may occur before its playing event
+      // and promise have both completed. No synthetic seek/replay is allowed.
       video.addEventListener('timeupdate', wrapped);
+      video.addEventListener('error', loopError, {once: true});
     });
+    try {
+      await Promise.all([
+        event(video, 'playing', () => video.play()).then(() => at('clip_loop_wrap')),
+        looped,
+      ]);
+    } finally {
+      clearTimeout(loopTimer); video.removeEventListener('timeupdate', wrapped); video.removeEventListener('error', loopError);
+    }
     disposeMedia();
     await at('clip_close'); check(await request('closeCachedMedia', {sessionId: active}) === null);
     const closedClip = active; active = null;

@@ -59,18 +59,29 @@ mod linux {
             "untrusted_binary","bad_binary_expectations","range_probe","binary","binary_length","blob_create","blob_dispose","revoked_blob",
             "controls","playing","seek","seek_position","replay","close","closed_decode","closed_native","complete",
             "thumbnail_list","thumbnail_open","thumbnail_decode","thumbnail_close","thumbnail_closed",
-            "clip_list","clip_open","clip_binary","clip_metadata","clip_pixels","clip_play","clip_seek","clip_loop","clip_close","clip_closed",
+            "clip_list","clip_open","clip_binary","clip_metadata","clip_pixels","clip_play","clip_seek",
+            "clip_loop_seek","clip_loop_play","clip_loop_wrap","clip_close","clip_closed",
         ])};
         let kind=tag(diagnostic,"kind",&["none","image","audio","video"]);
         let failure=tag(diagnostic,"failure",&["none","assertion","ipc","core_refusal","media_error",
             "event_timeout","denial_timeout","unexpected_decode","javascript"]);
         let core_error=tag(diagnostic,"coreError",&["none","invalid_request","not_found","unsupported","conflict","unavailable","internal","other"]);
-        let exception=tag(diagnostic,"exception",&["none","Error","TypeError","SecurityError","NotAllowedError","NotSupportedError","other"]);
+        let exception=tag(diagnostic,"exception",&["none","Error","TypeError","SecurityError","NotAllowedError","NotSupportedError","AbortError","other"]);
         let media_error=diagnostic["mediaError"].as_u64().filter(|code|*code<=4).unwrap_or(0);
         let current=handle.get_webview_window("main").and_then(|window|window.url().ok());
         let (full,ranges)=transport::probe::counts();let binary=transport::probe::binary_count();let range_probes=RANGE_PROBES.load(std::sync::atomic::Ordering::Relaxed);
         eprintln!("native-media-smoke: last_native=[{}]",transport::probe::last());
         eprintln!("native-media-smoke: stage={stage} kind={kind} failure={failure} core_error={core_error} media_error={media_error} exception={exception} requests={} full={full} route_ranges={ranges} binary={binary} range_probes={range_probes} current=[{}]",transport::probe::total(),transport::probe::location(current.as_ref()));
+        if diagnostic["loopEvents"].is_object() {
+            let media=&diagnostic["media"];
+            let ms=|key:&str|media[key].as_i64().filter(|value|(-1..=60000).contains(value)).unwrap_or(-1);
+            let state=|key:&str,max:u64|media[key].as_u64().filter(|value|*value<=max).unwrap_or(0);
+            let flag=|key:&str|media[key].as_bool().unwrap_or(false);
+            let count=|key:&str|diagnostic["loopEvents"][key].as_u64().filter(|value|*value<=255).unwrap_or(0);
+            eprintln!("native-media-smoke: loop time_ms={} duration_ms={} paused={} ended={} seeking={} ready={} network={} timeupdates={} seeking_events={} seeked={} playing={} pauses={} ended_events={} waiting={} stalled={}",
+                ms("timeMs"),ms("durationMs"),flag("paused"),flag("ended"),flag("seeking"),state("readyState",4),state("networkState",3),
+                count("timeupdate"),count("seeking"),count("seeked"),count("playing"),count("pause"),count("ended"),count("waiting"),count("stalled"));
+        }
     }
     #[tauri::command]
     async fn smoke_trace(diagnostic:Value,handle:tauri::AppHandle) {
