@@ -775,7 +775,10 @@ async fn exact_promotion_edit_and_demotion_wire_are_one_use_null_only_without_ca
         let mut core_events = app.core.subscribe();
         let view = preview(&app, &t).await;
         assert_eq!(view["ok"], true, "{view}");
-        let keys: Vec<_> = view["value"].as_object().unwrap().keys().map(String::as_str).collect();
+        // JSON object order is not part of this exact-field contract; workspace
+        // feature unification may enable serde_json's preserve_order feature.
+        let mut keys: Vec<_> = view["value"].as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
         assert_eq!(keys, vec!["canDemote","canSet","context","grantable","kind","rank","rights","state","thread","title","userId","userLabel"]);
         let context = &view["value"]["context"];
         let reply = change(&app, &t, context, "200", admin).await;
