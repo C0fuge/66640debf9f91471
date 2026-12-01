@@ -459,3 +459,37 @@ test("both transports retain eligible read-only pair labels while rejecting inco
     assert.deepEqual(socket.sent[1].request,{method:"readGroupMemberInvite",params});assert.deepEqual(nativeCalls,[{request:{method:"readGroupMemberInvite",params}}]);assert.equal(socket.sent.length,2,"only the explicit read is sent; no mutation or fallback");stop();socket.close();
   }
 });
+
+test("both ban transports preserve pair params and require literal null independently of both invitation object results",async()=>{
+ const params={thread:{accountId:"account",chatId:"group",topicId:null},context:"original-ban-pair",userId:"43",banned:true};
+ for(const value of [undefined,{},[],false,true,{added:true},{link:"https://t.me/+NONFUNCTIONAL_TEST_FIXTURE_ONLY_abc"},null]){
+  const native=createNativeClient(async()=>({ok:true,value})),socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+  const pending=browser.setGroupMemberBan(params),checked=value===null?pending:assert.rejects(pending,{code:"unavailable",outcomeUnknown:true,retrySafe:false});socket.receive({id:socket.sent[1].id,reply:{ok:true,value}});
+  if(value===null){assert.equal(await native.setGroupMemberBan(params),null);assert.equal(await checked,null);}else{await assert.rejects(native.setGroupMemberBan(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});await checked;}
+  assert.deepEqual(socket.sent[1].request,{method:"setGroupMemberBan",params});assert.equal(socket.sent.length,2,"no retry");stop();socket.close();
+ }
+ for(const invoke of [async()=>{throw Error("private");},async()=>({ok:true}),async()=>({ok:false,error:{code:"internal",outcomeUnknown:"true"}})])await assert.rejects(createNativeClient(invoke).setGroupMemberBan(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});
+ const socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;const pending=assert.rejects(browser.setGroupMemberBan(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});socket.close();await pending;assert.equal(socket.sent.length,2);stop();
+});
+test("both ban transports decode exact required-null pair observations including safe read-only known states",async()=>{
+ const params={thread:{accountId:"account",chatId:"group",topicId:null},userId:"43"};
+ for(const state of ["member","permanently_banned","unavailable"]){const readOnly={...params,context:null,title:null,userLabel:null,kind:null,state,canSet:false};
+  for(const value of [readOnly,{...readOnly,context:undefined},{...readOnly,extra:1},{...readOnly,userId:"42"},{...readOnly,thread:{...params.thread,topicId:"topic"}}]){
+   const native=createNativeClient(async()=>({ok:true,value})),socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+   const pending=browser.readGroupMemberBan(params),checked=value===readOnly?pending:assert.rejects(pending,cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);socket.receive({id:socket.sent[1].id,reply:{ok:true,value}});
+   if(value===readOnly){assert.deepEqual(await native.readGroupMemberBan(params),readOnly);assert.deepEqual(await checked,readOnly);}else{await assert.rejects(native.readGroupMemberBan(params),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);await checked;}assert.deepEqual(socket.sent[1].request,{method:"readGroupMemberBan",params});assert.equal(socket.sent.length,2);stop();socket.close();
+  }
+ }
+});
+test("both ban transports retain safe blank read-only labels with only the explicit read and reject actionable blanks",async()=>{
+ const params={thread:{accountId:"account",chatId:"group",topicId:null},userId:"43"};
+ for(const state of ["member","permanently_banned","unavailable"])for(const blank of ["","   ","\u00a0\u2003"])for(const labels of [{title:blank,userLabel:"Fresh person"},{title:"Fresh group",userLabel:blank},{title:blank,userLabel:blank}]){
+  const readOnly={...params,context:null,...labels,kind:"supergroup",state,canSet:false};
+  for(const value of [readOnly,{...readOnly,canSet:true,context:"pair-proof"},{...readOnly,context:"pair-proof"},{...readOnly,canSet:true},{...readOnly,userLabel:"name\u202e"},{...readOnly,title:"name\ud800"},{...readOnly,userLabel:"name\n"},{...readOnly,title:"я".repeat(16*1024+1)}]){
+   const nativeCalls:unknown[]=[],native=createNativeClient(async(_command,args)=>{nativeCalls.push(args);return {ok:true,value};}),socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+   const pending=browser.readGroupMemberBan(params),checked=value===readOnly?pending:assert.rejects(pending,cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);socket.receive({id:socket.sent[1].id,reply:{ok:true,value}});
+   if(value===readOnly){assert.deepEqual(await native.readGroupMemberBan(params),readOnly);assert.deepEqual(await checked,readOnly);}else{await assert.rejects(native.readGroupMemberBan(params),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);await checked;}
+   assert.deepEqual(socket.sent[1].request,{method:"readGroupMemberBan",params});assert.deepEqual(nativeCalls,[{request:{method:"readGroupMemberBan",params}}]);assert.equal(socket.sent.length,2,"only the explicit read is sent; no mutation or fallback");stop();socket.close();
+  }
+ }
+});

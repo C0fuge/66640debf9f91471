@@ -122,6 +122,7 @@ export interface SendingPermissions {send_plain:boolean;send_photos:boolean;send
 export type GroupPermissions=BasePermissions & Partial<SendingPermissions>;
 export interface GroupInviteCandidate {userId:string;label:string;username:string|null}
 export interface GroupInviteChoices {thread:ThreadKey;choiceContext:string|null;items:GroupInviteCandidate[]}
+export interface GroupMemberBanView {thread:ThreadKey;userId:string;context:string|null;title:string|null;userLabel:string|null;kind:"supergroup"|null;state:"member"|"permanently_banned"|"unavailable";canSet:boolean}
 export interface GroupMemberInviteView {thread:ThreadKey;userId:string;context:string|null;title:string|null;userLabel:string|null;kind:"basicGroup"|"supergroup"|null;eligibility:"eligible"|"already_member"|"unavailable";canInvite:boolean}
 export interface GroupPermissionsView {thread:ThreadKey;context:string|null;title:string|null;kind:"basicGroup"|"supergroup"|null;permissions:GroupPermissions|null;keys:string[];writableKeys:string[];canSet:boolean}
 export interface GroupInviteLinkView {thread:ThreadKey;context:string|null;title:string|null;kind:"basicGroup"|"supergroup"|"broadcast"|null;link:string|null;canReuse:boolean;canRotate:boolean}
@@ -414,6 +415,8 @@ export interface CoreOperations {
   getAppPreferences(params: Record<string, never>): Promise<PreferencesView>;
   saveAppPreferences(params: { expectedRevision: string; preferences: AppPreferences }): Promise<PreferencesView>;
   readGroupInviteChoices(params:InThread):Promise<GroupInviteChoices>;
+  readGroupMemberBan(params:InThread&{userId:string}):Promise<GroupMemberBanView>;
+  setGroupMemberBan(params:InThread&{context:string;userId:string;banned:boolean}):Promise<null>;
   readGroupMemberInvite(params:InThread&{choiceContext:string;userId:string}):Promise<GroupMemberInviteView>;
   inviteGroupMember(params:InThread&{context:string;userId:string}):Promise<{added:boolean}>;
   readGroupPermissions(params:InThread):Promise<GroupPermissionsView>;

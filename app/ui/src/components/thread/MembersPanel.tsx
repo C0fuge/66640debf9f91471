@@ -1,3 +1,5 @@
+import { GroupMemberBanPanel,useGroupMemberBan } from "../groups/GroupMemberBanPanel";
+import { selectableBanMember } from "../groups/groupMemberBan";
 import { useLocale } from "../../i18n";
 import { useEffect,useId,useLayoutEffect,useMemo,useRef,useState } from "react";
 import type { AccountSummary,ChatSummary,CoreClient,MemberFilter,MemberPreview,PluginSummary,ThreadKey } from "../../core";
@@ -27,6 +29,8 @@ export function MembersPanel({client,thread,account,plugin,row,title,available,c
   const watch=useRef<{session:typeof session;controller:ReturnType<typeof watchMembers>}|null>(null),allowed=useRef(available);
   const dialog=useRef<HTMLDialogElement>(null);const [,render]=useState(0),heading=useId(),filterId=useId();
   const currentWatch=watch.current?.session===session?watch.current.controller:null,watching=currentWatch?.snapshot(),state=session.snapshot();
+  const ban=useGroupMemberBan({client,row,account,plugin,items:state.items,filter:state.filter,listReady:available&&!!watching?.watching&&state.loaded&&!state.stale&&!state.busy});
+  const selectionName=useId();
   useLayoutEffect(()=>{allowed.current=available;if(!available){session.invalidate();render(value=>value+1);}},[available,session]);
   useLayoutEffect(()=>{const element=dialog.current!;element.showModal();return()=>element.close();},[]);
   useEffect(()=>{
@@ -41,7 +45,7 @@ export function MembersPanel({client,thread,account,plugin,row,title,available,c
       // Native modality keeps the background inert; cycle the endpoints here so
       // sequential navigation stays in Members rather than visiting browser chrome.
       const controls=Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled)'))
-        .filter(element=>element.tabIndex>=0&&element.getClientRects().length>0),first=controls[0],last=controls.at(-1);
+        .filter(element=>element.tabIndex>=0&&element.getClientRects().length>0&&!element.closest('fieldset:disabled')),first=controls[0],last=controls.at(-1);
       if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}
       else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
     }}
@@ -49,7 +53,7 @@ export function MembersPanel({client,thread,account,plugin,row,title,available,c
     <h2 id={heading}>{t("Members")}</h2><p className="thread-secondary" dir="auto">{account?.label||t("Selected account")} · {plugin?.name||t("Messenger")} · {title||t("Group")}</p>
     <p>{t("Members of the whole group or channel.")}</p>
     <GroupMemberInvitePanel client={client} row={row} account={account} plugin={plugin}/>
-    <label htmlFor={filterId}>{t("Member filter")}</label><select id={filterId} value={state.filter} onChange={event=>{
+    <label htmlFor={filterId}>{t("Member filter")}</label><select id={filterId} disabled={disabled} value={state.filter} onChange={event=>{
       session.configure(event.target.value as MemberFilter);render(value=>value+1);
     }}>{memberFilters.map(filter=><option key={filter} value={filter}>{renderNotice(labels[filter])}</option>)}</select>
     {!watching?.watching&&!watching?.failed&&<p role="status">{t("Watching account changes…")}</p>}
@@ -58,7 +62,8 @@ export function MembersPanel({client,thread,account,plugin,row,title,available,c
     {state.notice&&!watching?.failed&&<p role="status">{renderNotice(state.notice)}</p>}
     {!state.busy&&state.loaded&&!state.stale&&!state.items.length&&<p>{t("No members were returned.")}</p>}
     {state.total!==null&&<p>{t("Reported for this filter: {count}", { count: formatNumber(BigInt(state.total)) })}</p>}
-    <ul className="member-preview-list" aria-label={t("Member previews")}>{state.items.map(member=><li key={member.userId}><Member member={member}/></li>)}</ul>
+    <ul className="member-preview-list" aria-label={t("Member previews")}>{state.items.map(member=><li key={member.userId}>{selectableBanMember(member,state.filter)&&<label className="group-member-ban-choice"><input type="radio" name={selectionName} aria-label={`${t("Select member")}: ${memberName(member)}`} disabled={disabled||!ban.permission.read} checked={ban.state.selected===member.userId} onChange={()=>ban.session.choose(member.userId)}/><span>{t("Select member")}</span></label>}<Member member={member}/></li>)}</ul>
+    <GroupMemberBanPanel model={ban}/>
     {state.loaded&&!state.stale&&!state.more&&<p>{t("End of member results.")}</p>}
     {state.capped&&<p>{t("More members may exist. Refresh to start another review.")}</p>}
     <div className="message-action-buttons"><button type="button" onClick={close}>{t("Close members")}</button>

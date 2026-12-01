@@ -10,12 +10,12 @@ from contact_hub_sdk.registry import METHODS
 from telethon import errors as tg, functions, types as tl, utils
 
 from .mapping import archive_state, identifier, peer_id, resolve_chat
-from . import group_metadata, group_slow_mode, group_invite_link, group_permissions, group_member_invite
+from . import group_metadata, group_slow_mode, group_invite_link, group_permissions, group_member_invite, group_member_ban
 from .session import translated
 
 _UPDATES = (tl.Updates, tl.UpdatesCombined, tl.UpdatesTooLong, tl.UpdateShort,
             tl.UpdateShortMessage, tl.UpdateShortChatMessage, tl.UpdateShortSentMessage)
-_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.slow_mode", "group.invite_link", "group.permissions", *group_member_invite.CAPS)
+_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.slow_mode", "group.invite_link", "group.permissions", *group_member_invite.CAPS, *group_member_ban.CAPS)
 
 
 def invalidate(account):
@@ -49,6 +49,9 @@ def mute_end(value):
 
 def validate(p, method):
     if method == "contacts.list":
+        return
+    if method in (group_member_ban.PREVIEW, group_member_ban.METHOD):
+        group_member_ban.validate(p, method)
         return
     if method in (group_member_invite.PREVIEW, group_member_invite.METHOD):
         group_member_invite.validate(p, method)
@@ -97,6 +100,13 @@ class Guard:
                 or getattr(self.plugin.init_params, "api_version", None) != self.work["init_api"]
                 or tuple(self.plugin.capabilities.get(k) for k in _CAPS) != self.work["cap_values"]):
             raise rpc.Unavailable("The original chat settings account run is unavailable.")
+        if self.state.get("member_ban"):
+            group_member_ban.require(self.plugin)
+            key = self.work["host_self_key"]
+            if (type(key) is not tuple or len(key) != 2 or type(key[0]) is not int or not 0 < key[0] < 2**63
+                    or type(key[1]) is not int or not -(2**63) <= key[1] < 2**63 or key[1] == 0
+                    or self.account.data.get("chat_settings_self_key") != key):
+                raise rpc.Unavailable("The original authenticated Telegram identity changed.")
         if self.state.get("member_invite"):
             group_member_invite.require(self.plugin)
         missing = [k for k in self.required if self.plugin.capabilities.get(k) is not True
@@ -134,11 +144,16 @@ class Guard:
         if type(peer) is not tl.InputPeerUser or peer.user_id != user.id:
             raise rpc.AuthRequired()
         key = (peer.user_id, peer.access_hash)
+        if self.state.get("member_ban") and key != self.work["host_self_key"]:
+            raise rpc.Unavailable("The original authenticated Telegram identity changed.")
         if (self.work["me"] is not None and peer.user_id != self.work["me"]
                 or self.work["self_key"] is not None and key != self.work["self_key"]):
             raise rpc.Unavailable("The original Telegram identity changed.")
         self.work["me"] = peer.user_id
         self.work["self_key"] = key
+        if self.state.get("member_ban") and self.state.get("ban_self_facts") is not None:
+            if group_member_ban.identity(user, peer.user_id, peer.access_hash) != self.state["ban_self_facts"]:
+                raise group_metadata.fail()
         self.state["self"] = copy.deepcopy(user)
 
     async def mutate(self, request):
@@ -162,6 +177,10 @@ async def perform(guard, pool, p, method):
                 if method == "contacts.list":
                     from . import sync
                     result = dto.ContactsResult(contacts=await sync.contacts(guard))
+                elif method == group_member_ban.PREVIEW:
+                    result = await group_member_ban.preview(guard, p)
+                elif method == group_member_ban.METHOD:
+                    result = await group_member_ban.execute(guard, p)
                 elif method == group_member_invite.PREVIEW:
                     result = await group_member_invite.preview(guard, p)
                 elif method == group_member_invite.METHOD:
@@ -183,6 +202,8 @@ async def perform(guard, pool, p, method):
                 await guard.identity()
                 if method == "chats.get":
                     result = publish_views(guard, result)
+                elif method == group_member_ban.PREVIEW:
+                    result = group_member_ban.publish_preview(guard, result)
                 elif method == group_member_invite.PREVIEW:
                     result = group_member_invite.publish_preview(guard, result)
                 return result
@@ -234,10 +255,14 @@ async def invoke(plugin, account, client, p, method):
     if p.account_id != account.id:
         raise rpc.InvalidParams(field="account_id")
     validate(p, method)  # Every combination is checked before any constituent write.
+    member_ban = method in (group_member_ban.PREVIEW, group_member_ban.METHOD)
+    if member_ban:
+        group_member_ban.require(plugin)
     member_invite = method in (group_member_invite.PREVIEW, group_member_invite.METHOD)
     if member_invite:
         group_member_invite.require(plugin)
-    required = (list(group_member_invite.CAPS) if member_invite else
+    required = (list(group_member_ban.CAPS) if member_ban else
+                list(group_member_invite.CAPS) if member_invite else
                 ["contacts.list"] if method == "contacts.list" else
                 ["chat.get", "group.permissions"] if method == group_permissions.METHOD else
                 ["chat.get", "group.invite_link"] if method == group_invite_link.METHOD else
@@ -266,13 +291,14 @@ async def invoke(plugin, account, client, p, method):
                 timer.cancel()
         work = {"client": client, "caps": plugin.capabilities, "cap_values": values, "me": None, "self_key": None,
                 "version": copy.deepcopy(plugin.core_api_version), "init": plugin.init_params,
+                "host_self_key": copy.deepcopy(account.data.get("chat_settings_self_key")),
                 "init_api": getattr(plugin.init_params, "api_version", None), "group_view": None, "slow_view": None,
-                "invite_view": None, "permissions_view": None, "member_invite_view": None}
+                "invite_view": None, "permissions_view": None, "member_invite_view": None, "member_ban_view": None}
         account.data["chat_settings_work"] = work
     started = monotonic()
     state = {"cancelled": False, "dispatched": False, "acknowledged": False, "rejected": False,
              "deadline": started + METHODS[method].timeout_seconds, "started": started, "group_view": None,
-             "member_invite": member_invite}
+             "member_invite": member_invite, "member_ban": member_ban}
     guard = Guard(plugin, account, client, work, state, required)
     guard.check()
     state["group_view"], work["group_view"] = work["group_view"], None
@@ -280,6 +306,7 @@ async def invoke(plugin, account, client, p, method):
     state["invite_view"], work["invite_view"] = work["invite_view"], None
     state["permissions_view"], work["permissions_view"] = work["permissions_view"], None
     state["member_invite_view"], work["member_invite_view"] = work["member_invite_view"], None
+    state["member_ban_view"], work["member_ban_view"] = work.get("member_ban_view"), None
     timer = work.pop("invite_timer", None)
     if timer is not None:
         timer.cancel()
@@ -297,6 +324,10 @@ async def invoke(plugin, account, client, p, method):
         state["deadline"] = min(state["deadline"], state["member_invite_view"]["expires"])
     if method != group_member_invite.METHOD:
         state["member_invite_view"] = None
+    if method == group_member_ban.METHOD and state["member_ban_view"] is not None:
+        state["deadline"] = min(state["deadline"], state["member_ban_view"]["expires"])
+    if method != group_member_ban.METHOD:
+        state["member_ban_view"] = None
     pool["accounts"].add(account.id)
     owned = account.data.setdefault("chat_settings_tasks", set())
     try:

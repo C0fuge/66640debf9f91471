@@ -21,10 +21,10 @@ REF = "methods/groups.json#/$defs/members.preview_invite."
 
 def test_preview_is_one_optional_registry_entry_and_boolean_capability():
     info = METHODS["members.preview_invite"]
-    assert API_VERSION == "1.4.0"
+    assert API_VERSION == "1.5.0"
     assert (info.direction, info.capability, info.timeout_seconds) == ("core_to_plugin", "members.invite.preview", 60)
     assert (info.params, info.result) == (T.MembersPreviewInviteParams, T.MembersPreviewInviteResult)
-    assert len([m for m in METHODS.values() if m.direction == "core_to_plugin"]) == 121
+    assert len([m for m in METHODS.values() if m.direction == "core_to_plugin"]) == 122
     assert len([m for m in METHODS.values() if m.direction == "plugin_to_core"]) == 2
     assert "members.invite.preview" in CAPABILITY_KEYS and "members.invite.preview" not in PARAMS_OF
     for flag in (True, False):
@@ -126,7 +126,7 @@ def test_actual_ndjson_bad_result_never_becomes_a_success(core):
 @pytest.mark.parametrize("core_version", ["1.0.0", "1.1.0", "1.2.0", "1.3.0"])
 def test_old_peer_keeps_existing_members_features_without_preview(core, core_version):
     result = core.initialize(api_version=core_version)
-    assert result["api_version"] == "1.4.0"
+    assert result["api_version"] == "1.5.0"
     assert "members.invite.preview" not in result["capabilities"]
     core.start(PARAMS["account_id"])
     assert core.call("members.list", {"account_id": PARAMS["account_id"], "chat_id": "group", "limit": 1}) == {"members": []}

@@ -136,6 +136,32 @@
       },
       "additionalProperties": true
     },
+    "members.preview_ban.params": {
+      "description": "Pure read for one explicitly selected group/user pair (API1.5); requires members and members.ban as well as members.ban.preview.",
+      "type": "object",
+      "required": ["account_id", "chat_id", "user_id"],
+      "properties": {
+        "account_id": { "$ref": "../common.json#/$defs/AccountId" },
+        "chat_id": { "$ref": "../common.json#/$defs/Id" },
+        "user_id": { "$ref": "../common.json#/$defs/Id" }
+      },
+      "additionalProperties": false
+    },
+    "members.preview_ban.result": {
+      "description": "Exact pair observation; can_set is not mutation authority. Nullable observations remain required explicit nulls.",
+      "type": "object",
+      "required": ["chat_id", "user_id", "title", "user_label", "kind", "state", "can_set"],
+      "properties": {
+        "chat_id": { "$ref": "../common.json#/$defs/Id" },
+        "user_id": { "$ref": "../common.json#/$defs/Id" },
+        "title": { "type": ["string", "null"], "x-wire-preserve-null": true },
+        "user_label": { "type": ["string", "null"], "x-wire-preserve-null": true },
+        "kind": { "anyOf": [{ "type": "string", "enum": ["supergroup"] }, { "type": "null" }], "x-wire-preserve-null": true },
+        "state": { "type": "string", "enum": ["member", "permanently_banned", "unavailable"] },
+        "can_set": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
     "members.ban.params": {
       "type": "object",
       "required": ["account_id", "chat_id", "user_id", "banned"],

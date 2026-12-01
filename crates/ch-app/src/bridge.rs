@@ -59,6 +59,8 @@ impl App {
             Request::Inventory {} => self.inventory().await,
             Request::GetAppPreferences {} => self.preferences.get().await,
             Request::SaveAppPreferences {expected_revision,preferences} => self.preferences.save(expected_revision,preferences).await,
+            Request::ReadGroupMemberBan {thread,user_id}=>self.group_member_ban(thread,user_id,None).await,
+            Request::SetGroupMemberBan {thread,context,user_id,banned}=>self.group_member_ban(thread,user_id,Some((context,banned))).await,
             Request::ReadGroupInviteChoices {thread}=>self.group_member_invite(thread,crate::chat_flags::GroupMemberInviteOperation::Choices).await,
             Request::ReadGroupMemberInvite {thread,choice_context,user_id}=>self.group_member_invite(thread,crate::chat_flags::GroupMemberInviteOperation::Preview {context:choice_context,user_id}).await,
             Request::InviteGroupMember {thread,context,user_id}=>self.group_member_invite(thread,crate::chat_flags::GroupMemberInviteOperation::Invite {context,user_id}).await,

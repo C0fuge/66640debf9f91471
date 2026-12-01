@@ -17,7 +17,7 @@ from .mapping import identifier, peer_id, resolve_chat
 PREVIEW = "members.preview_invite"
 METHOD = "members.invite"
 CAPS = ("contacts.list", "members", "members.invite", "members.invite.preview")
-FAMILIES = ("group_view", "slow_view", "invite_view", "permissions_view", "member_invite_view")
+FAMILIES = ("group_view", "slow_view", "invite_view", "permissions_view", "member_invite_view", "member_ban_view")
 
 
 def version_supported(plugin):
@@ -141,7 +141,7 @@ class User:
         return self.facts, self.privacy, self.label, self.ordinary
 
 
-async def fresh_user(guard, chosen):
+async def fresh_user(guard, chosen, *, validate_auxiliary=None):
     peer = await guard.get_input_entity(tl.PeerUser(chosen))
     if (type(peer) is not tl.InputPeerUser or meta.number(peer.user_id, minimum=1, bits=64) != chosen):
         raise meta.fail()
@@ -157,6 +157,8 @@ async def fresh_user(guard, chosen):
     privacy = tuple(strict_flag(getattr(full, key)) for key in
                     ("blocked", "contact_require_premium", "phone_calls_private", "voice_messages_forbidden", "read_dates_private"))
     meta.envelope(result)
+    if validate_auxiliary is not None:
+        validate_auxiliary(result)
     flags = facts[-1]
     ordinary = (chosen != guard.work["me"] and not any(flags[:4]) and flags[4] and not blocked and label is not None)
     return User(tl.InputUser(chosen, peer.access_hash), facts, privacy, label, ordinary)

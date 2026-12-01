@@ -101,11 +101,12 @@ def _method_result_payload(value: Any, schema: type | None) -> Any:
     """Normalize declared semantic nulls before encoding an actual method result."""
     from . import types as T
 
-    if schema is T.MembersPreviewInviteResult:
+    if schema in (T.MembersPreviewInviteResult, T.MembersPreviewBanResult):
         if isinstance(value, dict):
             return from_wire(schema, value)
         if not isinstance(value, schema):
-            raise DecodeError("", "expected members.preview_invite result")
+            method = "members.preview_invite" if schema is T.MembersPreviewInviteResult else "members.preview_ban"
+            raise DecodeError("", f"expected {method} result")
         return value
     return _folder_payload(value, schema)
 

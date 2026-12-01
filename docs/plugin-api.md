@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.4.0
+# Contact Hub plugin API, version 1.5.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -43,12 +43,15 @@ and major-version compatibility remain unchanged; this representation alone does
 not enable native folder handlers, dynamic observations, UI, or mutation rights.
 
 Version 1.4.0 adds the optional pure read `members.preview_invite`, its boolean
-`members.invite.preview` capability, and the exact required-null result described
-in §11.18. Database schema remains 15. The registry now has 121 core-to-plugin
-methods and the same two host services; this is a contract count, not verified
-native support; the verified native baseline remains 85 until combined verification.
-Existing signatures, capabilities and major 1 compatibility remain
-unchanged. Old peers need not implement the addition; API 1.3 folder behavior stays.
+`members.invite.preview` capability, and the exact required-null result in §11.18.
+
+Version 1.5.0 adds the optional pure read `members.preview_ban`, its boolean
+`members.ban.preview` capability, and the exact required-null result in §11.18.
+Database schema remains 15. The registry has 122 core-to-plugin methods and the
+same two host services; this is a contract count, not verified native support.
+Existing signatures, capabilities and major 1 compatibility remain unchanged.
+API 1.4 peers retain existing features without the new editor; this protocol
+foundation alone enables no native handler or App/UI operation.
 
 Changes since the first draft (before the 1.0.0 freeze). Merge-updated DTOs
 (`Conversation`, `Topic`, `Message`) lost their on-wire defaults: every non-required
@@ -215,7 +218,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.4.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.5.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -574,9 +577,10 @@ message's `text` (or the caption when the text is a caption).
   while explicitly null means unknown. Preserve that exact value through DTOs,
   method results and events (§9.5); do not apply generic null-as-absent stripping
   to this field.
-- **Required-null preview exception (1.4):** `members.preview_invite.result`
-  always includes `title`, `user_label` and `kind`, even when null. Omission is
-  invalid. Only these three newly annotated fields join the Folder exception;
+- **Required-null preview exceptions (1.4/1.5):** `members.preview_invite.result`
+  and `members.preview_ban.result`
+  always include `title`, `user_label` and `kind`, even when null. Omission is
+  invalid. Only these three annotated fields in each result join the Folder exception;
   other null/merge conventions remain unchanged.
 - **Merge-updated DTOs: absent = unchanged.** `Conversation`, `Topic` and `Message`
   are rows the core keeps and that arrive repeatedly (`conversations.upsert`,
@@ -1387,6 +1391,35 @@ string` (absent = remove). result: `{}`.
 **`members.ban`** (`members.ban`) — params: `account_id`, `chat_id`, `user_id`,
 `banned: bool`, `until?: ts`. result: `{}`.
 
+**`members.preview_ban`** (`members.ban.preview`, added in 1.5) — pure read,
+timeout 60 s. Params EXACT `{account_id, chat_id, user_id}`; result EXACT
+`{chat_id, user_id, title, user_label, kind, state, can_set}`. All fields are
+required; both new objects reject additional properties. `title` and `user_label`
+are `string | null`; `kind` is `supergroup | null`; `state` is
+`member | permanently_banned | unavailable`; `can_set` is boolean. Kind and state
+are closed literals. The three nullable observations use the same narrow
+`x-wire-preserve-null` encoding as the invite preview, including raw handler
+results and repeated typed/from_wire-known-type encoding. A generic untyped
+encode that already omitted nulls yields an invalid missing-field result.
+
+Advertise and accept this preview only for actual `InitializeParams.api_version`
+major 1/minor >=5, with actual negotiated preview/mutation methods and **all three**
+capabilities `members`, `members.ban`, and literal boolean `members.ban.preview`.
+The registry supplies only its primary key; implementing handlers and App enforce
+the additional version/capability gates. API 1.4 peers keep existing features.
+No fallback through hidden getter params, list semantics or no-op mutations is
+allowed; the frozen `members.ban` signature/result and capability meaning stay.
+
+The pair is one explicitly selected ordinary user observed in an existing whole
+private unlinked ordinary supergroup (including a forum parent). `member` or an
+exact pure permanent ban can be read-only: state alone never grants authority.
+`can_set=true` requires fresh safe nonblank labels, concrete kind, supported
+original state, complete native evidence and actual proof capacity. Otherwise it
+is false without actionable proof. Bad/foreign/malformed reads are errors, never
+synthetic unavailable success. Unavailable projects no expiry or absence of a ban.
+See accepted ADR0064 for the bounded proof, permanent mask/date and settlement
+contract; this foundation alone enables no ban/unban implementation.
+
 **`members.set_admin`** (`members.admin`) — params: `account_id`, `chat_id`,
 `user_id`, `admin: bool`, `rank?: string`, `rights?: object of string → bool`.
 result: `{}`.
@@ -1791,6 +1824,7 @@ conformance suite calls each one.
 | `members.ban` | `members.ban` | |
 | `members.admin` | `members.set_admin` | |
 | `members.invite` | `members.invite` | |
+| `members.ban.preview` | `members.preview_ban` | Boolean; API 1.5, members and members.ban required (§11.18). |
 | `members.invite.preview` | `members.preview_invite` | Boolean; API 1.4 and both members keys required (§11.18). |
 | `join_requests` | `join_requests.list`, `join_requests.answer` | |
 
@@ -1935,7 +1969,7 @@ user that "{platform} may still show you online".
 
 ## 18. Versioning and stability
 
-- `api_version` is **semver**. This document is `1.4.0`. The core and the plugin
+- `api_version` is **semver**. This document is `1.5.0`. The core and the plugin
   each state theirs in `initialize`; they are compatible when the **major** versions
   are equal. (The amendments listed under "Changes since the first draft" were made
   before anything shipped and did not bump the version.)
@@ -1946,12 +1980,13 @@ user that "{platform} may still show you online".
 - **Unknown fields are ignored on both sides**, in params, results, DTOs and the
   manifest. Schemas say `additionalProperties: true` wherever that applies. Never
   fail on a field you do not know, except the explicitly closed new
-  `members.preview_invite` params/result (§11.18). Existing shapes stay open.
+  `members.preview_invite` and `members.preview_ban` params/results (§11.18).
+  Existing shapes stay open.
 - **Unknown enum values**: a receiver MUST treat an unknown `kind`/`type`/`state`
   value as `other`/unknown and keep going (render the message as text, skip the
   entity). Emitters SHOULD only use values from this document within a major
   version; new values arrive with a minor version. The bounded preview kind and
-  eligibility literals (§11.18) are explicitly closed and reject unknown values.
+  eligibility/state literals (§11.18) are explicitly closed and reject unknown values.
 - Methods are never required retroactively. The required set is fixed for v1:
   `initialize`, `shutdown`, `ping`, `account.start`, `account.stop`,
   `messages.fetch_recent`, `messages.send`.

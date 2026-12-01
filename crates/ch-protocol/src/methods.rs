@@ -784,6 +784,47 @@ pub struct MembersSetAdminParams {
 
 pub type MembersSetAdminResult = Empty;
 
+/// API1.5 pure read for one selected pair. No extra fields or mutation flags.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MembersPreviewBanParams {
+    pub account_id: AccountId,
+    pub chat_id: Id,
+    pub user_id: Id,
+}
+
+/// Closed literals for the explicitly bounded API1.5 preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MembersPreviewBanKind {
+    #[serde(rename = "supergroup")]
+    Supergroup,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MembersPreviewBanState {
+    Member,
+    PermanentlyBanned,
+    Unavailable,
+}
+
+/// All fields are required; nullable observations serialize as explicit null.
+/// The result boolean alone grants no mutation authority.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MembersPreviewBanResult {
+    pub chat_id: Id,
+    pub user_id: Id,
+    #[serde(deserialize_with = "preview_required_nullable")]
+    pub title: Option<String>,
+    #[serde(deserialize_with = "preview_required_nullable")]
+    pub user_label: Option<String>,
+    #[serde(deserialize_with = "preview_required_nullable")]
+    pub kind: Option<MembersPreviewBanKind>,
+    pub state: MembersPreviewBanState,
+    pub can_set: bool,
+}
+
 /// API1.4 pure read for one selected pair. No extra fields or mutation flags.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

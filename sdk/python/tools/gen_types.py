@@ -194,7 +194,7 @@ class Gen:
                     assert nullable and t == "bool" and ps.get("default") is False and not all_optional
                     lines.append(f'    {pname}: bool | None = field(default=False, metadata={{"wire_null": True}})')
                 else:
-                    assert file == "methods/groups.json" and name == "members.preview_invite.result"
+                    assert file == "methods/groups.json" and name in {"members.preview_invite.result", "members.preview_ban.result"}
                     assert pname in {"title", "user_label", "kind"} and nullable and pname in req and not all_optional
                     lines.append(f'    {pname}: {t} | None = field(metadata={{"wire_null": True}})')
             elif (file, name, pname) in {

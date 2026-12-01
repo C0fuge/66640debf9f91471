@@ -166,7 +166,7 @@ async fn handshake_start_call_errors_cancel_stop_shutdown() {
 
     // Handshake; a second initialize is INVALID_REQUEST (§4.1).
     let init = core.initialize().await.unwrap();
-    assert_eq!(init["api_version"], "1.4.0");
+    assert_eq!(init["api_version"], "1.5.0");
     assert_eq!(init["plugin_version"], "9.9.9");
     assert_eq!(
         init["capabilities"],
@@ -484,7 +484,7 @@ async fn settings_defaults_come_from_plugin_json_and_any_major_is_answered() {
         .unwrap();
     assert_eq!(
         (init["api_version"].as_str(), &init["capabilities"]),
-        (Some("1.4.0"), &json!({}))
+        (Some("1.5.0"), &json!({}))
     );
     core.start("a", json!({"port": 2})).await.unwrap();
     assert_eq!(core.event("status").await["state"], "connected");
@@ -742,7 +742,7 @@ async fn echo_example_process() {
 
 #[tokio::test]
 async fn optional_source_promise_survives_older_core_handshakes() {
-    for core_version in ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0"] {
+    for core_version in ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0"] {
         let plugin = PluginBuilder::new()
             .capability_with("send.file", &json!({"source_release":"on_success"}))
             .method(
@@ -766,7 +766,7 @@ async fn optional_source_promise_survives_older_core_handshakes() {
         let plugin_dir = core.dir().to_path_buf();
         let reply = core.call("initialize", json!({"api_version":core_version,"core_version":"test",
             "plugin_dir":plugin_dir,"locale":"en-US","log_level":"debug"})).await.unwrap();
-        assert_eq!(reply["api_version"], "1.4.0");
+        assert_eq!(reply["api_version"], "1.5.0");
         let caps: ch_protocol::Capabilities =
             serde_json::from_value(reply["capabilities"].clone()).unwrap();
         assert!(caps.has("send.file") && caps.file_source_released_on_success());
@@ -853,4 +853,71 @@ async fn member_preview_typed_params_and_required_null_result_cross_actual_trans
         assert_eq!(core.call("members.invite", json!({"account_id":"a","chat_id":"group","user_ids":["42"]})).await.unwrap(), json!({"failed":["42"]}));
         core.shutdown().await;
     }
+}
+
+#[tokio::test]
+async fn member_ban_preview_typed_params_and_required_null_result_cross_actual_transport() {
+    for enabled in [false, true] {
+        let entered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = entered.clone();
+        let mut builder = PluginBuilder::new()
+            .capability("members")
+            .capability("members.ban")
+            .on_account_start(|account: Account| async move { account.connected(None)?; Ok(()) })
+            .method("messages.fetch_recent", |_: Call<MessagesFetchRecentParams>| async {
+                Ok(PagedMessagesResult::default())
+            })
+            .method("messages.send", ok_value)
+            .method("members.list", |_: Call<MembersListParams>| async { Ok(MembersListResult::default()) })
+            .method("members.ban", |_: Call<MembersBanParams>| async {
+                Ok(MembersBanResult {})
+            })
+            .method("members.preview_ban", move |call: Call<MembersPreviewBanParams>| {
+                count.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    Ok(MembersPreviewBanResult {
+                        chat_id: call.params.chat_id, user_id: call.params.user_id,
+                        title: None, user_label: None, kind: None,
+                        state: MembersPreviewBanState::Unavailable, can_set: false,
+                    })
+                }
+            });
+        if enabled { builder = builder.capability("members.ban.preview"); }
+        let mut core = FakeCore::new(builder.build().unwrap());
+        core.initialize().await.unwrap();
+        core.start("a", json!({})).await.unwrap();
+        let params = json!({"account_id":"a","chat_id":"group","user_id":"42"});
+        if enabled {
+            assert_eq!(core.call("members.preview_ban", params.clone()).await.unwrap(),
+                json!({"chat_id":"group","user_id":"42","title":null,"user_label":null,
+                    "kind":null,"state":"unavailable","can_set":false}));
+            let mut extra = params;
+            extra["dry_run"] = Value::Null;
+            assert_eq!(core.call("members.preview_ban", extra).await.unwrap_err().code(), ErrorCode::InvalidParams);
+            assert_eq!(entered.load(Ordering::SeqCst), 1);
+        } else {
+            assert_eq!(core.call("members.preview_ban", params).await.unwrap_err().code(), ErrorCode::NotSupported);
+            assert_eq!(entered.load(Ordering::SeqCst), 0);
+        }
+        // Both existing member capabilities work without the additive promise.
+        assert_eq!(core.call("members.list", json!({"account_id":"a","chat_id":"group","limit":1})).await.unwrap(), json!({"members":[]}));
+        assert_eq!(core.call("members.ban", json!({"account_id":"a","chat_id":"group","user_id":"42","banned":true})).await.unwrap(), json!({}));
+        core.shutdown().await;
+    }
+}
+
+#[test]
+fn ban_preview_capability_declaration_requires_its_handler() {
+    let result = PluginBuilder::new()
+        .method("messages.fetch_recent", |_: Call<MessagesFetchRecentParams>| async {
+            Ok(PagedMessagesResult::default())
+        })
+        .method("messages.send", ok_value)
+        .capability("members.ban.preview")
+        .build();
+    let error = match result {
+        Ok(_) => panic!("a declared preview needs its handler"),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("members.preview_ban"));
 }

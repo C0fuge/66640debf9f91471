@@ -64,6 +64,8 @@ const unused = async () => { throw new Error("Unexpected fixture operation"); };
 const client: CoreClient = {
   readGroupInviteChoices: async () => { throw Error("Unexpected member invite choices"); },
   readGroupMemberInvite: async () => { throw Error("Unexpected member invite preview"); },
+  readGroupMemberBan: async () => { throw Error("Unexpected member ban preview"); },
+  setGroupMemberBan: async () => { throw Error("Unexpected member ban mutation"); },
   inviteGroupMember: async () => { throw Error("Unexpected member invite mutation"); },
   readGroupPermissions: async () => { throw Error("Unexpected permissions read"); },
   setGroupPermissions: async () => { throw Error("Unexpected permissions write"); },

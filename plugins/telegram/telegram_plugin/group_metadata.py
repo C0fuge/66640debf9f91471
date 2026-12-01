@@ -135,7 +135,7 @@ class Snapshot:
         return self.identity, self.title, self.about
 
 
-async def observe(guard, peer, chat_id, *, include_invite=False, strict_auxiliary=False):
+async def observe(guard, peer, chat_id, *, include_invite=False, strict_auxiliary=False, validate_auxiliary=None):
     if type(peer) is tl.InputPeerChat:
         number(peer.chat_id, minimum=1, bits=64)
         request = functions.messages.GetFullChatRequest(chat_id=peer.chat_id)
@@ -211,6 +211,8 @@ async def observe(guard, peer, chat_id, *, include_invite=False, strict_auxiliar
     detached.exported_invite = None
     snapshot = Snapshot(copy.deepcopy(peer), copy.deepcopy(raw), detached, title, about, kind, can_edit, identity,
                         permissions_wire.evidence(raw.default_banned_rights))
+    if validate_auxiliary is not None:
+        validate_auxiliary(result, snapshot)
     return (snapshot, raw_invite, invite_complete) if include_invite else snapshot
 
 

@@ -191,6 +191,8 @@ __all__ = [
     'MembersInviteResult',
     'MembersListParams',
     'MembersListResult',
+    'MembersPreviewBanParams',
+    'MembersPreviewBanResult',
     'MembersPreviewInviteParams',
     'MembersPreviewInviteResult',
     'MembersSetAdminParams',
@@ -2085,6 +2087,32 @@ class MembersListResult:
     members: list[Member]
     next_cursor: str | None = None
     total: int | None = None
+
+
+@dataclass(kw_only=True, slots=True)
+class MembersPreviewBanParams:
+    """Pure read for one explicitly selected group/user pair (API1.5); requires members and members.ban as well as members.ban.preview."""
+
+    __wire_strict__ = True
+
+    account_id: str
+    chat_id: str
+    user_id: str
+
+
+@dataclass(kw_only=True, slots=True)
+class MembersPreviewBanResult:
+    """Exact pair observation; can_set is not mutation authority. Nullable observations remain required explicit nulls."""
+
+    __wire_strict__ = True
+
+    chat_id: str
+    user_id: str
+    title: str | None = field(metadata={"wire_null": True})
+    user_label: str | None = field(metadata={"wire_null": True})
+    kind: Literal['supergroup'] | None = field(metadata={"wire_null": True})
+    state: Literal['member', 'permanently_banned', 'unavailable']
+    can_set: bool
 
 
 @dataclass(kw_only=True, slots=True)

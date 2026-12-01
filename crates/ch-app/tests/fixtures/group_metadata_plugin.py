@@ -40,6 +40,45 @@ def record(value):
 
 def finish(request):
     method, rid, p = request["method"], request["id"], request.get("params", {})
+    if method == "members.preview_ban":
+        member_state = "permanently_banned" if mode == "member-ban-banned" else "unavailable" if mode == "member-ban-unavailable" else "member"
+        result = {"chat_id": p["chat_id"], "user_id": p["user_id"], "title": "Fresh group",
+                  "user_label": "Fresh selected person", "kind": "supergroup", "state": member_state,
+                  "can_set": member_state != "unavailable" and mode != "member-ban-readonly"}
+        if mode == "member-ban-foreign-chat":
+            result["chat_id"] = "foreign"
+        if mode == "member-ban-foreign-user":
+            result["user_id"] = "999"
+        if mode == "member-ban-missing-null":
+            result.pop("kind")
+        if mode == "member-ban-extra":
+            result["extra"] = True
+        if mode == "member-ban-bad-bool":
+            result["can_set"] = "true"
+        if mode == "member-ban-bad-kind":
+            result["kind"] = "basicGroup"
+        if mode == "member-ban-bad-state":
+            result["state"] = "restricted"
+        if mode == "member-ban-missing-label":
+            result["user_label"] = None
+        if mode == "member-ban-oversized":
+            result["title"] = "x" * (32768 + 1)
+        if mode == "member-ban-blank-readonly":
+            result.update(title="", user_label="", can_set=False)
+        if mode == "member-ban-null-readonly":
+            result.update(title=None, user_label=None, kind=None, state="unavailable", can_set=False)
+        send(rid, result)
+        return
+    if method == "members.ban":
+        if mode in ("member-ban-denied", "member-ban-unknown"):
+            data = {"code": "FORBIDDEN"}
+            if mode == "member-ban-unknown":
+                data["reason"] = "outcome_unknown"
+            print(json.dumps({"jsonrpc": "2.0", "id": rid, "error": {"code": -32005, "message": "Synthetic denial", "data": data}}), flush=True)
+        else:
+            result = None if mode == "member-ban-null-write" else True if mode == "member-ban-bool-write" else {"extra": True} if mode == "member-ban-rich-write" else {}
+            send(rid, result)
+        return
     if method == "contacts.list":
         rows = [{"id": "200", "display_name": "Contact choice", "username": "choice_user",
                  "is_contact": True, "is_bot": False, "is_deleted": False,
@@ -293,7 +332,19 @@ for line in sys.stdin:
                 caps.pop("members.invite")
             if mode == "member-no-contacts-cap":
                 caps.pop("contacts.list")
-        api = "1.4.0" if mode.startswith("member-") and mode != "member-old-api" else "1.3.0"
+        if mode.startswith("member-ban-"):
+            caps.update({"members.ban": True, "members.ban.preview": True})
+            if mode == "member-ban-no-cap":
+                caps.pop("members.ban")
+            if mode == "member-ban-no-preview-cap":
+                caps.pop("members.ban.preview")
+            if mode == "member-ban-no-members-cap":
+                caps.pop("members")
+            if mode == "member-ban-bad-cap":
+                caps["members.ban.preview"] = {}
+            if mode == "member-ban-only-caps":
+                caps = {"members": True, "members.ban": True, "members.ban.preview": True}
+        api = "1.5.0" if mode.startswith("member-ban-") and mode != "member-ban-old-api" else "1.4.0" if mode.startswith("member-") and mode != "member-old-api" else "1.3.0"
         send(rid, {"api_version": api, "capabilities": caps})
     elif method == "account.start":
         send(rid, {})
@@ -312,14 +363,14 @@ for line in sys.stdin:
         if command == "new-self-hash":
             status(p["account_id"], access_hash="202")
         send(rid, {"messages": []})
-    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about", "group.set_slow_mode", "group.invite_link", "group.set_permissions", "contacts.list", "members.preview_invite", "members.invite"):
+    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about", "group.set_slow_mode", "group.invite_link", "group.set_permissions", "contacts.list", "members.preview_invite", "members.invite", "members.preview_ban", "members.ban"):
         record({"method": method, "params": p})
         if holding:
             held.append(request)
         else:
             finish(request)
     elif method == "shutdown":
-        if mode in ("hold-shutdown", "slow-hold-shutdown", "invite-hold-shutdown", "permissions-hold-shutdown", "permissions-send-hold-shutdown", "member-hold-shutdown") and held:
+        if mode in ("hold-shutdown", "slow-hold-shutdown", "invite-hold-shutdown", "permissions-hold-shutdown", "permissions-send-hold-shutdown", "member-hold-shutdown", "member-ban-hold-shutdown") and held:
             # Host admission is closed now: use an isolated sideband gate rather
             # than expecting a new control RPC to enter a shutting-down plugin.
             release = Path(os.environ["CH_GROUP_TRACE"]).with_name("release-group-shutdown")

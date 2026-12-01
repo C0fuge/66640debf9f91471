@@ -4,7 +4,7 @@ import copy
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, bot_replies, chat_flags, group_member_invite, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, bot_replies, chat_flags, group_member_invite, group_member_ban, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -53,6 +53,10 @@ class TelegramPlugin(Plugin):
         # actual cores cannot enter native matching handlers through dispatch.
         self.capabilities = {key: value for key, value in self.capabilities.items()
                              if key not in ("folders", "folders.matching", "folders.manage", "folders.edit", "folders.rules")}
+        self.capabilities.pop("members.ban", None)
+        self.capabilities.pop("members.ban.preview", None)
+        if group_member_ban.version_supported(self):
+            self.capabilities.update({"members.ban": True, "members.ban.preview": True})
         self.capabilities.pop("members.invite.preview", None)
         if group_member_invite.version_supported(self):
             self.capabilities["members.invite.preview"] = True
@@ -159,6 +163,7 @@ class TelegramPlugin(Plugin):
                 account.data["sticker_pack_ready"] = True
                 account.data["scheduled_ready"] = True
                 account.data["sticker_manage_ready"] = True
+                account.data["chat_settings_self_key"] = (me.id, me.access_hash)
                 account.data["chat_settings_ready"] = True
                 stickers.catalog(account).me = me.id
                 await account.status("connected", me=contact(me))
@@ -533,6 +538,14 @@ class TelegramPlugin(Plugin):
         with platform_errors():
             async with asyncio.timeout(METHODS["mentions.list_unread"].timeout_seconds):
                 return await mentions.list_unread(account, self.ready(account), params)
+
+    @method("members.preview_ban")
+    async def member_preview_ban(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, "members.preview_ban")
+
+    @method("members.ban")
+    async def member_ban(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, "members.ban")
 
     @method("members.preview_invite")
     async def member_preview_invite(self, account, params):

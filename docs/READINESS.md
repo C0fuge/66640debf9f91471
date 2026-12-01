@@ -4,18 +4,27 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `b2b2452`, public
-`6c8861633edff2a959b1d688fb04d9d79d3d1d55`,
-[Verify46623577423](https://github.com/C0fuge/66640debf9f91471/actions/runs/46623577423).
+Latest verified production source: `ba48bb5`, public
+`df516a78f93ad5737e46bb397703316fc992e5e2`,
+[Verify46708956278](https://github.com/C0fuge/66640debf9f91471/actions/runs/46708956278).
 Both required jobs passed compact evidence checks, including regular mode755
-ELF64 binaries: contact-hub 103946776 bytes and ch 22203640 bytes. All 868
+ELF64 binaries: contact-hub 104902488 bytes and ch 22205608 bytes. All 882
 committed build sources, modes and inventory matched the staged merge before
-promotion status documentation updates. UI457 / SDK127 / fake9 / MAX278 /
-Telegram2142, ch-app545 and required Rust/Clippy/build/D-Bus/no-default/integration/
-browser/WebKit VP9 alpha gates passed. New English desktop and EN/RU375 sending
-captures were inspected; final changes affected only fixtures/GC diagnostics.
+promotion status documentation updates. UI472 / SDK158 / fake9 / MAX278 /
+Telegram2330 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
+native WebKit VP9 alpha gates passed. New English desktop and EN/RU375 invitation
+captures were inspected once; subsequent changes affected smoke/CI infrastructure.
 
-App97/nativeTelegram85/120 (35 pending), API1.3/schema15 now includes the three
+App100/nativeTelegram87/121 (34 pending), API1.4/schema15 adds a pure original
+contact/group pair preview and explicitly reviewed one-contact invitation to a
+whole existing ordinary group. Exact original contact/self/group/rights and
+absence/pending-request evidence, one-use proofs, shared actual job admission,
+strict rich acknowledgement and genuine membership readback remain required.
+No contact is selected automatically; no link fallback, request approval, optimistic
+membership or automatic retry of uncertain actions occurs. Existing topics and
+composer state stay intact. Real-account invitation behavior remains unverified.
+
+The previously verified App97/nativeTelegram85/120 (35 pending), API1.3/schema15 now includes the three
 ordinary-member default permission switches plus eleven modern sending defaults:
 text, six media types, stickers/GIFs/games/inline bots together, link previews,
 polls and reactions. Exact K3/K14 profiles and original writable keys gate the

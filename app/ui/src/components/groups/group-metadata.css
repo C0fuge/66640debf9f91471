@@ -51,3 +51,11 @@
 .group-member-invite-panel .group-new-intent { display:flex; align-items:flex-start; gap:8px; }
 .group-member-invite-panel button { border-radius:6px; padding:8px 10px; margin-block:4px; }
 .group-member-invite-panel .group-metadata-review button { display:block; width:100%; }
+
+.group-member-ban-panel { border-block:1px solid var(--border); padding-block:12px; margin-block:12px; }
+.group-member-ban-panel :is(p,dd,strong) { overflow-wrap:anywhere; white-space:pre-wrap; }
+.group-member-ban-panel dd { margin-inline:0; }
+.group-member-ban-panel button { max-width:100%; min-height:44px; white-space:normal; overflow-wrap:anywhere; padding:8px 10px; margin-block:4px; border-radius:6px; }
+.group-member-ban-panel .group-metadata-review button { display:block; width:100%; }
+.group-member-ban-panel .group-new-intent,.group-member-ban-choice { display:flex; align-items:center; gap:8px; min-height:44px; }
+.group-member-ban-choice input { flex:none; width:18px; height:18px; accent-color:var(--accent-text); }

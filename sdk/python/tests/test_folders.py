@@ -82,7 +82,7 @@ def core(tmp_path, request):
 @pytest.mark.parametrize("core", ["raw", "typed-raw", "typed", "encoded", "known-encoded", "typed-raw-encoded"], indirect=True)
 def test_real_ndjson_known_folder_positions_results_notifications_and_start_queue(core):
     init = core.initialize(api_version="1.3.0")
-    assert init["api_version"] == "1.4.0" and init["capabilities"]["folders.matching"] is True
+    assert init["api_version"] == "1.5.0" and init["capabilities"]["folders.matching"] is True
     assert init["capabilities"]["folders.manage"] is True, "synthetic create must pass its actual frozen method gate"
     start = core.send_request("account.start", core.start_params(ACC["account_id"]))
     assert core.response(start)["result"] == {}
@@ -113,7 +113,7 @@ def test_real_ndjson_old_core_keeps_major_compat_but_never_enters_folder_handler
         core.init_result = result
     else:
         result = core.initialize(api_version=core_version)
-    assert result["api_version"] == "1.4.0"
+    assert result["api_version"] == "1.5.0"
     assert "folders" not in result["capabilities"] and "folders.matching" not in result["capabilities"]
     assert "folders.manage" not in result["capabilities"]
     core.start(ACC["account_id"])

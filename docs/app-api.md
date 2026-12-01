@@ -1392,12 +1392,12 @@ refuses a no-op. Both operations require original connected, enabled,
 nonreconnecting account ownership, running plugin and `chat.get`; writes also
 require `group.slow_mode` with that captured object and the fresh can-set predicate.
 
-Slow-mode proofs are a distinct family sharing the combined five-family
+Slow-mode proofs are a distinct family sharing the combined six-family
 64-entry capacity, with no live eviction, and the same original 60-second read-start TTL.
 They bind the immutable exact thread, original storage owner/plugin/run,
 capability identity/choices, handshake, full authenticated self and original
 persisted row ID/created_at/kind plus known interval and literal target title.
-Every admitted settings/metadata/slow-mode/invite/permissions/member-invite read or write revokes all five group families
+Every admitted settings/metadata/slow-mode/invite/permissions/member-invite/member-ban read or write revokes all six group families
 for that account before replacing native authority, including failed replacement
 reads. The four actual slots, nonwaiting account lane, whole-thread lock and
 storage binding remain held through real settlement after caller loss or shutdown.
@@ -1612,9 +1612,9 @@ and unavailable observations issue no authority. A fresh label is returned for
 explicit review; it never replaces the label of an existing review.
 
 Choices and pair contexts share the fifth group family and the combined64
-registry with metadata, slow mode, invite links and permissions. No live proof
+registry with metadata, slow mode, invite links, permissions and member bans. No live proof
 is evicted. At capacity, safe read-only observations survive with null context
-and false `canInvite`. Every admitted shared reader/writer invalidates all five
+and false `canInvite`. Every admitted shared reader/writer invalidates all six
 families before replacement, including failed reads and candidate/preview reads.
 Both context lifetimes start at their own original read admission and last at
 most60s; preview requires the choice still live at admission. Invitation is
@@ -1638,3 +1638,61 @@ DB/cache/event/contact updates, automatic replay or member-list refresh occurs.
 Both transports must decode this dedicated strict object and treat
 `inviteGroupMember` as nonreplayable, retaining their separate null-only setters
 and invite-link object decoder.
+
+
+## Original-owned ordinary-member permanent ban (ADR0064)
+
+ADR0064 adds exactly two operations (candidate CoreOperations 102). All request
+and result fields are required, including explicit nullable values:
+
+```ts
+type GroupMemberBanView={thread:Thread;userId:string;context:string|null;
+  title:string|null;userLabel:string|null;kind:"supergroup"|null;
+  state:"member"|"permanently_banned"|"unavailable";canSet:boolean};
+readGroupMemberBan({thread:Thread,userId:string}):Promise<GroupMemberBanView>;
+setGroupMemberBan({thread:Thread,context:string,userId:string,banned:boolean}):Promise<null>;
+```
+
+Only an existing whole private unlinked ordinary supergroup or forum parent is
+supported, with `topicId:null` and one canonical positive selected user ID.
+The original connected, enabled, nonreconnecting running account/plugin must
+have actual major1 API1.5+ and literal boolean `members`, `members.ban` and
+`members.ban.preview` capabilities. Both native methods must be registered.
+Older or malformed negotiation refuses without another read or mutation fallback.
+This pair-only flow does not require `chat.get`; existing metadata and settings
+flows retain their `chat.get` requirement.
+
+Read calls only the pure `members.preview_ban({account_id,chat_id,user_id})`.
+App validates the exact seven native fields, required nullable field presence,
+matching pair, strict state/kind/boolean and safe fresh labels within128KiB.
+Unsupported, restricted, finite or noncanonical bans remain unavailable; no
+expiry or absence is inferred. Safe member/permanently-banned observations can
+remain read-only. Missing capacity retains those observations and labels with
+`context:null,canSet:false`. Malformed or foreign reads are errors.
+
+An opaque one-use context binds the exact user, original state, whole thread,
+storage owner, persisted row ID/created_at/kind, authenticated self, run,
+handshake and original capabilities. Only member permits `banned:true`; only
+permanently_banned permits `banned:false`. Contexts use the same combined64
+six-family group registry, including invitation choices, with no live eviction.
+Every admitted settings/group reader or writer invalidates all six families
+for that account before replacement, including failed reads and both preview
+families. The separate chat-flag proof budget stays independent.
+
+The original read-admission60s expiry is retained; the setter deadline is clamped
+to it. Both operations use the existing four actual settings slots, nonwaiting
+account lane, thread lock and original storage binding. Caller loss prevents
+undispatched work while actual work retains every guard through settlement and
+shutdown drain. Original lifetime/row checks surround native calls and DB work.
+
+Set consumes the selected proof and siblings, then sends exactly one frozen
+`members.ban({account_id,chat_id,user_id,banned})`, omitting `until`. Permanent
+means no scheduled expiry. Unban removes only the ban and does not add the person
+back. Native confirms its rich transition ACK and genuine targeted readback;
+App accepts only literal `{}` and returns literal `null` after final checks.
+Missing, null, boolean, rich or lost possible-dispatch results, identity loss
+or failed final checks produce `outcomeUnknown:true,retrySafe:false`. Definite
+refusals consume authority. No DB/cache/event/contact updates, synthetic success,
+automatic refresh, replay, invitation or compensation occur. Both transports
+mark this setter nonreplayable and require its literal null result, preserving
+the invitation and invite-link object decoders. Database schema remains15.

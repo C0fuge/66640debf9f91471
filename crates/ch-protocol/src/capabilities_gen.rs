@@ -192,6 +192,7 @@ str_enum! {
         Members = "members",
         MembersSearch = "members.search",
         MembersBan = "members.ban",
+        MembersBanPreview = "members.ban.preview",
         MembersAdmin = "members.admin",
         MembersInvite = "members.invite",
         MembersInvitePreview = "members.invite.preview",

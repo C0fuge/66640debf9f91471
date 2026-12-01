@@ -26,13 +26,20 @@ impl Observation {
     }
 }
 #[derive(Clone)]
-pub(super) struct Original {pub(super) target:Arc<Target>,me:Contact,handshake:String}
+pub(super) struct Original {pub(super) target:Arc<Target>,me:Contact,handshake:String,requires_chat_get:bool}
 impl Original {
     pub(super) fn capture(core:&Core,target:Arc<Target>)->Result<Self> {
+        Self::capture_with_chat_get(core,target,true)
+    }
+    // The pair preview supplies its own observation and never calls chats.get.
+    pub(super) fn capture_member_ban(core:&Core,target:Arc<Target>)->Result<Self> {
+        Self::capture_with_chat_get(core,target,false)
+    }
+    fn capture_with_chat_get(core:&Core,target:Arc<Target>,requires_chat_get:bool)->Result<Self> {
         if !matches!(target.row.kind.as_str(),"group"|"channel") {return Err(Failure::Unsupported);}
         let me=core.host().account(&target.owner.plugin_id,&target.owner.account_id).and_then(|row|row.me).filter(|me|is_valid_id(&me.id)).ok_or(Failure::Unavailable)?;
         let handshake=match core.host().plugin_state(&target.owner.plugin_id) {Some(PluginState::Running {api_version,..})=>api_version,_=>return Err(Failure::Unavailable)};
-        let value=Self {target,me,handshake};value.live(core)?;Ok(value)
+        let value=Self {target,me,handshake,requires_chat_get};value.live(core)?;Ok(value)
     }
     pub(super) fn self_id(&self)->&str {&self.me.id}
     pub(super) fn live(&self,core:&Core)->Result<()> {
@@ -40,7 +47,7 @@ impl Original {
         let row=core.host().account(&self.target.owner.plugin_id,&self.target.owner.account_id).ok_or(Failure::Unavailable)?;
         if row.phase!=AccountPhase::Running||row.state!=AccountState::Connected||row.reconnecting||row.me.as_ref()!=Some(&self.me) {return Err(Failure::Conflict);}
         if !matches!(core.host().plugin_state(&self.target.owner.plugin_id),Some(PluginState::Running {api_version,..}) if api_version==self.handshake) {return Err(Failure::Conflict);}
-        if !self.target.caps.has("chat.get") {return Err(Failure::Unsupported);}Ok(())
+        if self.requires_chat_get&&!self.target.caps.has("chat.get") {return Err(Failure::Unsupported);}Ok(())
     }
 }
 #[derive(Clone)]

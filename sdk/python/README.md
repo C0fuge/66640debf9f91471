@@ -114,3 +114,16 @@ Other null policies and the existing Folder special handling stay unchanged.
 Implementers must gate advertising/acceptance on actual core API major 1/minor >=4
 and all three members capabilities; the SDK registry supplies the primary key,
 not platform proof or native/App activation. API 1.3 functionality stays compatible.
+
+API 1.5 adds optional `members.preview_ban` under boolean `members.ban.preview`.
+Its closed params are exactly `account_id`, `chat_id`, `user_id`. Its closed result
+requires `chat_id`, `user_id`, `title`, `user_label`, `kind`, `state`, `can_set`:
+`title`/`user_label` are string or null, `kind` is `supergroup` or null, `state` is
+`member`, `permanently_banned` or `unavailable`, and `can_set` is boolean.
+The same scoped required-null encoding preserves `title`, `user_label`, `kind`;
+other DTO policies stay unchanged. Implementers must gate advertising/acceptance
+on actual core API major 1/minor >=5, negotiated methods, and `members`,
+`members.ban`, literal boolean `members.ban.preview`. Registry/declaration checks
+supply the primary key and require its handler; they supply no platform proof.
+API 1.4 peers retain existing features. The frozen `members.ban` contract stays
+unchanged; no native handler, App or UI is enabled by this foundation.

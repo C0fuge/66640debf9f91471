@@ -8,7 +8,7 @@ from typing import Any
 
 from . import types as T
 
-API_VERSION = '1.4.0'
+API_VERSION = '1.5.0'
 CANCEL_METHOD = '$/cancelRequest'
 #: Timeout for requests without their own, both directions (spec 4.6, 12).
 DEFAULT_TIMEOUT_SECONDS = 60
@@ -141,6 +141,7 @@ METHODS: dict[str, MethodInfo] = {
     'group.set_permissions': MethodInfo('group.set_permissions', 'core_to_plugin', 'group.permissions', 60, False, T.GroupSetPermissionsParams, T.GroupSetPermissionsResult, 'groups.json', ()),
     'group.set_slow_mode': MethodInfo('group.set_slow_mode', 'core_to_plugin', 'group.slow_mode', 60, False, T.GroupSetSlowModeParams, T.GroupSetSlowModeResult, 'groups.json', ()),
     'members.list': MethodInfo('members.list', 'core_to_plugin', 'members', 120, False, T.MembersListParams, T.MembersListResult, 'groups.json', (GatedParam('query', 'members.search'),)),
+    'members.preview_ban': MethodInfo('members.preview_ban', 'core_to_plugin', 'members.ban.preview', 60, False, T.MembersPreviewBanParams, T.MembersPreviewBanResult, 'groups.json', ()),
     'members.ban': MethodInfo('members.ban', 'core_to_plugin', 'members.ban', 60, False, T.MembersBanParams, T.MembersBanResult, 'groups.json', ()),
     'members.set_admin': MethodInfo('members.set_admin', 'core_to_plugin', 'members.admin', 60, False, T.MembersSetAdminParams, T.MembersSetAdminResult, 'groups.json', ()),
     'members.preview_invite': MethodInfo('members.preview_invite', 'core_to_plugin', 'members.invite.preview', 60, False, T.MembersPreviewInviteParams, T.MembersPreviewInviteResult, 'groups.json', ()),

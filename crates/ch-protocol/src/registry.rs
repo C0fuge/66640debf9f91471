@@ -93,7 +93,7 @@ impl MethodInfo {
     }
 }
 
-/// Every method of API v1.4.0, in spec order.
+/// Every method of API v1.5.0, in spec order.
 pub const METHODS: &[MethodInfo] = &[
     MethodInfo {
         name: "initialize",
@@ -831,6 +831,15 @@ pub const METHODS: &[MethodInfo] = &[
         gated_params: &[
             GatedParam { param: "query", capability: "members.search", equals: None },
         ],
+    },
+    MethodInfo {
+        name: "members.preview_ban",
+        direction: CallDirection::CoreToPlugin,
+        schema: "groups.json",
+        capability: Some("members.ban.preview"),
+        timeout_seconds: 60,
+        progress: false,
+        gated_params: &[],
     },
     MethodInfo {
         name: "members.ban",

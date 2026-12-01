@@ -557,7 +557,7 @@ fn capability_keys_match_schema() {
         .filter(|(_, definition)| definition["type"] == "boolean")
         .map(|(key, _)| key.as_str())
         .collect();
-    assert_eq!(boolean_only, ["members.invite.preview"]);
+    assert_eq!(boolean_only, ["members.ban.preview", "members.invite.preview"]);
     let parameterised: Vec<&str> = properties
         .iter()
         .filter(|(_, definition)| definition["type"] != "boolean")
@@ -839,4 +839,52 @@ fn members_preview_schema_requires_exact_fields_nulls_and_closed_literals() {
     // Existing methods keep their open fields and frozen shapes.
     let old = schemas.validator("methods/groups.json#/$defs/members.invite.params");
     assert!(old.is_valid(&json!({"account_id":"a","chat_id":"group","user_ids":["42"],"future":true})));
+}
+
+#[test]
+fn members_ban_preview_schema_requires_exact_fields_nulls_and_closed_literals() {
+    let schemas = Schemas::load();
+    let params = schemas.validator("methods/groups.json#/$defs/members.preview_ban.params");
+    let result = schemas.validator("methods/groups.json#/$defs/members.preview_ban.result");
+    for (validator, value) in [
+        (&params, json!({"account_id":"a","chat_id":"group","user_id":"42"})),
+        (&result, json!({"chat_id":"group","user_id":"42","title":null,"user_label":null,
+            "kind":null,"state":"unavailable","can_set":false})),
+    ] {
+        assert!(validator.is_valid(&value));
+        for field in value.as_object().unwrap().keys() {
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(!validator.is_valid(&missing), "missing {field}");
+        }
+        for extra in [Value::Null, json!(false), json!([]), json!({})] {
+            let mut foreign = value.clone();
+            foreign["extra"] = extra;
+            assert!(!validator.is_valid(&foreign));
+        }
+    }
+    let good = json!({"chat_id":"group","user_id":"42","title":"Group","user_label":"Person",
+        "kind":"supergroup","state":"member","can_set":true});
+    assert!(result.is_valid(&good));
+    for state in ["member", "permanently_banned", "unavailable"] {
+        let mut value = good.clone();
+        value["state"] = json!(state);
+        assert!(result.is_valid(&value));
+    }
+    for (field, bad) in [("kind", json!("channel")), ("kind", json!("basicGroup")), ("state", json!("future")),
+        ("can_set", json!(0)), ("title", json!({})), ("user_label", json!(42))] {
+        let mut value = good.clone();
+        value[field] = bad;
+        assert!(!result.is_valid(&value), "{field}");
+    }
+    let caps = schemas.validator("capabilities.json#/$defs/Capabilities");
+    for flag in [json!(true), json!(false)] {
+        assert!(caps.is_valid(&json!({"members.ban.preview":flag})));
+    }
+    for flag in [Value::Null, json!({}), json!({"enabled":true}), json!(1), json!("true")] {
+        assert!(!caps.is_valid(&json!({"members.ban.preview":flag})));
+    }
+    // Existing methods keep their open fields and frozen shapes.
+    let old = schemas.validator("methods/groups.json#/$defs/members.ban.params");
+    assert!(old.is_valid(&json!({"account_id":"a","chat_id":"group","user_id":"42","banned":true,"future":true})));
 }
