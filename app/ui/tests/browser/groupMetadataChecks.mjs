@@ -14,6 +14,24 @@ export async function checkGroupMetadata({page,screenshotDir,chooseTopic}){
     if(await disclosure.getAttribute('aria-expanded')!=='true')await disclosure.click();
     await page.getByRole('textbox',{name:'File caption',exact:true}).waitFor();
   }
+  async function controlGeometry(scope){
+    const failures=await scope.evaluate(element=>{
+      const panelBox=element.getBoundingClientRect(),failures=[];
+      for(const button of element.querySelectorAll('button')){
+        const box=button.getBoundingClientRect(),style=getComputedStyle(button);if(!box.width||!box.height)continue;
+        const left=box.left+parseFloat(style.borderLeftWidth)+parseFloat(style.paddingLeft),right=box.right-parseFloat(style.borderRightWidth)-parseFloat(style.paddingRight);
+        const walker=document.createTreeWalker(button,NodeFilter.SHOW_TEXT);
+        while(walker.nextNode()){
+          const node=walker.currentNode;if(!node.textContent.trim())continue;const range=document.createRange();range.selectNodeContents(node);
+          for(const line of range.getClientRects())if(line.width&&(line.left<left-1||line.right>right+1||line.left<panelBox.left-1||line.right>panelBox.right+1||line.top<box.top-1||line.bottom>box.bottom+1))failures.push(`button text escapes: ${button.textContent}`);
+        }
+      }
+      const description=element.querySelector('textarea'),box=description.getBoundingClientRect(),next=description.nextElementSibling.getBoundingClientRect();
+      if(!description.matches(':disabled')||parseFloat(getComputedStyle(description).minHeight)<100||box.height<100||box.left<panelBox.left-1||box.right>panelBox.right+1||box.bottom>next.top+1)failures.push('disabled description must retain its full height without covering the next label');
+      return failures;
+    });
+    assert.deepEqual(failures,[],'all enabled/disabled button text stays inside its own content box and panel; disabled description retains its readable box');
+  }
   async function open({readable=true}={}){
     if(!await flags().count())await pane().getByRole('button',{name:'Chat preferences for Alpha chat',exact:true}).click();
     await button('Group title and description',flags()).click();await panel().waitFor();
@@ -66,8 +84,10 @@ export async function checkGroupMetadata({page,screenshotDir,chooseTopic}){
     await page.setViewportSize({width:375,height:667});await page.locator('.back-to-chats').click();await panel().waitFor();await button('Review description change').scrollIntoViewIfNeeded();await button('Review description change').click();
     assert.equal(await panel().evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);assert.equal(await review.getByLabel('Exact proposed text',{exact:true}).textContent(),'Mobile exact\ntext <literal>');
     await button('Confirm group change').focus();assert.equal(await button('Confirm group change').evaluate(element=>{const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);return document.activeElement===element&&(hit===element||element.contains(hit));}),true);
+    await controlGeometry(panel());
     if(screenshotDir)await page.screenshot({path:join(screenshotDir,'group-metadata-english-375.png'),fullPage:true});
     await page.evaluate(()=>window.actionFixture.externalPreferences({locale:'ru'}));const ru=page.getByRole('dialog',{name:'Название и описание группы',exact:true});await ru.waitFor();assert.equal(await ru.evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);
+    await controlGeometry(ru);
     if(screenshotDir)await page.screenshot({path:join(screenshotDir,'group-metadata-russian-375.png'),fullPage:true});
     await page.keyboard.press('Escape');await page.evaluate(()=>window.actionFixture.externalPreferences({locale:'en'}));await page.setViewportSize({width:1280,height:900});assert.deepEqual(await snapshot(),original,'metadata reads/writes, locale and back navigation preserve the full selected topic/composer and dispatch no history/topic loads');
     // Actual title write survives panel/account replacement, retaining drafts
