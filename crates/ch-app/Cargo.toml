@@ -24,3 +24,6 @@ getrandom = "0.4"
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+[dev-dependencies]
+ch-core = { path = "../ch-core", features = ["test-diagnostics"] }

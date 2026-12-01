@@ -41,13 +41,66 @@ async fn fixture(mode: &str) -> (Arc<App>, Thread) {
         ..Default::default()
     });
     let mut changes = app.core.subscribe();
+    let mut startup_events = app.subscribe();
     app.core
         .accounts()
         .add(NewAccount::new("group_fixture").id("owner"))
         .await
         .unwrap();
-    wait_step(async {loop {if let ch_core::runtime::CoreChange::Ingested {applied,..}=changes.recv().await.unwrap()
-        &&applied.account_id=="owner"&&applied.changes.iter().any(|change|matches!(change,ch_core::ingest::Change::AccountStatus {state,me,..} if state=="connected"&&me.as_deref()==Some("100"))) {break;}}}).await;
+    // The committed status event and the persisted Host account snapshot have
+    // independent producers. Observing either on this Core receiver does not
+    // mean the App event pump has delivered its startup invalidations yet.
+    let startup_invalidations = wait_step(async {
+        let mut ingested = false;
+        let mut persisted = false;
+        let mut notifications = 0;
+        while !ingested || !persisted {
+            match changes.recv().await.unwrap() {
+                ch_core::runtime::CoreChange::Ingested { applied, .. }
+                    if applied.account_id == "owner" =>
+                {
+                    assert_eq!(applied.event, "status");
+                    notifications += 1;
+                    ingested = applied.changes.iter().any(|change| {
+                        matches!(change,
+                            ch_core::ingest::Change::AccountStatus {state, me, ..}
+                            if state == "connected" && me.as_deref() == Some("100"))
+                    });
+                }
+                ch_core::runtime::CoreChange::Host(ch_core::host::StateChange::Account(info))
+                    if info.account_id == "owner" =>
+                {
+                    notifications += 1;
+                    persisted = info.phase == ch_core::host::AccountPhase::Running
+                        && info.state == ch_protocol::events::AccountState::Connected
+                        && !info.reconnecting
+                        && info.me.as_ref().is_some_and(|me| me.id == "100");
+                }
+                ch_core::runtime::CoreChange::Account(ch_core::runtime::AccountChange::Added {
+                    account_id,
+                    ..
+                }) if account_id == "owner" => {
+                    notifications += 1;
+                }
+                _ => {}
+            }
+        }
+        notifications
+    })
+    .await;
+    wait_step(async {
+        let mut delivered = 0;
+        while delivered < startup_invalidations {
+            match startup_events.recv().await.unwrap() {
+                crate::Invalidation::Account { account_id } if account_id == "owner" => {
+                    delivered += 1;
+                }
+                crate::Invalidation::Inventory | crate::Invalidation::Reset => {}
+                event => panic!("Unexpected fixture startup invalidation: {event:?}"),
+            }
+        }
+    })
+    .await;
     app.core
         .ingest()
         .with_ingest(|ingest| -> ch_db::Result<()> {
@@ -347,7 +400,11 @@ async fn original_choice_exact_pair_single_mutation_and_no_db_cache_or_event_upd
             json!({"account_id":"owner","chat_id":"group","user_ids":["200"]})
         );
         assert_eq!(cached(&app, &thread).await, before);
-        assert!(events.try_recv().is_err());
+        let unexpected = events.try_recv();
+        assert!(
+            unexpected.is_err(),
+            "Unexpected invitation invalidation: {unexpected:?}"
+        );
         assert!(app.chat_flags.state().member_choices.is_empty());
         assert!(app.chat_flags.state().member_invites.is_empty());
         app.shutdown().await;

@@ -177,7 +177,11 @@ def default_rights(snapshot):
 def group_facts(snapshot):
     raw = snapshot.raw_entity
     classification, private = permissions.classification(snapshot)
-    for key in ("creator", "left", "deactivated"):
+    # deactivated exists only on the pinned basic Chat constructor. Channel
+    # liveness is established by its own complete flags and metadata.entity;
+    # reading a nonexistent Chat-only field must not reject every supergroup.
+    common = ("creator", "left", "deactivated") if type(raw) is tl.Chat else ("creator", "left")
+    for key in common:
         strict_flag(getattr(raw, key))
     if snapshot.kind == "supergroup":
         for key in ("megagroup", "broadcast", "forum", "has_link", "gigagroup", "monoforum", "min"):

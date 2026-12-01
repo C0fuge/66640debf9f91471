@@ -24,6 +24,8 @@ jsonschema = { workspace = true }
 keyring = { workspace = true, optional = true }
 
 [features]
+# Bounded synthetic failure evidence for downstream test fixtures; disabled in normal builds.
+test-diagnostics = []
 default = ["keyring"]
 # The real OS keyring backend (Secret Service over D-Bus on Linux). Off = `KeyringSecretStore::open` refuses.
 keyring = ["dep:keyring"]

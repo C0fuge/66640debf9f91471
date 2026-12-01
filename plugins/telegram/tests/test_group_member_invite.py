@@ -135,7 +135,9 @@ def test_already_present_or_banned_never_issues_proof(kind, role):
 def test_known_exclusions_have_no_actionable_proof(defect):
     async def run():
         plugin, account, _, native = fixture()
-        if defect in ("bot", "deleted", "min"): setattr(native.user, defect, True)
+        if defect in ("bot", "deleted", "min"):
+            setattr(native.user, defect, True)
+            if defect == "bot": native.user.bot_info_version = 1
         elif defect == "self": native.user.is_self = True
         elif defect == "not-contact": native.user.contact = False
         elif defect == "blocked": native.user_full.blocked = True
@@ -535,4 +537,34 @@ def test_missing_user_reply_still_requires_original_identity_through_final_settl
         with pytest.raises(rpc.PluginError) as caught: await add(plugin, account, native)
         unknown(caught.value)
         assert len(writes(native)) == 1
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("kind", ["basicGroup", "supergroup"])
+def test_pinned_liveness_fields_and_patched_service_constructor_reach_native_gates(kind):
+    async def run():
+        plugin, account, _, native = fixture(kind)
+        # A decoded Channel does not have the basic-Chat deactivated field.
+        entity = codec(native.entity)
+        assert hasattr(entity, "deactivated") is (kind == "basicGroup")
+        observed = await preview(plugin, account, native)
+        assert observed.can_invite
+        assert any(type(request) is USER for request in native.calls)
+        # The production patched class has a different positional signature;
+        # keyword action must survive the actual pinned receive decoder.
+        event = native.join_event()
+        assert type(event.message.action) is tl.MessageActionChatAddUser
+        assert event.message.message is None
+        received = await receive(bytes(tl.messages.InvitedUsers(
+            tl.Updates([event], [], [], NOW, 1), [])), ADD(8, tl.InputUser(17, 77), 0))
+        assert received.updates.updates[0].message.action.users == [17]
+        if kind == "basicGroup":
+            native.entity.deactivated = True
+            denied = await preview(plugin, account, native)
+            assert denied.eligibility == "unavailable" and not denied.can_invite
+        else:
+            native.entity.left = True
+            denied = await preview(plugin, account, native)
+            assert denied.eligibility == "unavailable" and not denied.can_invite
+        assert not writes(native)
     asyncio.run(asyncio.wait_for(run(), 5))

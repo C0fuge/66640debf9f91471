@@ -147,6 +147,7 @@ fn pass(
                 tasks.spawn(async move {
                     let failed=row.clone();let source=input.id();let failure_ticket=ticket.clone();
                     if let Err(error)=super::managed_dispatch::dispatch(slot.0.clone(),row,input,ticket,cancel,request_id).await {
+                        #[cfg(any(test, feature = "test-diagnostics"))] super::managed_dispatch::diagnose_local_failure("dispatch_return",&error);
                         warn!(error=%error,"managed source dispatch stayed local or unresolved");
                         super::managed_dispatch::local_failure(&slot.0,failed,source,failure_ticket);
                     }

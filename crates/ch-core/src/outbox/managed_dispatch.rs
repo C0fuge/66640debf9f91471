@@ -44,6 +44,38 @@ impl Publisher {
     }
 }
 
+// Test failure evidence only: fixed categories and numeric SQLite codes, never
+// Display/Debug for payload-bearing errors, request data, paths or identities.
+#[cfg(any(test, feature = "test-diagnostics"))]
+pub(super) fn diagnose_local_failure(boundary:&'static str,error:&OutboxError) {
+    let category=match error {
+        OutboxError::AdmissionConflict=>"admission_conflict",OutboxError::ManagedUnavailable=>"managed_unavailable",
+        OutboxError::Db(_)=>"database",OutboxError::Ingest(_)=>"ingest",OutboxError::Json(_)=>"json",
+        OutboxError::Stopped=>"stopped",_=>"other",
+    };
+    let sqlite=match error {
+        OutboxError::Db(ch_db::Error::Sqlite(error))=>Some(error),
+        OutboxError::Ingest(IngestError::Db(ch_db::Error::Sqlite(error)))=>Some(error),_=>None,
+    };
+    eprintln!("managed dispatch local failure: boundary={boundary}; category={category}; sqlite_code={:?}; sqlite_no_rows={}",
+        sqlite.and_then(|e|if let rusqlite::Error::SqliteFailure(code,_)=e {Some(code.extended_code)} else {None}),
+        sqlite.is_some_and(|e|matches!(e,rusqlite::Error::QueryReturnedNoRows)));
+}
+
+#[cfg(any(test, feature = "test-diagnostics"))]
+fn diagnose_writer_failure(error:&crate::runtime::ManagedProofError) {
+    use crate::runtime::ManagedProofError as E;
+    let category=match error {
+        E::DurabilityUnavailable=>"durability_unavailable",E::Closed=>"closed",E::Busy=>"busy",
+        E::ActiveTransaction=>"active_transaction",E::Database(_)=>"database",E::CommitUnknown(_)=>"commit_unknown",
+        E::RollbackUnknown(_)=>"rollback_unknown",E::TaskFailed=>"task_failed",
+    };
+    let sqlite=match error {E::Database(ch_db::Error::Sqlite(e))|E::CommitUnknown(e)|E::RollbackUnknown(e)=>Some(e),_=>None};
+    eprintln!("managed dispatch refused: boundary=attempt_writer; category={category}; sqlite_code={:?}; sqlite_no_rows={}",
+        sqlite.and_then(|e|if let rusqlite::Error::SqliteFailure(code,_)=e {Some(code.extended_code)} else {None}),
+        sqlite.is_some_and(|e|matches!(e,rusqlite::Error::QueryReturnedNoRows)));
+}
+
 pub(super) fn local_failure(inner:&Inner,row:OutboxRow,source:i64,ticket:NativeProofTicket) {
     let Some(context)=&inner.managed else {return;};
     let publisher=Publisher::for_row(inner,&row);
@@ -349,17 +381,35 @@ pub(super) async fn dispatch(inner:Arc<Inner>,row:OutboxRow,input:SourceInput,
         return Err(OutboxError::AdmissionConflict);
     }
     let scope=context.host.file_admission_scope(&owner.plugin_id,&owner.account_id,&canonical,identity.manifest().size)
-        .map_err(|_|OutboxError::ManagedUnavailable)?;
-    let issuer=context.accounts.host_storage_view().map_err(|_|OutboxError::ManagedUnavailable)?;
+        .map_err(|_error| {
+            #[cfg(any(test, feature = "test-diagnostics"))] eprintln!("managed dispatch refused: boundary=host_admission; rpc_code={:?}; shutting_down={}",
+                _error.error_code().map(|code|code.numeric()),matches!(_error,crate::host::HostError::ShuttingDown));
+            OutboxError::ManagedUnavailable
+        })?;
+    let issuer=context.accounts.host_storage_view().map_err(|_error| {
+        #[cfg(any(test, feature = "test-diagnostics"))] eprintln!("managed dispatch refused: boundary=storage_view");
+        OutboxError::ManagedUnavailable
+    })?;
     let expected=identity.clone();let original=observation.clone();
     let stopped=context.sources.stopped();let stopped_work=stopped.clone();let native=producer.clone();
     let runtime=tokio::runtime::Handle::current();
     context.sources.lookups().run(move||->Result<()> {
-        let binding=runtime.block_on(issuer.reacquire(&original,&stopped_work)).map_err(|_|OutboxError::ManagedUnavailable)?;
+        let binding=runtime.block_on(issuer.reacquire(&original,&stopped_work)).map_err(|_error| {
+            #[cfg(any(test, feature = "test-diagnostics"))] eprintln!("managed dispatch refused: boundary=storage_reacquire");
+            OutboxError::ManagedUnavailable
+        })?;
         crate::managed_stage::VerifiedStageBinding::check_retained(&binding,&expected,|_| {
             if stopped_work.is_cancelled() || !native.live() {Err(crate::managed_stage::Error::Cancelled)} else {Ok(())}
-        }).map_err(|_|OutboxError::ManagedUnavailable)
-    }).await.map_err(|_|OutboxError::ManagedUnavailable)??;
+        }).map_err(|_error| {
+            // managed_stage::Error has only fixed, payload-free variants.
+            #[cfg(any(test, feature = "test-diagnostics"))] eprintln!("managed dispatch refused: boundary=retained_verification; category={_error:?}");
+            OutboxError::ManagedUnavailable
+        })
+    }).await.map_err(|_error| {
+        // managed_sources::Error has only fixed, payload-free variants.
+        #[cfg(any(test, feature = "test-diagnostics"))] eprintln!("managed dispatch refused: boundary=lookup_worker; category={_error:?}");
+        OutboxError::ManagedUnavailable
+    })??;
     // All actual byte descriptors, flocks and storage read guards are closed now.
     let core_nonce=context.sources.core_nonce().ok_or(OutboxError::ManagedUnavailable)?.to_owned();
     let fingerprint=identity.to_persisted_json().map_err(|_|OutboxError::AdmissionConflict)?;
@@ -429,7 +479,12 @@ pub(super) async fn dispatch(inner:Arc<Inner>,row:OutboxRow,input:SourceInput,
         if stop.is_cancelled() || !native.live() {return Err(OutboxError::ManagedUnavailable);}
         Ok(Attempt {id,nonce,source,stage:identity.manifest().stage_id.clone(),fingerprint,row:current,owner,producer_nonce:native.nonce().into(),
             releases_source:native.releases_source(),origin:native.origin()})
-    }).await.map_err(|_|OutboxError::ManagedUnavailable)??;
+    }).await.map_err(|_error| {
+        #[cfg(any(test, feature = "test-diagnostics"))] diagnose_writer_failure(&_error);
+        OutboxError::ManagedUnavailable
+    })?.inspect_err(|_error| {
+        #[cfg(any(test, feature = "test-diagnostics"))] diagnose_local_failure("attempt_domain",_error);
+    })?;
     let publisher=Publisher::for_row(&inner,&row);
     let completion=Completion {proofs:context.sources.proofs().clone(),attempt,ticket,publisher,
         producer:producer.clone(),target:context.sources.owner_barriers()};

@@ -40,7 +40,10 @@ class MemberInviteNative(PermissionsNative):
             "banned": lambda: tl.ChannelParticipantBanned(tl.PeerUser(17), 100, NOW, tl.ChatBannedRights(NOW, view_messages=True), left=True)}[self.role]()
 
     def join_event(self):
-        message = tl.MessageService(33, self.marked, NOW, tl.MessageActionChatAddUser([17]), from_id=tl.PeerUser(100), out=True)
+        # Telethon patches MessageService with custom.Message.__init__, whose
+        # fourth positional argument is message, not the generated TL action.
+        message = tl.MessageService(id=33, peer_id=self.marked, date=NOW,
+            action=tl.MessageActionChatAddUser([17]), from_id=tl.PeerUser(100), out=True)
         cls = tl.UpdateNewMessage if self.kind == "basicGroup" else tl.UpdateNewChannelMessage
         return cls(message, 1, 1)
 

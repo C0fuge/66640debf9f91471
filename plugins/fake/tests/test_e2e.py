@@ -7,6 +7,7 @@ from __future__ import annotations
 import time
 
 from conftest import FakeCore
+from contact_hub_sdk import API_VERSION
 
 A = {"account_id": "fake"}
 
@@ -21,7 +22,7 @@ def no_partials(core: FakeCore) -> bool:
 
 def test_full_session(core: FakeCore):
     init = core.initialize()
-    assert init["api_version"] == "1.3.0" and init["plugin_version"] == "0.1.0"
+    assert init["api_version"] == API_VERSION and init["plugin_version"] == "0.1.0"
     assert init["capabilities"]["auth.interactive"] is True
     assert core.call("ping") == {}
     assert code_of(core.error("messages.fetch_recent", {**A, "chat_id": "c0", "limit": 1})) == "UNKNOWN_ACCOUNT"
