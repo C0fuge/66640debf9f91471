@@ -6,6 +6,8 @@ import type { ChatListPaneProps, ChatSummary, CoreChange, PluginSummary, Account
 import { useSnapshot } from "./useSnapshot";
 import { ChatFlagsPanel } from "./ChatFlagsPanel";
 import { folderContext,nativeInbox,supportedFolder } from "./folders/folderReads";
+import { ManualFoldersPanel } from "./folders/ManualFoldersPanel";
+import { manualFolderAccess } from "./folders/manualFolders";
 import { useFolderViews } from "./folders/useFolderViews";
 import "./chat-list.css";
 import "./folders/folders.css";
@@ -54,6 +56,7 @@ export function ChatListPane(props: Props) {
 
 function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, client, account, plugin, accountName, platformName, platformColor }: Props & { accountId: string }) {
   const { t, locale, formatNumber,renderNotice } = useLocale();
+  const [manualOpen,setManualOpen]=useState(false),manualOpener=useRef<HTMLButtonElement|null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const read = useCallback(() => client.listChats({ accountId, archived: null }), [client, accountId]);
@@ -97,7 +100,8 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, cli
   useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [filter, query]);
   const definitions=folders.state.cache?.items??[],defaultInbox=definitions.find(nativeInbox);
   const folderPins=new Set(memberView?.items.filter(item=>item.folderPinned).map(item=>item.chat.thread.chatId));
-  const showFolderStatus=scoped||definitions.length>0||folders.canRefresh;
+  const canManage=manualFolderAccess(client,account,plugin).read;
+  const showFolderStatus=scoped||definitions.length>0||folders.canRefresh||canManage;
 
   return <section className="chat-pane" aria-label={t("Chats")}>
     <header className="chats-heading">
@@ -117,6 +121,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, cli
         <button type="button" aria-pressed={archive} onClick={() => { setMenu(null); setFilter({kind:"archive"}); }}><Archive size={14} />{t("Archive")}</button>
       </div>
       {showFolderStatus&&<div className="folder-cache-controls">
+        {canManage&&<button type="button" aria-haspopup="dialog" onClick={event=>{manualOpener.current=event.currentTarget;setMenu(null);setManualOpen(true);}}>{t("Manage manual folders")}</button>}
         <span>{t(!folders.state.cacheStale&&folders.state.cache?.status==="refreshed"?"Refreshed folder definitions":"Cached folder definitions")}</span>
         <button type="button" disabled={!folders.watching?.watching||folders.state.cacheBusy||folders.state.refreshBusy} onClick={folders.reloadCached}>{t("Reload cached folders")}</button>
         {folders.canRefresh&&<button type="button" disabled={!folders.watching?.watching||folders.state.cacheStale||!folderContext(folders.state.cache?.context)||folders.state.cacheBusy||folders.state.refreshBusy}
@@ -172,6 +177,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, cli
         })}
       </ul>
     </div>
+    {manualOpen&&account&&plugin&&<ManualFoldersPanel client={client} account={account} plugin={plugin} close={()=>{setManualOpen(false);manualOpener.current?.focus();}}/>}
     {target && plugin && account && !error && <ChatFlagsPanel key={target.thread.chatId} client={client} row={target}
       account={account} plugin={plugin} close={() => {
         setMenu(null);

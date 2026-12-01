@@ -24,6 +24,7 @@ pub(crate) struct Service {
     slots:Arc<Semaphore>,state:Mutex<State>,stop:CancellationToken,
     topic_cursors:Mutex<topic_picker::Cursors>,
     folder_contexts:Mutex<chat_folders::Contexts>,
+    folder_management:Arc<Mutex<folder_management::Controls>>,
     user_controls:Arc<Mutex<contacts_controls::Registry>>,
     account_sessions:Arc<Mutex<account_sessions::Controls>>,
     sticker_favorites:Arc<Mutex<sticker_favorites::Controls>>,
@@ -34,6 +35,7 @@ pub(crate) struct Service {
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    FolderManagement(Box<folder_management::Job>),
     Scheduled(Box<scheduled::Job>),
     StickerPack(Box<sticker_packs::Job>),
     StickerHistory(Box<sticker_history::Job>),
@@ -98,7 +100,7 @@ fn previews(scope:&Thread,messages:Vec<ch_protocol::dto::Message>)->Result<Vec<V
 }
 impl Service {
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,sticker_ready:bool)->Arc<Self> {
-        Arc::new(Self {core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),topic_actions:Arc::default(),
+        Arc::new(Self {core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),folder_management:Arc::default(),topic_actions:Arc::default(),
             cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),sticker_favorites:Arc::default(),bot_reads:Arc::default(),scheduled:Arc::default(),history,replies,
             #[cfg(test)] checkpoint:Arc::default()})
     }
@@ -106,6 +108,7 @@ impl Service {
         self.state.lock().unwrap_or_else(|e|e.into_inner()).closed=true;self.stop.cancel();
         self.sticker_packs.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.sticker_history.lock().unwrap_or_else(|e|e.into_inner()).clear();
+        self.folder_management.lock().unwrap_or_else(|e|e.into_inner()).close();
         self.folder_contexts.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.topic_cursors.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.topic_actions.lock().unwrap_or_else(|e|e.into_inner()).clear();
@@ -137,6 +140,8 @@ impl Service {
             // Both actual admissions precede one-use proof consumption. Failed
             // global/forum admission leaves the page's proof untouched.
             let job=match job {
+                Job::FolderManagement(job)=>Job::FolderManagement(Box::new(job.admit(self)?)),
+                Job::Folders(job)=>Job::Folders(Box::new(job.admit(self)?)),
                 Job::Scheduled(job)=>Job::Scheduled(Box::new(job.admit(self)?)),
                 Job::BotRead(job)=>Job::BotRead(Box::new(job.admit(self)?)),
                 Job::AccountSessions(job)=>Job::AccountSessions(Box::new(job.admit(self)?)),
@@ -151,6 +156,7 @@ impl Service {
             let orphan=match &job {Job::StickerThumbnail(job)=>Some(job.viewer()),Job::StickerClip(job)=>Some(job.viewer()),_=>None};
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
+                    Job::FolderManagement(job)=>service.folder_management_work(*job,life).await,
                     Job::Scheduled(job)=>service.scheduled_work(*job,life).await,
                     Job::StickerPack(job)=>service.sticker_pack_work(*job,life).await,
                     Job::StickerHistory(job)=>service.sticker_history_work(*job,life).await,
@@ -331,3 +337,7 @@ mod sticker_history;
 
 #[path="sticker_packs.rs"]
 mod sticker_packs;
+
+#[path="folder_management.rs"]
+mod folder_management;
+pub(crate) use folder_management::Mutation as FolderMutation;

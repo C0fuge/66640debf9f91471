@@ -1,3 +1,4 @@
+import { manualFolderFixture } from "./manualFolderFixture";
 import { scheduledFixture } from "./scheduledFixture";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -18,6 +19,7 @@ const listeners = new Set<(event: CoreChange) => void>();
 let subscriptionMode: "normal" | "hold" | "error" = "normal";
 const heldSubscriptions: {resolve:()=>void;reject:(cause:unknown)=>void}[] = [];
 const scheduled = scheduledFixture(plugin, listeners);
+const manualFolders = manualFolderFixture(plugin,listeners);
 const calls: CoreRequest[] = [];
 const sends: CoreRequest[] = [];
 const pinnedCalls: CoreRequest[] = [];
@@ -145,6 +147,7 @@ function favoritesFor(accountId:string){let rows=favoriteDocuments.get(accountId
 // Synthetic actual cached rows and definition/source membership snapshots. No
 // remote data, category hydration or native folder behavior is claimed here.
 let foldersEnabled=false,originalFolderCapabilities:Record<string,ControlCapability>|null=null,folderRevision=0,folderSerial=0;
+let manualCachedTitle:string|null=null;
 let folderDefault=true,folderExplicit=true,nextFolderMembers:"normal"|"hold"|"foreign"|"error"|"many"="normal";
 let nextFolderRefresh:"normal"|"hold"|"error"|"remove"|"noDefault"="normal",releaseFolderMembers:(()=>void)|undefined,releaseFolderRefresh:(()=>void)|undefined;
 const folderCacheCalls:CoreRequest[]=[],folderMemberCalls:CoreRequest[]=[],folderRefreshCalls:CoreRequest[]=[];
@@ -152,7 +155,7 @@ const folderContexts=new Map<string,{accountId:string;revision:number}>();
 function folderDefinitions():FolderSummary[]{
   const row=(folderId:string,title:string,position:number,matching="telegram",kind="custom",isShared:boolean|null=false):FolderSummary=>
     ({folderId,title,emoticon:null,position:String(position),kind,matching,isShared});
-  return [...(folderExplicit?[row("explicit","Literal <folder> & one",0)]:[]),...(folderDefault?[row("0","",1,"telegram","default")]:[]),
+  return [...(folderExplicit?[row("explicit",manualCachedTitle??"Literal <folder> & one",0)]:[]),...(folderDefault?[row("0","",1,"telegram","default")]:[]),
     row("dynamic","Partial <folder>",2),row("empty","Empty <folder>",3),row("generic","Generic <folder>",4,"generic"),
     row("unsupported","Generic dynamic <folder>",5,"generic"),row("future","Future <folder>",6,"future","future",null),row("main","Contains selected chat",7,"telegram","chatlist",null)];
 }
@@ -369,6 +372,7 @@ async function topicMutation(request:CoreRequest,effect:()=>TopicSummary):Promis
   }finally{topicMutationBusy.delete(key);}
 }
 const client: CoreClient = {
+  ...manualFolders.methods,
   openCachedMedia:async params=>{
     viewerCalls.push(structuredClone({method:"openCachedMedia",params}));const row=cachedRows(params.thread).find(item=>item.messageId===params.selection.messageId&&item.rowKey===params.selection.rowKey);
     if(!viewerEnabled||!row||row.deleted||row.messageId.startsWith("local:")||params.selection.ownerContext.accountId!==params.thread.accountId||params.selection.ownerContext.sessionId!=="a".repeat(32)
@@ -564,6 +568,7 @@ const client: CoreClient = {
     folderRefreshCalls.push(structuredClone({method:"refreshChatFolders",params}));const mode=nextFolderRefresh;nextFolderRefresh="normal";
     if(mode==="hold")await new Promise<void>(resolve=>{releaseFolderRefresh=resolve;});if(mode==="error")throw {code:"unavailable",message:"private-folder-error"};
     if(mode==="remove")folderExplicit=false;if(mode==="noDefault")folderDefault=false;++folderRevision;
+    const manual=manualFolders.refresh(params.accountId);if(manual){folderExplicit=!manual.deleted;manualCachedTitle=manual.title;}
     const value=folderView(params.accountId,"refreshed");publishFolders(params.accountId);return value;},
   listFolderChats:async params=>{requireFolderContext(params.accountId,params.context);folderMemberCalls.push(structuredClone({method:"listFolderChats",params}));
     const mode=nextFolderMembers;nextFolderMembers="normal";if(params.folderId==="unsupported"||mode==="error")throw {code:"unsupported"};
@@ -948,7 +953,8 @@ Object.assign(window, { actionFixture: {
     listeners.forEach(listener=>listener({kind:"inventory"}));
   },
   messageReaderCalls:()=>messageReaderCalls,translationCalls:()=>translationCalls,
-  folders(enabled:boolean){foldersEnabled=enabled;folderDefault=true;folderExplicit=true;++folderRevision;folderContexts.clear();
+  ...manualFolders.controls,
+  folders(enabled:boolean){manualCachedTitle=null;foldersEnabled=enabled;folderDefault=true;folderExplicit=true;++folderRevision;folderContexts.clear();
     if(enabled&&!originalFolderCapabilities){originalFolderCapabilities={};for(const key of ["folders","folders.matching"]){originalFolderCapabilities[key]=plugin.capabilities![key];plugin.capabilities![key]=true;}}
     if(!enabled&&originalFolderCapabilities){for(const [key,value] of Object.entries(originalFolderCapabilities)){if(value===undefined)delete plugin.capabilities![key];else plugin.capabilities![key]=value;}originalFolderCapabilities=null;}
     listeners.forEach(listener=>listener({kind:"inventory"}));publish("Alpha");publish("Beta");},

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createBrowserClient, takeToken } from "../src/core/adapters/browser";
 import { createClient, isChange } from "../src/core/adapters/client";
+import type { CoreClient } from "../src/core";
 import { createNativeClient } from "../src/core/adapters/native";
 
 class FakeSocket {
@@ -277,4 +278,20 @@ test("whole-chat settings are native non-replayable writes with unchanged tagged
     { method: "setChatAutoDelete", params: { ...proof, seconds: 3600 } },
   ]);
   socket.close(); await Promise.all(pending); stop(); assert.equal(socket.sent.length, 3);
+});
+
+test("all four manual folder setters classify malformed/lost replies as nonreplayable on both transports",async()=>{
+  const setters=(client:CoreClient)=>[
+    ()=>client.createChatFolder({accountId:"a",context:"proof",title:"New",chatChoiceIds:["issued-choice"]}),
+    ()=>client.renameChatFolder({accountId:"a",context:"proof",folderId:"2",title:"New"}),
+    ()=>client.deleteChatFolder({accountId:"a",context:"proof",folderId:"2"}),
+    ()=>client.setChatFolderChats({accountId:"a",context:"proof",folderId:"2",addChoiceIds:["issued-choice"],removeMemberIds:["issued-member"]})];
+  for(const transport of [async()=>{throw Error("private");},async()=>({ok:true}),async()=>({ok:false,error:{code:"unavailable",outcomeUnknown:true,retrySafe:false}})]){
+    const client=createNativeClient(transport);for(const write of setters(client))await assert.rejects(write(),{code:"unavailable",outcomeUnknown:true,retrySafe:false});
+
+  }
+  await assert.rejects(createNativeClient(async()=>{throw Error("private");}).readFolderManagement({accountId:"a",query:""}),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown!==true);
+  const socket=new FakeSocket(),client=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=client.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+  const pending=setters(client).map(write=>assert.rejects(write(),{code:"unavailable",outcomeUnknown:true,retrySafe:false}));
+  assert.equal(socket.sent.length,5);socket.close();await Promise.all(pending);assert.equal(socket.sent.length,5);stop();
 });

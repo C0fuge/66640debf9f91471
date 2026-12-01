@@ -4,29 +4,32 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `4ede2e3`, public
-`65164f8fc55250af51387fef9436884c709a01df`,
-[Verify46539409296](https://github.com/C0fuge/66640debf9f91471/actions/runs/46539409296).
-Compact evidence checked both jobs and real regular755 ELF64 binaries; exact812
-build sources/modes/inventory match. UI388 SDK127 fake9 MAX278 Telegram1428,
-ch-app493 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
-WebKitVP9alpha gates passed. One new RU375 scheduled capture was inspected.
-An old file-GC timeout passed one same-SHA retry; its cause remains unproved.
+Latest verified production source: `4948b90`, public
+`b487e195c9f062d9e5629697eaa44553e78447ab`,
+[Verify46548856904](https://github.com/C0fuge/66640debf9f91471/actions/runs/46548856904).
+Compact evidence checked both jobs and real regular755 ELF64 binaries; exact813
+build sources/modes/inventorymatch. UI394 SDK127 fake9 MAX278 Telegram1475,
+ch-app499 and requiredRust/Clippy/build/D-Bus/no-default/integration/browser/
+WebKitVP9alpha passed. Newdesktop/RU375settingscaptures inspected.
 
-App82/nativeTelegram75/120 (45pending), API1.3/schema15 includes chat-wide scheduled
-queue inspection and selected edit/reschedule/delete/send-now (ADR0055), no History
-ID collision, no automatic retry after unknown. Scheduling creation remainsdeferred.
-MAX newest-read actual cancellation/admission lifetime is verified; continuation
-remainsunsupported. TGS GUI animation, remaining client/folder features, desktop
-notifications/tray/lock, backup/import/export, packaging/performance and real
-acceptance remainunfinished. Counts are not readiness percentages. Owner's04:00MSK
-40% consumed-quota checkpoint staysactive.
+App83/nativeTelegram76/120 (44pending), API1.3/schema15 adds finite timedmute,
+explicitunmute and conservative current-creator/admin auto-delete controls.
+Unrelated notification fields are preserved only for representable snapshots;
+mixed soundsreadonly, inheritedeffective muteunknown. Forever/inheritedreset,
+fullTelegramrights/preset guarantees are not claimed. Source/actualtask/proof
+lifetimes, guarded observedingest and unknownnonretry remain enforced.
+Schedulingcreation, TGS GUIanimation, otherclient/folderfeatures, desktop lifecycle,
+backup/import/export, packaging/performance and realacceptance remainunfinished.
+MAXcontinuation remainsunsupported. Prior isolatedGC/seedtimeouts passed later;
+causes remainunproved. Counts are not readinesspercentages.04:00MSKquota7%weekly
+was belowowner40%stopthreshold; cautiousbatchworkcontinues.
 
-Candidate ADR0056 (App83/native76) adds finite timed mute/unmute and whole-chat
-auto-delete settings, using fresh notification snapshots and conservative current
-rights. Mixed device sounds remain read-only; inherited effective mute is unknown.
-Forever/inherited-reset writes and broader rights/preset guarantees are not claimed.
-Source peer reviews are closed; full cloud verification remains required.
+Candidate ADR0057 (App88/native80) adds fresh manual-folder management plus four
+setters. Full original definitions, membership deltas and exact confirmations are
+required; shared/default/dynamic folders stay protected. Native/App peer reviews
+are closed; root UI findings are corrected before the combined cloud gate. Source
+checks are not runtime readiness. No server CAS or collision-free ID reservation
+is claimed.
 
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 

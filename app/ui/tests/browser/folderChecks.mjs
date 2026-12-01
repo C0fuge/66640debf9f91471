@@ -1,3 +1,4 @@
+import {checkManualFolders} from "./manualFolderChecks.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
@@ -100,6 +101,7 @@ export async function checkFolders({page,screenshotDir,chooseTopic}){
     // actual long draft/reply/outbox, not restore the pre-fixture short draft.
     const returned=await snapshot();for(const key of ['heading','draft','caption','reply','outbox','warning','sends','writes','media','viewer'])
       assert.deepEqual(returned[key],original[key],`A→B→A preserves the active crowded composer ${key}`);
+    await checkManualFolders({page,screenshotDir,snapshot});
   }finally{
     await page.evaluate(({scope,preferences})=>{window.actionFixture.releaseFolderMembers();window.actionFixture.releaseFolderRefresh();window.actionFixture.subscriptionMode('normal');window.actionFixture.releaseSubscriptions();window.actionFixture.crowdedComposer(scope,false);window.actionFixture.accountPhase('Alpha','running');window.actionFixture.folders(false);window.actionFixture.externalPreferences(preferences);},{scope,preferences});
     await page.setViewportSize({width:1280,height:900});

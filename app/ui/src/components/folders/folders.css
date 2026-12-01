@@ -6,3 +6,24 @@
 .folder-local-status { flex: none; max-height: 25%; overflow: auto; padding: 0 15px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .folder-local-status p { margin: 7px 0; }
 .chat-folders button:focus-visible,.folder-cache-controls button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+
+.chat-pane { position: relative; }
+.manual-folders-panel { position: absolute; inset: 0; z-index: 20; box-sizing: border-box; padding: 14px; overflow: auto; overscroll-behavior: contain; background: var(--surface); color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
+.manual-folders-panel > header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.manual-folders-panel h2 { font-size: 17px; margin: 0; }
+.manual-folders-panel h3 { margin-top: 0; font-size: 15px; }
+.manual-folders-panel button { min-height: 36px; max-width: 100%; padding: 7px 9px; white-space: normal; border: 1px solid var(--control-border); border-radius: 6px; background: var(--selected); color: var(--text); }
+.manual-folders-panel button:disabled { opacity: .5; }
+.manual-folders-panel input:not([type=checkbox]),.manual-folders-panel select { min-width: 0; width: 100%; min-height: 36px; box-sizing: border-box; border: 1px solid var(--control-border); border-radius: 5px; background: var(--control-bg); color: var(--text); padding: 7px; }
+.manual-folders-panel fieldset { min-width: 0; margin: 14px 0; border: 1px solid var(--border); border-radius: 6px; padding: 9px; }
+.manual-folders-panel legend { max-width: 100%; }
+.manual-folders-panel label { display: flex; flex-direction: column; min-width: 0; gap: 5px; margin: 8px 0; }
+.manual-folder-read { display: flex; flex-direction: column; gap: 6px; }
+.manual-folder-rows { list-style: none; padding: 0; margin: 0; max-height: 250px; overflow: auto; overscroll-behavior: contain; }
+.manual-folder-rows label,.manual-folder-drafts label { flex-direction: row; align-items: flex-start; min-height: 36px; margin: 0; padding: 5px 0; box-sizing: border-box; }
+.manual-folders-panel input[type=checkbox] { flex: none; width: 18px; height: 18px; margin: 1px 5px 0 0; accent-color: var(--accent-text); }
+.manual-folder-review { border: 2px solid var(--accent-text); border-radius: 6px; padding: 12px; margin: 16px 0; }
+.manual-folder-review button { margin-right: 6px; }
+.manual-folder-receipts > div { border-left: 2px solid var(--border); margin: 10px 0; padding-left: 8px; }
+.manual-folders-panel :is(button,input,select):focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+@media (max-width: 600px) { .manual-folders-panel { padding: 12px; } .manual-folders-panel button,.manual-folder-rows label,.manual-folder-drafts label { min-height: 44px; } }

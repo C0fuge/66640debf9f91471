@@ -33,7 +33,7 @@ def fixture():
 
 
 async def read(plugin, account):
-    return await plugin.folder_list(account, dto.AccountParams(account_id="a"))
+    return await plugin.folder_list(account, dto.AccountParams(account_id=account.id))
 
 
 def test_full_native_definition_order_default_chatlist_null_and_explicit_evidence_are_exact():
@@ -194,7 +194,15 @@ def test_four_actual_jobs_retain_slots_after_caller_and_native_cancel_until_real
         async def disconnect(): disconnected.set()
         client.disconnect.side_effect = disconnect
         native.hook = held
-        callers = [asyncio.create_task(read(plugin, account)) for _ in range(4)]
+        accounts, natives = [account], [native]
+        for key in ("b", "c", "d"):
+            _, other, _, peer = fixture()
+            other.id = key
+            plugin.accounts[key] = other
+            peer.hook = held
+            accounts.append(other)
+            natives.append(peer)
+        callers = [asyncio.create_task(read(plugin, item)) for item in accounts]
         stopping, waiting = None, None
         try:
             for _ in range(4): await entered.get()
@@ -202,10 +210,15 @@ def test_four_actual_jobs_retain_slots_after_caller_and_native_cancel_until_real
                 caller.cancel()
                 with pytest.raises(rpc.Cancelled): await caller
             pool = account.data["folder_read_pool"]
-            assert pool["active"] == 4
+            actual = plugin._folder_pool
+            assert pool["active"] == 1 and len(actual["accounts"]) == 4
             with pytest.raises(rpc.Unavailable): await read(plugin, account)
-            assert len(native.calls) == 4
-            for actual in tuple(pool["tasks"]): actual.cancel()
+            _, fifth, _, _ = fixture()
+            fifth.id = "e"
+            plugin.accounts["e"] = fifth
+            with pytest.raises(rpc.Unavailable): await read(plugin, fifth)
+            assert sum(len(peer.calls) for peer in natives) == 4
+            for task in tuple(actual["tasks"]): task.cancel()
             for _ in range(4): await cancelled.get()
             begun = asyncio.Event()
             async def draining():
@@ -216,10 +229,10 @@ def test_four_actual_jobs_retain_slots_after_caller_and_native_cancel_until_real
             assert not waiting.done()
             waiting.cancel()
             with pytest.raises(asyncio.CancelledError): await waiting
-            assert pool["active"] == 4
+            assert pool["active"] == 1 and len(actual["accounts"]) == 4
             stopping = asyncio.create_task(plugin.on_account_stop(account))
             await disconnected.wait()
-            assert not stopping.done() and pool["active"] == 4
+            assert not stopping.done() and pool["active"] == 1
             release.set()
             await stopping
             assert pool["active"] == 0 and "folder_read_work" not in account.data
@@ -229,7 +242,7 @@ def test_four_actual_jobs_retain_slots_after_caller_and_native_cancel_until_real
         finally:
             release.set()
             await asyncio.gather(*callers, return_exceptions=True)
-            await folders.drain(account)
+            await asyncio.gather(*(folders.drain(item) for item in accounts))
             for task in (stopping, waiting):
                 if task is not None: await asyncio.gather(task, return_exceptions=True)
     asyncio.run(asyncio.wait_for(run(), 5))
@@ -283,7 +296,8 @@ def test_actual_sdk_ndjson_definitions_preserve_chatlist_null_default_order_and_
     core = folder_core
     capabilities = core.initialize(api_version="1.3.0")["capabilities"]
     assert capabilities["folders"] is capabilities["folders.matching"] is True
-    assert all(key not in capabilities for key in ("folders.manage", "folders.edit", "folders.rules"))
+    assert capabilities["folders.manage"] is capabilities["folders.edit"] is True
+    assert "folders.rules" not in capabilities
     start_folder(core)
     before = len(core.all_events)
     result = core.call("folders.list", {"account_id": "a"})
@@ -292,7 +306,29 @@ def test_actual_sdk_ndjson_definitions_preserve_chatlist_null_default_order_and_
     assert result["folders"][-1]["is_shared"] is None
     assert result["folders"][1]["title"] == "" and result["folders"][0]["matching"] == "telegram"
     assert len(core.all_events) == before
-    assert core.error("folders.create", {"account_id": "a", "title": "no write", "chat_ids": []})["data"]["code"] == "NOT_SUPPORTED"
+    assert core.error("folders.create", {"account_id": "a", "title": "no write", "chat_ids": []})["data"]["code"] == "INVALID_PARAMS"
+    assert core.call("ping") == {} and core.shutdown() == 0
+
+
+def test_actual_sdk_four_frozen_management_shapes_preserve_readonly_exclusions_and_issue_no_events(folder_core):
+    core = folder_core
+    capabilities = core.initialize(api_version="1.3.0")["capabilities"]
+    assert capabilities["folders.manage"] is capabilities["folders.edit"] is True
+    start_folder(core, 107)
+    before = len(core.all_events)
+    core.call("folders.list", {"account_id": "a"})
+    assert core.call("folders.rename", {"account_id": "a", "folder_id": "7", "title": "Renamed"}) == {}
+    rows = core.call("folders.list", {"account_id": "a"})["folders"]
+    assert rows[1]["title"] == "Renamed" and rows[1]["rules"]["exclude_chat_ids"] == ["-9"]
+    assert core.call("folders.set_chats", {"account_id": "a", "folder_id": "7", "add": ["-8"], "remove": ["-7"]}) == {}
+    rows = core.call("folders.list", {"account_id": "a"})["folders"]
+    assert rows[1]["chat_ids"] == ["-8", "100"] and rows[1]["rules"]["pinned_chat_ids"] == ["100"]
+    created = core.call("folders.create", {"account_id": "a", "title": "New", "chat_ids": ["17"]})["folder"]
+    assert created["id"] == "2" and created["position"] == 2 and created["chat_ids"] == ["17"]
+    core.call("folders.list", {"account_id": "a"})
+    assert core.call("folders.delete", {"account_id": "a", "folder_id": created["id"]}) == {}
+    assert [row["id"] for row in core.call("folders.list", {"account_id": "a"})["folders"]] == ["0", "7"]
+    assert len(core.all_events) == before
     assert core.call("ping") == {} and core.shutdown() == 0
 
 

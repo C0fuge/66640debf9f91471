@@ -42,12 +42,15 @@ impl App {
         for p in self.core.host().plugins() {
             let id = p.info.id;
             let m = p.info.manifest.as_ref();
+            let negotiated=match &p.state {ch_core::host::PluginState::Running {api_version,..}=>{
+                let mut parts=api_version.split('.');parts.next().and_then(|v|v.parse::<u32>().ok()).zip(parts.next().and_then(|v|v.parse::<u32>().ok())).map(|(major,minor)|json!({"major":major,"minor":minor}))
+            },_=>None};
             plugins.insert(
                 id.clone(),
                 json!({
                     "pluginId":id,"name":m.map_or(id.as_str(),|m|m.name.as_str()),
                     "brandColor":m.map(|m|&m.brand_color),"phase":wire::phase(&p.state),
-                    "capabilities":p.state.capabilities().map(|c|c.as_ref()),
+                    "capabilities":p.state.capabilities().map(|c|c.as_ref()),"negotiatedApi":negotiated,
                     "authMethods":m.map(|m|m.auth_methods.as_slice()).unwrap_or_default(),
                     "settingsSchema":m.and_then(|m|m.settings_schema.as_ref())
                 }),
@@ -58,7 +61,7 @@ impl App {
             plugins.entry(a.plugin_id.clone()).or_insert_with(||{
                 let old=stored.iter().find(|p|p.plugin_id==a.plugin_id);
                 json!({"pluginId":a.plugin_id,"name":old.map_or(&a.plugin_id,|p|&p.name),
-                    "brandColor":old.and_then(|p|p.brand_color.as_ref()),"phase":"unavailable","capabilities":null,
+                    "brandColor":old.and_then(|p|p.brand_color.as_ref()),"phase":"unavailable","capabilities":null,"negotiatedApi":null,
                     "authMethods":[],"settingsSchema":null})
             });
             let phase = match info.as_ref().map(|i| &i.phase) {

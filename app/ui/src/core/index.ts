@@ -20,6 +20,7 @@ export interface PluginSummary {
   phase: "unavailable" | "stopped" | "starting" | "running" | "restarting"
     | "failed" | "incompatible" | "shutting_down";
   capabilities: Record<string, boolean | JsonObject> | null;
+  negotiatedApi?: {major:number;minor:number} | null;
   authMethods: string[];
   settingsSchema: JsonObject | null;
 }
@@ -115,6 +116,10 @@ export interface ChatSummary {
   lastMessagePreview: string | null;
   lastMessageKind: string | null;
 }
+export interface FolderMember {memberId:string;title:string|null;pinned:boolean;excluded:boolean}
+export interface FolderChoice {choiceId:string;title:string|null;kind:string}
+export interface ManualFolder {folderId:string;title:string;canRename:boolean;canDelete:boolean;canSetChats:boolean;members:FolderMember[]}
+export interface FolderManagementView {accountId:string;query:string;context:string|null;canCreate:boolean;manualFolders:ManualFolder[];choices:FolderChoice[];choicesTruncated:boolean}
 export interface FolderSummary {folderId:string;title:string;emoticon:string|null;position:string|null;kind:string;matching:string;isShared:boolean|null}
 export interface FolderCacheView {accountId:string;context:string|null;status:"cached"|"refreshed";items:FolderSummary[]}
 export interface FolderChatsView {accountId:string;folderId:string;context:string;query:string;items:{chat:ChatSummary;folderPinned:boolean}[];
@@ -365,6 +370,7 @@ export interface CoreFailure {
     | "unavailable" | "internal";
   message: string;
   outcomeUnknown?: boolean;
+  retrySafe?: false;
   reason?: "storageUnavailable";
 }
 
@@ -428,6 +434,11 @@ export interface CoreOperations {
   inventory(params: Record<string, never>): Promise<Inventory>;
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;
   listChatFolders(params:Account):Promise<FolderCacheView>;
+  readFolderManagement(params:Account & {query:string}):Promise<FolderManagementView>;
+  createChatFolder(params:Account & {context:string;title:string;chatChoiceIds:string[]}):Promise<null>;
+  renameChatFolder(params:Account & {folderId:string;context:string;title:string}):Promise<null>;
+  deleteChatFolder(params:Account & {folderId:string;context:string}):Promise<null>;
+  setChatFolderChats(params:Account & {folderId:string;context:string;addChoiceIds:string[];removeMemberIds:string[]}):Promise<null>;
   refreshChatFolders(params:Account & {context:string}):Promise<FolderCacheView>;
   listFolderChats(params:Account & {folderId:string;context:string;query:string}):Promise<FolderChatsView>;
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;

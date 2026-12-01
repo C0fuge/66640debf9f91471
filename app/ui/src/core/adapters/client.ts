@@ -26,24 +26,25 @@ export function isChange(value: unknown): value is CoreChange {
       && typeof value.chatId === "string" && value.chatId.length > 0 && new TextEncoder().encode(value.chatId).length <= 256));
 }
 
-function unpack(reply: unknown, mutation: boolean): unknown {
+function unpack(reply: unknown, mutation: boolean, nonreplayableFolder = false): unknown {
   if (isObject(reply)) {
     if (reply.ok === true && Object.hasOwn(reply, "value")) return reply.value;
     if (reply.ok === false && isObject(reply.error)) {
       const code = reply.error.code;
       if (typeof code === "string" && Object.hasOwn(reasons, code)
         && (!Object.hasOwn(reply.error, "outcomeUnknown") || typeof reply.error.outcomeUnknown === "boolean")) {
-        throw { ...failure(code as CoreFailure["code"]), ...(reply.error.outcomeUnknown === true ? { outcomeUnknown: true } : {}),
+        throw { ...failure(code as CoreFailure["code"]), ...(reply.error.outcomeUnknown === true ? { outcomeUnknown: true, ...(nonreplayableFolder ? { retrySafe: false } : {}) } : {}),
           ...(code === "unavailable" && reply.error.reason === "storageUnavailable" ? { reason: "storageUnavailable" } : {}) };
       }
     }
   }
-  throw { ...failure("unavailable"), ...(mutation ? { outcomeUnknown: true } : {}) };
+  throw { ...failure("unavailable"), ...(mutation ? { outcomeUnknown: true, ...(nonreplayableFolder ? { retrySafe: false } : {}) } : {}) };
 }
 
+const folderMutations = new Set<keyof CoreOperations>(["createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 const messageMutations = new Set<keyof CoreOperations>(["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
   "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
-  "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker"]);
+  "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 
 export function createClient(send: Request, subscribe: CoreClient["subscribe"]): CoreClient {
   function method<K extends keyof CoreOperations>(name: K) {
@@ -53,9 +54,9 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         // The call site's method and parameters share K.
         reply = await send({ method: name, params } as CoreRequest);
       } catch {
-        throw { ...failure("unavailable"), ...(messageMutations.has(name) ? { outcomeUnknown: true } : {}) };
+        throw { ...failure("unavailable"), ...(messageMutations.has(name) ? { outcomeUnknown: true, ...(folderMutations.has(name) ? { retrySafe: false } : {}) } : {}) };
       }
-      return unpack(reply, messageMutations.has(name)) as Awaited<ReturnType<CoreOperations[K]>>;
+      return unpack(reply, messageMutations.has(name), folderMutations.has(name)) as Awaited<ReturnType<CoreOperations[K]>>;
     };
   }
   return {
@@ -92,6 +93,11 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     listChatFolders: method("listChatFolders"),
     refreshChatFolders: method("refreshChatFolders"),
     listFolderChats: method("listFolderChats"),
+    readFolderManagement: method("readFolderManagement"),
+    createChatFolder: method("createChatFolder"),
+    renameChatFolder: method("renameChatFolder"),
+    deleteChatFolder: method("deleteChatFolder"),
+    setChatFolderChats: method("setChatFolderChats"),
     history: method("history"),
     openCachedMessage: method("openCachedMessage"),
     openCachedMedia: method("openCachedMedia"),

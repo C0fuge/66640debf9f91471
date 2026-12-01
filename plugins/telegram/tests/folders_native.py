@@ -34,10 +34,24 @@ class Native:
 
     async def __call__(self, request):
         request = codec(request)
-        assert type(request) is functions.messages.GetDialogFiltersRequest
         self.calls.append(request)
-        value = codec(tl.messages.DialogFilters(copy.deepcopy(self.filters), tags_enabled=True))
-        return await self.hook(value) if self.hook is not None else value
+        if type(request) is functions.messages.GetDialogFiltersRequest:
+            value = codec(tl.messages.DialogFilters(copy.deepcopy(self.filters), tags_enabled=True))
+            return await self.hook(value) if self.hook is not None else value
+        if type(request) is functions.help.GetAppConfigRequest:
+            return codec(tl.help.AppConfig(1, tl.JsonObject([
+                tl.JsonObjectValue("dialog_filters_limit_default", tl.JsonNumber(10)),
+                tl.JsonObjectValue("dialog_filters_chats_limit_default", tl.JsonNumber(100))])))
+        assert type(request) is functions.messages.UpdateDialogFilterRequest
+        found = next((i for i, row in enumerate(self.filters) if getattr(row, "id", 0) == request.id), None)
+        if request.filter is None:
+            if found is not None:
+                self.filters.pop(found)
+        elif found is None:
+            self.filters.append(request.filter)
+        else:
+            self.filters[found] = request.filter
+        return True
 
 
 class FolderStub(Stub):
@@ -52,8 +66,11 @@ class FolderStub(Stub):
             self.folder_native.filters[0].title = tl.TextWithEntities("😀 Literal", [tl.MessageEntityCustomEmoji(0, 2, 9007199254740993)])
         if self.mode == 106:
             self.folder_native.filters[0].include_peers = [tl.InputPeerEmpty()]
+        if self.mode == 107:
+            self.folder_native.filters = [tl.DialogFilterDefault(), tl.DialogFilter(7, tl.TextWithEntities("Manual", []),
+                [tl.InputPeerSelf()], [tl.InputPeerChat(7)], [tl.InputPeerChat(9)], title_noanimate=True, color=3)]
 
     async def __call__(self, request):
-        if type(request) is functions.messages.GetDialogFiltersRequest:
+        if type(request) in (functions.messages.GetDialogFiltersRequest, functions.messages.UpdateDialogFilterRequest, functions.help.GetAppConfigRequest):
             return await self.folder_native(request)
         return await super().__call__(request)

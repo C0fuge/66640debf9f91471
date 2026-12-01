@@ -1,5 +1,6 @@
 """Complete ordinary folder definitions, never hydrated/dynamic membership."""
 import asyncio
+import copy
 import json
 from time import monotonic
 
@@ -9,11 +10,13 @@ from contact_hub_sdk.wire import to_wire
 from telethon import functions, types as tl, utils
 
 from .session import translated
+from . import folder_writes
 
 MAX_FOLDERS, MAX_PEERS, MAX_TOTAL_PEERS = 128, 4096, 16384
 MAX_RESULT_BYTES = 1024 * 1024
 CATEGORIES = (("contacts", "contacts"), ("non_contacts", "non_contacts"),
               ("groups", "groups"), ("broadcasts", "channels"), ("bots", "bots"))
+CAPS = ("folders", "folders.matching", "folders.manage", "folders.edit", "folders.rules")
 
 
 def version_supported(plugin):
@@ -61,9 +64,12 @@ def flag(value):
 
 
 class Guard:
-    def __init__(self, plugin, account, client, work, state):
+    def __init__(self, plugin, account, client, work, state, method):
         self.plugin, self.account, self.client, self.work, self.state = plugin, account, client, work, state
+        self.method = method
         self.me = None
+        self.self_peer = None
+        self.premium = None
 
     def check(self):
         if (not version_supported(self.plugin) or self.plugin.accounts.get(self.account.id) is not self.account
@@ -72,8 +78,12 @@ class Guard:
                 or self.account.data.get("folder_read_work") is not self.work
                 or self.account.data.get("folder_read_ready", True) is not True
                 or self.plugin.capabilities is not self.work["caps"]
+                or tuple(self.plugin.capabilities.get(key) for key in CAPS) != self.work["cap_values"]
                 or any(self.plugin.capabilities.get(key) is not True for key in ("folders", "folders.matching"))):
-            raise rpc.Unavailable("This folder read belongs to an unavailable account run.")
+            raise rpc.Unavailable("This folder operation belongs to an unavailable account run.")
+        capability = METHODS[self.method].capability
+        if self.plugin.capabilities.get(capability) is not True:
+            raise rpc.NotSupported(capability=capability)
         if self.state["cancelled"]:
             raise rpc.Cancelled()
         if monotonic() >= self.state["deadline"]:
@@ -85,23 +95,50 @@ class Guard:
             me = await self.client.get_me()
         finally:
             self.check()
-        if not isinstance(me, tl.User) or me.is_self is not True or me.min is not None and me.min is not False:
+        if type(me) is not tl.User or me.is_self is not True or me.min is not None and me.min is not False or flag(me.deleted):
             raise rpc.AuthRequired()
         uid = integer(me.id)
-        peer = utils.get_input_peer(me, allow_self=False)
-        if not isinstance(peer, tl.InputPeerUser) or peer.user_id != uid:
+        try:
+            peer = utils.get_input_peer(me, allow_self=False)
+        except (TypeError, ValueError):
+            raise rpc.AuthRequired() from None
+        if type(peer) is not tl.InputPeerUser or peer.user_id != uid:
             raise rpc.AuthRequired()
+        integer(peer.access_hash, minimum=-(2**63))
+        premium = flag(me.premium)
         if (self.me is not None and self.me != uid
-                or self.work["me"] is not None and self.work["me"] != uid):
+                or self.work["me"] is not None and self.work["me"] != uid
+                or self.premium is not None and self.premium != premium):
             raise rpc.Unavailable("The original Telegram folder identity changed.")
         self.me = self.work["me"] = uid
+        self.self_peer, self.premium = peer, premium
 
-    async def call(self):
+    async def call(self, request=None):
         self.check()
         try:
-            return await self.client(functions.messages.GetDialogFiltersRequest())
+            return await self.client(request if request is not None else functions.messages.GetDialogFiltersRequest())
         finally:
             self.check()
+
+    async def input_peer(self, peer):
+        self.check()
+        try:
+            return await self.client.get_input_entity(peer)
+        finally:
+            self.check()
+
+    async def read(self):
+        raw = await self.call()
+        await self.self_identity()
+        result = project(raw, self.me)
+        # A detached pinned TL snapshot retains the native partition, hashes,
+        # presentation flags and unrelated definitions lost by the public DTO.
+        raw = copy.deepcopy(raw)
+        fingerprint = bytes(raw)
+        if len(fingerprint) > MAX_RESULT_BYTES:
+            raise rpc.NotSupported("Folder native definitions exceed the local bound.", capability="folders")
+        self.check()
+        return raw, result, fingerprint
 
 
 def peer_id(peer, me):
@@ -200,43 +237,69 @@ def project(response, me):
     return value
 
 
-async def perform(plugin, account, client, work, pool, state):
-    guard = Guard(plugin, account, client, work, state)
+async def perform(guard, pool, owned, p):
     try:
-        async with asyncio.timeout(METHODS["folders.list"].timeout_seconds):
-            await guard.self_identity()
-            response = await guard.call()
-            await guard.self_identity()
-            result = project(response, guard.me)
-            guard.check()
-            return result
+        async with asyncio.timeout(max(0, guard.state["deadline"] - monotonic())):
+            async with guard.account.data.setdefault("sync_lock", asyncio.Lock()):
+                await guard.self_identity()
+                if guard.method == "folders.list":
+                    raw, result, fingerprint = await guard.read()
+                    guard.work["view"] = {"raw": raw, "fingerprint": fingerprint, "me": guard.me,
+                                          "expires": guard.state["started"] + 60}
+                    return result
+                return await folder_writes.execute(guard, p)
     except (Exception, asyncio.CancelledError) as error:
+        failure = translated(error) if isinstance(error, Exception) else rpc.Cancelled()
+        if guard.state["dispatched"] and not guard.state["rejected"]:
+            raise folder_writes.unknown(failure) from None
         if isinstance(error, TimeoutError):
             raise rpc.RpcTimeout() from None
-        raise (translated(error) if isinstance(error, Exception) else rpc.Cancelled()) from None
+        raise failure from None
     finally:
-        pool["active"] -= 1
+        pool["accounts"].discard(guard.account.id)
+        owned["active"] -= 1
 
 
-async def invoke(plugin, account, client, p):
+async def invoke(plugin, account, client, p, method="folders.list"):
     if not version_supported(plugin) or any(plugin.capabilities.get(key) is not True for key in ("folders", "folders.matching")):
         raise rpc.NotSupported("Folder matching requires API 1.3.", capability="folders")
     if p.account_id != account.id:
         raise rpc.InvalidParams(field="account_id")
-    pool = account.data.setdefault("folder_read_pool", {"active": 0, "tasks": set()})
+    if method != "folders.list":
+        folder_writes.validate(p, method)
+    pool = getattr(plugin, "_folder_pool", None)
+    if pool is None:
+        pool = {"accounts": set(), "tasks": set()}
+        plugin._folder_pool = pool
+    if account.id in pool["accounts"] or len(pool["accounts"]) >= 4:
+        raise rpc.Unavailable("Folder operations are already busy.")
+    owned = account.data.setdefault("folder_read_pool", {"active": 0, "tasks": set()})
     work = account.data.get("folder_read_work")
-    if work is None or work["client"] is not client or work["caps"] is not plugin.capabilities:
-        work = {"client": client, "caps": plugin.capabilities, "me": None}
+    values = tuple(copy.deepcopy(plugin.capabilities.get(key)) for key in CAPS)
+    if work is None or work["client"] is not client or work["caps"] is not plugin.capabilities or work["cap_values"] != values:
+        work = {"client": client, "caps": plugin.capabilities, "cap_values": values, "me": None, "view": None}
         account.data["folder_read_work"] = work
-    state = {"cancelled": False, "deadline": monotonic() + METHODS["folders.list"].timeout_seconds}
-    Guard(plugin, account, client, work, state).check()
-    if pool["active"] >= 4:
-        raise rpc.Unavailable("Too many folder reads are active.")
-    pool["active"] += 1
-    task = asyncio.create_task(perform(plugin, account, client, work, pool, state))
+    started = monotonic()
+    state = {"cancelled": False, "deadline": started + METHODS[method].timeout_seconds, "started": started,
+             "dispatched": False, "acknowledged": False, "rejected": False, "view": None}
+    guard = Guard(plugin, account, client, work, state, method)
+    guard.check()
+    state["view"], work["view"] = work["view"], None  # Any admitted read or write revokes the old view.
+    if method != "folders.list" and state["view"] is not None:
+        state["deadline"] = min(state["deadline"], state["view"]["expires"])
+    pool["accounts"].add(account.id)
+    owned["active"] += 1
+    try:
+        task = asyncio.create_task(perform(guard, pool, owned, p))
+    except BaseException:
+        pool["accounts"].discard(account.id)
+        owned["active"] -= 1
+        raise
     pool["tasks"].add(task)
+    owned["tasks"].add(task)
     def completed(task):
         pool["tasks"].discard(task)
+        owned["tasks"].discard(task)
         if not task.cancelled():
             task.exception()
     task.add_done_callback(completed)
@@ -244,4 +307,6 @@ async def invoke(plugin, account, client, p):
         return await asyncio.shield(task)
     except asyncio.CancelledError:
         state["cancelled"] = True
+        if state["dispatched"]:
+            raise folder_writes.unknown() from None
         raise rpc.Cancelled() from None

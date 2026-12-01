@@ -42,6 +42,14 @@ export function validFolderChats(value:unknown,accountId:string,folderId:string,
     if(!row.folderPinned)unpinned=true;seen.add(row.chat.thread.chatId);return true;
   });
 }
+// Every explicit native definitions read consumes the previous management view.
+const nativeViews=new WeakMap<CoreClient,Map<string,Set<()=>void>>>();
+export function watchNativeFolderView(client:CoreClient,accountId:string,listener:()=>void){
+  let accounts=nativeViews.get(client);if(!accounts){accounts=new Map();nativeViews.set(client,accounts);}
+  let listeners=accounts.get(accountId);if(!listeners){listeners=new Set();accounts.set(accountId,listeners);}listeners.add(listener);
+  return()=>{listeners!.delete(listener);};
+}
+export function invalidateNativeFolderView(client:CoreClient,accountId:string){nativeViews.get(client)?.get(accountId)?.forEach(listener=>listener());}
 type Kind="cache"|"members"|"refresh";
 const ledgers=new WeakMap<CoreClient,ReturnType<typeof createWork>>();
 export function folderWork(client:CoreClient){let work=ledgers.get(client);if(!work){work=createWork();ledgers.set(client,work);}return work;}
@@ -88,6 +96,7 @@ export function folderSession(client:CoreClient,accountId:string){
     async refresh(current:()=>boolean){
       if(refreshing||work.busy(accountId,"refresh")||cacheStale||!folderContext(cache?.context)||!current())return;
       const context=cache.context,original=hard;refreshing=true;++cacheEpoch;cacheNeeded=false;refreshNotice="";clearMembers();changed();
+      invalidateNativeFolderView(client,accountId);
       const active=()=>original===hard&&current();
       try{const value=await work.run(accountId,"refresh",active,()=>client.refreshChatFolders({accountId,context}));if(value===null||!active())return;
         if(!validFolderCache(value,accountId,"refreshed"))throw {code:"internal"};++cacheEpoch;cacheNeeded=false;adopt(value);refreshNotice="Folder definitions refreshed from the messenger.";

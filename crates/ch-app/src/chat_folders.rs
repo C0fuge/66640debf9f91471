@@ -134,22 +134,28 @@ fn membership(db:&Db,account:&str,folder:&str,context:&str,query:&str,snapshot:&
     if serde_json::to_vec(&value).map_err(|_|Failure::Internal)?.len()>1024*1024 {return Err(Failure::Unsupported);}Ok(value)
 }
 enum Intent {List {account:String},Chats {account:String,folder:String,token:String,query:String},Refresh {context:Box<Context>,remote:Box<Remote>}}
-pub(super) struct FolderJob {intent:Intent,deadline:tokio::time::Instant}
+pub(super) struct FolderJob {intent:Intent,deadline:tokio::time::Instant,guard:Option<Arc<folder_management::Guard>>}
+impl FolderJob {
+    pub(super) fn admit(mut self,service:&Service)->Result<Self> {
+        if let Intent::Refresh {remote,..}=&self.intent {self.guard=Some(folder_management::admit_refresh(service,&remote.owner.owner().account_id)?);}
+        Ok(self)
+    }
+}
 impl Service {
     pub(crate) async fn list_chat_folders(self:&Arc<Self>,account:String)->Result<Value> {
-        if !is_valid_id(&account) {return Err(Failure::Invalid);}self.admit(Job::Folders(Box::new(FolderJob {intent:Intent::List {account},deadline:tokio::time::Instant::now()+DEADLINE}))).await
+        if !is_valid_id(&account) {return Err(Failure::Invalid);}self.admit(Job::Folders(Box::new(FolderJob {intent:Intent::List {account},deadline:tokio::time::Instant::now()+DEADLINE,guard:None}))).await
     }
     pub(crate) async fn list_folder_chats(self:&Arc<Self>,account:String,folder:String,token:String,query:String)->Result<Value> {
         if !is_valid_id(&account)||!is_valid_id(&folder)||token.is_empty()||token.len()>4096||query.len()>4096 {return Err(Failure::Invalid);}
-        self.admit(Job::Folders(Box::new(FolderJob {intent:Intent::Chats {account,folder,token,query},deadline:tokio::time::Instant::now()+DEADLINE}))).await
+        self.admit(Job::Folders(Box::new(FolderJob {intent:Intent::Chats {account,folder,token,query},deadline:tokio::time::Instant::now()+DEADLINE,guard:None}))).await
     }
     pub(crate) async fn refresh_chat_folders(self:&Arc<Self>,account:String,token:String)->Result<Value> {
         if !is_valid_id(&account)||token.is_empty()||token.len()>4096 {return Err(Failure::Invalid);}
         let context=lock(&self.folder_contexts).resolve(&account,&token)?;let remote=Remote::capture(self,&context)?;
-        self.admit(Job::Folders(Box::new(FolderJob {intent:Intent::Refresh {context:Box::new(context),remote:Box::new(remote)},deadline:tokio::time::Instant::now()+DEADLINE}))).await
+        self.admit(Job::Folders(Box::new(FolderJob {intent:Intent::Refresh {context:Box::new(context),remote:Box::new(remote)},deadline:tokio::time::Instant::now()+DEADLINE,guard:None}))).await
     }
     pub(super) async fn folders_work(self:&Arc<Self>,job:FolderJob,life:Arc<Life>)->Result<Value> {
-        let _actual=life.clone();deadline_live(job.deadline)?;
+        let _actual=life.clone();let _guard=job.guard.clone();deadline_live(job.deadline)?;
         match job.intent {
             Intent::List {account}=>{
                 let owner=self.core.accounts().storage_observation_for(&account).await?;cached_live(self,&owner)?;deadline_live(job.deadline)?;

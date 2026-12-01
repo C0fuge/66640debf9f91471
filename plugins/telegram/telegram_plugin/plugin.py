@@ -49,7 +49,7 @@ class TelegramPlugin(Plugin):
         self.capabilities = {key: value for key, value in self.capabilities.items()
                              if key not in ("folders", "folders.matching", "folders.manage", "folders.edit", "folders.rules")}
         if folders.version_supported(self):
-            self.capabilities.update({"folders": True, "folders.matching": True})
+            self.capabilities.update({"folders": True, "folders.matching": True, "folders.manage": True, "folders.edit": True})
 
     async def on_account_start(self, account):
         chat_flags.invalidate(account)
@@ -248,6 +248,22 @@ class TelegramPlugin(Plugin):
         if not folders.version_supported(self):
             raise rpc.NotSupported("Folder matching requires API 1.3.", capability="folders")
         return await folders.invoke(self, account, self.ready(account), params)
+
+    @method("folders.create")
+    async def folder_create(self, account, params):
+        return await folders.invoke(self, account, self.ready(account), params, "folders.create")
+
+    @method("folders.rename")
+    async def folder_rename(self, account, params):
+        return await folders.invoke(self, account, self.ready(account), params, "folders.rename")
+
+    @method("folders.delete")
+    async def folder_delete(self, account, params):
+        return await folders.invoke(self, account, self.ready(account), params, "folders.delete")
+
+    @method("folders.set_chats")
+    async def folder_set_chats(self, account, params):
+        return await folders.invoke(self, account, self.ready(account), params, "folders.set_chats")
 
     @method("stickers.recent")
     async def sticker_recent(self, account, params):

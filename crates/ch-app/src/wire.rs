@@ -46,6 +46,7 @@ impl Failure {
         if matches!(self,Self::StorageUnavailable) {reply["error"]["reason"]=json!("storageUnavailable");}
         if matches!(self, Self::OutcomeUnknown) {
             reply["error"]["outcomeUnknown"] = json!(true);
+            reply["error"]["retrySafe"] = json!(false);
         }
         reply
     }
@@ -200,6 +201,11 @@ pub(crate) enum Request {
     Inventory {},
     GetAppPreferences {},
     SaveAppPreferences {expected_revision:String,preferences:crate::preferences::Preferences},
+    ReadFolderManagement {account_id:String,query:String},
+    CreateChatFolder {account_id:String,context:String,title:String,chat_choice_ids:Vec<String>},
+    RenameChatFolder {account_id:String,folder_id:String,context:String,title:String},
+    DeleteChatFolder {account_id:String,folder_id:String,context:String},
+    SetChatFolderChats {account_id:String,folder_id:String,context:String,add_choice_ids:Vec<String>,remove_member_ids:Vec<String>},
     ListChatFolders {account_id:String},
     RefreshChatFolders {account_id:String,context:String},
     ListFolderChats {account_id:String,folder_id:String,context:String,query:String},

@@ -1243,3 +1243,65 @@ received acknowledged sparse ingest before returning it. Requested values never
 update the local cache. Lost/malformed replies or stale lifecycle after dispatch
 are outcome unknown, never retried automatically. Success requires explicit fresh
 review for another proof; reopening or reconnecting supplies no confirmation.
+
+
+ADR0057 adds exactly five operations (CoreOperations 88), with all request and
+response fields required:
+
+```ts
+type FolderMember={memberId:string;title:string|null;pinned:boolean;excluded:boolean};
+type FolderChoice={choiceId:string;title:string|null;kind:string};
+type ManualFolder={folderId:string;title:string;canRename:boolean;canDelete:boolean;canSetChats:boolean;members:FolderMember[]};
+type FolderManagementView={accountId:string;query:string;context:string|null;canCreate:boolean;manualFolders:ManualFolder[];choices:FolderChoice[];choicesTruncated:boolean};
+readFolderManagement({accountId,query:string}):Promise<FolderManagementView>;
+createChatFolder({accountId,context:string,title:string,chatChoiceIds:string[]}):Promise<null>;
+renameChatFolder({accountId,folderId,context:string,title:string}):Promise<null>;
+deleteChatFolder({accountId,folderId,context:string}):Promise<null>;
+setChatFolderChats({accountId,folderId,context:string,addChoiceIds:string[],removeMemberIds:string[]}):Promise<null>;
+```
+
+This explicit fresh read calls `folders.list` once; cached folder contexts never
+supply write authority. The four setters call only their corresponding frozen
+native methods, under the same actual account lane as `refreshChatFolders` and
+management reads. Admission of any native folder read/search invalidates older
+management scopes before dispatch. Actual work, its global slot and account lane
+survive caller cancellation until settlement; the deadline is 60 seconds.
+
+Each original-owned immutable proof keeps the full fresh folder definitions,
+handshake/capability identity, account run/self/storage owner, complete opaque
+member maps and exact local row identity (row ID, creation time and kind) for
+choices. The registry has 64 entries, a 60-second lifetime and no live eviction;
+capacity exhaustion returns null context with all support gates false. A write
+consumes its proof and account siblings before dispatch. No fallback to a new
+owner, proof restoration or automatic replay exists.
+
+Manual folders must be ordinary nonshared Telegram custom folders with canonical
+int32 IDs at least 2 and no dynamic predicates. Members are the complete fresh
+explicit include/pin union plus excluded-only references; unavailable cached peers
+retain opaque identity and null title. Excluded-only references are read-only.
+Choices are searched ordinary saved local rows from the same original account,
+limited to 200 with truthful truncation. Choices never imply a complete roster.
+The 256 KiB management bound includes actual opaque IDs; an oversized complete
+roster refuses rather than dropping members. Selection IDs are per-proof opaque
+identities, never transport IDs, display titles or replacement sets. Deltas are
+unique/disjoint, at most 128 additions/removals each, and cannot remove the last
+explicit member without additions. New titles are nonblank and at most 12 UTF-16
+units; a title edit deliberately replaces native title formatting with plain text.
+
+Full support requires a connected enabled nonreconnecting running account,
+`folders` + `folders.matching`, negotiated major 1/minor at least 3 and the
+operation capability (`folders.manage`, or `folders.edit` for deltas). Inventory
+PluginSummary adds optional `negotiatedApi:{major:number;minor:number}|null`,
+projected only from the actual running handshake, never the manifest. Missing or
+null blocks only the new management UI. Support flags are proof eligibility,
+subject to native view/config/server validation, not a reservation or guarantee.
+
+A successful setter acknowledges native confirmation, leaves the cache untouched,
+and supplies no new proof. Display requires explicit guarded `refreshChatFolders`.
+Both transports treat all four setters as nonreplayable: lost/malformed replies,
+timeouts or lifecycle loss after possible dispatch are `outcomeUnknown:true`,
+`retrySafe:false`. A fresh view never resolves a previous unknown receipt.
+Delete only removes the folder definition. There is no server CAS: another client
+can race between preflight and upsert, including a concurrent create selecting the
+same ID; readback detects some races but cannot guarantee isolated mutation or
+collision-free creation. API 1.3/schema 15 remain unchanged.

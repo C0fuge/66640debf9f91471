@@ -2,7 +2,7 @@
 
 The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The plugin uses API 1.3.0 and Telethon 1.46.0. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
-Current verified baseline: native75 after full cloud run46539409296 (Telegram1428), including the four scheduled queue methods and original-owned stickers.clip retrieval. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+Current verified baseline: native76 after full cloud run46548856904 (Telegram1475), including finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
 
 ## Install and check
 
@@ -332,14 +332,14 @@ actual deadline. Their dependency-backed cloud verification is pending.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers75/120 after full cloud run46539409296, including four scheduled queue methods and paired App82 queue management. The45 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers76/120 after full cloud run46548856904, including chats.set_auto_delete, mute fields and paired App83 controls. The44 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
 | Message extras | `messages.transcribe` |
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.press_button` |
-| Chat settings and folders | Mute fields of `chats.set_flags`, `chats.clear_history`, `chats.leave`, `chats.set_auto_delete`, `chats.reorder_pinned`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
+| Chat settings and folders | `chats.clear_history`, `chats.leave`, `chats.reorder_pinned`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
 | Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
 | Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
 | GIFs and emoji | `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
@@ -971,10 +971,11 @@ validated but not invented in an ext field or treated as a matching predicate.
 Both effective per-instance `folders` and `folders.matching` capabilities require
 the actual initialized core API major 1 / minor >=3. Older/invalid cores receive
 neither and direct calls refuse before IO; the class capability map is not mutated.
-No folders.manage/edit/rules gate or native write handler is enabled. Same-major
+API1.3 also enables folders.manage/edit; folders.rules stays unavailable. Same-major
 compatibility for unrelated operations remains intact. Original Account/client/run,
-capabilities and self surround each await, with four nonwaiting actual owned reads
-and the frozen 60 s deadline. Cancelled callers/native cancellation signals do not
+immutable capability values and full self surround each await, with one actual job
+per account and four per plugin, including reads and writes, and the frozen60s
+deadline. Cancelled callers/native cancellation signals do not
 release admission before actual settlement; stop revokes and drains original jobs.
 The read emits no folders.synced event, receipt, cache update or automatic retry.
 
@@ -984,7 +985,29 @@ duplicate Default, empty custom, chatlist semantic null, literal custom emoji an
 spoiler refusal, exact large peer IDs, all collection/result bounds, original-run
 changes, four held/lost callers/native cancellation/stop drain, and actual SDK
 NDJSON API 1.2/1.3 gates with no unsolicited events. Local validation is source/AST
-only; native 67 and paired App/UI readiness require their exact combined cloud gate.
+only; paired App/UI readiness requires its exact combined cloud gate.
+
+### Original manual folder management (ADR0057)
+
+Four frozen writes use one successful fresh folders.list raw snapshot, valid at
+most60s and consumed by the next admitted read/write. A final complete native
+fingerprint comparison precedes the only UpdateDialogFilter request; raw input
+partitions, hashes, title entities, native flags, tags and unrelated order are
+preserved. Default/reserved/shared/chatlist/dynamic/contradictory filters remain
+protected. Membership is an explicit add/remove delta; exclusions are read-only,
+missing local members are retained, and removing the last member requires delete.
+New plain titles use a conservative12 UTF-16-unit local bound; title edit clears
+only its title entities. Delete removes only the filter, never chats or history.
+
+Creation uses Desktop's smallest unused int32 ID>=2 across the complete vector.
+Only create/add require currently observed app-config limits and fresh self tier;
+missing/invalid limits refuse growth, while rename/delete/removal remain usable.
+Literal True plus exact targeted full readback and unchanged unrelated definitions
+are required for acknowledgement. Lost/false/malformed/unconfirmed outcomes are
+unknown/retry_safe:false; no optimistic cache update, rollback, event or replay.
+This is the standard Desktop read-then-upsert model, with NO server CAS or atomic
+new-ID reservation: another client can race an edit or allocate the same new ID.
+Preflight/readback detect some races, not all lost updates or ID collisions.
 
 
 ### Scheduled queue management (ADR0055)
