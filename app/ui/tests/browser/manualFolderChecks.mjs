@@ -119,7 +119,12 @@ export async function checkManualFolders({page,screenshotDir,snapshot}){
     await dialog().getByLabel('New folder title',{exact:true}).fill('Uncertain');await dialog().getByRole('checkbox',{name:'New saved choice',exact:true}).check();assert.equal(await button('Review folder creation').isDisabled(),true);assert.equal((await counts()).writes,beforePending.writes+1);
     assert.equal((await dialog().textContent()).includes('private-issued-'),false,'opaque IDs and contexts never appear as text');
     await button('Close').click();
-    await page.evaluate(()=>window.actionFixture.manualFolderVersion(2));assert.equal(await pane().getByRole('button',{name:'Manage manual folders',exact:true}).count(),0,'old negotiated API hides mutation entry while retaining cached tabs');
+    const cachedTabs=await pane().locator('.chat-folders button').allTextContents();
+    await page.evaluate(()=>window.actionFixture.manualFolderVersion(2));
+    // Inventory delivery and React rendering complete after the fixture event.
+    await pane().getByRole('button',{name:'Manage manual folders',exact:true}).waitFor({state:'hidden'});
+    assert.equal(await pane().getByRole('button',{name:'Manage manual folders',exact:true}).count(),0,'old negotiated API hides mutation entry');
+    assert.deepEqual(await pane().locator('.chat-folders button').allTextContents(),cachedTabs,'old negotiated API retains cached folder tabs');
   }finally{
     if(await dialog().count())await button('Close').click();await page.evaluate(()=>{window.actionFixture.releaseManualFolderWrite();window.actionFixture.manualFolders(false);window.actionFixture.externalPreferences({locale:'en'});});await page.setViewportSize({width:1280,height:900});
   }
