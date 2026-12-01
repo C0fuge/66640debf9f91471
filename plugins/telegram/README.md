@@ -2,7 +2,7 @@
 
 The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The plugin uses API 1.3.0 and Telethon 1.46.0. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
-Current verified baseline: native71 after full cloud run46529385108 (Telegram1372), including original-owned stickers.clip retrieval. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+Current verified baseline: native75 after full cloud run46539409296 (Telegram1428), including the four scheduled queue methods and original-owned stickers.clip retrieval. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
 
 ## Install and check
 
@@ -332,14 +332,13 @@ actual deadline. Their dependency-backed cloud verification is pending.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers71/120 after full cloud run46529385108, including existing `stickers.clip` and paired App78 VIDEO playback. The49 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers75/120 after full cloud run46539409296, including four scheduled queue methods and paired App82 queue management. The45 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
 | Message extras | `messages.transcribe` |
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.press_button` |
-| Scheduling | `scheduled.list`, `scheduled.edit`, `scheduled.delete`, `scheduled.send_now` |
 | Chat settings and folders | Mute fields of `chats.set_flags`, `chats.clear_history`, `chats.leave`, `chats.set_auto_delete`, `chats.reorder_pinned`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
 | Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
 | Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |

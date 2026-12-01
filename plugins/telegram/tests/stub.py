@@ -73,6 +73,7 @@ class Stub:
         self.message_extras.hook = extras_hook
         self.uploaded, self.stored_media = {}, {}
         self.dialog_flags = {"pinned": False, "unread_mark": False, "folder_id": None}
+        self.notify_settings = tl.PeerNotifySettings()
         self.poll_solutions = {}
         self.unread_reactions = {("17", None): {2, 5, 9}, ("-1000000000008", None): {11},
                                  ("-1000000000008", "42"): {41, 45}, ("18", "7"): {70, 72}}
@@ -336,6 +337,13 @@ class Stub:
             assert req.peers == [target]
             raw = tl.Dialog(PEER, 10, 2, 4, 0, 0, 0, 0, tl.PeerNotifySettings(), **self.dialog_flags)
             return tl.messages.PeerDialogs([raw], [], [], [USER], tl.updates.State(0, 0, NOW, 0, 0))
+        if isinstance(req, functions.account.GetNotifySettingsRequest):
+            assert req.peer == tl.InputNotifyPeer(target.peer)
+            return copy.deepcopy(self.notify_settings)
+        if isinstance(req, functions.account.UpdateNotifySettingsRequest):
+            assert req.peer == tl.InputNotifyPeer(target.peer)
+            self.notify_settings.mute_until = req.settings.mute_until
+            return True
         if isinstance(req, functions.messages.ToggleDialogPinRequest):
             assert req.peer == target
             self.dialog_flags["pinned"] = req.pinned

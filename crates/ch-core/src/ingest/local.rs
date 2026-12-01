@@ -688,6 +688,21 @@ impl Ingest {
         archived: Option<bool>,
         is_current: impl FnOnce() -> bool,
     ) -> Result<Option<Applied>> {
+        self.apply_observed_chat_settings(owner,row,&ChatFlags {pinned,marked_unread,archived,..Default::default()},None,is_current)
+    }
+
+    /// Commit only fresh observed settings with the original owner/row guard.
+    /// Nested mute end distinguishes no observation from an observed clear.
+    pub fn apply_observed_chat_settings(
+        &self,
+        owner: &AccountRow,
+        row: &ConversationRow,
+        flags: &ChatFlags,
+        auto_delete_seconds: Option<u64>,
+        is_current: impl FnOnce() -> bool,
+    ) -> Result<Option<Applied>> {
+        let ttl=auto_delete_seconds.map(|value|i32::try_from(value)
+            .map(i64::from).map_err(|_|ch_db::Error::Invalid("observed auto-delete period exceeds supported range".into()))).transpose()?;
         let (applied, matched) = self.local_tx(&owner.account_id, "local.observed_chat_flags", |conn, out, now| {
             if !is_current() || !ch_db::get_account(conn, &owner.account_id)?.is_some_and(|a|
                 a.enabled && a.plugin_id == owner.plugin_id && a.created_at == owner.created_at) {
@@ -696,9 +711,14 @@ impl Ingest {
             let Some(mut current) = ch_db::get_conversation(conn, &owner.account_id, &row.chat_id)?
                 .filter(|c| !c.is_gone && c.id == row.id && c.created_at == row.created_at && c.kind == row.kind)
             else { return Ok(false); };
-            let flags = (pinned.or(current.pinned), marked_unread.or(current.marked_unread), archived.unwrap_or(current.archived));
-            if flags != (current.pinned, current.marked_unread, current.archived) {
-                (current.pinned, current.marked_unread, current.archived) = flags;
+            let before = current.clone();
+            current.pinned=flags.pinned.or(current.pinned);
+            current.marked_unread=flags.marked_unread.or(current.marked_unread);
+            current.archived=flags.archived.unwrap_or(current.archived);
+            current.muted=flags.muted.or(current.muted);
+            if let Some(end)=flags.mute_until {current.mute_until=end.map(ch_db::ts_to_millis);}
+            current.auto_delete_seconds=ttl.or(current.auto_delete_seconds);
+            if current != before {
                 current.updated_at = now;
                 ch_db::update_conversation(conn, &current)?;
                 out.push(Change::ConversationUpserted { chat_id: row.chat_id.clone(), created: false });

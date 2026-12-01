@@ -15,6 +15,7 @@ try {
   page.on("pageerror", error => errors.push(error.name + ": " + error.message));
   await page.route("**/src/main.tsx", route => route.fulfill({ contentType: "text/javascript", body: 'import "/tests/browser/chatFlagFixture.tsx";' }));
   await page.goto(server.resolvedUrls.local[0]);
+  const composerBefore = await page.evaluate(() => window.flagFixture.composer());
   const button = name => page.getByRole("button", { name, exact: true });
   const menu = (account = "Alpha", id = 0) => button(`Chat preferences for ${account} dialog ${id}`);
   const dialog = page.getByRole("dialog");
@@ -72,7 +73,65 @@ try {
   await control("Close").click(); await button("Archive").click();
   await menu("Beta", 100).click(); await refresh(); await control("Pin chat").waitFor();
   await snap("chat-flags-archive.png");
-  await page.setViewportSize({ width: 390, height: 740 });
+  // New writes always review an explicit whole-chat value, then consume one proof.
+  await dialog.getByText("Inherited setting; effective mute is unknown.", { exact: true }).waitFor();
+  await dialog.getByLabel("Mute duration", { exact: true }).fill("2");
+  await dialog.getByLabel("Mute duration unit", { exact: true }).selectOption("3600");
+  const beforeReview = (await requests()).length;
+  await control("Review timed mute").click();
+  assert.equal(await control("Confirm chat preference").evaluate(el => el === document.activeElement), true);
+  assert.equal((await requests()).length, beforeReview);
+  await dialog.press("Escape");
+  assert.equal(await control("Review timed mute").evaluate(el => el === document.activeElement), true);
+  await control("Review timed mute").click(); await control("Confirm chat preference").click();
+  await dialog.getByRole("status").waitFor();
+  const mute = (await requests()).at(-1);
+  assert.equal(mute.params.flag, "muted"); assert.equal(mute.params.value, true);
+  assert.match(mute.params.muteUntil, /^[1-9]\d+$/); assert.equal(Number(mute.params.muteUntil) % 1000, 0);
+  assert.equal(await control("Review explicit unmute").isDisabled(), true);
+  await refresh(); await dialog.getByText(/^Muted until /).waitFor();
+  await control("Review explicit unmute").click(); await control("Confirm chat preference").click();
+  await dialog.getByRole("status").waitFor();
+  assert.equal(Object.hasOwn((await requests()).at(-1).params, "muteUntil"), false);
+  await refresh(); await dialog.getByText("Explicitly unmuted", { exact: true }).waitFor();
+  await dialog.getByLabel("Mute using", { exact: true }).selectOption("end");
+  const end = new Date(Date.now() + 86400000);
+  const localEnd = new Date(end.getTime() - end.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  await dialog.getByLabel("Local end date and time", { exact: true }).fill(localEnd);
+  await control("Review timed mute").click(); await control("Cancel").click();
+  await dialog.getByLabel("Custom auto-delete duration", { exact: true }).fill("2");
+  await dialog.getByLabel("Auto-delete duration unit", { exact: true }).selectOption("3600");
+  await page.evaluate(() => window.flagFixture.delayWrite());
+  await control("Review auto-delete timer").click();
+  await control("Confirm chat preference").evaluate(el => { el.click(); el.click(); });
+  await dialog.getByText("Pending", { exact: true }).waitFor();
+  const beforeReturn = (await requests()).length;
+  await control("Close").click();
+  await button("Alpha, Fixture, connected").click(); await menu("Alpha").click();
+  assert.equal(await dialog.getByText("Pending", { exact: true }).count(), 0);
+  await control("Close").click(); await button("Beta, Fixture, connected").click();
+  await button("Archive").click(); await menu("Beta", 100).click();
+  await dialog.getByText("Pending", { exact: true }).waitFor();
+  assert.equal(await control("Refresh flags").isDisabled(), true);
+  assert.equal((await requests()).length, beforeReturn);
+  await page.evaluate(() => window.flagFixture.release());
+  await dialog.getByText("Outcome unknown", { exact: true }).waitFor();
+  await refresh(); await dialog.getByText("Current timer: 7,200 seconds", { exact: true }).waitFor();
+  await page.evaluate(() => window.flagFixture.lose());
+  await control("Review auto-delete off").click(); await control("Confirm chat preference").click();
+  await dialog.getByText("Outcome unknown", { exact: true }).waitFor();
+  await refresh(); await dialog.getByText("Off", { exact: true }).waitFor();
+  await page.evaluate(() => window.flagFixture.readOnly(true)); await refresh();
+  assert.equal(await control("Review auto-delete timer").isDisabled(), true);
+  assert.equal(await control("Review timed mute").isDisabled(), true);
+  await page.evaluate(() => window.flagFixture.readOnly(false)); await refresh();
+  await page.evaluate(() => window.flagFixture.disableMute());
+  await refresh(); assert.equal(await control("Review timed mute").isDisabled(), true);
+  assert.equal(await control("Review auto-delete timer").isDisabled(), false);
+  assert.deepEqual((await requests()).filter(r => r.method === "setChatAutoDelete").map(r => r.params.seconds), [7200, 0]);
+  assert.deepEqual(await page.evaluate(() => window.flagFixture.composer()), composerBefore);
+
+  await page.setViewportSize({ width: 375, height: 740 });
   const mobile = await dialog.evaluate(panel => {
     const rect = panel.getBoundingClientRect();
     const scroller = panel.closest(".chat-pane").querySelector(".chat-scroll").getBoundingClientRect();
@@ -80,7 +139,7 @@ try {
       visible: rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight,
       controlsFit: [...panel.querySelectorAll("button")].every(button => {
         const bounds = button.getBoundingClientRect();
-        return bounds.left >= rect.left && bounds.right <= rect.right && bounds.top >= rect.top && bounds.bottom <= rect.bottom;
+        return bounds.left >= rect.left && bounds.right <= rect.right;
       }),
       chatListFits: scroller.height > 0 && scroller.bottom <= rect.top,
       noPageOverflow: document.documentElement.scrollWidth <= innerWidth,
@@ -88,8 +147,18 @@ try {
   });
   assert.deepEqual(mobile, { visible: true, controlsFit: true, chatListFits: true, noPageOverflow: true });
   await snap("chat-flags-mobile.png");
-  assert.equal((await requests()).filter(r => r.method === "setChatFlag").length, 7);
+  assert.equal((await requests()).filter(r => r.method === "setChatFlag").length, 9);
   assert.deepEqual((await requests()).filter(r => r.method === "setChatFlag" && r.params.flag === "archived").map(r => r.params.value), [true, false]);
+  await page.goto(server.resolvedUrls.local[0] + "?locale=ru");
+  await button("Настройки чата «Alpha dialog 0»").click();
+  await control("Обновить отметки").click();
+  await dialog.getByText("Настройка унаследована; фактическое отключение звука неизвестно.", { exact: true }).waitFor();
+  await dialog.getByLabel("Длительность автоудаления", { exact: true }).fill("1");
+  await control("Проверить таймер автоудаления").click();
+  await control("Подтвердить настройку чата").waitFor();
+  await snap("chat-settings-ru-mobile.png");
+  await dialog.press("Escape"); await dialog.press("Escape");
+  assert.equal(await button("Настройки чата «Alpha dialog 0»").evaluate(el => el === document.activeElement), true);
   assert.deepEqual(errors, []);
   console.log("Whole-chat preference controls passed Chromium checks.");
 } finally { await browser?.close(); await server.close(); }

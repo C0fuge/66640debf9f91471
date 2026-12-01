@@ -13,6 +13,7 @@ from .session import disconnect, make_client, options, platform_errors, session_
 class TelegramPlugin(Plugin):
     capabilities = {
         "chat.get": True, "chat.flags": True, "chat.pin": True, "chat.mark_unread": True, "chat.archive": True,
+        "chat.mute": True, "auto_delete": True,
         "chat.sync": True, "contacts.list": True, "history.jump_to_date": True, "history.fill_gap": True,
         "send.entities": {"types": SEND_ENTITY_TYPES}, "send.silent": True, "send.no_webpage": True,
         "messages.get": True, "edit": True, "edit.caption": True, "delete": True, "delete.for_me": True,
@@ -51,6 +52,7 @@ class TelegramPlugin(Plugin):
             self.capabilities.update({"folders": True, "folders.matching": True})
 
     async def on_account_start(self, account):
+        chat_flags.invalidate(account)
         topic_manage.invalidate(account)
         user_lists.invalidate(account)
         contact_edit.invalidate(account)
@@ -93,6 +95,7 @@ class TelegramPlugin(Plugin):
         while True:
             # A response from before reconnect/auth recovery cannot attach to
             # the next authenticated connection, even with the same client.
+            chat_flags.invalidate(account)
             account.data.pop("profile_work", None)
             account.data.pop("media_pages", None)
             account.data.pop("member_pages", None)
@@ -148,6 +151,7 @@ class TelegramPlugin(Plugin):
                 account.data["sticker_pack_ready"] = True
                 account.data["scheduled_ready"] = True
                 account.data["sticker_manage_ready"] = True
+                account.data["chat_settings_ready"] = True
                 stickers.catalog(account).me = me.id
                 await account.status("connected", me=contact(me))
                 live, backoff = True, 1
@@ -155,6 +159,7 @@ class TelegramPlugin(Plugin):
                 raise rpc.NetworkError()
             except Exception as exc:
                 error = translated(exc)
+            chat_flags.invalidate(account)
             account.data.pop("media_pages", None)
             account.data.pop("member_pages", None)
             account.data.pop("topic_pages", None)
@@ -192,6 +197,7 @@ class TelegramPlugin(Plugin):
             await account.status("connecting", reconnecting=live)
 
     async def on_account_stop(self, account):
+        chat_flags.invalidate(account)
         topic_manage.invalidate(account)
         user_lists.invalidate(account)
         contact_edit.invalidate(account)
@@ -214,7 +220,7 @@ class TelegramPlugin(Plugin):
             try:
                 await disconnect(account.data["client"])
             finally:
-                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account), sticker_thumbs.drain(account), sticker_clips.drain(account), sticker_send.drain(account), sticker_packs.drain(account), sticker_manage.drain(account), scheduled.drain(account))
+                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account), sticker_thumbs.drain(account), sticker_clips.drain(account), sticker_send.drain(account), sticker_packs.drain(account), sticker_manage.drain(account), scheduled.drain(account), chat_flags.drain(account))
 
     async def on_auth_begin(self, account, method):
         if account.state == "connected":
@@ -301,17 +307,15 @@ class TelegramPlugin(Plugin):
 
     @method("chats.get")
     async def chats_get(self, account, params):
-        with platform_errors():
-            async with asyncio.timeout(METHODS["chats.get"].timeout_seconds):
-                async with account.data["sync_lock"]:
-                    return await chat_flags.get(self.ready(account), params.chat_id)
+        return await chat_flags.invoke(self, account, self.ready(account), params, "chats.get")
 
     @method("chats.set_flags")
     async def chats_set_flags(self, account, params):
-        with platform_errors():
-            async with asyncio.timeout(METHODS["chats.set_flags"].timeout_seconds):
-                async with account.data["sync_lock"]:
-                    await chat_flags.set_flags(account, self.ready(account), params)
+        return await chat_flags.invoke(self, account, self.ready(account), params, "chats.set_flags")
+
+    @method("chats.set_auto_delete")
+    async def chats_set_auto_delete(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, "chats.set_auto_delete")
 
     @method("chats.sync")
     async def chats_sync(self, account, params):

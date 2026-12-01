@@ -260,3 +260,21 @@ test("only the fixed unavailable storage reason survives sanitized replies", asy
     });
   }
 });
+
+test("whole-chat settings are native non-replayable writes with unchanged tagged requests", async () => {
+  const thread = { accountId: "Alpha", chatId: "same", topicId: null };
+  const proof = { thread, sessionId: "run", contextToken: "proof" };
+  const client = createNativeClient(async () => { throw Error("fixture transport loss"); });
+  await assert.rejects(client.setChatFlag({ ...proof, flag: "muted", value: true, muteUntil: "2000000000000" }), { code: "unavailable", outcomeUnknown: true });
+  await assert.rejects(client.setChatAutoDelete({ ...proof, seconds: 0 }), { code: "unavailable", outcomeUnknown: true });
+  const socket = new FakeSocket();
+  const browser = createBrowserClient("ephemeral", () => socket as unknown as WebSocket);
+  const subscribed = browser.subscribe(() => {}); socket.authenticate(); const stop = await subscribed;
+  const pending = [browser.setChatFlag({ ...proof, flag: "muted", value: false }), browser.setChatAutoDelete({ ...proof, seconds: 3600 })]
+    .map(p => assert.rejects(p, { code: "unavailable", outcomeUnknown: true }));
+  assert.deepEqual(socket.sent.slice(1).map(frame => frame.request), [
+    { method: "setChatFlag", params: { ...proof, flag: "muted", value: false } },
+    { method: "setChatAutoDelete", params: { ...proof, seconds: 3600 } },
+  ]);
+  socket.close(); await Promise.all(pending); stop(); assert.equal(socket.sent.length, 3);
+});

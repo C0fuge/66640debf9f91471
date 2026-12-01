@@ -294,11 +294,11 @@ async fn context_limit_and_disabled_owner_block_before_any_mutation() {
         for n in 0..LIMIT {
             let target = Arc::new(Target {
                 thread: Thread { chat_id: format!("proof-{n}"), ..thread.clone() },
-                owner: seed.target.owner.clone(), row: seed.target.row.clone(),
+                owner: seed.target.owner.clone(), original:seed.target.original.clone(),self_id:seed.target.self_id.clone(),row: seed.target.row.clone(),
                 caps: seed.target.caps.clone(), run: seed.target.run.clone(),
             });
             state.proofs.insert(format!("context-{n}"), Proof {
-                target, expires: Instant::now() + TTL, pinned: Some(false), marked_unread: None, archived: None,
+                target, expires: Instant::now() + TTL, pinned: Some(false), marked_unread: None, archived: None,settings:Settings::default(),
             });
         }
     }
@@ -404,4 +404,121 @@ async fn completed_unknown_write_releases_thread_and_slot_before_reply_tail_fini
     assert_eq!(calls(&app, "chats.set_flags"), 1);
     release.send(()).unwrap();
     app.shutdown().await;
+}
+
+async fn mute(app:&App,thread:&Thread,context:&Value,value:bool,end:Value)->Value {
+    request(app,"setChatFlag",json!({"thread":thread,"sessionId":context["sessionId"],"contextToken":context["contextToken"],"flag":"muted","value":value,"muteUntil":end})).await
+}
+async fn timer(app:&App,thread:&Thread,context:&Value,seconds:Value)->Value {
+    request(app,"setChatAutoDelete",json!({"thread":thread,"sessionId":context["sessionId"],"contextToken":context["contextToken"],"seconds":seconds})).await
+}
+fn future_end()->String {((Timestamp::now().unix_millis()/1000+3600)*1000).to_string()}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn settings_are_fresh_required_and_independent_from_merged_cache() {
+    for (mode,state,mute_control,timer_control) in [("good","unknown",false,false),("settings","explicit",true,true),
+        ("settings-inherited","inherited",true,true),("settings-readonly","explicit",false,false),
+        ("settings-unknown","unknown",false,true),("without-chat.mute","explicit",false,true),
+        ("without-auto_delete","explicit",true,false)] {
+        let (app,thread)=fixture(mode).await;
+        let c=refresh(&app,&thread).await;
+        assert_eq!(c["ok"],true,"{mode}: {c}");let c=&c["value"];
+        for field in ["muted","muteUntil","muteState","autoDeleteSeconds","canSetMute","canSetAutoDelete"] {assert!(c.get(field).is_some(),"missing {field}");}
+        assert_eq!(c["muteState"],state);assert_eq!(c["canSetMute"],mute_control);assert_eq!(c["canSetAutoDelete"],timer_control);
+        assert_eq!(c["pinned"],false,"existing fresh flags remain usable");
+        if state=="explicit" {assert_eq!(c["muted"],false);assert_eq!(c["muteUntil"],"0");assert_eq!(stored(&app,&thread).await.muted,Some(false));}
+        else {assert!(c["muted"].is_null()&&c["muteUntil"].is_null());assert_eq!(stored(&app,&thread).await.muted,Some(true));}
+        assert_eq!(c["autoDeleteSeconds"],if mode=="good" {Value::Null}else{json!(86400)});
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn exact_timed_mute_unmute_and_timer_writes_consume_one_shared_proof_without_optimism() {
+    let (app,thread)=fixture("settings").await;
+    let c=refresh(&app,&thread).await["value"].clone();let end=future_end();
+    let reply=mute(&app,&thread,&c,true,json!(end)).await;
+    assert_eq!(reply,json!({"ok":true,"value":null}));
+    let row=stored(&app,&thread).await;assert_eq!((row.muted,row.mute_until),(Some(false),Some(0)));
+    assert_eq!(timer(&app,&thread,&c,json!(0)).await["ok"],false,"mute and timer share one-use proof");
+    let c=refresh(&app,&thread).await["value"].clone();assert_eq!(c["muted"],true);assert_eq!(c["muteUntil"],end);
+    assert_eq!(mute(&app,&thread,&c,false,Value::Null).await["ok"],true);
+    let c=refresh(&app,&thread).await["value"].clone();assert_eq!(c["muteUntil"],"0");
+    assert_eq!(timer(&app,&thread,&c,json!(0)).await,json!({"ok":true,"value":null}));
+    assert_eq!(stored(&app,&thread).await.auto_delete_seconds,Some(86400));
+    let c=refresh(&app,&thread).await["value"].clone();assert_eq!(c["autoDeleteSeconds"],0);
+    assert_eq!(stored(&app,&thread).await.auto_delete_seconds,Some(0));
+    assert_eq!(calls(&app,"chats.set_flags"),2);assert_eq!(calls(&app,"chats.set_auto_delete"),1);
+    let writes:Vec<_>=trace(&app).into_iter().filter(|v|v["method"]=="chats.set_flags").collect();
+    assert_eq!(writes[0]["params"]["muted"],true);assert_eq!(writes[0]["params"].as_object().unwrap().len(),4);
+    assert_eq!(writes[1]["params"],json!({"account_id":thread.account_id,"chat_id":thread.chat_id,"muted":false}));
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn settings_invalid_shapes_and_ranges_never_consume_or_dispatch() {
+    let (app,thread)=fixture("settings").await;let c=refresh(&app,&thread).await["value"].clone();
+    for params in [json!({"flag":"pinned","value":false,"muteUntil":null}),json!({"flag":"muted","value":true}),
+        json!({"flag":"muted","value":false,"muteUntil":future_end()}),json!({"flag":"muted","value":true,"muteUntil":"+1"}),
+        json!({"flag":"muted","value":true,"muteUntil":"2147483648000"})] {
+        let mut p=params.as_object().unwrap().clone();p.extend(json!({"thread":thread,"sessionId":c["sessionId"],"contextToken":c["contextToken"]}).as_object().unwrap().clone());
+        assert_eq!(request(&app,"setChatFlag",Value::Object(p)).await["error"]["code"],"invalid_request");
+    }
+    for seconds in [json!(true),json!(-1),json!(1.5),json!(2147483648u64)] {assert_eq!(timer(&app,&thread,&c,seconds).await["error"]["code"],"invalid_request");}
+    let topic=Thread {topic_id:Some("topic".into()),..thread.clone()};assert_eq!(timer(&app,&topic,&c,json!(0)).await["error"]["code"],"invalid_request");
+    assert_eq!(calls(&app,"chats.set_flags")+calls(&app,"chats.set_auto_delete"),0);
+    assert_eq!(timer(&app,&thread,&c,json!(2147483647u64)).await["ok"],true,"valid bounded custom input reaches authoritative server");
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn new_writes_keep_actual_admission_on_caller_loss_and_never_replay_unknown() {
+    let (app,thread)=fixture("settings-hold-write").await;let app=Arc::new(app);let c=refresh(&app,&thread).await["value"].clone();
+    let pending={let app=app.clone();let thread=thread.clone();tokio::spawn(async move{timer(&app,&thread,&c,json!(0)).await})};
+    wait_calls(&app,"chats.set_auto_delete",1).await;pending.abort();let _=pending.await;
+    assert_eq!(app.chat_flags.slots.available_permits(),3);assert_eq!(refresh(&app,&thread).await["error"]["code"],"conflict");
+    release(&app,&thread).await;
+    tokio::time::timeout(Duration::from_secs(5),async {while app.chat_flags.slots.available_permits()!=4 {tokio::time::sleep(Duration::from_millis(5)).await;}}).await.unwrap();
+    assert_eq!(refresh(&app,&thread).await["value"]["autoDeleteSeconds"],0);assert_eq!(calls(&app,"chats.set_auto_delete"),1);app.shutdown().await;
+    for mode in ["settings-unknown-write","settings-malformed-write"] {
+        let (app,thread)=fixture(mode).await;let c=refresh(&app,&thread).await["value"].clone();
+        let result=mute(&app,&thread,&c,true,json!(future_end())).await;assert_eq!(result["error"]["outcomeUnknown"],true,"{mode}: {result}");
+        assert_eq!(mute(&app,&thread,&c,false,Value::Null).await["ok"],false);assert_eq!(calls(&app,"chats.set_flags"),1);
+        assert_eq!(stored(&app,&thread).await.muted,Some(false));assert_eq!(refresh(&app,&thread).await["value"]["muted"],true);
+        assert_eq!(calls(&app,"chats.set_flags"),1);app.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn settings_proof_rejects_replaced_self_run_and_exact_chat_row() {
+    for replacement in ["self","run","row"] {
+        let (app,thread)=fixture("settings").await;let c=refresh(&app,&thread).await["value"].clone();
+        match replacement {
+            "self"=> {let _:Value=app.core.host().call("flags_fixture","messages.fetch_recent",&json!({"account_id":thread.account_id,"chat_id":"fixture-self","limit":1})).await.unwrap();},
+            "run"=> {app.core.host().stop_account("flags_fixture",&thread.account_id).await.unwrap();app.core.accounts().start(&thread.account_id).await.unwrap();},
+            _=> {let target=thread.clone();app.read(move|db| {db.conn().execute("UPDATE conversation SET created_at=created_at+1 WHERE account_id=?1 AND chat_id=?2",[&target.account_id,&target.chat_id]).map_err(ch_db::Error::from)?;Ok(())}).await.unwrap();},
+        }
+        assert_eq!(timer(&app,&thread,&c,json!(0)).await["ok"],false,"{replacement}");assert_eq!(calls(&app,"chats.set_auto_delete"),0);app.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn guarded_settings_ingest_supports_explicit_clear_and_refuses_stale_owner_or_row() {
+    let (app,thread)=fixture("good").await;let owner=app.core.accounts().get(&thread.account_id).await.unwrap().unwrap();let row=stored(&app,&thread).await;
+    let original_owner=owner.clone();let original_row=row.clone();
+    app.core.ingest().with_ingest(move|ing| {
+        let flags=ch_core::ingest::ChatFlags {muted:Some(true),mute_until:Some(Some(Timestamp::from_unix_millis(1000).unwrap())),..Default::default()};
+        assert!(ing.apply_observed_chat_settings(&owner,&row,&flags,Some(60),||true).unwrap().is_some());
+        assert!(ing.apply_observed_chat_settings(&owner,&row,&ch_core::ingest::ChatFlags::default(),None,||true).unwrap().is_some());
+        let current=ch_db::get_conversation(ing.db().conn(),&owner.account_id,&row.chat_id).unwrap().unwrap();
+        assert_eq!((current.muted,current.mute_until,current.auto_delete_seconds),(Some(true),Some(1000),Some(60)));
+        let mut stale_owner=owner.clone();stale_owner.created_at+=1;let mut stale_row=row.clone();stale_row.created_at+=1;
+        for (owner,row) in [(&stale_owner,&row),(&owner,&stale_row)] {assert!(ing.apply_observed_chat_settings(owner,row,&flags,Some(0),||true).unwrap().is_none());}
+        assert!(ing.apply_observed_chat_settings(&owner,&row,&flags,Some(0),||false).unwrap().is_none());
+        let unchanged=ch_db::get_conversation(ing.db().conn(),&owner.account_id,&row.chat_id).unwrap().unwrap();assert_eq!(unchanged,current);
+    }).await.unwrap();
+    app.core.ingest().with_ingest(move|ing| {let flags=ch_core::ingest::ChatFlags {muted:Some(false),mute_until:Some(None),..Default::default()};
+        assert!(ing.apply_observed_chat_settings(&original_owner,&original_row,&flags,Some(0),||true).unwrap().is_some());
+    }).await.unwrap();
+    let row=stored(&app,&thread).await;assert_eq!((row.muted,row.mute_until,row.auto_delete_seconds),(Some(false),None,Some(0)));app.shutdown().await;
 }

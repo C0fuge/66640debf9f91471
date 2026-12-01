@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import sys
+from datetime import UTC, datetime
 
 from contact_hub_sdk import NetworkError, NotSupported, Plugin, method, types as T
 
@@ -15,11 +16,12 @@ def trace(name, params):
 
 
 class ChatFlags(Plugin):
-    capabilities = {"chat.get": True, "chat.flags": True, "chat.pin": True, "chat.mark_unread": True, "chat.archive": True}
+    capabilities = {"chat.get": True, "chat.flags": True, "chat.pin": True, "chat.mark_unread": True, "chat.archive": True, "chat.mute": True, "auto_delete": True}
 
     def __init__(self):
         super().__init__()
         self.flags = {}
+        self.settings = {}
         self.release = asyncio.Event()
 
     def get_capabilities(self):
@@ -35,6 +37,8 @@ class ChatFlags(Plugin):
 
     @method("messages.fetch_recent")
     async def history(self, account, params):
+        if params.chat_id == "fixture-self":
+            await account.status("connected", me=T.Contact(id="different-self"), ack=True)
         if params.chat_id == "fixture-release":
             self.release.set()
         return {"messages": []}
@@ -70,19 +74,36 @@ class ChatFlags(Plugin):
             return {"conversation": None}
         if MODE == "invalid-flag":
             conversation["pinned"] = "false"
+        if MODE.startswith("settings") or MODE.startswith("without-chat.mute") or MODE.startswith("without-auto_delete"):
+            muted, end, seconds = self.settings.get((account.id, params.chat_id), (False, datetime.fromtimestamp(0, UTC), 86400))
+            state = "inherited" if MODE == "settings-inherited" else "unknown" if MODE == "settings-unknown" else "explicit"
+            conversation.update(auto_delete_seconds=seconds, ext={"telegram":{"chat_settings": {
+                "mute_state":state,"can_set_mute":MODE not in ("settings-readonly", "settings-unknown"),
+                "can_set_auto_delete":MODE != "settings-readonly"}}})
+            if state == "explicit":
+                conversation.update(muted=muted, mute_until=end.isoformat())
+            else:
+                conversation.pop("muted", None)
         return {"conversation": conversation}
 
     @method("chats.set_flags")
     async def set(self, account, params: T.ChatsSetFlagsParams):
-        changed = {key: getattr(params, key) for key in ("pinned", "marked_unread", "archived") if getattr(params, key) is not None}
-        trace("chats.set_flags", {"account_id": account.id, "chat_id": params.chat_id, **changed})
-        if MODE == "hold-write":
+        changed = {key: getattr(params, key) for key in ("pinned", "marked_unread", "archived", "muted", "mute_until") if getattr(params, key) is not None}
+        trace("chats.set_flags", {"account_id": account.id, "chat_id": params.chat_id, **{key: value.isoformat() if isinstance(value, datetime) else value for key, value in changed.items()}})
+        if MODE in ("hold-write", "settings-hold-write"):
             await self.release.wait()
         old = self.flags.get((account.id, params.chat_id), (False, False, True))
         pinned = params.pinned if params.pinned is not None else old[0]
         unread = params.marked_unread if params.marked_unread is not None else old[1]
         archived = params.archived if params.archived is not None else old[2]
         self.flags[(account.id, params.chat_id)] = (pinned, unread, archived)
+        if params.muted is not None:
+            old = self.settings.get((account.id, params.chat_id), (False, datetime.fromtimestamp(0, UTC), 86400))
+            self.settings[(account.id, params.chat_id)] = (params.muted, params.mute_until or datetime.fromtimestamp(0, UTC), old[2])
+        if MODE == "settings-unknown-write":
+            raise NetworkError("sensitive fixture payload")
+        if MODE == "settings-malformed-write":
+            return {"unexpected": True}
         if MODE == "lost-write":
             await asyncio.Event().wait()
         if MODE == "unknown":
@@ -91,6 +112,17 @@ class ChatFlags(Plugin):
             return []
         if MODE == "event":
             await account.conversations_upsert([T.Conversation(id=params.chat_id, kind="group", **changed)], ack=True)
+        return {}
+
+    @method("chats.set_auto_delete")
+    async def timer(self, account, params: T.ChatsSetAutoDeleteParams):
+        trace("chats.set_auto_delete", {"account_id":account.id,"chat_id":params.chat_id,"seconds":params.seconds})
+        if MODE == "settings-hold-write":
+            await self.release.wait()
+        old = self.settings.get((account.id, params.chat_id), (False, datetime.fromtimestamp(0, UTC), 86400))
+        self.settings[(account.id, params.chat_id)] = (*old[:2], params.seconds)
+        if MODE == "settings-unknown-write":
+            raise NetworkError("sensitive fixture payload")
         return {}
 
 

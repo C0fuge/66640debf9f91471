@@ -2,20 +2,35 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
 import { defaultPreferencesView } from "../../src/preferences/model";
-import type { ChatSummary, CoreClient, CoreChange, CoreRequest, ThreadKey, PluginSummary } from "../../src/core";
+import type { ChatSummary, CoreClient, CoreChange, CoreRequest, ThreadKey, PluginSummary, ChatFlagContext, FileStage } from "../../src/core";
+import { draftFor } from "../../src/components/composer/drafts";
+import { fileDraft, rememberFileDraft } from "../../src/components/composer/fileIngress";
 import "../../src/styles.css";
 
 const accounts = ["Alpha", "Beta"].map(accountId => ({ accountId, pluginId: "fixture", label: accountId, enabled: true,
   phase: "running" as const, state: "connected", reconnecting: false }));
 const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", phase: "running", capabilities: {
-  "chat.get": {}, "chat.flags": true, "chat.pin": true, "chat.mark_unread": {}, "chat.archive": true }, authMethods: [], settingsSchema: null, brandColor: null };
+  "chat.get": {}, "chat.flags": true, "chat.pin": true, "chat.mark_unread": {}, "chat.archive": true, "chat.mute": {}, "auto_delete": true }, authMethods: [], settingsSchema: null, brandColor: null };
 const listeners = new Set<(change: CoreChange) => void>();
 const requests: CoreRequest[] = [];
-let delayed = false, lose = false, partial = false;
+let delayed = false, delayedWrite = false, lose = false, partial = false, readOnly = false;
 let release = () => {};
 const emit = (change: CoreChange) => listeners.forEach(f => f(change));
 const flags = new Map<string, { pinned: boolean; markedUnread: boolean; archived: boolean }>();
 const current = (t: ThreadKey) => flags.get(JSON.stringify(t)) ?? { pinned: false, markedUnread: false, archived: t.chatId === "100" };
+type Settings = Pick<ChatFlagContext, "muted" | "muteUntil" | "muteState" | "autoDeleteSeconds">;
+const settings = new Map<string, Settings>();
+const currentSettings = (thread: ThreadKey): Settings => settings.get(JSON.stringify(thread)) ?? {
+  muted: null, muteUntil: null, muteState: "inherited", autoDeleteSeconds: 0,
+};
+const finishWrite = async () => {
+  if (delayedWrite) { delayedWrite = false; await new Promise<void>(resolve => { release = resolve; }); }
+};
+const writeResult = () => { if (lose) { lose = false; throw { code: "unavailable", outcomeUnknown: true }; } return null; };
+const draftThread: ThreadKey = { accountId: "Alpha", chatId: "0", topicId: null };
+const stage: FileStage = { thread: draftThread, sessionId: "1".repeat(32), stageId: "2".repeat(32), requestKey: "caption-intent",
+  state: "admissionUnknown", name: "synthetic.txt", bytes: "12", copiedBytes: "12", format: "other", outboxId: "3".repeat(32), outboxRow: "missing",
+  error: { code: "unavailable", reason: "admissionUnknown", outcomeUnknown: true } };
 const unused = async () => { throw Error("Unexpected fixture operation"); };
 const client: CoreClient = {
   openCachedMedia: async () => { throw Error("Unexpected cached-media fixture read"); },
@@ -48,7 +63,8 @@ const client: CoreClient = {
   setContact: async () => { throw Error("Unexpected contact write"); },
   setUserBlocked: async () => { throw Error("Unexpected blocked-user fixture write"); },
   createChatTopic: unused, editChatTopic: unused, pinChatTopic: unused,
-  getAppPreferences: async()=>defaultPreferencesView(), saveAppPreferences: async()=>{throw {code:"unsupported"};},
+  getAppPreferences: async()=>{ const view = defaultPreferencesView();
+    if (new URLSearchParams(location.search).get("locale") === "ru") view.preferences.locale = "ru"; return view; }, saveAppPreferences: async()=>{throw {code:"unsupported"};},
   getOwnProfile: unused, getSenderProfile: unused,
   listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,
@@ -68,16 +84,24 @@ const client: CoreClient = {
   refreshChatFlags: async params => {
     requests.push({ method: "refreshChatFlags", params });
     const data = { ...params, sessionId: "run", contextToken: String(requests.length), ...current(params.thread),
-      pinned: partial ? null : current(params.thread).pinned };
+      pinned: partial ? null : current(params.thread).pinned, ...currentSettings(params.thread), canSetMute: !readOnly, canSetAutoDelete: !readOnly };
     if (delayed) { delayed = false; await new Promise<void>(resolve => { release = resolve; }); }
     return data;
   },
   setChatFlag: async params => {
     requests.push({ method: "setChatFlag", params });
-    flags.set(JSON.stringify(params.thread), { ...current(params.thread), [params.flag]: params.value });
+    await finishWrite();
+    if (params.flag === "muted") settings.set(JSON.stringify(params.thread), { ...currentSettings(params.thread), muteState: "explicit",
+      muted: params.value, muteUntil: params.value ? params.muteUntil : "0" });
+    else flags.set(JSON.stringify(params.thread), { ...current(params.thread), [params.flag]: params.value });
     emit({ kind: "account", accountId: params.thread.accountId });
-    if (lose) { lose = false; throw { code: "unavailable", outcomeUnknown: true }; }
-    return null;
+    return writeResult();
+  },
+  setChatAutoDelete: async params => {
+    requests.push({ method: "setChatAutoDelete", params });
+    await finishWrite();
+    settings.set(JSON.stringify(params.thread), { ...currentSettings(params.thread), autoDeleteSeconds: params.seconds });
+    return writeResult();
   },
   history: async () => ({ items: [], moreOlder: false, moreNewer: false, ownerContext: null }), listOutbox: async () => [],
   listFileStages: async () => ({ sessionId: "run", items: [], nextCursor: null, remainingRequestKeys: 4096 }),
@@ -88,8 +112,15 @@ const client: CoreClient = {
   enqueueText: unused, fillGap: unused, cancelOutbox: unused, retryOutbox: unused, openCachedMessage: unused, search: unused, getSettings: unused,
   saveSettings: unused, addAccount: unused, getAuthStep: unused, beginAuth: unused, cancelAuth: unused, submitAuth: unused,
 };
+draftFor(client, draftThread).update({ text: "Retained text", pending: true, uncertain: "unverified", error: "Unresolved text intent",
+  reply: { messageId: "message", rowKey: "1", ownerContext: { accountId: "Alpha", sessionId: "1".repeat(32), contextToken: "2".repeat(32) }, preview: "Retained reply" } });
+rememberFileDraft(client, stage, { caption: "Retained caption", asFile: true, spoiler: true });
 Object.assign(window, { flagFixture: { requests: () => structuredClone(requests), delay: () => { delayed = true; },
-  release: () => release(), lose: () => { lose = true; }, partial: (v: boolean) => { partial = v; },
+  release: () => release(), delayWrite: () => { delayedWrite = true; },
+  readOnly: (value: boolean) => { readOnly = value; },
+  composer: () => structuredClone({ draft: draftFor(client, draftThread).snapshot(), file: fileDraft(client, stage) }),
+  disableMute: () => { plugin.capabilities!["chat.mute"] = false; emit({ kind: "inventory" }); },
+  lose: () => { lose = true; }, partial: (v: boolean) => { partial = v; },
   reset: () => emit({ kind: "reset" }), cache: () => emit({ kind: "account", accountId: "Alpha" }),
   disableManual: () => { plugin.capabilities!["chat.mark_unread"] = false; emit({ kind: "inventory" }); } } });
 createRoot(document.getElementById("root")!).render(<StrictMode><App client={client} /></StrictMode>);

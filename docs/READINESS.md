@@ -4,30 +4,29 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `e3a69b8` (production fixes `dc4fad5`),
-public `fff1d6eb34fd431db2d6f32daa3772a2aaec17c6`,
-[Verify46529385108](https://github.com/C0fuge/66640debf9f91471/actions/runs/46529385108).
-Compact evidence passed both jobs and real regular755 ELF64 binaries; exact800
-build sources/modes/inventory match. UI377 SDK127 fake9 MAX272 Telegram1372 and
-all required Rust/Clippy/native build/D-Bus/no-default/integration/browser gates
-passed. Actual native VP9 alpha pixels, Play/Pause/seek/loop/Close passed; one new
-RU375 video capture was inspected without repeating old screenshots/logs.
+Latest verified production source: `4ede2e3`, public
+`65164f8fc55250af51387fef9436884c709a01df`,
+[Verify46539409296](https://github.com/C0fuge/66640debf9f91471/actions/runs/46539409296).
+Compact evidence checked both jobs and real regular755 ELF64 binaries; exact812
+build sources/modes/inventory match. UI388 SDK127 fake9 MAX278 Telegram1428,
+ch-app493 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
+WebKitVP9alpha gates passed. One new RU375 scheduled capture was inspected.
+An old file-GC timeout passed one same-SHA retry; its cause remains unproved.
 
-App78 and Telegram71/120 (49pending), API1.3/schema15 include explicit ordinary
-VIDEO sticker loading and playback using original-owned clip proofs and bounded
-WebM validation (ADR0054), preserving pack discovery/search/install/remove.
-TGS GUI animation, other client features, full folder matching/writes,
-notifications/tray/lock, backup/import/export, packaging/performance and actual
-account/desktop acceptance remain unfinished. MAX history continuation still lacks
-pinned native evidence. Counts are not readiness percentages. Owner resumed under
-low-spend scripted verification and a04:00MSK40% quota checkpoint.
+App82/nativeTelegram75/120 (45pending), API1.3/schema15 includes chat-wide scheduled
+queue inspection and selected edit/reschedule/delete/send-now (ADR0055), no History
+ID collision, no automatic retry after unknown. Scheduling creation remainsdeferred.
+MAX newest-read actual cancellation/admission lifetime is verified; continuation
+remainsunsupported. TGS GUI animation, remaining client/folder features, desktop
+notifications/tray/lock, backup/import/export, packaging/performance and real
+acceptance remainunfinished. Counts are not readiness percentages. Owner's04:00MSK
+40% consumed-quota checkpoint staysactive.
 
-Candidate ADR0055 (App82/native75) adds explicit chat-wide queue inspection and
-one selected scheduled edit/reschedule/delete/send-now attempt. Creation remains
-deferred; scheduled IDs never enter ordinary History. Native/App peer reviews are
-closed; UI capability finding is corrected before the first full gate. MAX actual
-newest-read cancellation lifetime hardening is included in that gate. This batch
-is not promoted or claimed verified from source checks.
+Candidate ADR0056 (App83/native76) adds finite timed mute/unmute and whole-chat
+auto-delete settings, using fresh notification snapshots and conservative current
+rights. Mixed device sounds remain read-only; inherited effective mute is unknown.
+Forever/inherited-reset writes and broader rights/preset guarantees are not claimed.
+Source peer reviews are closed; full cloud verification remains required.
 
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 

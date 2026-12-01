@@ -1,12 +1,13 @@
 import { useLocale } from "../i18n";
-import { useLayoutEffect, useMemo, useReducer, useRef } from "react";
+import { useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { AccountSummary, ChatSummary, CoreClient, PluginSummary } from "../core";
-import { chatFlags, flagPermissions, flagSession } from "./chatFlags";
+import { chatFlags, durationSeconds, finiteMuteUntil, flagPermissions, flagSession } from "./chatFlags";
 
+type Review = { kind: "mute"; until: string } | { kind: "unmute" } | { kind: "ttl"; seconds: number };
 export function ChatFlagsPanel({ client, row, account, plugin, close }: {
   client: CoreClient; row: ChatSummary; account: AccountSummary; plugin: PluginSummary; close: () => void;
 }) {
-  const { t, renderNotice } = useLocale();
+  const { t, renderNotice, formatDate, formatNumber } = useLocale();
   const { accountId, chatId, topicId } = row.thread;
   const allowed = flagPermissions(plugin, account, row.thread);
   const permissions = useRef(allowed);
@@ -14,28 +15,92 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
   const session = useMemo(() => flagSession(client, plugin.pluginId, { accountId, chatId, topicId }, () => permissions.current),
     [client, plugin.pluginId, accountId, chatId, topicId]);
   const [, render] = useReducer(n => n + 1, 0);
+  const [muteMode, setMuteMode] = useState("duration");
+  const [muteDuration, setMuteDuration] = useState("");
+  const [muteUnit, setMuteUnit] = useState(60);
+  const [muteEnd, setMuteEnd] = useState("");
+  const [ttl, setTtl] = useState("");
+  const [ttlUnit, setTtlUnit] = useState(1);
+  const [review, setReview] = useState<Review | null>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const confirmButton = useRef<HTMLButtonElement>(null);
+  const reviewOpener = useRef<HTMLButtonElement | null>(null);
+  const restoreReviewFocus = useRef(false);
   useLayoutEffect(() => { closeButton.current?.focus(); }, []);
-  useLayoutEffect(() => { session.invalidate(); render(); return () => session.invalidate(); },
-    [session, allowed.refresh, allowed.pinned, allowed.markedUnread, allowed.archived]);
+  useLayoutEffect(() => session.subscribe(render), [session]);
+  useLayoutEffect(() => { session.invalidate(); setReview(null); render(); return () => session.invalidate(); },
+    [session, allowed.refresh, allowed.pinned, allowed.markedUnread, allowed.archived, allowed.muted, allowed.autoDeleteSeconds]);
+  useLayoutEffect(() => { if (review) confirmButton.current?.focus(); else if (restoreReviewFocus.current) {
+    restoreReviewFocus.current = false; reviewOpener.current?.focus();
+  } }, [review]);
   const run = (work: Promise<void>) => { render(); void work.finally(render); };
   const { context, busy, message, capacityBlocked } = session.state();
-  return <section className="chat-flags-panel" role="dialog" aria-label={t("Chat preferences for {title}", { title: row.title || chatId })}
-    onKeyDown={e => { if (e.key === "Escape") close(); }}>
+  const disabled = busy || !context?.contextToken || capacityBlocked;
+  const canMute = !disabled && allowed.muted && context?.canSetMute === true && !session.attempt("muted");
+  const canTtl = !disabled && allowed.autoDeleteSeconds && context?.canSetAutoDelete === true && context.autoDeleteSeconds !== null && !session.attempt("autoDeleteSeconds");
+  const proposedSeconds = durationSeconds(muteDuration, muteUnit);
+  const endNumber = muteMode === "duration" ? proposedSeconds === null ? NaN : Math.floor(Date.now() / 1000) * 1000 + proposedSeconds * 1000 : Date.parse(muteEnd);
+  const proposedEnd = String(endNumber);
+  const proposedTtl = durationSeconds(ttl, ttlUnit);
+  const startReview = (value: Review, opener: HTMLButtonElement) => { reviewOpener.current = opener; setReview(value); };
+  const cancelReview = () => { restoreReviewFocus.current = true; setReview(null); };
+  const status = (field: "muted" | "autoDeleteSeconds", value: string) => session.attempt(field) === "pending" ? t("Pending") :
+    session.attempt(field) === "unknown" ? t("Outcome unknown") : value;
+  const unitOptions = <><option value={1}>{t("Seconds")}</option><option value={60}>{t("Minutes")}</option>
+    <option value={3600}>{t("Hours")}</option><option value={86400}>{t("Days")}</option></>;
+  return <section className="chat-flags-panel" role="dialog" aria-label={t("Chat preferences for {title}", { title: row.title || t("Chat") })}
+    onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); if (review) cancelReview(); else close(); } }}>
     <button type="button" ref={closeButton} onClick={close}>{t("Close")}</button>
-    <strong>{row.title || chatId}</strong>
-    <button type="button" disabled={!allowed.refresh || busy} onClick={() => run(session.refresh())}>{t("Refresh flags")}</button>
+    <strong>{row.title || t("Chat")}</strong>
+    <p>{t("Whole-chat preferences, including all topics.")}</p>
+    <button type="button" disabled={!allowed.refresh || busy} onClick={() => { setReview(null); run(session.refresh()); }}>{t("Refresh flags")}</button>
     {chatFlags.map(flag => {
       const observed = context?.[flag];
       const attempt = session.attempt(flag);
       const name = flag === "pinned" ? "Pinned" : flag === "markedUnread" ? "Manual unread" : "Archived";
       return <div key={flag}><span>{renderNotice(name)} · {attempt === "unknown" ? t("Outcome unknown") : attempt === "pending" ? t("Pending") :
         observed == null ? t("Unknown") : observed ? t("Yes") : t("No")}</span>
-        {typeof observed === "boolean" && <button type="button" disabled={!allowed[flag] || !context?.contextToken || busy || !!attempt || capacityBlocked}
+        {typeof observed === "boolean" && <button type="button" disabled={!allowed[flag] || disabled || !!attempt || !!review}
           onClick={() => run(session.set(flag, !observed))}>{flag === "pinned" ? observed ? t("Unpin chat") : t("Pin chat") :
             flag === "markedUnread" ? observed ? t("Clear unread mark") : t("Mark as unread") :
             observed ? t("Move to inbox") : t("Archive chat")}</button>}</div>;
     })}
+    <fieldset disabled={!canMute || !!review}>
+      <legend>{t("Notifications for the whole chat")}</legend>
+      <p>{status("muted", context?.muteState === "inherited" ? t("Inherited setting; effective mute is unknown.") :
+        context?.muteState === "explicit" && context.muteUntil !== null ? context.muted ?
+          t("Muted until {time}", { time: formatDate(Number(context.muteUntil), { dateStyle: "short", timeStyle: "short" }) }) : t("Explicitly unmuted") : t("Unknown"))}</p>
+      <p>{t("Choose a positive whole duration or a future local end time. Mute is finite.")}</p>
+      <label>{t("Mute using")}<select value={muteMode} onChange={e => setMuteMode(e.target.value)}>
+        <option value="duration">{t("Duration")}</option><option value="end">{t("Local end date and time")}</option></select></label>
+      {muteMode === "duration" ? <div className="chat-setting-inputs">
+        <label>{t("Mute duration")}<input type="text" inputMode="numeric" maxLength={10} value={muteDuration} onChange={e => setMuteDuration(e.target.value)} /></label>
+        <label>{t("Mute duration unit")}<select value={muteUnit} onChange={e => setMuteUnit(Number(e.target.value))}>{unitOptions}</select></label>
+      </div> : <label>{t("Local end date and time")}<input type="datetime-local" value={muteEnd} onChange={e => setMuteEnd(e.target.value)} /></label>}
+      <div><button type="button" disabled={!finiteMuteUntil(proposedEnd)} onClick={e => startReview({ kind: "mute", until: proposedEnd }, e.currentTarget)}>{t("Review timed mute")}</button>
+        <button type="button" onClick={e => startReview({ kind: "unmute" }, e.currentTarget)}>{t("Review explicit unmute")}</button></div>
+    </fieldset>
+    {(!context?.canSetMute || !allowed.muted) && <p>{t("Mute is read-only until a supported fresh notification snapshot is available.")}</p>}
+    <fieldset disabled={!canTtl || !!review}>
+      <legend>{t("Auto-delete for the whole chat")}</legend>
+      <p>{status("autoDeleteSeconds", context?.autoDeleteSeconds == null ? t("Unknown") : context.autoDeleteSeconds === 0 ? t("Off") :
+        t("Current timer: {seconds} seconds", { seconds: formatNumber(context.autoDeleteSeconds) }))}</p>
+      <div className="chat-setting-inputs"><label>{t("Custom auto-delete duration")}<input type="text" inputMode="numeric" maxLength={10} value={ttl} onChange={e => setTtl(e.target.value)} /></label>
+        <label>{t("Auto-delete duration unit")}<select value={ttlUnit} onChange={e => setTtlUnit(Number(e.target.value))}>{unitOptions}</select></label></div>
+      <p>{t("Custom durations are subject to messenger validation (maximum 2147483647 seconds).")}</p>
+      <div><button type="button" disabled={proposedTtl === null} onClick={e => proposedTtl !== null && startReview({ kind: "ttl", seconds: proposedTtl }, e.currentTarget)}>{t("Review auto-delete timer")}</button>
+        <button type="button" onClick={e => startReview({ kind: "ttl", seconds: 0 }, e.currentTarget)}>{t("Review auto-delete off")}</button></div>
+    </fieldset>
+    {(!context?.canSetAutoDelete || !allowed.autoDeleteSeconds) && <p>{t("Auto-delete is read-only. This version supports known creators and admins allowed to change chat info in joined groups and channels.")}</p>}
+    {review && <div className="chat-setting-review" role="group" aria-label={t("Confirm chat preference")}>
+      <p>{review.kind === "mute" ? t("Confirm explicit mute until {time}?", { time: formatDate(Number(review.until), { dateStyle: "short", timeStyle: "short" }) }) :
+        review.kind === "unmute" ? t("Confirm explicit unmute for the whole chat?") : review.seconds === 0 ? t("Confirm auto-delete off for the whole chat?") :
+          t("Confirm auto-delete after {seconds} seconds?", { seconds: formatNumber(review.seconds) })}</p>
+      <button type="button" ref={confirmButton} disabled={review.kind === "ttl" ? !canTtl : !canMute || review.kind === "mute" && !finiteMuteUntil(review.until)} onClick={() => {
+        const action = review; setReview(null); closeButton.current?.focus(); run(action.kind === "ttl" ? session.setAutoDelete(action.seconds) : session.setMuted(action.kind === "mute", action.kind === "mute" ? action.until : undefined));
+      }}>{t("Confirm chat preference")}</button>
+      <button type="button" onClick={cancelReview}>{t("Cancel")}</button>
+    </div>}
     {(message || capacityBlocked) && <p role="status">{message ? renderNotice(message) : t("Refresh unresolved flags before changing another chat.")}</p>}
   </section>;
 }

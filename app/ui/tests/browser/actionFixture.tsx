@@ -792,7 +792,7 @@ const client: CoreClient = {
   },
   cancelFileSelection: async () => { throw { code: "unsupported" }; },
   enqueueFile: async () => { throw { code: "unsupported" }; },
-  refreshChatFlags: unused, setChatFlag: unused,
+  refreshChatFlags: unused, setChatFlag: unused, setChatAutoDelete: unused,
   refreshMessageReactions: unused, setMessageReactions: unused, listMessageReactors: unused,
   startMediaDownload: unused, startMediaSave: unused, cancelMediaJob: unused,
   listMediaJobs: async () => ({ sessionId: "fixture-session", jobs: [], nextCursor: null, remainingRequestKeys: 4096 }),

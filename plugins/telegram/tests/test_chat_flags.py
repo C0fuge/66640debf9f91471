@@ -32,6 +32,9 @@ def setup(replies, *, peer=None, chat_id="17", read_only=False, **fields):
 
     async def respond(request):
         req = BinaryReader(bytes(request)).tgread_object()
+        if isinstance(req, functions.account.GetNotifySettingsRequest):
+            assert req.peer == tl.InputNotifyPeer(peer)
+            return tl.PeerNotifySettings()
         calls.append(req)
         target = tl.InputDialogPeer(peer)
         if isinstance(req, READ):
@@ -50,13 +53,16 @@ def setup(replies, *, peer=None, chat_id="17", read_only=False, **fields):
 
     client = AsyncMock(side_effect=respond)
     client.get_input_entity.return_value = peer
-    account = SimpleNamespace(state="connected", data=dict(client=client, sync_lock=asyncio.Lock()),
+    client.get_me.return_value = tl.User(1, access_hash=0, is_self=True)
+    account = SimpleNamespace(id="a", running=True, state="connected", data=dict(client=client, sync_lock=asyncio.Lock()),
                               conversations_upsert=AsyncMock())
+    plugin = TelegramPlugin()
+    plugin.accounts["a"] = account
     if read_only:
         params = dto.ChatsGetParams(account_id="a", chat_id=chat_id)
-        return TelegramPlugin().chats_get(account, params), account, calls
+        return plugin.chats_get(account, params), account, calls
     params = dto.ChatsSetFlagsParams(account_id="a", chat_id=chat_id, **fields)
-    return TelegramPlugin().chats_set_flags(account, params), account, calls
+    return plugin.chats_set_flags(account, params), account, calls
 
 
 def observed(account):
@@ -103,7 +109,7 @@ def test_postdispatch_cancel_core_ack_loss_and_racing_observations():
             await task
         assert exc.value.data["retry_safe"] is False and calls[1].unread is False
         assert list(map(type, calls)) == [READ, MARK] and not account.data["sync_lock"].locked()
-        for last, ack, code in [(snapshot(), None, "UNAVAILABLE"), (snapshot(pinned=True), TimeoutError(), "TIMEOUT"),
+        for last, ack, code in [(snapshot(), None, "NETWORK"), (snapshot(pinned=True), TimeoutError(), "TIMEOUT"),
                                 (snapshot(tl.PeerUser(19)), None, "NETWORK")]:
             task, account, calls = setup([snapshot(), True, last], pinned=True)
             account.conversations_upsert.side_effect = ack
@@ -111,7 +117,7 @@ def test_postdispatch_cancel_core_ack_loss_and_racing_observations():
                 await task
             assert exc.value.code == code and exc.value.data["retry_safe"] is False
             assert list(map(type, calls)) == [READ, PIN, READ]
-            if code == "NETWORK":
+            if last.dialogs[0].peer != tl.PeerUser(17):
                 account.conversations_upsert.assert_not_awaited()
             else:
                 assert observed(account) == {"id": "17", "kind": "dm", "pinned": ack is not None}
@@ -164,7 +170,9 @@ def test_chat_get_reads_one_peer_under_account_lock_without_emitting():
                 await asyncio.sleep(0)
                 account.data["client"].get_input_entity.assert_not_awaited()
             assert to_wire(await pending) == {"conversation": {
-                "id": "17", "kind": "dm", "pinned": pin, "marked_unread": mark, "archived": False}}
+                "id": "17", "kind": "dm", "pinned": pin, "marked_unread": mark, "archived": False,
+                "auto_delete_seconds": 0, "ext": {"telegram": {"chat_settings": {
+                    "mute_state": "inherited", "can_set_mute": True, "can_set_auto_delete": False}}}}}
             assert list(map(type, calls)) == [READ]
             account.conversations_upsert.assert_not_awaited()
     asyncio.run(exercise())
@@ -184,7 +192,7 @@ def test_chat_get_validates_identity_and_propagates_read_failures():
             assert list(map(type, calls)) == [READ]
             account.conversations_upsert.assert_not_awaited()
         task, account, calls = setup([asyncio.CancelledError()], read_only=True)
-        with pytest.raises(asyncio.CancelledError):
+        with pytest.raises(rpc.Cancelled):
             await task
         assert list(map(type, calls)) == [READ] and not account.data["sync_lock"].locked()
         account.conversations_upsert.assert_not_awaited()

@@ -1206,3 +1206,40 @@ results remain unknown. Queue disappearance is never send confirmation. A new
 explicit list and selection authorizes a new deliberate action; it does not
 resolve an earlier unknown. No durable command ledger, automatic retry, History
 ingestion or outbox synthesis is used.
+
+
+ADR0056 adds exactly one operation (CoreOperations 83), `setChatAutoDelete({thread,
+sessionId,contextToken,seconds}) → null`, routed only to `chats.set_auto_delete`.
+Seconds must be an exact integer from 0 through 2147483647; zero means off. Custom
+values remain subject to server validation; no accepted preset list is promised.
+The setter requires `chat.get`, `auto_delete`, and fresh `canSetAutoDelete`.
+
+`refreshChatFlags` retains its existing fields and additionally always returns
+`muted:boolean|null`, `muteUntil:string|null`, `muteState:"unknown"|"inherited"|"explicit"`,
+`autoDeleteSeconds:number|null`, `canSetMute:boolean`, `canSetAutoDelete:boolean`.
+Time fields are canonical signed decimal epoch-millisecond strings. These six
+fields come only from the exact fresh response and its native
+`ext.telegram.chat_settings` classification. Platforms without that metadata have
+unknown/null settings and false controls, while their fresh existing flags remain
+usable. Inherited mute is distinct from explicit unmute and does not clear or
+confirm cached mute values. Mixed sound snapshots can remain readable with mute
+writes disabled. Capabilities and fresh classification both gate controls.
+
+The existing `setChatFlag` retains the exact request shape for `pinned`,
+`markedUnread`, and `archived`; even null `muteUntil` is rejected for these flags.
+For `flag:"muted"`, `value:true` requires a concrete finite future `muteUntil`
+within the signed 32-bit Unix-second range, expressed as whole-second epoch
+milliseconds. `value:false` permits an omitted/null end only. No forever or
+reset-to-inherited write is exposed. Mute requires `chat.get`, `chat.flags`,
+`chat.mute`, and fresh `canSetMute`.
+
+Both setters consume the existing single-use 60-second context (64 contexts max),
+bound to the exact account owner generation, plugin handshake/run/self identity,
+persisted whole-chat row and fresh settings classification. A topic target is
+invalid. One actual whole-chat action lock and bounded admission survive caller
+loss until the real RPC and guarded ingest callbacks settle. Only an exact Empty
+acknowledgement succeeds; native must have observed the requested value and
+received acknowledged sparse ingest before returning it. Requested values never
+update the local cache. Lost/malformed replies or stale lifecycle after dispatch
+are outcome unknown, never retried automatically. Success requires explicit fresh
+review for another proof; reopening or reconnecting supplies no confirmation.

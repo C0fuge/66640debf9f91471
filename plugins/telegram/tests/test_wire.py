@@ -491,7 +491,7 @@ def test_cancelling_dispatched_unread_write_preserves_unknown_through_sdk_wire(c
 def test_dialog_flags_capabilities_scope_and_sparse_ack(core):
     caps = core.initialize()["capabilities"]
     assert all(caps[key] is True for key in ("chat.flags", "chat.pin", "chat.mark_unread", "chat.archive"))
-    assert not caps.get("chat.mute")
+    assert caps["chat.mute"] is True and caps["auto_delete"] is True
     start(core)
     start(core, name="b")
     p = {"account_id": "a", "chat_id": "17"}
@@ -500,7 +500,7 @@ def test_dialog_flags_capabilities_scope_and_sparse_ack(core):
     for field, value, cap in [("muted", False, "chat.mute"),
                               ("mute_until", "2027-01-01T00:00:00Z", "chat.mute")]:
         error = core.error(method, {**p, "chat_id": "invalid", "pinned": True, field: value})
-        assert error["data"] == {"code": "NOT_SUPPORTED", "capability": cap}
+        assert error["data"]["code"] == "INVALID_PARAMS" and error["data"]["field"] == "chat_id"
     assert core.call(method, {**p, "archived": None, "marked_unread": None}) == {}
     assert core.error(method, {**p, "chat_id": "017"})["data"]["field"] == "chat_id"
     assert len(core.all_events) == start_events
@@ -555,10 +555,30 @@ def test_chat_get_observes_the_selected_account_without_events(core):
     before = len(core.all_events)
     for account, marked in [("a", True), ("b", False)]:
         assert core.call("chats.get", {"account_id": account, "chat_id": "17"}) == {"conversation": {
-            "id": "17", "kind": "dm", "pinned": False, "marked_unread": marked, "archived": False}}
+            "id": "17", "kind": "dm", "pinned": False, "marked_unread": marked, "archived": False,
+            "auto_delete_seconds": 0, "ext": {"telegram": {"chat_settings": {
+                "mute_state": "inherited", "can_set_mute": True, "can_set_auto_delete": False}}}}}
     for owner, chat, code in [("missing", "17", "UNKNOWN_ACCOUNT"), ("a", "017", "INVALID_PARAMS"),
                               ("a", "99", "NOT_FOUND")]:
         assert core.error("chats.get", {"account_id": owner, "chat_id": chat})["data"]["code"] == code
+    assert len(core.all_events) == before
+
+
+def test_timed_notification_mute_and_explicit_zero_unmute_through_wire(core):
+    caps = core.initialize()["capabilities"]
+    assert caps["chat.mute"] is True and caps["auto_delete"] is True
+    start(core)
+    p = {"account_id": "a", "chat_id": "17"}
+    for fields, expected in [({"muted": True, "mute_until": "2030-01-01T00:00:00Z"},
+                              (True, "2030-01-01T00:00:00.000Z")), ({"muted": False},
+                              (False, "1970-01-01T00:00:00.000Z"))]:
+        assert core.call("chats.set_flags", {**p, **fields}) == {}
+        result = core.call("chats.get", p)["conversation"]
+        assert (result["muted"], result["mute_until"]) == expected
+        assert result["ext"]["telegram"]["chat_settings"] == {
+            "mute_state": "explicit", "can_set_mute": True, "can_set_auto_delete": False}
+    before = len(core.all_events)
+    assert core.error("chats.set_auto_delete", {**p, "seconds": 0})["data"]["code"] == "FORBIDDEN"
     assert len(core.all_events) == before
 
 

@@ -3,14 +3,15 @@ use crate::{
     App, events,
     wire::{Failure, Result, Thread},
 };
-use ch_core::runtime::Core;
+use ch_core::runtime::{Core, AccountStorageObservation, AccountStorageBinding};
 use ch_db::{
     Db,
     types::{AccountRow, ConversationRow},
 };
 use ch_protocol::{
     capabilities::Capabilities,
-    methods::{ChatsGetResult, ChatsSetFlagsParams},
+    methods::{ChatsGetResult, ChatsSetFlagsParams, ChatsSetAutoDeleteParams},
+    dto::Conversation, Timestamp,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -34,18 +35,69 @@ pub(crate) enum Flag {
     Pinned,
     MarkedUnread,
     Archived,
+    Muted,
 }
 
-pub(crate) struct Set {
-    pub session: String,
-    pub token: String,
-    pub flag: Flag,
-    pub value: bool,
+/// Distinguish an omitted end from an explicitly supplied null on old flags.
+#[derive(Default)]
+pub(crate) enum End { #[default] Absent, Supplied(Option<String>) }
+impl<'de> Deserialize<'de> for End {
+    fn deserialize<D: serde::Deserializer<'de>>(d:D)->std::result::Result<Self,D::Error> {
+        Option::<String>::deserialize(d).map(Self::Supplied)
+    }
+}
+pub(crate) enum Change {
+    Flag {flag:Flag,value:bool,end:End},
+    AutoDelete {seconds:u64},
+}
+pub(crate) struct Set {pub session:String,pub token:String,pub change:Change}
+impl Change {
+    fn end(&self)->Result<Option<Timestamp>> {
+        match self {
+            Self::Flag {flag:Flag::Muted,value:true,end:End::Supplied(Some(end))}=> {
+                let ms=end.parse::<i64>().map_err(|_|Failure::Invalid)?;
+                if ms.to_string()!=*end || ms<=Timestamp::now().unix_millis() || ms>i64::from(i32::MAX)*1000 || ms%1000!=0 {return Err(Failure::Invalid);}
+                Timestamp::from_unix_millis(ms).map(Some).ok_or(Failure::Invalid)
+            },
+            Self::Flag {flag:Flag::Muted,value:false,end:End::Absent|End::Supplied(None)}=>Ok(None),
+            Self::Flag {flag:Flag::Muted,..}=>Err(Failure::Invalid),
+            Self::Flag {end:End::Absent,..}=>Ok(None),
+            Self::Flag {..}=>Err(Failure::Invalid),
+            Self::AutoDelete {seconds} if *seconds<=i32::MAX as u64=>Ok(None),
+            Self::AutoDelete {..}=>Err(Failure::Invalid),
+        }
+    }
+}
+#[derive(Clone,Copy,Default,PartialEq,serde::Serialize,Deserialize)]
+#[serde(rename_all="lowercase")]
+enum MuteState {#[default] Unknown,Inherited,Explicit}
+#[derive(Clone,Default)]
+struct Settings {muted:Option<bool>,end:Option<Timestamp>,state:MuteState,seconds:Option<u64>,can_mute:bool,can_auto_delete:bool}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Metadata {mute_state:MuteState,can_set_mute:bool,can_set_auto_delete:bool}
+impl Settings {
+    fn observed(obs:&Conversation,caps:&Capabilities)->Self {
+        let metadata=obs.ext.as_ref().and_then(|ext|ext.get("telegram")).and_then(|value|value.get("chat_settings"))
+            .and_then(|value|serde_json::from_value::<Metadata>(value.clone()).ok());
+        let Some(meta)=metadata else {return Self::default();};
+        let (state,muted,end)=match meta.mute_state {
+            MuteState::Explicit if obs.muted.is_some() && obs.mute_until.is_some()=> (MuteState::Explicit,obs.muted,obs.mute_until),
+            MuteState::Inherited if obs.muted.is_none() && obs.mute_until.is_none()=> (MuteState::Inherited,None,None),
+            _=>(MuteState::Unknown,None,None),
+        };
+        let seconds=obs.auto_delete_seconds.filter(|seconds|*seconds<=i32::MAX as u64);
+        Self {muted,end,state,seconds,
+            can_mute:state!=MuteState::Unknown && meta.can_set_mute && caps.has("chat.get") && caps.has("chat.flags") && caps.has("chat.mute"),
+            can_auto_delete:seconds.is_some() && meta.can_set_auto_delete && caps.has("chat.get") && caps.has("auto_delete")}
+    }
 }
 
 struct Target {
     thread: Thread,
     owner: AccountRow,
+    original: AccountStorageObservation,
+    self_id: Option<String>,
     row: ConversationRow,
     caps: Arc<Capabilities>,
     run: CancellationToken,
@@ -53,7 +105,7 @@ struct Target {
 
 impl Target {
     fn live(&self, core: &Core) -> Result<()> {
-        if self.run.is_cancelled()
+        if core.storage_failed() || self.original.is_revoked() || self.run.is_cancelled()
             || !core
                 .host()
                 .plugin_state(&self.owner.plugin_id)
@@ -62,10 +114,13 @@ impl Target {
         {
             return Err(Failure::Unavailable);
         }
+        let current=core.host().account(&self.owner.plugin_id,&self.owner.account_id).ok_or(Failure::Unavailable)?;
+        if current.me.map(|me|me.id)!=self.self_id {return Err(Failure::Conflict);}
         Ok(())
     }
 
     fn exists(&self, db: &Db) -> Result<()> {
+        if self.original.is_revoked() {return Err(Failure::Unavailable);}
         if !ch_db::get_account(db.conn(), &self.owner.account_id)?.is_some_and(|a| {
             a.enabled
                 && a.plugin_id == self.owner.plugin_id
@@ -93,7 +148,10 @@ struct Proof {
     pinned: Option<bool>,
     marked_unread: Option<bool>,
     archived: Option<bool>,
+    settings: Settings,
 }
+
+struct Actual { _guard:tokio::sync::OwnedMutexGuard<()>, _permit:tokio::sync::OwnedSemaphorePermit, _binding:AccountStorageBinding }
 
 struct Task {
     cancel: CancellationToken,
@@ -155,6 +213,7 @@ impl Service {
         pinned: Option<bool>,
         marked_unread: Option<bool>,
         archived: Option<bool>,
+        settings: Settings,
     ) -> Result<Value> {
         let mut s = self.state();
         if s.closed || target.run.is_cancelled() {
@@ -162,9 +221,9 @@ impl Service {
         }
         let now = Instant::now();
         s.proofs.retain(|_, p| {
-            p.expires > now && !p.target.run.is_cancelled() && p.target.thread != target.thread
+            p.expires > now && !p.target.original.is_revoked() && !p.target.run.is_cancelled() && p.target.thread != target.thread
         });
-        let token = if pinned.is_some() || marked_unread.is_some() || archived.is_some() {
+        let token = if pinned.is_some() || marked_unread.is_some() || archived.is_some() || settings.can_mute || settings.can_auto_delete {
             if s.proofs.len() >= LIMIT {
                 return Err(Failure::Conflict);
             }
@@ -180,6 +239,7 @@ impl Service {
                     pinned,
                     marked_unread,
                     archived,
+                    settings:settings.clone(),
                 },
             );
             Some(id)
@@ -187,7 +247,9 @@ impl Service {
             None
         };
         Ok(
-            json!({"thread":target.thread,"sessionId":self.session,"contextToken":token,"pinned":pinned,"markedUnread":marked_unread,"archived":archived}),
+            json!({"thread":target.thread,"sessionId":self.session,"contextToken":token,"pinned":pinned,"markedUnread":marked_unread,"archived":archived,
+                "muted":settings.muted,"muteUntil":settings.end.map(|time|time.unix_millis().to_string()),"muteState":settings.state,
+                "autoDeleteSeconds":settings.seconds,"canSetMute":settings.can_mute,"canSetAutoDelete":settings.can_auto_delete}),
         )
     }
     fn consume(&self, thread: &Thread, write: &Set) -> Result<Arc<Target>> {
@@ -200,13 +262,15 @@ impl Service {
             .get(&write.token)
             .filter(|p| &p.target.thread == thread)
             .ok_or(Failure::Conflict)?;
-        let known = match write.flag {
-            Flag::Pinned => proof.pinned,
-            Flag::MarkedUnread => proof.marked_unread,
-            Flag::Archived => proof.archived,
+        let known = match &write.change {
+            Change::Flag {flag:Flag::Pinned,..} => proof.pinned.is_some(),
+            Change::Flag {flag:Flag::MarkedUnread,..} => proof.marked_unread.is_some(),
+            Change::Flag {flag:Flag::Archived,..} => proof.archived.is_some(),
+            Change::Flag {flag:Flag::Muted,..} => proof.settings.can_mute,
+            Change::AutoDelete {..} => proof.settings.can_auto_delete,
         };
         let proof = s.proofs.remove(&write.token).ok_or(Failure::Conflict)?;
-        if known.is_none() || proof.expires <= Instant::now() {
+        if !known || proof.expires <= Instant::now() {
             return Err(Failure::Conflict);
         }
         Ok(proof.target)
@@ -218,6 +282,7 @@ impl App {
         if thread.topic_id.is_some() || thread.chat_id.starts_with("local:") {
             return Err(Failure::Invalid);
         }
+        if let Some(write)=&write {write.change.end()?;}
         let svc = self.chat_flags.clone();
         let permit = svc
             .slots
@@ -228,7 +293,9 @@ impl App {
         let target = if let Some(params) = &write {
             svc.consume(&thread, params)?
         } else {
-            let owner = self.account(&thread.account_id).await?;
+            let original=self.core.accounts().storage_observation_for(&thread.account_id).await?;
+            let owner=original.owner().clone();
+            let self_id=self.core.host().account(&owner.plugin_id,&owner.account_id).and_then(|info|info.me).map(|me|me.id);
             if !owner.enabled {
                 return Err(Failure::Unavailable);
             }
@@ -247,6 +314,8 @@ impl App {
             Arc::new(Target {
                 thread,
                 owner,
+                original,
+                self_id,
                 row,
                 caps,
                 run,
@@ -271,13 +340,18 @@ impl App {
             }
             state.tasks.retain(|t| !t.handle.is_finished());
             let handle = tokio::spawn(async move {
-                let result = operate(&core, &service, &target, write, worker_cancel, tracked).await;
+                let result=match core.accounts().storage_binding_for_observation(&target.original).await {
+                    Ok(binding)=> {
+                        let actual=Arc::new(Actual {_guard:guard,_permit:permit,_binding:binding});
+                        operate(&core, &service, &target, write, worker_cancel, tracked,actual).await
+                    },
+                    Err(error)=>{drop((guard,permit));Err(error.into())},
+                };
                 if is_write && (result.is_ok() || matches!(result, Err(Failure::OutcomeUnknown))) {
                     events::notify(&changes, &target.thread.account_id);
                 }
                 // A completed request must release its thread/slot before waking
                 // a caller which may immediately request a fresh observation.
-                drop((guard, permit));
                 let _ = tx.send(result);
                 #[cfg(test)]
                 if is_write {
@@ -298,17 +372,19 @@ impl App {
 }
 
 async fn operate(
-    core: &Core,
+    core: &Arc<Core>,
     svc: &Service,
     target: &Arc<Target>,
     write: Option<Set>,
     cancel: CancellationToken,
     id: Arc<OnceLock<i64>>,
+    actual: Arc<Actual>,
 ) -> Result<Value> {
     target.live(core)?;
     let t = target.clone();
+    let lifetime=actual.clone();let current=core.clone();
     core.ingest()
-        .with_ingest(move |ing| t.exists(ing.db()))
+        .with_ingest(move |ing| {let _lifetime=lifetime;t.live(&current)?;t.exists(ing.db())})
         .await??;
     target.live(core)?;
     if cancel.is_cancelled() {
@@ -318,28 +394,31 @@ async fn operate(
         return Err(Failure::Unsupported);
     }
     if let Some(write) = write {
-        let (cap, pinned, marked_unread, archived) = match write.flag {
-            Flag::Pinned => ("chat.pin", Some(write.value), None, None),
-            Flag::MarkedUnread => ("chat.mark_unread", None, Some(write.value), None),
-            Flag::Archived => ("chat.archive", None, None, Some(write.value)),
+        let end=write.change.end()?;
+        let (method,params)=match write.change {
+            Change::Flag {flag,value,..}=> {
+                let (cap,pinned,marked_unread,archived,muted)=match flag {
+                    Flag::Pinned=>("chat.pin",Some(value),None,None,None),
+                    Flag::MarkedUnread=>("chat.mark_unread",None,Some(value),None,None),
+                    Flag::Archived=>("chat.archive",None,None,Some(value),None),
+                    Flag::Muted=>("chat.mute",None,None,None,Some(value)),
+                };
+                if !target.caps.has("chat.flags") || !target.caps.has(cap) {return Err(Failure::Unsupported);}
+                let params=ChatsSetFlagsParams {account_id:target.thread.account_id.clone(),chat_id:target.thread.chat_id.clone(),pinned,marked_unread,archived,muted,mute_until:end};
+                ("chats.set_flags",serde_json::to_value(params).map_err(|_|Failure::Invalid)?)
+            },
+            Change::AutoDelete {seconds}=> {
+                if !target.caps.has("auto_delete") {return Err(Failure::Unsupported);}
+                ("chats.set_auto_delete",serde_json::to_value(ChatsSetAutoDeleteParams {account_id:target.thread.account_id.clone(),chat_id:target.thread.chat_id.clone(),seconds}).map_err(|_|Failure::Invalid)?)
+            },
         };
-        if !target.caps.has("chat.flags") || !target.caps.has(cap) {
-            return Err(Failure::Unsupported);
-        }
-        let params = ChatsSetFlagsParams {
-            account_id: target.thread.account_id.clone(),
-            chat_id: target.thread.chat_id.clone(),
-            pinned,
-            marked_unread,
-            archived,
-            ..Default::default()
-        };
+        target.live(core)?;
         let raw = core
             .host()
             .call_raw_tracked(
                 &target.owner.plugin_id,
-                "chats.set_flags",
-                serde_json::to_value(params).map_err(|_| Failure::Invalid)?,
+                method,
+                params,
                 Some(cancel.clone()),
                 Some(id.clone()),
             )
@@ -351,12 +430,13 @@ async fn operate(
                     Failure::from(&err)
                 }
             })?;
-        if !raw.is_object() || cancel.is_cancelled() {
+        if raw.as_object().is_none_or(|value|!value.is_empty()) || cancel.is_cancelled() {
             return Err(Failure::OutcomeUnknown);
         }
         let t = target.clone();
+        let lifetime=actual.clone();let current=core.clone();
         core.ingest()
-            .with_ingest(move |ing| t.exists(ing.db()))
+            .with_ingest(move |ing| {let _lifetime=lifetime;t.live(&current)?;t.exists(ing.db())})
             .await
             .map_err(|_| Failure::OutcomeUnknown)?
             .map_err(|_| Failure::OutcomeUnknown)?;
@@ -381,15 +461,20 @@ async fn operate(
     }
     target.live(core)?;
     let (pinned, marked_unread, archived) = (obs.pinned, obs.marked_unread, obs.archived);
+    let settings=Settings::observed(&obs,&target.caps);
+    let observed=settings.clone();
+    let lifetime=actual.clone();let current=core.clone();
     let t = target.clone();
     let applied = core
         .ingest()
         .with_ingest(move |ing| {
+            let _lifetime=lifetime;
+            t.live(&current)?;
             if cancel.is_cancelled() {
                 return Err(Failure::Unavailable);
             }
-            ing.apply_observed_chat_flags(&t.owner, &t.row, pinned, marked_unread, archived, || {
-                !cancel.is_cancelled()
+            ing.apply_observed_chat_settings(&t.owner, &t.row, &ch_core::ingest::ChatFlags {pinned,marked_unread,archived,muted:observed.muted,mute_until:observed.end.map(Some)}, observed.seconds, || {
+                !cancel.is_cancelled() && t.live(&current).is_ok()
             })
             .map_err(|_| Failure::Internal)?
             .ok_or(Failure::Conflict)
@@ -397,7 +482,7 @@ async fn operate(
         .await??;
     core.bus().publish_local("chat-flags", applied);
     target.live(core)?;
-    svc.review(target.clone(), pinned, marked_unread, archived)
+    svc.review(target.clone(), pinned, marked_unread, archived,settings)
 }
 
 #[cfg(test)]

@@ -1,14 +1,192 @@
 """Account-scoped preferences for a single ordinary Telegram dialog."""
 import asyncio
+import copy
+from dataclasses import replace
+from datetime import UTC, datetime
+from time import monotonic
 
 from contact_hub_sdk import errors as rpc, types as dto
-from telethon import functions, types as tl
+from contact_hub_sdk.registry import METHODS
+from telethon import errors as tg, functions, types as tl
 
 from .mapping import archive_state, identifier, peer_id, resolve_chat
+from .self_identity import fresh_self_peer
 from .session import translated
 
 _UPDATES = (tl.Updates, tl.UpdatesCombined, tl.UpdatesTooLong, tl.UpdateShort,
             tl.UpdateShortMessage, tl.UpdateShortChatMessage, tl.UpdateShortSentMessage)
+_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete")
+
+
+def invalidate(account):
+    account.data.pop("chat_settings_work", None)
+    account.data["chat_settings_ready"] = False
+
+
+async def drain(account):
+    tasks = account.data.get("chat_settings_tasks", set())
+    if tasks:
+        await asyncio.shield(asyncio.gather(*tuple(tasks), return_exceptions=True))
+
+
+def seconds(value, field):
+    if type(value) is not int or not 0 <= value < 2**31:
+        raise rpc.InvalidParams(field=field)
+    return value
+
+
+def mute_end(value):
+    if (not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None
+            or value.microsecond or not datetime.now(UTC) < value or not 0 < value.timestamp() < 2**31):
+        raise rpc.InvalidParams("Choose a finite future mute time.", field="mute_until")
+    return value.astimezone(UTC)
+
+
+def validate(p, method):
+    identifier(p.chat_id, "chat_id", peer=True)
+    if getattr(p, "topic_id", None) is not None:
+        raise rpc.InvalidParams(field="topic_id")
+    if method == "chats.set_auto_delete":
+        seconds(p.seconds, "seconds")
+    elif method == "chats.set_flags":
+        for field in ("pinned", "marked_unread", "archived", "muted"):
+            value = getattr(p, field)
+            if value is not None and type(value) is not bool:
+                raise rpc.InvalidParams(field=field)
+        if p.mute_until is not None and p.muted is not True:
+            raise rpc.InvalidParams(field="mute_until")
+        if p.muted is True:
+            if p.mute_until is None:
+                raise rpc.NotSupported("Choose a finite mute time; forever is unsupported.", capability="chat.mute")
+            mute_end(p.mute_until)
+
+
+class Guard:
+    def __init__(self, plugin, account, client, work, state, required):
+        self.plugin, self.account, self.client, self.work, self.state, self.required = plugin, account, client, work, state, required
+
+    def __getattr__(self, key):
+        return getattr(self.client, key)
+
+    def check(self):
+        if (self.plugin.accounts.get(self.account.id) is not self.account or not self.account.running
+                or self.account.state != "connected" or self.account.data.get("client") is not self.client
+                or self.account.data.get("chat_settings_work") is not self.work
+                or self.account.data.get("chat_settings_ready", True) is not True
+                or self.plugin.capabilities is not self.work["caps"]
+                or tuple(self.plugin.capabilities.get(k) for k in _CAPS) != self.work["cap_values"]):
+            raise rpc.Unavailable("The original chat settings account run is unavailable.")
+        missing = [k for k in self.required if self.plugin.capabilities.get(k) is not True
+                   and not isinstance(self.plugin.capabilities.get(k), dict)]
+        if missing:
+            raise rpc.NotSupported(capability=missing[0])
+        if self.state["cancelled"]:
+            raise rpc.Cancelled()
+        if monotonic() >= self.state["deadline"]:
+            raise rpc.RpcTimeout()
+
+    async def call(self, operation, *args, **kwargs):
+        self.check()
+        try:
+            return await operation(*args, **kwargs)
+        finally:
+            self.check()
+
+    async def __call__(self, request):
+        return await self.call(self.client, request)
+
+    async def get_input_entity(self, peer):
+        return await self.call(self.client.get_input_entity, peer)
+
+    async def get_me(self, **kwargs):
+        return await self.call(self.client.get_me, **kwargs)
+
+    async def identity(self):
+        peer = await fresh_self_peer(self)
+        if self.work["me"] is not None and peer.user_id != self.work["me"]:
+            raise rpc.Unavailable("The original Telegram identity changed.")
+        self.work["me"] = peer.user_id
+
+    async def mutate(self, request):
+        await self.identity()
+        self.check()
+        self.state["dispatched"] = True
+        try:
+            return await self(request)
+        except Exception as exc:
+            error = translated(exc)
+            if not self.state["acknowledged"] and isinstance(error, (rpc.Forbidden, rpc.InvalidParams, rpc.NotFound, rpc.FloodWait, rpc.AuthRequired)):
+                self.state["rejected"] = True
+            raise
+
+
+async def perform(guard, pool, p, method):
+    try:
+        async with asyncio.timeout(max(0, guard.state["deadline"] - monotonic())):
+            async with guard.account.data["sync_lock"]:
+                await guard.identity()
+                if method == "chats.get":
+                    result = await get(guard, p.chat_id)
+                elif method == "chats.set_flags":
+                    result = await set_flags(guard.account, guard, p)
+                else:
+                    result = await set_auto_delete(guard.account, guard, p)
+                await guard.identity()
+                return result
+    except (Exception, asyncio.CancelledError) as exc:
+        error = translated(exc) if isinstance(exc, Exception) else rpc.Cancelled()
+        if guard.state["dispatched"] and not guard.state["rejected"]:
+            raise uncertain(error) from None
+        raise error from None
+    finally:
+        pool["accounts"].discard(guard.account.id)
+
+
+async def invoke(plugin, account, client, p, method):
+    if p.account_id != account.id:
+        raise rpc.InvalidParams(field="account_id")
+    validate(p, method)  # Every combination is checked before any constituent write.
+    required = ["chat.get" if method == "chats.get" else "auto_delete" if method == "chats.set_auto_delete" else "chat.flags"]
+    if method == "chats.set_flags":
+        required += [cap for field, cap in (("pinned", "chat.pin"), ("marked_unread", "chat.mark_unread"),
+                     ("archived", "chat.archive"), ("muted", "chat.mute")) if getattr(p, field) is not None]
+    pool = getattr(plugin, "_chat_settings_pool", None)
+    if pool is None:
+        pool = {"accounts": set(), "tasks": set()}
+        plugin._chat_settings_pool = pool
+    if account.id in pool["accounts"] or len(pool["accounts"]) >= 4:
+        raise rpc.Unavailable("Chat settings are already busy.")
+    values = tuple(copy.deepcopy(plugin.capabilities.get(k)) for k in _CAPS)
+    work = account.data.get("chat_settings_work")
+    if work is None or work["client"] is not client or work["caps"] is not plugin.capabilities or work["cap_values"] != values:
+        work = {"client": client, "caps": plugin.capabilities, "cap_values": values, "me": None}
+        account.data["chat_settings_work"] = work
+    state = {"cancelled": False, "dispatched": False, "acknowledged": False, "rejected": False,
+             "deadline": monotonic() + METHODS[method].timeout_seconds}
+    guard = Guard(plugin, account, client, work, state, required)
+    guard.check()
+    pool["accounts"].add(account.id)
+    owned = account.data.setdefault("chat_settings_tasks", set())
+    try:
+        task = asyncio.create_task(perform(guard, pool, p, method))
+    except BaseException:
+        pool["accounts"].discard(account.id)
+        raise
+    pool["tasks"].add(task)
+    owned.add(task)
+    def completed(task):
+        pool["tasks"].discard(task)
+        owned.discard(task)
+        if not task.cancelled():
+            task.exception()
+    task.add_done_callback(completed)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        state["cancelled"] = True
+        if state["dispatched"]:
+            raise uncertain() from None
+        raise rpc.Cancelled() from None
 
 
 def uncertain(error=None):
@@ -24,7 +202,7 @@ def uncertain(error=None):
     return rpc.NetworkError(message, **data)
 
 
-async def observe(client, target, chat_id, fields, *, capability="chat.flags"):
+async def observe(client, target, chat_id, fields, *, capability="chat.flags", details=False):
     result = await client(functions.messages.GetPeerDialogsRequest(peers=[target]))
     if not isinstance(result, tl.messages.PeerDialogs) or not isinstance(result.dialogs, list):
         raise rpc.Internal("Telegram returned an invalid dialog result.")
@@ -39,6 +217,8 @@ async def observe(client, target, chat_id, fields, *, capability="chat.flags"):
         tl.PeerUser: (result.users, tl.User), tl.PeerChat: (result.chats, tl.Chat),
         tl.PeerChannel: (result.chats, tl.Channel),
     }[type(dialog.peer)]
+    if not isinstance(table, list) or len(table) > 1024:
+        raise rpc.Internal("Telegram returned invalid dialog entities.")
     entities = [entity for entity in table if isinstance(entity, cls) and peer_id(entity) == chat_id]
     if len(entities) != 1 or getattr(entities[0], "min", False):
         raise rpc.Internal("Telegram did not return a matching full dialog entity.")
@@ -51,42 +231,137 @@ async def observe(client, target, chat_id, fields, *, capability="chat.flags"):
         flags["archived"] = archive_state(dialog.folder_id)
     if any(type(flags[name]) is not bool for name in fields):
         raise rpc.Internal("Telegram returned invalid dialog flags.")
-    return dto.Conversation(id=chat_id, kind=kind, **{name: flags[name] for name in fields})
+    result = dto.Conversation(id=chat_id, kind=kind, **{name: flags[name] for name in fields})
+    return (result, dialog, entity) if details else result
+
+
+def can_auto_delete(entity):
+    if not isinstance(entity, (tl.Chat, tl.Channel)):
+        return False
+    for field in ("creator", "left", "deactivated", "min", "monoforum"):
+        if getattr(entity, field, None) is not None and type(getattr(entity, field)) is not bool:
+            return False
+    if any(getattr(entity, field, False) for field in ("left", "deactivated", "min", "monoforum", "migrated_to")):
+        return False
+    rights = entity.admin_rights
+    return entity.creator is True or isinstance(rights, tl.ChatAdminRights) and rights.change_info is True
+
+
+def sound(value):
+    if value is None:
+        return None
+    if type(value) not in (tl.NotificationSoundDefault, tl.NotificationSoundNone, tl.NotificationSoundLocal, tl.NotificationSoundRingtone):
+        raise rpc.Internal("Telegram returned unsupported notification sounds.")
+    if isinstance(value, tl.NotificationSoundLocal) and any(not isinstance(s, str) or len(s.encode()) > 4096 for s in (value.title, value.data)):
+        raise rpc.Internal("Telegram returned invalid notification sounds.")
+    if isinstance(value, tl.NotificationSoundRingtone) and (type(value.id) is not int or not 0 < value.id < 2**63):
+        raise rpc.Internal("Telegram returned invalid notification sounds.")
+    return bytes(value)
+
+
+def notify_snapshot(value):
+    if type(value) is not tl.PeerNotifySettings:
+        raise rpc.Internal("Telegram returned invalid notification settings.")
+    values = {}
+    for field in ("show_previews", "silent", "stories_muted", "stories_hide_sender"):
+        flag = getattr(value, field)
+        if flag is not None and type(flag) is not bool:
+            raise rpc.Internal("Telegram returned invalid notification flags.")
+        values[field] = flag
+    end = value.mute_until
+    if end is not None and (not isinstance(end, datetime) or end.tzinfo is None or end.utcoffset() is None
+                            or end.microsecond or not 0 <= end.timestamp() < 2**31):
+        raise rpc.Internal("Telegram returned invalid mute time.")
+    representable = True
+    for field, names in (("sound", ("ios_sound", "android_sound", "other_sound")),
+                         ("stories_sound", ("stories_ios_sound", "stories_android_sound", "stories_other_sound"))):
+        observed = [getattr(value, name) for name in names]
+        encoded = [sound(item) for item in observed]
+        if encoded[0] != encoded[1] or encoded[0] != encoded[2]:
+            representable = False
+        values[field] = observed[0]
+    return end, tl.InputPeerNotifySettings(**values) if representable else None
+
+
+async def settings(client, target, chat_id):
+    conversation, dialog, entity = await observe(client, target, chat_id, ("pinned", "marked_unread", "archived"),
+                                                capability="chat.get", details=True)
+    ttl = dialog.ttl_period
+    # On a complete ordinary Dialog, an absent ttl flag denotes no timer.
+    ttl_valid = ttl is None or type(ttl) is int and 0 <= ttl < 2**31
+    meta = {"mute_state": "unknown", "can_set_mute": False,
+            "can_set_auto_delete": ttl_valid and can_auto_delete(entity)}
+    conversation = replace(conversation, auto_delete_seconds=(0 if ttl is None else ttl) if ttl_valid else None,
+                           ext={"telegram": {"chat_settings": meta}})
+    native = None
+    try:
+        raw = await client(functions.account.GetNotifySettingsRequest(peer=tl.InputNotifyPeer(target.peer)))
+        end, native = notify_snapshot(raw)
+        meta["mute_state"] = "inherited" if end is None else "explicit"
+        meta["can_set_mute"] = native is not None
+        if end is not None:
+            conversation = replace(conversation, muted=end > datetime.now(UTC), mute_until=end.astimezone(UTC))
+    except Exception:
+        # A failed settings subread never invents inheritance or hides the
+        # independently validated flags/TTL. No notification write proof exists.
+        client.check()
+    return conversation, native
 
 
 async def get(client, chat_id):
     target = tl.InputDialogPeer(await resolve_chat(client, chat_id))
-    conversation = await observe(client, target, chat_id, ("pinned", "marked_unread", "archived"), capability="chat.get")
+    conversation, _ = await settings(client, target, chat_id)
     return dto.ChatsGetResult(conversation=conversation)
 
 
 async def set_flags(account, client, p):
+    validate(p, "chats.set_flags")
     fields = {name: getattr(p, name) for name in ("pinned", "marked_unread", "archived") if getattr(p, name) is not None}
-    if not fields:
+    if not fields and p.muted is None:
         identifier(p.chat_id, "chat_id", peer=True)
         return
     target = tl.InputDialogPeer(await resolve_chat(client, p.chat_id))
     # Moving a dialog between lists may affect its pin. Publish that observed
     # side effect even when pinning was not part of the requested change.
     observed_fields = tuple(dict.fromkeys((*fields, "pinned"))) if "archived" in fields else fields
-    current = await observe(client, target, p.chat_id, observed_fields)
+    desired_end = None
+    if p.muted is not None:
+        current, native = await settings(client, target, p.chat_id)
+        if native is None:
+            raise rpc.NotSupported("Notification settings cannot be safely preserved. Refresh the chat.", capability="chat.mute")
+        desired_end = mute_end(p.mute_until) if p.muted else datetime.fromtimestamp(0, UTC)
+        native.mute_until = desired_end
+        fields["muted"] = p.muted
+    else:
+        current = await observe(client, target, p.chat_id, observed_fields)
     acknowledged = False
     failure = None
     for name, desired in fields.items():
-        if getattr(current, name) is desired:
+        if name != "muted" and getattr(current, name) is desired or name == "muted" and current.mute_until == desired_end:
             continue
         if name == "archived":
             request = functions.folders.EditPeerFoldersRequest([
                 tl.InputFolderPeer(peer=target.peer, folder_id=1 if desired else 0)])
         elif name == "pinned":
             request = functions.messages.ToggleDialogPinRequest(peer=target, pinned=desired)
-        else:
+        elif name == "marked_unread":
             request = functions.messages.MarkDialogUnreadRequest(peer=target, unread=desired)
+        else:
+            # Re-observe the complete settings immediately before notification
+            # mutation, after any preceding constituent flag requests.
+            _, native = await settings(client, target, p.chat_id)
+            if native is None:
+                if acknowledged:
+                    raise uncertain()
+                raise rpc.NotSupported("Notification settings cannot be safely preserved.", capability="chat.mute")
+            native.mute_until = mute_end(p.mute_until) if desired else desired_end
+            request = functions.account.UpdateNotifySettingsRequest(tl.InputNotifyPeer(target.peer), native)
         try:
-            result = await client(request)
+            result = await client.mutate(request)
             if not (isinstance(result, _UPDATES) if name == "archived" else result is True):
                 raise rpc.NetworkError()
             acknowledged = True
+            client.state["acknowledged"] = True
         except asyncio.CancelledError:
             raise uncertain() from None
         except Exception as exc:
@@ -101,14 +376,40 @@ async def set_flags(account, client, p):
 
     try:
         if acknowledged or failure:
-            current = await observe(client, target, p.chat_id, observed_fields)
-        await account.conversations_upsert([current], ack=True)
+            current = (await settings(client, target, p.chat_id))[0] if p.muted is not None else await observe(client, target, p.chat_id, observed_fields)
+        await client.identity()
+        await client.call(account.conversations_upsert, [current], ack=True)
     except (Exception, asyncio.CancelledError) as exc:
         if acknowledged or failure:
             raise failure or uncertain(translated(exc)) from None
         raise
     if failure:
         raise failure
-    if any(getattr(current, name) is not desired for name, desired in fields.items()):
+    if any(getattr(current, name) is not desired for name, desired in fields.items()) or p.muted is not None and current.mute_until != desired_end:
         raise rpc.Unavailable("Telegram dialog flags changed during the request. Refresh the chat list.",
                               retry_safe=False)
+
+
+async def set_auto_delete(account, client, p):
+    validate(p, "chats.set_auto_delete")
+    target = tl.InputDialogPeer(await resolve_chat(client, p.chat_id))
+    current, _ = await settings(client, target, p.chat_id)
+    if not current.ext["telegram"]["chat_settings"]["can_set_auto_delete"]:
+        raise rpc.Forbidden("Changing this chat timer requires known current creator or administrator rights.")
+    if current.auto_delete_seconds != p.seconds:
+        # Obtain current full entity rights again immediately before dispatch.
+        _, _, entity = await observe(client, target, p.chat_id, (), details=True)
+        if not can_auto_delete(entity):
+            raise rpc.Forbidden("Current chat timer permissions are unavailable.")
+        try:
+            result = await client.mutate(functions.messages.SetHistoryTTLRequest(target.peer, p.seconds))
+            if not isinstance(result, _UPDATES):
+                raise rpc.NetworkError()
+            client.state["acknowledged"] = True
+        except tg.ChatNotModifiedError:
+            client.state["rejected"] = False
+        current, _ = await settings(client, target, p.chat_id)
+    await client.identity()
+    await client.call(account.conversations_upsert, [current], ack=True)
+    if current.auto_delete_seconds != p.seconds:
+        raise uncertain()

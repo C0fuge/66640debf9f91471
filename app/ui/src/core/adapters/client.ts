@@ -42,7 +42,7 @@ function unpack(reply: unknown, mutation: boolean): unknown {
 }
 
 const messageMutations = new Set<keyof CoreOperations>(["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
-  "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
+  "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
   "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker"]);
 
 export function createClient(send: Request, subscribe: CoreClient["subscribe"]): CoreClient {
@@ -119,6 +119,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     refreshPoll: method("refreshPoll"),
     refreshChatFlags: method("refreshChatFlags"),
     setChatFlag: method("setChatFlag"),
+    setChatAutoDelete: method("setChatAutoDelete"),
     refreshMessageReactions: method("refreshMessageReactions"),
     setMessageReactions: method("setMessageReactions"),
     listMessageReactors: method("listMessageReactors"),

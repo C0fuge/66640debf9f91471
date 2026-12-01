@@ -374,19 +374,31 @@ type OutboxTarget = InThread & { id: string };
 type AuthFlow = Account & { flow: string };
 
 export type ChatFlag = "pinned" | "markedUnread" | "archived";
+export type SetChatFlagParams = InThread & { sessionId: string; contextToken: string } & (
+  | { flag: ChatFlag; value: boolean; muteUntil?: never }
+  | { flag: "muted"; value: true; muteUntil: Millis }
+  | { flag: "muted"; value: false; muteUntil?: null }
+);
 export interface ChatFlagContext extends InThread {
   sessionId: string;
   contextToken: string | null;
   pinned: boolean | null;
   markedUnread: boolean | null;
   archived: boolean | null;
+  muted: boolean | null;
+  muteUntil: Millis | null;
+  muteState: "unknown" | "inherited" | "explicit";
+  autoDeleteSeconds: number | null;
+  canSetMute: boolean;
+  canSetAutoDelete: boolean;
 }
 
 export interface CoreOperations {
   getAppPreferences(params: Record<string, never>): Promise<PreferencesView>;
   saveAppPreferences(params: { expectedRevision: string; preferences: AppPreferences }): Promise<PreferencesView>;
   refreshChatFlags(params: InThread): Promise<ChatFlagContext>;
-  setChatFlag(params: InThread & { sessionId: string; contextToken: string; flag: ChatFlag; value: boolean }): Promise<null>;
+  setChatFlag(params: SetChatFlagParams): Promise<null>;
+  setChatAutoDelete(params: InThread & { sessionId: string; contextToken: string; seconds: number }): Promise<null>;
   getOwnProfile(params: Account): Promise<ProfileView>;
   getSenderProfile(params: InThread & { selection: ReplySelection }): Promise<ProfileView>;
   listCommonChats(params: Account & {userContext:string;limit:number}):Promise<CommonChatsView>;

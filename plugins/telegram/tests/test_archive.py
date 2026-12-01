@@ -95,8 +95,9 @@ def test_archive_does_not_claim_requested_pin_survives_move():
     async def exercise():
         task, account, calls = setup([snapshot(), True, tl.UpdatesTooLong(), snapshot(folder=1)],
                                       pinned=True, archived=True)
-        with pytest.raises(rpc.Unavailable):
+        with pytest.raises(rpc.PluginError) as error:
             await task
+        assert error.value.data["outcome"] == "unknown"
         assert list(map(type, calls)) == [READ, PIN, ARCHIVE, READ]
         assert observed(account) == {"id": "17", "kind": "dm", "pinned": False, "archived": True}
     asyncio.run(exercise())
