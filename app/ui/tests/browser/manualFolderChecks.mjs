@@ -95,7 +95,10 @@ export async function checkManualFolders({page,screenshotDir,snapshot}){
     assert.deepEqual(beforeDelete,original,'mobile back navigation and locale checks preserve selection and do not load topic/history');
     await button('Review folder deletion').click();await confirm();assert.equal(await pane().getByRole('button',{name:'Folder Renamed',exact:true}).count(),1,'delete leaves cached definitions untouched');
     await button('Close').click();await pane().getByRole('button',{name:'Refresh folders from messenger',exact:true}).click();await pane().getByRole('button',{name:'Folder Renamed',exact:true}).waitFor({state:'hidden'});
-    await pane().getByRole('button',{name:'Inbox',exact:true}).waitFor();assert.equal(await pane().getByRole('button',{name:'Inbox',exact:true}).getAttribute('aria-pressed'),'true');
+    // The refreshed cache removes the tab first; AccountChats then applies its
+    // effect-driven folder-filter fallback. Await that actual selected state.
+    await pane().getByRole('button',{name:'Inbox',exact:true,pressed:true}).waitFor();
+    assert.equal(await pane().getByRole('button',{name:'Inbox',exact:true}).getAttribute('aria-pressed'),'true');
     const afterDelete=await snapshot();
     assert.equal(afterDelete.history,beforeDelete.history,'confirmed folder deletion and definition refresh dispatch no history load');
     assert.equal(afterDelete.topic,beforeDelete.topic,'confirmed folder deletion and definition refresh dispatch no selected-topic load');
