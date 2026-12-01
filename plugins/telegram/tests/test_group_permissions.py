@@ -176,6 +176,14 @@ def test_peer_subset_public_linked_readonly_forum_parent_supported(defect):
             native.full_hook = changed
         elif defect == "wrong-full": native.full.id = 9
         elif defect != "broadcast": setattr(native.entity, {"giga": "gigagroup", "mono": "monoforum"}.get(defect, defect), True)
+        if defect in ("mono", "min"):
+            # The shared dialog reader rejects these peers before permissions projection.
+            with pytest.raises(rpc.NotSupported if defect == "mono" else rpc.Internal):
+                await read(plugin, account, native)
+            with pytest.raises(rpc.PluginError):
+                await save(plugin, account, native)
+            assert not writes(native)
+            return
         view = await read(plugin, account, native)
         if defect == "forum":
             assert view.ext["telegram"]["group_permissions"]["can_set"] is True
