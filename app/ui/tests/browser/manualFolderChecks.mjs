@@ -57,7 +57,12 @@ export async function checkManualFolders({page,screenshotDir,snapshot}){
     await read();await clearDrafts();
     // Searching is explicit, bounded and invalidates the previous identities.
     const beforeSearch=await counts();await dialog().getByLabel('Search saved chat choices',{exact:true}).fill('Other');assert.deepEqual(await counts(),beforeSearch);
-    await read();assert.equal(await dialog().getByRole('checkbox',{name:'New saved choice',exact:true}).count(),0);assert.equal(await dialog().getByRole('checkbox',{name:'Other saved choice',exact:true}).count(),1);
+    await read();
+    const searchedChoices=dialog().getByRole('group',{name:'Choose chats to add',exact:true});
+    assert.equal(await searchedChoices.getByRole('checkbox',{name:'New saved choice',exact:true}).count(),0);
+    assert.equal(await searchedChoices.getByRole('checkbox',{name:'Other saved choice',exact:true}).count(),1);
+    assert.equal(await roster().getByRole('checkbox',{name:'New saved choice',exact:true}).count(),1,'choice search preserves the complete issued member roster, including the previously added chat');
+    assert.equal(await roster().getByRole('checkbox',{name:'Excluded reference · Excluded (read-only)',exact:true}).count(),1);
     await button('Close').click();await pane().getByRole('button',{name:'Refresh folders from messenger',exact:true}).click();await pane().getByRole('button',{name:'Folder Renamed',exact:true}).waitFor();
     await pane().getByRole('button',{name:'Folder Renamed',exact:true}).click();await open();await read();await dialog().getByLabel('Manual folder',{exact:true}).selectOption({label:'Renamed'});
     // Inspect the changed management surface at both mobile locales, with focus

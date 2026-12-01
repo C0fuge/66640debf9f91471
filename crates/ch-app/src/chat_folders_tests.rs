@@ -159,8 +159,41 @@ async fn cache_membership_stats_revision_and_query_share_one_real_wal_snapshot()
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn four_actual_lost_refresh_callers_hold_pool_until_native_settlement() {
-    let (_root,app)=fixture("good",true).await;let view=list(&app).await;control(&app,"hold").await;let mut callers=Vec::new();for _ in 0..4 {callers.push(pending(app.clone(),view["value"]["context"].clone()));}wait(||calls(&app)==4).await;
-    for caller in callers {caller.abort();let _=caller.await;}assert_eq!(app.pinned.slots.available_permits(),0);assert_eq!(list(&app).await["error"]["code"],"conflict");control(&app,"release").await;wait(||app.pinned.slots.available_permits()==4).await;assert_eq!(calls(&app),4);assert_eq!(list(&app).await["value"]["items"].as_array().unwrap().len(),3);app.shutdown().await;
+    let (_root,app)=fixture("good",true).await;
+    let accounts=["owner","owner-two","owner-three","owner-four"];let mut status=app.core.subscribe();
+    for account in &accounts[1..] {
+        app.core.accounts().add(NewAccount::new("folder_fixture").id(*account)).await.unwrap();
+        step("additional committed account startup",async {loop {
+            if let ch_core::runtime::CoreChange::Ingested {applied,..}=status.recv().await.unwrap()
+                &&applied.account_id==*account&&applied.changes.iter().any(|change|matches!(change,ch_core::ingest::Change::AccountStatus {state,me,..} if state=="connected"&&me.as_deref()==Some("self"))) {break;}
+        }}).await;
+    }
+    let mut contexts=Vec::new();
+    for account in accounts {
+        let view=call(&app,"listChatFolders",json!({"accountId":account})).await;assert_eq!(view["ok"],true,"{view}");
+        contexts.push((account,view["value"]["context"].clone()));
+    }
+    control(&app,"hold").await;let mut callers=Vec::new();
+    for (account,context) in contexts {
+        if account!="owner"&&callers.len()==1 {
+            // A second original-account read is refused while the first actual
+            // job holds its lane; the remaining global slots are still free.
+            let view=list(&app).await;
+            assert_eq!(refresh(&app,&view["value"]["context"]).await["error"]["code"],"conflict");assert_eq!(calls(&app),1);
+        }
+        let original=app.clone();callers.push(tokio::spawn(async move {
+            call(&original,"refreshChatFolders",json!({"accountId":account,"context":context})).await
+        }));
+        wait(||calls(&app)==callers.len()).await;
+    }
+    for caller in callers {caller.abort();let _=caller.await;}
+    assert_eq!(app.pinned.slots.available_permits(),0);assert_eq!(list(&app).await["error"]["code"],"conflict");
+    control(&app,"release").await;wait(||app.pinned.slots.available_permits()==4).await;assert_eq!(calls(&app),4);
+    for account in accounts {
+        let view=call(&app,"listChatFolders",json!({"accountId":account})).await;
+        assert_eq!(view["value"]["items"].as_array().unwrap().len(),3,"each original account actually settled");
+    }
+    app.shutdown().await;
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn actual_final_writer_failure_rolls_back_all_definitions_and_sources() {
