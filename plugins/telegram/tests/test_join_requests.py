@@ -226,21 +226,55 @@ def test_original_cursor_scope_oneuse_expiry_and_failed_tail_never_fake_exhausti
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
+@pytest.mark.parametrize("count", [0, 1, 64, 83, 84, 256, 257])
+def test_fill_ordinary_requesters_exclude_owner_with_distinct_ids_coherent_hashes_and_dates(count):
+    native = JoinRequestsNative()
+    native.fill(257)
+    native.fill(count)
+    ids = [row.user_id for row in native.pending]
+    expected = [uid for uid in range(17, 18 + count) if uid != native.owner][:count]
+    assert ids == expected and len(ids) == len(set(ids)) == count
+    assert native.owner not in ids and set(native.extra_users) == set(ids) - {17}
+    assert len(native.link_pending) == count
+    for index, (row, linked) in enumerate(zip(native.pending, native.link_pending)):
+        user = codec(native.user if row.user_id == 17 else native.extra_users[row.user_id])
+        assert user.id == row.user_id and user.access_hash == (77 if row.user_id == 17 else 1000 + row.user_id)
+        assert user.is_self is False and user.bot is False and user.deleted is False and user.min is False
+        assert user.first_name and row.date == NOW - timedelta(seconds=index)
+        assert row.requested is True and row.via_chatlist is False and row.approved_by is None
+        assert bytes(linked) == bytes(row) and linked is not row
+
+
 @pytest.mark.parametrize("count", [256, 257])
 def test_traversal256_ninecalls_eight_nonempty_pages_and_real_empty_tail(count):
     async def run():
         plugin, account, _, native = fixture()
         native.fill(count)
-        cursor = None
+        received, seen, cursor = [], [], None
+        async def record(result, request):
+            received.append(len(result.importers))
+            return result
+        native.import_hook = record
         for _ in range(8):
             result = await page(plugin, account, native, cursor=cursor)
             assert len(result.requests) == 32 and result.next_cursor
+            seen.extend(row.user.id for row in result.requests)
             cursor = result.next_cursor
+        assert seen == [str(row.user_id) for row in native.pending[:256]]
         if count == 256:
-            assert (await page(plugin, account, native, cursor=cursor)).requests == []
+            tail = await page(plugin, account, native, cursor=cursor)
+            assert tail.requests == [] and tail.next_cursor is None
         else:
-            with pytest.raises(rpc.PluginError): await page(plugin, account, native, cursor=cursor)
-        assert len([row for row in native.calls if type(row) is IMPORTERS]) == 9 and not writes(native)
+            with pytest.raises(rpc.Unavailable, match="exceeds its supported bound"):
+                await page(plugin, account, native, cursor=cursor)
+        calls = [row for row in native.calls if type(row) is IMPORTERS]
+        assert len(calls) == 9 and received == [32] * 8 + [count - 256] and not writes(native)
+        assert all(row.limit == 32 for row in calls) and native.page_size == 32
+        assert type(calls[0].offset_user) is tl.InputUserEmpty and calls[0].offset_date.timestamp() == 0
+        for index, call in enumerate(calls[1:], 1):
+            anchor = native.pending[index * 32 - 1]
+            assert call.offset_date == anchor.date
+            assert call.offset_user == tl.InputUser(anchor.user_id, native.extra_users[anchor.user_id].access_hash)
     asyncio.run(asyncio.wait_for(run(), 5))
 
 

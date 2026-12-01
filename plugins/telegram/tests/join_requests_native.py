@@ -94,14 +94,18 @@ class JoinRequestsNative(MemberAdminNative):
         return self.reply_hook(reply) if self.reply_hook else reply
 
     def fill(self, count):
-        self.pending, self.link_pending = [], []
+        self.pending, self.link_pending, self.extra_users = [], [], {}
+        uid = 17
         for index in range(count):
-            uid = 17 + index
+            # The authenticated actor cannot also be a synthetic ordinary requester.
+            if uid == self.owner:
+                uid += 1
             if uid != 17:
                 self.extra_users[uid] = tl.User(uid, access_hash=1000 + uid, first_name=f"Person {index}")
             row = importer(uid, date=NOW - timedelta(seconds=index))
             self.pending.append(row)
             self.link_pending.append(copy.deepcopy(row))
+            uid += 1
 
 
 class JoinRequestsStub(Stub):
