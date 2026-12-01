@@ -75,5 +75,6 @@ export async function checkGroupInviteLink({page,screenshotDir,chooseTopic}){
       window.open=window.inviteOriginalOpen;if(navigator.clipboard&&window.inviteOriginalCopy)navigator.clipboard.writeText=window.inviteOriginalCopy;delete window.invitePrivacyEffects;delete window.inviteOriginalOpen;delete window.inviteOriginalCopy;},{scope,preferences});await page.setViewportSize({width:1280,height:900});
     await pane().locator('.chat-row').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');
   }
-  await settled();assert.equal(await page.locator('.composer-form textarea').inputValue(),originalDraft);assert.equal(await page.locator('.composer-file-review textarea').inputValue(),originalCaption);
+  // Selecting the whole chat and then its topic remounts the composer with Files collapsed.
+  await settled();await files();assert.equal(await page.locator('.composer-form textarea').inputValue(),originalDraft);assert.equal(await page.locator('.composer-file-review textarea').inputValue(),originalCaption);
 }

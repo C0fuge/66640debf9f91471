@@ -229,11 +229,19 @@ def test_actual_registry_deadline_retains_cancellation_resistant_query_until_nat
     async def run():
         fix=fixture();entered,cancelled,release=asyncio.Event(),asyncio.Event(),asyncio.Event()
         monkeypatch.setitem(METHODS,"stickers.search",replace(METHODS["stickers.search"],timeout_seconds=0.02))
+        # Admission and the synchronous self/TL fixture codecs must not spend
+        # the tiny test budget before the native await whose lifetime we test.
+        # Keep the actual registry-driven asyncio timer; advance the Guard's
+        # elapsed-time clock only when that timer really cancels native I/O.
+        clock=[0.0]
+        monkeypatch.setattr(sticker_packs,"monotonic",lambda:clock[0])
         async def held(request,value):
             if type(request) is functions.messages.SearchStickerSetsRequest:
                 entered.set()
                 try:await release.wait()
-                except asyncio.CancelledError:cancelled.set();await release.wait()
+                except asyncio.CancelledError:
+                    clock[0]=METHODS["stickers.search"].timeout_seconds
+                    cancelled.set();await release.wait()
             return value
         fix[3].hook=held;caller=asyncio.create_task(search(fix))
         try:

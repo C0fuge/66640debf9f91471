@@ -143,7 +143,9 @@ def test_known_exclusions_have_no_actionable_proof(defect):
         elif defect == "blocked": native.user_full.blocked = True
         elif defect == "nameless": native.user.first_name = native.user.last_name = None
         elif defect == "pending": native.pending_count = 1
-        elif defect == "full-pending": native.full.requests_pending = 1
+        elif defect == "full-pending":
+            # The pinned Full constructor shares one flag for both fields.
+            native.full.requests_pending, native.full.recent_requesters = 1, []
         elif defect == "join-request": native.entity.join_request = True
         elif defect == "public": native.entity.username = "public"
         elif defect == "linked": native.full.linked_chat_id = 9
@@ -480,8 +482,14 @@ def test_existing_receive_provenance_required_without_normalizing_legacy_default
             view = await preview(plugin, account, native)
             assert view.can_invite
             before = bytes(native.entity.default_banned_rights)
-            # Keep ACK's raw counterpart aligned with the actual raw Full mask.
+            # Full's raw mask is injected independently of the synthetic entity;
+            # omit optional ACK chats rather than report that entity's zero mask.
             native.return_ack_chats = False
+            def without_chats(reply):
+                assert reply.updates.chats == []
+                assert [user.id for user in reply.updates.users] == [17]
+                return reply
+            native.reply_hook = without_chats
             assert to_wire(await add(plugin, account, native)) == {"failed": []}
             assert bytes(native.entity.default_banned_rights) == before
         plugin, account, _, native = fixture()

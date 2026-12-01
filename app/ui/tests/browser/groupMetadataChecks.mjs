@@ -108,5 +108,6 @@ export async function checkGroupMetadata({page,screenshotDir,chooseTopic}){
     if(await panel().count())await close();await closeFlags();await page.evaluate(({scope,preferences})=>{window.actionFixture.releaseGroupMetadataRead();window.actionFixture.releaseGroupMetadataWrite();window.actionFixture.crowdedComposer(scope,false);window.actionFixture.groupMetadata(false);window.actionFixture.externalPreferences(preferences);},{scope,preferences});await page.setViewportSize({width:1280,height:900});
     await pane().locator('.chat-row').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');
   }
-  await settled();assert.equal(await page.locator('.composer-form textarea').inputValue(),originalDraft);assert.equal(await page.locator('.composer-file-review textarea').inputValue(),originalCaption);
+  // Selecting the whole chat and then its topic remounts the composer with Files collapsed.
+  await settled();await files();assert.equal(await page.locator('.composer-form textarea').inputValue(),originalDraft);assert.equal(await page.locator('.composer-file-review textarea').inputValue(),originalCaption);
 }

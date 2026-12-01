@@ -84,7 +84,8 @@ class MemberInviteNative(PermissionsNative):
             if self.kind == "basicGroup":
                 self.full.participants.participants = [tl.ChatParticipant(17, 100, NOW)]
         updates = [] if missing else [self.join_event()]
-        ack = tl.messages.InvitedUsers(tl.Updates(updates, [], [copy.deepcopy(self.user)], NOW, 1), missing)
+        ack = tl.messages.InvitedUsers(tl.Updates(updates=updates, users=[copy.deepcopy(self.user)],
+            chats=[], date=NOW, seq=1), missing)
         # Constructed fixture envelopes cross the genuine result receive task,
         # preserving existing default-rights evidence on optional ACK rows.
         if self.return_ack_chats:
