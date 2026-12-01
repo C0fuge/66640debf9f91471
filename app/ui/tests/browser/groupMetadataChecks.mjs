@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {join} from "node:path";
 
-export async function checkGroupMetadata({page,screenshotDir,chooseTopic,showFiles}){
+export async function checkGroupMetadata({page,screenshotDir,chooseTopic}){
   const pane=()=>page.locator('.chat-pane'),panel=()=>page.getByRole('dialog',{name:'Group title and description',exact:true});
   const flags=()=>page.getByRole('dialog',{name:'Chat preferences for Alpha chat',exact:true});
   const button=(name,scope=panel())=>scope.getByRole('button',{name,exact:true});
@@ -9,6 +9,11 @@ export async function checkGroupMetadata({page,screenshotDir,chooseTopic,showFil
   const counts=()=>page.evaluate(()=>({reads:window.actionFixture.groupMetadataReads().length,writes:window.actionFixture.groupMetadataWrites().length}));
   const settled=()=>page.waitForFunction(()=>{const input=document.querySelector('.composer-form textarea'),history=document.querySelector('.thread-scroll');return input&&!input.disabled&&history?.getAttribute('aria-busy')==='false';});
   const idle=()=>page.waitForFunction(()=>document.querySelector('.group-metadata-panel')?.getAttribute('aria-busy')==='false');
+  async function files(){
+    const disclosure=page.locator('.composer-files .composer-disclosure');
+    if(await disclosure.getAttribute('aria-expanded')!=='true')await disclosure.click();
+    await page.getByRole('textbox',{name:'File caption',exact:true}).waitFor();
+  }
   async function open({readable=true}={}){
     if(!await flags().count())await pane().getByRole('button',{name:'Chat preferences for Alpha chat',exact:true}).click();
     await button('Group title and description',flags()).click();await panel().waitFor();
@@ -36,7 +41,7 @@ export async function checkGroupMetadata({page,screenshotDir,chooseTopic,showFil
     history:window.actionFixture.topicHistoryCalls().length,topic:window.actionFixture.getTopicCalls().length,media:window.actionFixture.mediaCalls().length,viewer:window.actionFixture.viewerCalls().length}));
   const preferences=await page.evaluate(()=>structuredClone(window.actionFixture.preferences().preferences)),scope={accountId:'Alpha',chatId:'chat',topicId:'forum-remote'};
   const originalDraft=await page.locator('.composer-form textarea').inputValue(),originalCaption=await page.locator('.composer-file-review textarea').inputValue();
-  await page.evaluate(scope=>{window.actionFixture.groupMetadata(true);window.actionFixture.crowdedComposer(scope,true);},scope);await settled();await showFiles();
+  await page.evaluate(scope=>{window.actionFixture.groupMetadata(true);window.actionFixture.crowdedComposer(scope,true);},scope);await settled();await files();
   await page.waitForFunction(()=>document.querySelectorAll('.composer-outbox-list > li').length===12);const original=await snapshot(),initial=await counts();
   try{
     await open();await title().hover();assert.deepEqual(await counts(),initial,'opening, focus and hover never read or write group metadata');
@@ -75,7 +80,7 @@ export async function checkGroupMetadata({page,screenshotDir,chooseTopic,showFil
     assert.equal((await panel().textContent()).includes('private-group-proof-'),false);await close();await closeFlags();
     // Account navigation intentionally clears selection. Restore the original
     // scope through real controls before dismantling its crowded draft fixture.
-    await pane().locator('.chat-row').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');await settled();await showFiles();await page.waitForFunction(()=>document.querySelectorAll('.composer-outbox-list > li').length===12);
+    await pane().locator('.chat-row').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');await settled();await files();await page.waitForFunction(()=>document.querySelectorAll('.composer-outbox-list > li').length===12);
     const returned=await snapshot();for(const key of ['heading','draft','caption','reply','outbox','warning','sends','writes','media','viewer'])assert.deepEqual(returned[key],original[key],`metadata A-B-A preserves original ${key}`);
   }finally{
     // Successful flow has restored the original thread above; field receipts
