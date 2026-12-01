@@ -36,6 +36,15 @@ export function MembersPanel({client,thread,account,plugin,row,title,available,c
   useEffect(()=>chatSettingsWork(client).subscribe(accountId=>{if(accountId===thread.accountId)render(value=>value+1);}),[client,thread.accountId]);
   const disabled=chatSettingsWork(client).busy(thread.accountId)||!available||!watching?.watching||state.busy;
   return <dialog ref={dialog} className="message-action-dialog members-panel" aria-labelledby={heading}
+    onKeyDown={event=>{
+      if(event.defaultPrevented||event.key!=="Tab"||event.altKey||event.ctrlKey||event.metaKey)return;
+      // Native modality keeps the background inert; cycle the endpoints here so
+      // sequential navigation stays in Members rather than visiting browser chrome.
+      const controls=Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled)'))
+        .filter(element=>element.tabIndex>=0&&element.getClientRects().length>0),first=controls[0],last=controls.at(-1);
+      if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}
+      else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
+    }}
     onCancel={event=>{event.preventDefault();close();}}>
     <h2 id={heading}>{t("Members")}</h2><p className="thread-secondary" dir="auto">{account?.label||t("Selected account")} · {plugin?.name||t("Messenger")} · {title||t("Group")}</p>
     <p>{t("Members of the whole group or channel.")}</p>

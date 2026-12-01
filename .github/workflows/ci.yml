@@ -95,7 +95,8 @@ jobs:
             rust-${{ runner.os }}-1.99.0-${{ hashFiles('Cargo.lock') }}-
             rust-${{ runner.os }}-1.99.0-
       - name: Install native dependencies
-        timeout-minutes: 10
+        # Fresh runners can still be downloading signed native packages at ten minutes.
+        timeout-minutes: 20
         run: |
           # Native dependencies come from Ubuntu. Unrelated runner vendor repos
           # must not block these builds; retain Ubuntu's signed source settings.
