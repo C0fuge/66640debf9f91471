@@ -35,6 +35,10 @@ impl Original {
     pub(super) fn capture_member_ban(core:&Core,target:Arc<Target>)->Result<Self> {
         Self::capture_with_chat_get(core,target,false)
     }
+    // The API1.6 admin pair is the only additional chats.get-independent capture.
+    pub(super) fn capture_member_admin(core:&Core,target:Arc<Target>)->Result<Self> {
+        Self::capture_with_chat_get(core,target,false)
+    }
     fn capture_with_chat_get(core:&Core,target:Arc<Target>,requires_chat_get:bool)->Result<Self> {
         if !matches!(target.row.kind.as_str(),"group"|"channel") {return Err(Failure::Unsupported);}
         let me=core.host().account(&target.owner.plugin_id,&target.owner.account_id).and_then(|row|row.me).filter(|me|is_valid_id(&me.id)).ok_or(Failure::Unavailable)?;

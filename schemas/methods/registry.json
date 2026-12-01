@@ -25,7 +25,7 @@
     }
   },
   "properties": {
-    "api_version": { "const": "1.5.0" },
+    "api_version": { "const": "1.6.0" },
     "methods": {
       "type": "array",
       "items": {
@@ -57,7 +57,7 @@
     "events": { "type": "array", "items": { "$ref": "../events.json#/$defs/EventName" } },
     "cancel": { "const": "$/cancelRequest" }
   },
-  "api_version": "1.5.0",
+  "api_version": "1.6.0",
   "default_timeout_seconds": 60,
   "cancel": "$/cancelRequest",
   "events": [
@@ -220,6 +220,7 @@
       ] },
     { "name": "members.preview_ban", "direction": "core_to_plugin", "schema": "groups.json", "capability": "members.ban.preview", "timeout_seconds": 60 },
     { "name": "members.ban", "direction": "core_to_plugin", "schema": "groups.json", "capability": "members.ban" },
+    { "name": "members.preview_admin", "direction": "core_to_plugin", "schema": "groups.json", "capability": "members.admin.preview", "timeout_seconds": 60 },
     { "name": "members.set_admin", "direction": "core_to_plugin", "schema": "groups.json", "capability": "members.admin" },
     { "name": "members.preview_invite", "direction": "core_to_plugin", "schema": "groups.json", "capability": "members.invite.preview", "timeout_seconds": 60 },
     { "name": "members.invite", "direction": "core_to_plugin", "schema": "groups.json", "capability": "members.invite" },

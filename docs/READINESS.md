@@ -4,18 +4,28 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `ba48bb5`, public
-`df516a78f93ad5737e46bb397703316fc992e5e2`,
-[Verify46708956278](https://github.com/C0fuge/66640debf9f91471/actions/runs/46708956278).
+Latest verified production source: `eec36ef`, public
+`6dbf972eb33d4ecad3c9cf5f4cd68dd276b17649`,
+[Verify46730722125](https://github.com/C0fuge/66640debf9f91471/actions/runs/46730722125).
 Both required jobs passed compact evidence checks, including regular mode755
-ELF64 binaries: contact-hub 104902488 bytes and ch 22205608 bytes. All 882
+ELF64 binaries: contact-hub 105614040 bytes and ch 22207600 bytes. All 896
 committed build sources, modes and inventory matched the staged merge before
-promotion status documentation updates. UI472 / SDK158 / fake9 / MAX278 /
-Telegram2330 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
-native WebKit VP9 alpha gates passed. New English desktop and EN/RU375 invitation
-captures were inspected once; subsequent changes affected smoke/CI infrastructure.
+promotion status documentation updates. UI488 / SDK196 / fake9 / MAX278 /
+Telegram2497 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
+native WebKit VP9 alpha gates passed. New English desktop and EN/RU375 ban
+captures were inspected once; the final change affected only a browser scenario.
 
-App100/nativeTelegram87/121 (34 pending), API1.4/schema15 adds a pure original
+App102/nativeTelegram89/122 (33 pending), API1.5/schema15 adds a pure original
+member/group pair preview and explicitly reviewed permanent ban or pure permanent
+unban in whole private unlinked ordinary supergroups, including forum parents.
+Exact original identity, current-self authority, target role and received mask/date,
+one-use evidence, shared actual job lifetime, strict rich acknowledgement and
+new targeted readback are required. No partial-rights reset, finite ban, admin
+demotion, basic-group removal, automatic retry or reinvitation occurs. Unsupported
+and normalized forms remain unavailable or permanently unknown after dispatch.
+Real-account ban/unban behavior is unverified; this is a bounded feature checkpoint.
+
+The previously verified App100/nativeTelegram87/121 (34 pending), API1.4/schema15 adds a pure original
 contact/group pair preview and explicitly reviewed one-contact invitation to a
 whole existing ordinary group. Exact original contact/self/group/rights and
 absence/pending-request evidence, one-use proofs, shared actual job admission,

@@ -784,6 +784,67 @@ pub struct MembersSetAdminParams {
 
 pub type MembersSetAdminResult = Empty;
 
+/// API1.6's exact bounded privilege observation, never an arbitrary/default map.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdminRights {
+    pub change_info: bool,
+    pub delete_messages: bool,
+    pub ban_users: bool,
+    pub invite_users: bool,
+    pub pin_messages: bool,
+    pub add_admins: bool,
+    pub manage_call: bool,
+    pub manage_topics: bool,
+}
+
+/// API1.6 pure selected-pair read. No mutation flags or extra parameters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MembersPreviewAdminParams {
+    pub account_id: AccountId,
+    pub chat_id: Id,
+    pub user_id: Id,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MembersPreviewAdminKind {
+    #[serde(rename = "supergroup")]
+    Supergroup,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MembersPreviewAdminState {
+    Member,
+    Admin,
+    Unavailable,
+}
+
+/// All eleven fields required; six nullable observations preserve explicit null.
+/// Neither booleans nor decoded rights issue native/App mutation authority.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MembersPreviewAdminResult {
+    pub chat_id: Id,
+    pub user_id: Id,
+    #[serde(deserialize_with = "preview_required_nullable")]
+    pub title: Option<String>,
+    #[serde(deserialize_with = "preview_required_nullable")]
+    pub user_label: Option<String>,
+    #[serde(deserialize_with = "preview_required_nullable")]
+    pub kind: Option<MembersPreviewAdminKind>,
+    pub state: MembersPreviewAdminState,
+    #[serde(deserialize_with = "preview_required_nullable")]
+    pub rights: Option<AdminRights>,
+    #[serde(deserialize_with = "preview_required_nullable")]
+    pub grantable: Option<AdminRights>,
+    #[serde(deserialize_with = "preview_required_nullable")]
+    pub rank: Option<String>,
+    pub can_set: bool,
+    pub can_demote: bool,
+}
+
 /// API1.5 pure read for one selected pair. No extra fields or mutation flags.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

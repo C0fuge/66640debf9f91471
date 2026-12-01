@@ -175,6 +175,52 @@
       "additionalProperties": true
     },
     "members.ban.result": { "$ref": "../common.json#/$defs/Empty" },
+    "AdminRights": {
+      "description": "Exact bounded positive administrator privileges (API1.6); not a mutation/default-rights map.",
+      "type": "object",
+      "required": ["change_info", "delete_messages", "ban_users", "invite_users", "pin_messages", "add_admins", "manage_call", "manage_topics"],
+      "properties": {
+        "change_info": { "type": "boolean" },
+        "delete_messages": { "type": "boolean" },
+        "ban_users": { "type": "boolean" },
+        "invite_users": { "type": "boolean" },
+        "pin_messages": { "type": "boolean" },
+        "add_admins": { "type": "boolean" },
+        "manage_call": { "type": "boolean" },
+        "manage_topics": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "members.preview_admin.params": {
+      "description": "Pure read for one explicitly selected group/user pair (API1.6); requires members and members.admin as well as members.admin.preview.",
+      "type": "object",
+      "required": ["account_id", "chat_id", "user_id"],
+      "properties": {
+        "account_id": { "$ref": "../common.json#/$defs/AccountId" },
+        "chat_id": { "$ref": "../common.json#/$defs/Id" },
+        "user_id": { "$ref": "../common.json#/$defs/Id" }
+      },
+      "additionalProperties": false
+    },
+    "members.preview_admin.result": {
+      "description": "Exact pair observation; booleans alone grant no mutation authority. Six nullable observations remain required explicit nulls.",
+      "type": "object",
+      "required": ["chat_id", "user_id", "title", "user_label", "kind", "state", "rights", "grantable", "rank", "can_set", "can_demote"],
+      "properties": {
+        "chat_id": { "$ref": "../common.json#/$defs/Id" },
+        "user_id": { "$ref": "../common.json#/$defs/Id" },
+        "title": { "type": ["string", "null"], "x-wire-preserve-null": true },
+        "user_label": { "type": ["string", "null"], "x-wire-preserve-null": true },
+        "kind": { "anyOf": [{ "type": "string", "enum": ["supergroup"] }, { "type": "null" }], "x-wire-preserve-null": true },
+        "state": { "type": "string", "enum": ["member", "admin", "unavailable"] },
+        "rights": { "anyOf": [{ "$ref": "#/$defs/AdminRights" }, { "type": "null" }], "x-wire-preserve-null": true },
+        "grantable": { "anyOf": [{ "$ref": "#/$defs/AdminRights" }, { "type": "null" }], "x-wire-preserve-null": true },
+        "rank": { "type": ["string", "null"], "x-wire-preserve-null": true },
+        "can_set": { "type": "boolean" },
+        "can_demote": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
     "members.set_admin.params": {
       "type": "object",
       "required": ["account_id", "chat_id", "user_id", "admin"],

@@ -281,6 +281,8 @@ pub(crate) enum Request {
     DeleteMessages { thread: Thread, message_ids: Vec<String>, revoke: bool },
     PinMessage { thread: Thread, message_id: String, silent: bool },
     UnpinMessage { thread: Thread, message_id: String },
+    ReadGroupMemberAdmin {thread:Thread,user_id:String},
+    SetGroupMemberAdmin {thread:Thread,context:String,user_id:String,admin:bool,#[serde(deserialize_with="Option::deserialize")] rights:Option<crate::chat_flags::AdminRights>},
     ReadGroupMemberBan {thread:Thread,user_id:String},
     SetGroupMemberBan {thread:Thread,context:String,user_id:String,banned:bool},
     ReadGroupInviteChoices {thread:Thread},

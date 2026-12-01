@@ -47,6 +47,8 @@ async function pollCall(request: CoreRequest) {
 const client: CoreClient = {
   readGroupInviteChoices: async () => { throw Error("Unexpected member invite choices"); },
   readGroupMemberInvite: async () => { throw Error("Unexpected member invite preview"); },
+  readGroupMemberAdmin: async () => { throw Error("Unexpected member admin preview"); },
+  setGroupMemberAdmin: async () => { throw Error("Unexpected member admin mutation"); },
   readGroupMemberBan: async () => { throw Error("Unexpected member ban preview"); },
   setGroupMemberBan: async () => { throw Error("Unexpected member ban mutation"); },
   inviteGroupMember: async () => { throw Error("Unexpected member invite mutation"); },

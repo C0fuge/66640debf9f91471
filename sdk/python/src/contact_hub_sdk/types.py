@@ -18,6 +18,7 @@ __all__ = [
     'AccountState',
     'AccountStopParams',
     'AccountStopResult',
+    'AdminRights',
     'AlbumItem',
     'AuthBeginParams',
     'AuthBeginResult',
@@ -191,6 +192,8 @@ __all__ = [
     'MembersInviteResult',
     'MembersListParams',
     'MembersListResult',
+    'MembersPreviewAdminParams',
+    'MembersPreviewAdminResult',
     'MembersPreviewBanParams',
     'MembersPreviewBanResult',
     'MembersPreviewInviteParams',
@@ -2124,6 +2127,52 @@ class MembersBanParams:
     user_id: str
     banned: bool
     until: datetime | None = None
+
+
+@dataclass(kw_only=True, slots=True)
+class AdminRights:
+    """Exact bounded positive administrator privileges (API1.6); not a mutation/default-rights map."""
+
+    __wire_strict__ = True
+
+    change_info: bool
+    delete_messages: bool
+    ban_users: bool
+    invite_users: bool
+    pin_messages: bool
+    add_admins: bool
+    manage_call: bool
+    manage_topics: bool
+
+
+@dataclass(kw_only=True, slots=True)
+class MembersPreviewAdminParams:
+    """Pure read for one explicitly selected group/user pair (API1.6); requires members and members.admin as well as members.admin.preview."""
+
+    __wire_strict__ = True
+
+    account_id: str
+    chat_id: str
+    user_id: str
+
+
+@dataclass(kw_only=True, slots=True)
+class MembersPreviewAdminResult:
+    """Exact pair observation; booleans alone grant no mutation authority. Six nullable observations remain required explicit nulls."""
+
+    __wire_strict__ = True
+
+    chat_id: str
+    user_id: str
+    title: str | None = field(metadata={"wire_null": True})
+    user_label: str | None = field(metadata={"wire_null": True})
+    kind: Literal['supergroup'] | None = field(metadata={"wire_null": True})
+    state: Literal['member', 'admin', 'unavailable']
+    rights: AdminRights | None = field(metadata={"wire_null": True})
+    grantable: AdminRights | None = field(metadata={"wire_null": True})
+    rank: str | None = field(metadata={"wire_null": True})
+    can_set: bool
+    can_demote: bool
 
 
 @dataclass(kw_only=True, slots=True)

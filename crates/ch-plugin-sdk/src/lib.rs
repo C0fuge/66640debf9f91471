@@ -1,4 +1,4 @@
-//! Rust SDK for Contact Hub plugins (plugin API v1.5.0, `docs/plugin-api.md`).
+//! Rust SDK for Contact Hub plugins (plugin API v1.6.0, `docs/plugin-api.md`).
 //!
 //! A plugin is a child process speaking NDJSON JSON-RPC 2.0 on stdio. This crate does the
 //! protocol work so the author only writes platform code:
@@ -26,6 +26,15 @@
 //! - **Auth and settings** (§6, §7): [`auth::AuthFlow`] and [`Settings`] (with the manifest's
 //!   `settings_schema` defaults filled in).
 //! - **Tests**: [`testing::FakeCore`] plays the core over in-memory pipes or a child process.
+//!
+//! API1.6 adds only the optional `members.preview_admin` registry entry (60 seconds),
+//! [`ch_protocol::methods::AdminRights`] and its strict pair params/result. All eleven
+//! result fields are required; six nullable observations remain explicit null even in
+//! nested typed serialization. Existing DTO null policies and `members.set_admin` stay.
+//! The SDK checks the primary `members.admin.preview` declaration/handler. Implementers
+//! must additionally enforce actual core API1.6+, all three exact boolean members/admin
+//! keys, negotiated methods and original connected account evidence. A registry entry
+//! grants no platform/native/App authority and activates no UI; API1.5 peers stay compatible.
 //!
 //! Runtime: tokio (ADR 0001). See `examples/echo.rs` for a complete minimal plugin.
 

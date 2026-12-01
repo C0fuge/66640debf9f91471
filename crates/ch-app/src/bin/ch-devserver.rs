@@ -237,12 +237,14 @@ async fn dispatch_frames<F: Future<Output = Value> + Send + 'static>(
                     Some(Ok(Message::Text(data)))=>{
                         let frame:Envelope=serde_json::from_str(&data)?;
                         if frame.id.is_empty() || frame.id.len()>128 || active.len()>=16 || !active.insert(frame.id.clone()){break;}
-                        let mutation = matches!(frame.request["method"].as_str(), Some("enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "cancelFileSelection" | "enqueueFile"));
+                        let mutation = matches!(frame.request["method"].as_str(), Some("enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "cancelFileSelection" | "enqueueFile" | "setGroupMemberAdmin"));
+                        let member_admin = frame.request["method"] == "setGroupMemberAdmin";
                         if let Some(task)=operations.start(dispatch(frame.request)){
                             pending.push(async move {
                                 let reply=task.await.unwrap_or_else(|_| {
                                     let mut reply = json!({"ok":false,"error":{"code":"internal","message":"The operation could not be completed."}});
                                     if mutation { reply["error"]["outcomeUnknown"] = json!(true); }
+                                    if member_admin { reply["error"]["retrySafe"] = json!(false); }
                                     reply
                                 });
                                 (frame.id,reply)
@@ -294,7 +296,7 @@ mod tests {
 
     #[tokio::test]
     async fn accepted_mutation_finishes_after_socket_disconnect() {
-        for method in ["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startMediaDownload", "startMediaSave", "cancelMediaJob", "startFileSelection", "cancelFileSelection", "enqueueFile"] {
+        for method in ["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startMediaDownload", "startMediaSave", "cancelMediaJob", "startFileSelection", "cancelFileSelection", "enqueueFile", "setGroupMemberAdmin"] {
             disconnected_mutation(method).await;
         }
     }
@@ -362,7 +364,7 @@ mod tests {
         async fn fail(_: Value) -> Value {
             panic!("synthetic worker failure")
         }
-        for method in ["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startMediaDownload", "startMediaSave", "cancelMediaJob", "startFileSelection", "cancelFileSelection", "enqueueFile", "listMediaJobs", "listFileStages", "refreshChatFlags", "refreshMessageReactions", "listMessageReactors", "refreshPoll", "inventory"] {
+        for method in ["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startMediaDownload", "startMediaSave", "cancelMediaJob", "startFileSelection", "cancelFileSelection", "enqueueFile", "listMediaJobs", "listFileStages", "refreshChatFlags", "refreshMessageReactions", "listMessageReactors", "refreshPoll", "inventory", "setGroupMemberAdmin", "readGroupMemberAdmin"] {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
             let (events, rx) = tokio::sync::broadcast::channel(1);
@@ -376,7 +378,8 @@ mod tests {
             let frame = timeout(Duration::from_secs(2), client.next()).await.unwrap().unwrap().unwrap();
             let reply: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
             assert_eq!(reply["reply"]["error"]["code"], "internal");
-            assert_eq!(reply["reply"]["error"]["outcomeUnknown"] == true, !matches!(method, "inventory" | "refreshPoll" | "listMediaJobs" | "listFileStages" | "refreshChatFlags" | "refreshMessageReactions" | "listMessageReactors"));
+            assert_eq!(reply["reply"]["error"]["outcomeUnknown"] == true, !matches!(method, "inventory" | "refreshPoll" | "listMediaJobs" | "listFileStages" | "refreshChatFlags" | "refreshMessageReactions" | "listMessageReactors" | "readGroupMemberAdmin"));
+            if method == "setGroupMemberAdmin" { assert_eq!(reply["reply"]["error"]["retrySafe"], false); }
             client.close(None).await.unwrap();
             timeout(Duration::from_secs(2), peer).await.unwrap().unwrap();
             drop(events);

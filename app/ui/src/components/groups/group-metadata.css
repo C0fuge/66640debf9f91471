@@ -62,3 +62,14 @@
 .group-member-ban-panel .group-metadata-review button { display:block; width:100%; }
 .group-member-ban-panel .group-new-intent,.group-member-ban-choice { display:flex; align-items:center; gap:8px; min-height:44px; }
 .group-member-ban-choice input { flex:none; width:18px; height:18px; accent-color:var(--accent-text); }
+
+.group-member-admin-panel { border-block:1px solid var(--border); padding-block:12px; margin-block:12px; min-width:0; }
+.group-member-admin-panel :is(p,dt,dd,strong,label,legend) { overflow-wrap:anywhere; white-space:normal; }
+.group-member-admin-panel .group-admin-literal { white-space:pre-wrap; }
+.group-member-admin-panel dd { margin-inline:0; }
+.group-member-admin-panel fieldset { min-width:0; margin:12px 0; padding:8px; }
+.group-member-admin-panel .group-permission-row label { display:flex; align-items:flex-start; gap:8px; min-height:44px; }
+.group-member-admin-panel button { max-width:100%; min-height:44px; white-space:normal; overflow-wrap:anywhere; padding:8px 10px; margin-block:4px; border-radius:6px; }
+.group-member-admin-panel .group-metadata-review button { display:block; width:100%; }
+.group-member-admin-panel .group-new-intent { display:flex; align-items:center; gap:8px; min-height:44px; }
+.group-admin-comparison > div { margin-block:8px; }

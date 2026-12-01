@@ -493,3 +493,27 @@ test("both ban transports retain safe blank read-only labels with only the expli
   }
  }
 });
+
+test("both administrator transports preserve pair params and require literal null independently of both invitation object results",async()=>{
+ const params={thread:{accountId:"account",chatId:"group",topicId:null},context:"original-admin-pair",userId:"43",admin:true,rights:{change_info:false,delete_messages:false,ban_users:false,invite_users:false,pin_messages:false,add_admins:false,manage_call:false,manage_topics:false}};
+ for(const value of [undefined,{},[],false,true,{added:true},{link:"https://t.me/+NONFUNCTIONAL_TEST_FIXTURE_ONLY_abc"},null]){
+  const native=createNativeClient(async()=>({ok:true,value})),socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+  const pending=browser.setGroupMemberAdmin(params),checked=value===null?pending:assert.rejects(pending,{code:"unavailable",outcomeUnknown:true,retrySafe:false});socket.receive({id:socket.sent[1].id,reply:{ok:true,value}});
+  if(value===null){assert.equal(await native.setGroupMemberAdmin(params),null);assert.equal(await checked,null);}else{await assert.rejects(native.setGroupMemberAdmin(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});await checked;}
+  assert.deepEqual(socket.sent[1].request,{method:"setGroupMemberAdmin",params});assert.equal(socket.sent.length,2,"no retry");stop();socket.close();
+ }
+ for(const invoke of [async()=>{throw Error("private");},async()=>({ok:true}),async()=>({ok:false,error:{code:"internal",outcomeUnknown:"true"}})])await assert.rejects(createNativeClient(invoke).setGroupMemberAdmin(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});
+ const socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;const pending=assert.rejects(browser.setGroupMemberAdmin(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});socket.close();await pending;assert.equal(socket.sent.length,2);stop();
+});
+test("both admin transports decode closed required-null observations and reject malformed rights, foreign pairs and guessed authority",async()=>{
+ const params={thread:{accountId:"account",chatId:"group",topicId:null},userId:"43"},rights={change_info:false,delete_messages:false,ban_users:false,invite_users:false,pin_messages:false,add_admins:false,manage_call:false,manage_topics:false};
+ for(const state of ["member","admin","unavailable"])for(const blank of [null,"","   ","\u00a0\u2003"]){const readOnly={...params,context:null,title:blank,userLabel:blank,kind:null,state,rights:null,grantable:null,rank:null,canSet:false,canDemote:false};
+  for(const value of [readOnly,{...readOnly,rights:undefined},{...readOnly,rank:undefined},{...readOnly,extra:1},{...readOnly,userId:"42"},{...readOnly,thread:{...params.thread,topicId:"topic"}},{...readOnly,canSet:true},{...readOnly,context:"pair-proof"},{...readOnly,grantable:rights},{...readOnly,canDemote:true},{...readOnly,title:"bad\ud800"}]){
+   const native=createNativeClient(async()=>({ok:true,value})),socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+   const pending=browser.readGroupMemberAdmin(params),checked=value===readOnly?pending:assert.rejects(pending,cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);socket.receive({id:socket.sent[1].id,reply:{ok:true,value}});
+   if(value===readOnly){assert.deepEqual(await native.readGroupMemberAdmin(params),readOnly);assert.deepEqual(await checked,readOnly);}else{await assert.rejects(native.readGroupMemberAdmin(params),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);await checked;}assert.deepEqual(socket.sent[1].request,{method:"readGroupMemberAdmin",params});assert.equal(socket.sent.length,2,"only explicit preview, no fallback");stop();socket.close();
+  }
+ }
+ const valid={...params,context:"proof",title:"Fresh group",userLabel:"Fresh person",kind:"supergroup",state:"admin",rights,grantable:rights,rank:"",canSet:true,canDemote:false};
+ for(const value of [valid,{...valid,rights:{...rights,other:true}},{...valid,rights:{...rights,add_admins:1}},{...valid,grantable:{...rights,extra:false}},{...valid,canDemote:true}]){const native=createNativeClient(async()=>({ok:true,value})),socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;const pending=browser.readGroupMemberAdmin(params),checked=value===valid?pending:assert.rejects(pending);socket.receive({id:socket.sent[1].id,reply:{ok:true,value}});if(value===valid){assert.deepEqual(await native.readGroupMemberAdmin(params),valid);assert.deepEqual(await checked,valid);}else{await assert.rejects(native.readGroupMemberAdmin(params));await checked;}stop();socket.close();}
+});

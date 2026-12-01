@@ -40,6 +40,56 @@ def record(value):
 
 def finish(request):
     method, rid, p = request["method"], request["id"], request.get("params", {})
+    if method == "members.preview_admin":
+        keys = ["change_info", "delete_messages", "ban_users", "invite_users", "pin_messages", "add_admins", "manage_call", "manage_topics"]
+        admin = mode in ("member-admin-edit", "member-admin-rank-empty", "member-admin-rank-text", "member-admin-unsupported")
+        result = {"chat_id": p["chat_id"], "user_id": p["user_id"], "title": "Fresh group",
+                  "user_label": "Fresh selected person", "kind": "supergroup", "state": "admin" if admin else "member",
+                  "rights": {key: key == "delete_messages" for key in keys} if admin else None,
+                  "grantable": {key: True for key in keys}, "rank": None,
+                  "can_set": True, "can_demote": admin}
+        if mode in ("member-admin-rank-empty", "member-admin-rank-text"):
+            result.update(rank="" if mode.endswith("empty") else "Literal <rank>", can_demote=False)
+        if mode == "member-admin-unsupported":
+            result.update(rights=None, grantable=None, can_set=False, can_demote=False)
+        if mode == "member-admin-foreign-chat":
+            result["chat_id"] = "foreign"
+        if mode == "member-admin-foreign-user":
+            result["user_id"] = "999"
+        if mode == "member-admin-missing-null":
+            result.pop("rank")
+        if mode == "member-admin-extra":
+            result["extra"] = True
+        if mode == "member-admin-bad-bool":
+            result["can_set"] = "true"
+        if mode == "member-admin-bad-kind":
+            result["kind"] = "basicGroup"
+        if mode == "member-admin-bad-state":
+            result["state"] = "restricted"
+        if mode == "member-admin-missing-label":
+            result["user_label"] = None
+        if mode == "member-admin-oversized":
+            result["title"] = "x" * (32768 + 1)
+        if mode == "member-admin-blank-readonly":
+            result.update(title="", user_label="", grantable=None, can_set=False)
+        if mode == "member-admin-null-readonly":
+            result.update(title=None, user_label=None, kind=None, state="unavailable", grantable=None, can_set=False)
+        if mode == "member-admin-ceiling":
+            result["grantable"]["manage_topics"] = False
+        send(rid, result)
+        return
+    if method == "members.set_admin":
+        if mode in ("member-admin-denied", "member-admin-unknown"):
+            data = {"code": "FORBIDDEN"}
+            if mode == "member-admin-unknown":
+                data["reason"] = "outcome_unknown"
+            print(json.dumps({"jsonrpc": "2.0", "id": rid, "error": {"code": -32005, "message": "Synthetic denial", "data": data}}), flush=True)
+        else:
+            result = (None if mode == "member-admin-null-write" else True if mode == "member-admin-bool-write"
+                      else False if mode == "member-admin-false-write" else [] if mode == "member-admin-array-write"
+                      else {"extra": True} if mode == "member-admin-rich-write" else {})
+            send(rid, result)
+        return
     if method == "members.preview_ban":
         member_state = "permanently_banned" if mode == "member-ban-banned" else "unavailable" if mode == "member-ban-unavailable" else "member"
         result = {"chat_id": p["chat_id"], "user_id": p["user_id"], "title": "Fresh group",
@@ -344,7 +394,18 @@ for line in sys.stdin:
                 caps["members.ban.preview"] = {}
             if mode == "member-ban-only-caps":
                 caps = {"members": True, "members.ban": True, "members.ban.preview": True}
+        if mode.startswith("member-admin-"):
+            caps.update({"members.admin": True, "members.admin.preview": True, "members.ban": True, "members.ban.preview": True})
+            if mode == "member-admin-only-caps":
+                caps = {"members": True, "members.admin": True, "members.admin.preview": True}
+            for name in ("members", "members.admin", "members.admin.preview"):
+                if mode == "member-admin-no-" + name:
+                    caps.pop(name)
+                if mode == "member-admin-bad-" + name:
+                    caps[name] = {}
         api = "1.5.0" if mode.startswith("member-ban-") and mode != "member-ban-old-api" else "1.4.0" if mode.startswith("member-") and mode != "member-old-api" else "1.3.0"
+        if mode.startswith("member-admin-"):
+            api = "1.5.0" if mode == "member-admin-old-api" else "1.6.0"
         send(rid, {"api_version": api, "capabilities": caps})
     elif method == "account.start":
         send(rid, {})
@@ -363,14 +424,14 @@ for line in sys.stdin:
         if command == "new-self-hash":
             status(p["account_id"], access_hash="202")
         send(rid, {"messages": []})
-    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about", "group.set_slow_mode", "group.invite_link", "group.set_permissions", "contacts.list", "members.preview_invite", "members.invite", "members.preview_ban", "members.ban"):
+    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about", "group.set_slow_mode", "group.invite_link", "group.set_permissions", "contacts.list", "members.preview_invite", "members.invite", "members.preview_ban", "members.ban", "members.preview_admin", "members.set_admin"):
         record({"method": method, "params": p})
         if holding:
             held.append(request)
         else:
             finish(request)
     elif method == "shutdown":
-        if mode in ("hold-shutdown", "slow-hold-shutdown", "invite-hold-shutdown", "permissions-hold-shutdown", "permissions-send-hold-shutdown", "member-hold-shutdown", "member-ban-hold-shutdown") and held:
+        if mode in ("hold-shutdown", "slow-hold-shutdown", "invite-hold-shutdown", "permissions-hold-shutdown", "permissions-send-hold-shutdown", "member-hold-shutdown", "member-ban-hold-shutdown", "member-admin-hold-shutdown") and held:
             # Host admission is closed now: use an isolated sideband gate rather
             # than expecting a new control RPC to enter a shutting-down plugin.
             release = Path(os.environ["CH_GROUP_TRACE"]).with_name("release-group-shutdown")

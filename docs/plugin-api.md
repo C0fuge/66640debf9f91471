@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.5.0
+# Contact Hub plugin API, version 1.6.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -47,10 +47,14 @@ Version 1.4.0 adds the optional pure read `members.preview_invite`, its boolean
 
 Version 1.5.0 adds the optional pure read `members.preview_ban`, its boolean
 `members.ban.preview` capability, and the exact required-null result in §11.18.
-Database schema remains 15. The registry has 122 core-to-plugin methods and the
+
+Version 1.6.0 adds the optional pure read `members.preview_admin`, its boolean
+`members.admin.preview` capability, and the exact required-null result and bounded
+`AdminRights` observation in §11.18.
+Database schema remains 15. The registry has 123 core-to-plugin methods and the
 same two host services; this is a contract count, not verified native support.
 Existing signatures, capabilities and major 1 compatibility remain unchanged.
-API 1.4 peers retain existing features without the new editor; this protocol
+API 1.5 peers retain existing features without the new editor; this protocol
 foundation alone enables no native handler or App/UI operation.
 
 Changes since the first draft (before the 1.0.0 freeze). Merge-updated DTOs
@@ -218,7 +222,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.5.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.6.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -577,10 +581,12 @@ message's `text` (or the caption when the text is a caption).
   while explicitly null means unknown. Preserve that exact value through DTOs,
   method results and events (§9.5); do not apply generic null-as-absent stripping
   to this field.
-- **Required-null preview exceptions (1.4/1.5):** `members.preview_invite.result`
+- **Required-null preview exceptions (1.4/1.5/1.6):** `members.preview_invite.result`
   and `members.preview_ban.result`
   always include `title`, `user_label` and `kind`, even when null. Omission is
-  invalid. Only these three annotated fields in each result join the Folder exception;
+  invalid. `members.preview_admin.result` also requires explicit nullable `title`,
+  `user_label`, `kind`, `rights`, `grantable` and `rank`. Only these annotated fields
+  join the Folder exception, including known-type/nested typed wrapper round trips;
   other null/merge conventions remain unchanged.
 - **Merge-updated DTOs: absent = unchanged.** `Conversation`, `Topic` and `Message`
   are rows the core keeps and that arrive repeatedly (`conversations.upsert`,
@@ -1420,6 +1426,49 @@ synthetic unavailable success. Unavailable projects no expiry or absence of a ba
 See accepted ADR0064 for the bounded proof, permanent mask/date and settlement
 contract; this foundation alone enables no ban/unban implementation.
 
+**`members.preview_admin`** (`members.admin.preview`, added in 1.6) — pure read,
+timeout 60 s. Params EXACT `{account_id, chat_id, user_id}`; result EXACT
+`{chat_id, user_id, title, user_label, kind, state, rights, grantable, rank,
+can_set, can_demote}`. Every field is required, and all three new object shapes
+(params, result and `AdminRights`) reject additional properties.
+
+`title`, `user_label`, `rank` are `string | null`; `kind` is `supergroup | null`;
+`state` is `member | admin | unavailable`; `rights` and `grantable` are
+`AdminRights | null`; `can_set` and `can_demote` are booleans. Kind and state are
+closed literals. `AdminRights` is EXACTLY these eight required literal booleans:
+`change_info`, `delete_messages`, `ban_users`, `invite_users`, `pin_messages`,
+`add_admins`, `manage_call`, `manage_topics`. It is an observation, never an
+arbitrary mutation/default-permissions map. The six nullable observations use
+narrow `x-wire-preserve-null` metadata, including raw exact-handler results,
+known-type and nested typed wrappers, and repeated encoding. Metadata never
+appears in JSON; an untyped encode that already erased nulls is invalid.
+
+Advertise and accept only on actual `InitializeParams.api_version` major 1/minor
+>=6, actual registered/negotiated preview and setter methods, **all three exact
+boolean capabilities** `members`, `members.admin`, `members.admin.preview`, and an
+enabled connected nonreconnecting original running account/plugin. The registry
+supplies the primary key; native/App implementers enforce the additional gates.
+API 1.5 peers retain their existing features. Preview never automatically enables
+the setter, issues caller-supplied authority, or changes any frozen signature.
+No hidden getter fields, list-role inference, mutation probes or fallbacks.
+
+`rights` observes a supported admin's eight values or is null; ordinary member
+rights are null. `grantable` is the eight-key allowed grant ceiling or null, never
+a request or default map. An unsupported profile projects null rights rather than
+eight false switches. `can_set=true` requires complete original selected-pair
+proof, safe nonblank fresh labels/kind, grantable values and real capacity for a
+supported member promotion or admin edit. Base administrator access is explicitly
+part of this profile: creator authority or a literal self `other=true` bit is
+required; it is never inferred from an empty map. `manage_topics` can be true only
+for the exact forum parent. `can_demote=true` implies `can_set=true`, supported
+admin state and genuinely absent rank. Present-empty and nonempty ranks remain
+literal read-only observations and forbid demotion. No authority/capacity means
+null grantable and no proof. Read-only role/labels/rank can remain visible; unsafe
+profiles have false action booleans. Bad/foreign/malformed reads are errors,
+never synthetic unavailable success. See ADR0065 for the complete original-owned
+proof/rights/rank/settlement contract. This foundation enables no native handler,
+App or UI action, and it changes no support count.
+
 **`members.set_admin`** (`members.admin`) — params: `account_id`, `chat_id`,
 `user_id`, `admin: bool`, `rank?: string`, `rights?: object of string → bool`.
 result: `{}`.
@@ -1824,6 +1873,7 @@ conformance suite calls each one.
 | `members.ban` | `members.ban` | |
 | `members.admin` | `members.set_admin` | |
 | `members.invite` | `members.invite` | |
+| `members.admin.preview` | `members.preview_admin` | Boolean; API 1.6, members and members.admin required (§11.18). |
 | `members.ban.preview` | `members.preview_ban` | Boolean; API 1.5, members and members.ban required (§11.18). |
 | `members.invite.preview` | `members.preview_invite` | Boolean; API 1.4 and both members keys required (§11.18). |
 | `join_requests` | `join_requests.list`, `join_requests.answer` | |
@@ -1969,7 +2019,7 @@ user that "{platform} may still show you online".
 
 ## 18. Versioning and stability
 
-- `api_version` is **semver**. This document is `1.5.0`. The core and the plugin
+- `api_version` is **semver**. This document is `1.6.0`. The core and the plugin
   each state theirs in `initialize`; they are compatible when the **major** versions
   are equal. (The amendments listed under "Changes since the first draft" were made
   before anything shipped and did not bump the version.)
@@ -1980,7 +2030,8 @@ user that "{platform} may still show you online".
 - **Unknown fields are ignored on both sides**, in params, results, DTOs and the
   manifest. Schemas say `additionalProperties: true` wherever that applies. Never
   fail on a field you do not know, except the explicitly closed new
-  `members.preview_invite` and `members.preview_ban` params/results (§11.18).
+  `members.preview_invite`, `members.preview_ban` and `members.preview_admin`
+  params/results and the new `AdminRights` observation (§11.18).
   Existing shapes stay open.
 - **Unknown enum values**: a receiver MUST treat an unknown `kind`/`type`/`state`
   value as `other`/unknown and keep going (render the message as text, skip the

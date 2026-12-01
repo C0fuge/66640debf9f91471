@@ -34,6 +34,7 @@ export function groupMemberBanSession(client:CoreClient,originalThread:ThreadKey
     subscribe(listener:()=>void){listeners.add(listener);return()=>{listeners.delete(listener);};},
     snapshot(){expire();return {view,selected,draft:ledger.drafts.get(key)?.memberBan??null,reading,busy:busy(),notice,receipts:receipts(),capacityBlocked:ledger.capacityBlocked()};},
     invalidate,unknown,canCheck,canReview,canSubmit,
+    clearSelection(){selected=null;invalidate();},
     setRows(next:MemberPreview[],nextFilter:MemberFilter){rows=next;filter=nextFilter;selected=null;invalidate();},
     choose(userId:string){if(!mounted||!access().read||busy())return;const item=rows.find(item=>item.userId===userId&&selectableBanMember(item,filter));if(!item)return;selected=userId;invalidate();ledger.drafts.set(key,{...ledger.drafts.get(key),memberBan:Object.freeze({userId,label:memberName(item,""),username:item.username})});ledger.notify();changed();},
     review():MemberBanAction|null{return canReview()&&view?.context&&view.title!==null&&view.userLabel!==null?Object.freeze({thread,context:view.context,userId:view.userId,targetTitle:view.title,userLabel:view.userLabel,accountLabel:access().accountLabel,banned:view.state==="member",revision:epoch,scope:access().scope,newIntent:false}):null;},

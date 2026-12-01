@@ -127,3 +127,28 @@ on actual core API major 1/minor >=5, negotiated methods, and `members`,
 supply the primary key and require its handler; they supply no platform proof.
 API 1.4 peers retain existing features. The frozen `members.ban` contract stays
 unchanged; no native handler, App or UI is enabled by this foundation.
+
+
+API 1.6 adds optional `members.preview_admin` under boolean
+`members.admin.preview`. Params are exactly `account_id`, `chat_id`, `user_id`.
+The closed result has eleven required fields: `chat_id`, `user_id`, `title`,
+`user_label`, `kind`, `state`, `rights`, `grantable`, `rank`, `can_set`, `can_demote`.
+Six nullable observations (`title`, `user_label`, `kind`, `rights`, `grantable`,
+`rank`) retain explicit null across raw exact-handler results, typed/known-type
+results, nested typed wrappers and repeated encoding. An untyped dictionary
+encoded before its type is known still loses null intent and is rejected.
+`kind` is closed `supergroup | null`, `state` is closed `member | admin | unavailable`.
+`AdminRights` contains exactly eight required booleans: `change_info`,
+`delete_messages`, `ban_users`, `invite_users`, `pin_messages`, `add_admins`,
+`manage_call`, `manage_topics`. `rights`/`grantable` are that observation or null;
+no unknown key, scalar coercion or implicit default is accepted.
+
+Implementers must gate advertising/acceptance on actual core API major 1/minor
+>=6, registered/negotiated preview/setter methods, all three exact boolean keys
+`members`, `members.admin`, `members.admin.preview` and the original connected
+nonreconnecting running account/plugin. SDK registry/declaration checks supply
+only the primary key and require its handler. They supply no platform/native/App
+proof or automatic setter authority. API 1.5 peers retain their existing features.
+The frozen `members.set_admin` signature/result, all prior DTO null policies and
+database schema 15 stay unchanged; the registry is 123 core-to-plugin methods
+plus two host services. This protocol foundation activates no native/App/UI work.

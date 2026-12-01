@@ -166,7 +166,7 @@ async fn handshake_start_call_errors_cancel_stop_shutdown() {
 
     // Handshake; a second initialize is INVALID_REQUEST (§4.1).
     let init = core.initialize().await.unwrap();
-    assert_eq!(init["api_version"], "1.5.0");
+    assert_eq!(init["api_version"], ch_protocol::API_VERSION);
     assert_eq!(init["plugin_version"], "9.9.9");
     assert_eq!(
         init["capabilities"],
@@ -484,7 +484,7 @@ async fn settings_defaults_come_from_plugin_json_and_any_major_is_answered() {
         .unwrap();
     assert_eq!(
         (init["api_version"].as_str(), &init["capabilities"]),
-        (Some("1.5.0"), &json!({}))
+        (Some(ch_protocol::API_VERSION), &json!({}))
     );
     core.start("a", json!({"port": 2})).await.unwrap();
     assert_eq!(core.event("status").await["state"], "connected");
@@ -742,7 +742,7 @@ async fn echo_example_process() {
 
 #[tokio::test]
 async fn optional_source_promise_survives_older_core_handshakes() {
-    for core_version in ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0"] {
+    for core_version in ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0"] {
         let plugin = PluginBuilder::new()
             .capability_with("send.file", &json!({"source_release":"on_success"}))
             .method(
@@ -766,7 +766,7 @@ async fn optional_source_promise_survives_older_core_handshakes() {
         let plugin_dir = core.dir().to_path_buf();
         let reply = core.call("initialize", json!({"api_version":core_version,"core_version":"test",
             "plugin_dir":plugin_dir,"locale":"en-US","log_level":"debug"})).await.unwrap();
-        assert_eq!(reply["api_version"], "1.5.0");
+        assert_eq!(reply["api_version"], ch_protocol::API_VERSION);
         let caps: ch_protocol::Capabilities =
             serde_json::from_value(reply["capabilities"].clone()).unwrap();
         assert!(caps.has("send.file") && caps.file_source_released_on_success());
@@ -920,4 +920,72 @@ fn ban_preview_capability_declaration_requires_its_handler() {
         Err(error) => error,
     };
     assert!(error.to_string().contains("members.preview_ban"));
+}
+
+#[tokio::test]
+async fn member_admin_preview_typed_params_and_required_null_result_cross_actual_transport() {
+    for enabled in [false, true] {
+        let entered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = entered.clone();
+        let mut builder = PluginBuilder::new()
+            .capability("members")
+            .capability("members.admin")
+            .on_account_start(|account: Account| async move { account.connected(None)?; Ok(()) })
+            .method("messages.fetch_recent", |_: Call<MessagesFetchRecentParams>| async {
+                Ok(PagedMessagesResult::default())
+            })
+            .method("messages.send", ok_value)
+            .method("members.list", |_: Call<MembersListParams>| async { Ok(MembersListResult::default()) })
+            .method("members.set_admin", |_: Call<MembersSetAdminParams>| async {
+                Ok(MembersSetAdminResult {})
+            })
+            .method("members.preview_admin", move |call: Call<MembersPreviewAdminParams>| {
+                count.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    Ok(MembersPreviewAdminResult {
+                        chat_id: call.params.chat_id, user_id: call.params.user_id,
+                        title: None, user_label: None, kind: None,
+                        state: MembersPreviewAdminState::Unavailable, rights: None, grantable: None, rank: None,
+                        can_set: false, can_demote: false,
+                    })
+                }
+            });
+        if enabled { builder = builder.capability("members.admin.preview"); }
+        let mut core = FakeCore::new(builder.build().unwrap());
+        core.initialize().await.unwrap();
+        core.start("a", json!({})).await.unwrap();
+        let params = json!({"account_id":"a","chat_id":"group","user_id":"42"});
+        if enabled {
+            assert_eq!(core.call("members.preview_admin", params.clone()).await.unwrap(),
+                json!({"chat_id":"group","user_id":"42","title":null,"user_label":null,
+                    "kind":null,"state":"unavailable","rights":null,"grantable":null,"rank":null,"can_set":false,"can_demote":false}));
+            let mut extra = params;
+            extra["dry_run"] = Value::Null;
+            assert_eq!(core.call("members.preview_admin", extra).await.unwrap_err().code(), ErrorCode::InvalidParams);
+            assert_eq!(entered.load(Ordering::SeqCst), 1);
+        } else {
+            assert_eq!(core.call("members.preview_admin", params).await.unwrap_err().code(), ErrorCode::NotSupported);
+            assert_eq!(entered.load(Ordering::SeqCst), 0);
+        }
+        // Both existing member capabilities work without the additive promise.
+        assert_eq!(core.call("members.list", json!({"account_id":"a","chat_id":"group","limit":1})).await.unwrap(), json!({"members":[]}));
+        assert_eq!(core.call("members.set_admin", json!({"account_id":"a","chat_id":"group","user_id":"42","admin":true})).await.unwrap(), json!({}));
+        core.shutdown().await;
+    }
+}
+
+#[test]
+fn admin_preview_capability_declaration_requires_its_handler() {
+    let result = PluginBuilder::new()
+        .method("messages.fetch_recent", |_: Call<MessagesFetchRecentParams>| async {
+            Ok(PagedMessagesResult::default())
+        })
+        .method("messages.send", ok_value)
+        .capability("members.admin.preview")
+        .build();
+    let error = match result {
+        Ok(_) => panic!("a declared preview needs its handler"),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("members.preview_admin"));
 }

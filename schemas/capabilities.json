@@ -91,6 +91,7 @@
         "members.ban",
         "members.ban.preview",
         "members.admin",
+        "members.admin.preview",
         "members.invite",
         "members.invite.preview",
         "join_requests",
@@ -255,6 +256,7 @@
     "Capabilities": {
       "type": "object",
       "properties": {
+        "members.admin.preview": { "type": "boolean", "description": "API1.6 pure pair preview; also requires members and members.admin. No mutation authority." },
         "members.ban.preview": { "type": "boolean", "description": "API1.5 pure pair preview; also requires members and members.ban. No mutation authority." },
         "members.invite.preview": { "type": "boolean", "description": "API1.4 pure pair preview; also requires members and members.invite. No mutation authority." },
         "send.entities": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/SendEntitiesParams" }] },

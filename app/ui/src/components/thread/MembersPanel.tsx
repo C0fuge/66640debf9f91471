@@ -1,3 +1,5 @@
+import { GroupMemberAdminPanel,useGroupMemberAdmin } from "../groups/GroupMemberAdminPanel";
+import { selectableAdminMember } from "../groups/groupMemberAdmin";
 import { GroupMemberBanPanel,useGroupMemberBan } from "../groups/GroupMemberBanPanel";
 import { selectableBanMember } from "../groups/groupMemberBan";
 import { useLocale } from "../../i18n";
@@ -30,6 +32,7 @@ export function MembersPanel({client,thread,account,plugin,row,title,available,c
   const dialog=useRef<HTMLDialogElement>(null);const [,render]=useState(0),heading=useId(),filterId=useId();
   const currentWatch=watch.current?.session===session?watch.current.controller:null,watching=currentWatch?.snapshot(),state=session.snapshot();
   const ban=useGroupMemberBan({client,row,account,plugin,items:state.items,filter:state.filter,listReady:available&&!!watching?.watching&&state.loaded&&!state.stale&&!state.busy});
+  const admin=useGroupMemberAdmin({client,row,account,plugin,items:state.items,filter:state.filter,listReady:available&&!!watching?.watching&&state.loaded&&!state.stale&&!state.busy});
   const selectionName=useId();
   useLayoutEffect(()=>{allowed.current=available;if(!available){session.invalidate();render(value=>value+1);}},[available,session]);
   useLayoutEffect(()=>{const element=dialog.current!;element.showModal();return()=>element.close();},[]);
@@ -64,8 +67,9 @@ export function MembersPanel({client,thread,account,plugin,row,title,available,c
     {state.notice&&!watching?.failed&&<p role="status">{renderNotice(state.notice)}</p>}
     {!state.busy&&state.loaded&&!state.stale&&!state.items.length&&<p>{t("No members were returned.")}</p>}
     {state.total!==null&&<p>{t("Reported for this filter: {count}", { count: formatNumber(BigInt(state.total)) })}</p>}
-    <ul className="member-preview-list" aria-label={t("Member previews")}>{state.items.map(member=><li key={member.userId}>{selectableBanMember(member,state.filter)&&<label className="group-member-ban-choice"><input type="radio" name={selectionName} aria-label={`${t("Select member")}: ${memberName(member)}`} disabled={disabled||!ban.permission.read} checked={ban.state.selected===member.userId} onChange={()=>ban.session.choose(member.userId)}/><span>{t("Select member")}</span></label>}<Member member={member}/></li>)}</ul>
+    <ul className="member-preview-list" aria-label={t("Member previews")}>{state.items.map(member=><li key={member.userId}>{(selectableBanMember(member,state.filter)||admin.permission.read&&selectableAdminMember(member,state.filter))&&<label className={`group-member-ban-choice${admin.permission.read&&selectableAdminMember(member,state.filter)?" group-member-admin-choice":""}`}><input type="radio" name={selectionName} aria-label={`${t("Select member")}: ${memberName(member)}`} disabled={disabled||(!ban.permission.read&&!admin.permission.read)} checked={(admin.permission.read&&selectableAdminMember(member,state.filter)?admin.state.selected:ban.state.selected)===member.userId} onChange={()=>{ban.session.clearSelection();admin.session.clearSelection();ban.session.choose(member.userId);admin.session.choose(member.userId);}}/><span>{t("Select member")}</span></label>}<Member member={member}/></li>)}</ul>
     <GroupMemberBanPanel model={ban}/>
+    {admin.permission.read&&<GroupMemberAdminPanel model={admin}/>}
     {state.loaded&&!state.stale&&!state.more&&<p>{t("End of member results.")}</p>}
     {state.capped&&<p>{t("More members may exist. Refresh to start another review.")}</p>}
     <div className="message-action-buttons"><button type="button" onClick={close}>{t("Close members")}</button>
