@@ -550,11 +550,18 @@ fn capability_keys_match_schema() {
         .map(|v| v.as_str().unwrap())
         .collect();
     assert_eq!(keys, CapabilityKey::KNOWN);
-    let parameterised: Vec<&str> = caps["$defs"]["Capabilities"]["properties"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
+    let properties = caps["$defs"]["Capabilities"]["properties"].as_object().unwrap();
+    // Explicit boolean-only properties are known flags, not parameter objects.
+    let boolean_only: Vec<&str> = properties
+        .iter()
+        .filter(|(_, definition)| definition["type"] == "boolean")
+        .map(|(key, _)| key.as_str())
+        .collect();
+    assert_eq!(boolean_only, ["members.invite.preview"]);
+    let parameterised: Vec<&str> = properties
+        .iter()
+        .filter(|(_, definition)| definition["type"] != "boolean")
+        .map(|(key, _)| key.as_str())
         .collect();
     let ours: Vec<&str> = capabilities::PARAMETERISED
         .iter()
