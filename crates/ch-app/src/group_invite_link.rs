@@ -105,7 +105,9 @@ impl App {
     pub(crate) async fn group_invite_link(&self,thread:Thread,write:Option<(String,bool)>)->Result<Value> {
         let started=Instant::now();let started_async=tokio::time::Instant::now();
         if !scope(&thread) {return Err(Failure::Invalid);}
-        if let Some((context,_))=&write {if context.is_empty()||context.len()>4096 {return Err(Failure::Invalid);}}
+        if write.as_ref().is_some_and(|(context, _)| context.is_empty() || context.len() > 4096) {
+            return Err(Failure::Invalid);
+        }
         let svc=self.chat_flags.clone();let permit=svc.slots.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;
         let guard=self.action_lock(&thread).await?;
         let (account,proof)=svc.admit_account(&thread.account_id,|state| {
