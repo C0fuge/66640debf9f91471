@@ -542,6 +542,12 @@ def test_dialog_flags_partial_refusal_and_lost_ack(core):
             core.answer(event, error={"code": -32007, "message": "Timed out", "data": {"code": "TIMEOUT"}})
         data = core.response(rid)["error"]["data"]
         assert data["outcome"] == "unknown" and data["retry_safe"] is False
+        if cancel:
+            # Caller cancellation leaves the actual worker awaiting this ACK;
+            # its original account admission must remain held until it settles.
+            assert core.error(method, {**params, "marked_unread": None})["data"]["code"] == "UNAVAILABLE"
+            core.answer(event)
+            core.call("ping")
     core.auto_answer = True
 
 

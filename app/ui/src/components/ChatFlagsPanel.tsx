@@ -1,5 +1,5 @@
 import { useLocale } from "../i18n";
-import { useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { AccountSummary, ChatSummary, CoreClient, PluginSummary } from "../core";
 import { chatFlags, durationSeconds, finiteMuteUntil, flagPermissions, flagSession } from "./chatFlags";
 
@@ -9,6 +9,7 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
 }) {
   const { t, renderNotice, formatDate, formatNumber } = useLocale();
   const { accountId, chatId, topicId } = row.thread;
+  const fieldId = useId();
   const allowed = flagPermissions(plugin, account, row.thread);
   const permissions = useRef(allowed);
   permissions.current = allowed;
@@ -71,12 +72,16 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
         context?.muteState === "explicit" && context.muteUntil !== null ? context.muted ?
           t("Muted until {time}", { time: formatDate(Number(context.muteUntil), { dateStyle: "short", timeStyle: "short" }) }) : t("Explicitly unmuted") : t("Unknown"))}</p>
       <p>{t("Choose a positive whole duration or a future local end time. Mute is finite.")}</p>
-      <label>{t("Mute using")}<select value={muteMode} onChange={e => setMuteMode(e.target.value)}>
-        <option value="duration">{t("Duration")}</option><option value="end">{t("Local end date and time")}</option></select></label>
+      <div className="chat-setting-field"><label htmlFor={`${fieldId}-mute-mode`}>{t("Mute using")}</label>
+        <select id={`${fieldId}-mute-mode`} value={muteMode} onChange={e => setMuteMode(e.target.value)}>
+          <option value="duration">{t("Duration")}</option><option value="end">{t("Local end date and time")}</option></select></div>
       {muteMode === "duration" ? <div className="chat-setting-inputs">
-        <label>{t("Mute duration")}<input type="text" inputMode="numeric" maxLength={10} value={muteDuration} onChange={e => setMuteDuration(e.target.value)} /></label>
-        <label>{t("Mute duration unit")}<select value={muteUnit} onChange={e => setMuteUnit(Number(e.target.value))}>{unitOptions}</select></label>
-      </div> : <label>{t("Local end date and time")}<input type="datetime-local" value={muteEnd} onChange={e => setMuteEnd(e.target.value)} /></label>}
+        <div className="chat-setting-field"><label htmlFor={`${fieldId}-mute-duration`}>{t("Mute duration")}</label>
+          <input id={`${fieldId}-mute-duration`} type="text" inputMode="numeric" maxLength={10} value={muteDuration} onChange={e => setMuteDuration(e.target.value)} /></div>
+        <div className="chat-setting-field"><label htmlFor={`${fieldId}-mute-unit`}>{t("Mute duration unit")}</label>
+          <select id={`${fieldId}-mute-unit`} value={muteUnit} onChange={e => setMuteUnit(Number(e.target.value))}>{unitOptions}</select></div>
+      </div> : <div className="chat-setting-field"><label htmlFor={`${fieldId}-mute-end`}>{t("Local end date and time")}</label>
+        <input id={`${fieldId}-mute-end`} type="datetime-local" value={muteEnd} onChange={e => setMuteEnd(e.target.value)} /></div>}
       <div><button type="button" disabled={!finiteMuteUntil(proposedEnd)} onClick={e => startReview({ kind: "mute", until: proposedEnd }, e.currentTarget)}>{t("Review timed mute")}</button>
         <button type="button" onClick={e => startReview({ kind: "unmute" }, e.currentTarget)}>{t("Review explicit unmute")}</button></div>
     </fieldset>
@@ -85,8 +90,10 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
       <legend>{t("Auto-delete for the whole chat")}</legend>
       <p>{status("autoDeleteSeconds", context?.autoDeleteSeconds == null ? t("Unknown") : context.autoDeleteSeconds === 0 ? t("Off") :
         t("Current timer: {seconds} seconds", { seconds: formatNumber(context.autoDeleteSeconds) }))}</p>
-      <div className="chat-setting-inputs"><label>{t("Custom auto-delete duration")}<input type="text" inputMode="numeric" maxLength={10} value={ttl} onChange={e => setTtl(e.target.value)} /></label>
-        <label>{t("Auto-delete duration unit")}<select value={ttlUnit} onChange={e => setTtlUnit(Number(e.target.value))}>{unitOptions}</select></label></div>
+      <div className="chat-setting-inputs"><div className="chat-setting-field"><label htmlFor={`${fieldId}-ttl-duration`}>{t("Custom auto-delete duration")}</label>
+          <input id={`${fieldId}-ttl-duration`} type="text" inputMode="numeric" maxLength={10} value={ttl} onChange={e => setTtl(e.target.value)} /></div>
+        <div className="chat-setting-field"><label htmlFor={`${fieldId}-ttl-unit`}>{t("Auto-delete duration unit")}</label>
+          <select id={`${fieldId}-ttl-unit`} value={ttlUnit} onChange={e => setTtlUnit(Number(e.target.value))}>{unitOptions}</select></div></div>
       <p>{t("Custom durations are subject to messenger validation (maximum 2147483647 seconds).")}</p>
       <div><button type="button" disabled={proposedTtl === null} onClick={e => proposedTtl !== null && startReview({ kind: "ttl", seconds: proposedTtl }, e.currentTarget)}>{t("Review auto-delete timer")}</button>
         <button type="button" onClick={e => startReview({ kind: "ttl", seconds: 0 }, e.currentTarget)}>{t("Review auto-delete off")}</button></div>

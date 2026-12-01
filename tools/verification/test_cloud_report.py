@@ -103,6 +103,16 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("error: null", data["errorExcerpt"])
         self.assertLessEqual(len(data["errorExcerpt"].splitlines()), 24)
 
+    def test_playwright_timeout_reports_selector_and_callsite(self):
+        data = report.evidence("package install output\n" * 1000
+            + "locator.selectOption: Timeout 30000ms exceeded.\nCall log:\n"
+            + "  - waiting for getByLabel('Mute duration unit')\n\n"
+            + "    at file:///fixture/chatFlags.mjs:79:66 {\n  name: 'TimeoutError'\n}\n")
+        self.assertIn("locator.selectOption", data["errorExcerpt"])
+        self.assertIn("Mute duration unit", data["errorExcerpt"])
+        self.assertIn("chatFlags.mjs:79:66", data["errorExcerpt"])
+        self.assertLess(len(data["errorExcerpt"]), 1000)
+
     def test_real_archive_headers_are_checked_without_extraction(self):
         self.assertEqual(len(report.binaries(archive())), 2)
         for data in (archive(("ch",)), archive(machine=183), archive(link=True),

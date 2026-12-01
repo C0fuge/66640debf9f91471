@@ -18,12 +18,21 @@ async fn fixture(mode:&str)->(PathBuf,Arc<App>,Thread) {
     let app=Arc::new(App::open(config(&root),Some(temp)).await.unwrap());app.core.accounts().set_spec_defaults(SpecDefaults {ghost:true,..Default::default()});
     app.core.accounts().add(NewAccount::new("scheduled_fixture").id("owner")).await.unwrap();
     let thread=Thread {account_id:"owner".into(),chat_id:"-100123".into(),topic_id:Some("2".into())};
-    app.read(|db| {
-        let chat=ch_db::insert_conversation(db.conn(),&ConversationRow {account_id:"owner".into(),chat_id:"-100123".into(),kind:"group".into(),is_forum:Some(true),created_at:1,..Default::default()})?;
-        ch_db::insert_topic(db.conn(),&TopicRow {conversation_id:chat,topic_id:"2".into(),title:"Origin".into(),created_at:1,..Default::default()})?;
-        ch_db::insert_message(db.conn(),&ch_db::MessageRow {conversation_id:chat,message_id:"7".into(),direction:"in".into(),sent_at:1,text:Some("Independent History".into()),created_at:1,..Default::default()})?;
-        Ok(())
-    }).await.unwrap();(root,app,thread)
+    // Keep the database error until the fixture assertion: App's public failure
+    // conversion deliberately hides SQLite codes behind Internal.
+    let seeded=app.read(|db| {
+        let seed=||->std::result::Result<(),(&'static str,ch_db::Error)> {
+            let chat=ch_db::insert_conversation(db.conn(),&ConversationRow {account_id:"owner".into(),chat_id:"-100123".into(),kind:"group".into(),is_forum:Some(true),created_at:1,..Default::default()})
+                .map_err(|error|("conversation",error))?;
+            ch_db::insert_topic(db.conn(),&TopicRow {conversation_id:chat,topic_id:"2".into(),title:"Origin".into(),created_at:1,..Default::default()})
+                .map_err(|error|("topic",error))?;
+            ch_db::insert_message(db.conn(),&ch_db::MessageRow {conversation_id:chat,message_id:"7".into(),direction:"in".into(),sent_at:1,text:Some("Independent History".into()),created_at:1,..Default::default()})
+                .map_err(|error|("message",error))?;
+            Ok(())
+        };
+        Ok(seed())
+    }).await.expect("scheduled fixture seed worker failed");
+    seeded.expect("scheduled fixture database seed failed");(root,app,thread)
 }
 async fn call(app:&App,method:&str,params:Value)->Value {app.request(json!({"method":method,"params":params})).await}
 async fn list(app:&App,thread:&Thread)->Value {call(app,"listScheduledMessages",json!({"thread":thread})).await}

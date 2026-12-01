@@ -50,7 +50,7 @@ def evidence(text: str) -> dict:
                 "errorExcerpt": "\n".join(line[:240] for line in excerpt_lines)[:3000]}
     selected = set()
     anchors = [i for i, line in enumerate(lines) if re.search(
-        r"^\s*(?:FAILED |error(?: TS\d+|\[E\d+\])?:|thread .* panicked|##\[error\])|\berror TS\d+:", line)]
+        r"^\s*(?:FAILED |error(?: TS\d+|\[E\d+\])?:|thread .* panicked|##\[error\])|\berror TS\d+:|^[A-Za-z_$][\w$]*(?:\.[\w$]+)+: (?:Timeout|Error)|^\s+at .+\.(?:mjs|[cm]?js|tsx?):\d+", line)]
     if not anchors:
         anchors = [i for i, line in enumerate(lines) if ERROR.search(line)]
     for index in anchors:

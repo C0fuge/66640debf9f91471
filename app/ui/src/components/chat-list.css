@@ -55,6 +55,7 @@
 .chat-flags-panel button { white-space: normal; min-height: 32px; }
 .chat-flags-panel div { flex-wrap: wrap; }
 .chat-flags-panel .chat-setting-inputs { align-items: flex-end; }
-.chat-setting-inputs > label { flex: 1 1 110px; }
+.chat-flags-panel .chat-setting-field { flex-direction: column; align-items: stretch; min-width: 0; gap: 4px; }
+.chat-setting-inputs > .chat-setting-field { flex: 1 1 110px; }
 .chat-flags-panel .chat-setting-review { display: block; }
 .chat-setting-review button { margin: 4px; }
