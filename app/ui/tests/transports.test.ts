@@ -368,3 +368,38 @@ test("invite transport loss/invalid error is nonreplayable with sanitized errors
   const socket=new FakeSocket(),client=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=client.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
   const reading=assert.rejects(client.readGroupInviteLink({thread:params.thread}),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined),pending=assert.rejects(client.useGroupInviteLink(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});socket.close();await Promise.all([reading,pending]);assert.equal(socket.sent.length,3);stop();
 });
+
+test("permissions transports accept literal null only, never replay a lost setter, and preserve ordinary read failures",async()=>{
+  const params={thread:{accountId:"account",chatId:"group",topicId:null},context:"original-proof",permissions:{invite_users:false,pin_messages:true}};
+  for(const value of [undefined,{},[],true,false,1,null]){
+    const native=createNativeClient(async()=>({ok:true,value}));
+    const socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+    const pending=value===null?browser.setGroupPermissions(params):assert.rejects(browser.setGroupPermissions(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});
+    socket.receive({id:socket.sent[1].id,reply:{ok:true,value}});
+    if(value===null){assert.equal(await native.setGroupPermissions(params),null);assert.equal(await pending,null);}
+    else{await assert.rejects(native.setGroupPermissions(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});await pending;}
+    assert.deepEqual(socket.sent[1].request,{method:"setGroupPermissions",params});assert.equal(socket.sent.length,2);stop();socket.close();
+  }
+  for(const invoke of [async()=>{throw Error("private");},async()=>({ok:true}),async()=>({ok:false,error:{code:"internal",outcomeUnknown:"true"}}),async()=>({ok:false,error:{code:"unavailable",outcomeUnknown:true}})])await assert.rejects(createNativeClient(invoke).setGroupPermissions(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});
+  await assert.rejects(createNativeClient(async()=>{throw Error("private");}).readGroupPermissions({thread:params.thread}),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);
+  const socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+  const read=assert.rejects(browser.readGroupPermissions({thread:params.thread}),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);
+  const write=assert.rejects(browser.setGroupPermissions(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});socket.close();await Promise.all([read,write]);assert.equal(socket.sent.length,3);stop();
+});
+test("adding permissions leaves every older null setter and invite's distinct object success strict on both transports",async()=>{
+  const link="https://t.me/+NONFUNCTIONAL_TEST_FIXTURE_ONLY_abc",params={thread:{accountId:"account",chatId:"group",topicId:null},context:"original-proof"};
+  const writes=(client:CoreClient)=>[
+    ()=>client.setGroupTitle({...params,title:"Exact"}),()=>client.setGroupAbout({...params,about:"Exact"}),()=>client.setGroupSlowMode({...params,seconds:5}),()=>client.setGroupPermissions({...params,permissions:{change_info:false}}),
+    ()=>client.createChatFolder({accountId:"account",context:"proof",title:"New",chatChoiceIds:[]}),()=>client.renameChatFolder({accountId:"account",context:"proof",folderId:"2",title:"New"}),
+    ()=>client.deleteChatFolder({accountId:"account",context:"proof",folderId:"2"}),()=>client.setChatFolderChats({accountId:"account",context:"proof",folderId:"2",addChoiceIds:[],removeMemberIds:[]})];
+  for(const value of [null,{link}]){
+    const native=createNativeClient(async()=>({ok:true,value})),socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+    for(const client of [native,browser])for(const write of writes(client)){
+      const promise=write(),checked=value===null?promise:assert.rejects(promise,{code:"unavailable",outcomeUnknown:true,retrySafe:false});
+      if(client===browser)socket.receive({id:socket.sent.at(-1)!.id,reply:{ok:true,value}});await checked;
+    }
+    const invite=browser.useGroupInviteLink({...params,revoke:false}),checked=value===null?assert.rejects(invite,{code:"unavailable",outcomeUnknown:true,retrySafe:false}):invite;
+    socket.receive({id:socket.sent.at(-1)!.id,reply:{ok:true,value}});await checked;
+    if(value!==null)assert.deepEqual(await native.useGroupInviteLink({...params,revoke:false}),{link});stop();socket.close();
+  }
+});

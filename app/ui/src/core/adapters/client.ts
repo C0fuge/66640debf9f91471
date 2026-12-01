@@ -26,7 +26,7 @@ export function isChange(value: unknown): value is CoreChange {
       && typeof value.chatId === "string" && value.chatId.length > 0 && new TextEncoder().encode(value.chatId).length <= 256));
 }
 
-// This object-returning action is separate from the seven literal-null setters.
+// This object-returning action is separate from the literal-null setters.
 // Preserve exact bytes; validation must never resolve or open a bearer URL.
 export function validInviteLink(value:unknown):value is string {
   return typeof value==="string"&&value.length<=2048&&!/\s/.test(value)&&/^https:\/\/t\.me\/(?:\+|joinchat\/)[A-Za-z0-9_-]+$/.test(value);
@@ -52,9 +52,9 @@ function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite
   throw { ...failure("unavailable"), ...(mutation ? { outcomeUnknown: true, ...(nonreplayable ? { retrySafe: false } : {}) } : {}) };
 }
 
-const nonreplayableMetadata = new Set<keyof CoreOperations>(["setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
+const nonreplayableMetadata = new Set<keyof CoreOperations>(["setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 const nonreplayable = (name:keyof CoreOperations)=>nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
-const messageMutations = new Set<keyof CoreOperations>(["useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
+const messageMutations = new Set<keyof CoreOperations>(["setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
   "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
   "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 
@@ -135,6 +135,8 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     votePoll: method("votePoll"),
     closePoll: method("closePoll"),
     refreshPoll: method("refreshPoll"),
+    readGroupPermissions: method("readGroupPermissions"),
+    setGroupPermissions: method("setGroupPermissions"),
     readGroupInviteLink: method("readGroupInviteLink"),
     useGroupInviteLink: method("useGroupInviteLink"),
     readGroupSlowMode: method("readGroupSlowMode"),

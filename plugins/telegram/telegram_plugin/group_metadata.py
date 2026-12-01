@@ -9,6 +9,7 @@ from telethon import functions, types as tl, utils
 from telethon.tl.alltlobjects import tlobjects
 
 from .mapping import peer_id, resolve_chat
+from . import permissions_wire
 
 METHODS = ("group.edit_title", "group.edit_about")
 MAX_BYTES = 1024 * 1024
@@ -127,6 +128,7 @@ class Snapshot:
     kind: str
     can_edit: bool
     identity: tuple
+    default_rights_wire: tuple | None = None
 
     @property
     def fingerprint(self):
@@ -198,7 +200,8 @@ async def observe(guard, peer, chat_id, *, include_invite=False):
     guard.check()
     detached = copy.deepcopy(result.full_chat)
     detached.exported_invite = None
-    snapshot = Snapshot(copy.deepcopy(peer), copy.deepcopy(raw), detached, title, about, kind, can_edit, identity)
+    snapshot = Snapshot(copy.deepcopy(peer), copy.deepcopy(raw), detached, title, about, kind, can_edit, identity,
+                        permissions_wire.evidence(raw.default_banned_rights))
     return (snapshot, raw_invite, invite_complete) if include_invite else snapshot
 
 

@@ -1,3 +1,4 @@
+import { checkGroupPermissions } from "./groupPermissionsChecks.mjs";
 import { checkGroupInviteLink } from "./groupInviteLinkChecks.mjs";
 import { checkGroupSlowMode } from "./groupSlowModeChecks.mjs";
 import { checkScheduledMessages } from "./scheduledMessagesChecks.mjs";
@@ -765,6 +766,7 @@ try {
   await checkGroupMetadata({page,screenshotDir,chooseTopic,showFiles});
   await checkGroupSlowMode({page,screenshotDir,chooseTopic});
   await checkGroupInviteLink({page,screenshotDir,chooseTopic});
+  await checkGroupPermissions({page,screenshotDir,chooseTopic});
   await checkStickerPreviews({page,screenshotDir,chooseTopic});
   await checkStickerSends({page,screenshotDir,chooseTopic});
   await checkStickerPacks({page,screenshotDir,chooseTopic});

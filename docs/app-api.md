@@ -1329,12 +1329,12 @@ known empty; null is unknown. Cached labels never create metadata authority.
 
 The new operations, `refreshChatFlags`, `setChatFlag` (including mute) and
 `setChatAutoDelete` share the existing chat-flags four actual slots, one nonwaiting
-account lane and whole-thread action lock. Admission revokes all older metadata and slow-mode
+account lane and whole-thread action lock. Admission revokes all older metadata, slow-mode, invite and permissions
 proofs for that account before native authority can be replaced. Existing flag
 proofs retain their original own checks. Caller cancellation never releases
 actual admission, storage binding or thread lock before settlement.
 
-The combined metadata/slow-mode registry has at most 64 immutable one-use proofs, no live eviction,
+The combined metadata/slow-mode/invite/permissions registry has at most 64 immutable one-use proofs, no live eviction,
 and expires 60 seconds from ORIGINAL read start. Null context/false controls at
 capacity preserves observations. Proofs capture original storage owner/plugin,
 run, handshake/capability identity, full authenticated self and persisted row
@@ -1392,12 +1392,12 @@ refuses a no-op. Both operations require original connected, enabled,
 nonreconnecting account ownership, running plugin and `chat.get`; writes also
 require `group.slow_mode` with that captured object and the fresh can-set predicate.
 
-Slow-mode proofs are a distinct family sharing metadata's combined 64-entry
-capacity, with no live eviction, and the same original 60-second read-start TTL.
+Slow-mode proofs are a distinct family sharing the combined four-family
+64-entry capacity, with no live eviction, and the same original 60-second read-start TTL.
 They bind the immutable exact thread, original storage owner/plugin/run,
 capability identity/choices, handshake, full authenticated self and original
 persisted row ID/created_at/kind plus known interval and literal target title.
-Every admitted settings/metadata/slow-mode read or write revokes both families
+Every admitted settings/metadata/slow-mode/invite/permissions read or write revokes all four group families
 for that account before replacing native authority, including failed replacement
 reads. The four actual slots, nonwaiting account lane, whole-thread lock and
 storage binding remain held through real settlement after caller loss or shutdown.
@@ -1442,9 +1442,9 @@ preflight and typed replacement receipt plus Full confirmation. No topic,
 migration following, other-admin enumeration, fallback export or creation occurs.
 
 Both controls require one exact original context, validated link, fresh title
-and kind. Invite, metadata and slow-mode contexts share a 64-proof bound without
+and kind. Invite, metadata, slow-mode and permissions contexts share a 64-proof bound without
 live eviction; at capacity the fresh view is visible with context=null and false
-controls. All read/settings/metadata/slow/invite admissions cross-invalidate the
+controls. All read/settings/metadata/slow/invite/permissions admissions cross-invalidate the
 account's group proofs, including failed replacement reads. The existing actual
 four App slots, nonwaiting account lane, whole-thread lock, original storage
 binding, persisted row identity, run/capabilities/handshake and full host self
@@ -1473,3 +1473,67 @@ Safe receipts retain attempt/target/operation/phase/notice, never URLs, hashes o
 proofs. No automatic clipboard, open, preview, fetch, send, logging, diagnostic,
 cache, SQL, export or history persistence is permitted. Isolated fixtures use
 nonfunctional synthetic links only. Full runtime verification remains required.
+
+## Original-owned default group permissions (ADR0061)
+
+```ts
+type GroupPermissions={invite_users:boolean;pin_messages:boolean;change_info:boolean};
+type GroupPermissionsView={thread:Thread;context:string|null;title:string|null;
+  kind:"basicGroup"|"supergroup"|null;permissions:GroupPermissions|null;
+  keys:string[];canSet:boolean};
+readGroupPermissions({thread:Thread}):Promise<GroupPermissionsView>;
+setGroupPermissions({thread:Thread,context:string,
+  permissions:Partial<GroupPermissions>}):Promise<null>;
+```
+
+All fields are required; `topicId` must be null. The patch contains one to three
+supported literal boolean entries, with omitted entries preserved. Empty maps,
+unknown keys, aliases, nulls, numeric truthiness and extra request properties
+are refused. True means ordinary members are allowed that default action;
+false means the default restricts it. This map does not describe effective
+permissions, admin privileges or member exceptions.
+
+Read performs one direct frozen `chats.get` and uses only its exact fresh
+`ext.telegram.group_permissions={kind,can_set}` namespace, exact three-key
+`Conversation.permissions` map and same-response title. Missing/malformed
+observations remain null, without borrowing cached fields. A validated known
+read-only map and kind remain visible with context=null/canSet=false. Keys come
+from the captured actual `group.permissions:{keys:[...]}` capability object,
+with exactly the three unique supported keys and original order; a boolean,
+missing or malformed capability returns an empty list and grants no context.
+Native method availability and original connected running ownership are also
+required. `group.edit`, invite and slow-mode capabilities grant no permissions
+authority. Transient invite namespaces are discarded before decoding this read.
+
+Only whole ordinary basic groups and ordinary supergroups/forum parents are
+supported. Native additionally requires exact complete peer/default-rights
+observations and current creator or all four ban_users/invite_users/pin_messages/
+change_info admin bits. Public or linked supergroups and missing lossless wire
+mask evidence remain read-only. Missing/nonzero-date defaults, unsupported peer
+classifications, topics, migrations and foreign scope grant no write proof.
+
+Metadata, slow-mode, invite and permissions proofs share at most 64 entries,
+without live eviction. At capacity, known values remain visible with null
+context and false controls. Every admitted shared settings read/write revokes
+all account sibling group proofs, including failed replacement reads. The
+setter consumes only its exact original permissions proof before native work
+and never refreshes it implicitly. Original storage/row identity, account,
+plugin/run/capability identity and values, handshake and full host self remain
+checked around awaits and owned DB operations. The existing actual four slots,
+nonwaiting account lane, whole-thread lock and storage binding remain held until
+real settlement after caller loss or shutdown. TTL is 60 seconds from original
+read admission; actions inherit the remaining original deadline.
+
+Native makes one whole-rights mutation, changing only submitted inverse bits
+and preserving every unexposed original flag and zero date. Equal patches still
+require that same one-request contract. Native requires a strict rich target
+rights acknowledgement and a new exact Full readback, both with received raw
+mask evidence; App accepts only literal native `{}` and returns literal null.
+A rich object, native null, truthy value or malformed/lost possible-dispatch
+result is outcomeUnknown:true/retrySafe:false. Trusted definite refusals consume
+the proof. Both transports use a null-only nonreplayable setter decoder; invite
+retains its separate object decoder. No requested map, cache/DB/event update,
+replay, new context or optimistic success is produced. Another explicit read is
+required after confirmed success; a later equal read cannot resolve an earlier
+unknown attempt. Server CAS, isolation, lost-update protection and rollback are
+not promised. API 1.3/schema 15 remain unchanged.

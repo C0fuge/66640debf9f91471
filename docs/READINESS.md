@@ -4,18 +4,25 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `9d85b38`, public
-`a312198e34e9ae16d45d5e5310563f9276e29275`,
-[Verify46590873835](https://github.com/C0fuge/66640debf9f91471/actions/runs/46590873835).
+Latest verified production source: `f163e4a`, public
+`0c917040021050071b88de481d68e7dd9aac902c`,
+[Verify46598782761](https://github.com/C0fuge/66640debf9f91471/actions/runs/46598782761).
 Both required jobs passed compact evidence checks, including regular mode755
-ELF64 binaries: contact-hub 102474024 bytes and ch 22203640 bytes. All 846
-committed build sources, modes and inventory matched before promotion status
-documentation updates. UI427 / SDK127 / fake9 / MAX278 / Telegram1729,
-ch-app522 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
-WebKit VP9 alpha gates passed. New EN/RU375 slow-mode captures and the changed
-Russian Close header were inspected; later changes affected only test search.
+ELF64 binaries: contact-hub 103234584 bytes and ch 22203640 bytes. All 856
+committed build sources, modes and inventory matched the staged merge before
+promotion status documentation updates. UI439 / SDK127 / fake9 / MAX278 /
+Telegram1883, ch-app531 and required Rust/Clippy/build/D-Bus/no-default/integration/
+browser/WebKit VP9 alpha gates passed. New English desktop and EN/RU375 invite
+captures were inspected; the final change simplified a Rust validation guard.
 
-App93/nativeTelegram83/120 (37 pending), API1.3/schema15 adds a fresh whole-
+App95/nativeTelegram84/120 (36 pending), API1.3/schema15 adds transient observation,
+explicit reuse and confirmed replacement of an existing self-owned permanent
+group invite link. Exact original rights, one-use fresh proofs, bounded lifetime,
+shared admission, strict replacement acknowledgement and readback are required.
+Links stay out of durable caches and action receipts. Missing-link creation and
+other invite types remain unfinished; real-account behavior is not verified.
+
+The previously verified App93/native83 checkpoint added a fresh whole-
 supergroup slow-mode view and explicitly confirmed setter. Known Off is distinct
 from unknown; the eight advertised intervals are 0, 5, 10, 30, 60, 300, 900 and
 3600 seconds. A current creator or ban-users admin observation, original peer/
@@ -36,11 +43,13 @@ scheduled fixture seeds use one canonical-writer transaction. Counts are not
 readiness percentages. The 04:00 MSK quota check reported 7% weekly use, below
 the owner's 40% stop threshold.
 
-Candidate App95/nativeTelegram84, API1.3/schema15 adds transient observation,
-explicit reuse and confirmed replacement of an existing self-owned permanent
-group invite link. Source reviews are closed; full cloud verification and new
-UI capture inspection are pending. Missing-link creation and other invite types
-remain unfinished. This candidate does not change the verified baseline above.
+Candidate App97/nativeTelegram85, API1.3/schema15 adds three ordinary-member
+default permission switches: invite users, pin messages and change group info.
+Source reviews are closed; full cloud verification and new UI capture inspection
+are pending. Actual received mask evidence gates writes, preserving all other
+pinned flags and the original zero date; missing evidence is read-only. Granular
+sending, broader peer types and individual permissions remain follow-up. This
+candidate does not change the verified baseline above.
 
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 

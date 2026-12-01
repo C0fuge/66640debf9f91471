@@ -116,6 +116,8 @@ export interface ChatSummary {
   lastMessagePreview: string | null;
   lastMessageKind: string | null;
 }
+export interface GroupPermissions {invite_users:boolean;pin_messages:boolean;change_info:boolean}
+export interface GroupPermissionsView {thread:ThreadKey;context:string|null;title:string|null;kind:"basicGroup"|"supergroup"|null;permissions:GroupPermissions|null;keys:string[];canSet:boolean}
 export interface GroupInviteLinkView {thread:ThreadKey;context:string|null;title:string|null;kind:"basicGroup"|"supergroup"|"broadcast"|null;link:string|null;canReuse:boolean;canRotate:boolean}
 export interface GroupSlowModeView {thread:ThreadKey;context:string|null;title:string|null;seconds:number|null;choices:number[];canSet:boolean}
 export interface GroupMetadataView {thread:ThreadKey;context:string|null;title:string|null;about:string|null;kind:"basicGroup"|"supergroup"|"broadcast"|null;canEditTitle:boolean;canEditAbout:boolean}
@@ -405,6 +407,8 @@ export interface ChatFlagContext extends InThread {
 export interface CoreOperations {
   getAppPreferences(params: Record<string, never>): Promise<PreferencesView>;
   saveAppPreferences(params: { expectedRevision: string; preferences: AppPreferences }): Promise<PreferencesView>;
+  readGroupPermissions(params:InThread):Promise<GroupPermissionsView>;
+  setGroupPermissions(params:InThread&{context:string;permissions:Partial<GroupPermissions>}):Promise<null>;
   readGroupInviteLink(params:InThread):Promise<GroupInviteLinkView>;
   useGroupInviteLink(params:InThread&{context:string;revoke:boolean}):Promise<{link:string}>;
   readGroupSlowMode(params:InThread):Promise<GroupSlowModeView>;

@@ -10,12 +10,12 @@ from contact_hub_sdk.registry import METHODS
 from telethon import errors as tg, functions, types as tl, utils
 
 from .mapping import archive_state, identifier, peer_id, resolve_chat
-from . import group_metadata, group_slow_mode, group_invite_link
+from . import group_metadata, group_slow_mode, group_invite_link, group_permissions
 from .session import translated
 
 _UPDATES = (tl.Updates, tl.UpdatesCombined, tl.UpdatesTooLong, tl.UpdateShort,
             tl.UpdateShortMessage, tl.UpdateShortChatMessage, tl.UpdateShortSentMessage)
-_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.slow_mode", "group.invite_link")
+_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.slow_mode", "group.invite_link", "group.permissions")
 
 
 def invalidate(account):
@@ -70,6 +70,8 @@ def validate(p, method):
         group_slow_mode.validate(p)
     elif method == group_invite_link.METHOD:
         group_invite_link.validate(p)
+    elif method == group_permissions.METHOD:
+        group_permissions.validate(p)
 
 
 class Guard:
@@ -158,6 +160,8 @@ async def perform(guard, pool, p, method):
                     result = await group_slow_mode.execute(guard, p)
                 elif method == group_invite_link.METHOD:
                     result = await group_invite_link.execute(guard, p)
+                elif method == group_permissions.METHOD:
+                    result = await group_permissions.execute(guard, p)
                 else:
                     result = await set_auto_delete(guard.account, guard, p)
                 await guard.identity()
@@ -180,15 +184,16 @@ def publish_views(guard, result):
     count = sum(view is not None and view["expires"] > now
                 for account in guard.plugin.accounts.values()
                 for work in [account.data.get("chat_settings_work", {})]
-                for view in (work.get("group_view"), work.get("slow_view"), work.get("invite_view")))
+                for view in (work.get("group_view"), work.get("slow_view"), work.get("invite_view"), work.get("permissions_view")))
     conversation = result.conversation
     ext = copy.deepcopy(conversation.ext or {})
     namespace = ext.get("telegram", {})
     for key, issue, fields in (("group_view", "group_issue", ("can_edit_title", "can_edit_about")),
                                ("slow_view", "slow_issue", ("can_set",)),
-                               ("invite_view", "invite_issue", ("can_reuse", "can_rotate"))):
+                               ("invite_view", "invite_issue", ("can_reuse", "can_rotate")),
+                               ("permissions_view", "permissions_issue", ("can_set",))):
         meta = namespace.get({"group_view": "group_metadata", "slow_view": "group_slow_mode",
-                              "invite_view": "group_invite_link"}[key])
+                              "invite_view": "group_invite_link", "permissions_view": "group_permissions"}[key])
         snapshot = guard.state.get(issue)
         eligible = meta is not None and (key == "group_view" or any(meta.get(field) is True for field in fields))
         if eligible and snapshot is not None and count < 64 and guard.state["started"] + 60 > now:
@@ -212,7 +217,8 @@ async def invoke(plugin, account, client, p, method):
     if p.account_id != account.id:
         raise rpc.InvalidParams(field="account_id")
     validate(p, method)  # Every combination is checked before any constituent write.
-    required = (["chat.get", "group.invite_link"] if method == group_invite_link.METHOD else
+    required = (["chat.get", "group.permissions"] if method == group_permissions.METHOD else
+                ["chat.get", "group.invite_link"] if method == group_invite_link.METHOD else
                 ["chat.get", "group.slow_mode"] if method == group_slow_mode.METHOD else
                 ["chat.get", "group.edit"] if method in group_metadata.METHODS else
                 ["chat.get" if method == "chats.get" else "auto_delete" if method == "chats.set_auto_delete" else "chat.flags"])
@@ -235,7 +241,7 @@ async def invoke(plugin, account, client, p, method):
             if timer is not None:
                 timer.cancel()
         work = {"client": client, "caps": plugin.capabilities, "cap_values": values, "me": None, "self_key": None,
-                "version": copy.deepcopy(plugin.core_api_version), "group_view": None, "slow_view": None, "invite_view": None}
+                "version": copy.deepcopy(plugin.core_api_version), "group_view": None, "slow_view": None, "invite_view": None, "permissions_view": None}
         account.data["chat_settings_work"] = work
     started = monotonic()
     state = {"cancelled": False, "dispatched": False, "acknowledged": False, "rejected": False,
@@ -245,6 +251,7 @@ async def invoke(plugin, account, client, p, method):
     state["group_view"], work["group_view"] = work["group_view"], None
     state["slow_view"], work["slow_view"] = work["slow_view"], None
     state["invite_view"], work["invite_view"] = work["invite_view"], None
+    state["permissions_view"], work["permissions_view"] = work["permissions_view"], None
     timer = work.pop("invite_timer", None)
     if timer is not None:
         timer.cancel()
@@ -256,6 +263,8 @@ async def invoke(plugin, account, client, p, method):
         state["deadline"] = min(state["deadline"], state["slow_view"]["expires"])
     if method == group_invite_link.METHOD and state["invite_view"] is not None:
         state["deadline"] = min(state["deadline"], state["invite_view"]["expires"])
+    if method == group_permissions.METHOD and state["permissions_view"] is not None:
+        state["deadline"] = min(state["deadline"], state["permissions_view"]["expires"])
     pool["accounts"].add(account.id)
     owned = account.data.setdefault("chat_settings_tasks", set())
     try:
@@ -425,6 +434,17 @@ async def get(client, chat_id):
                     client.state["slow_issue"] = slow
             except Exception:
                 # Malformed interval/slow flag never erases independent metadata.
+                client.check()
+            try:
+                permissions = group_permissions.observe(snapshot)
+                allowed = bool(group_permissions.keys(client.plugin.capabilities.get("group.permissions")))
+                ext = copy.deepcopy(conversation.ext)
+                ext["telegram"]["group_permissions"] = {"kind": snapshot.kind, "can_set": permissions.can_set and allowed}
+                conversation = replace(conversation, permissions=permissions.permissions, ext=ext)
+                if allowed and permissions.can_set:
+                    client.state["permissions_issue"] = permissions
+            except Exception:
+                # Missing defaults/wire evidence never erases sibling settings.
                 client.check()
             try:
                 invite = group_invite_link.observe(snapshot, raw_invite, invite_complete, client.work["me"])

@@ -10,6 +10,7 @@ holding = False
 state = {}
 slow_state = {}
 invite_state = {}
+permissions_state = {}
 
 def send(rid, result):
     print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": result}), flush=True)
@@ -79,7 +80,49 @@ def finish(request):
                 conversation.pop("title")
             if mode == "invite-oversized":
                 conversation["about"] = "x" * (128 * 1024)
+        if mode.startswith("permissions-"):
+            telegram = conversation["ext"]["telegram"]
+            metadata["kind"] = "supergroup" if mode == "permissions-supergroup" else "basicGroup"
+            telegram["group_slow_mode"] = {"kind": "supergroup", "can_set": True}
+            conversation["slow_mode_seconds"] = 30
+            telegram["group_invite_link"] = {"kind": metadata["kind"], "link": "https://t.me/+FAKE_fixture_old",
+                                              "can_reuse": True, "can_rotate": True}
+            telegram["group_permissions"] = {"kind": metadata["kind"], "can_set": mode != "permissions-readonly"}
+            conversation["permissions"] = permissions_state.get(key, {"invite_users": True, "pin_messages": False, "change_info": True}).copy()
+            if mode == "permissions-independent":
+                metadata["can_edit_title"] = metadata["can_edit_about"] = False
+            if mode == "permissions-missing":
+                telegram.pop("group_permissions")
+            if mode == "permissions-missing-map":
+                conversation.pop("permissions")
+            if mode == "permissions-partial-map":
+                conversation["permissions"].pop("pin_messages")
+            if mode == "permissions-extra-map":
+                conversation["permissions"]["send_messages"] = True
+            if mode == "permissions-malformed":
+                telegram["group_permissions"]["can_set"] = "true"
+            if mode == "permissions-wrong-kind":
+                telegram["group_permissions"]["kind"] = "broadcast"
+            if mode == "permissions-missing-title":
+                conversation.pop("title")
         send(rid, {"conversation": conversation})
+    elif method == "group.set_permissions":
+        if mode == "permissions-denied":
+            print(json.dumps({"jsonrpc": "2.0", "id": rid, "error": {"code": -32005, "message": "Synthetic denial",
+                              "data": {"code": "FORBIDDEN"}}}), flush=True)
+        elif mode == "permissions-readback-unknown":
+            print(json.dumps({"jsonrpc": "2.0", "id": rid, "error": {"code": -32005, "message": "Synthetic uncertainty",
+                              "data": {"code": "FORBIDDEN", "reason": "outcome_unknown"}}}), flush=True)
+        elif mode == "permissions-null-write":
+            send(rid, None)
+        elif mode == "permissions-bool-write":
+            send(rid, True)
+        elif mode == "permissions-rich-write":
+            send(rid, {"updates": []})
+        else:
+            current = permissions_state.setdefault(key, {"invite_users": True, "pin_messages": False, "change_info": True})
+            current.update(p["permissions"])
+            send(rid, {})
     elif method == "group.invite_link":
         if mode == "invite-denied":
             print(json.dumps({"jsonrpc": "2.0", "id": rid, "error": {"code": -32005, "message": "Synthetic denial",
@@ -116,6 +159,14 @@ for line in sys.stdin:
     if method == "initialize":
         caps = {"chat.get": True, "group.edit": mode != "no-edit-cap", "chat.flags": True,
                 "chat.pin": True, "chat.mark_unread": True, "chat.archive": True, "chat.mute": True, "auto_delete": True}
+        if mode.startswith("permissions-"):
+            caps["group.permissions"] = {"keys": ["invite_users", "pin_messages", "change_info"]}
+            caps["group.slow_mode"] = {"choices": [0, 5, 10, 30, 60, 300, 900, 3600]}
+            caps["group.invite_link"] = True
+            if mode == "permissions-bool-cap":
+                caps["group.permissions"] = True
+            if mode == "permissions-bad-keys":
+                caps["group.permissions"] = {"keys": ["invite_users", "pin_messages", "pin_messages"]}
         if mode.startswith("invite-"):
             caps["group.invite_link"] = mode != "invite-no-cap"
             caps["group.slow_mode"] = {"choices": [0, 5, 10, 30, 60, 300, 900, 3600]}
@@ -145,14 +196,14 @@ for line in sys.stdin:
         if command == "new-self-hash":
             status(p["account_id"], access_hash="202")
         send(rid, {"messages": []})
-    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about", "group.set_slow_mode", "group.invite_link"):
+    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about", "group.set_slow_mode", "group.invite_link", "group.set_permissions"):
         record({"method": method, "params": p})
         if holding:
             held.append(request)
         else:
             finish(request)
     elif method == "shutdown":
-        if mode in ("hold-shutdown", "slow-hold-shutdown", "invite-hold-shutdown") and held:
+        if mode in ("hold-shutdown", "slow-hold-shutdown", "invite-hold-shutdown", "permissions-hold-shutdown") and held:
             # Host admission is closed now: use an isolated sideband gate rather
             # than expecting a new control RPC to enter a shutting-down plugin.
             release = Path(os.environ["CH_GROUP_TRACE"]).with_name("release-group-shutdown")

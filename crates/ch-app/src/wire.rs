@@ -283,6 +283,8 @@ pub(crate) enum Request {
     UnpinMessage { thread: Thread, message_id: String },
     ReadGroupInviteLink {thread:Thread},
     UseGroupInviteLink {thread:Thread,context:String,revoke:bool},
+    ReadGroupPermissions {thread:Thread},
+    SetGroupPermissions {thread:Thread,context:String,permissions:std::collections::BTreeMap<String,bool>},
     ReadGroupSlowMode {thread:Thread},
     SetGroupSlowMode {thread:Thread,context:String,seconds:u64},
     ReadGroupMetadata {thread:Thread},

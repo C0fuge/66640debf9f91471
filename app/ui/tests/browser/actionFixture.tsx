@@ -1,3 +1,4 @@
+import { groupPermissionsFixture } from "./groupPermissionsFixture";
 import { groupInviteLinkFixture } from "./groupInviteLinkFixture";
 import { groupSlowModeFixture } from "./groupSlowModeFixture";
 import { groupMetadataFixture } from "./groupMetadataFixture";
@@ -24,6 +25,7 @@ const heldSubscriptions: {resolve:()=>void;reject:(cause:unknown)=>void}[] = [];
 const scheduled = scheduledFixture(plugin, listeners);
 const manualFolders = manualFolderFixture(plugin,listeners);
 const groupMetadata = groupMetadataFixture(plugin,listeners);
+const groupPermissions = groupPermissionsFixture(plugin,listeners);
 const groupInviteLink = groupInviteLinkFixture(plugin,listeners);
 const groupSlowMode = groupSlowModeFixture(plugin,listeners);
 const calls: CoreRequest[] = [];
@@ -379,6 +381,7 @@ async function topicMutation(request:CoreRequest,effect:()=>TopicSummary):Promis
 }
 const client: CoreClient = {
   ...groupMetadata.methods,
+  ...groupPermissions.methods,
   ...groupInviteLink.methods,
   ...groupSlowMode.methods,
   ...manualFolders.methods,
@@ -964,6 +967,7 @@ Object.assign(window, { actionFixture: {
   messageReaderCalls:()=>messageReaderCalls,translationCalls:()=>translationCalls,
   ...manualFolders.controls,
   ...groupMetadata.controls,
+  ...groupPermissions.controls,
   ...groupInviteLink.controls,
   ...groupSlowMode.controls,
   folders(enabled:boolean){manualCachedTitle=null;foldersEnabled=enabled;folderDefault=true;folderExplicit=true;++folderRevision;folderContexts.clear();

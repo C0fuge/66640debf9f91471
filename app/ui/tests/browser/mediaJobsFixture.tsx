@@ -47,6 +47,8 @@ function reserve(params: MediaStart, kind: "download" | "save"): MediaJob {
 }
 const unused = async () => { throw new Error("Unexpected fixture mutation"); };
 const client: CoreClient = {
+  readGroupPermissions: async () => { throw Error("Unexpected permissions read"); },
+  setGroupPermissions: async () => { throw Error("Unexpected permissions write"); },
   readGroupInviteLink: async () => { throw Error("Unexpected invite read"); },
   useGroupInviteLink: async () => { throw Error("Unexpected invite action"); },
   readGroupSlowMode: async () => { throw Error("Unexpected slow mode read"); },

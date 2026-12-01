@@ -15,6 +15,7 @@ class TelegramPlugin(Plugin):
     capabilities = {
         "chat.get": True, "chat.flags": True, "chat.pin": True, "chat.mark_unread": True, "chat.archive": True,
         "chat.mute": True, "auto_delete": True,
+        "group.permissions": {"keys": ["invite_users", "pin_messages", "change_info"]},
         "group.invite_link": True, "group.edit": True, "group.slow_mode": {"choices": [0, 5, 10, 30, 60, 300, 900, 3600]},
         "chat.sync": True, "contacts.list": True, "history.jump_to_date": True, "history.fill_gap": True,
         "send.entities": {"types": SEND_ENTITY_TYPES}, "send.silent": True, "send.no_webpage": True,
@@ -346,6 +347,10 @@ class TelegramPlugin(Plugin):
     @method("group.set_slow_mode")
     async def group_set_slow_mode(self, account, params):
         return await chat_flags.invoke(self, account, self.ready(account), params, "group.set_slow_mode")
+
+    @method("group.set_permissions")
+    async def group_set_permissions(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, "group.set_permissions")
 
     @method("group.invite_link")
     async def group_invite_link(self, account, params):
