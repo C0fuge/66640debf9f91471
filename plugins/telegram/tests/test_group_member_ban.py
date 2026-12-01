@@ -4,6 +4,7 @@ import copy
 import os
 import sys
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 from time import monotonic
 from types import SimpleNamespace
@@ -115,7 +116,7 @@ def test_unsupported_states_never_issue_mutation_authority(defect):
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-@pytest.mark.parametrize("defect", ["foreign-target", "foreign-peer", "target-user-hash", "self-role-id", "target-date", "target-bool", "user-full-id", "user-duplicate", "group-duplicate", "full-overflow", "counter-bool"])
+@pytest.mark.parametrize("defect", ["foreign-target", "foreign-peer", "target-user-hash", "self-role-id", "target-date", "target-bool", "user-full-id", "user-duplicate", "group-duplicate", "full-overflow", "counter-bool", "community-id-bool"])
 def test_malformed_or_foreign_reads_are_errors_not_unavailable_success(defect):
     async def run():
         plugin, account, _, native = fixture()
@@ -136,6 +137,7 @@ def test_malformed_or_foreign_reads_are_errors_not_unavailable_success(defect):
             if defect == "group-duplicate": result.chats.append(copy.deepcopy(result.chats[0]))
             elif defect == "full-overflow": result.full_chat.about = "x" * (1024**2)
             elif defect == "counter-bool": result.full_chat.pts = True
+            elif defect == "community-id-bool": result.chats[0].linked_community_id = True
             return result
         native.member_hook, native.user_hook, native.full_hook = member, user, full
         with pytest.raises(rpc.PluginError): await preview(plugin, account, native)
@@ -150,6 +152,9 @@ def test_insufficient_ack_or_readback_is_permanent_nonretry_unknown(banned, defe
         plugin, account, _, native = fixture()
         native.role = "member" if banned else "banned"
         await preview(plugin, account, native)
+        # Native TL dates preserve whole seconds. A year replacement matching
+        # NOW would not change the fixture or exercise the counterpart check.
+        changed_date = NOW + timedelta(seconds=1)
         if defect in ("normalized", "unknown-rights"):
             if banned: native.ack_mask = 3 if defect == "normalized" else 1 | (1 << 9)
             else: native.prev_mask = 3 if defect == "normalized" else 1 | (1 << 9)
@@ -163,7 +168,9 @@ def test_insufficient_ack_or_readback_is_permanent_nonretry_unknown(banned, defe
             elif defect == "missing-prev": event.prev_participant = None
             elif defect == "missing-new": event.new_participant = None
             elif defect == "duplicate": reply.updates.append(event)
-            elif defect == "prev-date": event.prev_participant.date = NOW.replace(year=2025)
+            elif defect == "prev-date":
+                assert event.prev_participant.date != changed_date
+                event.prev_participant.date = changed_date
             elif defect == "constructed-rights":
                 row = event.new_participant if banned else event.prev_participant
                 row.banned_rights = copy.deepcopy(row.banned_rights)
@@ -182,7 +189,9 @@ def test_insufficient_ack_or_readback_is_permanent_nonretry_unknown(banned, defe
             if defect == "readback-role": state.role = "member" if banned else "banned"
             elif defect == "readback-title": state.entity.title = "Changed"
             elif defect == "readback-hash": state.user.access_hash = 9
-            elif defect == "readback-date" and banned: state.participant_date = NOW.replace(year=2025)
+            elif defect == "readback-date" and banned:
+                state.participant_date = changed_date
+                assert codec(state.participant()).date == changed_date != NOW
             elif defect == "readback-date": state.role = "restricted"
             elif defect == "readback-self-role": state.self_kind = "member"
         native.after_write = after
@@ -424,11 +433,13 @@ TelegramPlugin(factory=GroupMemberBanStub).run()
         else:
             assert core.error(ban.METHOD, p)["data"]["code"] == "UNAVAILABLE"
             assert core.call(ban.PREVIEW, pair)["can_set"] is True
+            # Bypass only outbound validation for intentionally malformed raw
+            # requests; FakeCore still validates the handler's error responses.
             for key in ("context", "rights", "user_ids", "topic_id", "dry_run", "revoke"):
-                assert core.error(ban.METHOD, {**p, key: None})["data"]["code"] == "INVALID_PARAMS"
-                assert core.error(ban.PREVIEW, {**pair, key: None})["data"]["code"] == "INVALID_PARAMS"
+                assert core.error(ban.METHOD, {**p, key: None}, check=False)["data"]["code"] == "INVALID_PARAMS"
+                assert core.error(ban.PREVIEW, {**pair, key: None}, check=False)["data"]["code"] == "INVALID_PARAMS"
             for until in ("1970-01-01T00:00:00Z", "2030-01-01T00:00:00Z", 0, False):
-                assert core.error(ban.METHOD, {**p, "until": until})["data"]["code"] == "INVALID_PARAMS"
+                assert core.error(ban.METHOD, {**p, "until": until}, check=False)["data"]["code"] == "INVALID_PARAMS"
             assert core.call(ban.METHOD, {**p, "until": None}) == {}
             assert core.error(ban.METHOD, p)["data"]["code"] == "UNAVAILABLE"
         assert len(core.all_events) == before

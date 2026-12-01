@@ -3,6 +3,7 @@ import test from "node:test";
 import type { CoreClient,MemberPage,MemberPreview,ThreadKey } from "../src/core";
 import { memberName,memberPages,validMemberPage,watchMembers } from "../src/components/thread/members";
 import { createNativeClient } from "../src/core/adapters/native";
+import { chatSettingsWork } from "../src/components/chatSettingsWork";
 const thread:ThreadKey={accountId:"fixture",chatId:"group",topicId:null};
 const member=(id:string):MemberPreview=>({userId:id,role:"member",displayName:null,firstName:null,lastName:null,username:null,
   isBot:null,isContact:null,rank:null,joinedAt:null});
@@ -46,6 +47,20 @@ test("filter/run invalidation discards late members and retains one actual pendi
   assert.equal(session.snapshot().total,null);assert.equal(session.snapshot().loaded,false);
   const scoped=memberPages(core(async()=>{throw Error("topic membership must never be requested");}),{...thread,topicId:"topic"});
   await scoped.read(true);assert.equal(scoped.snapshot().loaded,false);
+});
+test("member filter can revoke its own refresh while other account work keeps navigation blocked",async()=>{
+  let complete!:(value:MemberPage)=>void;
+  const client=core(()=>new Promise(resolve=>{complete=resolve;})),session=memberPages(client,thread),work=chatSettingsWork(client);
+  const pending=work.run(thread.accountId,()=>session.read(true),session);
+  assert.equal(work.busy(thread.accountId),true);assert.equal(work.busyExcept(thread.accountId,session),false);
+  assert.equal(work.busyExcept(thread.accountId,{}),true,"a replacement view cannot bypass the original read");
+  session.configure("banned");assert.equal(session.snapshot().busy,true);
+  await assert.rejects(work.run(thread.accountId,async()=>null,session),{code:"conflict"});
+  complete(page([member("old")]));await pending;
+  assert.equal(session.snapshot().filter,"banned");assert.deepEqual(session.snapshot().items,[]);assert.equal(work.busy(thread.accountId),false);
+  let finish!:()=>void;const mutation=work.run(thread.accountId,()=>new Promise<void>(resolve=>{finish=resolve;}));
+  assert.equal(work.busyExcept(thread.accountId,session),true,"unowned account work still blocks the filter");
+  finish();await mutation;assert.equal(work.busyExcept(thread.accountId,session),false);
 });
 test("member watch activates before initial/manual reads and ignores disposed or rejected setup",async()=>{
   let settle!:(stop:()=>void)=>void,calls=0,stops=0;

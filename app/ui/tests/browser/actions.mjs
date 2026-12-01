@@ -569,6 +569,7 @@ try {
   await page.evaluate(()=>window.actionFixture.nextMembers("hold"));
   const beforeMemberFilter=(await memberCalls()).length;await memberRefresh().click();
   await page.waitForFunction(count=>window.actionFixture.memberCalls().length===count,beforeMemberFilter+1);
+  assert.equal(await memberFilter().isDisabled(),false,"filter navigation stays available while its list read is pending");
   await memberFilter().selectOption("banned");assert.equal(await memberRefresh().isDisabled(),true);
   await page.evaluate(()=>window.actionFixture.releaseMembers());
   await page.waitForFunction(()=>[...document.querySelectorAll('.members-panel button')].some(element=>element.textContent==="Refresh members"&&!element.disabled));

@@ -554,7 +554,7 @@ def test_dialog_flags_partial_refusal_and_lost_ack(core):
 @pytest.mark.parametrize("core", ["default", "empty-object"], indirect=True)
 def test_chat_get_observes_the_selected_account_without_events(core):
     result = core.initialize()
-    assert result["api_version"] == "1.4.0" and result["capabilities"]["chat.get"] in (True, {})
+    assert result["api_version"] == "1.5.0" and result["capabilities"]["chat.get"] in (True, {})
     start(core, name="a")
     start(core, name="b")
     core.call("chats.set_flags", {"account_id": "a", "chat_id": "17", "marked_unread": True})
@@ -847,7 +847,8 @@ def test_media_search_sdk_cancel_has_no_write_outcome_or_search_events(core):
 def test_member_reads_project_frozen_roles_cursors_and_actual_basic_roster_without_events(core):
     caps = core.initialize()["capabilities"]
     assert caps["members"] is True and not caps.get("members.search")
-    assert not any(caps.get(name) for name in ("members.ban", "members.admin"))
+    assert caps["members.ban"] is True and caps["members.ban.preview"] is True
+    assert not caps.get("members.admin")
     start(core, name="a");start(core, mode=13, name="b")
     p = {"account_id": "a", "chat_id": "-1000000000008", "limit": 2}
     before = len(core.all_events)

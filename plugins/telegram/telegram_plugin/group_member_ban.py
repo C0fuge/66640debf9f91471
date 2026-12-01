@@ -138,6 +138,9 @@ def self_role(row, snapshot, owner):
 
 
 def auxiliary(result, snapshot, user, self_facts):
+    # Refuse unsupported peers before the shared invite validator reaches its
+    # narrower permission classifier. Supported peers retain every comparison.
+    group(snapshot)
     users = pairs.auxiliary(result.chats, result.users)
     for row in result.chats:
         if peer_id(row) == peer_id(snapshot.peer):

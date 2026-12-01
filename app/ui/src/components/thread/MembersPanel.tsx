@@ -38,7 +38,9 @@ export function MembersPanel({client,thread,account,plugin,row,title,available,c
     watch.current={session,controller};return()=>{controller.dispose();if(watch.current?.controller===controller)watch.current=null;};
   },[session]);
   useEffect(()=>chatSettingsWork(client).subscribe(accountId=>{if(accountId===thread.accountId)render(value=>value+1);}),[client,thread.accountId]);
-  const disabled=chatSettingsWork(client).busy(thread.accountId)||!available||!watching?.watching||state.busy;
+  const work=chatSettingsWork(client),disabled=work.busy(thread.accountId)||!available||!watching?.watching||state.busy;
+  // Changing filters revokes a late list read; other account work still blocks navigation.
+  const filterDisabled=work.busyExcept(thread.accountId,session)||!available||!watching?.watching;
   return <dialog ref={dialog} className="message-action-dialog members-panel" aria-labelledby={heading}
     onKeyDown={event=>{
       if(event.defaultPrevented||event.key!=="Tab"||event.altKey||event.ctrlKey||event.metaKey)return;
@@ -53,7 +55,7 @@ export function MembersPanel({client,thread,account,plugin,row,title,available,c
     <h2 id={heading}>{t("Members")}</h2><p className="thread-secondary" dir="auto">{account?.label||t("Selected account")} · {plugin?.name||t("Messenger")} · {title||t("Group")}</p>
     <p>{t("Members of the whole group or channel.")}</p>
     <GroupMemberInvitePanel client={client} row={row} account={account} plugin={plugin}/>
-    <label htmlFor={filterId}>{t("Member filter")}</label><select id={filterId} disabled={disabled} value={state.filter} onChange={event=>{
+    <label htmlFor={filterId}>{t("Member filter")}</label><select id={filterId} disabled={filterDisabled} value={state.filter} onChange={event=>{
       session.configure(event.target.value as MemberFilter);render(value=>value+1);
     }}>{memberFilters.map(filter=><option key={filter} value={filter}>{renderNotice(labels[filter])}</option>)}</select>
     {!watching?.watching&&!watching?.failed&&<p role="status">{t("Watching account changes…")}</p>}
@@ -67,7 +69,7 @@ export function MembersPanel({client,thread,account,plugin,row,title,available,c
     {state.loaded&&!state.stale&&!state.more&&<p>{t("End of member results.")}</p>}
     {state.capped&&<p>{t("More members may exist. Refresh to start another review.")}</p>}
     <div className="message-action-buttons"><button type="button" onClick={close}>{t("Close members")}</button>
-      <button type="button" disabled={disabled} onClick={()=>void chatSettingsWork(client).run(thread.accountId,async()=>{await currentWatch?.read(true);}).catch(()=>{})}>{t("Refresh members")}</button>
+      <button type="button" disabled={disabled} onClick={()=>void work.run(thread.accountId,async()=>{await currentWatch?.read(true);},session).catch(()=>{})}>{t("Refresh members")}</button>
       {state.more&&<button type="button" disabled={disabled||!state.canLoad} onClick={()=>void currentWatch?.read(false)}>{t("Load more members")}</button>}</div>
   </dialog>;
 }
