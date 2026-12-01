@@ -1,6 +1,8 @@
 import { useLocale } from "../i18n";
 import { useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { AccountSummary, ChatSummary, CoreClient, PluginSummary } from "../core";
+import { GroupMetadataPanel } from "./groups/GroupMetadataPanel";
+import { groupMetadataAccess } from "./groups/groupMetadata";
 import { chatFlags, durationSeconds, finiteMuteUntil, flagPermissions, flagSession } from "./chatFlags";
 
 type Review = { kind: "mute"; until: string } | { kind: "unmute" } | { kind: "ttl"; seconds: number };
@@ -10,6 +12,7 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
   const { t, renderNotice, formatDate, formatNumber } = useLocale();
   const { accountId, chatId, topicId } = row.thread;
   const fieldId = useId();
+  const [metadataOpen,setMetadataOpen]=useState(false),metadataOpener=useRef<HTMLButtonElement|null>(null);
   const allowed = flagPermissions(plugin, account, row.thread);
   const permissions = useRef(allowed);
   permissions.current = allowed;
@@ -49,11 +52,12 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
     session.attempt(field) === "unknown" ? t("Outcome unknown") : value;
   const unitOptions = <><option value={1}>{t("Seconds")}</option><option value={60}>{t("Minutes")}</option>
     <option value={3600}>{t("Hours")}</option><option value={86400}>{t("Days")}</option></>;
-  return <section className="chat-flags-panel" role="dialog" aria-label={t("Chat preferences for {title}", { title: row.title || t("Chat") })}
+  return <><section className="chat-flags-panel" role="dialog" aria-label={t("Chat preferences for {title}", { title: row.title || t("Chat") })}
     onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); if (review) cancelReview(); else close(); } }}>
     <button type="button" ref={closeButton} onClick={close}>{t("Close")}</button>
     <strong>{row.title || t("Chat")}</strong>
     <p>{t("Whole-chat preferences, including all topics.")}</p>
+    {groupMetadataAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{metadataOpener.current=event.currentTarget;setMetadataOpen(true);}}>{t("Group title and description")}</button>}
     <button type="button" disabled={!allowed.refresh || busy} onClick={() => { setReview(null); run(session.refresh()); }}>{t("Refresh flags")}</button>
     {chatFlags.map(flag => {
       const observed = context?.[flag];
@@ -109,5 +113,5 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
       <button type="button" onClick={cancelReview}>{t("Cancel")}</button>
     </div>}
     {(message || capacityBlocked) && <p role="status">{message ? renderNotice(message) : t("Refresh unresolved flags before changing another chat.")}</p>}
-  </section>;
+  </section>{metadataOpen&&<GroupMetadataPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setMetadataOpen(false);metadataOpener.current?.focus();}}/>}</>;
 }

@@ -1,3 +1,4 @@
+import { chatSettingsWork } from "./chatSettingsWork";
 import type { AccountSummary, ChatFlag, ChatFlagContext, CoreClient, PluginSummary, ThreadKey } from "../core";
 
 export const chatFlags = ["pinned", "markedUnread", "archived"] as const;
@@ -45,6 +46,7 @@ const ledgers = new WeakMap<CoreClient, Ledger>();
 export function flagSession(client: CoreClient, pluginId: string, thread: ThreadKey, permissions: () => ReturnType<typeof flagPermissions>) {
   const shared = ledgers.get(client) ?? { attempts: new Map<string, Attempt>(), listeners: new Set<() => void>() };
   ledgers.set(client, shared);
+  const work=chatSettingsWork(client);
   const ledger = shared.attempts;
   const notify = () => shared.listeners.forEach(listener => listener());
   const key = (flag: Setting) => JSON.stringify([pluginId, thread.accountId, thread.chatId, flag]);
@@ -53,7 +55,7 @@ export function flagSession(client: CoreClient, pluginId: string, thread: Thread
   let context: ChatFlagContext | null = null;
   let reading = false;
   let message = "";
-  const busy = () => reading || pending();
+  const busy = () => reading || pending() || work.busy(thread.accountId);
   const observed = (field: Setting, result: ChatFlagContext) => field === "muted" ? result.muteState !== "unknown" : result[field] !== null;
   async function submit(field: Setting, send: (proof: { sessionId: string; contextToken: string }) => Promise<null>) {
     if (busy() || !permissions()[field] || !context?.contextToken || !observed(field, context) ||
@@ -67,7 +69,7 @@ export function flagSession(client: CoreClient, pluginId: string, thread: Thread
     ledger.set(key(field), attempt);
     notify();
     try {
-      if (await send({ sessionId, contextToken }) !== null) throw Error();
+      if (await work.run(thread.accountId,()=>send({ sessionId, contextToken })) !== null) throw Error();
       if (current === generation && permissions()[field]) {
         ledger.delete(key(field));
         message = "Request acknowledged. Refresh flags to review.";
@@ -83,7 +85,7 @@ export function flagSession(client: CoreClient, pluginId: string, thread: Thread
     } finally { notify(); }
   }
   return {
-    subscribe(listener: () => void) { shared.listeners.add(listener); return () => { shared.listeners.delete(listener); }; },
+    subscribe(listener: () => void) { shared.listeners.add(listener); const stop=work.subscribe(id=>{if(id===thread.accountId)listener();}); return () => { shared.listeners.delete(listener);stop(); }; },
     state: () => ({ context, busy: busy(), message, capacityBlocked: ledger.size >= maxAttempts }),
     attempt: (flag: Setting) => ledger.get(key(flag))?.state,
     invalidate() { generation++; context = null; reading = false; message = ""; },
@@ -94,7 +96,7 @@ export function flagSession(client: CoreClient, pluginId: string, thread: Thread
       context = null;
       message = "";
       try {
-        const result = await client.refreshChatFlags({ thread });
+        const result = await work.run(thread.accountId,()=>client.refreshChatFlags({ thread }));
         if (current !== generation || !permissions().refresh) return;
         if (!matches(result, thread)) throw Error();
         context = result;

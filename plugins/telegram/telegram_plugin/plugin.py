@@ -14,6 +14,7 @@ class TelegramPlugin(Plugin):
     capabilities = {
         "chat.get": True, "chat.flags": True, "chat.pin": True, "chat.mark_unread": True, "chat.archive": True,
         "chat.mute": True, "auto_delete": True,
+        "group.edit": True,
         "chat.sync": True, "contacts.list": True, "history.jump_to_date": True, "history.fill_gap": True,
         "send.entities": {"types": SEND_ENTITY_TYPES}, "send.silent": True, "send.no_webpage": True,
         "messages.get": True, "edit": True, "edit.caption": True, "delete": True, "delete.for_me": True,
@@ -332,6 +333,14 @@ class TelegramPlugin(Plugin):
     @method("chats.set_auto_delete")
     async def chats_set_auto_delete(self, account, params):
         return await chat_flags.invoke(self, account, self.ready(account), params, "chats.set_auto_delete")
+
+    @method("group.edit_title")
+    async def group_edit_title(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, "group.edit_title")
+
+    @method("group.edit_about")
+    async def group_edit_about(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, "group.edit_about")
 
     @method("chats.sync")
     async def chats_sync(self, account, params):

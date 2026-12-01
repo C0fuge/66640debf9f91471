@@ -7,15 +7,15 @@ from time import monotonic
 
 from contact_hub_sdk import errors as rpc, types as dto
 from contact_hub_sdk.registry import METHODS
-from telethon import errors as tg, functions, types as tl
+from telethon import errors as tg, functions, types as tl, utils
 
 from .mapping import archive_state, identifier, peer_id, resolve_chat
-from .self_identity import fresh_self_peer
+from . import group_metadata
 from .session import translated
 
 _UPDATES = (tl.Updates, tl.UpdatesCombined, tl.UpdatesTooLong, tl.UpdateShort,
             tl.UpdateShortMessage, tl.UpdateShortChatMessage, tl.UpdateShortSentMessage)
-_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete")
+_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit")
 
 
 def invalidate(account):
@@ -59,6 +59,8 @@ def validate(p, method):
             if p.mute_until is None:
                 raise rpc.NotSupported("Choose a finite mute time; forever is unsupported.", capability="chat.mute")
             mute_end(p.mute_until)
+    elif method in group_metadata.METHODS:
+        group_metadata.validate(p, method)
 
 
 class Guard:
@@ -74,6 +76,7 @@ class Guard:
                 or self.account.data.get("chat_settings_work") is not self.work
                 or self.account.data.get("chat_settings_ready", True) is not True
                 or self.plugin.capabilities is not self.work["caps"]
+                or self.plugin.core_api_version != self.work["version"]
                 or tuple(self.plugin.capabilities.get(k) for k in _CAPS) != self.work["cap_values"]):
             raise rpc.Unavailable("The original chat settings account run is unavailable.")
         missing = [k for k in self.required if self.plugin.capabilities.get(k) is not True
@@ -102,10 +105,21 @@ class Guard:
         return await self.call(self.client.get_me, **kwargs)
 
     async def identity(self):
-        peer = await fresh_self_peer(self)
-        if self.work["me"] is not None and peer.user_id != self.work["me"]:
+        user = await self.get_me()  # A fresh full User, never cached input_peer=True.
+        if (type(user) is not tl.User or user.is_self is not True or group_metadata.flag(user.min)
+                or group_metadata.flag(user.deleted) or type(user.id) is not int or not 0 < user.id < 2**63
+                or type(user.access_hash) is not int or not -(2**63) <= user.access_hash < 2**63):
+            raise rpc.AuthRequired()
+        peer = utils.get_input_peer(user, allow_self=False)
+        if type(peer) is not tl.InputPeerUser or peer.user_id != user.id:
+            raise rpc.AuthRequired()
+        key = (peer.user_id, peer.access_hash)
+        if (self.work["me"] is not None and peer.user_id != self.work["me"]
+                or self.work["self_key"] is not None and key != self.work["self_key"]):
             raise rpc.Unavailable("The original Telegram identity changed.")
         self.work["me"] = peer.user_id
+        self.work["self_key"] = key
+        self.state["self"] = copy.deepcopy(user)
 
     async def mutate(self, request):
         await self.identity()
@@ -129,9 +143,14 @@ async def perform(guard, pool, p, method):
                     result = await get(guard, p.chat_id)
                 elif method == "chats.set_flags":
                     result = await set_flags(guard.account, guard, p)
+                elif method in group_metadata.METHODS:
+                    result = await group_metadata.execute(guard, p, method)
                 else:
                     result = await set_auto_delete(guard.account, guard, p)
                 await guard.identity()
+                if method == "chats.get" and guard.state.get("group_issue") is not None:
+                    guard.work["group_view"] = {"snapshot": guard.state["group_issue"], "me": guard.work["me"], "self_key": guard.work["self_key"],
+                                                "expires": guard.state["started"] + 60}
                 return result
     except (Exception, asyncio.CancelledError) as exc:
         error = translated(exc) if isinstance(exc, Exception) else rpc.Cancelled()
@@ -146,7 +165,8 @@ async def invoke(plugin, account, client, p, method):
     if p.account_id != account.id:
         raise rpc.InvalidParams(field="account_id")
     validate(p, method)  # Every combination is checked before any constituent write.
-    required = ["chat.get" if method == "chats.get" else "auto_delete" if method == "chats.set_auto_delete" else "chat.flags"]
+    required = (["chat.get", "group.edit"] if method in group_metadata.METHODS else
+                ["chat.get" if method == "chats.get" else "auto_delete" if method == "chats.set_auto_delete" else "chat.flags"])
     if method == "chats.set_flags":
         required += [cap for field, cap in (("pinned", "chat.pin"), ("marked_unread", "chat.mark_unread"),
                      ("archived", "chat.archive"), ("muted", "chat.mute")) if getattr(p, field) is not None]
@@ -158,13 +178,19 @@ async def invoke(plugin, account, client, p, method):
         raise rpc.Unavailable("Chat settings are already busy.")
     values = tuple(copy.deepcopy(plugin.capabilities.get(k)) for k in _CAPS)
     work = account.data.get("chat_settings_work")
-    if work is None or work["client"] is not client or work["caps"] is not plugin.capabilities or work["cap_values"] != values:
-        work = {"client": client, "caps": plugin.capabilities, "cap_values": values, "me": None}
+    if (work is None or work["client"] is not client or work["caps"] is not plugin.capabilities
+            or work["cap_values"] != values or work["version"] != plugin.core_api_version):
+        work = {"client": client, "caps": plugin.capabilities, "cap_values": values, "me": None, "self_key": None,
+                "version": copy.deepcopy(plugin.core_api_version), "group_view": None}
         account.data["chat_settings_work"] = work
+    started = monotonic()
     state = {"cancelled": False, "dispatched": False, "acknowledged": False, "rejected": False,
-             "deadline": monotonic() + METHODS[method].timeout_seconds}
+             "deadline": started + METHODS[method].timeout_seconds, "started": started, "group_view": None}
     guard = Guard(plugin, account, client, work, state, required)
     guard.check()
+    state["group_view"], work["group_view"] = work["group_view"], None
+    if method in group_metadata.METHODS and state["group_view"] is not None:
+        state["deadline"] = min(state["deadline"], state["group_view"]["expires"])
     pool["accounts"].add(account.id)
     owned = account.data.setdefault("chat_settings_tasks", set())
     try:
@@ -311,6 +337,23 @@ async def settings(client, target, chat_id):
 async def get(client, chat_id):
     target = tl.InputDialogPeer(await resolve_chat(client, chat_id))
     conversation, _ = await settings(client, target, chat_id)
+    if type(target.peer) in (tl.InputPeerChat, tl.InputPeerChannel):
+        try:
+            snapshot = await group_metadata.observe(client, target.peer, chat_id)
+            kind = "channel" if snapshot.kind == "broadcast" else "group"
+            if conversation.kind != kind:
+                raise rpc.Internal("Group metadata contradicts the original dialog kind.")
+            allowed = client.plugin.capabilities.get("group.edit") is True or isinstance(client.plugin.capabilities.get("group.edit"), dict)
+            ext = copy.deepcopy(conversation.ext or {})
+            ext.setdefault("telegram", {})["group_metadata"] = {
+                "kind": snapshot.kind, "can_edit_title": snapshot.can_edit and allowed,
+                "can_edit_about": snapshot.can_edit and allowed}
+            conversation = replace(conversation, title=snapshot.title, about=snapshot.about, ext=ext)
+            client.state["group_issue"] = snapshot
+        except Exception:
+            # A failed subread grants no metadata proof and cannot erase the
+            # independently observed dialog/settings fields or invent empty about.
+            client.check()
     return dto.ChatsGetResult(conversation=conversation)
 
 

@@ -116,6 +116,7 @@ export interface ChatSummary {
   lastMessagePreview: string | null;
   lastMessageKind: string | null;
 }
+export interface GroupMetadataView {thread:ThreadKey;context:string|null;title:string|null;about:string|null;kind:"basicGroup"|"supergroup"|"broadcast"|null;canEditTitle:boolean;canEditAbout:boolean}
 export interface FolderMember {memberId:string;title:string|null;pinned:boolean;excluded:boolean}
 export interface FolderChoice {choiceId:string;title:string|null;kind:string}
 export interface ManualFolder {folderId:string;title:string;canRename:boolean;canDelete:boolean;canSetChats:boolean;members:FolderMember[]}
@@ -402,6 +403,9 @@ export interface ChatFlagContext extends InThread {
 export interface CoreOperations {
   getAppPreferences(params: Record<string, never>): Promise<PreferencesView>;
   saveAppPreferences(params: { expectedRevision: string; preferences: AppPreferences }): Promise<PreferencesView>;
+  readGroupMetadata(params:InThread):Promise<GroupMetadataView>;
+  setGroupTitle(params:InThread & {context:string;title:string}):Promise<null>;
+  setGroupAbout(params:InThread & {context:string;about:string}):Promise<null>;
   refreshChatFlags(params: InThread): Promise<ChatFlagContext>;
   setChatFlag(params: SetChatFlagParams): Promise<null>;
   setChatAutoDelete(params: InThread & { sessionId: string; contextToken: string; seconds: number }): Promise<null>;

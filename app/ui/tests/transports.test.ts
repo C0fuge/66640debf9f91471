@@ -295,3 +295,30 @@ test("all four manual folder setters classify malformed/lost replies as nonrepla
   const pending=setters(client).map(write=>assert.rejects(write(),{code:"unavailable",outcomeUnknown:true,retrySafe:false}));
   assert.equal(socket.sent.length,5);socket.close();await Promise.all(pending);assert.equal(socket.sent.length,5);stop();
 });
+
+test("group title/about are nonreplayable on both transports; fresh metadata remains an ordinary read",async()=>{
+  const writes=(client:CoreClient)=>[
+    ()=>client.setGroupTitle({thread:{accountId:"a",chatId:"group",topicId:null},context:"proof",title:"Exact title"}),
+    ()=>client.setGroupAbout({thread:{accountId:"a",chatId:"group",topicId:null},context:"proof",about:""})];
+  for(const invoke of [async()=>{throw Error("private");},async()=>({ok:true}),async()=>({ok:false,error:{code:"unavailable",outcomeUnknown:true,retrySafe:false}})]){
+    const client=createNativeClient(invoke);for(const write of writes(client))await assert.rejects(write(),{code:"unavailable",outcomeUnknown:true,retrySafe:false});
+  }
+  await assert.rejects(createNativeClient(async()=>{throw Error("private");}).readGroupMetadata({thread:{accountId:"a",chatId:"group",topicId:null}}),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown!==true);
+  const socket=new FakeSocket(),client=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=client.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+  const pending=writes(client).map(write=>assert.rejects(write(),{code:"unavailable",outcomeUnknown:true,retrySafe:false}));assert.equal(socket.sent.length,3);socket.close();await Promise.all(pending);assert.equal(socket.sent.length,3);stop();
+});
+
+test("metadata setter success requires literal null on native and browser transports",async()=>{
+  const writes=(client:CoreClient)=>[
+    ()=>client.setGroupTitle({thread:{accountId:"a",chatId:"group",topicId:null},context:"proof",title:"Exact"}),
+    ()=>client.setGroupAbout({thread:{accountId:"a",chatId:"group",topicId:null},context:"proof",about:""})];
+  for(const value of [{},true,[]]){
+    const native=createNativeClient(async()=>({ok:true,value}));
+    for(const write of writes(native))await assert.rejects(write(),{code:"unavailable",outcomeUnknown:true,retrySafe:false});
+    const socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+    const pending=writes(browser).map(write=>assert.rejects(write(),{code:"unavailable",outcomeUnknown:true,retrySafe:false}));
+    for(const frame of socket.sent.slice(1))socket.receive({id:frame.id,reply:{ok:true,value}});
+    await Promise.all(pending);assert.equal(socket.sent.length,3,"malformed success is never replayed");stop();
+  }
+  for(const write of writes(createNativeClient(async()=>({ok:true,value:null}))))assert.equal(await write(),null);
+});

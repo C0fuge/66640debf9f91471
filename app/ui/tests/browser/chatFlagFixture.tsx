@@ -33,6 +33,9 @@ const stage: FileStage = { thread: draftThread, sessionId: "1".repeat(32), stage
   error: { code: "unavailable", reason: "admissionUnknown", outcomeUnknown: true } };
 const unused = async () => { throw Error("Unexpected fixture operation"); };
 const client: CoreClient = {
+  readGroupMetadata: async () => { throw Error("Unexpected group metadata read"); },
+  setGroupTitle: async () => { throw Error("Unexpected group title change"); },
+  setGroupAbout: async () => { throw Error("Unexpected group description change"); },
   openCachedMedia: async () => { throw Error("Unexpected cached-media fixture read"); },
   closeCachedMedia: async () => { throw Error("Unexpected cached-media fixture close"); },
   listCommonChats: async () => { throw Error("Unexpected common-chat fixture read"); },

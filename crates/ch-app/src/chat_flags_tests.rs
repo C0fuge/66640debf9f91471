@@ -32,14 +32,15 @@ async fn fixture(mode: &str) -> (App, Thread) {
 
 async fn seed(app: &App, thread: &Thread) {
     let thread = thread.clone();
-    app.read(move |db| {
-        ch_db::insert_conversation(db.conn(), &ConversationRow {
+    app.core.ingest().with_ingest(move |ingest|->ch_db::Result<()> {
+        let tx=ingest.db().transaction()?;
+        ch_db::insert_conversation(&tx, &ConversationRow {
             account_id: thread.account_id, chat_id: thread.chat_id, kind: "group".into(),
             title: Some("Original title".into()), pinned: Some(true), marked_unread: Some(true),
             archived: true, muted: Some(true), unread_count: 7, ..Default::default()
         })?;
-        Ok(())
-    }).await.unwrap();
+        tx.commit()?;Ok(())
+    }).await.unwrap().unwrap();
 }
 async fn request(app: &App, method: &str, params: Value) -> Value {
     app.request(json!({"method":method,"params":params})).await
@@ -263,13 +264,22 @@ async fn late_read_cannot_restore_removed_rows_or_a_replaced_account_run() {
 async fn dropped_callers_keep_four_task_slots_and_thread_locks_until_settlement() {
     let (app, base) = fixture("hold-write").await;
     let app = Arc::new(app);
+    let mut targets=vec![base.clone()];
+    for _ in 1..4 {
+        let account=app.core.accounts().add(NewAccount::new("flags_fixture")).await.unwrap();
+        let thread=Thread {account_id:account.account_id,..base.clone()};seed(&app,&thread).await;targets.push(thread);
+    }
+    let mut contexts=Vec::new();
+    for thread in &targets {let c=refresh(&app,thread).await;assert_eq!(c["ok"],true,"{c}");contexts.push(c["value"].clone());}
     let mut tasks = Vec::new();
-    for n in 0..4 {
-        let thread = Thread { chat_id: format!("c{n}"), ..base.clone() };
-        seed(&app, &thread).await;
-        let c = refresh(&app, &thread).await["value"].clone();
-        let owner = app.clone();
-        tasks.push(tokio::spawn(async move { set(&owner, &thread, &c, "pinned", true).await }));
+    for (thread,c) in targets.into_iter().zip(contexts) {
+        let owner=app.clone();tasks.push(tokio::spawn(async move {set(&owner,&thread,&c,"pinned",true).await}));
+        wait_calls(&app,"chats.set_flags",tasks.len()).await;
+        if tasks.len()==1 {
+            let other=Thread {chat_id:"same-account-other-chat".into(),..base.clone()};seed(&app,&other).await;
+            assert_eq!(refresh(&app,&other).await["error"]["code"],"conflict","one actual account operation even when global slots are free");
+            assert_eq!(calls(&app,"chats.set_flags"),1);
+        }
     }
     wait_calls(&app, "chats.set_flags", 4).await;
     for task in tasks { task.abort(); let _ = task.await; }

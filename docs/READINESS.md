@@ -4,32 +4,40 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `4948b90`, public
-`b487e195c9f062d9e5629697eaa44553e78447ab`,
-[Verify46548856904](https://github.com/C0fuge/66640debf9f91471/actions/runs/46548856904).
-Compact evidence checked both jobs and real regular755 ELF64 binaries; exact813
-build sources/modes/inventorymatch. UI394 SDK127 fake9 MAX278 Telegram1475,
-ch-app499 and requiredRust/Clippy/build/D-Bus/no-default/integration/browser/
-WebKitVP9alpha passed. Newdesktop/RU375settingscaptures inspected.
+Latest verified production source: `2b374a3`, public
+`34d9ffb8a350d1a3051b56a09b5dcfe7fad2ec5a`,
+[Verify46571820713](https://github.com/C0fuge/66640debf9f91471/actions/runs/46571820713).
+Both required jobs passed compact evidence checks, including regular mode755
+ELF64 binaries: contact-hub 101313344 bytes and ch 22203640 bytes. All 823
+committed build sources, modes and inventory matched before promotion status
+documentation updates. UI405 / SDK127 / fake9 / MAX278 / Telegram1524,
+ch-app505 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
+WebKit VP9 alpha gates passed. New English/Russian 375px folder captures were
+inspected; subsequent changes only corrected test fixture synchronization.
 
-App83/nativeTelegram76/120 (44pending), API1.3/schema15 adds finite timedmute,
-explicitunmute and conservative current-creator/admin auto-delete controls.
-Unrelated notification fields are preserved only for representable snapshots;
-mixed soundsreadonly, inheritedeffective muteunknown. Forever/inheritedreset,
-fullTelegramrights/preset guarantees are not claimed. Source/actualtask/proof
-lifetimes, guarded observedingest and unknownnonretry remain enforced.
-Schedulingcreation, TGS GUIanimation, otherclient/folderfeatures, desktop lifecycle,
-backup/import/export, packaging/performance and realacceptance remainunfinished.
-MAXcontinuation remainsunsupported. Prior isolatedGC/seedtimeouts passed later;
-causes remainunproved. Counts are not readinesspercentages.04:00MSKquota7%weekly
-was belowowner40%stopthreshold; cautiousbatchworkcontinues.
+App88/nativeTelegram80/120 (40 pending), API1.3/schema15 adds explicit manual
+folder creation, rename, delete and membership deltas. Fresh complete original
+snapshots, bounded issued identities, per-account serialization, confirmation and
+exact readback are required. Shared/default/dynamic folders remain protected;
+unavailable members and exclusions are preserved. Pending and unknown receipts
+survive panel/account remounts without replay. There is no server CAS or atomic
+new-ID reservation: another client can race an edit or allocate the same ID.
 
-Candidate ADR0057 (App88/native80) adds fresh manual-folder management plus four
-setters. Full original definitions, membership deltas and exact confirmations are
-required; shared/default/dynamic folders stay protected. Native/App peer reviews
-are closed; root UI findings are corrected before the combined cloud gate. Source
-checks are not runtime readiness. No server CAS or collision-free ID reservation
-is claimed.
+Finite timed mute/unmute and conservative auto-delete controls remain verified.
+Forever/inherited reset, full Telegram rights/preset guarantees, scheduling
+creation, TGS GUI animation, dynamic folder rules, other remaining client features,
+desktop lifecycle, backup/import/export, packaging/performance and real-account
+acceptance remain unfinished. MAX continuation remains unsupported. A prior
+isolated GC timeout passed later with its cause unproved; scheduled fixture seeds
+now use one canonical-writer transaction to avoid the diagnosed competing-writer
+setup. Counts are not readiness percentages. The 04:00 MSK quota check reported
+7% weekly use, below the owner's 40% stop threshold.
+
+Candidate ADR0058 (App91/native82) adds fresh group/channel title/about views
+and separate explicit setters. Native/App peer reviews and the focused UI review
+are closed; runtime evidence is pending. Ordinary members remain read-only in
+this conservative subset. Existing cached values do not grant editing authority;
+unknown receipts are retained and never automatically retried.
 
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 

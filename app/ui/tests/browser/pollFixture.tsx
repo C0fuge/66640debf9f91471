@@ -45,6 +45,9 @@ async function pollCall(request: CoreRequest) {
   return { poll: next === "missing" ? null : structuredClone(row.poll!) };
 }
 const client: CoreClient = {
+  readGroupMetadata: async () => { throw Error("Unexpected group metadata read"); },
+  setGroupTitle: async () => { throw Error("Unexpected group title change"); },
+  setGroupAbout: async () => { throw Error("Unexpected group description change"); },
   openCachedMedia: async () => { throw Error("Unexpected cached-media fixture read"); },
   closeCachedMedia: async () => { throw Error("Unexpected cached-media fixture close"); },
   listCommonChats: async () => { throw Error("Unexpected common-chat fixture read"); },

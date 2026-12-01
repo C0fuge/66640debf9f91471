@@ -1305,3 +1305,58 @@ Delete only removes the folder definition. There is no server CAS: another clien
 can race between preflight and upsert, including a concurrent create selecting the
 same ID; readback detects some races but cannot guarantee isolated mutation or
 collision-free creation. API 1.3/schema 15 remain unchanged.
+
+
+ADR0058 adds exactly three operations (candidate CoreOperations 91), all result
+and request fields required:
+
+```ts
+type GroupMetadataView={thread:Thread;context:string|null;title:string|null;about:string|null;
+  kind:"basicGroup"|"supergroup"|"broadcast"|null;canEditTitle:boolean;canEditAbout:boolean};
+readGroupMetadata({thread:Thread}):Promise<GroupMetadataView>;
+setGroupTitle({thread:Thread,context:string,title:string}):Promise<null>;
+setGroupAbout({thread:Thread,context:string,about:string}):Promise<null>;
+```
+
+Only whole existing group/channel rows from the same original account are eligible;
+non-null topicId, local IDs and DM/self/bot profile rows refuse. The read calls
+frozen `chats.get` and requires its exact fresh
+`ext.telegram.group_metadata={kind,can_edit_title,can_edit_about}` plus BOTH
+concrete title/about strings to describe known metadata. Missing/malformed
+extensions or missing strings yield null title/about/kind/context and false gates.
+Valid read-only metadata retains strings/kind with context=null. Empty about is
+known empty; null is unknown. Cached labels never create metadata authority.
+
+The new operations, `refreshChatFlags`, `setChatFlag` (including mute) and
+`setChatAutoDelete` share the existing chat-flags four actual slots, one nonwaiting
+account lane and whole-thread action lock. Admission revokes all older metadata
+proofs for that account before native authority can be replaced. Existing flag
+proofs retain their original own checks. Caller cancellation never releases
+actual admission, storage binding or thread lock before settlement.
+
+The metadata registry has at most 64 immutable one-use proofs, no live eviction,
+and expires 60 seconds from ORIGINAL read start. Null context/false controls at
+capacity preserves observations. Proofs capture original storage owner/plugin,
+run, handshake/capability identity, full authenticated self and persisted row
+ID/creation time/kind plus complete fresh title/about/kind/rights. Both setters
+consume the issued proof/account siblings before dispatch, require original
+connected enabled nonreconnecting running account, `chat.get` + `group.edit`,
+and reject stale/replaced/no-op/unsupported fields. Original identity, persisted
+row and deadline are checked around native calls and actual DB work.
+
+Title inputs are exact nonblank strings of at most 128 UTF-16 units; about is an
+exact string of 0..255 UTF-16 units (empty explicitly clears). No NUL, silent trim,
+normalization or truncation is allowed. These are local supported bounds, not
+Telegram maxima. Fresh strings are bounded to 32 KiB each, native envelopes to
+1 MiB and the App result to 128 KiB; oversized observations grant no partial proof.
+
+Each setter calls only its corresponding frozen `group.edit_title` or
+`group.edit_about`, one field per refreshed explicit action. Native acknowledgement
+includes exact readback; App requires Empty and does not ingest returned Updates,
+upsert requested text or write the cache. An acknowledgement supplies no displayed
+new value or replacement proof. Explicit fresh read is needed for another action.
+Both transports classify setters as nonreplayable; malformed/lost possible-dispatch
+results are `outcomeUnknown:true,retrySafe:false`. Unknown receipts persist across
+fresh reads; no automatic retry, proof restoration or compensating write exists.
+Native preflight/readback detect some races; no server CAS, isolation or rollback
+is promised. Frozen API 1.3/schema 15 remain unchanged.

@@ -1,3 +1,4 @@
+import { groupMetadataFixture } from "./groupMetadataFixture";
 import { manualFolderFixture } from "./manualFolderFixture";
 import { scheduledFixture } from "./scheduledFixture";
 import { StrictMode } from "react";
@@ -20,6 +21,7 @@ let subscriptionMode: "normal" | "hold" | "error" = "normal";
 const heldSubscriptions: {resolve:()=>void;reject:(cause:unknown)=>void}[] = [];
 const scheduled = scheduledFixture(plugin, listeners);
 const manualFolders = manualFolderFixture(plugin,listeners);
+const groupMetadata = groupMetadataFixture(plugin,listeners);
 const calls: CoreRequest[] = [];
 const sends: CoreRequest[] = [];
 const pinnedCalls: CoreRequest[] = [];
@@ -372,6 +374,7 @@ async function topicMutation(request:CoreRequest,effect:()=>TopicSummary):Promis
   }finally{topicMutationBusy.delete(key);}
 }
 const client: CoreClient = {
+  ...groupMetadata.methods,
   ...manualFolders.methods,
   openCachedMedia:async params=>{
     viewerCalls.push(structuredClone({method:"openCachedMedia",params}));const row=cachedRows(params.thread).find(item=>item.messageId===params.selection.messageId&&item.rowKey===params.selection.rowKey);
@@ -954,6 +957,7 @@ Object.assign(window, { actionFixture: {
   },
   messageReaderCalls:()=>messageReaderCalls,translationCalls:()=>translationCalls,
   ...manualFolders.controls,
+  ...groupMetadata.controls,
   folders(enabled:boolean){manualCachedTitle=null;foldersEnabled=enabled;folderDefault=true;folderExplicit=true;++folderRevision;folderContexts.clear();
     if(enabled&&!originalFolderCapabilities){originalFolderCapabilities={};for(const key of ["folders","folders.matching"]){originalFolderCapabilities[key]=plugin.capabilities![key];plugin.capabilities![key]=true;}}
     if(!enabled&&originalFolderCapabilities){for(const [key,value] of Object.entries(originalFolderCapabilities)){if(value===undefined)delete plugin.capabilities![key];else plugin.capabilities![key]=value;}originalFolderCapabilities=null;}

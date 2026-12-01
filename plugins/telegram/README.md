@@ -2,7 +2,7 @@
 
 The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The plugin uses API 1.3.0 and Telethon 1.46.0. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
-Current verified baseline: native76 after full cloud run46548856904 (Telegram1475), including finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+Current verified baseline: native80 after full cloud run46571820713 (Telegram1524), including manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
 
 ## Install and check
 
@@ -50,7 +50,7 @@ Enter the numeric `api_id` in account settings and the application’s `api_hash
 | `polls.create`, `polls.vote`, `polls.close` | `polls.create`, `polls.vote`, `polls.close` | Two-to-ten-answer plain/multiple-choice polls and quizzes, anonymity, correct-answer index, literal explanations with UTF-16 entities, relative closing period, replies/topics and silent creation. Vote/retract using returned opaque answer IDs; confirm the actual selection and closed state. Scheduling/quote replies remain unsupported. Closing polls with attached poll/solution media is explicitly rejected. |
 | `reactions.set`, `reactions.custom`, `reactions.who` | `reactions.available`, `reactions.set`, `reactions.who` | Account limits and explicit chat reaction policy; full ordinary emoji/custom-emoji selection, clear and big reactions; scoped reactor pages with actual server continuation; full personal snapshots and addressed live updates. |
 | `reactions.unread` | `reactions.list_unread`, `reactions.read` | One bounded oldest-first unread-message ID batch; acknowledged mark-as-read for a whole chat or a verified group/bot forum topic. Confirmed server continuations finish before success; errors/cancellation are never replayed. |
-| `folders` + `folders.matching` | `folders.list` | API 1.3-only complete ordered definitions with typed Default/custom/chatlist semantics. No dynamic roster, native writes, hydration or mutation rights. |
+| `folders` + `folders.matching` | `folders.list` | API 1.3-only complete ordered definitions with typed Default/custom/chatlist semantics. This read grants no mutation rights; explicit manual writes use the separate fresh proof described below. No dynamic roster or hydration. |
 | `stickers.favorites` | `stickers.favorites`, `stickers.set_favorite` | Complete fresh ordinary favorites; exact issued-document desired Add/Remove, native Bool acknowledgement and fresh postread. No sending, purchase or reference refresh. |
 | `stickers.send` | `stickers.send` | One original-issued ordinary sticker attempt, exact native outgoing confirmation or unknown outcome. No upload, document refresh, resend, purchase or automatic retry. Verified in native68/full cloud run46381642328; no live-account experiment. |
 | `stickers.manage` | `stickers.install` | Candidate native69: exact original ordinary pack desired Install/Remove, fresh full pre/post target attestation, Success and Archive accepted with explicit archive-effects warning. No affected-list claim or automatic retry. |
@@ -332,14 +332,14 @@ actual deadline. Their dependency-backed cloud verification is pending.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers76/120 after full cloud run46548856904, including chats.set_auto_delete, mute fields and paired App83 controls. The44 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers80/120 after full cloud run46571820713, including the four manual-folder writes and paired App88 controls. The40 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
 | Message extras | `messages.transcribe` |
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.press_button` |
-| Chat settings and folders | `chats.clear_history`, `chats.leave`, `chats.reorder_pinned`, `folders.create`, `folders.rename`, `folders.delete`, `folders.set_chats`, `folders.set_rules` |
+| Chat settings and folders | `chats.clear_history`, `chats.leave`, `chats.reorder_pinned`, `folders.set_rules` |
 | Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
 | Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
 | GIFs and emoji | `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
@@ -989,6 +989,8 @@ only; paired App/UI readiness requires its exact combined cloud gate.
 
 ### Original manual folder management (ADR0057)
 
+Native, App and browser fixtures passed full [Verify46571820713](https://github.com/C0fuge/66640debf9f91471/actions/runs/46571820713), including pending/unknown remounts, explicit confirmation, complete membership preservation and old-API gating. No real-account mutation has been exercised.
+
 Four frozen writes use one successful fresh folders.list raw snapshot, valid at
 most60s and consumed by the next admitted read/write. A final complete native
 fingerprint comparison precedes the only UpdateDialogFilter request; raw input
@@ -1029,3 +1031,30 @@ queue disappearance alone is unknown. Unconfirmed/lost mutations are never retri
 or replayed. Native queue results/events never emit ordinary History updates.
 One retained actual job/account and four/plugin keep capacity through caller loss;
 stop/reconnect revoke the original view and stop drains actual work.
+
+### Original group title and description (ADR0058)
+
+`group.edit_title` and `group.edit_about` share `group.edit`; no photo, creation,
+participant or permission writer is enabled by this capability. Existing chats.get
+adds fresh concrete title/about and ext.telegram.group_metadata only after one
+exact matching full ChatFull/ChannelFull plus full Chat/Channel observation.
+Failed metadata subreads preserve independently observed chat flags/notification
+settings without claiming an empty description. Creator or explicit current admin
+change_info is the supported subset; ordinary-member/default/boost exceptions stay
+read-only, and topics/DMs/left/migrated/min/forbidden/gigagroup/monoforum targets
+cannot be edited. About="" clears a known description; null is not a setter input.
+
+Reads and both setters share the existing chat-settings pool, account lane and
+sync_lock with flag/notification/timer work. Every admitted operation revokes the
+private original metadata view. A setter consumes the original60s snapshot and
+requires identical title/about and peer/rights before its single native request.
+Title requires bounded actual rich Updates/UpdatesCombined with exact target
+evidence; description requires literal True. A new complete read must confirm the
+desired field and unchanged counterpart. Updates are never ingested by this route
+and requested values never update a local cache. Unconfirmed possible dispatch is
+unknown/retry_safe:false with no retry/replay/rollback; not-modified is a refusal.
+There is no server CAS: another client can race the preflight or write.
+Input limits128 title/255 about UTF-16 units and envelope/vector limits are local
+supported bounds, not asserted Telegram maxima. Full self, original client/run,
+immutable capabilities/handshake and actual slots survive canceled callers until
+settlement; stop invalidates and drains the shared jobs.

@@ -179,7 +179,8 @@ test("A-B-A cannot review or overlap an actual pending job; late completion requ
   let updates = 0; const stop = returned.subscribe(() => { updates++; });
   assert.equal(returned.state().busy, true); assert.equal(returned.attempt("autoDeleteSeconds"), "pending");
   await returned.refresh(); await returned.setAutoDelete(60);
-  assert.equal(reads, 2); assert.equal(writes, 1);
+  assert.equal(reads, 1, "another chat in the same account cannot replace native authority while the actual settings job is pending"); assert.equal(writes, 1);
+  assert.equal(other.state().context,null);
   resolve(null); await pending;
   assert.equal(returned.state().busy, false); assert.equal(returned.attempt("autoDeleteSeconds"), "unknown");
   assert.equal(returned.state().context, null); assert.ok(updates > 0);

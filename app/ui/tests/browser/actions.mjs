@@ -13,6 +13,7 @@ import { checkAccountSessions } from "./accountSessionsChecks.mjs";
 import { checkBotCommandsReplies } from "./botCommandsRepliesChecks.mjs";
 import { checkMessageExtras } from "./messageExtrasChecks.mjs";
 import { checkStickerChoices } from "./stickerChoicesChecks.mjs";
+import { checkGroupMetadata } from "./groupMetadataChecks.mjs";
 import { checkFolders } from "./folderChecks.mjs";
 import { checkStickerPreviews } from "./stickerPreviewChecks.mjs";
 import { checkStickerPackSearch } from "./stickerPackSearchChecks.mjs";
@@ -759,6 +760,7 @@ try {
   await checkMessageExtras({page,screenshotDir,chooseTopic});
   await checkStickerChoices({page,screenshotDir,chooseTopic});
   await checkFolders({page,screenshotDir,chooseTopic});
+  await checkGroupMetadata({page,screenshotDir,chooseTopic,showFiles});
   await checkStickerPreviews({page,screenshotDir,chooseTopic});
   await checkStickerSends({page,screenshotDir,chooseTopic});
   await checkStickerPacks({page,screenshotDir,chooseTopic});

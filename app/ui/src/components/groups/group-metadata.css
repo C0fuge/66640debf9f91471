@@ -1,0 +1,19 @@
+.group-metadata-panel { position: absolute; inset: 0; z-index: 25; box-sizing: border-box; padding: 14px; overflow: auto; overscroll-behavior: contain; background: var(--surface); color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
+.group-metadata-panel header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.group-metadata-panel h2 { font-size: 17px; margin: 0 0 8px; }
+.group-metadata-panel h3 { font-size: 15px; margin-top: 0; }
+.group-metadata-panel button { min-height: 36px; max-width: 100%; margin: 4px 6px 4px 0; padding: 7px 9px; white-space: normal; border: 1px solid var(--control-border); border-radius: 6px; background: var(--selected); color: var(--text); }
+.group-metadata-panel button:disabled { opacity: .5; }
+.group-metadata-panel :is(input:not([type=checkbox]),textarea) { min-width: 0; width: 100%; min-height: 36px; box-sizing: border-box; border: 1px solid var(--control-border); border-radius: 5px; background: var(--control-bg); color: var(--text); padding: 8px; }
+.group-metadata-panel textarea { min-height: 100px; resize: vertical; }
+.group-metadata-panel fieldset { min-width: 0; margin: 14px 0; border: 1px solid var(--border); border-radius: 6px; padding: 9px; }
+.group-metadata-panel legend { max-width: 100%; }
+.group-metadata-panel label { display: block; margin: 8px 0; }
+.group-metadata-panel pre,.group-metadata-observed { display: block; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 8px 0; }
+.group-metadata-review { border: 2px solid var(--accent-text); border-radius: 6px; padding: 12px; margin: 16px 0; }
+.group-metadata-review pre { min-height: 40px; padding: 8px; background: var(--control-bg); }
+.group-metadata-panel .group-new-intent { display: flex; align-items: flex-start; gap: 8px; }
+.group-new-intent input { flex: none; width: 18px; height: 18px; accent-color: var(--accent-text); }
+.group-metadata-receipts > div { border-left: 2px solid var(--border); margin: 10px 0; padding-left: 8px; }
+.group-metadata-panel :is(button,input,textarea):focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+@media (max-width: 600px) { .group-metadata-panel { padding: 12px; } .group-metadata-panel button { min-height: 44px; } }

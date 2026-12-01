@@ -16,7 +16,7 @@ use ch_protocol::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap,BTreeSet},
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
@@ -151,7 +151,7 @@ struct Proof {
     settings: Settings,
 }
 
-struct Actual { _guard:tokio::sync::OwnedMutexGuard<()>, _permit:tokio::sync::OwnedSemaphorePermit, _binding:AccountStorageBinding }
+struct Actual { _account:Arc<AccountGuard>, _guard:tokio::sync::OwnedMutexGuard<()>, _permit:tokio::sync::OwnedSemaphorePermit, _binding:AccountStorageBinding }
 
 struct Task {
     cancel: CancellationToken,
@@ -162,6 +162,8 @@ struct Task {
 struct State {
     closed: bool,
     proofs: BTreeMap<String, Proof>,
+    metadata:BTreeMap<String,group_metadata::Proof>,
+    accounts:BTreeSet<String>,
     tasks: Vec<Task>,
 }
 
@@ -172,6 +174,9 @@ pub(crate) struct Service {
     #[cfg(test)]
     after_reply: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
+
+struct AccountGuard {service:Arc<Service>,account:String}
+impl Drop for AccountGuard {fn drop(&mut self) {self.service.state().accounts.remove(&self.account);}}
 
 fn token() -> std::io::Result<String> {
     let mut bytes = [0u8; 16];
@@ -197,6 +202,7 @@ impl Service {
         let mut s = self.state();
         s.closed = true;
         s.proofs.clear();
+        s.metadata.clear();
         for task in &s.tasks {
             task.cancel.cancel();
         }
@@ -206,6 +212,16 @@ impl Service {
         for task in tasks {
             let _ = task.handle.await;
         }
+    }
+    // All chats.get and chat-setting/metadata writes share actual account admission.
+    fn admit_account<T>(self:&Arc<Self>,account:&str,admit:impl FnOnce(&mut State)->Result<T>)->Result<(Arc<AccountGuard>,T)> {
+        let mut state=self.state();
+        if state.closed {return Err(Failure::Unavailable);}
+        if state.accounts.contains(account) {return Err(Failure::Conflict);}
+        let value=admit(&mut state)?;
+        state.metadata.retain(|_,proof|proof.account()!=account);
+        state.accounts.insert(account.into());
+        Ok((Arc::new(AccountGuard {service:self.clone(),account:account.into()}),value))
     }
     fn review(
         &self,
@@ -278,6 +294,16 @@ impl Service {
 }
 
 impl App {
+    async fn chat_settings_target(&self,thread:Thread)->Result<Arc<Target>> {
+        let original=self.core.accounts().storage_observation_for(&thread.account_id).await?;
+        let owner=original.owner().clone();
+        let self_id=self.core.host().account(&owner.plugin_id,&owner.account_id).and_then(|info|info.me).map(|me|me.id);
+        if !owner.enabled {return Err(Failure::Unavailable);}
+        let run=self.core.host().running_account_token(&owner.plugin_id,&owner.account_id).ok_or(Failure::Unavailable)?;
+        let caps=self.core.host().plugin_state(&owner.plugin_id).and_then(|state|state.capabilities().cloned()).ok_or(Failure::Unavailable)?;
+        let (row,_)=self.thread(&thread).await?;
+        Ok(Arc::new(Target {thread,owner,original,self_id,row,caps,run}))
+    }
     pub(crate) async fn chat_flags(&self, thread: Thread, write: Option<Set>) -> Result<Value> {
         if thread.topic_id.is_some() || thread.chat_id.starts_with("local:") {
             return Err(Failure::Invalid);
@@ -290,36 +316,11 @@ impl App {
             .try_acquire_owned()
             .map_err(|_| Failure::Conflict)?;
         let guard = self.action_lock(&thread).await?;
+        let (account_guard,())=svc.admit_account(&thread.account_id,|_|Ok(()))?;
         let target = if let Some(params) = &write {
             svc.consume(&thread, params)?
         } else {
-            let original=self.core.accounts().storage_observation_for(&thread.account_id).await?;
-            let owner=original.owner().clone();
-            let self_id=self.core.host().account(&owner.plugin_id,&owner.account_id).and_then(|info|info.me).map(|me|me.id);
-            if !owner.enabled {
-                return Err(Failure::Unavailable);
-            }
-            let run = self
-                .core
-                .host()
-                .running_account_token(&owner.plugin_id, &owner.account_id)
-                .ok_or(Failure::Unavailable)?;
-            let caps = self
-                .core
-                .host()
-                .plugin_state(&owner.plugin_id)
-                .and_then(|s| s.capabilities().cloned())
-                .ok_or(Failure::Unavailable)?;
-            let (row, _) = self.thread(&thread).await?;
-            Arc::new(Target {
-                thread,
-                owner,
-                original,
-                self_id,
-                row,
-                caps,
-                run,
-            })
+            self.chat_settings_target(thread).await?
         };
         target.live(&self.core)?;
         let t = target.clone();
@@ -342,10 +343,10 @@ impl App {
             let handle = tokio::spawn(async move {
                 let result=match core.accounts().storage_binding_for_observation(&target.original).await {
                     Ok(binding)=> {
-                        let actual=Arc::new(Actual {_guard:guard,_permit:permit,_binding:binding});
+                        let actual=Arc::new(Actual {_account:account_guard,_guard:guard,_permit:permit,_binding:binding});
                         operate(&core, &service, &target, write, worker_cancel, tracked,actual).await
                     },
-                    Err(error)=>{drop((guard,permit));Err(error.into())},
+                    Err(error)=>{drop((account_guard,guard,permit));Err(error.into())},
                 };
                 if is_write && (result.is_ok() || matches!(result, Err(Failure::OutcomeUnknown))) {
                     events::notify(&changes, &target.thread.account_id);
@@ -488,3 +489,7 @@ async fn operate(
 #[cfg(test)]
 #[path = "chat_flags_tests.rs"]
 mod tests;
+
+#[path="group_metadata.rs"]
+mod group_metadata;
+pub(crate) use group_metadata::Change as GroupMetadataChange;
