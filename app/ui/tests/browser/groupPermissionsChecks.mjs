@@ -113,6 +113,10 @@ export async function checkGroupPermissions({page,screenshotDir,chooseTopic}){
     await toggle(text).check();await button('Review permission changes').click();assert.equal(await review().getByLabel('Exact proposed permission changes',{exact:true}).textContent(),`${text}: Default allowed\n${previews}: Default allowed`);await button('Cancel',review()).click();await toggle(text).uncheck();await toggle(previews).uncheck();
     await page.evaluate(()=>window.actionFixture.groupPermissionsProfile('base'));await read();assert.equal(await lastSending.locator('pre').textContent(),sendingExact,'receipt meanings survive downgrade');
     await close();await closeFlags();
+    // The second A-B-A reset also clears chat selection; restore the enclosing scenario.
+    await pane().locator('.chat-row').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');await settled();await files();
+    await page.waitForFunction(()=>document.querySelectorAll('.composer-outbox-list > li').length===12);
+    const afterSending=await snapshot();for(const key of ['heading','draft','caption','reply','outbox','warning','sends','writes','media','viewer'])assert.deepEqual(afterSending[key],original[key],`sending permissions A-B-A preserves ${key}`);
   }finally{
     if(await panel().count())await close();await closeFlags();await page.evaluate(({scope,preferences})=>{window.actionFixture.releaseGroupPermissionsRead();window.actionFixture.releaseGroupPermissionsWrite();window.actionFixture.crowdedComposer(scope,false);window.actionFixture.groupPermissions(false);window.actionFixture.externalPreferences(preferences);},{scope,preferences});await page.setViewportSize({width:1280,height:900});
   }

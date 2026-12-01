@@ -1189,7 +1189,7 @@ async fn application_file_composer_keeps_exact_history_and_caption_while_real_gc
         let mut polls=0u32;let mut last_source=None;let mut last_capacity=None;let mut waiting="source";
         let collected=tokio::time::timeout(Duration::from_secs(10),async {
             loop {
-                polls+=1;waiting="source";
+                polls+=1;
                 let db=app.core.open_db().unwrap();let source:bool=db.conn().query_row("SELECT EXISTS(SELECT 1 FROM managed_source WHERE stage_id=?1)",[&stage],|r|r.get(0)).unwrap();drop(db);
                 last_source=Some(source);
                 if !source {
