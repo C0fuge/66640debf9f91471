@@ -68,6 +68,10 @@ export async function checkManualFolders({page,screenshotDir,snapshot}){
     // Inspect the changed management surface at both mobile locales, with focus
     // and hit testing after ordinary scrolling.
     await page.setViewportSize({width:375,height:667});
+    // A selected topic keeps the mobile shell on its thread screen. Navigate
+    // back through the real control to reveal the still-mounted chat panel.
+    await page.locator('.back-to-chats').click();
+    await dialog().waitFor();
     assert.equal(await dialog().evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);
     await button('Review folder deletion').scrollIntoViewIfNeeded();await button('Review folder deletion').focus();
     assert.equal(await button('Review folder deletion').evaluate(element=>{const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);return document.activeElement===element&&(hit===element||element.contains(hit));}),true);
