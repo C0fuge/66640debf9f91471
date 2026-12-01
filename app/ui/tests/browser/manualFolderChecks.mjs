@@ -7,7 +7,10 @@ export async function checkManualFolders({page,screenshotDir,snapshot}){
   const pane=()=>page.locator('.chat-pane'),dialog=()=>page.getByRole('dialog',{name:'Manage manual folders',exact:true});
   const button=(name,scope=dialog())=>scope.getByRole('button',{name,exact:true});
   const counts=()=>page.evaluate(()=>({reads:window.actionFixture.manualFolderReads().length,writes:window.actionFixture.manualFolderWrites().length}));
-  const open=async()=>{await button('Manage manual folders',pane()).click();await dialog().waitFor();await page.waitForFunction(()=>[...document.querySelectorAll('.manual-folders-panel button')].some(element=>element.textContent==='Read / Refresh manual folders'&&!element.disabled));};
+  const open=async({readable=true}={})=>{
+    await button('Manage manual folders',pane()).click();await dialog().waitFor();
+    if(readable)await page.waitForFunction(()=>[...document.querySelectorAll('.manual-folders-panel button')].some(element=>element.textContent==='Read / Refresh manual folders'&&!element.disabled));
+  };
   const read=async()=>{await button('Read / Refresh manual folders').click();await dialog().getByRole('group',{name:'Choose chats to add',exact:true}).waitFor();};
   const clearDrafts=async()=>{
     const checks=dialog().locator('.manual-folder-drafts input[type=checkbox]');
@@ -108,7 +111,9 @@ export async function checkManualFolders({page,screenshotDir,snapshot}){
     await open();await read();await dialog().getByLabel('New folder title',{exact:true}).fill('Uncertain');await dialog().getByRole('checkbox',{name:'New saved choice',exact:true}).check();
     await page.evaluate(()=>window.actionFixture.nextManualFolderWrite('hold'));await button('Review folder creation').click();const beforePending=await counts();await button('Confirm folder action').click();
     await dialog().getByText('Pending',{exact:false}).first().waitFor();await button('Close').click();
-    await page.getByRole('button',{name:'Beta, Fixture, connected',exact:true}).click();await page.getByRole('button',{name:'Alpha, Fixture, connected',exact:true}).click();await open();
+    await page.getByRole('button',{name:'Beta, Fixture, connected',exact:true}).click();await page.getByRole('button',{name:'Alpha, Fixture, connected',exact:true}).click();
+    // A held request survives the remount, so opening must not await read permission.
+    await open({readable:false});await dialog().getByText('Pending',{exact:false}).first().waitFor();
     assert.equal(await button('Read / Refresh manual folders').isDisabled(),true);assert.equal((await counts()).writes,beforePending.writes+1);
     await page.evaluate(()=>window.actionFixture.releaseManualFolderWrite());await dialog().getByText('Outcome unknown',{exact:false}).first().waitFor();await read();
     await dialog().getByLabel('New folder title',{exact:true}).fill('Uncertain');await dialog().getByRole('checkbox',{name:'New saved choice',exact:true}).check();assert.equal(await button('Review folder creation').isDisabled(),true);assert.equal((await counts()).writes,beforePending.writes+1);
