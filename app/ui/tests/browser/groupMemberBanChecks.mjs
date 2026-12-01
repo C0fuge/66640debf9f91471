@@ -12,7 +12,29 @@ export async function checkGroupMemberBan({page,screenshotDir,chooseTopic}){
  async function open({pending=false}={}){await page.locator('.thread-header').getByRole('button',{name:'Members',exact:true}).click();await panel().waitFor();await page.waitForFunction(()=>document.querySelectorAll('.group-member-ban-choice input').length===2);if(!pending)await idle();}
  async function close(){await button('Close members',panel()).click();await panel().waitFor({state:'hidden'});}
  async function check(){await radios().nth(1).check();await button('Check').click();await idle();await button('Review ban change').click();await review().waitFor();}
- async function geometry(scope){const failures=await scope.evaluate(element=>{const panelBox=element.getBoundingClientRect(),failures=[];for(const control of element.querySelectorAll('button,label,p,dt,dd,strong')){const box=control.getBoundingClientRect(),style=getComputedStyle(control);if(!box.width||!box.height)continue;if(box.left<panelBox.left-1||box.right>panelBox.right+1)failures.push('control escapes panel');const left=box.left+parseFloat(style.borderLeftWidth)+parseFloat(style.paddingLeft),right=box.right-parseFloat(style.borderRightWidth)-parseFloat(style.paddingRight),walker=document.createTreeWalker(control,NodeFilter.SHOW_TEXT);while(walker.nextNode()){const node=walker.currentNode;if(!node.textContent.trim())continue;const range=document.createRange();range.selectNodeContents(node);for(const line of range.getClientRects())if(line.width&&(line.left<left-1||line.right>right+1||line.left<panelBox.left-1||line.right>panelBox.right+1||line.top<box.top-1||line.bottom>box.bottom+1))failures.push(control.textContent);}}return failures;});assert.deepEqual(failures,[],'ban review text ranges fit');}
+ async function geometry(scope){const result=await scope.evaluate(element=>{
+  const panelBox=element.getBoundingClientRect(),failures=[],diagnostics=[];
+  const rect=box=>Object.fromEntries(['left','right','top','bottom','width','height'].map(key=>[key,Math.round(box[key]*1000)/1000]));
+  const record=(control,box,style,detail)=>{if(diagnostics.length<8)diagnostics.push({tag:control.tagName,text:control.textContent.slice(0,240),box:rect(box),whiteSpace:style.whiteSpace,fontFamily:style.fontFamily,fontSize:style.fontSize,lineHeight:style.lineHeight,overflowWrap:style.overflowWrap,wordBreak:style.wordBreak,...detail});};
+  for(const control of element.querySelectorAll('button,label,p,dt,dd,strong')){
+   const box=control.getBoundingClientRect(),style=getComputedStyle(control);if(!box.width||!box.height)continue;
+   if(box.left<panelBox.left-1||box.right>panelBox.right+1){failures.push('control escapes panel');record(control,box,style,{reason:'control escapes panel'});}
+   const left=box.left+parseFloat(style.borderLeftWidth)+parseFloat(style.paddingLeft),right=box.right-parseFloat(style.borderRightWidth)-parseFloat(style.paddingRight),walker=document.createTreeWalker(control,NodeFilter.SHOW_TEXT);
+   while(walker.nextNode()){
+    const node=walker.currentNode;if(!node.textContent.trim())continue;const range=document.createRange();range.selectNodeContents(node);
+    for(const line of range.getClientRects())if(line.width&&(line.left<left-1||line.right>right+1||line.left<panelBox.left-1||line.right>panelBox.right+1||line.top<box.top-1||line.bottom>box.bottom+1)){
+     failures.push(control.textContent);record(control,box,style,{reason:'text range escapes',contentEdges:{left,right},range:rect(line)});
+    }
+   }
+  }
+  return {failures,diagnostics,panel:rect(panelBox),viewport:{width:innerWidth,height:innerHeight},locale:document.documentElement.lang};
+ });
+ if(result.failures.length){
+  console.error('Member ban geometry diagnostics:',JSON.stringify({...result,failures:result.failures.length}));
+  // Capture the failing panel before this helper's finally restores the dialog.
+  if(screenshotDir)try{await page.screenshot({path:join(screenshotDir,'member-ban-geometry-failure.png'),fullPage:true});}catch(error){console.error('Member ban geometry screenshot failed:',error.message);}
+ }
+ assert.deepEqual(result.failures,[],'ban review text ranges fit');}
  const snapshot=()=>page.evaluate(()=>({heading:document.querySelector('.thread-heading h2')?.textContent,draft:document.querySelector('.composer-form textarea')?.value,caption:document.querySelector('.composer-file-review textarea')?.value,reply:document.querySelector('.composer-reply')?.textContent??null,outbox:Array.from(document.querySelectorAll('.composer-outbox-list .composer-item-label small[title]')).map(element=>element.getAttribute('title')),warning:document.querySelector('.composer-warning')?.textContent??null,sends:window.actionFixture.sends().length,writes:window.actionFixture.calls().length,media:window.actionFixture.mediaCalls().length,viewer:window.actionFixture.viewerCalls().length}));
  const preferences=await page.evaluate(()=>structuredClone(window.actionFixture.preferences().preferences)),scope={accountId:'Alpha',chatId:'chat',topicId:'forum-remote'};
  // Capture and restore the actual topic and Files disclosure, including on failure.

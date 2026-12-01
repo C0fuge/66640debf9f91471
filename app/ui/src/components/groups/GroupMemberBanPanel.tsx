@@ -22,7 +22,7 @@ export function GroupMemberBanPanel({model}:{model:ReturnType<typeof useGroupMem
   useLayoutEffect(()=>{if(review){if(confirm.current?.disabled)newIntent.current?.focus();else confirm.current?.focus();}else if(restore.current){restore.current=false;if(opener.current?.isConnected&&!opener.current.disabled)opener.current.focus();else check.current?.focus();}},[review]);
   const cancel=()=>{restore.current=true;setReview(null);},operation=(banned:boolean)=>t(banned?"Ban permanently":"Unban"),meaning=(banned:boolean)=>t(banned?"A permanent ban removes access with no scheduled expiry.":"Unban removes the ban and does not add this person back.");
   return <section className="group-member-ban-panel" aria-label={t("Member ban")} aria-busy={state.busy||state.reading} onKeyDown={event=>{if(review&&event.key==="Escape"){event.preventDefault();event.stopPropagation();cancel();}}}>
-    <h3>{t("Member ban")}</h3><p>{t("Select one named ordinary member in All members, or one person in Banned, then check.")}</p>
+    <h3>{t("Member ban")}</h3><p className="group-member-ban-instructions">{t("Select one named ordinary member in All members, or one person in Banned, then check.")}</p>
     {!permission.read&&<p>{t("Member ban changes are unavailable for this account or group.")}</p>}
     {state.draft&&<p>{t("Saved member choice")}: <span dir="auto">{state.draft.label}</span></p>}
     <button ref={check} type="button" disabled={!session.canCheck()||!!review} onClick={()=>void session.check()}>{t("Check")}</button>

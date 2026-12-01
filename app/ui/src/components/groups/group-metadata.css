@@ -54,6 +54,9 @@
 
 .group-member-ban-panel { border-block:1px solid var(--border); padding-block:12px; margin-block:12px; }
 .group-member-ban-panel :is(p,dd,strong) { overflow-wrap:anywhere; white-space:pre-wrap; }
+/* Instructions use ordinary wrapping; literal account/group/person labels keep
+   pre-wrap above. Preserved spaces can hang past a wrapped line's content box. */
+.group-member-ban-panel p.group-member-ban-instructions { white-space:normal; }
 .group-member-ban-panel dd { margin-inline:0; }
 .group-member-ban-panel button { max-width:100%; min-height:44px; white-space:normal; overflow-wrap:anywhere; padding:8px 10px; margin-block:4px; border-radius:6px; }
 .group-member-ban-panel .group-metadata-review button { display:block; width:100%; }
