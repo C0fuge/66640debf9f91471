@@ -45,8 +45,13 @@ def test_raw_unknown_admin_bits_through_production_rpc_receive_are_refused(bit):
 @pytest.mark.parametrize("key", list(wire.ADMIN_FIELDS))
 @pytest.mark.parametrize("invalid", [None, 0, 1, "true"])
 def test_every_admin_flag_requires_literal_boolean_even_when_bytes_match(key, invalid):
-    value = received_admin(wire.ADMIN_MASK if invalid in (1, "true") else 0)
-    before = bytes(value)
+    # Pinned Telethon 1.46.0 ChatAdminRights._bytes clears optional true flags
+    # only for None or literal False; integer 0 still serializes the set bit.
+    mask = 0 if invalid is None else 1 << wire.ADMIN_FIELDS[key]
+    value = received_admin(mask)
+    before = struct.pack("<II", 0x5fb224d5, mask)
+    assert getattr(value, key) is (invalid is not None)
+    assert bytes(value) == before and wire.admin_evidence(value) == mask
     setattr(value, key, invalid)
     assert bytes(value) == before
     assert wire.admin_evidence(value) is None

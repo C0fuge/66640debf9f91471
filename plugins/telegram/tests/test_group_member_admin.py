@@ -192,7 +192,12 @@ def test_unsupported_profiles_roles_scope_or_missing_receive_evidence_are_readon
             native.entity.creator, native.self_kind, native.entity.admin_rights = False, "admin", native.self_rights
         elif defect == "self-role-mismatch": native.entity.creator = False
         elif defect == "uneditable": native.editable = False
-        elif defect == "target-self": native.target_self = True
+        elif defect == "target-self":
+            # Pinned ChannelParticipantAdmin couples self and inviter_id on
+            # flags.1; exercise the unsupported received role, not a bad body.
+            native.target_self, native.inviter = True, 99
+            row = codec(native.participant())
+            assert row.is_self is True and row.inviter_id == 99
         elif defect == "inviter": native.inviter = 99
         elif defect in ("creator", "self", "restricted", "banned", "left"): native.role = defect
         elif defect == "member-rank": native.role, native.rank = "member", ""
