@@ -282,8 +282,10 @@ pub(crate) enum Request {
     PinMessage { thread: Thread, message_id: String, silent: bool },
     UnpinMessage { thread: Thread, message_id: String },
     ReadGroupJoinRequests {thread:Thread,limit:u32,#[serde(deserialize_with="Option::deserialize")] cursor:Option<String>},
-    CheckGroupJoinRequest {thread:Thread,user_id:String,selection_context:String},
-    AnswerGroupJoinRequest {thread:Thread,user_id:String,context:String,approve:bool},
+    #[serde(rename="checkGroupJoinRequest")]
+    CheckGroupJoin {thread:Thread,user_id:String,selection_context:String},
+    #[serde(rename="answerGroupJoinRequest")]
+    AnswerGroupJoin {thread:Thread,user_id:String,context:String,approve:bool},
     ReadGroupMemberAdmin {thread:Thread,user_id:String},
     SetGroupMemberAdmin {thread:Thread,context:String,user_id:String,admin:bool,#[serde(deserialize_with="Option::deserialize")] rights:Option<crate::chat_flags::AdminRights>},
     ReadGroupMemberBan {thread:Thread,user_id:String},

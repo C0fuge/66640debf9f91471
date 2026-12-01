@@ -28,6 +28,10 @@ from test_group_metadata import read, title, about
 
 def fixture(kind="supergroup", name="a", plugin=None):
     plugin, account, client, _ = admin_fixture(kind, name, plugin)
+    # SDK registration belongs to the class. Negative gate cases mutate only
+    # this fixture's map; reusing the same plugin preserves its original map.
+    if "_handlers" not in vars(plugin):
+        plugin._handlers = dict(plugin._handlers)
     plugin.core_api_version = (1, 7, 0)
     plugin.init_params = replace(plugin.init_params, api_version="1.7.0")
     plugin.capabilities.update(dict.fromkeys(requests.CAPS, True))
@@ -58,6 +62,28 @@ def writes(native):
 
 def unknown(error):
     assert error.data.get("outcome") == "unknown" and error.data.get("retry_safe") is False
+
+
+def test_fixture_gate_mutations_are_isolated_from_other_instances_and_class():
+    first, _, _, _ = fixture()
+    second, _, _, _ = fixture()
+    cls = type(first)
+    registered, declared = dict(cls._handlers), copy.deepcopy(cls.capabilities)
+    second_handlers, second_caps = dict(second._handlers), copy.deepcopy(second.capabilities)
+    original_map = first._handlers
+    assert first._handlers is not second._handlers and first._handlers is not cls._handlers
+    assert first.capabilities is not second.capabilities and first.capabilities is not cls.capabilities
+    first._handlers[requests.LIST] = "member_preview_admin"
+    first._handlers[requests.METHOD] = "member_ban"
+    first.capabilities[requests.CAPS[1]] = False
+    assert not requests.version_supported(first) and requests.version_supported(second)
+    assert second._handlers == second_handlers and second.capabilities == second_caps
+    assert cls._handlers == registered and cls.capabilities == declared
+    reused, _, _, _ = fixture(name="reused", plugin=first)
+    assert reused is first and reused._handlers is original_map
+    assert not requests.version_supported(reused)
+    fresh, _, _, _ = fixture()
+    assert fresh._handlers == registered and requests.version_supported(fresh)
 
 
 @pytest.mark.parametrize("approve", [True, False])
@@ -108,6 +134,9 @@ def test_pinned_true_flags_use_literal_false_and_coupled_native_fields():
     # received valid pairs in the authority fixtures, never an impossible body.
     row = codec(tl.ChannelParticipantAdmin(100, 99, NOW, admin_rights(), is_self=True, inviter_id=99))
     assert row.is_self is True and row.inviter_id == 99
+    # User.bot and bot_info_version share flags.14 in the same pinned source.
+    bot = codec(tl.User(17, access_hash=77, first_name="Bot", bot=True, bot_info_version=1))
+    assert bot.bot is True and bot.bot_info_version == 1
 
 
 @pytest.mark.parametrize("count", [1, 31, 32, 33, 64])
@@ -142,7 +171,7 @@ def test_list_projection_is_frozen_contact_safe_and_not_pair_authority():
         view = to_wire(await page(plugin, account, native))
         row, = view["requests"]
         assert set(row) == {"user", "requested_at", "about"}
-        assert row["requested_at"] == "2025-01-01T00:00:00Z"
+        assert row["requested_at"] == "2025-01-01T00:00:00.000Z"
         assert row["user"] == {"id": "17", "display_name": "Chosen Member", "first_name": "Chosen",
             "last_name": "Member", "username": "chosen", "is_bot": False, "is_deleted": False}
         assert set(row["user"]).isdisjoint({"phone", "status", "bio", "avatar_path", "ext"})
@@ -161,6 +190,7 @@ def test_unsupported_rows_are_not_selectable(field, value):
             native.extra_users[100] = native.user
         else:
             setattr(native.user, field, value)
+            if field == "bot": native.user.bot_info_version = 1
             if field == "first_name": native.user.last_name = ""
         row, = (await page(plugin, account, native)).requests
         assert row.user.display_name is None
@@ -274,7 +304,9 @@ def test_supported_group_actor_user_source_and_exhaustive_request_subset_is_exac
         elif defect == "migrated": native.full.migrated_from_chat_id, native.full.migrated_from_max_id = 9, 1
         elif defect == "subscription": native.entity.subscription_until_date = NOW
         elif defect == "blocked": native.user_full.blocked = True
-        elif defect in ("bot", "deleted", "min"): setattr(native.user, defect, True)
+        elif defect in ("bot", "deleted", "min"):
+            setattr(native.user, defect, True)
+            if defect == "bot": native.user.bot_info_version = 1
         elif defect == "self": native.user.is_self = True
         elif defect == "no-label": native.user.first_name = native.user.last_name = ""
         elif defect.startswith("target-"):
