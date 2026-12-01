@@ -50,7 +50,7 @@ async fn eight_choices_exact_fresh_values_and_independent_permission_never_upser
         assert_eq!(view.as_object().unwrap().len(),6);assert_eq!(view["title"],"Native title");assert_eq!(view["choices"],json!([0,5,10,30,60,300,900,3600]));assert_eq!(view["canSet"],true);
         assert_eq!(change(&app,&thread,&view["context"],json!(seconds)).await,json!({"ok":true,"value":null}));
         refused(&change(&app,&thread,&view["context"],json!(seconds)).await);
-        let write=trace(&app).into_iter().filter(|row|row["method"]=="group.set_slow_mode").last().unwrap();assert_eq!(write["params"],json!({"account_id":"owner","chat_id":"group","seconds":seconds}));
+        let write=trace(&app).into_iter().rev().find(|row|row["method"]=="group.set_slow_mode").unwrap();assert_eq!(write["params"],json!({"account_id":"owner","chat_id":"group","seconds":seconds}));
         assert_eq!(cached(&app,&thread).await,before);
     }
     assert_eq!(calls(&app,"group.set_slow_mode"),8);assert_eq!(calls(&app,"group.edit_title"),0);app.shutdown().await;
