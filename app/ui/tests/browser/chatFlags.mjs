@@ -117,6 +117,9 @@ try {
   await page.evaluate(() => window.flagFixture.release());
   await dialog.getByText("Outcome unknown", { exact: true }).waitFor();
   await refresh(); await dialog.getByText("Current timer: 7,200 seconds", { exact: true }).waitFor();
+  // The pending A-B-A flow remounted the panel: enter a valid custom timer again.
+  await dialog.getByLabel("Custom auto-delete duration", { exact: true }).fill("2");
+  await dialog.getByLabel("Auto-delete duration unit", { exact: true }).selectOption("3600");
   await page.evaluate(() => window.flagFixture.lose());
   await control("Review auto-delete off").click(); await control("Confirm chat preference").click();
   await dialog.getByText("Outcome unknown", { exact: true }).waitFor();
@@ -126,7 +129,10 @@ try {
   assert.equal(await control("Review timed mute").isDisabled(), true);
   await page.evaluate(() => window.flagFixture.readOnly(false)); await refresh();
   await page.evaluate(() => window.flagFixture.disableMute());
-  await refresh(); assert.equal(await control("Review timed mute").isDisabled(), true);
+  // Wait for the inventory change to invalidate the old proof before reviewing anew.
+  await control("Pin chat").waitFor({ state: "hidden" });
+  await refresh(); await dialog.getByText("Off", { exact: true }).waitFor();
+  assert.equal(await control("Review timed mute").isDisabled(), true);
   assert.equal(await control("Review auto-delete timer").isDisabled(), false);
   assert.deepEqual((await requests()).filter(r => r.method === "setChatAutoDelete").map(r => r.params.seconds), [7200, 0]);
   assert.deepEqual(await page.evaluate(() => window.flagFixture.composer()), composerBefore);
