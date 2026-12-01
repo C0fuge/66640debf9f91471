@@ -1,5 +1,6 @@
 .group-metadata-panel { position: absolute; inset: 0; z-index: 25; box-sizing: border-box; padding: 14px; overflow: auto; overscroll-behavior: contain; background: var(--surface); color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
 .group-metadata-panel header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.group-metadata-panel header button { flex: 0 0 auto; white-space: nowrap; }
 .group-metadata-panel h2 { font-size: 17px; margin: 0 0 8px; }
 .group-metadata-panel h3 { font-size: 15px; margin-top: 0; }
 .group-metadata-panel button { display: inline-block; box-sizing: border-box; min-width: 0; min-height: 36px; max-width: calc(100% - 6px); overflow-wrap: anywhere; word-break: normal; margin: 4px 6px 4px 0; padding: 7px 9px; white-space: normal; border: 1px solid var(--control-border); border-radius: 6px; background: var(--selected); color: var(--text); }
