@@ -83,7 +83,11 @@ impl Mutation {
         let folder=match self {Self::Rename {folder,..}|Self::Delete {folder}|Self::Set {folder,..}=>folder,_=>unreachable!()};
         let target=proof.definitions.iter().find(|f|&f.id==folder&&manual(f)).ok_or(Failure::Conflict)?;
         match self {
-            Self::Rename {title:new,..}=>{if !title(new) {return Err(Failure::Invalid);}if target.title==*new {return Err(Failure::Conflict);}Ok(json!({"account_id":account,"folder_id":folder,"title":new}))},
+            Self::Rename {title:new,..}=>{
+                if !title(new) {return Err(Failure::Invalid);}
+                if target.title==*new {return Err(Failure::Conflict);}
+                Ok(json!({"account_id":account,"folder_id":folder,"title":new}))
+            },
             Self::Delete {..}=>Ok(json!({"account_id":account,"folder_id":folder})),
             Self::Set {add,remove,..}=>{
                 if add.is_empty()&&remove.is_empty()||remove.len()>128 {return Err(Failure::Invalid);}
@@ -108,7 +112,7 @@ fn roster(f:&Folder)->Result<Vec<(String,bool,bool)>> {
     let mut result=Vec::new();for id in explicit {result.push((id.clone(),pins.contains(id),false));}for id in excludes {result.push((id,false,true));}
     if result.len()>4096 {return Err(Failure::Unsupported);}Ok(result)
 }
-enum Intent {Read {flight:Flight,query:String,scope:Option<Arc<Scope>>},Write {account:String,token:String,mutation:Mutation}}
+enum Intent {Read {flight:Box<Flight>,query:String,scope:Option<Arc<Scope>>},Write {account:String,token:String,mutation:Mutation}}
 pub(super) struct Job {intent:Intent,proof:Option<Proof>,guard:Option<Arc<Guard>>,deadline:tokio::time::Instant}
 impl Job {
     fn new(intent:Intent)->Self {Self {intent,proof:None,guard:None,deadline:tokio::time::Instant::now()+TTL}}
@@ -134,7 +138,7 @@ impl Job {
 impl Service {
     pub(crate) async fn read_folder_management(self:&Arc<Self>,account:String,query:String)->Result<Value> {
         if !is_valid_id(&account)||query.len()>4096 {return Err(Failure::Invalid);}
-        let flight=Flight::capture(self,&account)?;self.admit(super::Job::FolderManagement(Box::new(Job::new(Intent::Read {flight,query,scope:None})))).await
+        let flight=Flight::capture(self,&account)?;self.admit(super::Job::FolderManagement(Box::new(Job::new(Intent::Read {flight:Box::new(flight),query,scope:None})))).await
     }
     pub(crate) async fn mutate_folder(self:&Arc<Self>,account:String,token:String,mutation:Mutation)->Result<Value> {
         if !is_valid_id(&account)||token.is_empty()||token.len()>4096 {return Err(Failure::Invalid);}
@@ -158,7 +162,7 @@ impl Service {
             Intent::Read {flight,query,scope}=>{
                 let owner=self.core.accounts().storage_observation_for(&flight.account).await?;flight.live(self)?;
                 if owner.owner().plugin_id!=flight.plugin {return Err(Failure::Conflict);}
-                let original=Original {owner,flight:flight.clone(),scope:scope.as_ref().ok_or(Failure::Internal)?.clone()};job.check(self,&original,false)?;
+                let original=Original {owner,flight:flight.as_ref().clone(),scope:scope.as_ref().ok_or(Failure::Internal)?.clone()};job.check(self,&original,false)?;
                 let binding=self.core.accounts().storage_binding_for_observation(&original.owner).await?;
                 let service=self.clone();let capture=original.clone();let guard=job.guard.clone();let deadline=job.deadline;
                 self.read("folder_management_capture",life.clone(),binding,move|_| {let _guard=guard;capture.current(&service)?;if tokio::time::Instant::now()>=deadline {return Err(Failure::Conflict);}Ok(())}).await?;

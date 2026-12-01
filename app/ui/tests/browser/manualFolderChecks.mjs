@@ -12,7 +12,11 @@ export async function checkManualFolders({page,screenshotDir,snapshot}){
   const clearDrafts=async()=>{const checks=dialog().locator('.manual-folder-drafts input[type=checkbox]');while(await checks.count())await checks.first().uncheck();};
   const confirm=async()=>{await button('Confirm folder action').click();await dialog().getByText('Acknowledged',{exact:false}).first().waitFor();};
   const original=await snapshot(),initial=await counts();
-  await page.evaluate(()=>window.actionFixture.manualFolders(true));
+  // The preceding read-only folder scenario deliberately removed this cached
+  // definition. Start this scenario with matching cached and remote originals,
+  // so its no-drop/no-optimistic-update assertions observe an existing tab.
+  await page.evaluate(()=>{window.actionFixture.folders(true);window.actionFixture.manualFolders(true);});
+  await pane().getByRole('button',{name:'Folder Literal <folder> & one',exact:true}).waitFor();
   try{
     await open();assert.deepEqual(await counts(),initial,'opening and focusing manual management performs no read or write');
     await read();assert.equal((await counts()).reads,initial.reads+1);assert.equal((await counts()).writes,initial.writes);
