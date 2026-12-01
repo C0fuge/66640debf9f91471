@@ -133,7 +133,7 @@ class Snapshot:
         return self.identity, self.title, self.about
 
 
-async def observe(guard, peer, chat_id):
+async def observe(guard, peer, chat_id, *, include_invite=False):
     if type(peer) is tl.InputPeerChat:
         number(peer.chat_id, minimum=1, bits=64)
         request = functions.messages.GetFullChatRequest(chat_id=peer.chat_id)
@@ -163,19 +163,43 @@ async def observe(guard, peer, chat_id):
     raw = matches[0]
     kind, can_edit, identity = entity(raw, peer)
     title, about = text(raw.title), text(result.full_chat.about)
-    bounded = result
+    # Bearer links are never retained by metadata/slow-mode proofs. Their
+    # independent sub-observation may fail without erasing valid title/about.
+    raw_invite = result.full_chat.exported_invite
+    bounded = copy.deepcopy(result)
+    bounded.full_chat.exported_invite = None
+    invite_complete = True
+    invite_size = 0
+    if raw_invite is not None:
+        # Do not let malformed primitives allocate via bytes(int), or an
+        # over-limit bearer/title expand serialization of this independent read.
+        invite_complete = type(raw_invite) in (tl.ChatInviteExported, tl.ChatInvitePublicJoinRequests)
+        if type(raw_invite) is tl.ChatInviteExported:
+            invite_complete = (type(raw_invite.link) is str and len(raw_invite.link) <= 2048
+                and (raw_invite.title is None or type(raw_invite.title) is str and len(raw_invite.title) <= 32 * 1024)
+                and (raw_invite.subscription_pricing is None or type(raw_invite.subscription_pricing) is tl.StarsSubscriptionPricing))
+        if invite_complete:
+            try:
+                invite_size = len(bytes(raw_invite))
+            except Exception:
+                # Struct/codec failures belong only to the invite subread; no
+                # exception payload or malformed bearer is adopted or logged.
+                invite_complete = False
     reserve = 0
     if type(result.full_chat) is tl.ChannelFull:
         interval = result.full_chat.slowmode_seconds
         if interval is not None and (type(interval) is not int or not 0 <= interval < 2**31):
             # Slow-mode field failure is isolated from valid title/about. Reserve
             # its maximum encoded width while checking the remaining envelope.
-            bounded = copy.deepcopy(result)
             bounded.full_chat.slowmode_seconds = None
             reserve = 4
     envelope(bounded, reserve)
+    invite_complete = invite_complete and len(bytes(bounded)) + reserve + invite_size <= MAX_BYTES
     guard.check()
-    return Snapshot(copy.deepcopy(peer), copy.deepcopy(raw), copy.deepcopy(result.full_chat), title, about, kind, can_edit, identity)
+    detached = copy.deepcopy(result.full_chat)
+    detached.exported_invite = None
+    snapshot = Snapshot(copy.deepcopy(peer), copy.deepcopy(raw), detached, title, about, kind, can_edit, identity)
+    return (snapshot, raw_invite, invite_complete) if include_invite else snapshot
 
 
 def rich_ack(value, original, desired):

@@ -26,10 +26,18 @@ export function isChange(value: unknown): value is CoreChange {
       && typeof value.chatId === "string" && value.chatId.length > 0 && new TextEncoder().encode(value.chatId).length <= 256));
 }
 
-function unpack(reply: unknown, mutation: boolean, nonreplayable = false): unknown {
+// This object-returning action is separate from the seven literal-null setters.
+// Preserve exact bytes; validation must never resolve or open a bearer URL.
+export function validInviteLink(value:unknown):value is string {
+  return typeof value==="string"&&value.length<=2048&&!/\s/.test(value)&&/^https:\/\/t\.me\/(?:\+|joinchat\/)[A-Za-z0-9_-]+$/.test(value);
+}
+export function validInviteResult(value:unknown):value is {link:string} {
+  return isObject(value)&&Object.keys(value).length===1&&Object.hasOwn(value,"link")&&validInviteLink(value.link);
+}
+function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite = false): unknown {
   if (isObject(reply)) {
     if (reply.ok === true && Object.hasOwn(reply, "value")) {
-      if (nonreplayable && reply.value !== null) throw { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
+      if (invite ? !validInviteResult(reply.value) : nonreplayable && reply.value !== null) throw { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
       return reply.value;
     }
     if (reply.ok === false && isObject(reply.error)) {
@@ -45,7 +53,8 @@ function unpack(reply: unknown, mutation: boolean, nonreplayable = false): unkno
 }
 
 const nonreplayableMetadata = new Set<keyof CoreOperations>(["setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
-const messageMutations = new Set<keyof CoreOperations>(["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
+const nonreplayable = (name:keyof CoreOperations)=>nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
+const messageMutations = new Set<keyof CoreOperations>(["useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
   "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
   "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 
@@ -57,9 +66,9 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         // The call site's method and parameters share K.
         reply = await send({ method: name, params } as CoreRequest);
       } catch {
-        throw { ...failure("unavailable"), ...(messageMutations.has(name) ? { outcomeUnknown: true, ...(nonreplayableMetadata.has(name) ? { retrySafe: false } : {}) } : {}) };
+        throw { ...failure("unavailable"), ...(messageMutations.has(name) ? { outcomeUnknown: true, ...(nonreplayable(name) ? { retrySafe: false } : {}) } : {}) };
       }
-      return unpack(reply, messageMutations.has(name), nonreplayableMetadata.has(name)) as Awaited<ReturnType<CoreOperations[K]>>;
+      return unpack(reply, messageMutations.has(name), nonreplayable(name), name==="useGroupInviteLink") as Awaited<ReturnType<CoreOperations[K]>>;
     };
   }
   return {
@@ -126,6 +135,8 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     votePoll: method("votePoll"),
     closePoll: method("closePoll"),
     refreshPoll: method("refreshPoll"),
+    readGroupInviteLink: method("readGroupInviteLink"),
+    useGroupInviteLink: method("useGroupInviteLink"),
     readGroupSlowMode: method("readGroupSlowMode"),
     setGroupSlowMode: method("setGroupSlowMode"),
     readGroupMetadata: method("readGroupMetadata"),

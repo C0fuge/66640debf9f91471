@@ -1,3 +1,5 @@
+import { GroupInviteLinkPanel } from "./groups/GroupInviteLinkPanel";
+import { groupInviteLinkAccess } from "./groups/groupInviteLink";
 import { useLocale } from "../i18n";
 import { useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { AccountSummary, ChatSummary, CoreClient, PluginSummary } from "../core";
@@ -14,6 +16,7 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
   const { t, renderNotice, formatDate, formatNumber } = useLocale();
   const { accountId, chatId, topicId } = row.thread;
   const fieldId = useId();
+  const [inviteOpen,setInviteOpen]=useState(false),inviteOpener=useRef<HTMLButtonElement|null>(null);
   const [slowModeOpen,setSlowModeOpen]=useState(false),slowModeOpener=useRef<HTMLButtonElement|null>(null);
   const [metadataOpen,setMetadataOpen]=useState(false),metadataOpener=useRef<HTMLButtonElement|null>(null);
   const allowed = flagPermissions(plugin, account, row.thread);
@@ -61,6 +64,7 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
     <strong>{row.title || t("Chat")}</strong>
     <p>{t("Whole-chat preferences, including all topics.")}</p>
     {groupMetadataAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{metadataOpener.current=event.currentTarget;setMetadataOpen(true);}}>{t("Group title and description")}</button>}
+    {groupInviteLinkAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{inviteOpener.current=event.currentTarget;setInviteOpen(true);}}>{t("Group invite link")}</button>}
     {groupSlowModeAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{slowModeOpener.current=event.currentTarget;setSlowModeOpen(true);}}>{t("Group slow mode")}</button>}
     <button type="button" disabled={!allowed.refresh || busy} onClick={() => { setReview(null); run(session.refresh()); }}>{t("Refresh flags")}</button>
     {chatFlags.map(flag => {
@@ -117,5 +121,5 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
       <button type="button" onClick={cancelReview}>{t("Cancel")}</button>
     </div>}
     {(message || capacityBlocked) && <p role="status">{message ? renderNotice(message) : t("Refresh unresolved flags before changing another chat.")}</p>}
-  </section>{slowModeOpen&&<GroupSlowModePanel client={client} row={row} account={account} plugin={plugin} close={()=>{setSlowModeOpen(false);slowModeOpener.current?.focus();}}/>}{metadataOpen&&<GroupMetadataPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setMetadataOpen(false);metadataOpener.current?.focus();}}/>}</>;
+  </section>{inviteOpen&&<GroupInviteLinkPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setInviteOpen(false);inviteOpener.current?.focus();}}/>}{slowModeOpen&&<GroupSlowModePanel client={client} row={row} account={account} plugin={plugin} close={()=>{setSlowModeOpen(false);slowModeOpener.current?.focus();}}/>}{metadataOpen&&<GroupMetadataPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setMetadataOpen(false);metadataOpener.current?.focus();}}/>}</>;
 }

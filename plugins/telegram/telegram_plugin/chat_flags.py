@@ -10,16 +10,21 @@ from contact_hub_sdk.registry import METHODS
 from telethon import errors as tg, functions, types as tl, utils
 
 from .mapping import archive_state, identifier, peer_id, resolve_chat
-from . import group_metadata, group_slow_mode
+from . import group_metadata, group_slow_mode, group_invite_link
 from .session import translated
 
 _UPDATES = (tl.Updates, tl.UpdatesCombined, tl.UpdatesTooLong, tl.UpdateShort,
             tl.UpdateShortMessage, tl.UpdateShortChatMessage, tl.UpdateShortSentMessage)
-_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.slow_mode")
+_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.slow_mode", "group.invite_link")
 
 
 def invalidate(account):
-    account.data.pop("chat_settings_work", None)
+    work = account.data.pop("chat_settings_work", None)
+    if work is not None:
+        work["invite_view"] = None
+        timer = work.pop("invite_timer", None)
+        if timer is not None:
+            timer.cancel()
     account.data["chat_settings_ready"] = False
 
 
@@ -63,6 +68,8 @@ def validate(p, method):
         group_metadata.validate(p, method)
     elif method == group_slow_mode.METHOD:
         group_slow_mode.validate(p)
+    elif method == group_invite_link.METHOD:
+        group_invite_link.validate(p)
 
 
 class Guard:
@@ -149,6 +156,8 @@ async def perform(guard, pool, p, method):
                     result = await group_metadata.execute(guard, p, method)
                 elif method == group_slow_mode.METHOD:
                     result = await group_slow_mode.execute(guard, p)
+                elif method == group_invite_link.METHOD:
+                    result = await group_invite_link.execute(guard, p)
                 else:
                     result = await set_auto_delete(guard.account, guard, p)
                 await guard.identity()
@@ -165,24 +174,33 @@ async def perform(guard, pool, p, method):
 
 
 def publish_views(guard, result):
-    # The two original proof families share one bounded plugin-wide capacity.
+    # All original group proof families share one bounded plugin-wide capacity.
     # Expired observations are not live; never evict a live sibling to admit one.
     now = monotonic()
     count = sum(view is not None and view["expires"] > now
                 for account in guard.plugin.accounts.values()
                 for work in [account.data.get("chat_settings_work", {})]
-                for view in (work.get("group_view"), work.get("slow_view")))
+                for view in (work.get("group_view"), work.get("slow_view"), work.get("invite_view")))
     conversation = result.conversation
     ext = copy.deepcopy(conversation.ext or {})
     namespace = ext.get("telegram", {})
     for key, issue, fields in (("group_view", "group_issue", ("can_edit_title", "can_edit_about")),
-                               ("slow_view", "slow_issue", ("can_set",))):
-        meta = namespace.get("group_metadata" if key == "group_view" else "group_slow_mode")
+                               ("slow_view", "slow_issue", ("can_set",)),
+                               ("invite_view", "invite_issue", ("can_reuse", "can_rotate"))):
+        meta = namespace.get({"group_view": "group_metadata", "slow_view": "group_slow_mode",
+                              "invite_view": "group_invite_link"}[key])
         snapshot = guard.state.get(issue)
         eligible = meta is not None and (key == "group_view" or any(meta.get(field) is True for field in fields))
         if eligible and snapshot is not None and count < 64 and guard.state["started"] + 60 > now:
             guard.work[key] = {"snapshot": snapshot, "me": guard.work["me"], "self_key": guard.work["self_key"],
                                "expires": guard.state["started"] + 60}
+            if key == "invite_view":
+                view = guard.work[key]
+                def expire(work=guard.work, original=view):
+                    if work.get("invite_view") is original:
+                        work["invite_view"] = None
+                    work.pop("invite_timer", None)
+                guard.work["invite_timer"] = asyncio.get_running_loop().call_later(max(0, view["expires"] - monotonic()), expire)
             count += 1
         elif meta is not None:
             for field in fields:
@@ -194,7 +212,8 @@ async def invoke(plugin, account, client, p, method):
     if p.account_id != account.id:
         raise rpc.InvalidParams(field="account_id")
     validate(p, method)  # Every combination is checked before any constituent write.
-    required = (["chat.get", "group.slow_mode"] if method == group_slow_mode.METHOD else
+    required = (["chat.get", "group.invite_link"] if method == group_invite_link.METHOD else
+                ["chat.get", "group.slow_mode"] if method == group_slow_mode.METHOD else
                 ["chat.get", "group.edit"] if method in group_metadata.METHODS else
                 ["chat.get" if method == "chats.get" else "auto_delete" if method == "chats.set_auto_delete" else "chat.flags"])
     if method == "chats.set_flags":
@@ -210,8 +229,13 @@ async def invoke(plugin, account, client, p, method):
     work = account.data.get("chat_settings_work")
     if (work is None or work["client"] is not client or work["caps"] is not plugin.capabilities
             or work["cap_values"] != values or work["version"] != plugin.core_api_version):
+        if work is not None:
+            work["invite_view"] = None
+            timer = work.pop("invite_timer", None)
+            if timer is not None:
+                timer.cancel()
         work = {"client": client, "caps": plugin.capabilities, "cap_values": values, "me": None, "self_key": None,
-                "version": copy.deepcopy(plugin.core_api_version), "group_view": None, "slow_view": None}
+                "version": copy.deepcopy(plugin.core_api_version), "group_view": None, "slow_view": None, "invite_view": None}
         account.data["chat_settings_work"] = work
     started = monotonic()
     state = {"cancelled": False, "dispatched": False, "acknowledged": False, "rejected": False,
@@ -220,10 +244,18 @@ async def invoke(plugin, account, client, p, method):
     guard.check()
     state["group_view"], work["group_view"] = work["group_view"], None
     state["slow_view"], work["slow_view"] = work["slow_view"], None
+    state["invite_view"], work["invite_view"] = work["invite_view"], None
+    timer = work.pop("invite_timer", None)
+    if timer is not None:
+        timer.cancel()
+    if method != group_invite_link.METHOD:
+        state["invite_view"] = None
     if method in group_metadata.METHODS and state["group_view"] is not None:
         state["deadline"] = min(state["deadline"], state["group_view"]["expires"])
     if method == group_slow_mode.METHOD and state["slow_view"] is not None:
         state["deadline"] = min(state["deadline"], state["slow_view"]["expires"])
+    if method == group_invite_link.METHOD and state["invite_view"] is not None:
+        state["deadline"] = min(state["deadline"], state["invite_view"]["expires"])
     pool["accounts"].add(account.id)
     owned = account.data.setdefault("chat_settings_tasks", set())
     try:
@@ -372,7 +404,7 @@ async def get(client, chat_id):
     conversation, _ = await settings(client, target, chat_id)
     if type(target.peer) in (tl.InputPeerChat, tl.InputPeerChannel):
         try:
-            snapshot = await group_metadata.observe(client, target.peer, chat_id)
+            snapshot, raw_invite, invite_complete = await group_metadata.observe(client, target.peer, chat_id, include_invite=True)
             kind = "channel" if snapshot.kind == "broadcast" else "group"
             if conversation.kind != kind:
                 raise rpc.Internal("Group metadata contradicts the original dialog kind.")
@@ -393,6 +425,20 @@ async def get(client, chat_id):
                     client.state["slow_issue"] = slow
             except Exception:
                 # Malformed interval/slow flag never erases independent metadata.
+                client.check()
+            try:
+                invite = group_invite_link.observe(snapshot, raw_invite, invite_complete, client.work["me"])
+                allowed = client.plugin.capabilities.get("group.invite_link") is True
+                permitted = invite.can_use and allowed
+                ext = copy.deepcopy(conversation.ext)
+                ext["telegram"]["group_invite_link"] = {
+                    "kind": snapshot.kind, "link": invite.invite.link if permitted else None,
+                    "can_reuse": permitted, "can_rotate": permitted}
+                conversation = replace(conversation, ext=ext)
+                if permitted:
+                    client.state["invite_issue"] = invite
+            except Exception:
+                # Malformed invite metadata never erases sibling observations.
                 client.check()
         except Exception:
             # A failed subread grants no metadata proof and cannot erase the

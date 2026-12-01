@@ -45,6 +45,8 @@ async function pollCall(request: CoreRequest) {
   return { poll: next === "missing" ? null : structuredClone(row.poll!) };
 }
 const client: CoreClient = {
+  readGroupInviteLink: async () => { throw Error("Unexpected invite read"); },
+  useGroupInviteLink: async () => { throw Error("Unexpected invite action"); },
   readGroupSlowMode: async () => { throw Error("Unexpected slow mode read"); },
   setGroupSlowMode: async () => { throw Error("Unexpected slow mode write"); },
   readGroupMetadata: async () => { throw Error("Unexpected group metadata read"); },

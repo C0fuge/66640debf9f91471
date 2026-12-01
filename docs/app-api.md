@@ -1414,3 +1414,62 @@ results and original lifecycle loss are `outcomeUnknown:true,retrySafe:false`.
 Both transports treat the setter as nonreplayable. Refresh never resolves or
 retries earlier uncertain actions. Native preflight/readback detect some races;
 server CAS, isolation and rollback are not promised. API 1.3/schema 15 remain unchanged.
+
+## Existing permanent group invite link (ADR0060)
+
+```ts
+type GroupInviteLinkView={thread:Thread;context:string|null;title:string|null;
+  kind:"basicGroup"|"supergroup"|"broadcast"|null;link:string|null;
+  canReuse:boolean;canRotate:boolean};
+readGroupInviteLink({thread:Thread}):Promise<GroupInviteLinkView>;
+useGroupInviteLink({thread:Thread,context:string,revoke:boolean}):Promise<{link:string}>;
+```
+
+All fields are required; `topicId` must be null and `revoke` must be a literal
+boolean. Read performs one direct `chats.get`, extracting only its fresh
+`ext.telegram.group_invite_link={kind,link,can_reuse,can_rotate}` namespace and
+same-response title. Missing/malformed observations return null fresh fields
+and false controls. Missing or unusable permanent links remain unavailable:
+creation is unsupported. Cached ext/title, usernames and guessed URLs provide
+no authority. All `chats.get` readers discard this namespace before retaining
+conversation data; reads/actions never upsert an invite URL into storage.
+
+The supported native observation is the exact current authenticated-self-owned,
+unrestricted permanent invite of a whole basic group, ordinary supergroup/forum
+parent or broadcast, with fresh creator/invite_users rights and actual chat.get
+and group.invite_link capabilities. Native owns exact peer/rights/invite/settings
+preflight and typed replacement receipt plus Full confirmation. No topic,
+migration following, other-admin enumeration, fallback export or creation occurs.
+
+Both controls require one exact original context, validated link, fresh title
+and kind. Invite, metadata and slow-mode contexts share a 64-proof bound without
+live eviction; at capacity the fresh view is visible with context=null and false
+controls. All read/settings/metadata/slow/invite admissions cross-invalidate the
+account's group proofs, including failed replacement reads. The existing actual
+four App slots, nonwaiting account lane, whole-thread lock, original storage
+binding, persisted row identity, run/capabilities/handshake and full host self
+observation remain held and rechecked through real settlement after caller loss.
+The 60-second deadline starts at original read admission; actions inherit only
+its remaining lifetime and never silently refresh authority.
+
+`revoke:false` explicitly consumes the proof and asks native to confirm/reuse
+that exact current link with zero Telegram mutations. `revoke:true` requests one
+exact revoke/edit and a different confirmed permanent replacement. The action
+returns only a strictly decoded required concrete `{link:string}`, never null,
+an empty setter result, cached value or new context. Malformed/lost replies after
+possible dispatch remain outcomeUnknown/retrySafe:false; no automatic replay,
+compensation, outbox enqueue, optimistic cache update or event URL is produced.
+Both transports classify this action as nonreplayable with its own object result
+decoder, preserving the null-only decoders of other setters.
+
+URLs are bearer secrets. The local accepted raw ASCII subset is exactly
+`https://t.me/+HASH` or `https://t.me/joinchat/HASH`, with nonempty
+`[A-Za-z0-9_-]+` hash and total length at most 2048 bytes. No normalization,
+query/fragment/port/escape/Unicode or navigation validation is accepted. App
+read/action envelopes are bounded at 128KiB. Plain selectable UI text expires
+by the original read-start deadline and clears on refresh, switch, unmount or
+identity loss. Returned links receive only the remaining original lifetime.
+Safe receipts retain attempt/target/operation/phase/notice, never URLs, hashes or
+proofs. No automatic clipboard, open, preview, fetch, send, logging, diagnostic,
+cache, SQL, export or history persistence is permitted. Isolated fixtures use
+nonfunctional synthetic links only. Full runtime verification remains required.

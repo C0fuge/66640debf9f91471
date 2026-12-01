@@ -1,3 +1,4 @@
+import { groupInviteLinkFixture } from "./groupInviteLinkFixture";
 import { groupSlowModeFixture } from "./groupSlowModeFixture";
 import { groupMetadataFixture } from "./groupMetadataFixture";
 import { manualFolderFixture } from "./manualFolderFixture";
@@ -23,6 +24,7 @@ const heldSubscriptions: {resolve:()=>void;reject:(cause:unknown)=>void}[] = [];
 const scheduled = scheduledFixture(plugin, listeners);
 const manualFolders = manualFolderFixture(plugin,listeners);
 const groupMetadata = groupMetadataFixture(plugin,listeners);
+const groupInviteLink = groupInviteLinkFixture(plugin,listeners);
 const groupSlowMode = groupSlowModeFixture(plugin,listeners);
 const calls: CoreRequest[] = [];
 const sends: CoreRequest[] = [];
@@ -377,6 +379,7 @@ async function topicMutation(request:CoreRequest,effect:()=>TopicSummary):Promis
 }
 const client: CoreClient = {
   ...groupMetadata.methods,
+  ...groupInviteLink.methods,
   ...groupSlowMode.methods,
   ...manualFolders.methods,
   openCachedMedia:async params=>{
@@ -961,6 +964,7 @@ Object.assign(window, { actionFixture: {
   messageReaderCalls:()=>messageReaderCalls,translationCalls:()=>translationCalls,
   ...manualFolders.controls,
   ...groupMetadata.controls,
+  ...groupInviteLink.controls,
   ...groupSlowMode.controls,
   folders(enabled:boolean){manualCachedTitle=null;foldersEnabled=enabled;folderDefault=true;folderExplicit=true;++folderRevision;folderContexts.clear();
     if(enabled&&!originalFolderCapabilities){originalFolderCapabilities={};for(const key of ["folders","folders.matching"]){originalFolderCapabilities[key]=plugin.capabilities![key];plugin.capabilities![key]=true;}}

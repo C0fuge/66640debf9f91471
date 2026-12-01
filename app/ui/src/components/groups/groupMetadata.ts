@@ -38,7 +38,7 @@ export function groupMetadataSession(client:CoreClient,thread:ThreadKey,targetLa
   let view:GroupMetadataView|null=null,stale=true,reading=false,notice="",mounted=false,epoch=0,lifecycle=0,expires=0,timer:ReturnType<typeof setTimeout>|undefined;
   let stopView=()=>{},stopWork=()=>{};
   const changed=()=>listeners.forEach(listener=>listener());
-  const currentReceipts=()=>ledger.receipts.filter((receipt):receipt is MetadataReceipt=>receipt.field!=="slowMode"&&threadId(receipt.thread)===key);
+  const currentReceipts=()=>ledger.receipts.filter((receipt):receipt is MetadataReceipt=>(receipt.field==="title"||receipt.field==="about")&&threadId(receipt.thread)===key);
   const busy=()=>work.busy(thread.accountId)||ledger.receipts.some(receipt=>receipt.thread.accountId===thread.accountId&&receipt.phase==="pending");
   const unknown=(field:MetadataField)=>currentReceipts().some(receipt=>receipt.field===field&&receipt.phase==="unknown");
   function invalidate(lostIdentity=false){if(lostIdentity)++lifecycle;++epoch;stale=true;clearTimeout(timer);changed();}

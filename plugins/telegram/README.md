@@ -2,7 +2,18 @@
 
 The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The plugin uses API 1.3.0 and Telethon 1.46.0. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
-Current verified baseline: native82 after full cloud run46583887140 (Telegram1629), including group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+Current verified baseline: native83 after full cloud run46590873835 (Telegram1729), including supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+
+ADR0060 source candidate adds existing self-owned permanent group invite reuse
+and rotation through the frozen `group.invite_link` seam. The shared `chats.get`
+Full read is pure and exposes a transient authorized `group_invite_link`
+namespace; sibling metadata/slow-mode proofs never retain its bearer URL. Reuse
+requires exact fresh preflight and sends no mutation. Rotation sends one
+`EditExportedChatInviteRequest(revoked=True)`, requires the exact pinned replaced
+constructor and a matching Full readback. Missing, foreign, restricted or
+unusable permanent links remain unavailable; no export/create/legacy fallback
+or invite enumeration exists. Source candidate native84 is not a verified count;
+the combined cloud gate is pending. Fixtures contain synthetic links only.
 
 ## Install and check
 
@@ -332,7 +343,7 @@ actual deadline. Their dependency-backed cloud verification is pending.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers82/120 after full cloud run46583887140, including group title/description and paired App91 controls. The38 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers83/120 after full cloud run46590873835, including supergroup slow mode and paired App93 controls. The37 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -340,7 +351,7 @@ The registry contains 122 methods: 120 core-to-plugin methods and two host servi
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.press_button` |
 | Chat settings and folders | `chats.clear_history`, `chats.leave`, `chats.reorder_pinned`, `folders.set_rules` |
-| Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
+| Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_photo`, `group.set_permissions`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
 | Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
 | GIFs and emoji | `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 
@@ -1060,3 +1071,6 @@ Input limits128 title/255 about UTF-16 units and envelope/vector limits are loca
 supported bounds, not asserted Telegram maxima. Full self, original client/run,
 immutable capabilities/handshake and actual slots survive canceled callers until
 settlement; stop invalidates and drains the shared jobs.
+
+
+Slow-mode native, App and browser fixtures passed full [Verify46590873835](https://github.com/C0fuge/66640debf9f91471/actions/runs/46590873835), including known Off, advertised intervals, original-owner/rights proof, shared actual job lifetime and retained uncertain outcomes. EN/RU375 captures and the corrected close label were inspected. No real-account slow-mode change has been exercised.

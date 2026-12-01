@@ -338,3 +338,33 @@ test("slow mode is nonreplayable on both transports, accepts only literal null, 
   const socket=new FakeSocket(),client=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=client.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
   const pending=assert.rejects(client.setGroupSlowMode(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});assert.equal(socket.sent.length,2);socket.close();await pending;assert.equal(socket.sent.length,2);stop();
 });
+
+test("invite has its own strict object success decoder on both transports, leaving all seven null setters strict",async()=>{
+  const link="https://t.me/+NONFUNCTIONAL_TEST_FIXTURE_ONLY_"+"x".repeat(128),params={thread:{accountId:"account",chatId:"group",topicId:null},context:"proof",revoke:false};
+  const malformed=[null,{},true,{link:""},{link:link+"\n"},{link,extra:"private"},{link:"https://t.me/username"}];
+  for(const value of [{link},...malformed]){
+    const native=createNativeClient(async()=>({ok:true,value}));
+    const socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+    const pending=browser.useGroupInviteLink(params);const checked=value!==null&&typeof value==="object"&&Object.keys(value).length===1&&"link" in value&&value.link===link;
+    const browserCheck=checked?pending:assert.rejects(pending,{code:"unavailable",outcomeUnknown:true,retrySafe:false});
+    socket.receive({id:"1",reply:{ok:true,value}});
+    if(checked){assert.deepEqual(await native.useGroupInviteLink(params),{link});assert.deepEqual(await browserCheck,{link});}
+    else{await assert.rejects(native.useGroupInviteLink(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});await browserCheck;}
+    assert.deepEqual(socket.sent[1].request,{method:"useGroupInviteLink",params});assert.equal(socket.sent.length,2);stop();socket.close();
+  }
+  const client=createNativeClient(async()=>({ok:true,value:{link}}));
+  const setters=[()=>client.setGroupTitle({...params,title:"Exact"}),()=>client.setGroupAbout({...params,about:"Exact"}),()=>client.setGroupSlowMode({...params,seconds:5}),
+    ()=>client.createChatFolder({accountId:"account",context:"proof",title:"New",chatChoiceIds:[]}),()=>client.renameChatFolder({accountId:"account",context:"proof",folderId:"2",title:"New"}),
+    ()=>client.deleteChatFolder({accountId:"account",context:"proof",folderId:"2"}),()=>client.setChatFolderChats({accountId:"account",context:"proof",folderId:"2",addChoiceIds:[],removeMemberIds:[]})];
+  for(const setter of setters)await assert.rejects(setter(),{code:"unavailable",outcomeUnknown:true,retrySafe:false});
+});
+test("invite transport loss/invalid error is nonreplayable with sanitized errors; read is ordinary",async()=>{
+  const link="https://t.me/+NONFUNCTIONAL_TEST_FIXTURE_ONLY_"+"x".repeat(128),params={thread:{accountId:"account",chatId:"group",topicId:null},context:"proof",revoke:true};
+  for(const invoke of [async()=>{throw Error(link);},async()=>({ok:true}),async()=>({ok:false,error:{code:"internal",outcomeUnknown:"true",message:link}}),async()=>({ok:false,error:{code:"internal",outcomeUnknown:true,message:link}})]){
+    await assert.rejects(createNativeClient(invoke).useGroupInviteLink(params),cause=>{const error=cause as {outcomeUnknown:boolean;retrySafe:boolean};return error.outcomeUnknown===true&&error.retrySafe===false&&!JSON.stringify(error).includes(link);});
+  }
+  await assert.rejects(createNativeClient(async()=>{throw Error(link);}).readGroupInviteLink({thread:params.thread}),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);
+  await assert.rejects(createNativeClient(async()=>({ok:false,error:{code:"conflict",message:link}})).useGroupInviteLink(params),{code:"conflict"});
+  const socket=new FakeSocket(),client=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=client.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+  const reading=assert.rejects(client.readGroupInviteLink({thread:params.thread}),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined),pending=assert.rejects(client.useGroupInviteLink(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});socket.close();await Promise.all([reading,pending]);assert.equal(socket.sent.length,3);stop();
+});

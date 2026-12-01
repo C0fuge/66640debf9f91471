@@ -75,8 +75,8 @@ impl Service {
         let mut state=self.state();if state.closed||job.expires<=Instant::now() {return Err(Failure::Unavailable);}
         state.prune_group_proofs();
         let supported=job.original.target.caps.has("group.edit");let can_title=supported&&obs.as_ref().is_some_and(|obs|obs.metadata.can_edit_title);let can_about=supported&&obs.as_ref().is_some_and(|obs|obs.metadata.can_edit_about);
-        let context=if (can_title||can_about)&&state.metadata.len()+state.slow_mode.len()<LIMIT {
-            let id=token().map_err(|_|Failure::Internal)?;if state.metadata.contains_key(&id)||state.slow_mode.contains_key(&id) {return Err(Failure::Internal);}
+        let context=if (can_title||can_about)&&state.group_proof_count()<LIMIT {
+            let id=token().map_err(|_|Failure::Internal)?;if state.group_token_exists(&id) {return Err(Failure::Internal);}
             state.metadata.insert(id.clone(),Proof {original:job.original.clone(),observed:obs.as_ref().ok_or(Failure::Internal)?.clone(),expires:job.expires});Some(id)
         }else{None};
         let issued=context.is_some();
@@ -143,6 +143,7 @@ async fn execute(core:&Arc<Core>,svc:&Service,job:&Job,cancel:CancellationToken,
         if raw.as_object().is_none_or(|value|!value.is_empty()) {return Err(Failure::OutcomeUnknown);}
         check_db(core,job,&cancel,actual).await.map_err(|_|Failure::OutcomeUnknown)?;return Ok(Value::Null);
     }
+    let mut raw=raw;let _=group_invite_link::take_namespace(&mut raw);
     let obs=serde_json::from_value::<ChatsGetResult>(raw).map_err(|_|Failure::Internal)?.conversation;
     if obs.id!=target.thread.chat_id||obs.kind.as_str()!=target.row.kind {return Err(Failure::Conflict);}
     let observed=Observation::capture(&obs,target);

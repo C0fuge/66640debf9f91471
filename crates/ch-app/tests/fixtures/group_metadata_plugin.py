@@ -9,6 +9,7 @@ held = []
 holding = False
 state = {}
 slow_state = {}
+invite_state = {}
 
 def send(rid, result):
     print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": result}), flush=True)
@@ -57,7 +58,40 @@ def finish(request):
                 conversation.pop("title")
             if mode == "slow-independent-rights":
                 metadata["can_edit_title"] = metadata["can_edit_about"] = False
+        if mode.startswith("invite-"):
+            telegram = conversation["ext"]["telegram"]
+            telegram["group_slow_mode"] = {"kind": "supergroup", "can_set": True}
+            conversation["slow_mode_seconds"] = 30
+            metadata["kind"] = "supergroup" if kind == "group" else "broadcast"
+            allowed = mode != "invite-unavailable"
+            invite = {"kind": metadata["kind"], "link": invite_state.get(key, "https://t.me/+FAKE_fixture_old") if allowed else None,
+                      "can_reuse": allowed, "can_rotate": allowed}
+            telegram["group_invite_link"] = invite
+            if mode == "invite-native-capacity":
+                invite["can_reuse"] = invite["can_rotate"] = False
+            if mode == "invite-missing":
+                telegram.pop("group_invite_link")
+            if mode == "invite-malformed":
+                invite["can_reuse"] = "true"
+            if mode == "invite-malformed-url":
+                invite["link"] = "https://t.me/+FAKE_fixture_old?secret=FAKE"
+            if mode == "invite-missing-title":
+                conversation.pop("title")
+            if mode == "invite-oversized":
+                conversation["about"] = "x" * (128 * 1024)
         send(rid, {"conversation": conversation})
+    elif method == "group.invite_link":
+        if mode == "invite-denied":
+            print(json.dumps({"jsonrpc": "2.0", "id": rid, "error": {"code": -32005, "message": "Synthetic denial",
+                              "data": {"code": "FORBIDDEN"}}}), flush=True)
+        elif mode == "invite-malformed-write":
+            send(rid, {"link": "https://t.me/+FAKE_fixture_old?secret=FAKE"})
+        elif mode == "invite-null-write":
+            send(rid, None)
+        else:
+            if p["revoke"]:
+                invite_state[key] = "https://t.me/+FAKE_fixture_new"
+            send(rid, {"link": invite_state.get(key, "https://t.me/+FAKE_fixture_old")})
     elif method in ("group.edit_title", "group.edit_about", "group.set_slow_mode"):
         if mode in ("denied", "slow-denied"):
             print(json.dumps({"jsonrpc": "2.0", "id": rid, "error": {"code": -32005, "message": "Synthetic denial",
@@ -82,6 +116,9 @@ for line in sys.stdin:
     if method == "initialize":
         caps = {"chat.get": True, "group.edit": mode != "no-edit-cap", "chat.flags": True,
                 "chat.pin": True, "chat.mark_unread": True, "chat.archive": True, "chat.mute": True, "auto_delete": True}
+        if mode.startswith("invite-"):
+            caps["group.invite_link"] = mode != "invite-no-cap"
+            caps["group.slow_mode"] = {"choices": [0, 5, 10, 30, 60, 300, 900, 3600]}
         if mode.startswith("slow-"):
             caps["group.slow_mode"] = {"choices": [0, 5, 10, 30, 60, 300, 900, 3600]}
             if mode == "slow-bool-cap":
@@ -108,14 +145,14 @@ for line in sys.stdin:
         if command == "new-self-hash":
             status(p["account_id"], access_hash="202")
         send(rid, {"messages": []})
-    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about", "group.set_slow_mode"):
+    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about", "group.set_slow_mode", "group.invite_link"):
         record({"method": method, "params": p})
         if holding:
             held.append(request)
         else:
             finish(request)
     elif method == "shutdown":
-        if mode in ("hold-shutdown", "slow-hold-shutdown") and held:
+        if mode in ("hold-shutdown", "slow-hold-shutdown", "invite-hold-shutdown") and held:
             # Host admission is closed now: use an isolated sideband gate rather
             # than expecting a new control RPC to enter a shutting-down plugin.
             release = Path(os.environ["CH_GROUP_TRACE"]).with_name("release-group-shutdown")

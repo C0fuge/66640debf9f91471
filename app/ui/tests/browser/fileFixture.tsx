@@ -25,6 +25,8 @@ function chat(accountId: string): ChatSummary {
 }
 const unused = async () => { throw { code: "unsupported" }; };
 const client: CoreClient = {
+  readGroupInviteLink: async () => { throw Error("Unexpected invite read"); },
+  useGroupInviteLink: async () => { throw Error("Unexpected invite action"); },
   readGroupSlowMode: async () => { throw Error("Unexpected slow mode read"); },
   setGroupSlowMode: async () => { throw Error("Unexpected slow mode write"); },
   readGroupMetadata: async () => { throw Error("Unexpected group metadata read"); },

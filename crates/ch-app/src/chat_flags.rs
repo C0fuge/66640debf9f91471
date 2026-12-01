@@ -164,14 +164,19 @@ struct State {
     proofs: BTreeMap<String, Proof>,
     metadata:BTreeMap<String,group_metadata::Proof>,
     slow_mode:BTreeMap<String,group_slow_mode::Proof>,
+    invite:BTreeMap<String,group_invite_link::Proof>,
+    invite_cleaner:bool,
     accounts:BTreeSet<String>,
     tasks: Vec<Task>,
 }
 
 impl State {
+    fn group_proof_count(&self)->usize {self.metadata.len()+self.slow_mode.len()+self.invite.len()}
+    fn group_token_exists(&self,id:&str)->bool {self.metadata.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)}
     fn prune_group_proofs(&mut self) {
         self.metadata.retain(|_,proof|proof.retained());
         self.slow_mode.retain(|_,proof|proof.retained());
+        self.invite.retain(|_,proof|proof.retained());
     }
 }
 
@@ -179,6 +184,7 @@ pub(crate) struct Service {
     session: String,
     state: Mutex<State>,
     slots: Arc<Semaphore>,
+    invite_wake:Arc<tokio::sync::Notify>,
     #[cfg(test)]
     after_reply: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
@@ -199,6 +205,7 @@ impl Service {
             session: token()?,
             state: Mutex::default(),
             slots: Arc::new(Semaphore::new(4)),
+            invite_wake:Arc::new(tokio::sync::Notify::new()),
             #[cfg(test)]
             after_reply: Mutex::default(),
         })
@@ -212,6 +219,7 @@ impl Service {
         s.proofs.clear();
         s.metadata.clear();
         s.slow_mode.clear();
+        s.invite.clear();
         for task in &s.tasks {
             task.cancel.cancel();
         }
@@ -230,6 +238,8 @@ impl Service {
         let value=admit(&mut state)?;
         state.metadata.retain(|_,proof|proof.account()!=account);
         state.slow_mode.retain(|_,proof|proof.account()!=account);
+        state.invite.retain(|_,proof|proof.account()!=account);
+        self.invite_wake.notify_one();
         state.accounts.insert(account.into());
         Ok((Arc::new(AccountGuard {service:self.clone(),account:account.into()}),value))
     }
@@ -464,6 +474,8 @@ async fn operate(
         )
         .await
         .map_err(|err| Failure::from(&err))?;
+    group_metadata::bounded(&raw,1024*1024)?;
+    let mut raw=raw;let _=group_invite_link::take_namespace(&mut raw);
     let obs = serde_json::from_value::<ChatsGetResult>(raw)
         .map_err(|_| Failure::Internal)?
         .conversation;
@@ -506,3 +518,6 @@ pub(crate) use group_metadata::Change as GroupMetadataChange;
 
 #[path="group_slow_mode.rs"]
 mod group_slow_mode;
+
+#[path="group_invite_link.rs"]
+mod group_invite_link;

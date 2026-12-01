@@ -33,6 +33,8 @@ const stage: FileStage = { thread: draftThread, sessionId: "1".repeat(32), stage
   error: { code: "unavailable", reason: "admissionUnknown", outcomeUnknown: true } };
 const unused = async () => { throw Error("Unexpected fixture operation"); };
 const client: CoreClient = {
+  readGroupInviteLink: async () => { throw Error("Unexpected invite read"); },
+  useGroupInviteLink: async () => { throw Error("Unexpected invite action"); },
   readGroupSlowMode: async () => { throw Error("Unexpected slow mode read"); },
   setGroupSlowMode: async () => { throw Error("Unexpected slow mode write"); },
   readGroupMetadata: async () => { throw Error("Unexpected group metadata read"); },
