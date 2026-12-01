@@ -191,6 +191,14 @@ impl Service {
                 return Ok(Some(e.render(&self.session)));
             }
             if e.state != State::Ready || e.active.is_some() {
+                // Capture the refusal at its boundary: Ready can be visible
+                // before the copy task's finish clears its active marker.
+                #[cfg(test)]
+                eprintln!(
+                    "ingress send refused: boundary=stage_idle; ready={}; active={}",
+                    e.state == State::Ready,
+                    e.active.is_some()
+                );
                 return Err(Failure::Conflict);
             }
             Ok(None)

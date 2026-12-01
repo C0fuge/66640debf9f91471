@@ -5,6 +5,33 @@ use ch_db::types::{ConversationRow, MessageRow, TopicRow};
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc, time::Duration};
 
+// Keep fixture database failures outside App::read's production Failure conversion.
+// Only static operation names, error classes and SQLite codes may reach test output.
+fn seed_step<T>(operation: &'static str, result: ch_db::Result<T>) -> std::result::Result<T, String> {
+    result.map_err(|error| {
+        let detail = match error {
+            ch_db::Error::Sqlite(ch_db::rusqlite::Error::SqliteFailure(code, _)) => {
+                format!("sqlite extended_code={}", code.extended_code)
+            }
+            ch_db::Error::Sqlite(_) => "sqlite other".into(),
+            ch_db::Error::Json(_) => "json".into(),
+            ch_db::Error::SchemaTooNew { .. } => "schema_too_new".into(),
+            ch_db::Error::Invalid(_) => "invalid".into(),
+        };
+        format!("action fixture seed {operation}: {detail}")
+    })
+}
+
+fn seed_fixture(db: &ch_db::Db, account: String) -> std::result::Result<(), String> {
+    let chat = seed_step("insert_chat", ch_db::insert_conversation(db.conn(), &ConversationRow { account_id: account.clone(), chat_id: "chat".into(), kind: "group".into(), ..Default::default() }))?;
+    seed_step("insert_other_chat", ch_db::insert_conversation(db.conn(), &ConversationRow { account_id: account, chat_id: "other".into(), kind: "group".into(), ..Default::default() }))?;
+    seed_step("insert_closed_topic", ch_db::insert_topic(db.conn(), &TopicRow { conversation_id: chat, topic_id: "closed".into(), title: "Closed topic".into(), closed: true, ..Default::default() }))?;
+    for (operation, id, topic, direction) in [("insert_message", "message", None, "out"), ("insert_topic_message", "topic-message", Some("closed"), "out"), ("insert_incoming", "incoming", None, "in"), ("insert_provisional", "local:provisional", None, "out")] {
+        seed_step(operation, ch_db::insert_message(db.conn(), &MessageRow { conversation_id: chat, message_id: id.into(), topic_id: topic.map(str::to_owned), direction: direction.into(), text: Some("original".into()), sent_at: 1793491200000, ..Default::default() }))?;
+    }
+    Ok(())
+}
+
 async fn fixture(mode: &str) -> (App, Thread) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("plugins/action_fixture");
@@ -24,16 +51,23 @@ async fn fixture(mode: &str) -> (App, Thread) {
     let app = App::open(config, Some(temp)).await.unwrap();
     let account = app.core.accounts().add(NewAccount::new("action_fixture")).await.unwrap().account_id;
     let key = Thread { account_id: account.clone(), chat_id: "chat".into(), topic_id: None };
-    app.read(move |db| {
-        let chat = ch_db::insert_conversation(db.conn(), &ConversationRow { account_id: account.clone(), chat_id: "chat".into(), kind: "group".into(), ..Default::default() })?;
-        ch_db::insert_conversation(db.conn(), &ConversationRow { account_id: account, chat_id: "other".into(), kind: "group".into(), ..Default::default() })?;
-        ch_db::insert_topic(db.conn(), &TopicRow { conversation_id: chat, topic_id: "closed".into(), title: "Closed topic".into(), closed: true, ..Default::default() })?;
-        for (id, topic, direction) in [("message", None, "out"), ("topic-message", Some("closed"), "out"), ("incoming", None, "in"), ("local:provisional", None, "out")] {
-            ch_db::insert_message(db.conn(), &MessageRow { conversation_id: chat, message_id: id.into(), topic_id: topic.map(str::to_owned), direction: direction.into(), text: Some("original".into()), sent_at: 1793491200000, ..Default::default() })?;
-        }
-        Ok(())
-    }).await.unwrap();
+    app.read(move |db| Ok(seed_fixture(db, account)))
+        .await.expect("action fixture seed blocking boundary failed")
+        .unwrap_or_else(|error| panic!("{error}"));
     (app, key)
+}
+
+#[test]
+fn fixture_seed_diagnostics_exclude_database_error_payloads() {
+    use ch_db::rusqlite::{Error as SqliteError, ffi};
+    let errors = [
+        ch_db::Error::Sqlite(SqliteError::SqliteFailure(ffi::Error::new(ffi::SQLITE_BUSY), Some("sensitive sqlite payload".into()))),
+        ch_db::Error::Sqlite(SqliteError::InvalidParameterName("sensitive parameter".into())),
+        ch_db::Error::Invalid("sensitive invalid payload".into()),
+    ];
+    for (error, expected) in errors.into_iter().zip(["sqlite extended_code=5", "sqlite other", "invalid"]) {
+        assert_eq!(seed_step::<()>("insert_chat", Err(error)).unwrap_err(), format!("action fixture seed insert_chat: {expected}"));
+    }
 }
 
 fn trace(app: &App) -> Vec<Value> {

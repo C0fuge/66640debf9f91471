@@ -1,6 +1,6 @@
 .group-join-requests-panel { box-sizing:border-box; width:min(600px,calc(100vw - 24px)); max-height:88dvh; overflow:auto; overscroll-behavior:contain; min-width:0; overflow-wrap:anywhere; }
 .group-join-requests-panel :is(p,label,dt,dd,strong,h3) { min-width:0; max-width:100%; overflow-wrap:anywhere; white-space:normal; }
-.group-join-requests-panel :is(.join-request-literal,.join-request-bio) { white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; -webkit-user-select:text; }
+.group-join-requests-panel :is(.join-request-literal,.join-request-bio) { white-space:break-spaces; overflow-wrap:anywhere; user-select:text; -webkit-user-select:text; }
 .group-join-requests-panel .join-request-bio { max-height:180px; overflow:auto; padding:8px; border:1px solid var(--border); }
 .group-join-requests-panel summary { min-height:44px; cursor:pointer; padding-block:8px; box-sizing:border-box; }
 .group-join-requests-panel dd { margin-inline:0; }

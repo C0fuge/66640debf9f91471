@@ -218,6 +218,37 @@ impl Fixture {
             panic!("stage {key} did not reach {want}: last={last}; coverage={coverage:?}")
         })
     }
+    fn enqueue_diagnostics(&self, app: &App, stage: &str, reply: &Value) -> Value {
+        // This is a later snapshot; the test-only send refusal log captures
+        // whether Ready still had an active copy task at the actual boundary.
+        let (entry, client, ledger) = {
+            let l = lock(&app.ingress.ledger);
+            let e = l.ids.get(stage).and_then(|n| l.entries.get(n));
+            let entry = e.map(|e| {
+                json!({"state":e.state,"active":e.active.is_some(),
+                    "generationRevoked":e.generation.is_cancelled(),"bound":e.bound.is_some(),
+                    "intentFrozen":e.intent.is_some(),"proven":e.proven,
+                    "outboxRow":e.outbox_row,"problem":e.problem})
+            });
+            let client = e.and_then(|e| e.bound.as_ref()).map(|b| b.manifest.client_id.clone());
+            let ledger = json!({"closed":l.closed,"unsettledCharge":l.unsettled_charge,
+                "runningTasks":l.tasks.iter().filter(|t|!t.is_finished()).count()});
+            (entry, client, ledger)
+        };
+        // Whitelist the wire category; never print the reply's free-form fields,
+        // stage/client identities, caption, names, paths, or request parameters.
+        let code = match reply["error"]["code"].as_str() {
+            Some(code @ ("invalid_request" | "not_found" | "unsupported" | "conflict" | "unavailable" | "internal")) => Some(code),
+            Some(_) => Some("invalid"),
+            None => None,
+        };
+        json!({"replyCode":code,
+            "storageUnavailable":reply["error"]["reason"]=="storageUnavailable",
+            "outcomeUnknown":reply["error"]["outcomeUnknown"].as_bool(),
+            "storageFailed":app.core.storage_failed(),"appStopped":app.stop.is_cancelled(),
+            "entry":entry,"ledger":ledger,
+            "delivery":client.map(|client|self.delivery_diagnostics(app,&client))})
+    }
     // Only bounded synthetic status/counters, never native params, file paths,
     // payload bytes, random identities or untrusted error messages.
     fn delivery_diagnostics(&self, app: &App, client: &str) -> Value {
@@ -1184,7 +1215,9 @@ async fn application_file_composer_keeps_exact_history_and_caption_while_real_gc
     for n in 0..17u32 {
         let key=format!("collected-{n}");assert_eq!(f.start(&app,&key).await["ok"],true);
         let ready=f.state(&app,&key,"ready").await;let stage=ready["stageId"].as_str().unwrap().to_owned();
-        let params=f.enqueue(&app,&stage);assert_eq!(call(&app,"enqueueFile",params.clone()).await["ok"],true);
+        let params=f.enqueue(&app,&stage);let enqueued=call(&app,"enqueueFile",params.clone()).await;
+        assert_eq!(enqueued["ok"],true,"file enqueue refused before GC: iteration={n}; diagnostics={}",
+            f.enqueue_diagnostics(&app,&stage,&enqueued));
         let accepted=f.state(&app,&key,"enqueued").await;let client=accepted["outboxId"].as_str().unwrap().to_owned();
         let mut polls=0u32;let mut last_source=None;let mut last_capacity=None;let mut waiting="source";
         let collected=tokio::time::timeout(Duration::from_secs(10),async {
