@@ -102,6 +102,13 @@ export async function checkFolders({page,screenshotDir,chooseTopic}){
     const returned=await snapshot();for(const key of ['heading','draft','caption','reply','outbox','warning','sends','writes','media','viewer'])
       assert.deepEqual(returned[key],original[key],`A→B→A preserves the active crowded composer ${key}`);
     await checkManualFolders({page,screenshotDir,snapshot});
+    // The manual scenario deliberately switches accounts to exercise an actual
+    // pending write. App account navigation clears selection, so restore this
+    // outer scenario's parent/topic through the real UI before ending its
+    // crowded-composer fixture and checking the original shorter drafts.
+    await pane().getByRole('button').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');await ready();await files();
+    const restored=await snapshot();for(const key of ['heading','draft','caption','reply','outbox','warning','sends','writes','media','viewer'])
+      assert.deepEqual(restored[key],original[key],`manual-management account navigation preserves the original crowded composer ${key}`);
   }finally{
     await page.evaluate(({scope,preferences})=>{window.actionFixture.releaseFolderMembers();window.actionFixture.releaseFolderRefresh();window.actionFixture.subscriptionMode('normal');window.actionFixture.releaseSubscriptions();window.actionFixture.crowdedComposer(scope,false);window.actionFixture.accountPhase('Alpha','running');window.actionFixture.folders(false);window.actionFixture.externalPreferences(preferences);},{scope,preferences});
     await page.setViewportSize({width:1280,height:900});
