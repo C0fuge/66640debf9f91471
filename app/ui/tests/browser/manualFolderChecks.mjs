@@ -9,7 +9,17 @@ export async function checkManualFolders({page,screenshotDir,snapshot}){
   const counts=()=>page.evaluate(()=>({reads:window.actionFixture.manualFolderReads().length,writes:window.actionFixture.manualFolderWrites().length}));
   const open=async()=>{await button('Manage manual folders',pane()).click();await dialog().waitFor();await page.waitForFunction(()=>[...document.querySelectorAll('.manual-folders-panel button')].some(element=>element.textContent==='Read / Refresh manual folders'&&!element.disabled));};
   const read=async()=>{await button('Read / Refresh manual folders').click();await dialog().getByRole('group',{name:'Choose chats to add',exact:true}).waitFor();};
-  const clearDrafts=async()=>{const checks=dialog().locator('.manual-folder-drafts input[type=checkbox]');while(await checks.count())await checks.first().uncheck();};
+  const clearDrafts=async()=>{
+    const checks=dialog().locator('.manual-folder-drafts input[type=checkbox]');
+    // Clearing removes the row itself; uncheck() would verify its state through
+    // a first() locator now pointing at the next still-checked draft instead.
+    for(let remaining=await checks.count();remaining>0;--remaining){
+      assert.equal(await checks.first().isChecked(),true);await checks.first().click();
+      await page.waitForFunction(count=>document.querySelectorAll('.manual-folder-drafts input[type=checkbox]').length===count,remaining-1);
+      assert.equal(await checks.count(),remaining-1,'each ordinary click clears exactly one draft selection');
+    }
+    assert.equal(await checks.count(),0);
+  };
   const confirm=async()=>{await button('Confirm folder action').click();await dialog().getByText('Acknowledged',{exact:false}).first().waitFor();};
   const original=await snapshot(),initial=await counts();
   // The preceding read-only folder scenario deliberately removed this cached
