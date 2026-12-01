@@ -97,7 +97,9 @@ export async function checkGroupPermissions({page,screenshotDir,chooseTopic}){
     assert.equal(await review().getByLabel('Exact proposed permission changes',{exact:true}).textContent(),sendingExact);await geometry(panel());
     const newAction=review().getByRole('checkbox',{name:'I reviewed the earlier unknown outcome and want a separate new action.',exact:true});await newAction.check();
     await button('Confirm permission changes',review()).scrollIntoViewIfNeeded();if(screenshotDir)await page.screenshot({path:join(screenshotDir,'send-permissions-english-desktop.png'),fullPage:true});
-    await page.setViewportSize({width:375,height:667});await page.locator('.back-to-chats').click();await panel().waitFor();await geometry(panel());assert.equal(await panel().evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);
+    await page.setViewportSize({width:375,height:667});
+    if(await page.locator('.hub').getAttribute('data-thread-open')==='true')await page.locator('.back-to-chats').click();
+    await page.locator('.hub[data-thread-open="false"]').waitFor();await panel().waitFor();await geometry(panel());assert.equal(await panel().evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);
     await button('Confirm permission changes',review()).scrollIntoViewIfNeeded();await button('Confirm permission changes',review()).focus();assert.equal(await button('Confirm permission changes',review()).evaluate(element=>{const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);return document.activeElement===element&&(hit===element||element.contains(hit));}),true);
     await button('Close').focus();await page.keyboard.press('Shift+Tab');assert.equal(await button('Cancel',review()).evaluate(element=>document.activeElement===element),true);await page.keyboard.press('Tab');assert.equal(await button('Close').evaluate(element=>document.activeElement===element),true);
     await button('Confirm permission changes',review()).scrollIntoViewIfNeeded();if(screenshotDir)await page.screenshot({path:join(screenshotDir,'send-permissions-english-375.png'),fullPage:true});

@@ -1186,16 +1186,49 @@ async fn application_file_composer_keeps_exact_history_and_caption_while_real_gc
         let ready=f.state(&app,&key,"ready").await;let stage=ready["stageId"].as_str().unwrap().to_owned();
         let params=f.enqueue(&app,&stage);assert_eq!(call(&app,"enqueueFile",params.clone()).await["ok"],true);
         let accepted=f.state(&app,&key,"enqueued").await;let client=accepted["outboxId"].as_str().unwrap().to_owned();
-        tokio::time::timeout(Duration::from_secs(10),async {
+        let mut polls=0u32;let mut last_source=None;let mut last_capacity=None;let mut waiting="source";
+        let collected=tokio::time::timeout(Duration::from_secs(10),async {
             loop {
+                polls+=1;waiting="source";
                 let db=app.core.open_db().unwrap();let source:bool=db.conn().query_row("SELECT EXISTS(SELECT 1 FROM managed_source WHERE stage_id=?1)",[&stage],|r|r.get(0)).unwrap();drop(db);
+                last_source=Some(source);
                 if !source {
+                    waiting="binding";
                     let owner=app.core.accounts().storage_binding_for("fixture").await.unwrap();
-                    if app.core.stage_publisher().check_capacity(&owner,14).await.is_ok() {break;}
+                    waiting="capacity";
+                    let capacity=app.core.stage_publisher().check_capacity(&owner,14).await;
+                    last_capacity=Some(capacity);
+                    if capacity.is_ok() {break;}
                 }
+                waiting="poll_delay";
                 assert!(!app.core.storage_failed());tokio::time::sleep(Duration::from_millis(5)).await;
             }
-        }).await.unwrap();
+        }).await;
+        collected.unwrap_or_else(|_| {
+            // Timeout-only bounded metadata: no paths, payloads, random IDs or raw errors.
+            let inventory=app.ingress.store().ok().map(|store| {
+                let i=store.inventory();json!({"complete":i.complete,"slots":i.total.slots,"bytes":i.total.bytes})
+            });
+            let gc=app.core.open_db().ok().map(|db| {
+                let conn=db.conn();let mut counts=serde_json::Map::new();
+                for table in ["managed_source","managed_stage_publication","managed_source_retirement",
+                    "managed_source_retained","managed_ready_retirement","managed_ready_retained"] {
+                    let count=conn.query_row(&format!("SELECT count(*),coalesce(sum(stage_id=?1),0) FROM {table}"),[&stage],
+                        |r|Ok(json!({"total":r.get::<_,i64>(0)?,"stage":r.get::<_,i64>(1)?}))).ok();
+                    counts.insert(table.into(),json!(count));
+                }
+                let phase=|table:&str,column:&str|conn.query_row(&format!("SELECT coalesce((SELECT CASE
+                    WHEN {column} IN ('intent','marked','bytes_absent','stage_absent') THEN {column} ELSE 'invalid' END
+                    FROM {table} WHERE stage_id=?1),'absent')"),[&stage],|r|r.get::<_,String>(0)).ok();
+                let refs=conn.query_row("SELECT count(*) FROM managed_ref WHERE source_id IN
+                    (SELECT id FROM managed_source WHERE stage_id=?1)",[&stage],|r|r.get::<_,i64>(0)).ok();
+                json!({"counts":counts,"sourcePhase":phase("managed_source_retirement","phase"),
+                    "retainedPhase":phase("managed_source_retained","last_phase"),"sourceRefs":refs})
+            });
+            let stage_dir=app.core.host().config().upload_dir("fixture").join(&stage);
+            panic!("file GC timed out: iteration={n}; polls={polls}; waiting={waiting}; last_source={last_source:?}; last_capacity={last_capacity:?}; storage_failed={}; stage_present={:?}; bytes_present={:?}; inventory={inventory:?}; gc={gc:?}; delivery={}",
+                app.core.storage_failed(),stage_dir.try_exists().ok(),stage_dir.join("bytes").try_exists().ok(),f.delivery_diagnostics(&app,&client));
+        });
         let resolved=f.state(&app,&key,"enqueued").await;assert_eq!(resolved["outboxRow"],"missing");
         assert_eq!(app.outbox.get_by_client_id(&client).unwrap().unwrap().state,ch_core::outbox::OutboxState::Sent);
         assert_eq!(app.ingress.store().unwrap().inventory().total.slots,0);
