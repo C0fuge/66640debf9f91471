@@ -16,7 +16,7 @@ export function groupPermissionsFixture(plugin:PluginSummary,listeners:Set<(chan
       const projectedKeys:readonly string[]=profile==="base"||["legacyAggregate","mixedStickers","inconsistentLinks"].includes(mode)?[...basePermissionKeys]:keys();
       const full:GroupPermissions={invite_users:true,pin_messages:false,change_info:false,send_plain:true,send_photos:true,send_videos:true,send_roundvideos:true,send_audios:true,send_voices:true,send_docs:true,send_sticker_group:true,embed_links:true,send_polls:true,send_reactions:true,...remote.get(key(params.thread))};
       const view:GroupPermissionsView={thread:{...params.thread},context:editable?context:null,title:mode==="missing"?null:"Fresh <permissions group> & title",kind:mode==="missing"?null:"supergroup",
-        permissions:mode==="missing"?null:Object.fromEntries(projectedKeys.map(field=>[field,full[field as keyof GroupPermissions]])) as GroupPermissions,keys:keys(),writableKeys:editable?keys().filter(field=>projectedKeys.includes(field)):[],canSet:editable};
+        permissions:mode==="missing"?null:projectedKeys.length===3?{invite_users:full.invite_users,pin_messages:full.pin_messages,change_info:full.change_info}:{...full},keys:keys(),writableKeys:editable?keys().filter(field=>projectedKeys.includes(field)):[],canSet:editable};
       if(view.context)proofs.set(view.context,structuredClone(view));if(holdRead){holdRead=false;await new Promise<void>(resolve=>{releaseRead=resolve;});}return view;
     },
     setGroupPermissions:async params=>{
