@@ -322,3 +322,19 @@ test("metadata setter success requires literal null on native and browser transp
   }
   for(const write of writes(createNativeClient(async()=>({ok:true,value:null}))))assert.equal(await write(),null);
 });
+
+test("slow mode is nonreplayable on both transports, accepts only literal null, and read failures remain reads",async()=>{
+  const thread={accountId:"a",chatId:"group",topicId:null},params={thread,context:"proof",seconds:5};
+  for(const invoke of [async()=>{throw Error("private");},async()=>({ok:true}),async()=>({ok:true,value:{}}),async()=>({ok:true,value:true}),async()=>({ok:false,error:{code:"unavailable",outcomeUnknown:true,retrySafe:false}})]){
+    await assert.rejects(createNativeClient(invoke).setGroupSlowMode(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});
+  }
+  assert.equal(await createNativeClient(async()=>({ok:true,value:null})).setGroupSlowMode(params),null);
+  await assert.rejects(createNativeClient(async()=>{throw Error("private");}).readGroupSlowMode({thread}),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown!==true);
+  for(const value of [{},true,[],null]){
+    const socket=new FakeSocket(),client=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=client.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+    const pending=value===null?client.setGroupSlowMode(params):assert.rejects(client.setGroupSlowMode(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});
+    socket.receive({id:socket.sent[1].id,reply:{ok:true,value}});await pending;assert.equal(socket.sent.length,2);stop();
+  }
+  const socket=new FakeSocket(),client=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=client.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+  const pending=assert.rejects(client.setGroupSlowMode(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});assert.equal(socket.sent.length,2);socket.close();await pending;assert.equal(socket.sent.length,2);stop();
+});

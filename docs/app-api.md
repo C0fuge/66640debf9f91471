@@ -1329,12 +1329,12 @@ known empty; null is unknown. Cached labels never create metadata authority.
 
 The new operations, `refreshChatFlags`, `setChatFlag` (including mute) and
 `setChatAutoDelete` share the existing chat-flags four actual slots, one nonwaiting
-account lane and whole-thread action lock. Admission revokes all older metadata
+account lane and whole-thread action lock. Admission revokes all older metadata and slow-mode
 proofs for that account before native authority can be replaced. Existing flag
 proofs retain their original own checks. Caller cancellation never releases
 actual admission, storage binding or thread lock before settlement.
 
-The metadata registry has at most 64 immutable one-use proofs, no live eviction,
+The combined metadata/slow-mode registry has at most 64 immutable one-use proofs, no live eviction,
 and expires 60 seconds from ORIGINAL read start. Null context/false controls at
 capacity preserves observations. Proofs capture original storage owner/plugin,
 run, handshake/capability identity, full authenticated self and persisted row
@@ -1360,3 +1360,57 @@ results are `outcomeUnknown:true,retrySafe:false`. Unknown receipts persist acro
 fresh reads; no automatic retry, proof restoration or compensating write exists.
 Native preflight/readback detect some races; no server CAS, isolation or rollback
 is promised. Frozen API 1.3/schema 15 remain unchanged.
+
+
+ADR0059 adds exactly two operations (candidate CoreOperations 93), with all
+request and result fields required:
+
+```ts
+type GroupSlowModeView={thread:Thread;context:string|null;title:string|null;seconds:number|null;
+  choices:number[];canSet:boolean};
+readGroupSlowMode({thread:Thread}):Promise<GroupSlowModeView>;
+setGroupSlowMode({thread:Thread,context:string,seconds:number}):Promise<null>;
+```
+
+Only an existing same-account ordinary supergroup or its whole forum parent is
+supported; `topicId` must be null. The read uses one fresh frozen `chats.get`.
+It requires the direct exact conversation and
+`ext.telegram.group_slow_mode={kind:"supergroup",can_set:boolean}` plus a strict
+nonnegative int32 interval. `seconds:null` means unknown/unavailable; `0` is known
+Off. A known current interval outside the supported choices remains visible.
+The literal fresh title describes the reviewed target; missing or oversized title
+never falls back to cache and cannot issue a write context. Slow-mode authority
+is independent of metadata title/about rights and does not require `group.edit`.
+
+Choices are captured from the actual `group.slow_mode` capability object. For this
+initial slice it must contain exactly the unique eight values
+`[0,5,10,30,60,300,900,3600]`; advertised ordering is preserved. Missing, boolean-only
+or malformed choices yield `choices:[]`, `context:null`, and `canSet:false`.
+No platform preset list is synthesized. The setter accepts only exact integers
+from 0 through 2147483647 that belong to those original captured choices, and
+refuses a no-op. Both operations require original connected, enabled,
+nonreconnecting account ownership, running plugin and `chat.get`; writes also
+require `group.slow_mode` with that captured object and the fresh can-set predicate.
+
+Slow-mode proofs are a distinct family sharing metadata's combined 64-entry
+capacity, with no live eviction, and the same original 60-second read-start TTL.
+They bind the immutable exact thread, original storage owner/plugin/run,
+capability identity/choices, handshake, full authenticated self and original
+persisted row ID/created_at/kind plus known interval and literal target title.
+Every admitted settings/metadata/slow-mode read or write revokes both families
+for that account before replacing native authority, including failed replacement
+reads. The four actual slots, nonwaiting account lane, whole-thread lock and
+storage binding remain held through real settlement after caller loss or shutdown.
+At proof capacity a known read-only observation remains visible with no context.
+
+The setter consumes its original context and calls only `group.set_slow_mode`,
+without replacement reads, cache writes or local application of requested seconds.
+Native success includes typed target acknowledgement and exact normalized readback;
+App additionally requires Empty and original lifetime/row checks. Explicit fresh
+read is required before another action. Native envelopes are bounded to 1 MiB,
+fresh target titles to 32 KiB and App views to 128 KiB with at most eight choices.
+Trusted definite refusals consume the proof. Malformed/lost possible-dispatch
+results and original lifecycle loss are `outcomeUnknown:true,retrySafe:false`.
+Both transports treat the setter as nonreplayable. Refresh never resolves or
+retries earlier uncertain actions. Native preflight/readback detect some races;
+server CAS, isolation and rollback are not promised. API 1.3/schema 15 remain unchanged.

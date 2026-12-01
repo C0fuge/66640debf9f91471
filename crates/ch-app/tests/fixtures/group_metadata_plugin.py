@@ -8,13 +8,14 @@ mode = sys.argv[1]
 held = []
 holding = False
 state = {}
+slow_state = {}
 
 def send(rid, result):
     print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": result}), flush=True)
 
-def status(account, name="Original self"):
+def status(account, name="Original self", access_hash="101"):
     print(json.dumps({"jsonrpc": "2.0", "method": "status", "params": {
-        "account_id": account, "state": "connected", "me": {"id": "self", "display_name": name}}}), flush=True)
+        "account_id": account, "state": "connected", "me": {"id": "self", "display_name": name, "ext": {"telegram": {"access_hash": access_hash}}}}}), flush=True)
 
 def record(value):
     with open(os.environ["CH_GROUP_TRACE"], "a", encoding="utf-8") as stream:
@@ -41,15 +42,32 @@ def finish(request):
             conversation.pop("about")
         if mode == "oversized-text":
             conversation["about"] = "x" * (32768 + 1)
+        if mode.startswith("slow-"):
+            metadata["kind"] = "supergroup"
+            telegram = conversation["ext"]["telegram"]
+            telegram["group_slow_mode"] = {"kind": "supergroup", "can_set": mode != "slow-readonly"}
+            conversation["slow_mode_seconds"] = slow_state.get(key, 0 if mode == "slow-off" else 17 if mode == "slow-unlisted" else 30)
+            if mode == "slow-missing":
+                conversation.pop("slow_mode_seconds")
+            if mode == "slow-no-extension":
+                telegram.pop("group_slow_mode")
+            if mode == "slow-malformed":
+                telegram["group_slow_mode"]["can_set"] = "true"
+            if mode == "slow-missing-title":
+                conversation.pop("title")
+            if mode == "slow-independent-rights":
+                metadata["can_edit_title"] = metadata["can_edit_about"] = False
         send(rid, {"conversation": conversation})
-    elif method in ("group.edit_title", "group.edit_about"):
-        if mode == "denied":
+    elif method in ("group.edit_title", "group.edit_about", "group.set_slow_mode"):
+        if mode in ("denied", "slow-denied"):
             print(json.dumps({"jsonrpc": "2.0", "id": rid, "error": {"code": -32005, "message": "Synthetic denial",
                               "data": {"code": "FORBIDDEN"}}}), flush=True)
-        elif mode == "malformed-write":
+        elif mode in ("malformed-write", "slow-malformed-write"):
             send(rid, {"unexpected": True})
         else:
             state[key] = (p.get("title", title), p.get("about", about))
+            if method == "group.set_slow_mode":
+                slow_state[key] = p["seconds"]
             send(rid, {})
     else:
         send(rid, {})
@@ -64,6 +82,14 @@ for line in sys.stdin:
     if method == "initialize":
         caps = {"chat.get": True, "group.edit": mode != "no-edit-cap", "chat.flags": True,
                 "chat.pin": True, "chat.mark_unread": True, "chat.archive": True, "chat.mute": True, "auto_delete": True}
+        if mode.startswith("slow-"):
+            caps["group.slow_mode"] = {"choices": [0, 5, 10, 30, 60, 300, 900, 3600]}
+            if mode == "slow-bool-cap":
+                caps["group.slow_mode"] = True
+            if mode == "slow-bad-choices":
+                caps["group.slow_mode"] = {"choices": [0, 5, 10, 30, 60, 300, 900, 900]}
+            if mode == "slow-no-edit-cap":
+                caps["group.edit"] = False
         send(rid, {"api_version": "1.3.0", "capabilities": caps})
     elif method == "account.start":
         send(rid, {})
@@ -79,15 +105,17 @@ for line in sys.stdin:
             held.clear()
         if command == "new-self":
             status(p["account_id"], "Changed self, same ID")
+        if command == "new-self-hash":
+            status(p["account_id"], access_hash="202")
         send(rid, {"messages": []})
-    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about"):
+    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about", "group.set_slow_mode"):
         record({"method": method, "params": p})
         if holding:
             held.append(request)
         else:
             finish(request)
     elif method == "shutdown":
-        if mode == "hold-shutdown" and held:
+        if mode in ("hold-shutdown", "slow-hold-shutdown") and held:
             # Host admission is closed now: use an isolated sideband gate rather
             # than expecting a new control RPC to enter a shutting-down plugin.
             release = Path(os.environ["CH_GROUP_TRACE"]).with_name("release-group-shutdown")

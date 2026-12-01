@@ -4,40 +4,41 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `2b374a3`, public
-`34d9ffb8a350d1a3051b56a09b5dcfe7fad2ec5a`,
-[Verify46571820713](https://github.com/C0fuge/66640debf9f91471/actions/runs/46571820713).
+Latest verified production source: `13bc2a3`, public
+`449f3857b0956fd8520c1407bfdc25db8696dd06`,
+[Verify46583887140](https://github.com/C0fuge/66640debf9f91471/actions/runs/46583887140).
 Both required jobs passed compact evidence checks, including regular mode755
-ELF64 binaries: contact-hub 101313344 bytes and ch 22203640 bytes. All 823
+ELF64 binaries: contact-hub 101909344 bytes and ch 22203640 bytes. All 836
 committed build sources, modes and inventory matched before promotion status
-documentation updates. UI405 / SDK127 / fake9 / MAX278 / Telegram1524,
-ch-app505 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
-WebKit VP9 alpha gates passed. New English/Russian 375px folder captures were
-inspected; subsequent changes only corrected test fixture synchronization.
+documentation updates. UI417 / SDK127 / fake9 / MAX278 / Telegram1629,
+ch-app513 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
+WebKit VP9 alpha gates passed. Changed English/Russian 375px group editor
+captures were inspected after fixing button text wrapping and textarea height;
+text-range containment and disabled-control geometry also passed.
 
-App88/nativeTelegram80/120 (40 pending), API1.3/schema15 adds explicit manual
-folder creation, rename, delete and membership deltas. Fresh complete original
-snapshots, bounded issued identities, per-account serialization, confirmation and
-exact readback are required. Shared/default/dynamic folders remain protected;
-unavailable members and exclusions are preserved. Pending and unknown receipts
-survive panel/account remounts without replay. There is no server CAS or atomic
-new-ID reservation: another client can race an edit or allocate the same ID.
+App91/nativeTelegram82/120 (38 pending), API1.3/schema15 adds fresh whole-group/
+channel title and description views plus separate explicitly confirmed setters.
+Current creator or admin change_info rights, original peer/self/run/capabilities,
+one-use fresh proofs, shared account admission and exact post-write readback are
+required. Ordinary members remain read-only in this conservative subset. Cached
+labels never grant edit authority; pending/unknown receipts survive remounts and
+cannot be replayed automatically. There is no server CAS or isolation from another
+client changing metadata between preflight and write.
 
-Finite timed mute/unmute and conservative auto-delete controls remain verified.
-Forever/inherited reset, full Telegram rights/preset guarantees, scheduling
-creation, TGS GUI animation, dynamic folder rules, other remaining client features,
-desktop lifecycle, backup/import/export, packaging/performance and real-account
-acceptance remain unfinished. MAX continuation remains unsupported. A prior
-isolated GC timeout passed later with its cause unproved; scheduled fixture seeds
-now use one canonical-writer transaction to avoid the diagnosed competing-writer
-setup. Counts are not readiness percentages. The 04:00 MSK quota check reported
-7% weekly use, below the owner's 40% stop threshold.
+Manual folder create/rename/delete/membership deltas, finite timed mute/unmute and
+conservative auto-delete controls remain verified. Full Telegram permissions,
+forever/inherited reset, scheduling creation, TGS GUI animation, dynamic folder
+rules, remaining client features, desktop lifecycle, backup/import/export,
+packaging/performance and real-account acceptance remain unfinished. MAX
+continuation remains unsupported. A prior isolated GC timeout passed later with
+its cause unproved; scheduled fixture seeds now use one canonical-writer
+transaction. Counts are not readiness percentages. The 04:00 MSK quota check
+reported 7% weekly use, below the owner's 40% stop threshold.
 
-Candidate ADR0058 (App91/native82) adds fresh group/channel title/about views
-and separate explicit setters. Native/App peer reviews and the focused UI review
-are closed; runtime evidence is pending. Ordinary members remain read-only in
-this conservative subset. Existing cached values do not grant editing authority;
-unknown receipts are retained and never automatically retried.
+Candidate ADR0059 (App93/native83) adds fresh supergroup slow-mode reads and one
+explicit setter, including known Off, eight advertised choices and creator or
+ban-users admin gating. Native/App peer reviews and the focused UI review are
+closed; combined runtime evidence and new UI captures remain pending.
 
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 

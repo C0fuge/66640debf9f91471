@@ -116,6 +116,7 @@ export interface ChatSummary {
   lastMessagePreview: string | null;
   lastMessageKind: string | null;
 }
+export interface GroupSlowModeView {thread:ThreadKey;context:string|null;title:string|null;seconds:number|null;choices:number[];canSet:boolean}
 export interface GroupMetadataView {thread:ThreadKey;context:string|null;title:string|null;about:string|null;kind:"basicGroup"|"supergroup"|"broadcast"|null;canEditTitle:boolean;canEditAbout:boolean}
 export interface FolderMember {memberId:string;title:string|null;pinned:boolean;excluded:boolean}
 export interface FolderChoice {choiceId:string;title:string|null;kind:string}
@@ -403,6 +404,8 @@ export interface ChatFlagContext extends InThread {
 export interface CoreOperations {
   getAppPreferences(params: Record<string, never>): Promise<PreferencesView>;
   saveAppPreferences(params: { expectedRevision: string; preferences: AppPreferences }): Promise<PreferencesView>;
+  readGroupSlowMode(params:InThread):Promise<GroupSlowModeView>;
+  setGroupSlowMode(params:InThread&{context:string;seconds:number}):Promise<null>;
   readGroupMetadata(params:InThread):Promise<GroupMetadataView>;
   setGroupTitle(params:InThread & {context:string;title:string}):Promise<null>;
   setGroupAbout(params:InThread & {context:string;about:string}):Promise<null>;

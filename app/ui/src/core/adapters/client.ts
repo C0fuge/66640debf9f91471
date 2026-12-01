@@ -44,10 +44,10 @@ function unpack(reply: unknown, mutation: boolean, nonreplayable = false): unkno
   throw { ...failure("unavailable"), ...(mutation ? { outcomeUnknown: true, ...(nonreplayable ? { retrySafe: false } : {}) } : {}) };
 }
 
-const nonreplayableMetadata = new Set<keyof CoreOperations>(["setGroupTitle", "setGroupAbout","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
+const nonreplayableMetadata = new Set<keyof CoreOperations>(["setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 const messageMutations = new Set<keyof CoreOperations>(["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
   "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
-  "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
+  "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 
 export function createClient(send: Request, subscribe: CoreClient["subscribe"]): CoreClient {
   function method<K extends keyof CoreOperations>(name: K) {
@@ -126,6 +126,8 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     votePoll: method("votePoll"),
     closePoll: method("closePoll"),
     refreshPoll: method("refreshPoll"),
+    readGroupSlowMode: method("readGroupSlowMode"),
+    setGroupSlowMode: method("setGroupSlowMode"),
     readGroupMetadata: method("readGroupMetadata"),
     setGroupTitle: method("setGroupTitle"),
     setGroupAbout: method("setGroupAbout"),

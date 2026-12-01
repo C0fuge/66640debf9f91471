@@ -1,4 +1,5 @@
 import asyncio
+import copy
 
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
@@ -14,7 +15,7 @@ class TelegramPlugin(Plugin):
     capabilities = {
         "chat.get": True, "chat.flags": True, "chat.pin": True, "chat.mark_unread": True, "chat.archive": True,
         "chat.mute": True, "auto_delete": True,
-        "group.edit": True,
+        "group.edit": True, "group.slow_mode": {"choices": [0, 5, 10, 30, 60, 300, 900, 3600]},
         "chat.sync": True, "contacts.list": True, "history.jump_to_date": True, "history.fill_gap": True,
         "send.entities": {"types": SEND_ENTITY_TYPES}, "send.silent": True, "send.no_webpage": True,
         "messages.get": True, "edit": True, "edit.caption": True, "delete": True, "delete.for_me": True,
@@ -40,7 +41,7 @@ class TelegramPlugin(Plugin):
     def __init__(self, factory=make_client):
         super().__init__()
         self.factory = factory
-        self.capabilities = dict(self.capabilities)
+        self.capabilities = copy.deepcopy(self.capabilities)
         # Negative rate evidence only, retained when SDK replaces Account on stop/start.
         self._contact_phone_attempts = {}
 
@@ -341,6 +342,10 @@ class TelegramPlugin(Plugin):
     @method("group.edit_about")
     async def group_edit_about(self, account, params):
         return await chat_flags.invoke(self, account, self.ready(account), params, "group.edit_about")
+
+    @method("group.set_slow_mode")
+    async def group_set_slow_mode(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, "group.set_slow_mode")
 
     @method("chats.sync")
     async def chats_sync(self, account, params):

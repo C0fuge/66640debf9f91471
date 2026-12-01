@@ -2,7 +2,7 @@
 
 The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The plugin uses API 1.3.0 and Telethon 1.46.0. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
-Current verified baseline: native80 after full cloud run46571820713 (Telegram1524), including manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+Current verified baseline: native82 after full cloud run46583887140 (Telegram1629), including group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
 
 ## Install and check
 
@@ -332,7 +332,7 @@ actual deadline. Their dependency-backed cloud verification is pending.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers80/120 after full cloud run46571820713, including the four manual-folder writes and paired App88 controls. The40 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers82/120 after full cloud run46583887140, including group title/description and paired App91 controls. The38 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -340,7 +340,7 @@ The registry contains 122 methods: 120 core-to-plugin methods and two host servi
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.press_button` |
 | Chat settings and folders | `chats.clear_history`, `chats.leave`, `chats.reorder_pinned`, `folders.set_rules` |
-| Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_title`, `group.edit_about`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
+| Groups and members | `group.create`, `group.join_by_link`, `group.invite_link`, `group.edit_photo`, `group.set_permissions`, `group.set_slow_mode`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
 | Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
 | GIFs and emoji | `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 
@@ -1033,6 +1033,8 @@ One retained actual job/account and four/plugin keep capacity through caller los
 stop/reconnect revoke the original view and stop drains actual work.
 
 ### Original group title and description (ADR0058)
+
+Native, App and browser fixtures passed full [Verify46583887140](https://github.com/C0fuge/66640debf9f91471/actions/runs/46583887140), including exact service-title evidence, original ownership, actual shutdown drain, field confirmations and retained unknown outcomes. New EN/RU375 captures and text/control geometry were checked. No real-account mutation has been exercised.
 
 `group.edit_title` and `group.edit_about` share `group.edit`; no photo, creation,
 participant or permission writer is enabled by this capability. Existing chats.get

@@ -1,3 +1,4 @@
+import { checkGroupSlowMode } from "./groupSlowModeChecks.mjs";
 import { checkScheduledMessages } from "./scheduledMessagesChecks.mjs";
 // With playwright-core available, run from app/ui: node tests/browser/actions.mjs.
 // Uses the real App/ThreadPane/dialog/Composer and synthetic in-memory CoreClient.
@@ -761,6 +762,7 @@ try {
   await checkStickerChoices({page,screenshotDir,chooseTopic});
   await checkFolders({page,screenshotDir,chooseTopic});
   await checkGroupMetadata({page,screenshotDir,chooseTopic,showFiles});
+  await checkGroupSlowMode({page,screenshotDir,chooseTopic});
   await checkStickerPreviews({page,screenshotDir,chooseTopic});
   await checkStickerSends({page,screenshotDir,chooseTopic});
   await checkStickerPacks({page,screenshotDir,chooseTopic});

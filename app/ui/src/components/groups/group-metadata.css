@@ -4,8 +4,8 @@
 .group-metadata-panel h3 { font-size: 15px; margin-top: 0; }
 .group-metadata-panel button { display: inline-block; box-sizing: border-box; min-width: 0; min-height: 36px; max-width: calc(100% - 6px); overflow-wrap: anywhere; word-break: normal; margin: 4px 6px 4px 0; padding: 7px 9px; white-space: normal; border: 1px solid var(--control-border); border-radius: 6px; background: var(--selected); color: var(--text); }
 .group-metadata-panel button:disabled { opacity: .5; }
-.group-metadata-panel :is(input:not([type=checkbox]),textarea) { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--control-border); border-radius: 5px; background: var(--control-bg); color: var(--text); padding: 8px; }
-.group-metadata-panel input:not([type=checkbox]) { min-height: 36px; }
+.group-metadata-panel :is(input:not([type=checkbox]),textarea,select) { min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--control-border); border-radius: 5px; background: var(--control-bg); color: var(--text); padding: 8px; }
+.group-metadata-panel :is(input:not([type=checkbox]),select) { min-height: 36px; }
 .group-metadata-panel textarea { display: block; min-height: 100px; resize: vertical; }
 .group-metadata-panel fieldset { min-width: 0; margin: 14px 0; border: 1px solid var(--border); border-radius: 6px; padding: 9px; }
 .group-metadata-panel legend { max-width: 100%; }
@@ -16,5 +16,5 @@
 .group-metadata-panel .group-new-intent { display: flex; align-items: flex-start; gap: 8px; }
 .group-new-intent input { flex: none; width: 18px; height: 18px; accent-color: var(--accent-text); }
 .group-metadata-receipts > div { border-left: 2px solid var(--border); margin: 10px 0; padding-left: 8px; }
-.group-metadata-panel :is(button,input,textarea):focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+.group-metadata-panel :is(button,input,textarea,select):focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 @media (max-width: 600px) { .group-metadata-panel { padding: 12px; } .group-metadata-panel button { min-height: 44px; } .group-metadata-panel fieldset button,.group-metadata-review button { display: block; width: 100%; max-width: 100%; margin-right: 0; } }

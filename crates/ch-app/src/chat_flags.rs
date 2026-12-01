@@ -163,8 +163,16 @@ struct State {
     closed: bool,
     proofs: BTreeMap<String, Proof>,
     metadata:BTreeMap<String,group_metadata::Proof>,
+    slow_mode:BTreeMap<String,group_slow_mode::Proof>,
     accounts:BTreeSet<String>,
     tasks: Vec<Task>,
+}
+
+impl State {
+    fn prune_group_proofs(&mut self) {
+        self.metadata.retain(|_,proof|proof.retained());
+        self.slow_mode.retain(|_,proof|proof.retained());
+    }
 }
 
 pub(crate) struct Service {
@@ -203,6 +211,7 @@ impl Service {
         s.closed = true;
         s.proofs.clear();
         s.metadata.clear();
+        s.slow_mode.clear();
         for task in &s.tasks {
             task.cancel.cancel();
         }
@@ -220,6 +229,7 @@ impl Service {
         if state.accounts.contains(account) {return Err(Failure::Conflict);}
         let value=admit(&mut state)?;
         state.metadata.retain(|_,proof|proof.account()!=account);
+        state.slow_mode.retain(|_,proof|proof.account()!=account);
         state.accounts.insert(account.into());
         Ok((Arc::new(AccountGuard {service:self.clone(),account:account.into()}),value))
     }
@@ -493,3 +503,6 @@ mod tests;
 #[path="group_metadata.rs"]
 mod group_metadata;
 pub(crate) use group_metadata::Change as GroupMetadataChange;
+
+#[path="group_slow_mode.rs"]
+mod group_slow_mode;

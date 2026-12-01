@@ -10,12 +10,12 @@ from contact_hub_sdk.registry import METHODS
 from telethon import errors as tg, functions, types as tl, utils
 
 from .mapping import archive_state, identifier, peer_id, resolve_chat
-from . import group_metadata
+from . import group_metadata, group_slow_mode
 from .session import translated
 
 _UPDATES = (tl.Updates, tl.UpdatesCombined, tl.UpdatesTooLong, tl.UpdateShort,
             tl.UpdateShortMessage, tl.UpdateShortChatMessage, tl.UpdateShortSentMessage)
-_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit")
+_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.slow_mode")
 
 
 def invalidate(account):
@@ -61,6 +61,8 @@ def validate(p, method):
             mute_end(p.mute_until)
     elif method in group_metadata.METHODS:
         group_metadata.validate(p, method)
+    elif method == group_slow_mode.METHOD:
+        group_slow_mode.validate(p)
 
 
 class Guard:
@@ -145,12 +147,13 @@ async def perform(guard, pool, p, method):
                     result = await set_flags(guard.account, guard, p)
                 elif method in group_metadata.METHODS:
                     result = await group_metadata.execute(guard, p, method)
+                elif method == group_slow_mode.METHOD:
+                    result = await group_slow_mode.execute(guard, p)
                 else:
                     result = await set_auto_delete(guard.account, guard, p)
                 await guard.identity()
-                if method == "chats.get" and guard.state.get("group_issue") is not None:
-                    guard.work["group_view"] = {"snapshot": guard.state["group_issue"], "me": guard.work["me"], "self_key": guard.work["self_key"],
-                                                "expires": guard.state["started"] + 60}
+                if method == "chats.get":
+                    result = publish_views(guard, result)
                 return result
     except (Exception, asyncio.CancelledError) as exc:
         error = translated(exc) if isinstance(exc, Exception) else rpc.Cancelled()
@@ -161,11 +164,38 @@ async def perform(guard, pool, p, method):
         pool["accounts"].discard(guard.account.id)
 
 
+def publish_views(guard, result):
+    # The two original proof families share one bounded plugin-wide capacity.
+    # Expired observations are not live; never evict a live sibling to admit one.
+    now = monotonic()
+    count = sum(view is not None and view["expires"] > now
+                for account in guard.plugin.accounts.values()
+                for work in [account.data.get("chat_settings_work", {})]
+                for view in (work.get("group_view"), work.get("slow_view")))
+    conversation = result.conversation
+    ext = copy.deepcopy(conversation.ext or {})
+    namespace = ext.get("telegram", {})
+    for key, issue, fields in (("group_view", "group_issue", ("can_edit_title", "can_edit_about")),
+                               ("slow_view", "slow_issue", ("can_set",))):
+        meta = namespace.get("group_metadata" if key == "group_view" else "group_slow_mode")
+        snapshot = guard.state.get(issue)
+        eligible = meta is not None and (key == "group_view" or any(meta.get(field) is True for field in fields))
+        if eligible and snapshot is not None and count < 64 and guard.state["started"] + 60 > now:
+            guard.work[key] = {"snapshot": snapshot, "me": guard.work["me"], "self_key": guard.work["self_key"],
+                               "expires": guard.state["started"] + 60}
+            count += 1
+        elif meta is not None:
+            for field in fields:
+                meta[field] = False
+    return dto.ChatsGetResult(conversation=replace(conversation, ext=ext))
+
+
 async def invoke(plugin, account, client, p, method):
     if p.account_id != account.id:
         raise rpc.InvalidParams(field="account_id")
     validate(p, method)  # Every combination is checked before any constituent write.
-    required = (["chat.get", "group.edit"] if method in group_metadata.METHODS else
+    required = (["chat.get", "group.slow_mode"] if method == group_slow_mode.METHOD else
+                ["chat.get", "group.edit"] if method in group_metadata.METHODS else
                 ["chat.get" if method == "chats.get" else "auto_delete" if method == "chats.set_auto_delete" else "chat.flags"])
     if method == "chats.set_flags":
         required += [cap for field, cap in (("pinned", "chat.pin"), ("marked_unread", "chat.mark_unread"),
@@ -181,7 +211,7 @@ async def invoke(plugin, account, client, p, method):
     if (work is None or work["client"] is not client or work["caps"] is not plugin.capabilities
             or work["cap_values"] != values or work["version"] != plugin.core_api_version):
         work = {"client": client, "caps": plugin.capabilities, "cap_values": values, "me": None, "self_key": None,
-                "version": copy.deepcopy(plugin.core_api_version), "group_view": None}
+                "version": copy.deepcopy(plugin.core_api_version), "group_view": None, "slow_view": None}
         account.data["chat_settings_work"] = work
     started = monotonic()
     state = {"cancelled": False, "dispatched": False, "acknowledged": False, "rejected": False,
@@ -189,8 +219,11 @@ async def invoke(plugin, account, client, p, method):
     guard = Guard(plugin, account, client, work, state, required)
     guard.check()
     state["group_view"], work["group_view"] = work["group_view"], None
+    state["slow_view"], work["slow_view"] = work["slow_view"], None
     if method in group_metadata.METHODS and state["group_view"] is not None:
         state["deadline"] = min(state["deadline"], state["group_view"]["expires"])
+    if method == group_slow_mode.METHOD and state["slow_view"] is not None:
+        state["deadline"] = min(state["deadline"], state["slow_view"]["expires"])
     pool["accounts"].add(account.id)
     owned = account.data.setdefault("chat_settings_tasks", set())
     try:
@@ -350,6 +383,17 @@ async def get(client, chat_id):
                 "can_edit_about": snapshot.can_edit and allowed}
             conversation = replace(conversation, title=snapshot.title, about=snapshot.about, ext=ext)
             client.state["group_issue"] = snapshot
+            try:
+                slow = group_slow_mode.observe(snapshot)
+                allowed = bool(group_slow_mode.choices(client.plugin.capabilities.get("group.slow_mode")))
+                ext = copy.deepcopy(conversation.ext)
+                ext["telegram"]["group_slow_mode"] = {"kind": "supergroup", "can_set": slow.can_set and allowed}
+                conversation = replace(conversation, slow_mode_seconds=slow.seconds, ext=ext)
+                if allowed and slow.can_set:
+                    client.state["slow_issue"] = slow
+            except Exception:
+                # Malformed interval/slow flag never erases independent metadata.
+                client.check()
         except Exception:
             # A failed subread grants no metadata proof and cannot erase the
             # independently observed dialog/settings fields or invent empty about.

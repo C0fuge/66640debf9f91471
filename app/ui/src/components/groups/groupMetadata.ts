@@ -1,4 +1,5 @@
 import type { AccountSummary,ChatSummary,CoreClient,GroupMetadataView,PluginSummary,ThreadKey } from "../../core";
+import { groupActionLedger,type GroupActionReceipt } from "./groupActionLedger";
 import { isObject } from "../../core/adapters/client";
 import { chatSettingsWork } from "../chatSettingsWork";
 import { outcomeUnknown } from "../thread/actions";
@@ -29,26 +30,15 @@ export function groupMetadataAccess(client:CoreClient,account:AccountSummary|nul
 }
 export type MetadataAccess=ReturnType<typeof groupMetadataAccess>;
 export type MetadataAction={field:MetadataField;value:string;newIntent:boolean};
-export type MetadataReceipt={id:number;thread:ThreadKey;field:MetadataField;value:string;targetLabel:string;phase:"pending"|"acknowledged"|"refused"|"unknown";notice:string};
-type Draft={title?:string;about?:string};
-const ledgers=new WeakMap<CoreClient,ReturnType<typeof createLedger>>();
-function createLedger(){
-  const receipts:MetadataReceipt[]=[],drafts=new Map<string,Draft>(),listeners=new Set<()=>void>();let serial=0;
-  const settled=(value:MetadataReceipt)=>value.phase==="acknowledged"||value.phase==="refused";
-  return {receipts,drafts,listeners,notify:()=>listeners.forEach(listener=>listener()),capacityBlocked:()=>receipts.length>=64&&!receipts.some(settled),
-    admit(receipt:Omit<MetadataReceipt,"id">){
-      if(receipts.length>=64){const index=receipts.findIndex(settled);if(index<0)return null;receipts.splice(index,1);}
-      const value={...receipt,id:++serial};receipts.push(value);return value;
-    }};
-}
-export function groupMetadataLedger(client:CoreClient){let ledger=ledgers.get(client);if(!ledger){ledger=createLedger();ledgers.set(client,ledger);}return ledger;}
+export type MetadataReceipt=Extract<GroupActionReceipt,{field:MetadataField}>;
+export const groupMetadataLedger=groupActionLedger;
 export function groupMetadataSession(client:CoreClient,thread:ThreadKey,targetLabel:string,access:()=>MetadataAccess){
   thread={...thread};
   const ledger=groupMetadataLedger(client),work=chatSettingsWork(client),key=threadId(thread),listeners=new Set<()=>void>();
   let view:GroupMetadataView|null=null,stale=true,reading=false,notice="",mounted=false,epoch=0,lifecycle=0,expires=0,timer:ReturnType<typeof setTimeout>|undefined;
   let stopView=()=>{},stopWork=()=>{};
   const changed=()=>listeners.forEach(listener=>listener());
-  const currentReceipts=()=>ledger.receipts.filter(receipt=>threadId(receipt.thread)===key);
+  const currentReceipts=()=>ledger.receipts.filter((receipt):receipt is MetadataReceipt=>receipt.field!=="slowMode"&&threadId(receipt.thread)===key);
   const busy=()=>work.busy(thread.accountId)||ledger.receipts.some(receipt=>receipt.thread.accountId===thread.accountId&&receipt.phase==="pending");
   const unknown=(field:MetadataField)=>currentReceipts().some(receipt=>receipt.field===field&&receipt.phase==="unknown");
   function invalidate(lostIdentity=false){if(lostIdentity)++lifecycle;++epoch;stale=true;clearTimeout(timer);changed();}

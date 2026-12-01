@@ -281,6 +281,8 @@ pub(crate) enum Request {
     DeleteMessages { thread: Thread, message_ids: Vec<String>, revoke: bool },
     PinMessage { thread: Thread, message_id: String, silent: bool },
     UnpinMessage { thread: Thread, message_id: String },
+    ReadGroupSlowMode {thread:Thread},
+    SetGroupSlowMode {thread:Thread,context:String,seconds:u64},
     ReadGroupMetadata {thread:Thread},
     SetGroupTitle {thread:Thread,context:String,title:String},
     SetGroupAbout {thread:Thread,context:String,about:String},

@@ -6,8 +6,8 @@ use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
 const READ_TEXT:usize=32*1024;
-fn bounded(raw:&Value,budget:usize)->Result<()> {if serde_json::to_vec(raw).map_err(|_|Failure::Internal)?.len()>budget {return Err(Failure::Unsupported);}Ok(())}
-fn scope(thread:&Thread)->bool {is_valid_id(&thread.account_id)&&is_valid_id(&thread.chat_id)&&!thread.chat_id.starts_with("local:")&&thread.topic_id.is_none()}
+pub(super) fn bounded(raw:&Value,budget:usize)->Result<()> {if serde_json::to_vec(raw).map_err(|_|Failure::Internal)?.len()>budget {return Err(Failure::Unsupported);}Ok(())}
+pub(super) fn scope(thread:&Thread)->bool {is_valid_id(&thread.account_id)&&is_valid_id(&thread.chat_id)&&!thread.chat_id.starts_with("local:")&&thread.topic_id.is_none()}
 fn text(value:&str,limit:usize,nonblank:bool)->bool {!value.contains('\0')&&value.encode_utf16().count()<=limit&&(!nonblank||!value.trim().is_empty())}
 #[derive(Clone,Deserialize,serde::Serialize)]
 enum Kind {#[serde(rename="basicGroup")] BasicGroup,#[serde(rename="supergroup")] Supergroup,#[serde(rename="broadcast")] Broadcast}
@@ -26,15 +26,15 @@ impl Observation {
     }
 }
 #[derive(Clone)]
-struct Original {target:Arc<Target>,me:Contact,handshake:String}
+pub(super) struct Original {pub(super) target:Arc<Target>,me:Contact,handshake:String}
 impl Original {
-    fn capture(core:&Core,target:Arc<Target>)->Result<Self> {
+    pub(super) fn capture(core:&Core,target:Arc<Target>)->Result<Self> {
         if !matches!(target.row.kind.as_str(),"group"|"channel") {return Err(Failure::Unsupported);}
         let me=core.host().account(&target.owner.plugin_id,&target.owner.account_id).and_then(|row|row.me).filter(|me|is_valid_id(&me.id)).ok_or(Failure::Unavailable)?;
         let handshake=match core.host().plugin_state(&target.owner.plugin_id) {Some(PluginState::Running {api_version,..})=>api_version,_=>return Err(Failure::Unavailable)};
         let value=Self {target,me,handshake};value.live(core)?;Ok(value)
     }
-    fn live(&self,core:&Core)->Result<()> {
+    pub(super) fn live(&self,core:&Core)->Result<()> {
         self.target.live(core)?;
         let row=core.host().account(&self.target.owner.plugin_id,&self.target.owner.account_id).ok_or(Failure::Unavailable)?;
         if row.phase!=AccountPhase::Running||row.state!=AccountState::Connected||row.reconnecting||row.me.as_ref()!=Some(&self.me) {return Err(Failure::Conflict);}
@@ -44,7 +44,10 @@ impl Original {
 }
 #[derive(Clone)]
 pub(super) struct Proof {original:Original,observed:Observation,expires:Instant}
-impl Proof {pub(super) fn account(&self)->&str {&self.original.target.thread.account_id}}
+impl Proof {
+    pub(super) fn account(&self)->&str {&self.original.target.thread.account_id}
+    pub(super) fn retained(&self)->bool {self.expires>Instant::now()&&!self.original.target.original.is_revoked()&&!self.original.target.run.is_cancelled()}
+}
 pub(crate) enum Change {Title(String),About(String)}
 impl Change {
     fn validate(&self)->Result<()> {let valid=match self {Self::Title(v)=>text(v,128,true),Self::About(v)=>text(v,255,false)};if valid {Ok(())}else{Err(Failure::Invalid)}}
@@ -52,7 +55,7 @@ impl Change {
     fn method(&self)->&'static str {match self {Self::Title(_)=>"group.edit_title",Self::About(_)=>"group.edit_about"}}
     fn params(&self,thread:&Thread)->Value {match self {Self::Title(v)=>json!({"account_id":thread.account_id,"chat_id":thread.chat_id,"title":v}),Self::About(v)=>json!({"account_id":thread.account_id,"chat_id":thread.chat_id,"about":v})}}
 }
-fn definite(error:&HostError)->bool {
+pub(super) fn definite(error:&HostError)->bool {
     match error {
         HostError::Rpc(error)=>{
             if error.data.as_ref().is_some_and(|data|data.reason.as_deref()==Some("outcome_unknown")||data.extra.get("outcome").and_then(Value::as_str)==Some("unknown")
@@ -70,10 +73,10 @@ impl Job {
 impl Service {
     fn metadata_review(&self,job:&Job,obs:Option<Observation>)->Result<Value> {
         let mut state=self.state();if state.closed||job.expires<=Instant::now() {return Err(Failure::Unavailable);}
-        state.metadata.retain(|_,proof|proof.expires>Instant::now()&&!proof.original.target.original.is_revoked()&&!proof.original.target.run.is_cancelled());
+        state.prune_group_proofs();
         let supported=job.original.target.caps.has("group.edit");let can_title=supported&&obs.as_ref().is_some_and(|obs|obs.metadata.can_edit_title);let can_about=supported&&obs.as_ref().is_some_and(|obs|obs.metadata.can_edit_about);
-        let context=if (can_title||can_about)&&state.metadata.len()<LIMIT {
-            let id=token().map_err(|_|Failure::Internal)?;if state.metadata.contains_key(&id) {return Err(Failure::Internal);}
+        let context=if (can_title||can_about)&&state.metadata.len()+state.slow_mode.len()<LIMIT {
+            let id=token().map_err(|_|Failure::Internal)?;if state.metadata.contains_key(&id)||state.slow_mode.contains_key(&id) {return Err(Failure::Internal);}
             state.metadata.insert(id.clone(),Proof {original:job.original.clone(),observed:obs.as_ref().ok_or(Failure::Internal)?.clone(),expires:job.expires});Some(id)
         }else{None};
         let issued=context.is_some();

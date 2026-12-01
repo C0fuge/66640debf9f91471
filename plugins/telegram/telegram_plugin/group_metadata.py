@@ -64,12 +64,12 @@ def family(value, prototype):
         raise fail()
 
 
-def envelope(value):
+def envelope(value, reserve=0):
     try:
         size = len(bytes(value))
     except (TypeError, ValueError, UnicodeError, OverflowError, AttributeError):
         raise fail() from None
-    if size > MAX_BYTES:
+    if size + reserve > MAX_BYTES:
         raise fail()
 
 
@@ -163,7 +163,17 @@ async def observe(guard, peer, chat_id):
     raw = matches[0]
     kind, can_edit, identity = entity(raw, peer)
     title, about = text(raw.title), text(result.full_chat.about)
-    envelope(result)
+    bounded = result
+    reserve = 0
+    if type(result.full_chat) is tl.ChannelFull:
+        interval = result.full_chat.slowmode_seconds
+        if interval is not None and (type(interval) is not int or not 0 <= interval < 2**31):
+            # Slow-mode field failure is isolated from valid title/about. Reserve
+            # its maximum encoded width while checking the remaining envelope.
+            bounded = copy.deepcopy(result)
+            bounded.full_chat.slowmode_seconds = None
+            reserve = 4
+    envelope(bounded, reserve)
     guard.check()
     return Snapshot(copy.deepcopy(peer), copy.deepcopy(raw), copy.deepcopy(result.full_chat), title, about, kind, can_edit, identity)
 

@@ -10,6 +10,7 @@ READ = functions.messages.GetPeerDialogsRequest
 FULL = (functions.messages.GetFullChatRequest, functions.channels.GetFullChannelRequest)
 TITLE = (functions.messages.EditChatTitleRequest, functions.channels.EditTitleRequest)
 ABOUT = functions.messages.EditChatAboutRequest
+SLOW = functions.channels.ToggleSlowModeRequest
 NOTIFY = functions.account.GetNotifySettingsRequest
 
 
@@ -67,10 +68,15 @@ class Native:
         if type(request) is functions.messages.ToggleDialogPinRequest:
             self.pinned = request.pinned is True
             return True
-        assert type(request) in TITLE or type(request) is ABOUT
+        assert type(request) in TITLE or type(request) in (ABOUT, SLOW)
         if self.reject is not None:
             raise self.reject
-        if type(request) in TITLE:
+        if type(request) is SLOW:
+            assert self.kind == "supergroup" and request.channel == tl.InputChannel(8, 1)
+            self.full.slowmode_seconds = request.seconds or None
+            self.entity.slowmode_enabled = request.seconds != 0
+            reply = codec(tl.Updates([tl.UpdateChannel(8)], [], [copy.deepcopy(self.entity)], NOW, 1))
+        elif type(request) in TITLE:
             if self.kind == "basicGroup": assert type(request) is functions.messages.EditChatTitleRequest and request.chat_id == 8
             else: assert type(request) is functions.channels.EditTitleRequest and request.channel == tl.InputChannel(8, 1)
             self.entity.title = request.title
@@ -96,6 +102,6 @@ class GroupMetadataStub(Stub):
         return await super().get_input_entity(peer)
 
     async def __call__(self, request):
-        if type(request) in (READ, NOTIFY, *FULL, *TITLE, ABOUT, functions.messages.ToggleDialogPinRequest):
+        if type(request) in (READ, NOTIFY, *FULL, *TITLE, ABOUT, SLOW, functions.messages.ToggleDialogPinRequest):
             return await self.group_metadata(request)
         return await super().__call__(request)

@@ -25,6 +25,8 @@ function chat(accountId: string): ChatSummary {
 }
 const unused = async () => { throw { code: "unsupported" }; };
 const client: CoreClient = {
+  readGroupSlowMode: async () => { throw Error("Unexpected slow mode read"); },
+  setGroupSlowMode: async () => { throw Error("Unexpected slow mode write"); },
   readGroupMetadata: async () => { throw Error("Unexpected group metadata read"); },
   setGroupTitle: async () => { throw Error("Unexpected group title change"); },
   setGroupAbout: async () => { throw Error("Unexpected group description change"); },
