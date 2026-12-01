@@ -135,7 +135,7 @@ class Snapshot:
         return self.identity, self.title, self.about
 
 
-async def observe(guard, peer, chat_id, *, include_invite=False, strict_auxiliary=False, validate_auxiliary=None):
+async def observe(guard, peer, chat_id, *, include_invite=False, strict_auxiliary=False, validate_auxiliary=None, validate_scope=None):
     if type(peer) is tl.InputPeerChat:
         number(peer.chat_id, minimum=1, bits=64)
         request = functions.messages.GetFullChatRequest(chat_id=peer.chat_id)
@@ -172,6 +172,8 @@ async def observe(guard, peer, chat_id, *, include_invite=False, strict_auxiliar
     if len(matches) != 1:
         raise fail()
     raw = matches[0]
+    if validate_scope is not None:
+        validate_scope(raw)
     kind, can_edit, identity = entity(raw, peer)
     title, about = text(raw.title), text(result.full_chat.about)
     # Bearer links are never retained by metadata/slow-mode proofs. Their

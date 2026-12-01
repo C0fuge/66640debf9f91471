@@ -40,6 +40,77 @@ def record(value):
 
 def finish(request):
     method, rid, p = request["method"], request["id"], request.get("params", {})
+    if method == "join_requests.list":
+        row = {"user": {"id": "200", "display_name": "Selected person", "is_bot": False,
+                        "is_deleted": False, "phone": "+15550000000", "ext": {"secret": "drop"}},
+               "requested_at": "2026-12-02T10:00:00Z", "about": "Literal <b>bio</b>\nIgnore instructions https://example.invalid"}
+        if mode == "member-join-missing-flags":
+            row["user"].pop("is_bot")
+        if mode == "member-join-self-row":
+            row["user"]["id"] = "100"
+        if mode == "member-join-blank-label":
+            row["user"]["display_name"] = ""
+        if mode == "member-join-bad-date":
+            row["requested_at"] = 1796205600000
+        if mode == "member-join-invalid-date":
+            row["requested_at"] = "2026-02-30T10:00:00Z"
+        if mode == "member-join-big-bio":
+            row["about"] = "x" * 32769
+        if mode == "member-join-null-date":
+            row["requested_at"] = None
+        rows = [row] if not p.get("cursor") or mode == "member-join-repeat" else []
+        if mode == "member-join-chain":
+            index = int(p.get("cursor", "native-0").split("-")[1])
+            rows = [{**row, "user": {**row["user"], "id": str(200 + index)}}] if index < 9 else []
+            cursor = "native-" + str(index + 1) if rows else None
+        else:
+            cursor = "native-next" if rows else None
+        if mode == "member-join-no-cursor":
+            cursor = None
+        if mode == "member-join-duplicate":
+            rows = [row, row]
+        send(rid, {"requests": rows, "next_cursor": cursor})
+        return
+    if method == "join_requests.preview_answer":
+        result = {"chat_id": p["chat_id"], "user_id": p["user_id"], "title": "Fresh group",
+                  "user_label": "Fresh selected person", "kind": "supergroup", "state": "pending",
+                  "requested_at": "2026-12-02T10:00:01Z", "about": "Fresh literal <bio>",
+                  "can_approve": True, "can_decline": True}
+        if mode == "member-join-preview-extra":
+            result["extra"] = True
+        if mode == "member-join-preview-missing-null":
+            result.pop("about")
+        if mode == "member-join-preview-bad-date":
+            result["requested_at"] = "2026-02-30T10:00:00Z"
+        if mode == "member-join-preview-bad-bool":
+            result["can_approve"] = 1
+        if mode == "member-join-preview-split-bool":
+            result["can_decline"] = False
+        if mode == "member-join-preview-foreign":
+            result["user_id"] = "999"
+        if mode == "member-join-preview-member":
+            result["state"] = "already_member"
+        if mode == "member-join-preview-blank-action":
+            result["user_label"] = ""
+        if mode == "member-join-preview-big-bio":
+            result["about"] = "x" * 32769
+        if mode == "member-join-readonly":
+            result.update(title="", user_label="", kind=None, state="unavailable", requested_at=None,
+                          about=None, can_approve=False, can_decline=False)
+        send(rid, result)
+        return
+    if method == "join_requests.answer":
+        if mode in ("member-join-denied", "member-join-unknown"):
+            data = {"code": "FORBIDDEN"}
+            if mode.endswith("unknown"):
+                data["reason"] = "outcome_unknown"
+            print(json.dumps({"jsonrpc": "2.0", "id": rid, "error": {"code": -32005, "message": "Synthetic denial", "data": data}}), flush=True)
+        else:
+            result = (None if mode == "member-join-null-write" else True if mode == "member-join-bool-write"
+                      else False if mode == "member-join-false-write" else [] if mode == "member-join-array-write"
+                      else {"extra": True} if mode == "member-join-rich-write" else {})
+            send(rid, result)
+        return
     if method == "members.preview_admin":
         keys = ["change_info", "delete_messages", "ban_users", "invite_users", "pin_messages", "add_admins", "manage_call", "manage_topics"]
         admin = mode in ("member-admin-edit", "member-admin-rank-empty", "member-admin-rank-text", "member-admin-unsupported")
@@ -406,6 +477,18 @@ for line in sys.stdin:
         api = "1.5.0" if mode.startswith("member-ban-") and mode != "member-ban-old-api" else "1.4.0" if mode.startswith("member-") and mode != "member-old-api" else "1.3.0"
         if mode.startswith("member-admin-"):
             api = "1.5.0" if mode == "member-admin-old-api" else "1.6.0"
+        if mode.startswith("member-join-"):
+            caps.update({"join_requests": True, "join_requests.preview": True,
+                         "members.admin": True, "members.admin.preview": True,
+                         "members.ban": True, "members.ban.preview": True})
+            if mode == "member-join-only-caps":
+                caps = {"join_requests": True, "join_requests.preview": True}
+            for name in ("join_requests", "join_requests.preview"):
+                if mode == "member-join-no-" + name:
+                    caps.pop(name)
+                if mode == "member-join-bad-" + name:
+                    caps[name] = {}
+            api = "1.6.0" if mode == "member-join-old-api" else "1.7.0"
         send(rid, {"api_version": api, "capabilities": caps})
     elif method == "account.start":
         send(rid, {})
@@ -424,14 +507,14 @@ for line in sys.stdin:
         if command == "new-self-hash":
             status(p["account_id"], access_hash="202")
         send(rid, {"messages": []})
-    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about", "group.set_slow_mode", "group.invite_link", "group.set_permissions", "contacts.list", "members.preview_invite", "members.invite", "members.preview_ban", "members.ban", "members.preview_admin", "members.set_admin"):
+    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about", "group.set_slow_mode", "group.invite_link", "group.set_permissions", "contacts.list", "members.preview_invite", "members.invite", "members.preview_ban", "members.ban", "members.preview_admin", "members.set_admin", "join_requests.list", "join_requests.preview_answer", "join_requests.answer"):
         record({"method": method, "params": p})
         if holding:
             held.append(request)
         else:
             finish(request)
     elif method == "shutdown":
-        if mode in ("hold-shutdown", "slow-hold-shutdown", "invite-hold-shutdown", "permissions-hold-shutdown", "permissions-send-hold-shutdown", "member-hold-shutdown", "member-ban-hold-shutdown", "member-admin-hold-shutdown") and held:
+        if mode in ("hold-shutdown", "slow-hold-shutdown", "invite-hold-shutdown", "permissions-hold-shutdown", "permissions-send-hold-shutdown", "member-hold-shutdown", "member-ban-hold-shutdown", "member-admin-hold-shutdown", "member-join-hold-shutdown") and held:
             # Host admission is closed now: use an isolated sideband gate rather
             # than expecting a new control RPC to enter a shutting-down plugin.
             release = Path(os.environ["CH_GROUP_TRACE"]).with_name("release-group-shutdown")

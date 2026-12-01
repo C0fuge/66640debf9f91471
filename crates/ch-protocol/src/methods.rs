@@ -968,6 +968,51 @@ pub struct JoinRequestsListResult {
     pub next_cursor: Option<Cursor>,
 }
 
+/// API1.7 pure selected-pair read. Registration grants no answer authority.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JoinRequestsPreviewAnswerParams {
+    pub account_id: AccountId,
+    pub chat_id: Id,
+    pub user_id: Id,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JoinRequestsPreviewAnswerKind {
+    #[serde(rename = "supergroup")]
+    Supergroup,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinRequestsPreviewAnswerState {
+    Pending,
+    AlreadyMember,
+    Unavailable,
+}
+
+/// All ten fields required; five nullable observations retain explicit null.
+/// The action booleans are observations, never native/App answer authority.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JoinRequestsPreviewAnswerResult {
+    pub chat_id: Id,
+    pub user_id: Id,
+    #[serde(deserialize_with = "preview_required_nullable")]
+    pub title: Option<String>,
+    #[serde(deserialize_with = "preview_required_nullable")]
+    pub user_label: Option<String>,
+    #[serde(deserialize_with = "preview_required_nullable")]
+    pub kind: Option<JoinRequestsPreviewAnswerKind>,
+    pub state: JoinRequestsPreviewAnswerState,
+    #[serde(deserialize_with = "preview_required_nullable")]
+    pub requested_at: Option<Timestamp>,
+    #[serde(deserialize_with = "preview_required_nullable")]
+    pub about: Option<String>,
+    pub can_approve: bool,
+    pub can_decline: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct JoinRequestsAnswerParams {
     pub account_id: AccountId,

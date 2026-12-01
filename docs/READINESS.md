@@ -4,18 +4,29 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `eec36ef`, public
-`6dbf972eb33d4ecad3c9cf5f4cd68dd276b17649`,
-[Verify46730722125](https://github.com/C0fuge/66640debf9f91471/actions/runs/46730722125).
+Latest verified production source: `83eb646`, public
+`eb76fe01cb10493da18ab946f5cd814925bbad83`,
+[Verify46751386437](https://github.com/C0fuge/66640debf9f91471/actions/runs/46751386437).
 Both required jobs passed compact evidence checks, including regular mode755
-ELF64 binaries: contact-hub 105614040 bytes and ch 22207600 bytes. All 896
+ELF64 binaries: contact-hub 106461760 bytes and ch 22210728 bytes. All 912
 committed build sources, modes and inventory matched the staged merge before
-promotion status documentation updates. UI488 / SDK196 / fake9 / MAX278 /
-Telegram2497 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
-native WebKit VP9 alpha gates passed. New English desktop and EN/RU375 ban
-captures were inspected once; the final change affected only a browser scenario.
+promotion status documentation updates. UI504 / SDK277 / fake9 / MAX278 /
+Telegram3005 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
+native WebKit VP9 alpha gates passed. First new EN desktop and EN/RU375 admin
+review captures were inspected once; final deltas affected only typing/tests.
 
-App102/nativeTelegram89/122 (33 pending), API1.5/schema15 adds a pure original
+App104/nativeTelegram91/123 (32 pending), API1.6/schema15 adds pure selected-user
+administrator preview, explicit promotion with base administrator access, fixed
+eight-rights editing and rank-absent demotion in whole private unlinked ordinary
+supergroups/forum parents. Received whole-mask provenance, exact original self/
+target/role/rank/ceiling, one-use evidence, shared seven-family capacity and actual
+job lifetime remain required. Strict participant-transition acknowledgement and
+fresh targeted readback confirm success; uncertain effects are never retried or
+repaired. Existing rank is preserved literally; unsupported profiles stay read-only.
+There is no ownership transfer, arbitrary map/rank editor, server CAS or promise
+against a concurrent administrator write. Real-account behavior remains unverified.
+
+The previously verified App102/nativeTelegram89/122 (33 pending), API1.5/schema15 adds a pure original
 member/group pair preview and explicitly reviewed permanent ban or pure permanent
 unban in whole private unlinked ordinary supergroups, including forum parents.
 Exact original identity, current-self authority, target role and received mask/date,
@@ -74,15 +85,6 @@ timeout-only diagnostics preserve the original wait and success conditions;
 scheduled fixture seeds use one canonical-writer transaction. Counts are not
 readiness percentages. The 04:00 MSK quota check reported 7% weekly use, below
 the owner's 40% stop threshold.
-
-Candidate App100/nativeTelegram87/121 adds explicit one-contact group invitation
-with a pure API1.4 pair preview, separate review and typed result/membership
-readback. Database schema15 is unchanged. The new optional preview capability
-keeps older peer features available. Source reviews are closed; full cloud
-verification and new UI capture inspection remain pending. Only ordinary existing
-contacts and supported basic/private unlinked supergroups are included; no real
-invitation or broader member-management readiness is claimed. This candidate
-does not change the verified baseline above.
 
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 

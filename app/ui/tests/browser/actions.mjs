@@ -1,3 +1,4 @@
+import { checkGroupJoinRequests } from "./groupJoinRequestsChecks.mjs";
 import { checkGroupMemberAdmin } from "./groupMemberAdminChecks.mjs";
 import { checkGroupMemberBan } from "./groupMemberBanChecks.mjs";
 import { checkGroupMemberInvite } from "./groupMemberInviteChecks.mjs";
@@ -774,6 +775,7 @@ try {
   await checkGroupMemberInvite({page,screenshotDir,chooseTopic});
   await checkGroupMemberBan({page,screenshotDir,chooseTopic});
   await checkGroupMemberAdmin({page,screenshotDir,chooseTopic});
+  await checkGroupJoinRequests({page,screenshotDir,chooseTopic});
   await checkStickerPreviews({page,screenshotDir,chooseTopic});
   await checkStickerSends({page,screenshotDir,chooseTopic});
   await checkStickerPacks({page,screenshotDir,chooseTopic});

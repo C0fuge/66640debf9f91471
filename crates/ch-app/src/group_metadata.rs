@@ -35,8 +35,12 @@ impl Original {
     pub(super) fn capture_member_ban(core:&Core,target:Arc<Target>)->Result<Self> {
         Self::capture_with_chat_get(core,target,false)
     }
-    // The API1.6 admin pair is the only additional chats.get-independent capture.
+    // The API1.6 admin pair supplies its own observation.
     pub(super) fn capture_member_admin(core:&Core,target:Arc<Target>)->Result<Self> {
+        Self::capture_with_chat_get(core,target,false)
+    }
+    // API1.7 join-request list/pair supply their own observations.
+    pub(super) fn capture_join_requests(core:&Core,target:Arc<Target>)->Result<Self> {
         Self::capture_with_chat_get(core,target,false)
     }
     fn capture_with_chat_get(core:&Core,target:Arc<Target>,requires_chat_get:bool)->Result<Self> {

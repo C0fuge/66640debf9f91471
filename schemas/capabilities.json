@@ -95,6 +95,7 @@
         "members.invite",
         "members.invite.preview",
         "join_requests",
+        "join_requests.preview",
         "lookup.username",
         "lookup.phone",
         "contacts.list",
@@ -256,6 +257,7 @@
     "Capabilities": {
       "type": "object",
       "properties": {
+        "join_requests.preview": { "type": "boolean", "description": "API1.7 pure selected-pair preview; also requires join_requests. No answer authority." },
         "members.admin.preview": { "type": "boolean", "description": "API1.6 pure pair preview; also requires members and members.admin. No mutation authority." },
         "members.ban.preview": { "type": "boolean", "description": "API1.5 pure pair preview; also requires members and members.ban. No mutation authority." },
         "members.invite.preview": { "type": "boolean", "description": "API1.4 pure pair preview; also requires members and members.invite. No mutation authority." },

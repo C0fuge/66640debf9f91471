@@ -4,7 +4,7 @@ import copy
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, bot_replies, chat_flags, group_member_invite, group_member_ban, group_member_admin, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, bot_replies, chat_flags, group_member_invite, group_member_ban, group_member_admin, join_requests, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -53,6 +53,10 @@ class TelegramPlugin(Plugin):
         # actual cores cannot enter native matching handlers through dispatch.
         self.capabilities = {key: value for key, value in self.capabilities.items()
                              if key not in ("folders", "folders.matching", "folders.manage", "folders.edit", "folders.rules")}
+        for key in join_requests.CAPS:
+            self.capabilities.pop(key, None)
+        if join_requests.version_supported(self):
+            self.capabilities.update(dict.fromkeys(join_requests.CAPS, True))
         self.capabilities.pop("members.admin", None)
         self.capabilities.pop("members.admin.preview", None)
         if self.capabilities.get("members") is True and group_member_admin.version_supported(self):
@@ -542,6 +546,18 @@ class TelegramPlugin(Plugin):
         with platform_errors():
             async with asyncio.timeout(METHODS["mentions.list_unread"].timeout_seconds):
                 return await mentions.list_unread(account, self.ready(account), params)
+
+    @method("join_requests.list")
+    async def join_requests_list(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, join_requests.LIST)
+
+    @method("join_requests.preview_answer")
+    async def join_requests_preview_answer(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, join_requests.PREVIEW)
+
+    @method("join_requests.answer")
+    async def join_requests_answer(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, join_requests.METHOD)
 
     @method("members.preview_admin")
     async def member_preview_admin(self, account, params):

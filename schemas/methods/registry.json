@@ -25,7 +25,7 @@
     }
   },
   "properties": {
-    "api_version": { "const": "1.6.0" },
+    "api_version": { "const": "1.7.0" },
     "methods": {
       "type": "array",
       "items": {
@@ -57,7 +57,7 @@
     "events": { "type": "array", "items": { "$ref": "../events.json#/$defs/EventName" } },
     "cancel": { "const": "$/cancelRequest" }
   },
-  "api_version": "1.6.0",
+  "api_version": "1.7.0",
   "default_timeout_seconds": 60,
   "cancel": "$/cancelRequest",
   "events": [
@@ -225,6 +225,7 @@
     { "name": "members.preview_invite", "direction": "core_to_plugin", "schema": "groups.json", "capability": "members.invite.preview", "timeout_seconds": 60 },
     { "name": "members.invite", "direction": "core_to_plugin", "schema": "groups.json", "capability": "members.invite" },
     { "name": "join_requests.list", "direction": "core_to_plugin", "schema": "groups.json", "capability": "join_requests" },
+    { "name": "join_requests.preview_answer", "direction": "core_to_plugin", "schema": "groups.json", "capability": "join_requests.preview", "timeout_seconds": 60 },
     { "name": "join_requests.answer", "direction": "core_to_plugin", "schema": "groups.json", "capability": "join_requests" },
 
     { "name": "lookup.username", "direction": "core_to_plugin", "schema": "contacts.json", "capability": "lookup.username" },

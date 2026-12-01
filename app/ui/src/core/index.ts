@@ -123,6 +123,9 @@ export type GroupPermissions=BasePermissions & Partial<SendingPermissions>;
 export interface GroupInviteCandidate {userId:string;label:string;username:string|null}
 export interface GroupInviteChoices {thread:ThreadKey;choiceContext:string|null;items:GroupInviteCandidate[]}
 export interface AdminRights {change_info:boolean;delete_messages:boolean;ban_users:boolean;invite_users:boolean;pin_messages:boolean;add_admins:boolean;manage_call:boolean;manage_topics:boolean}
+export interface JoinRequestRow {userId:string;userLabel:string|null;requestedAt:string|null;about:string|null}
+export interface GroupJoinRequestsPage {thread:ThreadKey;requests:JoinRequestRow[];nextCursor:string|null;selectionContext:string|null}
+export interface GroupJoinRequestView {thread:ThreadKey;userId:string;context:string|null;title:string|null;userLabel:string|null;kind:"supergroup"|null;state:"pending"|"already_member"|"unavailable";requestedAt:string|null;about:string|null;canApprove:boolean;canDecline:boolean}
 export interface GroupMemberAdminView {thread:ThreadKey;userId:string;context:string|null;title:string|null;userLabel:string|null;kind:"supergroup"|null;state:"member"|"admin"|"unavailable";rights:AdminRights|null;grantable:AdminRights|null;rank:string|null;canSet:boolean;canDemote:boolean}
 export interface GroupMemberBanView {thread:ThreadKey;userId:string;context:string|null;title:string|null;userLabel:string|null;kind:"supergroup"|null;state:"member"|"permanently_banned"|"unavailable";canSet:boolean}
 export interface GroupMemberInviteView {thread:ThreadKey;userId:string;context:string|null;title:string|null;userLabel:string|null;kind:"basicGroup"|"supergroup"|null;eligibility:"eligible"|"already_member"|"unavailable";canInvite:boolean}
@@ -417,6 +420,9 @@ export interface CoreOperations {
   getAppPreferences(params: Record<string, never>): Promise<PreferencesView>;
   saveAppPreferences(params: { expectedRevision: string; preferences: AppPreferences }): Promise<PreferencesView>;
   readGroupInviteChoices(params:InThread):Promise<GroupInviteChoices>;
+  readGroupJoinRequests(params:InThread&{limit:32;cursor:string|null}):Promise<GroupJoinRequestsPage>;
+  checkGroupJoinRequest(params:InThread&{userId:string;selectionContext:string}):Promise<GroupJoinRequestView>;
+  answerGroupJoinRequest(params:InThread&{userId:string;context:string;approve:boolean}):Promise<null>;
   readGroupMemberAdmin(params:InThread&{userId:string}):Promise<GroupMemberAdminView>;
   setGroupMemberAdmin(params:InThread&{context:string;userId:string;admin:boolean;rights:AdminRights|null}):Promise<null>;
   readGroupMemberBan(params:InThread&{userId:string}):Promise<GroupMemberBanView>;

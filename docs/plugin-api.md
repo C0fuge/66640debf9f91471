@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.6.0
+# Contact Hub plugin API, version 1.7.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -51,10 +51,14 @@ Version 1.5.0 adds the optional pure read `members.preview_ban`, its boolean
 Version 1.6.0 adds the optional pure read `members.preview_admin`, its boolean
 `members.admin.preview` capability, and the exact required-null result and bounded
 `AdminRights` observation in §11.18.
-Database schema remains 15. The registry has 123 core-to-plugin methods and the
+
+Version 1.7.0 adds the optional pure read `join_requests.preview_answer`, its
+boolean `join_requests.preview` capability, and five required-null observations
+in §11.18. The frozen join-request list/answer contracts stay unchanged.
+Database schema remains 15. The registry has 124 core-to-plugin methods and the
 same two host services; this is a contract count, not verified native support.
 Existing signatures, capabilities and major 1 compatibility remain unchanged.
-API 1.5 peers retain existing features without the new editor; this protocol
+API 1.6 peers retain existing features without the new preview; this protocol
 foundation alone enables no native handler or App/UI operation.
 
 Changes since the first draft (before the 1.0.0 freeze). Merge-updated DTOs
@@ -222,7 +226,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.6.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.7.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -581,11 +585,13 @@ message's `text` (or the caption when the text is a caption).
   while explicitly null means unknown. Preserve that exact value through DTOs,
   method results and events (§9.5); do not apply generic null-as-absent stripping
   to this field.
-- **Required-null preview exceptions (1.4/1.5/1.6):** `members.preview_invite.result`
+- **Required-null preview exceptions (1.4/1.5/1.6/1.7):** `members.preview_invite.result`
   and `members.preview_ban.result`
   always include `title`, `user_label` and `kind`, even when null. Omission is
   invalid. `members.preview_admin.result` also requires explicit nullable `title`,
-  `user_label`, `kind`, `rights`, `grantable` and `rank`. Only these annotated fields
+  `user_label`, `kind`, `rights`, `grantable` and `rank`.
+  `join_requests.preview_answer.result` requires explicit nullable `title`,
+  `user_label`, `kind`, `requested_at` and `about`. Only these annotated fields
   join the Folder exception, including known-type/nested typed wrapper round trips;
   other null/merge conventions remain unchanged.
 - **Merge-updated DTOs: absent = unchanged.** `Conversation`, `Topic` and `Message`
@@ -1512,6 +1518,42 @@ privacy).
 `limit`, `cursor?`. result: `requests: [{user: Contact, requested_at?: ts, about?:
 string}]`, `next_cursor?`.
 
+**`join_requests.preview_answer`** (`join_requests.preview`, added in 1.7) — pure
+read, timeout 60 s. Params EXACT `{account_id, chat_id, user_id}`; result EXACT
+`{chat_id, user_id, title, user_label, kind, state, requested_at, about,
+can_approve, can_decline}`. All fields are required; both new objects reject
+additional properties. `title`, `user_label`, `about` are `string | null`;
+`kind` is closed `supergroup | null`; `state` is closed
+`pending | already_member | unavailable`; `requested_at` is RFC3339 Timestamp
+or null (§8.2); both action fields are strict booleans. All five nullable
+observations carry narrow `x-wire-preserve-null` metadata and survive raw exact
+handler results, direct/known-type/nested typed wrapper and container results,
+and repeated encoding. Metadata never appears in JSON. Generic untyped encoding
+cannot recover already omitted nulls; old DTO null policies stay unchanged.
+No invite link, hash, importer flags, proof token or hidden getter fields enter
+this result. `about` observes the literal request bio, never operator instructions.
+
+Advertise and accept only on actual `InitializeParams.api_version` major 1/minor
+>=7, compatible advertised version, all THREE actually registered/negotiated
+`join_requests.list`, `join_requests.preview_answer`, `join_requests.answer`
+methods, both exact boolean capabilities `join_requests`, `join_requests.preview`,
+and the enabled connected nonreconnecting original running account/plugin.
+Registry/SDK declarations enforce the primary key and its handler; future native
+and App implementations must enforce the additional gates. API 1.6 peers retain
+existing features. Handler registration or capabilities alone issue no native
+proof or answer authority; list pages and action booleans are observations.
+Existing `join_requests` semantics and frozen list/answer DTOs stay unchanged.
+
+`pending` means a fresh actual pending importer was observed. Both booleans are
+true only for the complete supported pair with safe fresh labels/date and actual
+proof capacity; otherwise BOTH false with no proof. Ordinary existing members
+are `already_member` with no action; unsupported/missing/request-not-found forms
+are `unavailable`. Known safe fields can remain read-only. Malformed, foreign or
+failed reads are errors, never synthetic absence. See accepted ADR0066 for the
+bounded original-owned source-link proof and acknowledgement/post-state boundary.
+This foundation activates no native handler, App or UI and changes no verified
+support count or database schema.
+
 **`join_requests.answer`** (`join_requests`) — params: `account_id`, `chat_id`,
 `user_id`, `approve: bool`. result: `{}`.
 
@@ -1877,6 +1919,7 @@ conformance suite calls each one.
 | `members.ban.preview` | `members.preview_ban` | Boolean; API 1.5, members and members.ban required (§11.18). |
 | `members.invite.preview` | `members.preview_invite` | Boolean; API 1.4 and both members keys required (§11.18). |
 | `join_requests` | `join_requests.list`, `join_requests.answer` | |
+| `join_requests.preview` | `join_requests.preview_answer` | Boolean; API 1.7, join_requests also required (§11.18). |
 
 **Contacts, profile, privacy, account**
 
@@ -2019,7 +2062,7 @@ user that "{platform} may still show you online".
 
 ## 18. Versioning and stability
 
-- `api_version` is **semver**. This document is `1.6.0`. The core and the plugin
+- `api_version` is **semver**. This document is `1.7.0`. The core and the plugin
   each state theirs in `initialize`; they are compatible when the **major** versions
   are equal. (The amendments listed under "Changes since the first draft" were made
   before anything shipped and did not bump the version.)
@@ -2030,8 +2073,8 @@ user that "{platform} may still show you online".
 - **Unknown fields are ignored on both sides**, in params, results, DTOs and the
   manifest. Schemas say `additionalProperties: true` wherever that applies. Never
   fail on a field you do not know, except the explicitly closed new
-  `members.preview_invite`, `members.preview_ban` and `members.preview_admin`
-  params/results and the new `AdminRights` observation (§11.18).
+  `members.preview_invite`, `members.preview_ban`, `members.preview_admin` and
+  `join_requests.preview_answer` params/results and the new `AdminRights` observation (§11.18).
   Existing shapes stay open.
 - **Unknown enum values**: a receiver MUST treat an unknown `kind`/`type`/`state`
   value as `other`/unknown and keep going (render the message as text, skip the

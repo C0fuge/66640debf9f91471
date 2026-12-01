@@ -87,7 +87,7 @@ pub use manifest::{AuthMethod, Manifest};
 pub use registry::{GatedParam, GatedValue, METHODS, MethodInfo};
 
 /// The API version this crate implements (spec §18).
-pub const API_VERSION: &str = "1.6.0";
+pub const API_VERSION: &str = "1.7.0";
 
 /// The major version of [`API_VERSION`]; the compatibility rule compares only this.
 pub const API_MAJOR: u64 = 1;

@@ -17,7 +17,7 @@ from .mapping import identifier, peer_id, resolve_chat
 PREVIEW = "members.preview_invite"
 METHOD = "members.invite"
 CAPS = ("contacts.list", "members", "members.invite", "members.invite.preview")
-FAMILIES = ("group_view", "slow_view", "invite_view", "permissions_view", "member_invite_view", "member_ban_view", "member_admin_view")
+FAMILIES = ("group_view", "slow_view", "invite_view", "permissions_view", "member_invite_view", "member_ban_view", "member_admin_view", "join_requests_view")
 
 
 def version_supported(plugin):

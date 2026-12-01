@@ -167,6 +167,8 @@ __all__ = [
     'JoinRequestsAnswerResult',
     'JoinRequestsListParams',
     'JoinRequestsListResult',
+    'JoinRequestsPreviewAnswerParams',
+    'JoinRequestsPreviewAnswerResult',
     'LinkPreview',
     'Location',
     'LookupPhoneParams',
@@ -2245,6 +2247,35 @@ class JoinRequestsListResult:
 
     requests: list[JoinRequest]
     next_cursor: str | None = None
+
+
+@dataclass(kw_only=True, slots=True)
+class JoinRequestsPreviewAnswerParams:
+    """Pure selected-pair read (API1.7); also requires join_requests. Registration alone grants no answer authority."""
+
+    __wire_strict__ = True
+
+    account_id: str
+    chat_id: str
+    user_id: str
+
+
+@dataclass(kw_only=True, slots=True)
+class JoinRequestsPreviewAnswerResult:
+    """Exact selected-pair observation, never answer authority. Five nullable observations remain required explicit nulls."""
+
+    __wire_strict__ = True
+
+    chat_id: str
+    user_id: str
+    title: str | None = field(metadata={"wire_null": True})
+    user_label: str | None = field(metadata={"wire_null": True})
+    kind: Literal['supergroup'] | None = field(metadata={"wire_null": True})
+    state: Literal['pending', 'already_member', 'unavailable']
+    requested_at: datetime | None = field(metadata={"wire_null": True})
+    about: str | None = field(metadata={"wire_null": True})
+    can_approve: bool
+    can_decline: bool
 
 
 @dataclass(kw_only=True, slots=True)

@@ -1,3 +1,4 @@
+import { validGroupJoinRequestsPage,validGroupJoinRequest } from "../groupJoinRequests";
 import { validGroupMemberAdmin } from "../groupMemberAdmin";
 import { validGroupMemberBan } from "../groupMemberBan";
 import { validGroupInviteChoices,validGroupMemberInvite } from "../groupMemberInvite";
@@ -60,8 +61,8 @@ function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite
 }
 
 const nonreplayableMetadata = new Set<keyof CoreOperations>(["setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
-const nonreplayable = (name:keyof CoreOperations)=>name==="setGroupMemberAdmin"||name==="setGroupMemberBan"||name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
-const messageMutations = new Set<keyof CoreOperations>(["setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
+const nonreplayable = (name:keyof CoreOperations)=>name==="answerGroupJoinRequest"||name==="setGroupMemberAdmin"||name==="setGroupMemberBan"||name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
+const messageMutations = new Set<keyof CoreOperations>(["answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
   "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
   "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 
@@ -80,6 +81,8 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         const input=params as Parameters<CoreOperations["readGroupMemberInvite"]>[0];
         if(name==="readGroupInviteChoices"?!validGroupInviteChoices(value,input.thread):!validGroupMemberInvite(value,input.thread,input.userId))throw failure("unavailable");
       }
+      if(name==="readGroupJoinRequests"){const input=params as Parameters<CoreOperations["readGroupJoinRequests"]>[0];if(!validGroupJoinRequestsPage(value,input.thread))throw failure("unavailable");}
+      if(name==="checkGroupJoinRequest"){const input=params as Parameters<CoreOperations["checkGroupJoinRequest"]>[0];if(!validGroupJoinRequest(value,input.thread,input.userId))throw failure("unavailable");}
       if(name==="readGroupMemberAdmin"){const input=params as Parameters<CoreOperations["readGroupMemberAdmin"]>[0];if(!validGroupMemberAdmin(value,input.thread,input.userId))throw failure("unavailable");}
       if(name==="readGroupMemberBan"){const input=params as Parameters<CoreOperations["readGroupMemberBan"]>[0];if(!validGroupMemberBan(value,input.thread,input.userId))throw failure("unavailable");}
       return value as Awaited<ReturnType<CoreOperations[K]>>;
@@ -150,6 +153,9 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     closePoll: method("closePoll"),
     refreshPoll: method("refreshPoll"),
     readGroupInviteChoices: method("readGroupInviteChoices"),
+    readGroupJoinRequests: method("readGroupJoinRequests"),
+    checkGroupJoinRequest: method("checkGroupJoinRequest"),
+    answerGroupJoinRequest: method("answerGroupJoinRequest"),
     readGroupMemberAdmin: method("readGroupMemberAdmin"),
     setGroupMemberAdmin: method("setGroupMemberAdmin"),
     readGroupMemberBan: method("readGroupMemberBan"),

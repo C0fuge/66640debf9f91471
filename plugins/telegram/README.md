@@ -1,8 +1,8 @@
 # Telegram plugin
 
-The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The plugin manifest targets API 1.6.0 and Telethon 1.46.0; administrator actions are source-only pending combined cloud verification. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
+The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The source uses API 1.7.0 and Telethon 1.46.0; the verified baseline below remains API1.6. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
-Current verified baseline: native89 after full cloud run46730722125 (Telegram2497), including original ordinary-member permanent ban/pure unban and its API1.5 preview, original one-contact group invitation and its API1.4 preview, three ordinary-member defaults plus eleven modern sending defaults, existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+Current verified baseline: native91/123 after full cloud run46751386437 (Telegram3005), paired with App104/API1.6, including selected-user administrator promotion/fixed-rights editing/rank-absent demotion and its API1.6 preview, original ordinary-member permanent ban/pure unban and its API1.5 preview, original one-contact group invitation and its API1.4 preview, three ordinary-member defaults plus eleven modern sending defaults, existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
 
 ADR0060 adds verified existing self-owned permanent group invite reuse
 and rotation through the frozen `group.invite_link` seam. The shared `chats.get`
@@ -81,8 +81,10 @@ Verify46623577423, with new EN/RU desktop/mobile capture inspection.
 | `read_receipts`, `typing`, `drafts.sync` | `read.send_receipt`, `typing.send`, `drafts.save` | Explicit chat/topic receipts and supported typing actions; formatted chat drafts and explicit clearing. Topic draft writes are rejected until their clearing semantics are verified. Server timestamps are authoritative. |
 | `mentions.unread` | `mentions.list_unread`, `mentions.read` | One bounded oldest-first incoming mention-ID batch and explicit whole-group or verified-topic read-all. Acknowledged continuation is bounded; ambiguous writes are never replayed. Ordinary groups/megagroups only. |
 | `members` | `members.list` | Verified: bounded native channel participant pages and version-bound complete basic-group roster paging. Pages grant no mutation authority; verified in46324321750. |
+| `join_requests` + `join_requests.preview` | `join_requests.list`, `join_requests.preview_answer`, `join_requests.answer` | Source-only/API1.7: bounded aggregate date/InputUser paging, explicit selected-pair preview and one answer on a current-actor-owned permanent request-gated invite. Empty rich RPC ACK plus fresh complete readback; combined verification pending. |
 | `members.admin` + `members.admin.preview` + `members` | `members.preview_admin`, `members.set_admin` | Source-only/API1.6: one selected ordinary member promotion, supported administrator privilege patch or rank-absent demotion in a whole private unlinked supergroup/forum parent. Received-mask proof, exact rich transition ACK and genuine targeted readback; runtime verification pending. |
-| `members.ban` + `members.ban.preview` + `members` | `members.preview_ban`, `members.ban` | Candidate native89/API1.5: pure original pair preview, one ordinary-member permanent view ban or exact pure-ban removal, rich participant ACK and independent targeted readback. Runtime verification pending. |
+| `members.ban` + `members.ban.preview` + `members` | `members.preview_ban`, `members.ban` | Verified native89/API1.5: pure original pair preview, one ordinary-member permanent view ban or exact pure-ban removal, rich participant ACK and independent targeted readback. Verified in46730722125. |
+| `members.admin` + `members.admin.preview` + `members` | `members.preview_admin`, `members.set_admin` | Verified native91/API1.6: pure selected pair preview, explicit base access plus eight fixed privileges, literal-rank-preserving edits and rank-absent demotion; strict transition ACK and targeted readback. Verified in46751386437. |
 | `media.search` | `media.search` | Verified: eight explicit native filters, literal optional query, bounded newest-first pages and signed original-run continuation; verified in46324321750. |
 | `media.download`, `avatars` | `media.download`, `avatars.download` | MTProto photo/document full files and static thumbnails, plus small/big user/chat avatars. Private atomic cache writes, cancellation cleanup, per-account download queue (larger priorities first), 2 GiB attachment and 16 MiB avatar limits. External web-document URL downloads are rejected. |
 | `send.file`, `send.as_file`, `send.spoiler`, `send.voice`, `send.ttl` | `messages.send_file` | Validated local regular files up to 2 GiB, JPEG/PNG photos, and voice notes with supplied duration. Literal captions with explicit UTF-16 entities, MIME/name overrides for documents, replies/topics, silent delivery, spoilers and TTL fields. Automatic mode selects JPEG/PNG photos and sends other files as documents. Video/video-note uploads and scheduling are rejected. |
@@ -157,9 +159,9 @@ cloud run46324321750; no real-account search has been exercised.
 
 ## Members
 
-`members.list` implements the exact `members` capability. `members.search`,
-admin changes remain absent. Bounded one-contact invitation and original
-ordinary-member permanent ban/pure unban are verified separately below. Every non-null query,
+`members.list` implements the exact `members` capability. `members.search`
+remains absent. Bounded selected-user administrator changes, one-contact invitation
+and ordinary-member permanent ban/pure unban are verified separately below. Every non-null query,
 including empty text, is rejected through the existing `members.search` gate.
 No query is silently ignored or simulated with a partial name filter.
 
@@ -373,7 +375,7 @@ actual deadline. Their dependency-backed cloud verification is pending.
 
 ## Remaining method groups
 
-The API1.6 registry contains125 methods:123 core-to-plugin methods and two host services. The verified baseline remains native89 at the API1.5 checkpoint (89/122), after full cloud run46730722125, including bounded ordinary-member permanent ban/pure unban paired with App102/API1.5. Administrator preview/setter sources have not increased that verified count. The32 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The API1.7 registry contains126 methods:124 core-to-plugin methods and two host services. The verified baseline remains91/123 at API1.6 after full cloud run46751386437, including bounded selected-user administrator preview/promotion/edit/demotion paired with App104/API1.6. Join-request list/preview/answer are source-only additions awaiting the combined Actions gate; no verified count is promoted. The30 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -381,7 +383,7 @@ The API1.6 registry contains125 methods:123 core-to-plugin methods and two host 
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.press_button` |
 | Chat settings and folders | `chats.clear_history`, `chats.leave`, `chats.reorder_pinned`, `folders.set_rules` |
-| Groups and members | `group.create`, `group.join_by_link`, `group.edit_photo`, `join_requests.list`, `join_requests.answer` |
+| Groups and members | `group.create`, `group.join_by_link`, `group.edit_photo` |
 | Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
 | GIFs and emoji | `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 
@@ -1151,7 +1153,7 @@ an ordinary member, or mask0/date0 for an existing pure mask1/date0 ban. The
 caller may omit `until` or pass literal null; every timestamp and extra raw field
 is refused. There is no finite ban, partial-rights reset, admin demotion, basic-
 group removal, invitation, reinvitation, cache write, event ingestion or retry.
-The paired proof consumes one slot in the existing seven-family combined64 budget;
+The paired proof consumes one slot in the existing eight-family combined64 budget;
 all existing settings admissions invalidate it. The original preview admission
 starts the60s expiry, while existing four actual settings jobs and account
 sync_lock remain held until settlement after caller loss or shutdown.
@@ -1167,7 +1169,7 @@ native89/122 and paired App102/API1.5. New English desktop/375 and Russian375
 captures were inspected. No real-account test ran.
 
 
-### Original selected-user administrator changes (source only, API1.6)
+### Original selected-user administrator changes (verified native91, API1.6)
 
 ADR0065 adds pure `members.preview_admin` and implements the existing frozen
 `members.set_admin` setter. All three literal boolean capabilities (`members`,
@@ -1212,5 +1214,71 @@ against an intervening administrator edit being overwritten by a whole-mask writ
 Native regression sources cover production receive decoding, strict raw params,
 rights/rank/actor scope, ACK/readback contradictions, shared capacity, lifetime and
 caller-loss retention. No local runtime/tests/builds or real-account actions were
-performed for this source batch; combined same-source cloud verification remains
-pending. No verified support-count increase is claimed.
+performed locally. Full same-source [Verify46751386437](https://github.com/C0fuge/66640debf9f91471/actions/runs/46751386437) passed with paired App104/API1.6 and Telegram3005 tests. First new EN/RU review captures were inspected once. Real-account acceptance remains follow-up.
+
+
+### Original selected join-request answers (source-only, API1.7)
+
+[ADR0066](../../docs/adr/0066-original-group-join-requests.md) adds an eighth
+family to the same combined64 proof budget. Opaque page cursors and one selected
+pair proof share that budget, the existing actual4 native slots, nonwaiting
+account lane, sync_lock and shutdown drain. No live authority is evicted. Actual
+API1.7 InitializeParams, compatible advertisement, all three registered methods,
+both literal boolean capabilities and the original running connected account
+are required. The feature has no chat.get or contacts.list dependency.
+
+List is an aggregate pending observation. Each request uses requested=True with
+no link/q/subscription flag. It advances from the last real date and original
+InputUser ID/hash. Every nonempty page, including short pages, has one opaque
+one-use continuation; only a genuine empty response exhausts it. A traversal is
+bounded to256 rows/nine calls/eight nonempty pages and60 seconds from its original
+admission. Wrong, expired, foreign, repeated or nonprogressing cursors fail.
+Projection includes safe names/username, explicit bot/deleted flags, request date
+and literal request bio, without phone, presence, ext or write authority.
+
+Preview independently obtains complete current self/group/user, targeted actor
+and target roles, an exact existing source invite and exhaustive aggregate,
+link-pending and same-link joined scans. Each scan is limited to64 rows, pages32,
+three calls and a genuine empty tail. Both action booleans are true only for the
+whole private unlinked ordinary supergroup/forum-parent subset, creator or
+coherent current invite_users administrator with received rights provenance,
+ordinary nonself/nonbot/nondeleted/unblocked named requester, original supported
+nonmembership, identical aggregate/link pending date/bio and no historical joined
+row. Contact status may be false. Queues and join_request are expected here;
+older invite/ban/admin gates retain their own exclusions. Required preview nulls
+remain explicit. Unsupported observations are read-only; malformed/failed reads
+are errors.
+
+Only the current actor's already-existing permanent request-gated invite is
+supported. Full's invite and a fresh GetExportedChatInvite must agree exactly on
+link/owner/creation/configuration; usage/requested counters are validated but
+never versions. Links stay inside detached native work. No invite is created,
+changed, fetched as a URL or disclosed by this feature.
+
+Answer consumes the exact original60-second pair proof, repeats every fresh
+preflight and preservation comparison, and attempts ONE raw HideChatJoinRequest.
+Approval sets the approved true flag; decline passes None so the bit is absent.
+Production Telethon retries/reconnect/flood sleeping remain disabled. No bulk
+answer, invitation, ban, rollback, event ingestion, cache/outbox/contact writes
+or repair follows. Only exact-mutation typed Telegram denials prove refusal.
+
+An exact bounded Updates/UpdatesCombined RPC response may have empty vectors;
+Telegram promises no unique decline event. Contradictory optional participant
+events fail. A valid ACK always requires genuinely new complete pending/source/
+joined/membership/self/group/user observations. Approval additionally requires a
+NEW same-link importer approved_by=self and ordinary target membership. Decline
+requires absence from both pending scans and the joined scan plus continued
+supported nonmembership. Disappearance or already-state errors alone never
+confirm. Possible dispatch followed by malformed/lost ACK, failed/drifting
+readback, ownership loss or expiry is permanently outcome_unknown with
+retry_safe:false. Caller loss retains actual work until settlement.
+
+Success acknowledges Telegram's response plus the specified observed post-state.
+It does not prove sole causation against withdrawal/concurrent administrators,
+another session of the same actor or identical same-second re-requests. Telegram
+provides no request-incarnation token, CAS or isolation for this method.
+Regression sources cover pinned serialization/receive provenance, bounds,
+cursors, source/incarnation drift, both empty-ACK readbacks, unknown outcomes,
+eight-family invalidation/capacity and actual lifetime/drain. Only AST/JSON/diff
+source checks were performed locally; combined same-source Actions and focused
+review are pending. Verified native/App counts remain unchanged.

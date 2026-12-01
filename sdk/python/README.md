@@ -150,5 +150,31 @@ nonreconnecting running account/plugin. SDK registry/declaration checks supply
 only the primary key and require its handler. They supply no platform/native/App
 proof or automatic setter authority. API 1.5 peers retain their existing features.
 The frozen `members.set_admin` signature/result, all prior DTO null policies and
-database schema 15 stay unchanged; the registry is 123 core-to-plugin methods
+database schema 15 stay unchanged; the registry is 124 core-to-plugin methods
 plus two host services. This protocol foundation activates no native/App/UI work.
+
+
+API 1.7 adds optional pure `join_requests.preview_answer`, boolean capability
+`join_requests.preview`, timeout 60 s. Params are EXACT `account_id`, `chat_id`,
+`user_id`; result is EXACT ten required fields: `chat_id`, `user_id`, `title`,
+`user_label`, `kind`, `state`, `requested_at`, `about`, `can_approve`, `can_decline`.
+The five nullable observations (`title`, `user_label`, `kind`, `requested_at`,
+`about`) preserve explicit null through raw exact-handler results, typed/known-type
+results, nested typed wrappers/containers and repeated encoding. `requested_at`
+is the existing RFC3339 Timestamp (`datetime | None` in Python), never Unix
+milliseconds; `about` is literal request bio. Kind is closed `supergroup | null`,
+state is closed `pending | already_member | unavailable`, action fields are strict
+booleans. Both new objects reject unknown or missing fields. No link/hash/proof
+fields are returned; untyped encoding that already erased nulls is invalid.
+
+Implementers must gate advertising/acceptance on actual core API major 1/minor
+>=7, compatible advertised version, all three actually registered/negotiated
+`join_requests.list`, `join_requests.preview_answer`, `join_requests.answer`,
+both exact boolean keys `join_requests`, `join_requests.preview` and the original
+enabled connected nonreconnecting running account/plugin. SDK registry/declaration
+checks supply the primary key and require its handler; native/App implementations
+must enforce the additional gates. Preview/capability registration alone supplies
+no answer authority. API 1.6 peers retain existing features. The frozen list and
+answer signatures/results, existing capability meanings, old DTO null policies,
+database schema 15 and verified support counts stay unchanged. No native/App/UI
+feature is activated by this foundation. See [ADR0066](../../docs/adr/0066-original-group-join-requests.md).

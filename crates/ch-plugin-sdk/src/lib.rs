@@ -1,4 +1,4 @@
-//! Rust SDK for Contact Hub plugins (plugin API v1.6.0, `docs/plugin-api.md`).
+//! Rust SDK for Contact Hub plugins (plugin API v1.7.0, `docs/plugin-api.md`).
 //!
 //! A plugin is a child process speaking NDJSON JSON-RPC 2.0 on stdio. This crate does the
 //! protocol work so the author only writes platform code:
@@ -35,6 +35,16 @@
 //! must additionally enforce actual core API1.6+, all three exact boolean members/admin
 //! keys, negotiated methods and original connected account evidence. A registry entry
 //! grants no platform/native/App authority and activates no UI; API1.5 peers stay compatible.
+//!
+//! API1.7 adds pure `join_requests.preview_answer` (60 seconds), closed selected-pair
+//! params and an exact ten-field result. Five required nullable observations survive nested typed
+//! serialization; `requested_at` uses RFC3339 Timestamp. The primary boolean
+//! `join_requests.preview` declaration requires its handler but issues no authority.
+//! Implementers additionally require actual core API major 1/minor >=7, compatible
+//! advertised version, all three registered/negotiated list/preview/answer methods,
+//! both exact boolean `join_requests` keys and the original connected running account.
+//! Frozen list/answer DTOs, old capability meanings and API1.6 features stay unchanged.
+//! No native/App/UI feature or verified support count is enabled by this foundation.
 //!
 //! Runtime: tokio (ADR 0001). See `examples/echo.rs` for a complete minimal plugin.
 

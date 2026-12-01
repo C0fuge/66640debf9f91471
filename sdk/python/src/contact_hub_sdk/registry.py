@@ -8,7 +8,7 @@ from typing import Any
 
 from . import types as T
 
-API_VERSION = '1.6.0'
+API_VERSION = '1.7.0'
 CANCEL_METHOD = '$/cancelRequest'
 #: Timeout for requests without their own, both directions (spec 4.6, 12).
 DEFAULT_TIMEOUT_SECONDS = 60
@@ -148,6 +148,7 @@ METHODS: dict[str, MethodInfo] = {
     'members.preview_invite': MethodInfo('members.preview_invite', 'core_to_plugin', 'members.invite.preview', 60, False, T.MembersPreviewInviteParams, T.MembersPreviewInviteResult, 'groups.json', ()),
     'members.invite': MethodInfo('members.invite', 'core_to_plugin', 'members.invite', 60, False, T.MembersInviteParams, T.MembersInviteResult, 'groups.json', ()),
     'join_requests.list': MethodInfo('join_requests.list', 'core_to_plugin', 'join_requests', 60, False, T.JoinRequestsListParams, T.JoinRequestsListResult, 'groups.json', ()),
+    'join_requests.preview_answer': MethodInfo('join_requests.preview_answer', 'core_to_plugin', 'join_requests.preview', 60, False, T.JoinRequestsPreviewAnswerParams, T.JoinRequestsPreviewAnswerResult, 'groups.json', ()),
     'join_requests.answer': MethodInfo('join_requests.answer', 'core_to_plugin', 'join_requests', 60, False, T.JoinRequestsAnswerParams, T.JoinRequestsAnswerResult, 'groups.json', ()),
     'lookup.username': MethodInfo('lookup.username', 'core_to_plugin', 'lookup.username', 60, False, T.LookupUsernameParams, T.LookupUsernameResult, 'contacts.json', ()),
     'lookup.phone': MethodInfo('lookup.phone', 'core_to_plugin', 'lookup.phone', 60, False, T.LookupPhoneParams, T.LookupPhoneResult, 'contacts.json', ()),

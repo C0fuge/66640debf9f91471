@@ -297,6 +297,35 @@
       },
       "additionalProperties": true
     },
+    "join_requests.preview_answer.params": {
+      "description": "Pure selected-pair read (API1.7); also requires join_requests. Registration alone grants no answer authority.",
+      "type": "object",
+      "required": ["account_id", "chat_id", "user_id"],
+      "properties": {
+        "account_id": { "$ref": "../common.json#/$defs/AccountId" },
+        "chat_id": { "$ref": "../common.json#/$defs/Id" },
+        "user_id": { "$ref": "../common.json#/$defs/Id" }
+      },
+      "additionalProperties": false
+    },
+    "join_requests.preview_answer.result": {
+      "description": "Exact selected-pair observation, never answer authority. Five nullable observations remain required explicit nulls.",
+      "type": "object",
+      "required": ["chat_id", "user_id", "title", "user_label", "kind", "state", "requested_at", "about", "can_approve", "can_decline"],
+      "properties": {
+        "chat_id": { "$ref": "../common.json#/$defs/Id" },
+        "user_id": { "$ref": "../common.json#/$defs/Id" },
+        "title": { "type": ["string", "null"], "x-wire-preserve-null": true },
+        "user_label": { "type": ["string", "null"], "x-wire-preserve-null": true },
+        "kind": { "anyOf": [{ "type": "string", "enum": ["supergroup"] }, { "type": "null" }], "x-wire-preserve-null": true },
+        "state": { "type": "string", "enum": ["pending", "already_member", "unavailable"] },
+        "requested_at": { "anyOf": [{ "$ref": "../common.json#/$defs/Timestamp" }, { "type": "null" }], "x-wire-preserve-null": true },
+        "about": { "type": ["string", "null"], "x-wire-preserve-null": true },
+        "can_approve": { "type": "boolean" },
+        "can_decline": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
     "join_requests.answer.params": {
       "type": "object",
       "required": ["account_id", "chat_id", "user_id", "approve"],

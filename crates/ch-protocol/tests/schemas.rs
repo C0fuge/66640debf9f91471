@@ -557,7 +557,7 @@ fn capability_keys_match_schema() {
         .filter(|(_, definition)| definition["type"] == "boolean")
         .map(|(key, _)| key.as_str())
         .collect();
-    assert_eq!(boolean_only, ["members.admin.preview", "members.ban.preview", "members.invite.preview"]);
+    assert_eq!(boolean_only, ["join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"]);
     let parameterised: Vec<&str> = properties
         .iter()
         .filter(|(_, definition)| definition["type"] != "boolean")
@@ -568,7 +568,7 @@ fn capability_keys_match_schema() {
         .map(|(k, _)| *k)
         .collect();
     assert_eq!(parameterised, ours);
-    for key in ["members.admin.preview", "members.ban.preview", "members.invite.preview"] {
+    for key in ["join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"] {
         assert!(!ours.contains(&key));
     }
     // Every value in `true` form is valid, and every parameter struct's default is valid.
@@ -964,4 +964,62 @@ fn members_admin_preview_schema_requires_exact_fields_nulls_and_closed_literals(
     // Existing methods keep their open fields and frozen shapes.
     let old = schemas.validator("methods/groups.json#/$defs/members.set_admin.params");
     assert!(old.is_valid(&json!({"account_id":"a","chat_id":"group","user_id":"42","admin":true,"future":true})));
+}
+
+#[test]
+fn join_request_preview_schema_requires_exact_fields_nulls_and_closed_literals() {
+    let schemas = Schemas::load();
+    let params = schemas.validator("methods/groups.json#/$defs/join_requests.preview_answer.params");
+    let result = schemas.validator("methods/groups.json#/$defs/join_requests.preview_answer.result");
+    let unavailable = json!({"chat_id":"group","user_id":"42","title":null,"user_label":null,
+        "kind":null,"state":"unavailable","requested_at":null,"about":null,
+        "can_approve":false,"can_decline":false});
+    for (validator, value) in [
+        (&params, json!({"account_id":"a","chat_id":"group","user_id":"42"})),
+        (&result, unavailable.clone()),
+    ] {
+        assert!(validator.is_valid(&value));
+        for field in value.as_object().unwrap().keys() {
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(!validator.is_valid(&missing), "missing {field}");
+        }
+        for field in ["extra", "link", "hash", "proof", "dry_run"] {
+            let mut foreign = value.clone();
+            foreign[field] = Value::Null;
+            assert!(!validator.is_valid(&foreign));
+        }
+    }
+    for state in ["pending", "already_member", "unavailable"] {
+        let mut value = unavailable.clone();
+        value["state"] = json!(state);
+        assert!(result.is_valid(&value));
+    }
+    let good = json!({"chat_id":"group","user_id":"42","title":"Group","user_label":"Person",
+        "kind":"supergroup","state":"pending","requested_at":"2026-12-02T10:20:30.000Z",
+        "about":"Literal request bio","can_approve":true,"can_decline":true});
+    assert!(result.is_valid(&good));
+    for (field, bad) in [
+        ("kind", json!("channel")), ("kind", json!("basicGroup")), ("state", json!("future")),
+        ("can_approve", json!(0)), ("can_decline", json!("false")), ("can_decline", Value::Null),
+        ("requested_at", json!(123)), ("about", json!({})), ("title", json!({})), ("user_label", json!(42)),
+    ] {
+        let mut value = good.clone();
+        value[field] = bad;
+        assert!(!result.is_valid(&value), "{field}");
+    }
+    let caps = schemas.validator("capabilities.json#/$defs/Capabilities");
+    for flag in [json!(true), json!(false)] {
+        assert!(caps.is_valid(&json!({"join_requests.preview":flag})));
+    }
+    for flag in [Value::Null, json!({}), json!({"enabled":true}), json!(1), json!("true")] {
+        assert!(!caps.is_valid(&json!({"join_requests.preview":flag})));
+    }
+    // Frozen list/answer remain open and retain their original fields/results.
+    let list = schemas.validator("methods/groups.json#/$defs/join_requests.list.params");
+    assert!(list.is_valid(&json!({"account_id":"a","chat_id":"group","limit":1,"future":true})));
+    let answer = schemas.validator("methods/groups.json#/$defs/join_requests.answer.params");
+    assert!(answer.is_valid(&json!({"account_id":"a","chat_id":"group","user_id":"42","approve":true,"future":true})));
+    let answer_result = schemas.validator("methods/groups.json#/$defs/join_requests.answer.result");
+    assert!(answer_result.is_valid(&json!({})));
 }

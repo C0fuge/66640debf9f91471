@@ -1,3 +1,5 @@
+import { GroupJoinRequestsPanel } from "./groups/GroupJoinRequestsPanel";
+import { groupJoinRequestsAccess } from "./groups/groupJoinRequests";
 import { useLocale } from "../i18n";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -110,6 +112,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const [profile, setProfile] = useState<ReplySelection | null>(null);
   const [replySource,setReplySource]=useState<ReplySelection|null>(null);
   const [extraSource,setExtraSource]=useState<MessageExtraTarget|null>(null);
+  const [requestsOpen,setRequestsOpen]=useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
   const [sharedMediaOpen, setSharedMediaOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -363,6 +366,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const observedViewerTarget=viewer&&page?.items.find(item=>item.kind==="message"&&item.message.messageId===viewer.selection.messageId);
   const viewerChanged=!!(viewer&&(cachedMediaOwnerChanged(viewer,page?.ownerContext)
     ||observedViewerTarget?.kind==="message"&&cachedMediaFingerprint(observedViewerTarget.message)!==viewer.fingerprint));
+  const requestsAccess=groupJoinRequestsAccess(client,account,plugin,{...chat,thread:{...thread,topicId:null}});
   const hasMembers = typeof client.listChatMembers === "function" && plugin?.capabilities?.members === true
     && ["group", "supergroup", "channel"].includes(chat.kind);
   const canReadMembers = hasMembers && plugin?.phase === "running" && account?.enabled === true
@@ -387,11 +391,12 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
     || currentReaction.message.messageId.startsWith("local:") || ["sending", "failed"].includes(currentReaction.message.delivery ?? "")));
   const initials = title.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]).join("");
   return <section className={"thread-pane"+(cachedFocus?" thread-pane-cached-focus":"")} aria-label={t("Conversation")}>
-    <header className={'thread-header' + (typeof client.openCachedMessage === "function" || hasMembers || hasMediaSearch || plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" ? ' thread-header-with-pins' : '')}>
+    <header className={'thread-header' + (typeof client.openCachedMessage === "function" || requestsAccess.read || hasMembers || hasMediaSearch || plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" ? ' thread-header-with-pins' : '')}>
       <span className="thread-avatar" aria-hidden="true">{initials || "#"}</span>
       <div className="thread-heading"><h2 dir="auto">{title}</h2>
         <span>{chatKind(chat.kind, renderNotice)}{thread.topicId !== null && <> · {t("Topic")}</>}</span>
       </div>
+      {requestsAccess.read&&<button type="button" className="thread-action" onClick={()=>setRequestsOpen(true)}>{t("Requests")}</button>}
       {hasMembers && <button type="button" className="thread-action" disabled={!canReadMembers} onClick={() => setMembersOpen(true)}>{t("Members")}</button>}
       {hasMediaSearch && <button type="button" className="thread-action" disabled={!canSearchMedia} onClick={() => setSharedMediaOpen(true)}>{t("Shared media")}</button>}
       {typeof client.search === "function" && typeof client.openCachedMessage === "function" && <button type="button" className="thread-action"
@@ -459,6 +464,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
       title={chat.title} context={`${account?.label||t("Selected account")} · ${plugin?.name||t("Messenger")}`} close={()=>setReplySource(null)}/>}
     {extraSource&&<MessageExtrasPanel client={client} target={extraSource} available={extraCurrent&&reads.subscribed&&(extraSource.kind==="readers"?canReadReaders:canTranslate)}
       title={chat.title} context={`${account?.label||t("Selected account")} · ${plugin?.name||t("Messenger")}`} close={()=>setExtraSource(null)}/>}
+    {requestsOpen&&<GroupJoinRequestsPanel key={threadId(thread)} client={client} row={{...chat,thread:{...thread,topicId:null}}} account={account} plugin={plugin} close={()=>setRequestsOpen(false)}/>}
     {membersOpen && <MembersPanel client={client} row={{...chat,thread:{...thread,topicId:null}}} thread={{ ...thread, topicId: null }} account={account} plugin={plugin} title={chat.title}
       available={canReadMembers} close={() => setMembersOpen(false)} />}
     <SharedMediaPanel client={client} thread={thread} account={account} plugin={plugin} title={chat.title} visible={sharedMediaOpen}

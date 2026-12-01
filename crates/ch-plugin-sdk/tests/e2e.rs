@@ -742,7 +742,7 @@ async fn echo_example_process() {
 
 #[tokio::test]
 async fn optional_source_promise_survives_older_core_handshakes() {
-    for core_version in ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0"] {
+    for core_version in ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0"] {
         let plugin = PluginBuilder::new()
             .capability_with("send.file", &json!({"source_release":"on_success"}))
             .method(
@@ -988,4 +988,102 @@ fn admin_preview_capability_declaration_requires_its_handler() {
         Err(error) => error,
     };
     assert!(error.to_string().contains("members.preview_admin"));
+}
+
+#[tokio::test]
+async fn join_request_preview_typed_params_and_required_null_result_cross_actual_transport() {
+    for enabled in [false, true] {
+        let entered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = entered.clone();
+        let answered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let answer_count = answered.clone();
+        let mut builder = PluginBuilder::new()
+            .capability("join_requests")
+            .on_account_start(|account: Account| async move { account.connected(None)?; Ok(()) })
+            .method("messages.fetch_recent", |_: Call<MessagesFetchRecentParams>| async {
+                Ok(PagedMessagesResult::default())
+            })
+            .method("messages.send", ok_value)
+            .method("join_requests.list", |_: Call<JoinRequestsListParams>| async { Ok(JoinRequestsListResult::default()) })
+            .method("join_requests.answer", move |_: Call<JoinRequestsAnswerParams>| {
+                answer_count.fetch_add(1, Ordering::SeqCst);
+                async { Ok(JoinRequestsAnswerResult {}) }
+            })
+            .method("join_requests.preview_answer", move |call: Call<JoinRequestsPreviewAnswerParams>| {
+                count.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    Ok(JoinRequestsPreviewAnswerResult {
+                        chat_id: call.params.chat_id, user_id: call.params.user_id,
+                        title: None, user_label: None, kind: None,
+                        state: JoinRequestsPreviewAnswerState::Unavailable, requested_at: None, about: None,
+                        can_approve: false, can_decline: false,
+                    })
+                }
+            });
+        if enabled { builder = builder.capability("join_requests.preview"); }
+        let mut core = FakeCore::new(builder.build().unwrap());
+        core.initialize().await.unwrap();
+        core.start("a", json!({})).await.unwrap();
+        let params = json!({"account_id":"a","chat_id":"group","user_id":"42"});
+        if enabled {
+            assert_eq!(core.call("join_requests.preview_answer", params.clone()).await.unwrap(),
+                json!({"chat_id":"group","user_id":"42","title":null,"user_label":null,
+                    "kind":null,"state":"unavailable","requested_at":null,"about":null,"can_approve":false,"can_decline":false}));
+            let mut extra = params;
+            extra["dry_run"] = Value::Null;
+            assert_eq!(core.call("join_requests.preview_answer", extra).await.unwrap_err().code(), ErrorCode::InvalidParams);
+            assert_eq!(entered.load(Ordering::SeqCst), 1);
+        } else {
+            assert_eq!(core.call("join_requests.preview_answer", params).await.unwrap_err().code(), ErrorCode::NotSupported);
+            assert_eq!(entered.load(Ordering::SeqCst), 0);
+        }
+        assert_eq!(answered.load(Ordering::SeqCst), 0);
+        // Both frozen join-request methods work without the additive promise.
+        assert_eq!(core.call("join_requests.list", json!({"account_id":"a","chat_id":"group","limit":1})).await.unwrap(), json!({"requests":[]}));
+        assert_eq!(core.call("join_requests.answer", json!({"account_id":"a","chat_id":"group","user_id":"42","approve":true})).await.unwrap(), json!({}));
+        core.shutdown().await;
+    }
+}
+
+#[test]
+fn join_request_preview_capability_declaration_requires_its_handler() {
+    let result = PluginBuilder::new()
+        .method("messages.fetch_recent", |_: Call<MessagesFetchRecentParams>| async {
+            Ok(PagedMessagesResult::default())
+        })
+        .method("messages.send", ok_value)
+        .capability("join_requests.preview")
+        .build();
+    let error = match result {
+        Ok(_) => panic!("a declared preview needs its handler"),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("join_requests.preview_answer"));
+}
+
+#[tokio::test]
+async fn preview_registration_alone_never_enables_join_request_answer() {
+    let plugin = PluginBuilder::new()
+        .capability("join_requests.preview")
+        .on_account_start(|account: Account| async move { account.connected(None)?; Ok(()) })
+        .method("messages.fetch_recent", |_: Call<MessagesFetchRecentParams>| async {
+            Ok(PagedMessagesResult::default())
+        })
+        .method("messages.send", ok_value)
+        .method("join_requests.preview_answer", |call: Call<JoinRequestsPreviewAnswerParams>| async move {
+            Ok(JoinRequestsPreviewAnswerResult {
+                chat_id: call.params.chat_id, user_id: call.params.user_id,
+                title: None, user_label: None, kind: None,
+                state: JoinRequestsPreviewAnswerState::Unavailable, requested_at: None, about: None,
+                can_approve: false, can_decline: false,
+            })
+        })
+        .build().unwrap();
+    let mut core = FakeCore::new(plugin);
+    let init = core.initialize().await.unwrap();
+    assert_eq!(init["capabilities"]["join_requests.preview"], json!(true));
+    assert!(init["capabilities"].get("join_requests").is_none());
+    core.start("a", json!({})).await.unwrap();
+    assert_eq!(core.call("join_requests.answer", json!({"account_id":"a","chat_id":"group","user_id":"42","approve":true})).await.unwrap_err().code(), ErrorCode::NotSupported);
+    core.shutdown().await;
 }

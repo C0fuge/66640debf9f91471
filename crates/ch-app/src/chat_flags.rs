@@ -170,14 +170,15 @@ struct State {
     member_invites:BTreeMap<String,group_member_invite::Proof>,
     member_bans:BTreeMap<String,group_member_ban::Proof>,
     member_admins:BTreeMap<String,group_member_admin::Proof>,
+    join_requests:BTreeMap<String,group_join_requests::Context>,
     invite_cleaner:bool,
     accounts:BTreeSet<String>,
     tasks: Vec<Task>,
 }
 
 impl State {
-    fn group_proof_count(&self)->usize {self.metadata.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()}
-    fn group_token_exists(&self,id:&str)->bool {self.metadata.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)}
+    fn group_proof_count(&self)->usize {self.metadata.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()+self.join_requests.len()}
+    fn group_token_exists(&self,id:&str)->bool {self.metadata.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)||self.join_requests.contains_key(id)}
     fn prune_group_proofs(&mut self) {
         self.metadata.retain(|_,proof|proof.retained());
         self.slow_mode.retain(|_,proof|proof.retained());
@@ -187,6 +188,7 @@ impl State {
         self.member_invites.retain(|_,proof|proof.retained());
         self.member_bans.retain(|_,proof|proof.retained());
         self.member_admins.retain(|_,proof|proof.retained());
+        self.join_requests.retain(|_,proof|proof.retained());
     }
 }
 
@@ -235,6 +237,7 @@ impl Service {
         s.member_invites.clear();
         s.member_bans.clear();
         s.member_admins.clear();
+        s.join_requests.clear();
         for task in &s.tasks {
             task.cancel.cancel();
         }
@@ -259,6 +262,7 @@ impl Service {
         state.member_invites.retain(|_,proof|proof.account()!=account);
         state.member_bans.retain(|_,proof|proof.account()!=account);
         state.member_admins.retain(|_,proof|proof.account()!=account);
+        state.join_requests.retain(|_,proof|proof.account()!=account);
         self.invite_wake.notify_one();
         state.accounts.insert(account.into());
         Ok((Arc::new(AccountGuard {service:self.clone(),account:account.into()}),value))
@@ -555,3 +559,7 @@ mod group_member_ban;
 #[path="group_member_admin.rs"]
 mod group_member_admin;
 pub(crate) use group_member_admin::AdminRights;
+
+#[path="group_join_requests.rs"]
+mod group_join_requests;
+pub(crate) use group_join_requests::Operation as GroupJoinRequestOperation;

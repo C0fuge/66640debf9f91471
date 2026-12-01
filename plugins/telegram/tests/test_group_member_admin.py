@@ -554,19 +554,19 @@ def test_every_shared_admission_invalidates_seventh_pair_proof(operation):
 def test_seven_families_share_combined64_including_live_invite_choices_without_eviction():
     async def run():
         plugin, account, _, native = fixture()
-        assert len(invite.FAMILIES) == 7 and "member_admin_view" in invite.FAMILIES and "invite_view" in invite.FAMILIES
+        assert len(invite.FAMILIES) == 8 and "member_admin_view" in invite.FAMILIES and "invite_view" in invite.FAMILIES
         held = []
         for index in range(63):
             view = {"expires": monotonic() + 60}
             held.append(view)
-            plugin.accounts[f"held-{index}"] = SimpleNamespace(data={"chat_settings_work": {invite.FAMILIES[index % 7]: view}})
+            plugin.accounts[f"held-{index}"] = SimpleNamespace(data={"chat_settings_work": {invite.FAMILIES[index % len(invite.FAMILIES)]: view}})
         assert (await preview(plugin, account, native)).can_set and invite.proof_count(plugin) == 64
         original = account.data["chat_settings_work"]["member_admin_view"]
         plugin, other, _, second = fixture(name="overflow", plugin=plugin)
         view = await preview(plugin, other, second)
         assert view.state == "member" and not view.can_set and view.grantable is None and invite.proof_count(plugin) == 64
         assert account.data["chat_settings_work"]["member_admin_view"] is original
-        assert all(plugin.accounts[f"held-{index}"].data["chat_settings_work"][invite.FAMILIES[index % 7]] is held[index] for index in range(63))
+        assert all(plugin.accounts[f"held-{index}"].data["chat_settings_work"][invite.FAMILIES[index % len(invite.FAMILIES)]] is held[index] for index in range(63))
     asyncio.run(asyncio.wait_for(run(), 5))
 
 

@@ -21,10 +21,10 @@ REF = "methods/groups.json#/$defs/members.preview_ban."
 
 def test_preview_is_one_optional_registry_entry_and_boolean_capability():
     info = METHODS["members.preview_ban"]
-    assert API_VERSION == "1.6.0"
+    assert API_VERSION == "1.7.0"
     assert (info.direction, info.capability, info.timeout_seconds) == ("core_to_plugin", "members.ban.preview", 60)
     assert (info.params, info.result) == (T.MembersPreviewBanParams, T.MembersPreviewBanResult)
-    assert len([m for m in METHODS.values() if m.direction == "core_to_plugin"]) == 123
+    assert len([m for m in METHODS.values() if m.direction == "core_to_plugin"]) == 124
     assert len([m for m in METHODS.values() if m.direction == "plugin_to_core"]) == 2
     assert "members.ban.preview" in CAPABILITY_KEYS and "members.ban.preview" not in PARAMS_OF
     for flag in (True, False):

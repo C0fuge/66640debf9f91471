@@ -101,47 +101,50 @@ def _method_result_payload(value: Any, schema: type | None) -> Any:
     """Normalize declared semantic nulls before encoding an actual method result."""
     from . import types as T
 
-    if schema in (T.MembersPreviewInviteResult, T.MembersPreviewBanResult, T.MembersPreviewAdminResult):
+    if schema in (T.MembersPreviewInviteResult, T.MembersPreviewBanResult,
+                  T.MembersPreviewAdminResult, T.JoinRequestsPreviewAnswerResult):
         if isinstance(value, dict):
             return from_wire(schema, value)
         if not isinstance(value, schema):
             method = {T.MembersPreviewInviteResult: "members.preview_invite",
                       T.MembersPreviewBanResult: "members.preview_ban",
-                      T.MembersPreviewAdminResult: "members.preview_admin"}[schema]
+                      T.MembersPreviewAdminResult: "members.preview_admin",
+                      T.JoinRequestsPreviewAnswerResult: "join_requests.preview_answer"}[schema]
             raise DecodeError("", f"expected {method} result")
         return value
     return _folder_payload(value, schema)
 
 
 @cache
-def _admin_preview_hints(cls: type) -> dict[str, Any]:
+def _required_preview_hints(cls: type) -> dict[str, Any]:
     # Avoid resolving arbitrary annotations on pre-existing DTOs/user dataclasses.
-    fields = [f for f in dataclasses.fields(cls) if "MembersPreviewAdminResult" in str(f.type)]
+    names = ("MembersPreviewAdminResult", "JoinRequestsPreviewAnswerResult")
+    fields = [f for f in dataclasses.fields(cls) if any(name in str(f.type) for name in names)]
     if not fields:
         return {}
     hints = _hints(cls)
     return {f.name: hints[f.name] for f in fields}
 
 
-def _admin_preview_payload(value: Any, annotation: Any) -> Any:
-    """Normalize only API1.6 preview positions inside typed wrappers/containers.
+def _required_preview_payload(value: Any, annotation: Any) -> Any:
+    """Normalize only API1.6/1.7 preview positions inside typed wrappers/containers.
 
     Never infer a DTO from dictionary keys; ordinary DTO/null policy is unchanged.
     """
     from . import types as T
 
-    if annotation is T.MembersPreviewAdminResult:
+    if annotation in (T.MembersPreviewAdminResult, T.JoinRequestsPreviewAnswerResult):
         return from_wire(annotation, value) if isinstance(value, dict) else value
     origin = typing.get_origin(annotation)
     args = typing.get_args(annotation)
     if origin is Union or origin is _pytypes.UnionType:
         alts = [arg for arg in args if arg is not type(None)]
         if len(alts) == 1:
-            return _admin_preview_payload(value, alts[0])
+            return _required_preview_payload(value, alts[0])
     if origin is list and isinstance(value, list):
-        return [_admin_preview_payload(item, args[0]) for item in value]
+        return [_required_preview_payload(item, args[0]) for item in value]
     if origin is dict and isinstance(value, dict):
-        return {key: _admin_preview_payload(item, args[1]) for key, item in value.items()}
+        return {key: _required_preview_payload(item, args[1]) for key, item in value.items()}
     return value
 
 
@@ -178,7 +181,7 @@ def to_wire(v: Any) -> Any:
             x = getattr(v, f.name)
             if x is None and f.name not in null_fields:
                 continue
-            out[f.name] = to_wire(_admin_preview_payload(x, _admin_preview_hints(type(v)).get(f.name)))
+            out[f.name] = to_wire(_required_preview_payload(x, _required_preview_hints(type(v)).get(f.name)))
         if getattr(type(v), "__wire_strict__", False):
             from_wire(type(v), out)
         return _WireObject(out, null_fields) if null_fields else out

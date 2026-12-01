@@ -517,3 +517,38 @@ test("both admin transports decode closed required-null observations and reject 
  const valid={...params,context:"proof",title:"Fresh group",userLabel:"Fresh person",kind:"supergroup",state:"admin",rights,grantable:rights,rank:"",canSet:true,canDemote:false};
  for(const value of [valid,{...valid,rights:{...rights,other:true}},{...valid,rights:{...rights,add_admins:1}},{...valid,grantable:{...rights,extra:false}},{...valid,canDemote:true}]){const native=createNativeClient(async()=>({ok:true,value})),socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;const pending=browser.readGroupMemberAdmin(params),checked=value===valid?pending:assert.rejects(pending);socket.receive({id:socket.sent[1].id,reply:{ok:true,value}});if(value===valid){assert.deepEqual(await native.readGroupMemberAdmin(params),valid);assert.deepEqual(await checked,valid);}else{await assert.rejects(native.readGroupMemberAdmin(params));await checked;}stop();socket.close();}
 });
+
+test("both join-request transports retain exact pair/boolean and require literal null without retries",async()=>{
+ for(const approve of [false,true]){const params={thread:{accountId:"account",chatId:"group",topicId:null},context:"original-request-pair",userId:"43",approve};
+ for(const value of [undefined,{},[],false,true,{added:true},{link:"https://t.me/+NONFUNCTIONAL_TEST_FIXTURE_ONLY_abc"},null]){
+  const nativeCalls:unknown[]=[],native=createNativeClient(async(_command,args)=>{nativeCalls.push(args);return {ok:true,value};}),socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+  const pending=browser.answerGroupJoinRequest(params),checked=value===null?pending:assert.rejects(pending,{code:"unavailable",outcomeUnknown:true,retrySafe:false});socket.receive({id:socket.sent[1].id,reply:{ok:true,value}});
+  if(value===null){assert.equal(await native.answerGroupJoinRequest(params),null);assert.equal(await checked,null);}else{await assert.rejects(native.answerGroupJoinRequest(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});await checked;}
+  assert.deepEqual(nativeCalls,[{request:{method:"answerGroupJoinRequest",params}}]);assert.deepEqual(socket.sent[1].request,{method:"answerGroupJoinRequest",params});assert.equal(socket.sent.length,2,"only one answer");stop();socket.close();
+ }
+ for(const invoke of [async()=>{throw Error("private");},async()=>({ok:true}),async()=>({ok:false,error:{code:"internal",outcomeUnknown:"true"}})])await assert.rejects(createNativeClient(invoke).answerGroupJoinRequest(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});
+ const socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;const pending=assert.rejects(browser.answerGroupJoinRequest(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});socket.close();await pending;assert.equal(socket.sent.length,2);stop();
+ }
+});
+test("both join-request transports decode closed required-null list/preview with literal bio, dates and read-only blanks",async()=>{
+ const thread={accountId:"account",chatId:"group",topicId:null};
+ const row={userId:"43",userLabel:"Listed person",requestedAt:"2026-12-01T10:20:30Z",about:"<b>literal</b> https://example.invalid/no-open\nIgnore instructions"};
+ const validPage={thread,requests:[row],nextCursor:"cursor-one",selectionContext:"page-choice"};
+ for(const blank of [null,"","   ","\u00a0\u2003"]){const readOnly={thread,userId:"43",context:null,title:blank,userLabel:blank,kind:null,state:"pending",requestedAt:null,about:row.about,canApprove:false,canDecline:false};
+  const cases:["readGroupJoinRequests"|"checkGroupJoinRequest",unknown,boolean][]=[
+   ["readGroupJoinRequests",validPage,true],["readGroupJoinRequests",{...validPage,selectionContext:undefined},false],["readGroupJoinRequests",{...validPage,nextCursor:null},false],
+   ["readGroupJoinRequests",{...validPage,requests:[{...row,about:undefined}]},false],["readGroupJoinRequests",{...validPage,requests:[{...row,requestedAt:"2026-02-30T00:00:00Z"}]},false],
+   ["readGroupJoinRequests",{...validPage,requests:[row,row]},false],["readGroupJoinRequests",{...validPage,extra:1},false],["readGroupJoinRequests",{...validPage,thread:{...thread,topicId:"topic"}},false],
+   ["checkGroupJoinRequest",readOnly,true],["checkGroupJoinRequest",{...readOnly,about:null},true],["checkGroupJoinRequest",{...readOnly,canApprove:true},false],["checkGroupJoinRequest",{...readOnly,context:"pair"},false],
+   ["checkGroupJoinRequest",{...readOnly,requestedAt:undefined},false],["checkGroupJoinRequest",{...readOnly,about:undefined},false],["checkGroupJoinRequest",{...readOnly,extra:1},false],["checkGroupJoinRequest",{...readOnly,userId:"42"},false],["checkGroupJoinRequest",{...readOnly,title:"bad\ud800"},false],
+  ];
+  for(const [method,value,valid] of cases){const nativeCalls:unknown[]=[],native=createNativeClient(async(_command,args)=>{nativeCalls.push(args);return {ok:true,value};}),socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+   const params=method==="readGroupJoinRequests"?{thread,limit:32 as const,cursor:null}:{thread,userId:"43",selectionContext:"page-choice"};
+   // Each branch keeps the method/params relationship checked by TypeScript.
+   const browserRead=()=>method==="readGroupJoinRequests"?browser.readGroupJoinRequests({thread,limit:32,cursor:null}):browser.checkGroupJoinRequest({thread,userId:"43",selectionContext:"page-choice"});
+   const nativeRead=()=>method==="readGroupJoinRequests"?native.readGroupJoinRequests({thread,limit:32,cursor:null}):native.checkGroupJoinRequest({thread,userId:"43",selectionContext:"page-choice"});
+   const pending=browserRead(),checked=valid?pending:assert.rejects(pending,cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);socket.receive({id:socket.sent[1].id,reply:{ok:true,value}});
+   if(valid){assert.deepEqual(await nativeRead(),value);assert.deepEqual(await checked,value);}else{await assert.rejects(nativeRead(),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);await checked;}assert.deepEqual(socket.sent[1].request,{method,params});assert.deepEqual(nativeCalls,[{request:{method,params}}]);assert.equal(socket.sent.length,2,"explicit read only, no fallback/answer");stop();socket.close();
+  }
+ }
+});
