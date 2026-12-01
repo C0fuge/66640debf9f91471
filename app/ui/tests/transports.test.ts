@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createBrowserClient, takeToken } from "../src/core/adapters/browser";
 import { createClient, isChange } from "../src/core/adapters/client";
-import type { CoreClient } from "../src/core";
+import type { CoreClient,GroupPermissions,GroupPermissionsView } from "../src/core";
 import { createNativeClient } from "../src/core/adapters/native";
 
 class FakeSocket {
@@ -370,7 +370,7 @@ test("invite transport loss/invalid error is nonreplayable with sanitized errors
 });
 
 test("permissions transports accept literal null only, never replay a lost setter, and preserve ordinary read failures",async()=>{
-  const params={thread:{accountId:"account",chatId:"group",topicId:null},context:"original-proof",permissions:{invite_users:false,pin_messages:true}};
+  const params={thread:{accountId:"account",chatId:"group",topicId:null},context:"original-proof",permissions:{invite_users:false,pin_messages:true,send_plain:false,embed_links:false,send_photos:true,send_videos:false,send_roundvideos:true,send_audios:false,send_voices:true,send_docs:false,send_sticker_group:true,send_polls:false,send_reactions:true}};
   for(const value of [undefined,{},[],true,false,1,null]){
     const native=createNativeClient(async()=>({ok:true,value}));
     const socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
@@ -385,6 +385,16 @@ test("permissions transports accept literal null only, never replay a lost sette
   const socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
   const read=assert.rejects(browser.readGroupPermissions({thread:params.thread}),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);
   const write=assert.rejects(browser.setGroupPermissions(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});socket.close();await Promise.all([read,write]);assert.equal(socket.sent.length,3);stop();
+});
+test("both permissions transports retain required writableKeys, actual profile order and read-only or unsupported sending observations",async()=>{
+  const thread={accountId:"account",chatId:"group",topicId:null},base={invite_users:true,pin_messages:false,change_info:true},keys=Object.keys(base),sending:GroupPermissions={...base,
+    send_plain:true,send_photos:false,send_videos:true,send_roundvideos:false,send_audios:true,send_voices:false,send_docs:true,send_sticker_group:false,embed_links:true,send_polls:false,send_reactions:true},expanded=Object.keys(sending).reverse();
+  for(const [profile,permissions,writableKeys] of [[keys,base,keys],[expanded,sending,expanded],[expanded,base,expanded.filter(key=>keys.includes(key))],[expanded,sending,[]]] as const){
+    const observation:GroupPermissionsView={thread,context:writableKeys.length?"original-proof":null,title:"Fresh group",kind:"supergroup",permissions,keys:[...profile],writableKeys:[...writableKeys],canSet:writableKeys.length>0};
+    const native=createNativeClient(async()=>({ok:true,value:observation}));assert.deepEqual(await native.readGroupPermissions({thread}),observation);
+    const socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+    const pending=browser.readGroupPermissions({thread});socket.receive({id:socket.sent[1].id,reply:{ok:true,value:observation}});assert.deepEqual(await pending,observation);assert.deepEqual(socket.sent[1].request,{method:"readGroupPermissions",params:{thread}});stop();socket.close();
+  }
 });
 test("adding permissions leaves every older null setter and invite's distinct object success strict on both transports",async()=>{
   const link="https://t.me/+NONFUNCTIONAL_TEST_FIXTURE_ONLY_abc",params={thread:{accountId:"account",chatId:"group",topicId:null},context:"original-proof"};

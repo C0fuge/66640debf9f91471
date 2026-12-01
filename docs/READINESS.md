@@ -4,18 +4,26 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `f163e4a`, public
-`0c917040021050071b88de481d68e7dd9aac902c`,
-[Verify46598782761](https://github.com/C0fuge/66640debf9f91471/actions/runs/46598782761).
+Latest verified production source: `ba7e0a7`, public
+`0ed920122aa66c8fa2a0b3dda62684759d6b3df9`,
+[Verify46612085598](https://github.com/C0fuge/66640debf9f91471/actions/runs/46612085598).
 Both required jobs passed compact evidence checks, including regular mode755
-ELF64 binaries: contact-hub 103234584 bytes and ch 22203640 bytes. All 856
+ELF64 binaries: contact-hub 103892264 bytes and ch 22203640 bytes. All 867
 committed build sources, modes and inventory matched the staged merge before
-promotion status documentation updates. UI439 / SDK127 / fake9 / MAX278 /
-Telegram1883, ch-app531 and required Rust/Clippy/build/D-Bus/no-default/integration/
-browser/WebKit VP9 alpha gates passed. New English desktop and EN/RU375 invite
-captures were inspected; the final change simplified a Rust validation guard.
+promotion status documentation updates. UI451 / SDK127 / fake9 / MAX278 /
+Telegram2010, ch-app542 and required Rust/Clippy/build/D-Bus/no-default/integration/
+browser/WebKit VP9 alpha gates passed. New English desktop and EN/RU375 permission
+captures were inspected; the final change corrected unsupported-peer test expectations.
 
-App95/nativeTelegram84/120 (36 pending), API1.3/schema15 adds transient observation,
+App97/nativeTelegram85/120 (35 pending), API1.3/schema15 adds three ordinary-member
+default permission switches: invite users, pin messages and change group info.
+Actual received mask/date evidence gates writes and preserves all other pinned
+flags; missing evidence is read-only. Exact original rights, one-use proofs,
+shared admission, strict rich acknowledgement and whole-rights fresh readback
+are required. Granular sending, broader peer types and individual permissions
+remain follow-up. There is no server CAS or lost-update protection promise.
+
+The previously verified App95/native84 checkpoint added transient observation,
 explicit reuse and confirmed replacement of an existing self-owned permanent
 group invite link. Exact original rights, one-use fresh proofs, bounded lifetime,
 shared admission, strict replacement acknowledgement and readback are required.
@@ -43,13 +51,12 @@ scheduled fixture seeds use one canonical-writer transaction. Counts are not
 readiness percentages. The 04:00 MSK quota check reported 7% weekly use, below
 the owner's 40% stop threshold.
 
-Candidate App97/nativeTelegram85, API1.3/schema15 adds three ordinary-member
-default permission switches: invite users, pin messages and change group info.
-Source reviews are closed; full cloud verification and new UI capture inspection
-are pending. Actual received mask evidence gates writes, preserving all other
-pinned flags and the original zero date; missing evidence is read-only. Granular
-sending, broader peer types and individual permissions remain follow-up. This
-candidate does not change the verified baseline above.
+Candidate sending-permissions extension keeps App97/nativeTelegram85 and
+API1.3/schema15. It adds eleven modern text/media/poll/link/sticker-group/reaction
+default controls to the existing permission methods, with exact K3/K14 profiles,
+explicit text/preview dependency choices and three-key fallback for unsupported
+sending forms. Source reviews are closed; full cloud verification and new UI
+capture inspection are pending. It does not change the verified baseline above.
 
 Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 

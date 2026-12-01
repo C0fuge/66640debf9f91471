@@ -22,8 +22,10 @@ from telegram_plugin import chat_flags, group_permissions as permissions, permis
 from test_group_metadata import fixture as metadata_fixture, read, title, about
 
 
-def fixture(kind="supergroup", name="a", plugin=None):
+def fixture(kind="supergroup", name="a", plugin=None, profile=permissions.KEYS):
     plugin, account, client, _ = metadata_fixture(kind, name, plugin)
+    # Retain ADR0061's original fixtures as exact old-plugin compatibility tests.
+    plugin.capabilities["group.permissions"] = {"keys": list(profile)}
     native = PermissionsNative(kind)
     client.side_effect = native.__call__
     client.get_me.side_effect = native.me
@@ -99,7 +101,8 @@ def test_partial_inverse_patches_preserve_every_counterpart_and_equal_still_writ
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-@pytest.mark.parametrize("patch", [{}, {"send_messages": True}, {"send_plain": False}, {"view_messages": False},
+@pytest.mark.parametrize("patch", [{}, {"send_messages": True}, {"send_media": False}, {"view_messages": False},
+    {"send_stickers": True}, {"send_gifs": True}, {"send_games": False}, {"send_inline": False}, {"send_text": True},
     {"invite_users": 1}, {"pin_messages": None}, {"change_info": "true"}, [], None])
 def test_bad_input_never_enters_lane(patch):
     async def run():
@@ -116,9 +119,10 @@ def test_bad_input_never_enters_lane(patch):
 
 
 @pytest.mark.parametrize("defect", ["missing", "nonzero", "negative", "far", "view", "unreceived", "bad-bool", "bad-date"])
-def test_unknown_defaults_or_unwritable_forms_fail_closed_without_harming_siblings(defect):
+@pytest.mark.parametrize("profile", [permissions.KEYS, permissions.KEYS14])
+def test_unknown_defaults_or_unwritable_forms_fail_closed_without_harming_siblings(defect, profile):
     async def run():
-        plugin, account, _, native = fixture()
+        plugin, account, _, native = fixture(profile=profile)
         if defect == "missing": native.entity.default_banned_rights = None
         elif defect in ("nonzero", "negative", "far"):
             native.entity.default_banned_rights = rights(0, {"nonzero": 1, "negative": -1, "far": 2**31-1}[defect])
@@ -223,9 +227,10 @@ def test_original_drift_refuses_before_mutation(drift):
 
 
 @pytest.mark.parametrize("defect", ["true", "dict", "short", "bare", "too-long", "foreign", "duplicate", "wrong-kind", "unknown-mask", "missing-evidence", "different-rights", "date", "seq", "version", "bound", "duplicate-row", "row-rights"])
-def test_strict_rich_ack_bad_evidence_is_unknown_no_readback_no_retry(defect):
+@pytest.mark.parametrize("profile", [permissions.KEYS, permissions.KEYS14])
+def test_strict_rich_ack_bad_evidence_is_unknown_no_readback_no_retry(defect, profile):
     async def run():
-        plugin, account, _, native = fixture()
+        plugin, account, _, native = fixture(profile=profile)
         await read(plugin, account, native)
         if defect == "unknown-mask": native.ack_mask = (1 << 15) | (1 << 29)
         elif defect in ("duplicate-row", "row-rights"): native.omit_ack_chats = False
@@ -248,7 +253,8 @@ def test_strict_rich_ack_bad_evidence_is_unknown_no_readback_no_retry(defect):
             elif defect == "row-rights": value.chats[0].default_banned_rights = rights()
             return value
         native.reply_hook = changed
-        with pytest.raises(rpc.PluginError) as caught: await save(plugin, account, native)
+        patch = {"send_photos": False} if len(profile) == 14 else {"invite_users": False}
+        with pytest.raises(rpc.PluginError) as caught: await save(plugin, account, native, patch)
         assert caught.value.data["outcome"] == "unknown" and caught.value.data["retry_safe"] is False
         assert len(writes(native)) == 1 and native.full_calls == 2
         with pytest.raises(rpc.Unavailable): await save(plugin, account, native)
@@ -256,9 +262,10 @@ def test_strict_rich_ack_bad_evidence_is_unknown_no_readback_no_retry(defect):
 
 
 @pytest.mark.parametrize("defect", ["rights", "counterpart", "title", "about", "admin", "ttl", "slow", "notify", "self-hash", "raw-unknown", "lost-readback", "run"])
-def test_ack_then_readback_loss_or_drift_is_still_unknown(defect):
+@pytest.mark.parametrize("profile", [permissions.KEYS, permissions.KEYS14])
+def test_ack_then_readback_loss_or_drift_is_still_unknown(defect, profile):
     async def run():
-        plugin, account, _, native = fixture()
+        plugin, account, _, native = fixture(profile=profile)
         await read(plugin, account, native)
         def changed(server):
             if defect == "rights": server.entity.default_banned_rights = rights()
@@ -276,7 +283,8 @@ def test_ack_then_readback_loss_or_drift_is_still_unknown(defect):
                 server.full_hook = failed
             else: chat_flags.invalidate(account)
         native.after_write = changed
-        with pytest.raises(rpc.PluginError) as caught: await save(plugin, account, native)
+        patch = {"send_photos": False} if len(profile) == 14 else {"invite_users": False}
+        with pytest.raises(rpc.PluginError) as caught: await save(plugin, account, native, patch)
         assert caught.value.data["outcome"] == "unknown" and caught.value.data["retry_safe"] is False
         assert len(writes(native)) == 1
     asyncio.run(asyncio.wait_for(run(), 5))
@@ -297,14 +305,17 @@ def test_trusted_write_refusal_consumes_proof(error):
 
 @pytest.mark.parametrize("capability", [True, None, {"keys": []}, {"keys": ["invite_users", "pin_messages"]},
     {"keys": ["invite_users", "pin_messages", "pin_messages"]}, {"keys": ["invite_users", "pin_messages", "send_messages"]},
-    {"keys": ["invite_users", "pin_messages", "change_info"], "other": True}])
-def test_exact_actual_capability_required_but_known_defaults_remain(capability):
+    {"keys": ["invite_users", "pin_messages", "change_info"], "other": True},
+    {"keys": list(permissions.KEYS14[:-1])}, {"keys": [*permissions.KEYS14[:-1], "send_plain"]},
+    {"keys": [*permissions.KEYS14, "send_messages"]}, {"keys": list(permissions.KEYS14), "writable_keys": []},
+    {"keys": [*permissions.KEYS14[:-1], None]}])
+def test_unrecognized_capability_has_no_fresh_projection_or_proof(capability):
     async def run():
         plugin, account, _, native = fixture()
         plugin.capabilities["group.permissions"] = capability
         view = await read(plugin, account, native)
-        assert view.permissions == dict.fromkeys(permissions.KEYS, True)
-        assert not view.ext["telegram"]["group_permissions"]["can_set"]
+        assert view.permissions is None and "group_permissions" not in view.ext["telegram"]
+        assert view.title == "Original" and "group_metadata" in view.ext["telegram"]
         assert account.data["chat_settings_work"]["permissions_view"] is None
         with pytest.raises(rpc.PluginError): await save(plugin, account, native)
         assert not writes(native)
@@ -323,11 +334,139 @@ def test_capability_order_preserved_and_complete_ack_rows_supported():
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
+# Independent literal contract table: changing the implementation mapping cannot
+# silently change these raw-mask expectations, especially the four sticker bits.
+SEND_BITS = {"send_plain": (25,), "send_photos": (19,), "send_videos": (20,),
+    "send_roundvideos": (21,), "send_audios": (22,), "send_voices": (23,), "send_docs": (24,),
+    "send_sticker_group": (3, 4, 5, 6), "embed_links": (7,), "send_polls": (8,), "send_reactions": (27,)}
+
+
+@pytest.mark.parametrize("kind", ["basicGroup", "supergroup"])
+@pytest.mark.parametrize("key,bits", SEND_BITS.items())
+@pytest.mark.parametrize("allowed", [True, False])
+def test_k14_actual_received_mapping_preserves_all_unsubmitted_flags(kind, key, bits, allowed):
+    async def run():
+        plugin, account, _, native = fixture(kind, profile=permissions.KEYS14)
+        mask = wire.MASK & ~(1 | 1 << 1 | 1 << 2) if allowed else (1 << 18 | 1 << 26 | 1 << 28)
+        if key == "embed_links" and allowed: mask &= ~(1 << 25)
+        if key == "send_plain" and not allowed: mask |= 1 << 7
+        native.entity.default_banned_rights = rights(mask)
+        native.omit_ack_chats = False
+        view = await read(plugin, account, native)
+        assert set(view.permissions) == set(permissions.KEYS14) and native.full_calls == 1
+        assert view.ext["telegram"]["group_permissions"] == {
+            "kind": kind, "can_set": True, "writable_keys": list(permissions.KEYS14)}
+        assert view.permissions[key] is not allowed
+        union = sum(1 << bit for bit in bits)
+        expected = mask & ~union if allowed else mask | union
+        assert to_wire(await save(plugin, account, native, {key: allowed})) == {}
+        assert len(writes(native)) == 1 and native.full_calls == 3
+        assert bytes(writes(native)[0].banned_rights) == struct.pack("<IIi", 0x9f120418, expected, 0)
+        assert wire.evidence(native.entity.default_banned_rights) is None  # Detached outgoing object.
+        account.conversations_upsert.assert_not_awaited()
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("profile", [permissions.KEYS, permissions.KEYS14])
+@pytest.mark.parametrize("mask", [1 << 1, 1 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 6, 1 << 25])
+def test_unsupported_sending_forms_retain_exact_k3_editing_without_repair(profile, mask):
+    async def run():
+        order = tuple(reversed(profile))
+        plugin, account, _, native = fixture(profile=order)
+        native.entity.default_banned_rights = rights(mask)
+        view = await read(plugin, account, native)
+        expected_meta = {"kind": "supergroup", "can_set": True}
+        if len(profile) == 14:
+            expected_meta["writable_keys"] = list(reversed(permissions.KEYS))
+        assert view.permissions == dict.fromkeys(permissions.KEYS, True)
+        assert view.ext["telegram"]["group_permissions"] == expected_meta
+        assert to_wire(await save(plugin, account, native, {"pin_messages": False})) == {}
+        assert len(writes(native)) == 1 and native.full_calls == 3
+        assert bytes(writes(native)[0].banned_rights) == struct.pack("<IIi", 0x9f120418, mask | 1 << 17, 0)
+        await read(plugin, account, native)
+        before = native.full_calls
+        with pytest.raises(rpc.InvalidParams): await save(plugin, account, native, {"send_photos": True})
+        assert native.full_calls == before and len(writes(native)) == 1
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("mask,patch,valid", [
+    (0, {"send_plain": False}, False),
+    (0, {"send_plain": False, "embed_links": False}, True),
+    (1 << 7, {"send_plain": False}, True),
+    (1 << 25 | 1 << 7, {"embed_links": True}, False),
+    (1 << 25 | 1 << 7, {"embed_links": True, "send_plain": True}, True),
+    (1 << 25 | 1 << 7, {"send_plain": False, "send_photos": True, "send_reactions": True}, True),
+    (0, dict.fromkeys(permissions.KEYS14, False), True),
+    (1 << 25 | 1 << 7, dict.fromkeys(permissions.KEYS14, True), True),
+    (0, {"send_sticker_group": True}, True),  # Equality still attempts and reads back.
+])
+def test_explicit_dependencies_independent_media_and_full_or_equality_patch(mask, patch, valid):
+    async def run():
+        plugin, account, _, native = fixture(profile=permissions.KEYS14)
+        native.entity.default_banned_rights = rights(mask)
+        await read(plugin, account, native)
+        if valid:
+            assert to_wire(await save(plugin, account, native, patch)) == {}
+            expected = mask
+            for key, allowed in patch.items():
+                bits = SEND_BITS.get(key, {"invite_users": (15,), "pin_messages": (17,), "change_info": (10,)}.get(key))
+                union = sum(1 << bit for bit in bits)
+                expected = expected & ~union if allowed else expected | union
+            assert bytes(writes(native)[0].banned_rights) == struct.pack("<IIi", 0x9f120418, expected, 0)
+            assert len(writes(native)) == 1 and native.full_calls == 3
+        else:
+            with pytest.raises(rpc.InvalidParams): await save(plugin, account, native, patch)
+            assert not writes(native)
+        with pytest.raises(rpc.Unavailable): await save(plugin, account, native, {"invite_users": False})
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("profile", [permissions.KEYS, permissions.KEYS14])
+def test_each_exact_profile_preserves_actual_order_and_old_namespace(profile):
+    async def run():
+        order = (*profile[2:], *profile[:2])
+        plugin, account, _, native = fixture(profile=order)
+        assert permissions.keys(plugin.capabilities["group.permissions"]) == order
+        view = await read(plugin, account, native)
+        expected = {"kind": "supergroup", "can_set": True}
+        if len(profile) == 14: expected["writable_keys"] = list(order)
+        assert view.permissions == dict.fromkeys(profile, True)
+        assert view.ext["telegram"]["group_permissions"] == expected
+        plugin.capabilities["group.permissions"]["keys"] = list(reversed(profile))
+        with pytest.raises(rpc.PluginError): await save(plugin, account, native)
+        assert not writes(native)
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("defect", ["unknown", "missing-evidence", "view", "public", "authority"])
+def test_k14_readonly_maps_have_empty_writable_keys_and_no_native_proof(defect):
+    async def run():
+        plugin, account, _, native = fixture(profile=permissions.KEYS14)
+        if defect == "unknown": native.full_mask = 1 << 31
+        elif defect == "view": native.entity.default_banned_rights = rights(1)
+        elif defect == "public": native.entity.username = "synthetic_group"
+        elif defect == "authority": native.entity.creator = False
+        else:
+            async def changed(result):
+                result.chats[0].default_banned_rights = copy.deepcopy(result.chats[0].default_banned_rights)
+                return result
+            native.full_hook = changed
+        view = await read(plugin, account, native)
+        assert view.permissions == dict.fromkeys(permissions.KEYS14, True)
+        assert view.ext["telegram"]["group_permissions"] == {"kind": "supergroup", "can_set": False, "writable_keys": []}
+        assert account.data["chat_settings_work"]["permissions_view"] is None
+        with pytest.raises(rpc.PluginError): await save(plugin, account, native)
+        assert not writes(native)
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
 @pytest.mark.parametrize("operation", ["read", "failed-read", "flags", "ttl", "title", "about", "slow", "invite", "permissions"])
-def test_every_admitted_sibling_path_consumes_all_four_families(operation):
+@pytest.mark.parametrize("profile", [permissions.KEYS, permissions.KEYS14])
+def test_every_admitted_sibling_path_consumes_all_four_families(operation, profile):
     from group_invite_native import exported
     async def run():
-        plugin, account, _, native = fixture()
+        plugin, account, _, native = fixture(profile=profile)
         native.full.exported_invite = exported()
         await read(plugin, account, native)
         work = account.data["chat_settings_work"]
@@ -354,29 +493,32 @@ def test_every_admitted_sibling_path_consumes_all_four_families(operation):
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-def test_all_four_families_share_64_capacity_no_live_eviction():
+@pytest.mark.parametrize("profile", [permissions.KEYS, permissions.KEYS14])
+def test_all_four_families_share_64_capacity_no_live_eviction(profile):
     from group_invite_native import exported
     async def run():
-        plugin, account, _, native = fixture()
+        plugin, account, _, native = fixture(profile=profile)
         first = account, native
         for index in range(16):
-            if index: _, account, _, native = fixture(name=f"isolated-{index}", plugin=plugin)
+            if index: _, account, _, native = fixture(name=f"isolated-{index}", plugin=plugin, profile=profile)
             native.full.exported_invite = exported()
             view = await read(plugin, account, native)
             assert view.ext["telegram"]["group_permissions"]["can_set"]
-        _, account, _, native = fixture(name="overflow", plugin=plugin)
+        _, account, _, native = fixture(name="overflow", plugin=plugin, profile=profile)
         view = await read(plugin, account, native)
-        assert view.permissions == dict.fromkeys(permissions.KEYS, True)
+        assert view.permissions == dict.fromkeys(profile, True)
         assert not view.ext["telegram"]["group_permissions"]["can_set"]
+        if len(profile) == 14: assert view.ext["telegram"]["group_permissions"]["writable_keys"] == []
         assert account.data["chat_settings_work"]["permissions_view"] is None
         await save(plugin, *first)
         assert len(writes(first[1])) == 1
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-def test_original_admission_expiry_and_cancelled_actual_work_hold_lane_and_drain(monkeypatch):
+@pytest.mark.parametrize("profile", [permissions.KEYS, permissions.KEYS14])
+def test_original_admission_expiry_and_cancelled_actual_work_hold_lane_and_drain(monkeypatch, profile):
     async def run():
-        plugin, account, _, native = fixture()
+        plugin, account, _, native = fixture(profile=profile)
         clock = [100.0]
         monkeypatch.setattr(chat_flags, "monotonic", lambda: clock[0])
         monkeypatch.setattr(permissions, "monotonic", lambda: clock[0])
@@ -432,13 +574,16 @@ TelegramPlugin(factory=GroupPermissionsStub).run()
 def test_frozen_sdk_actual_raw_patch_validation_and_one_permission_write_without_events(permissions_core, mode, chat):
     core = permissions_core
     caps = core.initialize(api_version="1.3.0")["capabilities"]
-    assert caps["group.permissions"] == {"keys": list(permissions.KEYS)}
+    assert caps["group.permissions"] == {"keys": list(permissions.KEYS14)}
     core.start("a", {"api_id": mode}, {"api_hash": "0" * 32})
     core.event("status", account_id="a", state="connected")
     before = len(core.all_events)
     target = {"account_id": "a", "chat_id": chat}
     core.call("chats.get", target)
     for params in [{**target, "permissions": {"invite_users": False, "pin_messages": None}},
+                   {**target, "permissions": {"invite_users": False, "send_photos": None}},
+                   {**target, "permissions": {"invite_users": False, "send_stickers": None}},
+                   {**target, "permissions": {"send_media": True}},
                    {**target, "permissions": {"invite_users": False}, "until_date": 0},
                    {**target, "permissions": {"invite_users": False}, "topic_id": None},
                    {**target, "permissions": {"invite_users": False, "unknown": None}}]:
@@ -447,7 +592,15 @@ def test_frozen_sdk_actual_raw_patch_validation_and_one_permission_write_without
     # valid constituent, so the first genuine patch still uses that proof.
     assert core.call("group.set_permissions", {**target, "permissions": {"invite_users": False}}) == {}
     view = core.call("chats.get", target)["conversation"]
-    assert view["permissions"] == {"invite_users": False, "pin_messages": True, "change_info": True}
-    assert view["ext"]["telegram"]["group_permissions"]["can_set"] is True
+    assert view["permissions"] == {**dict.fromkeys(permissions.KEYS14, True), "invite_users": False}
+    assert view["ext"]["telegram"]["group_permissions"] == {
+        "kind": "basicGroup" if mode == 241 else "supergroup", "can_set": True, "writable_keys": list(permissions.KEYS14)}
     assert core.call("group.set_permissions", {**target, "permissions": {"invite_users": False}}) == {}
+    core.call("chats.get", target)
+    assert core.error("group.set_permissions", {**target, "permissions": {"send_plain": False}})["code"] == -32602
+    core.call("chats.get", target)
+    assert core.call("group.set_permissions", {**target, "permissions": {"send_plain": False, "embed_links": False}}) == {}
+    view = core.call("chats.get", target)["conversation"]
+    assert view["permissions"]["send_plain"] is False and view["permissions"]["embed_links"] is False
+    assert core.call("group.set_permissions", {**target, "permissions": dict.fromkeys(permissions.KEYS14, True)}) == {}
     assert len(core.all_events) == before and core.shutdown() == 0

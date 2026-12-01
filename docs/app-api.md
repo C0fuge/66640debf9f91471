@@ -1474,36 +1474,71 @@ proofs. No automatic clipboard, open, preview, fetch, send, logging, diagnostic,
 cache, SQL, export or history persistence is permitted. Isolated fixtures use
 nonfunctional synthetic links only. Full runtime verification remains required.
 
-## Original-owned default group permissions (ADR0061)
+## Original-owned default group and sending permissions (ADR0061/ADR0062)
 
 ```ts
-type GroupPermissions={invite_users:boolean;pin_messages:boolean;change_info:boolean};
+type BasePermissions={invite_users:boolean;pin_messages:boolean;change_info:boolean};
+type SendingPermissions={send_plain:boolean;send_photos:boolean;send_videos:boolean;
+  send_roundvideos:boolean;send_audios:boolean;send_voices:boolean;send_docs:boolean;
+  send_sticker_group:boolean;embed_links:boolean;send_polls:boolean;send_reactions:boolean};
+type GroupPermissions=BasePermissions & Partial<SendingPermissions>;
+// Runtime maps are exactly K3 or exactly K14, never an arbitrary partial map.
 type GroupPermissionsView={thread:Thread;context:string|null;title:string|null;
   kind:"basicGroup"|"supergroup"|null;permissions:GroupPermissions|null;
-  keys:string[];canSet:boolean};
+  keys:string[];writableKeys:string[];canSet:boolean};
 readGroupPermissions({thread:Thread}):Promise<GroupPermissionsView>;
 setGroupPermissions({thread:Thread,context:string,
   permissions:Partial<GroupPermissions>}):Promise<null>;
 ```
 
-All fields are required; `topicId` must be null. The patch contains one to three
-supported literal boolean entries, with omitted entries preserved. Empty maps,
-unknown keys, aliases, nulls, numeric truthiness and extra request properties
+All eight view fields and all request fields are required; `topicId` must be null.
+The patch contains one to fourteen literal boolean entries, restricted to the
+original context's `writableKeys`, with omitted entries preserved. K3 contexts
+permit only their three original keys. Empty maps, unknown keys, aliases, nulls, numeric truthiness and extra request properties
 are refused. True means ordinary members are allowed that default action;
 false means the default restricts it. This map does not describe effective
 permissions, admin privileges or member exceptions.
 
-Read performs one direct frozen `chats.get` and uses only its exact fresh
-`ext.telegram.group_permissions={kind,can_set}` namespace, exact three-key
-`Conversation.permissions` map and same-response title. Missing/malformed
-observations remain null, without borrowing cached fields. A validated known
-read-only map and kind remain visible with context=null/canSet=false. Keys come
-from the captured actual `group.permissions:{keys:[...]}` capability object,
-with exactly the three unique supported keys and original order; a boolean,
-missing or malformed capability returns an empty list and grants no context.
-Native method availability and original connected running ownership are also
-required. `group.edit`, invite and slow-mode capabilities grant no permissions
-authority. Transient invite namespaces are discarded before decoding this read.
+Recognized profiles are exactly K3=`[invite_users,pin_messages,change_info]` or
+K14=`[invite_users,pin_messages,change_info,send_plain,send_photos,send_videos,
+send_roundvideos,send_audios,send_voices,send_docs,send_sticker_group,embed_links,
+send_polls,send_reactions]`. The captured capability may order those keys
+differently; `keys` preserves that actual order. Boolean, missing, duplicate,
+partial, extra or malformed capabilities return `keys:[]` and no fresh
+permissions projection or context.
+
+Read performs one direct frozen `chats.get`, using its exact fresh
+`ext.telegram.group_permissions` namespace, boolean `Conversation.permissions`
+map and same-response title. K3 requires exactly `{kind,can_set}` and a K3 map;
+App derives writable keys in capability order when `can_set=true`. K14 requires
+exactly `{kind,can_set,writable_keys}` and either a complete K14 modern map or
+exactly K3 for an unsupported sending form. Native `writable_keys` must equal
+the actual capability order filtered to the projected map, or be empty;
+`can_set` must equal whether that list is nonempty. A K14 map with only K3
+writable keys, partial sending map, reordered/duplicate list or old namespace
+under K14 is invalid; there is no malformed-profile downgrade fallback.
+
+App issues context only for a valid observation, nonempty eligible list,
+concrete title and available shared proof capacity. `writableKeys` contains only
+keys authorized by that issued original context; without context it is always
+empty and `canSet=false`. Known read-only map/title/kind remain visible. Missing
+or malformed observations remain null, without borrowing cached fields. Native
+method availability and original connected running ownership are also required.
+`group.edit`, invite and slow-mode capabilities grant no permissions authority.
+Transient invite namespaces are discarded before decoding every `chats.get`.
+
+Modern sending requires unset legacy aggregate bans, equal sticker/GIF/game/
+inline bans and allowed link previews only with allowed text. Unsupported forms
+retain exactly K3 values and eligibility without normalizing any sending flag.
+`send_sticker_group` changes all four named actions together; raw `send_stickers`,
+`send_gifs`, `send_games`, `send_inline`, `send_messages`, `send_media` and aliases
+are refused. Media types and reactions are independent. For a modern context,
+App validates the resulting text/link dependency against the original map before
+dispatch: restricting text with previews allowed needs explicit
+`embed_links:false`; allowing previews with text restricted needs explicit
+`send_plain:true`. No key is inserted automatically. These are whole-group
+defaults; link previews do not govern typing or opening URLs, and reactions do
+not configure the allowed-reaction list.
 
 Only whole ordinary basic groups and ordinary supergroups/forum parents are
 supported. Native additionally requires exact complete peer/default-rights
@@ -1514,18 +1549,19 @@ classifications, topics, migrations and foreign scope grant no write proof.
 
 Metadata, slow-mode, invite and permissions proofs share at most 64 entries,
 without live eviction. At capacity, known values remain visible with null
-context and false controls. Every admitted shared settings read/write revokes
-all account sibling group proofs, including failed replacement reads. The
+context, empty `writableKeys` and false controls. Every admitted shared settings
+read/write revokes all account sibling group proofs, including failed replacement reads. The
 setter consumes only its exact original permissions proof before native work
 and never refreshes it implicitly. Original storage/row identity, account,
-plugin/run/capability identity and values, handshake and full host self remain
+plugin/run/capability identity, values and exact key order, original projected
+map and writable list, handshake and full host self remain
 checked around awaits and owned DB operations. The existing actual four slots,
 nonwaiting account lane, whole-thread lock and storage binding remain held until
 real settlement after caller loss or shutdown. TTL is 60 seconds from original
 read admission; actions inherit the remaining original deadline.
 
-Native makes one whole-rights mutation, changing only submitted inverse bits
-and preserving every unexposed original flag and zero date. Equal patches still
+Native makes one whole-rights mutation, changing only explicitly submitted
+mapped inverse bits and preserving every unexposed original flag and zero date. Equal patches still
 require that same one-request contract. Native requires a strict rich target
 rights acknowledgement and a new exact Full readback, both with received raw
 mask evidence; App accepts only literal native `{}` and returns literal null.

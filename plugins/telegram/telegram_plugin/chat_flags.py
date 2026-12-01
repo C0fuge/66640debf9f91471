@@ -210,6 +210,8 @@ def publish_views(guard, result):
         elif meta is not None:
             for field in fields:
                 meta[field] = False
+            if key == "permissions_view" and "writable_keys" in meta:
+                meta["writable_keys"] = []
     return dto.ChatsGetResult(conversation=replace(conversation, ext=ext))
 
 
@@ -436,12 +438,12 @@ async def get(client, chat_id):
                 # Malformed interval/slow flag never erases independent metadata.
                 client.check()
             try:
-                permissions = group_permissions.observe(snapshot)
-                allowed = bool(group_permissions.keys(client.plugin.capabilities.get("group.permissions")))
+                profile = group_permissions.keys(client.plugin.capabilities.get("group.permissions"))
+                permissions = group_permissions.observe(snapshot, profile)
                 ext = copy.deepcopy(conversation.ext)
-                ext["telegram"]["group_permissions"] = {"kind": snapshot.kind, "can_set": permissions.can_set and allowed}
+                ext["telegram"]["group_permissions"] = permissions.namespace
                 conversation = replace(conversation, permissions=permissions.permissions, ext=ext)
-                if allowed and permissions.can_set:
+                if permissions.can_set:
                     client.state["permissions_issue"] = permissions
             except Exception:
                 # Missing defaults/wire evidence never erases sibling settings.

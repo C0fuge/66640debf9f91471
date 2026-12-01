@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { AccountSummary,ChatSummary,CoreClient,GroupPermissionsView,PluginSummary,ThreadKey } from "../src/core";
-import { groupPermissionKeys,groupPermissionsAccess,groupPermissionsSession,validGroupPermissions,validPermissionPatch } from "../src/components/groups/groupPermissions";
+import type { AccountSummary,ChatSummary,CoreClient,GroupPermissions,GroupPermissionsView,PluginSummary,ThreadKey } from "../src/core";
+import { groupPermissionKeys,groupPermissionsAccess,groupPermissionsSession,permissionDependency,permissionKeys,validGroupPermissions,validPermissionPatch } from "../src/components/groups/groupPermissions";
+import { capturedPermissionMeanings } from "../src/components/groups/permissionMeaning";
 import { groupActionLedger } from "../src/components/groups/groupActionLedger";
 import { groupMetadataSession } from "../src/components/groups/groupMetadata";
 import { groupSlowModeSession } from "../src/components/groups/groupSlowMode";
@@ -13,7 +14,9 @@ const account:AccountSummary={accountId:"account",pluginId:"plugin",label:"Fixtu
 const plugin:PluginSummary={pluginId:"plugin",name:"Fixture",brandColor:null,phase:"running",capabilities:{"chat.get":{},"group.permissions":{keys}},authMethods:[],settingsSchema:null};
 const row:ChatSummary={thread,title:"Cached title",kind:"supergroup",archived:false,pinned:false,muted:null,canPost:true,isForum:true,unreadCount:0,markedUnread:null,lastMessageAt:null,lastMessagePreview:null,lastMessageKind:null};
 const access={read:true,set:true,keys},core=(methods:Partial<CoreClient>)=>methods as CoreClient;
-const view=(patch:Partial<GroupPermissionsView>={}):GroupPermissionsView=>({thread:{...thread},context:"original-permissions-proof",title:"Fresh <group> & title",kind:"supergroup",permissions:{invite_users:true,pin_messages:false,change_info:false},keys:[...keys],canSet:true,...patch});
+const view=(patch:Partial<GroupPermissionsView>={}):GroupPermissionsView=>({thread:{...thread},context:"original-permissions-proof",title:"Fresh <group> & title",kind:"supergroup",permissions:{invite_users:true,pin_messages:false,change_info:false},keys:[...keys],writableKeys:[...keys],canSet:true,...patch});
+const full:GroupPermissions={invite_users:true,pin_messages:false,change_info:false,send_plain:true,send_photos:true,send_videos:true,send_roundvideos:true,send_audios:true,send_voices:true,send_docs:true,send_sticker_group:true,embed_links:true,send_polls:true,send_reactions:true};
+const modern=(patch:Partial<GroupPermissionsView>={}):GroupPermissionsView=>view({permissions:{...full},keys:[...permissionKeys],writableKeys:[...permissionKeys],...patch});
 function session(client:CoreClient,target=thread,allowed=()=>access){const state=groupPermissionsSession(client,target,allowed);state.activate();return state;}
 
 test("exact capability object and original advertised order; no sibling feature capability grants permission authority",()=>{
@@ -30,8 +33,8 @@ test("exact capability object and original advertised order; no sibling feature 
 });
 test("all required DTO fields; exact three literal booleans or unknown, known false never becomes unknown",()=>{
   assert.equal(validGroupPermissions(view(),thread),true);
-  assert.equal(validGroupPermissions(view({permissions:{invite_users:false,pin_messages:false,change_info:false},context:null,canSet:false}),thread),true);
-  assert.equal(validGroupPermissions(view({permissions:null,title:null,kind:null,context:null,canSet:false,keys:[]}),thread),true);
+  assert.equal(validGroupPermissions(view({permissions:{invite_users:false,pin_messages:false,change_info:false},context:null,canSet:false,writableKeys:[]}),thread),true);
+  assert.equal(validGroupPermissions(view({permissions:null,title:null,kind:null,context:null,canSet:false,keys:[],writableKeys:[]}),thread),true);
   for(const field of Object.keys(view())){const malformed:Record<string,unknown>={...view()};delete malformed[field];assert.equal(validGroupPermissions(malformed,thread),false,field);}
   for(const patch of [{permissions:{}},{permissions:{invite_users:true}},{permissions:{invite_users:1,pin_messages:false,change_info:true}},{permissions:{invite_users:null,pin_messages:false,change_info:true}},
     {permissions:{invite_users:true,pin_messages:false,change_info:true,send_messages:true}},{permissions:null},{title:null},{kind:"broadcast"},{context:null},{canSet:false},{keys:[]},
@@ -57,8 +60,8 @@ test("an earlier immutable review cannot move to another account, group, topic o
 });
 test("readonly raw-evidence/authority observations keep known restrictions; failed/malformed/expired reads revoke authority and preserve local drafts",async()=>{
   let result:unknown=view();const state=session(core({readGroupPermissions:async()=>result as GroupPermissionsView}));await state.read();state.edit("invite_users",false);assert.ok(state.review());
-  result=view({context:null,canSet:false});await state.read();assert.equal(state.snapshot().view?.permissions?.pin_messages,false);assert.equal(state.review(),null);assert.deepEqual(state.snapshot().draft,{invite_users:false});
-  result=view({context:null,canSet:false,permissions:null,title:null,kind:null});await state.read();assert.equal(state.snapshot().view?.permissions,null);
+  result=view({context:null,canSet:false,writableKeys:[]});await state.read();assert.equal(state.snapshot().view?.permissions?.pin_messages,false);assert.equal(state.review(),null);assert.deepEqual(state.snapshot().draft,{invite_users:false});
+  result=view({context:null,canSet:false,writableKeys:[],permissions:null,title:null,kind:null});await state.read();assert.equal(state.snapshot().view?.permissions,null);
   result={...view(),permissions:{invite_users:true}};await state.read();assert.equal(state.snapshot().stale,true);assert.equal(state.snapshot().view?.context,null);
   result=view({keys:[...keys].reverse()});await state.read();assert.equal(state.review(),null,"capability order drift cannot authorize a review");
   const originalNow=Date.now;try{let now=originalNow();Date.now=()=>now;result=view();await state.read();assert.ok(state.review());now+=60_000;assert.equal(state.review(),null);assert.deepEqual(state.snapshot().draft,{invite_users:false});}finally{Date.now=originalNow;state.dispose();}
@@ -102,4 +105,61 @@ test("combined 64 four-family ledger never evicts pending/unknown; definite sett
 test("malformed possible-dispatch success is unknown, trusted refusal consumes proof and no code retries",async()=>{
   for(const result of [undefined,{},true,false]){let writes=0;const state=session(core({readGroupPermissions:async()=>view(),setGroupPermissions:async()=>{++writes;return result as unknown as null;}}));await state.read();state.edit("pin_messages",true);await state.perform(state.review()!);assert.equal(state.snapshot().receipts[0].phase,"unknown");assert.equal(writes,1);assert.equal(state.review(),null);state.dispose();}
   const state=session(core({readGroupPermissions:async()=>view(),setGroupPermissions:async()=>{throw {code:"conflict"};}}));await state.read();state.edit("pin_messages",true);await state.perform(state.review()!);assert.equal(state.snapshot().receipts[0].phase,"refused");assert.equal(state.review(),null);state.dispose();
+});
+test("K3/K14 profiles and exact deterministic writable list; partial maps, arbitrary subsets and legacy aliases fail closed",()=>{
+  assert.equal(groupPermissionKeys(permissionKeys),true);assert.equal(groupPermissionKeys([...permissionKeys].reverse()),true);
+  const client=core({readGroupPermissions:async()=>modern(),setGroupPermissions:async()=>null});
+  assert.deepEqual(groupPermissionsAccess(client,account,{...plugin,capabilities:{...plugin.capabilities,"group.permissions":{keys:[...permissionKeys].reverse()}}},row).keys,[...permissionKeys].reverse());
+  for(const list of [permissionKeys.slice(1),[...permissionKeys,"send_stickers"],[...permissionKeys.slice(0,-1),"send_photos"],[...keys,"send_plain"]])assert.equal(groupPermissionKeys(list),false);
+  assert.equal(validGroupPermissions(modern(),thread),true);
+  assert.equal(validGroupPermissions(modern({context:null,canSet:false,writableKeys:[]}),thread),true);
+  const order=[...permissionKeys].reverse(),baseOrder=order.filter(key=>keys.includes(key));
+  assert.equal(validGroupPermissions(view({keys:order,writableKeys:baseOrder}),thread),true,"unsupported sending retains exactly the ordered base eligibility");
+  assert.equal(validGroupPermissions(modern({keys:order,writableKeys:order}),thread),true);
+  assert.equal(validGroupPermissions(modern({permissions:null,title:null,kind:null,context:null,canSet:false,writableKeys:[]}),thread),true);
+  for(const candidate of [modern({writableKeys:keys}),modern({writableKeys:[...permissionKeys].reverse()}),modern({keys}),modern({permissions:{...view().permissions!,send_plain:true}}),
+    modern({permissions:{...full,send_plain:false}}),view({keys:order,writableKeys:keys}),modern({canSet:false,context:null}),modern({canSet:true,writableKeys:[]}),
+    {...modern(),writableKeys:[...permissionKeys,"extra"]},{...modern(),writableKeys:true},{...modern(),namespace:{can_set:true}}])assert.equal(validGroupPermissions(candidate,thread),false);
+  for(const key of permissionKeys)assert.equal(validPermissionPatch({[key]:false}),true,key);
+  for(const key of ["send_stickers","send_gifs","send_games","send_inline","send_media","send_messages","view_messages","allowed_reactions"])assert.equal(validPermissionPatch({[key]:true}),false,key);
+  assert.equal(validPermissionPatch({...full}),true);assert.equal(validPermissionPatch({send_plain:null}),false);
+});
+test("text/link dependency requires explicit choices; six media and reactions remain independent",async()=>{
+  const allowed={...access,keys:[...permissionKeys]},writes:unknown[]=[],state=session(core({readGroupPermissions:async()=>modern(),setGroupPermissions:async input=>{writes.push(input.permissions);return null;}}),thread,()=>allowed);
+  await state.read();state.edit("send_plain",false);const retained=state.snapshot().draft;assert.deepEqual(retained,{send_plain:false});assert.ok(state.snapshot().dependency);assert.equal(state.review(),null);
+  state.edit("embed_links",false);assert.equal(state.snapshot().dependency,null);const action=state.review()!;assert.deepEqual(action.permissions,{send_plain:false,embed_links:false});assert.deepEqual(retained,{send_plain:false},"draft objects never mutate");
+  assert.equal(Object.isFrozen(action.keys),true);assert.equal(Object.isFrozen(action.writableKeys),true);assert.equal(Object.isFrozen(action.thread),true);
+  for(const patch of [{context:"other"},{keys:[...permissionKeys].reverse()},{writableKeys:keys},{thread:{...thread,chatId:"other"}}])assert.equal(state.canSubmit({...action,...patch}),false);
+  await state.perform(action);assert.deepEqual(writes,[{send_plain:false,embed_links:false}]);assert.deepEqual(state.snapshot().view?.writableKeys,[]);state.dispose();
+  const restricted={...full,send_plain:false,embed_links:false};
+  assert.ok(permissionDependency(restricted,{embed_links:true}));assert.equal(permissionDependency(restricted,{embed_links:true,send_plain:true}),null);
+  assert.equal(permissionDependency(restricted,{send_photos:true,send_videos:true,send_roundvideos:true,send_audios:true,send_voices:true,send_docs:true,send_reactions:true}),null);
+  assert.equal(permissionDependency(full,{send_plain:false,embed_links:false}),null);assert.equal(permissionDependency(restricted,{send_plain:true}),null);
+  const independent=session(core({readGroupPermissions:async()=>modern({permissions:restricted})}),thread,()=>allowed);await independent.read();
+  for(const key of ["send_photos","send_videos","send_roundvideos","send_audios","send_voices","send_docs","send_reactions"] as const)independent.edit(key,false);
+  assert.ok(independent.review());assert.equal(Object.keys(independent.review()!.permissions).length,7);assert.equal(independent.snapshot().draft.send_plain,undefined);independent.dispose();
+});
+test("semantic drafts survive profile loss, unsupported form, remount and A-B-A; unavailable keys never enter changes or old reviews",async()=>{
+  let allowed={...access,keys:[...permissionKeys] as string[]},result=modern();
+  const client=core({readGroupPermissions:async()=>result}),original=session(client,thread,()=>allowed);await original.read();original.edit("send_sticker_group",false);original.edit("send_photos",false);const old=original.review()!,draft=original.snapshot().draft;
+  assert.equal(Object.isFrozen(draft),true);allowed={read:false,set:false,keys:[]};original.invalidate(true);await original.read();assert.deepEqual(original.snapshot().patch,{});assert.deepEqual(original.snapshot().draft,draft);assert.equal(original.canSubmit(old),false);
+  allowed={...access,keys};result=view();original.invalidate(true);await original.read();assert.deepEqual(original.snapshot().patch,{});assert.deepEqual(original.snapshot().draft,draft);assert.equal(original.canSubmit(old),false);
+  original.edit("send_sticker_group",true);assert.deepEqual(original.snapshot().draft,draft,"unavailable keys cannot edit retained choices");original.edit("invite_users",false);assert.deepEqual(original.review()?.permissions,{invite_users:false});original.dispose();
+  const beta=session(client,{...thread,accountId:"beta"},()=>allowed);assert.deepEqual(beta.snapshot().draft,{});beta.dispose();
+  const returned=session(client,thread,()=>allowed);await returned.read();assert.equal(returned.snapshot().draft.send_sticker_group,false);
+  allowed={...access,keys:[...permissionKeys]};result=view({keys:[...permissionKeys]});returned.invalidate(true);await returned.read();assert.deepEqual(returned.snapshot().patch,{invite_users:false});assert.equal(returned.canSubmit(old),false);
+  allowed={...access,keys:[...permissionKeys]};result=modern();returned.invalidate(true);await returned.read();assert.deepEqual(returned.review()?.permissions,{invite_users:false,send_photos:false,send_sticker_group:false});assert.equal(returned.canSubmit(old),false);
+  const review=returned.review()!;returned.edit("send_photos",true);assert.equal(returned.canSubmit(review),false,"changing a draft invalidates its old review");returned.dispose();
+});
+test("captured receipts retain every sending meaning after downgrade and never reinterpret a raw sticker key",async()=>{
+  let allowed={...access,keys:[...permissionKeys] as string[]},result=modern();const client=core({readGroupPermissions:async()=>result,setGroupPermissions:async()=>null}),state=session(client,thread,()=>allowed);
+  await state.read();for(const key of permissionKeys)state.edit(key,!full[key]);const action=state.review()!;await state.perform(action);
+  const receipt=state.snapshot().receipts[0],meanings=receipt.meanings;assert.equal(meanings.length,14);assert.ok(meanings.some(entry=>entry.meaning.includes("stickers, GIFs, games and inline-bot content")));assert.ok(meanings.some(entry=>entry.meaning.includes("link previews")));
+  assert.equal(Object.isFrozen(meanings),true);assert.equal(Object.isFrozen(meanings[0]),true);allowed={...access,keys};result=view();await state.read();assert.deepEqual(state.snapshot().receipts[0].meanings,meanings);assert.equal(Object.keys(receipt.permissions).length,14);
+  assert.deepEqual(capturedPermissionMeanings({send_stickers:false} as unknown as Partial<GroupPermissions>),[{meaning:"Unsupported historical permission",allowed:false}]);state.dispose();
+});
+test("a retained raw send_stickers draft cannot become the four-action semantic group on upgrade",async()=>{
+  const client=core({readGroupPermissions:async()=>modern()}),ledger=groupActionLedger(client),state=session(client,thread,()=>({...access,keys:[...permissionKeys]}));
+  ledger.drafts.set(JSON.stringify([thread.accountId,thread.chatId,thread.topicId]),{permissions:Object.freeze({send_stickers:false} as unknown as Partial<GroupPermissions>)});
+  await state.read();assert.deepEqual(state.snapshot().patch,{});assert.equal(state.snapshot().draft.send_sticker_group,undefined);assert.equal(state.review(),null);state.dispose();
 });

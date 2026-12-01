@@ -12,6 +12,21 @@ slow_state = {}
 invite_state = {}
 permissions_state = {}
 
+BASE_KEYS = ["invite_users", "pin_messages", "change_info"]
+SEND_KEYS = BASE_KEYS + ["send_plain", "send_photos", "send_videos", "send_roundvideos",
+                         "send_audios", "send_voices", "send_docs", "send_sticker_group",
+                         "embed_links", "send_polls", "send_reactions"]
+
+def permission_keys():
+    keys = SEND_KEYS if mode.startswith("permissions-send-") else BASE_KEYS
+    return list(reversed(keys)) if mode == "permissions-send-reordered" else keys.copy()
+
+def default_permissions():
+    values = {"invite_users": True, "pin_messages": False, "change_info": True}
+    if mode.startswith("permissions-send-") and mode != "permissions-send-unsupported":
+        values.update({key: True for key in SEND_KEYS if key not in BASE_KEYS})
+    return values
+
 def send(rid, result):
     print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": result}), flush=True)
 
@@ -88,7 +103,31 @@ def finish(request):
             telegram["group_invite_link"] = {"kind": metadata["kind"], "link": "https://t.me/+FAKE_fixture_old",
                                               "can_reuse": True, "can_rotate": True}
             telegram["group_permissions"] = {"kind": metadata["kind"], "can_set": mode != "permissions-readonly"}
-            conversation["permissions"] = permissions_state.get(key, {"invite_users": True, "pin_messages": False, "change_info": True}).copy()
+            conversation["permissions"] = permissions_state.get(key, default_permissions()).copy()
+            if mode.startswith("permissions-send-"):
+                permission_meta = telegram["group_permissions"]
+                permission_meta["writable_keys"] = [name for name in permission_keys() if name in conversation["permissions"]]
+                if mode == "permissions-send-readonly":
+                    permission_meta["can_set"] = False
+                    permission_meta["writable_keys"] = []
+                if mode == "permissions-send-old-namespace":
+                    permission_meta.pop("writable_keys")
+                if mode == "permissions-send-partial-map":
+                    conversation["permissions"].pop("send_photos")
+                if mode == "permissions-send-partial-writable":
+                    permission_meta["writable_keys"] = BASE_KEYS.copy()
+                if mode == "permissions-send-reordered-writable":
+                    permission_meta["writable_keys"].reverse()
+                if mode == "permissions-send-duplicate-writable":
+                    permission_meta["writable_keys"][-1] = "invite_users"
+                if mode == "permissions-send-inconsistent-authority":
+                    permission_meta["can_set"] = False
+                if mode == "permissions-send-null-writable":
+                    permission_meta["writable_keys"] = None
+                if mode == "permissions-send-extra-namespace":
+                    permission_meta["extra"] = True
+                if mode == "permissions-send-invalid-dependency":
+                    conversation["permissions"]["send_plain"] = False
             if mode == "permissions-independent":
                 metadata["can_edit_title"] = metadata["can_edit_about"] = False
             if mode == "permissions-missing":
@@ -120,7 +159,7 @@ def finish(request):
         elif mode == "permissions-rich-write":
             send(rid, {"updates": []})
         else:
-            current = permissions_state.setdefault(key, {"invite_users": True, "pin_messages": False, "change_info": True})
+            current = permissions_state.setdefault(key, default_permissions())
             current.update(p["permissions"])
             send(rid, {})
     elif method == "group.invite_link":
@@ -160,7 +199,7 @@ for line in sys.stdin:
         caps = {"chat.get": True, "group.edit": mode != "no-edit-cap", "chat.flags": True,
                 "chat.pin": True, "chat.mark_unread": True, "chat.archive": True, "chat.mute": True, "auto_delete": True}
         if mode.startswith("permissions-"):
-            caps["group.permissions"] = {"keys": ["invite_users", "pin_messages", "change_info"]}
+            caps["group.permissions"] = {"keys": permission_keys()}
             caps["group.slow_mode"] = {"choices": [0, 5, 10, 30, 60, 300, 900, 3600]}
             caps["group.invite_link"] = True
             if mode == "permissions-bool-cap":
@@ -203,7 +242,7 @@ for line in sys.stdin:
         else:
             finish(request)
     elif method == "shutdown":
-        if mode in ("hold-shutdown", "slow-hold-shutdown", "invite-hold-shutdown", "permissions-hold-shutdown") and held:
+        if mode in ("hold-shutdown", "slow-hold-shutdown", "invite-hold-shutdown", "permissions-hold-shutdown", "permissions-send-hold-shutdown") and held:
             # Host admission is closed now: use an isolated sideband gate rather
             # than expecting a new control RPC to enter a shutting-down plugin.
             release = Path(os.environ["CH_GROUP_TRACE"]).with_name("release-group-shutdown")

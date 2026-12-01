@@ -5,21 +5,32 @@ use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
 const KEYS: [&str; 3] = ["invite_users", "pin_messages", "change_info"];
+const SEND_KEYS: [&str; 14] = [
+    "invite_users", "pin_messages", "change_info", "send_plain", "send_photos",
+    "send_videos", "send_roundvideos", "send_audios", "send_voices", "send_docs",
+    "send_sticker_group", "embed_links", "send_polls", "send_reactions",
+];
 type Permissions = BTreeMap<String, bool>;
+
+fn exact_keys<'a>(values: impl IntoIterator<Item = &'a str>, expected: &[&str]) -> bool {
+    let values = values.into_iter().collect::<Vec<_>>();
+    values.len() == expected.len()
+        && values.into_iter().collect::<BTreeSet<_>>() == expected.iter().copied().collect::<BTreeSet<_>>()
+}
 
 // Read the actual capability object. A boolean capability grants no editor.
 fn keys(caps: &Capabilities) -> Option<Vec<String>> {
     let ch_protocol::capabilities::Flag::Params(params) = caps.get("group.permissions")? else { return None; };
     if params.len() != 1 { return None; }
     let values = params.get("keys")?.as_array()?;
-    if values.len() != KEYS.len() { return None; }
+    if !matches!(values.len(), 3 | 14) { return None; }
     let values = values.iter().map(|value| value.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>()?;
-    let unique = values.iter().map(String::as_str).collect::<BTreeSet<_>>();
-    if unique != KEYS.into_iter().collect::<BTreeSet<_>>() { return None; }
+    if !exact_keys(values.iter().map(String::as_str), &KEYS)
+        && !exact_keys(values.iter().map(String::as_str), &SEND_KEYS) { return None; }
     Some(values)
 }
 fn valid_patch(patch: &Permissions) -> bool {
-    !patch.is_empty() && patch.len() <= KEYS.len() && patch.keys().all(|key| KEYS.contains(&key.as_str()))
+    !patch.is_empty() && patch.len() <= SEND_KEYS.len() && patch.keys().all(|key| SEND_KEYS.contains(&key.as_str()))
 }
 #[derive(Clone, Deserialize, serde::Serialize)]
 enum Kind {
@@ -29,21 +40,56 @@ enum Kind {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Metadata { kind: Kind, can_set: bool }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SendingMetadata { kind: Kind, can_set: bool, writable_keys: Vec<String> }
 #[derive(Clone)]
-struct Observation { title: Option<String>, kind: Kind, permissions: Permissions, can_set: bool }
+struct Observation { title: Option<String>, kind: Kind, permissions: Permissions, writable_keys: Vec<String> }
+fn dependency(permissions: &Permissions) -> bool {
+    permissions.get("embed_links") != Some(&true) || permissions.get("send_plain") == Some(&true)
+}
+fn eligible(keys: &[String], permissions: &Permissions) -> Vec<String> {
+    keys.iter().filter(|key| permissions.contains_key(*key)).cloned().collect()
+}
 impl Observation {
     fn capture(obs: &Conversation, target: &Target) -> Option<Self> {
         if target.row.kind != "group" { return None; }
-        let metadata: Metadata = serde_json::from_value(obs.ext.as_ref()?.get("telegram")?.get("group_permissions")?.clone()).ok()?;
+        let keys = keys(&target.caps)?;
+        let namespace = obs.ext.as_ref()?.get("telegram")?.get("group_permissions")?.clone();
         let permissions = obs.permissions.as_ref()?;
-        if permissions.len() != KEYS.len() || !valid_patch(permissions) { return None; }
+        let base = exact_keys(permissions.keys().map(String::as_str), &KEYS);
+        let modern = exact_keys(permissions.keys().map(String::as_str), &SEND_KEYS) && dependency(permissions);
+        let (kind, writable_keys) = if keys.len() == KEYS.len() {
+            if !base { return None; }
+            let metadata: Metadata = serde_json::from_value(namespace).ok()?;
+            (metadata.kind, if metadata.can_set { keys.clone() } else { Vec::new() })
+        } else {
+            if !base && !modern { return None; }
+            let metadata: SendingMetadata = serde_json::from_value(namespace).ok()?;
+            if metadata.can_set == metadata.writable_keys.is_empty()
+                || (!metadata.writable_keys.is_empty() && metadata.writable_keys != eligible(&keys, permissions)) { return None; }
+            (metadata.kind, metadata.writable_keys)
+        };
         let title = obs.title.as_ref().filter(|title| title.len() <= 32*1024 && !title.contains('\0')).cloned();
-        Some(Self { title, kind: metadata.kind, permissions: permissions.clone(), can_set: metadata.can_set })
+        Some(Self { title, kind, permissions: permissions.clone(), writable_keys })
     }
 }
 #[derive(Clone)]
 pub(super) struct Proof {original:Original,observed:Observation,keys:Vec<String>,expires:Instant}
 impl Proof {
+    fn allows(&self, patch: &Permissions) -> bool {
+        if !valid_patch(patch) || self.observed.title.is_none()
+            || keys(&self.original.target.caps).as_ref() != Some(&self.keys)
+            || self.observed.writable_keys.is_empty()
+            || self.observed.writable_keys != eligible(&self.keys, &self.observed.permissions)
+            || !patch.keys().all(|key| self.observed.writable_keys.contains(key)) { return false; }
+        if self.observed.permissions.len() == SEND_KEYS.len() {
+            let mut resulting = self.observed.permissions.clone();
+            resulting.extend(patch.clone());
+            return dependency(&resulting);
+        }
+        true
+    }
     pub(super) fn account(&self)->&str {&self.original.target.thread.account_id}
     pub(super) fn retained(&self)->bool {self.expires>Instant::now()&&!self.original.target.original.is_revoked()&&!self.original.target.run.is_cancelled()}
 }
@@ -56,14 +102,15 @@ impl Service {
         let mut state=self.state();if state.closed||job.expires<=Instant::now() {return Err(Failure::Unavailable);}
         state.prune_group_proofs();
         let keys=keys(&job.original.target.caps).unwrap_or_default();
-        let allowed=!keys.is_empty()&&obs.as_ref().is_some_and(|obs|obs.can_set&&obs.title.is_some());
+        let allowed=!keys.is_empty()&&obs.as_ref().is_some_and(|obs|!obs.writable_keys.is_empty()&&obs.title.is_some());
         let context=if allowed&&state.group_proof_count()<LIMIT {
             let id=token().map_err(|_|Failure::Internal)?;
             if state.group_token_exists(&id) {return Err(Failure::Internal);}
             state.permissions.insert(id.clone(),Proof {original:job.original.clone(),observed:obs.as_ref().ok_or(Failure::Internal)?.clone(),keys:keys.clone(),expires:job.expires});Some(id)
         }else{None};
         let issued=context.is_some();
-        let value=json!({"thread":job.original.target.thread,"context":context,"title":obs.as_ref().and_then(|o|o.title.as_ref()),"kind":obs.as_ref().map(|o|&o.kind),"permissions":obs.as_ref().map(|o|&o.permissions),"keys":keys,"canSet":issued});
+        let writable_keys=if issued {obs.as_ref().ok_or(Failure::Internal)?.writable_keys.clone()}else{Vec::new()};
+        let value=json!({"thread":job.original.target.thread,"context":context,"title":obs.as_ref().and_then(|o|o.title.as_ref()),"kind":obs.as_ref().map(|o|&o.kind),"permissions":obs.as_ref().map(|o|&o.permissions),"keys":keys,"writableKeys":writable_keys,"canSet":issued});
         bounded(&value,128*1024)?;Ok(value)
     }
 }
@@ -81,7 +128,7 @@ impl App {
             if let Some((context,change))=&write {
                 let proof=state.permissions.get(context).filter(|proof|proof.original.target.thread==thread).cloned().ok_or(Failure::Conflict)?;
                 proof.original.live(&self.core)?;
-                if proof.expires<=Instant::now()||!valid_patch(change)||keys(&proof.original.target.caps).as_ref()!=Some(&proof.keys)||!proof.observed.can_set||proof.observed.title.is_none() {return Err(Failure::Conflict);}Ok(Some(proof))
+                if proof.expires<=Instant::now()||!proof.allows(change) {return Err(Failure::Conflict);}Ok(Some(proof))
             }else{Ok(None)}
         })?;
         let original=if let Some(proof)=&proof {proof.original.clone()}else{Original::capture(&self.core,self.chat_settings_target(thread).await?)?};

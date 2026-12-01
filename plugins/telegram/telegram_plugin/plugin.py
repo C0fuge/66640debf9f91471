@@ -15,7 +15,9 @@ class TelegramPlugin(Plugin):
     capabilities = {
         "chat.get": True, "chat.flags": True, "chat.pin": True, "chat.mark_unread": True, "chat.archive": True,
         "chat.mute": True, "auto_delete": True,
-        "group.permissions": {"keys": ["invite_users", "pin_messages", "change_info"]},
+        "group.permissions": {"keys": ["invite_users", "pin_messages", "change_info",
+            "send_plain", "send_photos", "send_videos", "send_roundvideos", "send_audios", "send_voices", "send_docs",
+            "send_sticker_group", "embed_links", "send_polls", "send_reactions"]},
         "group.invite_link": True, "group.edit": True, "group.slow_mode": {"choices": [0, 5, 10, 30, 60, 300, 900, 3600]},
         "chat.sync": True, "contacts.list": True, "history.jump_to_date": True, "history.fill_gap": True,
         "send.entities": {"types": SEND_ENTITY_TYPES}, "send.silent": True, "send.no_webpage": True,

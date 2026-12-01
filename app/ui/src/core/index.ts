@@ -116,8 +116,11 @@ export interface ChatSummary {
   lastMessagePreview: string | null;
   lastMessageKind: string | null;
 }
-export interface GroupPermissions {invite_users:boolean;pin_messages:boolean;change_info:boolean}
-export interface GroupPermissionsView {thread:ThreadKey;context:string|null;title:string|null;kind:"basicGroup"|"supergroup"|null;permissions:GroupPermissions|null;keys:string[];canSet:boolean}
+export interface BasePermissions {invite_users:boolean;pin_messages:boolean;change_info:boolean}
+export interface SendingPermissions {send_plain:boolean;send_photos:boolean;send_videos:boolean;send_roundvideos:boolean;send_audios:boolean;send_voices:boolean;send_docs:boolean;send_sticker_group:boolean;embed_links:boolean;send_polls:boolean;send_reactions:boolean}
+// Runtime observations contain exactly the three base keys or all fourteen keys.
+export type GroupPermissions=BasePermissions & Partial<SendingPermissions>;
+export interface GroupPermissionsView {thread:ThreadKey;context:string|null;title:string|null;kind:"basicGroup"|"supergroup"|null;permissions:GroupPermissions|null;keys:string[];writableKeys:string[];canSet:boolean}
 export interface GroupInviteLinkView {thread:ThreadKey;context:string|null;title:string|null;kind:"basicGroup"|"supergroup"|"broadcast"|null;link:string|null;canReuse:boolean;canRotate:boolean}
 export interface GroupSlowModeView {thread:ThreadKey;context:string|null;title:string|null;seconds:number|null;choices:number[];canSet:boolean}
 export interface GroupMetadataView {thread:ThreadKey;context:string|null;title:string|null;about:string|null;kind:"basicGroup"|"supergroup"|"broadcast"|null;canEditTitle:boolean;canEditAbout:boolean}

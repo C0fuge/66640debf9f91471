@@ -2,9 +2,9 @@
 
 The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The plugin uses API 1.3.0 and Telethon 1.46.0. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
-Current verified baseline: native84 after full cloud run46598782761 (Telegram1883), including existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+Current verified baseline: native85 after full cloud run46612085598 (Telegram2010), including three ordinary-member default permission switches, existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
 
-ADR0060 source candidate adds existing self-owned permanent group invite reuse
+ADR0060 adds verified existing self-owned permanent group invite reuse
 and rotation through the frozen `group.invite_link` seam. The shared `chats.get`
 Full read is pure and exposes a transient authorized `group_invite_link`
 namespace; sibling metadata/slow-mode proofs never retain its bearer URL. Reuse
@@ -28,7 +28,7 @@ The host discovers `plugin.json` and runs `./.venv/bin/python -m telegram_plugin
 
 Enter the numeric `api_id` in account settings and the application’s `api_hash` in the secret field. Optional SOCKS5 host/port are settings. The proxy username and password are separate top-level secrets. The host supplies each account's private `state_dir`. The plugin writes `telegram.session` there with mode 0600, inside a mode-0700 directory. Phone numbers, login codes and passwords submitted during sign-in stay in the flow. Telethon also maintains its own entity and update state inside the session database. Contact Hub owns the message cache. Legacy session migration belongs to the later importer. [Telegram application credentials](https://core.telegram.org/api/obtaining_api_id) · [Telethon sessions](https://docs.telethon.dev/en/stable/concepts/sessions.html)
 
-The accepted ADR0061 source candidate adds `group.set_permissions` for exactly
+The verified ADR0061 subset adds `group.set_permissions` for exactly
 `invite_users`, `pin_messages` and `change_info`, using inverse Telegram ban bits.
 A partial patch preserves every other pinned flag and the explicit zero date.
 It supports original whole basic/private unlinked ordinary supergroups with
@@ -39,8 +39,20 @@ one fresh Full readback, including equal patches. Unknown flags, missing evidenc
 unsupported dates and lost confirmation fail closed. No helper reset, member
 mutation, retry, optimistic cache update or lost-update protection is provided.
 The fourth proof family shares the existing account lane and combined64 capacity.
-This source candidate awaits the combined same-source cloud Verify gate; it does
-not change the verified native84 baseline above.
+This native85 subset and paired App97 controls passed full same-source cloud
+Verify46612085598. Real-account acceptance remains follow-up.
+
+ADR0062 extends that existing setter with an advertised fourteen-key profile:
+the original three, text, six independent media types, stickers/GIFs/games/inline
+bots together, link previews, polls and reactions. Supported modern defaults have
+no legacy send aggregates, equal sticker-group bans and no allowed previews
+without allowed text. Other sending forms retain exactly the three original
+switches, preserving their unusual flags. A caller must explicitly submit both
+choices when needed for the text/preview dependency; no dependent edit is added.
+The ordered fresh writable list and exact profile bind the original proof. Old
+three-key runs retain their original namespace. This source extension reuses the
+verified receive evidence and existing one-attempt settlement flow; it changes no
+method inventory or verified native85/App97 baseline before the combined gate.
 
 ## Implemented wire methods
 
@@ -357,7 +369,7 @@ actual deadline. Their dependency-backed cloud verification is pending.
 
 ## Remaining method groups
 
-The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers84/120 after full cloud run46598782761, including existing permanent invite link controls paired with App95. The36 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The registry contains 122 methods: 120 core-to-plugin methods and two host services. The verified baseline covers85/120 after full cloud run46612085598, including bounded default group permissions paired with App97. The35 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -365,7 +377,7 @@ The registry contains 122 methods: 120 core-to-plugin methods and two host servi
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.press_button` |
 | Chat settings and folders | `chats.clear_history`, `chats.leave`, `chats.reorder_pinned`, `folders.set_rules` |
-| Groups and members | `group.create`, `group.join_by_link`, `group.edit_photo`, `group.set_permissions`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
+| Groups and members | `group.create`, `group.join_by_link`, `group.edit_photo`, `members.ban`, `members.set_admin`, `members.invite`, `join_requests.list`, `join_requests.answer` |
 | Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
 | GIFs and emoji | `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 

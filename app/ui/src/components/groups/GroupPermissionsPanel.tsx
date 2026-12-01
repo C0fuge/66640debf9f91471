@@ -1,7 +1,8 @@
 import { useLayoutEffect,useMemo,useRef,useState } from "react";
 import type { AccountSummary,ChatSummary,CoreClient,PluginSummary } from "../../core";
 import { useLocale } from "../../i18n";
-import { groupPermissionsAccess,groupPermissionsSession,permissionKeys,type PermissionKey,type PermissionPatch,type PermissionsAction } from "./groupPermissions";
+import { basePermissionKeys,groupPermissionsAccess,groupPermissionsSession,permissionKeys,type PermissionKey,type PermissionPatch,type PermissionsAction } from "./groupPermissions";
+import { permissionMeaning } from "./permissionMeaning";
 import "./group-metadata.css";
 
 export function GroupPermissionsPanel({client,row,account,plugin,close}:{client:CoreClient;row:ChatSummary;account:AccountSummary;plugin:PluginSummary;close:()=>void}){
@@ -18,10 +19,12 @@ export function GroupPermissionsPanel({client,row,account,plugin,close}:{client:
   },[client,row.thread.accountId,session]);
   useLayoutEffect(()=>{session.invalidate(true);setReview(null);},[session,permission.read,permission.set,keySignature]);
   const state=session.snapshot(),fresh=!state.stale&&!!state.view?.context&&permission.set&&watching.current&&!state.busy;
-  useLayoutEffect(()=>{if(review&&(!fresh||!session.canReview(review.permissions)||review.targetTitle!==state.view?.title)){restoreReview.current=true;setReview(null);}},[review,fresh,state.view,session]);
+  useLayoutEffect(()=>{if(review&&(!fresh||!session.canSubmit({...review,newIntent:true}))){restoreReview.current=true;setReview(null);}},[review,fresh,state.view,session]);
   useLayoutEffect(()=>{if(review){if(confirm.current?.disabled)newIntentInput.current?.focus();else confirm.current?.focus();}else if(restoreReview.current){restoreReview.current=false;if(reviewOpener.current?.isConnected&&!reviewOpener.current.disabled)reviewOpener.current.focus();else closeButton.current?.focus();}},[review]);
   const cancel=()=>{restoreReview.current=true;setReview(null);};
-  const label=(key:PermissionKey)=>key==="invite_users"?t("Ordinary members may invite users"):key==="pin_messages"?t("Ordinary members may pin messages"):t("Ordinary members may change group info");
+  const label=(key:PermissionKey)=>t(permissionMeaning[key]);
+  const displayedKeys=permission.keys.length===14?permissionKeys:basePermissionKeys;
+  const sendingUnavailable=permission.keys.length===14&&!!state.view?.permissions&&state.view.permissions.send_plain===undefined;
   const valueLabel=(value:boolean|undefined)=>value===undefined?t("Unknown"):value?t("Default allowed"):t("Default restricted");
   const patchText=(patch:PermissionPatch)=>permissionKeys.filter(key=>Object.hasOwn(patch,key)).map(key=>`${label(key)}: ${valueLabel(patch[key])}`).join("\n");
   const status=(phase:string)=>phase==="pending"?t("Pending"):phase==="unknown"?t("Outcome unknown"):phase==="acknowledged"?t("Acknowledged"):t("Refused");
@@ -31,7 +34,7 @@ export function GroupPermissionsPanel({client,row,account,plugin,close}:{client:
         if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}}}>
     <header><h2>{t("Group permissions")}</h2><button ref={closeButton} type="button" onClick={close}>{t("Close")}</button></header>
     <strong dir="auto">{row.title||t("Group or channel")}</strong><p>{account.label||plugin.name}</p>
-    <p>{t("Only these three ordinary-member defaults are supported. Individual exceptions and admin rights are not edited.")}</p>
+    <p>{t("Edit supported ordinary-member defaults. Individual exceptions and admin rights are not edited.")}</p>
     <p>{t("Defaults apply to the whole group, including forum topics. They do not describe every member's effective permissions.")}</p>
     <p>{t("Other clients may change the same group during an action. This editor cannot reserve or isolate a change.")}</p>
     <button type="button" disabled={!permission.read||!watching.current||state.busy} onClick={()=>{setReview(null);void session.read();}}>{t("Read / Refresh permissions")}</button>
@@ -41,13 +44,16 @@ export function GroupPermissionsPanel({client,row,account,plugin,close}:{client:
     {state.notice&&<p role="status">{renderNotice(state.notice)}</p>}
     {state.capacityBlocked&&<p role="status">{t("Group action history is full of pending or unknown attempts. New changes are unavailable in this session.")}</p>}
     {state.view&&state.stale&&<p role="status">{t("This permissions view is stale. Read again before saving. Local choices are preserved.")}</p>}
-    <div className="group-metadata-receipts" aria-live="polite">{state.receipts.map(receipt=><div key={receipt.id}><strong>{t("Group permissions")} · {status(receipt.phase)}</strong><p dir="auto">{receipt.targetLabel}</p><pre>{patchText(receipt.permissions)}</pre><p>{renderNotice(receipt.notice)}</p></div>)}</div>
+    <div className="group-metadata-receipts" aria-live="polite">{state.receipts.map(receipt=><div key={receipt.id}><strong>{t("Group permissions")} · {status(receipt.phase)}</strong><p dir="auto">{receipt.targetLabel}</p><pre>{receipt.meanings.map(entry=>`${t(entry.meaning)}: ${valueLabel(entry.allowed)}`).join("\n")}</pre><p>{renderNotice(receipt.notice)}</p></div>)}</div>
     <p>{t("Fresh observed target")}</p><output className="group-metadata-observed" aria-label={t("Observed permissions target")} dir="auto">{state.view?.title??t("Unknown")}</output>
     <fieldset disabled={!fresh||!state.view?.canSet||!!review}><legend>{t("Ordinary-member defaults")}</legend>
-      {permissionKeys.map(key=>{const observed=state.view?.permissions?.[key],chosen=state.draft[key]??observed;return <div className="group-permission-row" key={key}>
-        <label><input type="checkbox" role="switch" checked={chosen??false} aria-label={label(key)} onChange={event=>session.edit(key,event.target.checked)}/><span>{label(key)}</span></label>
+      {permission.keys.length===14&&<p>{t("Sending controls support separate media choices. Stickers, GIFs, games and inline-bot content change together. Link previews require text; reactions do not configure the group's allowed reaction list.")}</p>}
+      {sendingUnavailable&&<p role="status">{t("Sending defaults are unavailable for this group's current form. Invite, pin and group-info defaults can still be edited when authorized.")}</p>}
+      {displayedKeys.map(key=>{const observed=state.view?.permissions?.[key],chosen=state.draft[key]??observed,unavailable=sendingUnavailable&&!basePermissionKeys.some(base=>base===key);return <div className="group-permission-row" key={key}>
+        {unavailable?<p>{label(key)} · {t("Unavailable")}</p>:<label><input type="checkbox" role="switch" checked={chosen??false} disabled={!state.view?.writableKeys.includes(key)} aria-label={label(key)} onChange={event=>session.edit(key,event.target.checked)}/><span>{label(key)}</span></label>}
         <output aria-label={t("Observed default: {permission}",{permission:label(key)})}>{t("Fresh observed value")}: {valueLabel(observed)}</output>
       </div>;})}
+      {state.dependency&&<p role="status">{renderNotice(state.dependency)}</p>}
       <button type="button" disabled={!session.canReview(state.patch)} onClick={event=>{const action=session.review();if(action){reviewOpener.current=event.currentTarget;setReview(action);}}}>{t("Review permission changes")}</button>
     </fieldset>
     {!fresh&&<p>{t("Permissions are read-only until supported fresh defaults and complete write authority are available. Public or linked groups can remain read-only.")}</p>}
