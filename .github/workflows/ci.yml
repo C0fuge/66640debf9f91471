@@ -98,10 +98,11 @@ jobs:
         # Fresh runners can still be downloading signed native packages at ten minutes.
         timeout-minutes: 20
         run: |
-          # Native dependencies come from Ubuntu. Unrelated runner vendor repos
-          # must not block these builds; retain Ubuntu's signed source settings.
-          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
-          test -r "$ubuntu_sources"
+          # Bypass the runner's unreliable EC2 mirrorlist using official HTTPS
+          # endpoints. Keep signed Ubuntu settings in a job-local copy only.
+          ubuntu_source_dir=$(mktemp -d "$RUNNER_TEMP/ubuntu-sources.XXXXXX")
+          ubuntu_sources="$ubuntu_source_dir/ubuntu.sources"
+          python3 tools/cloud/ubuntu_sources.py /etc/apt/sources.list.d/ubuntu.sources "$ubuntu_sources"
           apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
             -o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
           sudo apt-get "${apt_options[@]}" update
