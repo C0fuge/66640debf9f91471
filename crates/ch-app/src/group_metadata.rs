@@ -34,6 +34,7 @@ impl Original {
         let handshake=match core.host().plugin_state(&target.owner.plugin_id) {Some(PluginState::Running {api_version,..})=>api_version,_=>return Err(Failure::Unavailable)};
         let value=Self {target,me,handshake};value.live(core)?;Ok(value)
     }
+    pub(super) fn self_id(&self)->&str {&self.me.id}
     pub(super) fn live(&self,core:&Core)->Result<()> {
         self.target.live(core)?;
         let row=core.host().account(&self.target.owner.plugin_id,&self.target.owner.account_id).ok_or(Failure::Unavailable)?;

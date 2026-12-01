@@ -11,7 +11,7 @@ export async function checkGroupMetadata({page,screenshotDir,chooseTopic}){
   const idle=()=>page.waitForFunction(()=>document.querySelector('.group-metadata-panel')?.getAttribute('aria-busy')==='false');
   async function files(){
     const disclosure=page.locator('.composer-files .composer-disclosure');
-    if(await disclosure.getAttribute('aria-expanded')!=='true')await disclosure.click();
+    if(await disclosure.count()&&await disclosure.getAttribute('aria-expanded')!=='true')await disclosure.click();
     await page.getByRole('textbox',{name:'File caption',exact:true}).waitFor();
   }
   async function controlGeometry(scope){
@@ -81,7 +81,7 @@ export async function checkGroupMetadata({page,screenshotDir,chooseTopic}){
     await page.evaluate(()=>window.actionFixture.groupMetadataMode('readOnly'));await read();assert.equal(await title().isDisabled(),true);assert.equal(await about().isDisabled(),true);assert.equal(await panel().getByLabel('Observed group title',{exact:true}).textContent(),exactTitle);
     await page.evaluate(()=>window.actionFixture.groupMetadataMode('missing'));await read();assert.equal(await panel().getByLabel('Observed group description',{exact:true}).textContent(),'Unknown');assert.equal(await button('Review description clear').isDisabled(),true);
     await page.evaluate(()=>window.actionFixture.groupMetadataMode('normal'));await read();await about().fill('Mobile exact\ntext <literal>');
-    await page.setViewportSize({width:375,height:667});await page.locator('.back-to-chats').click();await panel().waitFor();await button('Review description change').scrollIntoViewIfNeeded();await button('Review description change').click();
+    await page.setViewportSize({width:375,height:667});if(await page.locator('.hub').getAttribute('data-thread-open')==='true')await page.locator('.back-to-chats').click();await panel().waitFor();await button('Review description change').scrollIntoViewIfNeeded();await button('Review description change').click();
     assert.equal(await panel().evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);assert.equal(await review.getByLabel('Exact proposed text',{exact:true}).textContent(),'Mobile exact\ntext <literal>');
     await button('Confirm group change').focus();assert.equal(await button('Confirm group change').evaluate(element=>{const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);return document.activeElement===element&&(hit===element||element.contains(hit));}),true);
     await controlGeometry(panel());
@@ -93,7 +93,7 @@ export async function checkGroupMetadata({page,screenshotDir,chooseTopic}){
     // Actual title write survives panel/account replacement, retaining drafts
     // and its original uncertainty after a fresh view of the changed value.
     await read();await title().fill('Uncertain title');await button('Review title change').click();await page.evaluate(()=>window.actionFixture.nextGroupMetadataWrite('hold'));const beforePending=await counts();await button('Confirm group change').click();await panel().getByText('Group title · Pending',{exact:true}).waitFor();
-    await close();await closeFlags();await page.getByRole('button',{name:'Beta, Fixture, connected',exact:true}).click();await page.getByRole('button',{name:'Alpha, Fixture, connected',exact:true}).click();await open({readable:false});
+    await close();await closeFlags();await page.getByRole('button',{name:'Beta, Fixture, connected',exact:true}).click();await page.getByRole('button',{name:'Alpha, Fixture, connected',exact:true}).click();await pane().locator('.chat-row').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');await open({readable:false});
     await panel().getByText('Group title · Pending',{exact:true}).waitFor();assert.equal(await button('Read / Refresh group info').isDisabled(),true);assert.equal((await counts()).writes,beforePending.writes+1);
     await page.evaluate(()=>window.actionFixture.releaseGroupMetadataWrite());await panel().getByText('Group title · Outcome unknown',{exact:true}).waitFor();await idle();await read();await panel().getByText('Group title · Outcome unknown',{exact:true}).waitFor();assert.equal(await title().inputValue(),'Uncertain title');assert.equal(await about().inputValue(),'Mobile exact\ntext <literal>');
     await title().fill('Separate new title');await button('Review title change').click();assert.equal(await button('Confirm group change').isDisabled(),true);await review.getByRole('checkbox',{name:'I reviewed the earlier unknown outcome and want a separate new action.',exact:true}).check();await confirm('Group title','Separate new title');await panel().getByText('Group title · Outcome unknown',{exact:true}).waitFor();
@@ -106,6 +106,7 @@ export async function checkGroupMetadata({page,screenshotDir,chooseTopic}){
     // Successful flow has restored the original thread above; field receipts
     // intentionally remain in the CoreClient ledger for later session views.
     if(await panel().count())await close();await closeFlags();await page.evaluate(({scope,preferences})=>{window.actionFixture.releaseGroupMetadataRead();window.actionFixture.releaseGroupMetadataWrite();window.actionFixture.crowdedComposer(scope,false);window.actionFixture.groupMetadata(false);window.actionFixture.externalPreferences(preferences);},{scope,preferences});await page.setViewportSize({width:1280,height:900});
+    await pane().locator('.chat-row').filter({hasText:'Alpha chat'}).click();await chooseTopic('Alpha Remote <topic>');
   }
   await settled();assert.equal(await page.locator('.composer-form textarea').inputValue(),originalDraft);assert.equal(await page.locator('.composer-file-review textarea').inputValue(),originalCaption);
 }

@@ -2,11 +2,12 @@
 
 - ``from_wire(cls, value)`` builds a dataclass from a JSON object: unknown fields are
   ignored, ``null`` is the same as absent, unknown enum strings stay plain ``str``,
-  timestamps accept any RFC 3339 date-time. Folder.is_shared alone retains explicit null.
+  timestamps accept any RFC 3339 date-time. Declared semantic-null fields retain null.
+  Closed preview params/results reject unknown fields and enum literals.
 - ``to_wire(obj)`` turns dataclasses, enums, datetimes, lists and dicts into JSON values:
-  ``None`` is omitted except the annotated Folder field, absent arrays stay absent (``[]`` is
+  ``None`` is omitted except declared annotated fields, absent arrays stay absent (``[]`` is
   kept), non-nullable defaults (``"edited": false``) are written, timestamps are UTC with
-  exactly three fractional digits and ``Z``. The annotated Folder.is_shared None is null.
+  exactly three fractional digits and ``Z``. Annotated None is explicit null.
 """
 
 from __future__ import annotations
@@ -96,6 +97,19 @@ def _folder_payload(value: Any, schema: type | None) -> Any:
     return value
 
 
+def _method_result_payload(value: Any, schema: type | None) -> Any:
+    """Normalize declared semantic nulls before encoding an actual method result."""
+    from . import types as T
+
+    if schema is T.MembersPreviewInviteResult:
+        if isinstance(value, dict):
+            return from_wire(schema, value)
+        if not isinstance(value, schema):
+            raise DecodeError("", "expected members.preview_invite result")
+        return value
+    return _folder_payload(value, schema)
+
+
 class _WireObject(dict):
     """An encoded object retaining only declared semantic-null field identities.
 
@@ -130,6 +144,8 @@ def to_wire(v: Any) -> Any:
             if x is None and f.name not in null_fields:
                 continue
             out[f.name] = to_wire(x)
+        if getattr(type(v), "__wire_strict__", False):
+            from_wire(type(v), out)
         return _WireObject(out, null_fields) if null_fields else out
     if isinstance(v, dict):
         null_fields = v.null_fields if isinstance(v, _WireObject) else frozenset()
@@ -163,11 +179,17 @@ def from_wire(cls: type[T], value: Any, path: str = "") -> T:
         raise DecodeError(path, "expected an object")
     hints = _hints(cls)
     required = _required(cls)
+    if getattr(cls, "__wire_strict__", False):
+        known = {f.name for f in dataclasses.fields(cls)}
+        for name in value:
+            if name not in known:
+                sub = f"{path}.{name}" if path else str(name)
+                raise DecodeError(sub, "unknown field")
     kwargs: dict[str, Any] = {}
     for f in dataclasses.fields(cls):  # type: ignore[arg-type]
         raw = value.get(f.name)
         sub = f"{path}.{f.name}" if path else f.name
-        if raw is None:  # absent and null are the same except the annotated Folder field
+        if raw is None:  # absent and null are the same except declared annotated fields
             if f.metadata.get("wire_null") and f.name in value:
                 kwargs[f.name] = None
                 continue
@@ -180,6 +202,10 @@ def from_wire(cls: type[T], value: Any, path: str = "") -> T:
 
 def _decode(tp: Any, raw: Any, path: str) -> Any:
     origin = typing.get_origin(tp)
+    if origin is typing.Literal:
+        if not any(type(raw) is type(v) and raw == v for v in typing.get_args(tp)):
+            raise DecodeError(path, "unknown literal")
+        return raw
     if origin is Union or origin is _pytypes.UnionType:
         alts = [a for a in typing.get_args(tp) if a is not type(None)]
         enums = [a for a in alts if isinstance(a, type) and issubclass(a, Enum)]

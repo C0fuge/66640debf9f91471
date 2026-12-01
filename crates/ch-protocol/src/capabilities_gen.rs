@@ -194,6 +194,7 @@ str_enum! {
         MembersBan = "members.ban",
         MembersAdmin = "members.admin",
         MembersInvite = "members.invite",
+        MembersInvitePreview = "members.invite.preview",
         JoinRequests = "join_requests",
         LookupUsername = "lookup.username",
         LookupPhone = "lookup.phone",

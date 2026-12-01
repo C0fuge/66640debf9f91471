@@ -364,7 +364,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const viewerChanged=!!(viewer&&(cachedMediaOwnerChanged(viewer,page?.ownerContext)
     ||observedViewerTarget?.kind==="message"&&cachedMediaFingerprint(observedViewerTarget.message)!==viewer.fingerprint));
   const hasMembers = typeof client.listChatMembers === "function" && plugin?.capabilities?.members === true
-    && ["group", "channel"].includes(chat.kind);
+    && ["group", "supergroup", "channel"].includes(chat.kind);
   const canReadMembers = hasMembers && plugin?.phase === "running" && account?.enabled === true
     && account.phase === "running" && account.state === "connected" && !account.reconnecting;
   const hasMediaSearch = typeof client.searchMedia === "function" && mediaKinds(plugin).length > 0;
@@ -459,7 +459,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
       title={chat.title} context={`${account?.label||t("Selected account")} · ${plugin?.name||t("Messenger")}`} close={()=>setReplySource(null)}/>}
     {extraSource&&<MessageExtrasPanel client={client} target={extraSource} available={extraCurrent&&reads.subscribed&&(extraSource.kind==="readers"?canReadReaders:canTranslate)}
       title={chat.title} context={`${account?.label||t("Selected account")} · ${plugin?.name||t("Messenger")}`} close={()=>setExtraSource(null)}/>}
-    {membersOpen && <MembersPanel client={client} thread={{ ...thread, topicId: null }} account={account} plugin={plugin} title={chat.title}
+    {membersOpen && <MembersPanel client={client} row={{...chat,thread:{...thread,topicId:null}}} thread={{ ...thread, topicId: null }} account={account} plugin={plugin} title={chat.title}
       available={canReadMembers} close={() => setMembersOpen(false)} />}
     <SharedMediaPanel client={client} thread={thread} account={account} plugin={plugin} title={chat.title} visible={sharedMediaOpen}
       available={canSearchMedia} navigationBusy={previewNav.busy()} historyReady={reads.subscribed&&!reads.busy}

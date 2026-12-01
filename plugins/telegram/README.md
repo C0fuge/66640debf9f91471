@@ -1,8 +1,8 @@
 # Telegram plugin
 
-The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The plugin uses API 1.3.0 and Telethon 1.46.0. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
+The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The plugin uses API 1.4.0 and Telethon 1.46.0. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
-Current verified baseline: native85 after full cloud run46612085598 (Telegram2010), including three ordinary-member default permission switches, existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+Current verified baseline: native85 after full cloud run46623577423 (Telegram2142), including three ordinary-member defaults plus eleven modern sending defaults, existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
 
 ADR0060 adds verified existing self-owned permanent group invite reuse
 and rotation through the frozen `group.invite_link` seam. The shared `chats.get`
@@ -52,7 +52,8 @@ choices when needed for the text/preview dependency; no dependent edit is added.
 The ordered fresh writable list and exact profile bind the original proof. Old
 three-key runs retain their original namespace. This source extension reuses the
 verified receive evidence and existing one-attempt settlement flow; it changes no
-method inventory or verified native85/App97 baseline before the combined gate.
+method inventory. The extension and paired App97 controls passed full same-source
+Verify46623577423, with new EN/RU desktop/mobile capture inspection.
 
 ## Implemented wire methods
 
@@ -1100,3 +1101,33 @@ settlement; stop invalidates and drains the shared jobs.
 
 
 Slow-mode native, App and browser fixtures passed full [Verify46590873835](https://github.com/C0fuge/66640debf9f91471/actions/runs/46590873835), including known Off, advertised intervals, original-owner/rights proof, shared actual job lifetime and retained uncertain outcomes. EN/RU375 captures and the corrected close label were inspected. No real-account slow-mode change has been exercised.
+
+
+### Original one-contact group invitation (ADR0063 candidate)
+
+Candidate native87 implements 87 native handlers against the 121-method API1.4
+registry; this is source status, pending the one combined cloud verification.
+`members.preview_invite` is a pure exact group/contact pair read under the new
+boolean `members.invite.preview`, additionally requiring `contacts.list`,
+`members`, `members.invite` and actual initialized API major1/minor>=4. Old
+peers retain unrelated features. The frozen `members.invite` accepts only one
+canonical original user ID and returns exactly its failed-user list.
+
+The same four-slot settings pool/account lane and sync lock own contacts reads,
+preview and addition. Every admitted operation consumes all five group proof
+families before replacement; the combined live registry remains bounded at64.
+Proof expiry starts at read admission and cannot be renewed by preflight. Caller
+loss and stop retain actual admission until native settlement. No contacts or
+conversation event/cache is written by these methods.
+
+Fresh self/user hashes, complete contact and blocked facts, an exact ordinary
+basic/private unlinked supergroup Full, creator/invite-users authority, full basic
+roster or exact targeted supergroup absence, and globally empty pending importers
+are required. Full invite bearer fields are discarded. Existing default-rights
+receive evidence is preserved, including mixed/legacy forms; no rights are edited.
+One AddChatUser(fwd_limit=0) or InviteToChannel(users=[one]) attempt requires pinned
+InvitedUsers, coherent rich Updates, one exact self-sent add-user service witness
+and genuine ordinary-member readback. A strict one-user missing entry is refusal;
+unsupported/lost/contradictory post-dispatch evidence remains unknown and cannot
+retry automatically. No link fallback, request approval, raw Update ingestion or
+optimistic membership exists. No real-account acceptance is claimed.

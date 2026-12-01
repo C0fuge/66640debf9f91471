@@ -1,3 +1,4 @@
+import { groupMemberInviteFixture } from "./groupMemberInviteFixture";
 import { groupPermissionsFixture } from "./groupPermissionsFixture";
 import { groupInviteLinkFixture } from "./groupInviteLinkFixture";
 import { groupSlowModeFixture } from "./groupSlowModeFixture";
@@ -25,6 +26,7 @@ const heldSubscriptions: {resolve:()=>void;reject:(cause:unknown)=>void}[] = [];
 const scheduled = scheduledFixture(plugin, listeners);
 const manualFolders = manualFolderFixture(plugin,listeners);
 const groupMetadata = groupMetadataFixture(plugin,listeners);
+const groupMemberInvite = groupMemberInviteFixture(plugin,listeners);
 const groupPermissions = groupPermissionsFixture(plugin,listeners);
 const groupInviteLink = groupInviteLinkFixture(plugin,listeners);
 const groupSlowMode = groupSlowModeFixture(plugin,listeners);
@@ -381,6 +383,7 @@ async function topicMutation(request:CoreRequest,effect:()=>TopicSummary):Promis
 }
 const client: CoreClient = {
   ...groupMetadata.methods,
+  ...groupMemberInvite.methods,
   ...groupPermissions.methods,
   ...groupInviteLink.methods,
   ...groupSlowMode.methods,
@@ -967,6 +970,7 @@ Object.assign(window, { actionFixture: {
   messageReaderCalls:()=>messageReaderCalls,translationCalls:()=>translationCalls,
   ...manualFolders.controls,
   ...groupMetadata.controls,
+  ...groupMemberInvite.controls,
   ...groupPermissions.controls,
   ...groupInviteLink.controls,
   ...groupSlowMode.controls,

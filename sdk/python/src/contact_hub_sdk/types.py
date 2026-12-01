@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 __all__ = [
     'AccountId',
@@ -191,6 +191,8 @@ __all__ = [
     'MembersInviteResult',
     'MembersListParams',
     'MembersListResult',
+    'MembersPreviewInviteParams',
+    'MembersPreviewInviteResult',
     'MembersSetAdminParams',
     'MembersSetAdminResult',
     'MentionsListUnreadParams',
@@ -2106,6 +2108,32 @@ class MembersSetAdminParams:
     admin: bool
     rank: str | None = None
     rights: dict[str, bool] | None = None
+
+
+@dataclass(kw_only=True, slots=True)
+class MembersPreviewInviteParams:
+    """Pure read for one explicitly selected group/user pair (API1.4); requires members and members.invite as well as members.invite.preview."""
+
+    __wire_strict__ = True
+
+    account_id: str
+    chat_id: str
+    user_id: str
+
+
+@dataclass(kw_only=True, slots=True)
+class MembersPreviewInviteResult:
+    """Exact pair observation; can_invite is not mutation authority. Nullable observations remain required explicit nulls."""
+
+    __wire_strict__ = True
+
+    chat_id: str
+    user_id: str
+    title: str | None = field(metadata={"wire_null": True})
+    user_label: str | None = field(metadata={"wire_null": True})
+    kind: Literal['basicGroup', 'supergroup'] | None = field(metadata={"wire_null": True})
+    eligibility: Literal['eligible', 'already_member', 'unavailable']
+    can_invite: bool
 
 
 @dataclass(kw_only=True, slots=True)

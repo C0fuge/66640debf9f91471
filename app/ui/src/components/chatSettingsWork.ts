@@ -1,6 +1,6 @@
 import type { CoreClient } from "../core";
 
-// Native chats.get, settings, metadata, slow-mode, invite and permissions actions replace the same original
+// Native chats.get, settings, metadata, slow-mode, link, permissions, contact choices and member invitations replace the same original
 // metadata authority. Keep one actual UI admission per account across panels.
 const ledgers=new WeakMap<CoreClient,ReturnType<typeof createWork>>();
 function createWork(){

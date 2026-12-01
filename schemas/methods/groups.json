@@ -163,6 +163,32 @@
       "additionalProperties": true
     },
     "members.set_admin.result": { "$ref": "../common.json#/$defs/Empty" },
+    "members.preview_invite.params": {
+      "description": "Pure read for one explicitly selected group/user pair (API1.4); requires members and members.invite as well as members.invite.preview.",
+      "type": "object",
+      "required": ["account_id", "chat_id", "user_id"],
+      "properties": {
+        "account_id": { "$ref": "../common.json#/$defs/AccountId" },
+        "chat_id": { "$ref": "../common.json#/$defs/Id" },
+        "user_id": { "$ref": "../common.json#/$defs/Id" }
+      },
+      "additionalProperties": false
+    },
+    "members.preview_invite.result": {
+      "description": "Exact pair observation; can_invite is not mutation authority. Nullable observations remain required explicit nulls.",
+      "type": "object",
+      "required": ["chat_id", "user_id", "title", "user_label", "kind", "eligibility", "can_invite"],
+      "properties": {
+        "chat_id": { "$ref": "../common.json#/$defs/Id" },
+        "user_id": { "$ref": "../common.json#/$defs/Id" },
+        "title": { "type": ["string", "null"], "x-wire-preserve-null": true },
+        "user_label": { "type": ["string", "null"], "x-wire-preserve-null": true },
+        "kind": { "anyOf": [{ "type": "string", "enum": ["basicGroup", "supergroup"] }, { "type": "null" }], "x-wire-preserve-null": true },
+        "eligibility": { "type": "string", "enum": ["eligible", "already_member", "unavailable"] },
+        "can_invite": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
     "members.invite.params": {
       "type": "object",
       "required": ["account_id", "chat_id", "user_ids"],

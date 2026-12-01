@@ -1,3 +1,4 @@
+import { checkGroupMemberInvite } from "./groupMemberInviteChecks.mjs";
 import { checkGroupPermissions } from "./groupPermissionsChecks.mjs";
 import { checkGroupInviteLink } from "./groupInviteLinkChecks.mjs";
 import { checkGroupSlowMode } from "./groupSlowModeChecks.mjs";
@@ -767,6 +768,7 @@ try {
   await checkGroupSlowMode({page,screenshotDir,chooseTopic});
   await checkGroupInviteLink({page,screenshotDir,chooseTopic});
   await checkGroupPermissions({page,screenshotDir,chooseTopic});
+  await checkGroupMemberInvite({page,screenshotDir,chooseTopic});
   await checkStickerPreviews({page,screenshotDir,chooseTopic});
   await checkStickerSends({page,screenshotDir,chooseTopic});
   await checkStickerPacks({page,screenshotDir,chooseTopic});

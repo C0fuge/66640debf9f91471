@@ -27,7 +27,7 @@ from .errors import (
 )
 from .registry import API_VERSION, DEFAULT_TIMEOUT_SECONDS, EVENTS, METHODS
 from .transport import Connection, RequestContext, _current, current_request, open_stdio
-from .wire import DecodeError, _folder_payload, from_wire, to_wire
+from .wire import DecodeError, _folder_payload, _method_result_payload, from_wire, to_wire
 
 __all__ = ["Account", "AuthFlow", "Plugin", "method", "progress"]
 
@@ -603,7 +603,8 @@ class Plugin:
             res = await asyncio.to_thread(fn, account, params)
             if inspect.isawaitable(res):
                 res = await res
-        out = to_wire(_folder_payload(res, result_type)) if res is not None else {}
+        res = _method_result_payload(res, result_type)
+        out = to_wire(res) if res is not None else {}
         return out
 
     @staticmethod

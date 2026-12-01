@@ -135,7 +135,7 @@ class Snapshot:
         return self.identity, self.title, self.about
 
 
-async def observe(guard, peer, chat_id, *, include_invite=False):
+async def observe(guard, peer, chat_id, *, include_invite=False, strict_auxiliary=False):
     if type(peer) is tl.InputPeerChat:
         number(peer.chat_id, minimum=1, bits=64)
         request = functions.messages.GetFullChatRequest(chat_id=peer.chat_id)
@@ -159,6 +159,15 @@ async def observe(guard, peer, chat_id, *, include_invite=False):
         family(row, tl.Chat)
     for row in users:
         family(row, tl.User)
+    if strict_auxiliary:
+        chat_ids, user_ids = set(), set()
+        for rows, seen, key in ((chats, chat_ids, peer_id), (users, user_ids, lambda row: row.id)):
+            for row in rows:
+                number(row.id, minimum=1, bits=64)
+                value = key(row)
+                if value in seen:
+                    raise fail()
+                seen.add(value)
     matches = [row for row in chats if peer_id(row) == chat_id]
     if len(matches) != 1:
         raise fail()

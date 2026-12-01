@@ -1,3 +1,4 @@
+import { validGroupInviteChoices,validGroupMemberInvite } from "../groupMemberInvite";
 import type { CoreChange, CoreClient, CoreFailure, CoreOperations, CoreRequest } from "../index";
 
 export type Request = (request: CoreRequest) => Promise<unknown>;
@@ -34,10 +35,14 @@ export function validInviteLink(value:unknown):value is string {
 export function validInviteResult(value:unknown):value is {link:string} {
   return isObject(value)&&Object.keys(value).length===1&&Object.hasOwn(value,"link")&&validInviteLink(value.link);
 }
-function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite = false): unknown {
+// One-person addition has its own decoder; null setters and link objects keep their contracts.
+export function validMemberInviteResult(value:unknown):value is {added:boolean} {
+  return isObject(value)&&Object.keys(value).length===1&&Object.hasOwn(value,"added")&&typeof value.added==="boolean";
+}
+function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite = false, memberInvite = false): unknown {
   if (isObject(reply)) {
     if (reply.ok === true && Object.hasOwn(reply, "value")) {
-      if (invite ? !validInviteResult(reply.value) : nonreplayable && reply.value !== null) throw { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
+      if (memberInvite ? !validMemberInviteResult(reply.value) : invite ? !validInviteResult(reply.value) : nonreplayable && reply.value !== null) throw { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
       return reply.value;
     }
     if (reply.ok === false && isObject(reply.error)) {
@@ -53,8 +58,8 @@ function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite
 }
 
 const nonreplayableMetadata = new Set<keyof CoreOperations>(["setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
-const nonreplayable = (name:keyof CoreOperations)=>nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
-const messageMutations = new Set<keyof CoreOperations>(["setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
+const nonreplayable = (name:keyof CoreOperations)=>name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
+const messageMutations = new Set<keyof CoreOperations>(["inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
   "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
   "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 
@@ -68,7 +73,12 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       } catch {
         throw { ...failure("unavailable"), ...(messageMutations.has(name) ? { outcomeUnknown: true, ...(nonreplayable(name) ? { retrySafe: false } : {}) } : {}) };
       }
-      return unpack(reply, messageMutations.has(name), nonreplayable(name), name==="useGroupInviteLink") as Awaited<ReturnType<CoreOperations[K]>>;
+      const value=unpack(reply, messageMutations.has(name), nonreplayable(name), name==="useGroupInviteLink", name==="inviteGroupMember");
+      if(name==="readGroupInviteChoices"||name==="readGroupMemberInvite"){
+        const input=params as Parameters<CoreOperations["readGroupMemberInvite"]>[0];
+        if(name==="readGroupInviteChoices"?!validGroupInviteChoices(value,input.thread):!validGroupMemberInvite(value,input.thread,input.userId))throw failure("unavailable");
+      }
+      return value as Awaited<ReturnType<CoreOperations[K]>>;
     };
   }
   return {
@@ -135,6 +145,9 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     votePoll: method("votePoll"),
     closePoll: method("closePoll"),
     refreshPoll: method("refreshPoll"),
+    readGroupInviteChoices: method("readGroupInviteChoices"),
+    readGroupMemberInvite: method("readGroupMemberInvite"),
+    inviteGroupMember: method("inviteGroupMember"),
     readGroupPermissions: method("readGroupPermissions"),
     setGroupPermissions: method("setGroupPermissions"),
     readGroupInviteLink: method("readGroupInviteLink"),

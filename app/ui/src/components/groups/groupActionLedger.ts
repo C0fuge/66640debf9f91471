@@ -2,9 +2,9 @@ import type { CoreClient,GroupPermissions,ThreadKey } from "../../core";
 import { capturedPermissionMeanings } from "./permissionMeaning";
 
 type Receipt={id:number;thread:ThreadKey;targetLabel:string;phase:"pending"|"acknowledged"|"refused"|"unknown";notice:string};
-export type GroupActionReceipt=Receipt&({field:"title"|"about";value:string}|{field:"slowMode";seconds:number}|{field:"inviteLink";operation:"reuse"|"rotate"}|{field:"permissions";permissions:Readonly<Partial<GroupPermissions>>;meanings:ReturnType<typeof capturedPermissionMeanings>});
-type NewReceipt=Omit<Receipt,"id">&({field:"title"|"about";value:string}|{field:"slowMode";seconds:number}|{field:"inviteLink";operation:"reuse"|"rotate"}|{field:"permissions";permissions:Readonly<Partial<GroupPermissions>>});
-type Draft={title?:string;about?:string;slowMode?:number;permissions?:Readonly<Partial<GroupPermissions>>};
+export type GroupActionReceipt=Receipt&({field:"title"|"about";value:string}|{field:"slowMode";seconds:number}|{field:"inviteLink";operation:"reuse"|"rotate"}|{field:"memberInvite";operation:"addMember";accountLabel:string;userLabel:string}|{field:"permissions";permissions:Readonly<Partial<GroupPermissions>>;meanings:ReturnType<typeof capturedPermissionMeanings>});
+type NewReceipt=Omit<Receipt,"id">&({field:"title"|"about";value:string}|{field:"slowMode";seconds:number}|{field:"inviteLink";operation:"reuse"|"rotate"}|{field:"memberInvite";operation:"addMember";accountLabel:string;userLabel:string}|{field:"permissions";permissions:Readonly<Partial<GroupPermissions>>});
+type Draft={title?:string;about?:string;slowMode?:number;permissions?:Readonly<Partial<GroupPermissions>>;memberInvite?:Readonly<{userId:string;label:string;username:string|null}>};
 const ledgers=new WeakMap<CoreClient,ReturnType<typeof createLedger>>();
 function createLedger(){
   const receipts:GroupActionReceipt[]=[],drafts=new Map<string,Draft>(),listeners=new Set<()=>void>();let serial=0;

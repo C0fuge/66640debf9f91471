@@ -1,7 +1,9 @@
 import { useLocale } from "../../i18n";
 import { useEffect,useId,useLayoutEffect,useMemo,useRef,useState } from "react";
-import type { AccountSummary,CoreClient,MemberFilter,MemberPreview,PluginSummary,ThreadKey } from "../../core";
+import type { AccountSummary,ChatSummary,CoreClient,MemberFilter,MemberPreview,PluginSummary,ThreadKey } from "../../core";
 import { memberFilters,memberName,memberPages,watchMembers } from "./members";
+import { GroupMemberInvitePanel } from "../groups/GroupMemberInvitePanel";
+import { chatSettingsWork } from "../chatSettingsWork";
 import { threadId } from "./shared";
 const labels:Record<MemberFilter,string>={all:"All members",admins:"Admins",banned:"Banned",restricted:"Restricted",bots:"Bots"};
 const roles:Record<MemberPreview["role"],string>={owner:"Owner",admin:"Admin",member:"Member",restricted:"Restricted",banned:"Banned",left:"Left"};
@@ -17,8 +19,8 @@ function Member({member}:{member:MemberPreview}){
     <dl>{fields.filter(([,value])=>value!==null).map(([label,value])=><div key={label}><dt>{renderNotice(label)}</dt>
       <dd dir="auto">{typeof value==="boolean"?value?t("Yes"):t("No"):value}</dd></div>)}</dl></>;
 }
-export function MembersPanel({client,thread,account,plugin,title,available,close}:{
-  client:CoreClient;thread:ThreadKey;account?:AccountSummary|null;plugin?:PluginSummary|null;title:string|null;available:boolean;close:()=>void;
+export function MembersPanel({client,thread,account,plugin,row,title,available,close}:{
+  client:CoreClient;row:ChatSummary;thread:ThreadKey;account?:AccountSummary|null;plugin?:PluginSummary|null;title:string|null;available:boolean;close:()=>void;
 }){
   const { t, renderNotice, formatNumber } = useLocale();
   const session=useMemo(()=>memberPages(client,thread),[client,threadId(thread)]);
@@ -31,11 +33,13 @@ export function MembersPanel({client,thread,account,plugin,title,available,close
     const controller=watchMembers(client,thread,session,()=>render(value=>value+1),()=>allowed.current);
     watch.current={session,controller};return()=>{controller.dispose();if(watch.current?.controller===controller)watch.current=null;};
   },[session]);
-  const disabled=!available||!watching?.watching||state.busy;
+  useEffect(()=>chatSettingsWork(client).subscribe(accountId=>{if(accountId===thread.accountId)render(value=>value+1);}),[client,thread.accountId]);
+  const disabled=chatSettingsWork(client).busy(thread.accountId)||!available||!watching?.watching||state.busy;
   return <dialog ref={dialog} className="message-action-dialog members-panel" aria-labelledby={heading}
     onCancel={event=>{event.preventDefault();close();}}>
     <h2 id={heading}>{t("Members")}</h2><p className="thread-secondary" dir="auto">{account?.label||t("Selected account")} · {plugin?.name||t("Messenger")} · {title||t("Group")}</p>
     <p>{t("Members of the whole group or channel.")}</p>
+    <GroupMemberInvitePanel client={client} row={row} account={account} plugin={plugin}/>
     <label htmlFor={filterId}>{t("Member filter")}</label><select id={filterId} value={state.filter} onChange={event=>{
       session.configure(event.target.value as MemberFilter);render(value=>value+1);
     }}>{memberFilters.map(filter=><option key={filter} value={filter}>{renderNotice(labels[filter])}</option>)}</select>
@@ -49,7 +53,7 @@ export function MembersPanel({client,thread,account,plugin,title,available,close
     {state.loaded&&!state.stale&&!state.more&&<p>{t("End of member results.")}</p>}
     {state.capped&&<p>{t("More members may exist. Refresh to start another review.")}</p>}
     <div className="message-action-buttons"><button type="button" onClick={close}>{t("Close members")}</button>
-      <button type="button" disabled={disabled} onClick={()=>void currentWatch?.read(true)}>{t("Refresh members")}</button>
+      <button type="button" disabled={disabled} onClick={()=>void chatSettingsWork(client).run(thread.accountId,async()=>{await currentWatch?.read(true);}).catch(()=>{})}>{t("Refresh members")}</button>
       {state.more&&<button type="button" disabled={disabled||!state.canLoad} onClick={()=>void currentWatch?.read(false)}>{t("Load more members")}</button>}</div>
   </dialog>;
 }

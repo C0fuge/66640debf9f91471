@@ -103,3 +103,14 @@ object; `event(name, **match)` waits for an event; with `auto_answer=False`,
 `check=schema_check("path/to/schemas")` to validate every frame (needs `jsonschema`).
 
 SDK tests: `uv run --group dev pytest` (from `sdk/python`).
+
+API 1.4 adds optional `members.preview_invite`, registered under the boolean
+`members.invite.preview` capability. Its params/result are closed objects; all
+result fields are required, including explicit null `title`, `user_label`, `kind`.
+Raw results returned by this exact handler and typed/from_wire-known-type DTOs
+preserve those nulls across encoding. A plain untyped dict passed through generic
+`to_wire` first loses null intent and is rejected as a missing-field result.
+Other null policies and the existing Folder special handling stay unchanged.
+Implementers must gate advertising/acceptance on actual core API major 1/minor >=4
+and all three members capabilities; the SDK registry supplies the primary key,
+not platform proof or native/App activation. API 1.3 functionality stays compatible.

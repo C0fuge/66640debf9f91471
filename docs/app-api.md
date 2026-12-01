@@ -1329,12 +1329,12 @@ known empty; null is unknown. Cached labels never create metadata authority.
 
 The new operations, `refreshChatFlags`, `setChatFlag` (including mute) and
 `setChatAutoDelete` share the existing chat-flags four actual slots, one nonwaiting
-account lane and whole-thread action lock. Admission revokes all older metadata, slow-mode, invite and permissions
+account lane and whole-thread action lock. Admission revokes all older metadata, slow-mode, invite, permissions and member-invite
 proofs for that account before native authority can be replaced. Existing flag
 proofs retain their original own checks. Caller cancellation never releases
 actual admission, storage binding or thread lock before settlement.
 
-The combined metadata/slow-mode/invite/permissions registry has at most 64 immutable one-use proofs, no live eviction,
+The combined metadata/slow-mode/invite/permissions/member-invite registry has at most 64 immutable one-use proofs, no live eviction,
 and expires 60 seconds from ORIGINAL read start. Null context/false controls at
 capacity preserves observations. Proofs capture original storage owner/plugin,
 run, handshake/capability identity, full authenticated self and persisted row
@@ -1392,12 +1392,12 @@ refuses a no-op. Both operations require original connected, enabled,
 nonreconnecting account ownership, running plugin and `chat.get`; writes also
 require `group.slow_mode` with that captured object and the fresh can-set predicate.
 
-Slow-mode proofs are a distinct family sharing the combined four-family
+Slow-mode proofs are a distinct family sharing the combined five-family
 64-entry capacity, with no live eviction, and the same original 60-second read-start TTL.
 They bind the immutable exact thread, original storage owner/plugin/run,
 capability identity/choices, handshake, full authenticated self and original
 persisted row ID/created_at/kind plus known interval and literal target title.
-Every admitted settings/metadata/slow-mode/invite/permissions read or write revokes all four group families
+Every admitted settings/metadata/slow-mode/invite/permissions/member-invite read or write revokes all five group families
 for that account before replacing native authority, including failed replacement
 reads. The four actual slots, nonwaiting account lane, whole-thread lock and
 storage binding remain held through real settlement after caller loss or shutdown.
@@ -1573,3 +1573,68 @@ replay, new context or optimistic success is produced. Another explicit read is
 required after confirmed success; a later equal read cannot resolve an earlier
 unknown attempt. Server CAS, isolation, lost-update protection and rollback are
 not promised. API 1.3/schema 15 remain unchanged.
+
+
+## Original-owned one-person group invitation (ADR0063)
+
+```ts
+type GroupInviteCandidate={userId:string;label:string;username:string|null};
+type GroupInviteChoices={thread:Thread;choiceContext:string|null;items:GroupInviteCandidate[]};
+type GroupMemberInviteView={thread:Thread;userId:string;context:string|null;
+  title:string|null;userLabel:string|null;kind:"basicGroup"|"supergroup"|null;
+  eligibility:"eligible"|"already_member"|"unavailable";canInvite:boolean};
+readGroupInviteChoices({thread:Thread}):Promise<GroupInviteChoices>;
+readGroupMemberInvite({thread:Thread,choiceContext:string,userId:string}):Promise<GroupMemberInviteView>;
+inviteGroupMember({thread:Thread,context:string,userId:string}):Promise<{added:boolean}>;
+```
+
+All fields are required, including explicit nullable values; only whole groups
+with `topicId:null` are supported. These operations require the actual API1.4+
+major1 handshake and literal enabled `contacts.list`, `members`, `members.invite`
+and `members.invite.preview` capabilities. There is no API1.3 fallback.
+
+Choices call only `contacts.list` for the original account. The complete result
+must have at most256 contacts, at most1MiB and no continuing cursor. App projects
+only canonical positive user IDs, concrete safe labels and optional literal
+usernames, requiring known `is_contact:true`, `is_bot:false`, `is_deleted:false`.
+Self, unknown flags and malformed name rows are excluded; malformed/local/duplicate
+IDs or over-bound/incomplete input refuse the entire result. Phones, presence, bio,
+ext and ID-as-label fallbacks never enter choices. The App result is at most128KiB.
+
+The immutable one-use choiceContext binds the original account/storage/run,
+authenticated self, capabilities and persisted destination row to the exact
+candidate set. Preview consumes that context and admits only one listed ID for
+the exact original whole thread. It calls only the API1.4 pure
+`members.preview_invite({account_id,chat_id,user_id})` seam and validates all
+required exact fields, matching pair IDs, concrete safe fresh labels/kind and a
+literal eligible boolean before issuing a separate pair context. Already-member
+and unavailable observations issue no authority. A fresh label is returned for
+explicit review; it never replaces the label of an existing review.
+
+Choices and pair contexts share the fifth group family and the combined64
+registry with metadata, slow mode, invite links and permissions. No live proof
+is evicted. At capacity, safe read-only observations survive with null context
+and false `canInvite`. Every admitted shared reader/writer invalidates all five
+families before replacement, including failed reads and candidate/preview reads.
+Both context lifetimes start at their own original read admission and last at
+most60s; preview requires the choice still live at admission. Invitation is
+clamped to the original pair deadline. There is no context renewal/read fallback.
+
+All three operations use the existing four actual settings slots, nonwaiting
+account lane and whole-thread lock. Original row ID/created_at/kind, account
+storage, run, capability identity, handshake and full authenticated self are
+checked around native calls and DB work. Caller loss prevents undispatched work;
+actual jobs retain their slot/lane/thread/storage binding through real settlement
+and shutdown drain. No second member pool exists.
+
+Invitation consumes the exact selected pair proof and siblings, then sends only
+`members.invite({account_id,chat_id,user_ids:[selectedId]})` once. The result must
+be exactly `{failed:[]}` or `{failed:[selectedId]}` with no extras. App returns
+exactly `{added:true}` or `{added:false}` after final original lifetime/row checks.
+`added:false` is a refused attempt requiring a fresh explicit review. Malformed,
+missing, foreign, multiple or lost possible-dispatch results, identity loss or
+failed final checks return `outcomeUnknown:true,retrySafe:false`. No optimistic
+DB/cache/event/contact updates, automatic replay or member-list refresh occurs.
+Both transports must decode this dedicated strict object and treat
+`inviteGroupMember` as nonreplayable, retaining their separate null-only setters
+and invite-link object decoder.

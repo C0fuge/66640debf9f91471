@@ -120,6 +120,9 @@ export interface BasePermissions {invite_users:boolean;pin_messages:boolean;chan
 export interface SendingPermissions {send_plain:boolean;send_photos:boolean;send_videos:boolean;send_roundvideos:boolean;send_audios:boolean;send_voices:boolean;send_docs:boolean;send_sticker_group:boolean;embed_links:boolean;send_polls:boolean;send_reactions:boolean}
 // Runtime observations contain exactly the three base keys or all fourteen keys.
 export type GroupPermissions=BasePermissions & Partial<SendingPermissions>;
+export interface GroupInviteCandidate {userId:string;label:string;username:string|null}
+export interface GroupInviteChoices {thread:ThreadKey;choiceContext:string|null;items:GroupInviteCandidate[]}
+export interface GroupMemberInviteView {thread:ThreadKey;userId:string;context:string|null;title:string|null;userLabel:string|null;kind:"basicGroup"|"supergroup"|null;eligibility:"eligible"|"already_member"|"unavailable";canInvite:boolean}
 export interface GroupPermissionsView {thread:ThreadKey;context:string|null;title:string|null;kind:"basicGroup"|"supergroup"|null;permissions:GroupPermissions|null;keys:string[];writableKeys:string[];canSet:boolean}
 export interface GroupInviteLinkView {thread:ThreadKey;context:string|null;title:string|null;kind:"basicGroup"|"supergroup"|"broadcast"|null;link:string|null;canReuse:boolean;canRotate:boolean}
 export interface GroupSlowModeView {thread:ThreadKey;context:string|null;title:string|null;seconds:number|null;choices:number[];canSet:boolean}
@@ -410,6 +413,9 @@ export interface ChatFlagContext extends InThread {
 export interface CoreOperations {
   getAppPreferences(params: Record<string, never>): Promise<PreferencesView>;
   saveAppPreferences(params: { expectedRevision: string; preferences: AppPreferences }): Promise<PreferencesView>;
+  readGroupInviteChoices(params:InThread):Promise<GroupInviteChoices>;
+  readGroupMemberInvite(params:InThread&{choiceContext:string;userId:string}):Promise<GroupMemberInviteView>;
+  inviteGroupMember(params:InThread&{context:string;userId:string}):Promise<{added:boolean}>;
   readGroupPermissions(params:InThread):Promise<GroupPermissionsView>;
   setGroupPermissions(params:InThread&{context:string;permissions:Partial<GroupPermissions>}):Promise<null>;
   readGroupInviteLink(params:InThread):Promise<GroupInviteLinkView>;

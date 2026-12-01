@@ -91,6 +91,7 @@
         "members.ban",
         "members.admin",
         "members.invite",
+        "members.invite.preview",
         "join_requests",
         "lookup.username",
         "lookup.phone",
@@ -253,6 +254,7 @@
     "Capabilities": {
       "type": "object",
       "properties": {
+        "members.invite.preview": { "type": "boolean", "description": "API1.4 pure pair preview; also requires members and members.invite. No mutation authority." },
         "send.entities": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/SendEntitiesParams" }] },
         "send.file": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/SendFileParams" }] },
         "send.album": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/SendAlbumParams" }] },

@@ -25,6 +25,9 @@ function chat(accountId: string): ChatSummary {
 }
 const unused = async () => { throw { code: "unsupported" }; };
 const client: CoreClient = {
+  readGroupInviteChoices: async () => { throw Error("Unexpected member invite choices"); },
+  readGroupMemberInvite: async () => { throw Error("Unexpected member invite preview"); },
+  inviteGroupMember: async () => { throw Error("Unexpected member invite mutation"); },
   readGroupPermissions: async () => { throw Error("Unexpected permissions read"); },
   setGroupPermissions: async () => { throw Error("Unexpected permissions write"); },
   readGroupInviteLink: async () => { throw Error("Unexpected invite read"); },

@@ -783,3 +783,53 @@ fn source_release_schema_is_open_but_does_not_accept_malformed_known_shapes() {
         assert!(!runtime.file_source_released_on_success());
     }
 }
+
+#[test]
+fn members_preview_schema_requires_exact_fields_nulls_and_closed_literals() {
+    let schemas = Schemas::load();
+    let params = schemas.validator("methods/groups.json#/$defs/members.preview_invite.params");
+    let result = schemas.validator("methods/groups.json#/$defs/members.preview_invite.result");
+    for (validator, value) in [
+        (&params, json!({"account_id":"a","chat_id":"group","user_id":"42"})),
+        (&result, json!({"chat_id":"group","user_id":"42","title":null,"user_label":null,
+            "kind":null,"eligibility":"unavailable","can_invite":false})),
+    ] {
+        assert!(validator.is_valid(&value));
+        for field in value.as_object().unwrap().keys() {
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(!validator.is_valid(&missing), "missing {field}");
+        }
+        for extra in [Value::Null, json!(false), json!([]), json!({})] {
+            let mut foreign = value.clone();
+            foreign["extra"] = extra;
+            assert!(!validator.is_valid(&foreign));
+        }
+    }
+    let good = json!({"chat_id":"group","user_id":"42","title":"Group","user_label":"Person",
+        "kind":"basicGroup","eligibility":"eligible","can_invite":true});
+    for kind in ["basicGroup", "supergroup"] {
+        for eligibility in ["eligible", "already_member", "unavailable"] {
+            let mut value = good.clone();
+            value["kind"] = json!(kind);
+            value["eligibility"] = json!(eligibility);
+            assert!(result.is_valid(&value));
+        }
+    }
+    for (field, bad) in [("kind", json!("channel")), ("eligibility", json!("future")),
+        ("can_invite", json!(0)), ("title", json!({})), ("user_label", json!(42))] {
+        let mut value = good.clone();
+        value[field] = bad;
+        assert!(!result.is_valid(&value), "{field}");
+    }
+    let caps = schemas.validator("capabilities.json#/$defs/Capabilities");
+    for flag in [json!(true), json!(false)] {
+        assert!(caps.is_valid(&json!({"members.invite.preview":flag})));
+    }
+    for flag in [Value::Null, json!({}), json!(1)] {
+        assert!(!caps.is_valid(&json!({"members.invite.preview":flag})));
+    }
+    // Existing methods keep their open fields and frozen shapes.
+    let old = schemas.validator("methods/groups.json#/$defs/members.invite.params");
+    assert!(old.is_valid(&json!({"account_id":"a","chat_id":"group","user_ids":["42"],"future":true})));
+}

@@ -413,3 +413,49 @@ test("adding permissions leaves every older null setter and invite's distinct ob
     if(value!==null)assert.deepEqual(await native.useGroupInviteLink({...params,revoke:false}),{link});stop();socket.close();
   }
 });
+
+test("both member-invite transports decode only exact added booleans and never replay uncertain results",async()=>{
+  const params={thread:{accountId:"account",chatId:"group",topicId:null},context:"original-pair",userId:"43"};
+  for(const value of [undefined,null,{},[],true,false,1,{added:null},{added:"true"},{added:1},{added:true,extra:1},{added:false},{added:true}]){
+    const valid=value!==null&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length===1&&"added" in value&&typeof value.added==="boolean";
+    const native=createNativeClient(async()=>({ok:true,value})),socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+    const pending=browser.inviteGroupMember(params),checked=valid?pending:assert.rejects(pending,{code:"unavailable",outcomeUnknown:true,retrySafe:false});socket.receive({id:socket.sent[1].id,reply:{ok:true,value}});
+    if(valid){assert.deepEqual(await native.inviteGroupMember(params),value);assert.deepEqual(await checked,value);}else{await assert.rejects(native.inviteGroupMember(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});await checked;}
+    assert.deepEqual(socket.sent[1].request,{method:"inviteGroupMember",params});assert.equal(socket.sent.length,2);stop();socket.close();
+  }
+  for(const invoke of [async()=>{throw Error("private");},async()=>({ok:true}),async()=>({ok:false,error:{code:"internal",outcomeUnknown:"true",message:"private"}})])await assert.rejects(createNativeClient(invoke).inviteGroupMember(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});
+  const socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+  const pending=assert.rejects(browser.inviteGroupMember(params),{code:"unavailable",outcomeUnknown:true,retrySafe:false});socket.close();await pending;assert.equal(socket.sent.length,2);stop();
+});
+test("both transports preserve exact selected pair/choice params and required nullable observations; malformed read results stay ordinary errors",async()=>{
+  const thread={accountId:"account",chatId:"group",topicId:null},choiceParams={thread},previewParams={thread,choiceContext:"choice-proof",userId:"43"};
+  const choices={thread,choiceContext:"choice-proof",items:[{userId:"43",label:"Literal <person>",username:null}]},preview={thread,userId:"43",context:null,title:null,userLabel:null,kind:null,eligibility:"unavailable",canInvite:false};
+  for(const method of ["readGroupInviteChoices","readGroupMemberInvite"] as const){
+    const params=method==="readGroupInviteChoices"?choiceParams:previewParams,valid=method==="readGroupInviteChoices"?choices:preview;
+    const invoke=(client:CoreClient)=>method==="readGroupInviteChoices"?client.readGroupInviteChoices(choiceParams):client.readGroupMemberInvite(previewParams);
+    for(const value of [valid,{...valid,extra:1},undefined,null,{...valid,thread:{...thread,accountId:"other"}}]){
+      const native=createNativeClient(async()=>({ok:true,value})),socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+      const pending=invoke(browser),checked=value===valid?pending:assert.rejects(pending,cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);socket.receive({id:socket.sent[1].id,reply:{ok:true,value}});
+      if(value===valid){assert.deepEqual(await invoke(native),valid);assert.deepEqual(await checked,valid);}else{await assert.rejects(invoke(native),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);await checked;}
+      assert.deepEqual(socket.sent[1].request,{method,params});assert.equal(socket.sent.length,2);stop();socket.close();
+    }
+  }
+});
+test("member invite's added object never weakens literal-null setters or link objects on either transport",async()=>{
+  const params={thread:{accountId:"account",chatId:"group",topicId:null},context:"proof"},value={added:true};
+  const native=createNativeClient(async()=>({ok:true,value})),socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+  for(const client of [native,browser])for(const operation of [()=>client.setGroupTitle({...params,title:"Title"}),()=>client.setGroupAbout({...params,about:"About"}),()=>client.setGroupSlowMode({...params,seconds:5}),()=>client.setGroupPermissions({...params,permissions:{change_info:false}}),()=>client.useGroupInviteLink({...params,revoke:false})]){
+    const pending=assert.rejects(operation(),{code:"unavailable",outcomeUnknown:true,retrySafe:false});if(client===browser)socket.receive({id:socket.sent.at(-1)!.id,reply:{ok:true,value}});await pending;
+  }stop();socket.close();
+});
+
+test("both transports retain eligible read-only pair labels while rejecting inconsistent authority",async()=>{
+  const thread={accountId:"account",chatId:"group",topicId:null},params={thread,choiceContext:"choice-proof",userId:"43"};
+  const readOnly={thread,userId:"43",context:null,title:"Fresh <group>",userLabel:"Fresh <person>",kind:"basicGroup",eligibility:"eligible",canInvite:false};
+  for(const value of [readOnly,{...readOnly,canInvite:true},{...readOnly,context:"pair-proof"},{...readOnly,title:null},{...readOnly,userLabel:null},{...readOnly,kind:null},{...readOnly,eligibility:"already_member",canInvite:true,context:"pair-proof"}]){
+    const nativeCalls:unknown[]=[],native=createNativeClient(async(_command,args)=>{nativeCalls.push(args);return {ok:true,value};}),socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+    const pending=browser.readGroupMemberInvite(params),checked=value===readOnly?pending:assert.rejects(pending,cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);socket.receive({id:socket.sent[1].id,reply:{ok:true,value}});
+    if(value===readOnly){assert.deepEqual(await native.readGroupMemberInvite(params),readOnly);assert.deepEqual(await checked,readOnly);}else{await assert.rejects(native.readGroupMemberInvite(params),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);await checked;}
+    assert.deepEqual(socket.sent[1].request,{method:"readGroupMemberInvite",params});assert.deepEqual(nativeCalls,[{request:{method:"readGroupMemberInvite",params}}]);assert.equal(socket.sent.length,2,"only the explicit read is sent; no mutation or fallback");stop();socket.close();
+  }
+});

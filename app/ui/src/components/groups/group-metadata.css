@@ -34,3 +34,20 @@
 .group-permission-row label span { min-width: 0; }
 .group-permission-row output { display: block; margin-left: 44px; }
 @media (max-width: 600px) { .group-permissions-panel .group-permission-row label { min-height: 44px; } }
+
+.group-member-invite-panel { border-block:1px solid var(--border); padding-block:12px; margin-block:12px; }
+.group-member-invite-panel p,.group-member-invite-panel dd,.group-member-invite-panel strong,.group-member-invite-panel small { overflow-wrap:anywhere; white-space:pre-wrap; }
+.group-member-invite-panel fieldset { min-width:0; margin-block:12px; }
+.group-member-invite-panel input[type="search"] { box-sizing:border-box; width:100%; min-height:44px; margin-block:8px; }
+.group-invite-choices { list-style:none; padding:0; max-height:240px; overflow:auto; }
+.group-member-invite-panel .group-invite-choices label { display:flex; align-items:center; gap:10px; min-height:44px; padding:8px; cursor:pointer; }
+.group-invite-choices label > span { min-width:0; flex:1; }
+.group-invite-choices small { display:block; }
+.group-member-invite-panel .group-metadata-review dl { margin:0; }
+.group-member-invite-panel .group-metadata-review dd { margin-inline:0; }
+.group-member-invite-panel button { max-width:100%; min-height:44px; white-space:normal; overflow-wrap:anywhere; }
+
+.group-member-invite-panel input[type="radio"] { flex:none; width:18px; height:18px; accent-color:var(--accent-text); }
+.group-member-invite-panel .group-new-intent { display:flex; align-items:flex-start; gap:8px; }
+.group-member-invite-panel button { border-radius:6px; padding:8px 10px; margin-block:4px; }
+.group-member-invite-panel .group-metadata-review button { display:block; width:100%; }

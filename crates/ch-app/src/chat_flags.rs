@@ -166,19 +166,23 @@ struct State {
     slow_mode:BTreeMap<String,group_slow_mode::Proof>,
     invite:BTreeMap<String,group_invite_link::Proof>,
     permissions:BTreeMap<String,group_permissions::Proof>,
+    member_choices:BTreeMap<String,group_member_invite::Choice>,
+    member_invites:BTreeMap<String,group_member_invite::Proof>,
     invite_cleaner:bool,
     accounts:BTreeSet<String>,
     tasks: Vec<Task>,
 }
 
 impl State {
-    fn group_proof_count(&self)->usize {self.metadata.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()}
-    fn group_token_exists(&self,id:&str)->bool {self.metadata.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)}
+    fn group_proof_count(&self)->usize {self.metadata.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()}
+    fn group_token_exists(&self,id:&str)->bool {self.metadata.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)}
     fn prune_group_proofs(&mut self) {
         self.metadata.retain(|_,proof|proof.retained());
         self.slow_mode.retain(|_,proof|proof.retained());
         self.invite.retain(|_,proof|proof.retained());
         self.permissions.retain(|_,proof|proof.retained());
+        self.member_choices.retain(|_,proof|proof.retained());
+        self.member_invites.retain(|_,proof|proof.retained());
     }
 }
 
@@ -223,6 +227,8 @@ impl Service {
         s.slow_mode.clear();
         s.invite.clear();
         s.permissions.clear();
+        s.member_choices.clear();
+        s.member_invites.clear();
         for task in &s.tasks {
             task.cancel.cancel();
         }
@@ -243,6 +249,8 @@ impl Service {
         state.slow_mode.retain(|_,proof|proof.account()!=account);
         state.invite.retain(|_,proof|proof.account()!=account);
         state.permissions.retain(|_,proof|proof.account()!=account);
+        state.member_choices.retain(|_,proof|proof.account()!=account);
+        state.member_invites.retain(|_,proof|proof.account()!=account);
         self.invite_wake.notify_one();
         state.accounts.insert(account.into());
         Ok((Arc::new(AccountGuard {service:self.clone(),account:account.into()}),value))
@@ -528,3 +536,7 @@ mod group_invite_link;
 
 #[path="group_permissions.rs"]
 mod group_permissions;
+
+#[path="group_member_invite.rs"]
+mod group_member_invite;
+pub(crate) use group_member_invite::Operation as GroupMemberInviteOperation;

@@ -8,7 +8,7 @@ from typing import Any
 
 from . import types as T
 
-API_VERSION = '1.3.0'
+API_VERSION = '1.4.0'
 CANCEL_METHOD = '$/cancelRequest'
 #: Timeout for requests without their own, both directions (spec 4.6, 12).
 DEFAULT_TIMEOUT_SECONDS = 60
@@ -143,6 +143,7 @@ METHODS: dict[str, MethodInfo] = {
     'members.list': MethodInfo('members.list', 'core_to_plugin', 'members', 120, False, T.MembersListParams, T.MembersListResult, 'groups.json', (GatedParam('query', 'members.search'),)),
     'members.ban': MethodInfo('members.ban', 'core_to_plugin', 'members.ban', 60, False, T.MembersBanParams, T.MembersBanResult, 'groups.json', ()),
     'members.set_admin': MethodInfo('members.set_admin', 'core_to_plugin', 'members.admin', 60, False, T.MembersSetAdminParams, T.MembersSetAdminResult, 'groups.json', ()),
+    'members.preview_invite': MethodInfo('members.preview_invite', 'core_to_plugin', 'members.invite.preview', 60, False, T.MembersPreviewInviteParams, T.MembersPreviewInviteResult, 'groups.json', ()),
     'members.invite': MethodInfo('members.invite', 'core_to_plugin', 'members.invite', 60, False, T.MembersInviteParams, T.MembersInviteResult, 'groups.json', ()),
     'join_requests.list': MethodInfo('join_requests.list', 'core_to_plugin', 'join_requests', 60, False, T.JoinRequestsListParams, T.JoinRequestsListResult, 'groups.json', ()),
     'join_requests.answer': MethodInfo('join_requests.answer', 'core_to_plugin', 'join_requests', 60, False, T.JoinRequestsAnswerParams, T.JoinRequestsAnswerResult, 'groups.json', ()),

@@ -32,7 +32,7 @@ def send(rid, result):
 
 def status(account, name="Original self", access_hash="101"):
     print(json.dumps({"jsonrpc": "2.0", "method": "status", "params": {
-        "account_id": account, "state": "connected", "me": {"id": "self", "display_name": name, "ext": {"telegram": {"access_hash": access_hash}}}}}), flush=True)
+        "account_id": account, "state": "connected", "me": {"id": "100" if mode.startswith("member-") else "self", "display_name": name, "ext": {"telegram": {"access_hash": access_hash}}}}}), flush=True)
 
 def record(value):
     with open(os.environ["CH_GROUP_TRACE"], "a", encoding="utf-8") as stream:
@@ -40,6 +40,60 @@ def record(value):
 
 def finish(request):
     method, rid, p = request["method"], request["id"], request.get("params", {})
+    if method == "contacts.list":
+        rows = [{"id": "200", "display_name": "Contact choice", "username": "choice_user",
+                 "is_contact": True, "is_bot": False, "is_deleted": False,
+                 "phone": "+15550000000", "bio": "private bio", "ext": {"private": "drop"}},
+                {"id": "201", "first_name": "Second", "last_name": "Person",
+                 "is_contact": True, "is_bot": False, "is_deleted": False},
+                {"id": "100", "display_name": "Self", "is_contact": True, "is_bot": False, "is_deleted": False},
+                {"id": "202", "display_name": "Unknown flags", "is_contact": True}]
+        if mode == "member-duplicate":
+            rows.append(rows[0].copy())
+        if mode == "member-local-contacts":
+            rows.append({**rows[0], "id": "local:3"})
+        if mode == "member-oversized-name":
+            rows.append({**rows[0], "id": "203", "display_name": "x" * (32768 + 1)})
+        if mode == "member-oversized-contacts":
+            rows = [{"id": str(index + 300), "display_name": "Person", "is_contact": True,
+                     "is_bot": False, "is_deleted": False} for index in range(257)]
+        send(rid, {"contacts": rows, "next_cursor": "more" if mode == "member-cursor" else None})
+        return
+    if method == "members.preview_invite":
+        eligibility = "already_member" if mode == "member-already" else "unavailable" if mode == "member-unavailable" else "eligible"
+        result = {"chat_id": p["chat_id"], "user_id": p["user_id"], "title": "Fresh group",
+                  "user_label": "Fresh selected person", "kind": "basicGroup", "eligibility": eligibility,
+                  "can_invite": eligibility == "eligible"}
+        if mode == "member-foreign-preview":
+            result["user_id"] = "999"
+        if mode == "member-missing-preview":
+            result.pop("kind")
+        if mode == "member-extra-preview":
+            result["extra"] = True
+        if mode == "member-string-bool-preview":
+            result["can_invite"] = "true"
+        if mode == "member-no-label-preview":
+            result["user_label"] = None
+        if mode == "member-wrong-kind-preview":
+            result["kind"] = "broadcast"
+        if mode == "member-null-readonly":
+            result.update(title=None, user_label=None, kind=None, eligibility="unavailable", can_invite=False)
+        send(rid, result)
+        return
+    if method == "members.invite":
+        result = {"failed": p["user_ids"] if mode == "member-refused" else []}
+        if mode == "member-missing-result":
+            result = {}
+        if mode == "member-extra-result":
+            result["extra"] = True
+        if mode == "member-null-result":
+            result = None
+        if mode == "member-foreign-result":
+            result["failed"] = ["999"]
+        if mode == "member-multiple-result":
+            result["failed"] = p["user_ids"] * 2
+        send(rid, result)
+        return
     key = (p["account_id"], p["chat_id"])
     title, about = state.get(key, ("Native title", "Native about"))
     if method == "chats.get":
@@ -95,6 +149,13 @@ def finish(request):
                 conversation.pop("title")
             if mode == "invite-oversized":
                 conversation["about"] = "x" * (128 * 1024)
+        if mode.startswith("member-"):
+            telegram = conversation["ext"]["telegram"]
+            telegram["group_slow_mode"] = {"kind": "supergroup", "can_set": True}
+            conversation["slow_mode_seconds"] = 30
+            telegram["group_invite_link"] = {"kind": "basicGroup", "link": "https://t.me/+FAKE_fixture_old", "can_reuse": True, "can_rotate": True}
+            telegram["group_permissions"] = {"kind": "basicGroup", "can_set": True}
+            conversation["permissions"] = default_permissions()
         if mode.startswith("permissions-"):
             telegram = conversation["ext"]["telegram"]
             metadata["kind"] = "supergroup" if mode == "permissions-supergroup" else "basicGroup"
@@ -217,7 +278,23 @@ for line in sys.stdin:
                 caps["group.slow_mode"] = {"choices": [0, 5, 10, 30, 60, 300, 900, 900]}
             if mode == "slow-no-edit-cap":
                 caps["group.edit"] = False
-        send(rid, {"api_version": "1.3.0", "capabilities": caps})
+        if mode.startswith("member-"):
+            caps.update({"contacts.list": True, "members": True, "members.invite": True,
+                         "members.invite.preview": True, "group.invite_link": True,
+                         "group.permissions": {"keys": BASE_KEYS.copy()},
+                         "group.slow_mode": {"choices": [0, 5, 10, 30, 60, 300, 900, 3600]}})
+            if mode == "member-no-preview-cap":
+                caps.pop("members.invite.preview")
+            if mode == "member-bad-preview-cap":
+                caps["members.invite.preview"] = {}
+            if mode == "member-no-members-cap":
+                caps.pop("members")
+            if mode == "member-no-invite-cap":
+                caps.pop("members.invite")
+            if mode == "member-no-contacts-cap":
+                caps.pop("contacts.list")
+        api = "1.4.0" if mode.startswith("member-") and mode != "member-old-api" else "1.3.0"
+        send(rid, {"api_version": api, "capabilities": caps})
     elif method == "account.start":
         send(rid, {})
         status(p["account_id"])
@@ -235,14 +312,14 @@ for line in sys.stdin:
         if command == "new-self-hash":
             status(p["account_id"], access_hash="202")
         send(rid, {"messages": []})
-    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about", "group.set_slow_mode", "group.invite_link", "group.set_permissions"):
+    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about", "group.set_slow_mode", "group.invite_link", "group.set_permissions", "contacts.list", "members.preview_invite", "members.invite"):
         record({"method": method, "params": p})
         if holding:
             held.append(request)
         else:
             finish(request)
     elif method == "shutdown":
-        if mode in ("hold-shutdown", "slow-hold-shutdown", "invite-hold-shutdown", "permissions-hold-shutdown", "permissions-send-hold-shutdown") and held:
+        if mode in ("hold-shutdown", "slow-hold-shutdown", "invite-hold-shutdown", "permissions-hold-shutdown", "permissions-send-hold-shutdown", "member-hold-shutdown") and held:
             # Host admission is closed now: use an isolated sideband gate rather
             # than expecting a new control RPC to enter a shutting-down plugin.
             release = Path(os.environ["CH_GROUP_TRACE"]).with_name("release-group-shutdown")

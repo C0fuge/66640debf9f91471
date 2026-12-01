@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.3.0
+# Contact Hub plugin API, version 1.4.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -37,10 +37,18 @@ Only its exact `on_success` value promises source-read settlement before a succe
 does not change upload support or source ownership for peers without the promise.
 
 Version 1.3.0 adds typed `Folder.kind` / `Folder.matching`, the `folders.matching`
-capability, and the sole semantic-null exception `Folder.is_shared`: omitted still
+capability, and the semantic-null exception `Folder.is_shared`: omitted still
 means false, explicitly null means unknown. All existing method/event signatures
 and major-version compatibility remain unchanged; this representation alone does
 not enable native folder handlers, dynamic observations, UI, or mutation rights.
+
+Version 1.4.0 adds the optional pure read `members.preview_invite`, its boolean
+`members.invite.preview` capability, and the exact required-null result described
+in §11.18. Database schema remains 15. The registry now has 121 core-to-plugin
+methods and the same two host services; this is a contract count, not verified
+native support; the verified native baseline remains 85 until combined verification.
+Existing signatures, capabilities and major 1 compatibility remain
+unchanged. Old peers need not implement the addition; API 1.3 folder behavior stays.
 
 Changes since the first draft (before the 1.0.0 freeze). Merge-updated DTOs
 (`Conversation`, `Topic`, `Message`) lost their on-wire defaults: every non-required
@@ -207,7 +215,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.3.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.4.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -562,10 +570,14 @@ message's `text` (or the caption when the text is a caption).
 - Booleans the platform cannot tell are left out (unknown), not defaulted to
   `false`. The schema marks each such field as nullable. Where a boolean is
   non-nullable the default is `false`.
-- **Sole semantic-null exception (1.3):** `Folder.is_shared` omitted means false,
+- **Folder semantic-null exception (1.3):** `Folder.is_shared` omitted means false,
   while explicitly null means unknown. Preserve that exact value through DTOs,
   method results and events (§9.5); do not apply generic null-as-absent stripping
-  to this field. All other null/merge conventions below remain unchanged.
+  to this field.
+- **Required-null preview exception (1.4):** `members.preview_invite.result`
+  always includes `title`, `user_label` and `kind`, even when null. Omission is
+  invalid. Only these three newly annotated fields join the Folder exception;
+  other null/merge conventions remain unchanged.
 - **Merge-updated DTOs: absent = unchanged.** `Conversation`, `Topic` and `Message`
   are rows the core keeps and that arrive repeatedly (`conversations.upsert`,
   `topics.upsert`, `messages.upsert`, `message.edited`, method results). For them
@@ -1379,6 +1391,37 @@ string` (absent = remove). result: `{}`.
 `user_id`, `admin: bool`, `rank?: string`, `rights?: object of string → bool`.
 result: `{}`.
 
+**`members.preview_invite`** (`members.invite.preview`, added in 1.4) — pure read,
+timeout 60 s. Params EXACT `{account_id, chat_id, user_id}`; result EXACT
+`{chat_id, user_id, title, user_label, kind, eligibility, can_invite}`.
+Every field is required and both objects reject additional properties.
+`title` and `user_label` are `string | null`; `kind` is
+`basicGroup | supergroup | null`; `eligibility` is
+`eligible | already_member | unavailable`; `can_invite` is boolean. These literals
+are closed for this bounded seam. Explicit nulls survive typed and raw SDK result
+wrappers, including repeated typed/from_wire-known-type encoding. An untyped
+first generic `to_wire` call loses null intent and cannot recover it; the new
+required-null result then fails validation instead of fabricating observations.
+Generator-only `x-wire-preserve-null` metadata never appears in JSON.
+
+Advertise and accept the preview only for actual `InitializeParams.api_version`
+major 1/minor >=4, and require **all three** capabilities `members`,
+`members.invite`, and the boolean `members.invite.preview` in the implementing
+handler and App.
+The registry's primary capability is `members.invite.preview`; the additional
+handler/App/version gates grant no new meaning to the old keys. API 1.3 peers keep
+existing member and folder features without the new editor. No fallback through
+`members.list`, hidden `chats.get` fields, or dry-run `members.invite` is allowed.
+
+The pair is one explicitly selected existing account contact proven to be an
+ordinary user and one existing whole basic group or supported private unlinked
+ordinary supergroup. Eligible requires concrete nonblank safe human labels, a
+concrete kind, complete original native proof and `can_invite=true`; otherwise
+`can_invite=false`. Exact IDs route internally and never serve as visible labels.
+A malformed/foreign/failed read is an error. This boolean is an observation, never
+mutation authority. See accepted ADR0063 for the bounded platform proof and
+settlement contract; this protocol foundation alone enables no native handler.
+
 **`members.invite`** (`members.invite`) — params: `account_id`, `chat_id`,
 `user_ids: [id]`. result: `failed: [id]` (users who could not be added, e.g.
 privacy).
@@ -1748,6 +1791,7 @@ conformance suite calls each one.
 | `members.ban` | `members.ban` | |
 | `members.admin` | `members.set_admin` | |
 | `members.invite` | `members.invite` | |
+| `members.invite.preview` | `members.preview_invite` | Boolean; API 1.4 and both members keys required (§11.18). |
 | `join_requests` | `join_requests.list`, `join_requests.answer` | |
 
 **Contacts, profile, privacy, account**
@@ -1891,7 +1935,7 @@ user that "{platform} may still show you online".
 
 ## 18. Versioning and stability
 
-- `api_version` is **semver**. This document is `1.3.0`. The core and the plugin
+- `api_version` is **semver**. This document is `1.4.0`. The core and the plugin
   each state theirs in `initialize`; they are compatible when the **major** versions
   are equal. (The amendments listed under "Changes since the first draft" were made
   before anything shipped and did not bump the version.)
@@ -1901,11 +1945,13 @@ user that "{platform} may still show you online".
   against 1.0 keeps working on a 1.7 core and vice versa.
 - **Unknown fields are ignored on both sides**, in params, results, DTOs and the
   manifest. Schemas say `additionalProperties: true` wherever that applies. Never
-  fail on a field you do not know.
+  fail on a field you do not know, except the explicitly closed new
+  `members.preview_invite` params/result (§11.18). Existing shapes stay open.
 - **Unknown enum values**: a receiver MUST treat an unknown `kind`/`type`/`state`
   value as `other`/unknown and keep going (render the message as text, skip the
   entity). Emitters SHOULD only use values from this document within a major
-  version; new values arrive with a minor version.
+  version; new values arrive with a minor version. The bounded preview kind and
+  eligibility literals (§11.18) are explicitly closed and reject unknown values.
 - Methods are never required retroactively. The required set is fixed for v1:
   `initialize`, `shutdown`, `ping`, `account.start`, `account.stop`,
   `messages.fetch_recent`, `messages.send`.

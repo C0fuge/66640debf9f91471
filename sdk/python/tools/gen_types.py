@@ -173,16 +173,30 @@ class Gen:
         props, req = self.collect_props(file, s)
         doc = s.get("description") or s.get("title") or f"{name} ({file})."
         lines = ["@dataclass(kw_only=True, slots=True)", f"class {cls}:", f'    """{doc.strip()}"""', ""]
+        if s.get("additionalProperties") is False:
+            lines.append("    __wire_strict__ = True")
+            lines.append("")
         if not props:
             lines.append("    pass")
         for pname, (pfile, ps) in props.items():
             t, nullable = self.prop_type(pfile, ps)
             attr = pname + "_" if keyword.iskeyword(pname) else pname
             assert attr == pname, f"keyword field {pname} in {cls}"
+            # Closed new shapes use literal enums; existing open enums keep their policy.
+            if s.get("additionalProperties") is False:
+                literal = ps.get("enum")
+                if "anyOf" in ps:
+                    literal = next((a["enum"] for a in ps["anyOf"] if "enum" in a), None)
+                if literal:
+                    t = "Literal[" + ", ".join(repr(v) for v in literal) + "]"
             if ps.get("x-wire-preserve-null"):
-                assert (file, name, pname) == ("dto/folder.json", "Folder", "is_shared")
-                assert nullable and t == "bool" and ps.get("default") is False and not all_optional
-                lines.append(f'    {pname}: bool | None = field(default=False, metadata={{"wire_null": True}})')
+                if (file, name, pname) == ("dto/folder.json", "Folder", "is_shared"):
+                    assert nullable and t == "bool" and ps.get("default") is False and not all_optional
+                    lines.append(f'    {pname}: bool | None = field(default=False, metadata={{"wire_null": True}})')
+                else:
+                    assert file == "methods/groups.json" and name == "members.preview_invite.result"
+                    assert pname in {"title", "user_label", "kind"} and nullable and pname in req and not all_optional
+                    lines.append(f'    {pname}: {t} | None = field(metadata={{"wire_null": True}})')
             elif (file, name, pname) in {
                 ("dto/folder.json", "Folder", "kind"),
                 ("dto/folder.json", "Folder", "matching"),
@@ -249,7 +263,7 @@ def types_module() -> str:
     body = (
         HEADER
         + "from __future__ import annotations\n\n"
-        + "from dataclasses import dataclass, field\nfrom datetime import datetime\nfrom enum import StrEnum\nfrom typing import Any\n\n"
+        + "from dataclasses import dataclass, field\nfrom datetime import datetime\nfrom enum import StrEnum\nfrom typing import Any, Literal\n\n"
         + "__all__ = [\n"
         + "".join(f"    {n!r},\n" for n in sorted(names))
         + "]\n\n\n"

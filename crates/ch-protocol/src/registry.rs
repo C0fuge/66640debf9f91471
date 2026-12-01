@@ -93,7 +93,7 @@ impl MethodInfo {
     }
 }
 
-/// Every method of API v1.2.0, in spec order.
+/// Every method of API v1.4.0, in spec order.
 pub const METHODS: &[MethodInfo] = &[
     MethodInfo {
         name: "initialize",
@@ -846,6 +846,15 @@ pub const METHODS: &[MethodInfo] = &[
         direction: CallDirection::CoreToPlugin,
         schema: "groups.json",
         capability: Some("members.admin"),
+        timeout_seconds: 60,
+        progress: false,
+        gated_params: &[],
+    },
+    MethodInfo {
+        name: "members.preview_invite",
+        direction: CallDirection::CoreToPlugin,
+        schema: "groups.json",
+        capability: Some("members.invite.preview"),
         timeout_seconds: 60,
         progress: false,
         gated_params: &[],

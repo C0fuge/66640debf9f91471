@@ -4,7 +4,7 @@ import copy
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, bot_replies, chat_flags, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, bot_replies, chat_flags, group_member_invite, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -35,7 +35,7 @@ class TelegramPlugin(Plugin):
         "reactions.unread": True,
         "mentions.unread": True,
         "pins.list": True,
-        "contacts.info": True, "profile": True, "sessions": True, "members": True, "common_chats": True, "blocked": True,
+        "contacts.info": True, "profile": True, "sessions": True, "members": True, "members.invite": True, "common_chats": True, "blocked": True,
         "lookup.username": True, "lookup.phone": True, "contacts.edit": True, "bots.commands": True, "replies.list": True,
         "seen_by": True, "translate": True,
         "stickers": True, "stickers.play": True, "stickers.favorites": True, "stickers.send": True, "stickers.manage": True, "stickers.search": True,
@@ -53,6 +53,9 @@ class TelegramPlugin(Plugin):
         # actual cores cannot enter native matching handlers through dispatch.
         self.capabilities = {key: value for key, value in self.capabilities.items()
                              if key not in ("folders", "folders.matching", "folders.manage", "folders.edit", "folders.rules")}
+        self.capabilities.pop("members.invite.preview", None)
+        if group_member_invite.version_supported(self):
+            self.capabilities["members.invite.preview"] = True
         if folders.version_supported(self):
             self.capabilities.update({"folders": True, "folders.matching": True, "folders.manage": True, "folders.edit": True})
 
@@ -366,8 +369,7 @@ class TelegramPlugin(Plugin):
 
     @method("contacts.list")
     async def contacts_list(self, account, params):
-        with platform_errors():
-            return dto.ContactsResult(contacts=await sync.contacts(self.ready(account)))
+        return await chat_flags.invoke(self, account, self.ready(account), params, "contacts.list")
 
     @method("messages.fetch_recent")
     async def fetch_recent(self, account, params):
@@ -531,6 +533,14 @@ class TelegramPlugin(Plugin):
         with platform_errors():
             async with asyncio.timeout(METHODS["mentions.list_unread"].timeout_seconds):
                 return await mentions.list_unread(account, self.ready(account), params)
+
+    @method("members.preview_invite")
+    async def member_preview_invite(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, "members.preview_invite")
+
+    @method("members.invite")
+    async def member_invite(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, "members.invite")
 
     @method("members.list")
     async def member_list(self, account, params):
