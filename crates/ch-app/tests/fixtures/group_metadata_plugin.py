@@ -2,6 +2,8 @@
 import json
 import os
 import sys
+import time
+from pathlib import Path
 mode = sys.argv[1]
 held = []
 holding = False
@@ -85,6 +87,17 @@ for line in sys.stdin:
         else:
             finish(request)
     elif method == "shutdown":
+        if mode == "hold-shutdown" and held:
+            # Host admission is closed now: use an isolated sideband gate rather
+            # than expecting a new control RPC to enter a shutting-down plugin.
+            release = Path(os.environ["CH_GROUP_TRACE"]).with_name("release-group-shutdown")
+            record({"shutdownWaiting": True})
+            while not release.exists():
+                time.sleep(0.005)
+            for pending in held:
+                finish(pending)
+                record({"settledMethod": pending["method"]})
+            held.clear()
         send(rid, {})
         break
     else:

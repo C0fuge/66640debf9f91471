@@ -109,14 +109,19 @@ async fn refusal_consumes_proof_and_unknown_stays_nonreplayable_without_cache_op
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn shutdown_cancels_but_drains_actual_metadata_write_after_both_callers_are_lost() {
-    let (app,thread)=fixture("good").await;let page=read(&app,&thread).await;control(&app,"hold").await;
+    let (app,thread)=fixture("hold-shutdown").await;let page=read(&app,&thread).await;control(&app,"hold").await;
     let owner=app.clone();let original=thread.clone();let context=page["value"]["context"].clone();
     let caller=tokio::spawn(async move{change(&owner,&original,&context,"about",json!("Changed")).await});wait(||calls(&app,"group.edit_about")==1).await;caller.abort();let _=caller.await;
     let closing={let app=app.clone();tokio::spawn(async move{app.shutdown().await})};
     wait(||trace(&app).iter().any(|row|row.get("cancel").is_some())).await;
+    wait(||trace(&app).iter().any(|row|row["shutdownWaiting"]==true)).await;
     assert!(!closing.is_finished());closing.abort();let _=closing.await;
     assert_eq!(app.chat_flags.slots.available_permits(),3);assert!(app.action_lock(&thread).await.is_err());
     assert!(App::open(CoreConfig::new(app.core.data_dir(),Arc::new(MemorySecretStore::new())),None).await.is_err());
-    control(&app,"release").await;wait_step(app.shutdown()).await;
+    // Shutdown correctly refuses new Host RPCs. Release the already-dispatched
+    // native attempt through the fixture's isolated sideband, then join teardown.
+    std::fs::write(app.core.data_dir().join("release-group-shutdown"),b"release").unwrap();
+    wait_step(app.shutdown()).await;
     assert_eq!(app.chat_flags.slots.available_permits(),4);assert_eq!(calls(&app,"group.edit_about"),1);
+    assert_eq!(trace(&app).iter().filter(|row|row["settledMethod"]=="group.edit_about").count(),1);
 }

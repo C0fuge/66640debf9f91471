@@ -15,7 +15,7 @@ from contact_hub_sdk.testing import FakeCore, schema_check
 from contact_hub_sdk.wire import to_wire
 from telethon import errors as tg, functions, types as tl
 
-from group_metadata_native import Native, FULL, TITLE, ABOUT, READ
+from group_metadata_native import Native, FULL, TITLE, ABOUT, READ, codec
 from stub import NOW
 from telegram_plugin import chat_flags, group_metadata
 from telegram_plugin.plugin import TelegramPlugin
@@ -146,7 +146,12 @@ def test_title_requires_actual_rich_target_evidence_then_full_readback(evidence)
             elif evidence == "update": value.chats = []
             elif evidence == "service":
                 value.chats = []
-                value.updates = [tl.UpdateNewChannelMessage(tl.MessageService(17, tl.PeerChannel(8), NOW, tl.MessageActionChatEditTitle("Changed")), 1, 1)]
+                # Telethon patches MessageService with custom.Message's ctor:
+                # its fourth positional argument is message, not service action.
+                service = tl.MessageService(id=17, peer_id=tl.PeerChannel(8), date=NOW,
+                                            action=tl.MessageActionChatEditTitle("Changed"))
+                value.updates = [tl.UpdateNewChannelMessage(service, 1, 1)]
+                return codec(value)
             else: return tl.UpdatesCombined(value.updates, value.users, value.chats, NOW, 1, 1)
             return value
         native.reply_hook = reply
@@ -156,7 +161,7 @@ def test_title_requires_actual_rich_target_evidence_then_full_readback(evidence)
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-@pytest.mark.parametrize("defect", ["bool", "truthy", "short", "dict", "foreign", "wrong-title", "duplicate", "seq", "date", "bounds", "counterpart", "readback-id", "lost-readback"])
+@pytest.mark.parametrize("defect", ["bool", "truthy", "short", "dict", "foreign", "wrong-title", "duplicate", "seq", "date", "bounds", "counterpart", "readback-id", "lost-readback", "service-wrong-title", "service-foreign"])
 def test_title_ambiguous_ack_or_readback_is_unknown_and_cannot_replay(defect):
     async def run():
         plugin, account, _, native = fixture()
@@ -166,6 +171,10 @@ def test_title_ambiguous_ack_or_readback_is_unknown_and_cannot_replay(defect):
             if defect == "short": return tl.UpdatesTooLong()
             if defect == "dict": return {"updates": []}
             if defect == "foreign": return tl.Updates([tl.UpdateChannel(9)], [], [], NOW, 1)
+            if defect in ("service-wrong-title", "service-foreign"):
+                service = tl.MessageService(id=17, peer_id=tl.PeerChannel(9 if defect == "service-foreign" else 8), date=NOW,
+                    action=tl.MessageActionChatEditTitle("Foreign" if defect == "service-wrong-title" else "Changed"))
+                return codec(tl.Updates([tl.UpdateNewChannelMessage(service, 1, 1)], [], [], NOW, 1))
             if defect == "wrong-title": value.chats[0].title = "Foreign"
             elif defect == "duplicate": value.chats *= 2
             elif defect == "seq": value.seq = True
