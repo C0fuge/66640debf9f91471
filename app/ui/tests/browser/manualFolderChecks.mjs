@@ -21,12 +21,23 @@ export async function checkManualFolders({page,screenshotDir,snapshot}){
     assert.equal(await checks.count(),0);
   };
   const confirm=async()=>{await button('Confirm folder action').click();await dialog().getByText('Acknowledged',{exact:false}).first().waitFor();};
-  const original=await snapshot(),initial=await counts();
+  const beforeSetup=await snapshot(),initial=await counts();
   // The preceding read-only folder scenario deliberately removed this cached
   // definition. Start this scenario with matching cached and remote originals,
   // so its no-drop/no-optimistic-update assertions observe an existing tab.
   await page.evaluate(()=>{window.actionFixture.folders(true);window.actionFixture.manualFolders(true);});
   await pane().getByRole('button',{name:'Folder Literal <folder> & one',exact:true}).waitFor();
+  // Enabling these fixtures publishes inventory/account events. The selected
+  // topic and local history deliberately recheck them; await their real settled
+  // UI signals before measuring request counts for folder actions.
+  await page.waitForFunction(()=>{
+    const composer=document.querySelector('.composer-form textarea'),history=document.querySelector('.thread-scroll');
+    return composer&&!composer.disabled&&history?.getAttribute('aria-busy')==='false';
+  });
+  const original=await snapshot();
+  const {history:setupHistory,topic:setupTopic,...stateBeforeSetup}=beforeSetup;
+  const {history:readyHistory,topic:readyTopic,...stateAfterSetup}=original;
+  assert.deepEqual(stateAfterSetup,stateBeforeSetup,'inventory setup preserves the original selected topic, all drafts/reply/file caption and unresolved outbox state');
   try{
     await open();assert.deepEqual(await counts(),initial,'opening and focusing manual management performs no read or write');
     await read();assert.equal((await counts()).reads,initial.reads+1);assert.equal((await counts()).writes,initial.writes);
@@ -80,9 +91,15 @@ export async function checkManualFolders({page,screenshotDir,snapshot}){
     const ru=page.getByRole('dialog',{name:'Управление ручными папками',exact:true});await ru.waitFor();assert.equal(await ru.evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);
     if(screenshotDir)await page.screenshot({path:join(screenshotDir,'manual-folders-russian-375.png'),fullPage:true});
     await page.evaluate(()=>window.actionFixture.externalPreferences({locale:'en'}));await page.setViewportSize({width:1280,height:900});
+    const beforeDelete=await snapshot();
+    assert.deepEqual(beforeDelete,original,'mobile back navigation and locale checks preserve selection and do not load topic/history');
     await button('Review folder deletion').click();await confirm();assert.equal(await pane().getByRole('button',{name:'Folder Renamed',exact:true}).count(),1,'delete leaves cached definitions untouched');
     await button('Close').click();await pane().getByRole('button',{name:'Refresh folders from messenger',exact:true}).click();await pane().getByRole('button',{name:'Folder Renamed',exact:true}).waitFor({state:'hidden'});
-    await pane().getByRole('button',{name:'Inbox',exact:true}).waitFor();assert.equal(await pane().getByRole('button',{name:'Inbox',exact:true}).getAttribute('aria-pressed'),'true');assert.deepEqual(await snapshot(),original,'deletion changes only folder filter, preserving the selected topic, all drafts/reply/file caption and unresolved sends');
+    await pane().getByRole('button',{name:'Inbox',exact:true}).waitFor();assert.equal(await pane().getByRole('button',{name:'Inbox',exact:true}).getAttribute('aria-pressed'),'true');
+    const afterDelete=await snapshot();
+    assert.equal(afterDelete.history,beforeDelete.history,'confirmed folder deletion and definition refresh dispatch no history load');
+    assert.equal(afterDelete.topic,beforeDelete.topic,'confirmed folder deletion and definition refresh dispatch no selected-topic load');
+    assert.deepEqual(afterDelete,original,'deletion changes only folder filter, preserving the selected topic, all drafts/reply/file caption and unresolved sends');
     // Actual create remains pending through closing and A→B→A. Its old receipt
     // becomes unknown and a fresh view cannot authorize a repeated creation.
     await open();await read();await dialog().getByLabel('New folder title',{exact:true}).fill('Uncertain');await dialog().getByRole('checkbox',{name:'New saved choice',exact:true}).check();

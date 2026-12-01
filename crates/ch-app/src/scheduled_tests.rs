@@ -18,19 +18,19 @@ async fn fixture(mode:&str)->(PathBuf,Arc<App>,Thread) {
     let app=Arc::new(App::open(config(&root),Some(temp)).await.unwrap());app.core.accounts().set_spec_defaults(SpecDefaults {ghost:true,..Default::default()});
     app.core.accounts().add(NewAccount::new("scheduled_fixture").id("owner")).await.unwrap();
     let thread=Thread {account_id:"owner".into(),chat_id:"-100123".into(),topic_id:Some("2".into())};
-    // Keep the database error until the fixture assertion: App's public failure
-    // conversion deliberately hides SQLite codes behind Internal.
-    let seeded=app.read(|db| {
-        let seed=||->std::result::Result<(),(&'static str,ch_db::Error)> {
-            let chat=ch_db::insert_conversation(db.conn(),&ConversationRow {account_id:"owner".into(),chat_id:"-100123".into(),kind:"group".into(),is_forum:Some(true),created_at:1,..Default::default()})
-                .map_err(|error|("conversation",error))?;
-            ch_db::insert_topic(db.conn(),&TopicRow {conversation_id:chat,topic_id:"2".into(),title:"Origin".into(),created_at:1,..Default::default()})
-                .map_err(|error|("topic",error))?;
-            ch_db::insert_message(db.conn(),&ch_db::MessageRow {conversation_id:chat,message_id:"7".into(),direction:"in".into(),sent_at:1,text:Some("Independent History".into()),created_at:1,..Default::default()})
-                .map_err(|error|("message",error))?;
-            Ok(())
-        };
-        Ok(seed())
+    // Seed through the canonical writer: app.read only locks the separate
+    // projection connection and cannot serialize writes with startup ingestion.
+    // One immediate transaction reserves the WAL writer before any seed reads.
+    // Keep stage/SQLite errors intact instead of App's public Internal mapping.
+    let seeded=app.core.ingest().with_ingest(|ingest|->std::result::Result<(),(&'static str,ch_db::Error)> {
+        let tx=ingest.db().transaction().map_err(|error|("transaction",error))?;
+        let chat=ch_db::insert_conversation(&tx,&ConversationRow {account_id:"owner".into(),chat_id:"-100123".into(),kind:"group".into(),is_forum:Some(true),created_at:1,..Default::default()})
+            .map_err(|error|("conversation",error))?;
+        ch_db::insert_topic(&tx,&TopicRow {conversation_id:chat,topic_id:"2".into(),title:"Origin".into(),created_at:1,..Default::default()})
+            .map_err(|error|("topic",error))?;
+        ch_db::insert_message(&tx,&ch_db::MessageRow {conversation_id:chat,message_id:"7".into(),direction:"in".into(),sent_at:1,text:Some("Independent History".into()),created_at:1,..Default::default()})
+            .map_err(|error|("message",error))?;
+        tx.commit().map_err(ch_db::Error::from).map_err(|error|("commit",error))
     }).await.expect("scheduled fixture seed worker failed");
     seeded.expect("scheduled fixture database seed failed");(root,app,thread)
 }
