@@ -1,5 +1,5 @@
 use super::*;
-use std::{sync::mpsc, time::{Duration, Instant}};
+use std::{sync::mpsc, time::Duration};
 
 #[test]
 fn retained_reader_waits_for_actual_quiescence_bookkeeping_but_not_retirement() {
@@ -11,12 +11,10 @@ fn retained_reader_waits_for_actual_quiescence_bookkeeping_but_not_retirement() 
     // Pause the actual last-reader Drop while it holds the genuine empty-reader
     // write guard and original kernel owner, before publishing its epoch.
     let latest=readers.epochs.latest.lock().unwrap();
+    let (quiescent_tx,quiescent_rx)=mpsc::channel();
+    *readers.epochs.quiescent_observer.lock().unwrap()=Some(quiescent_tx);
     let closing=std::thread::spawn(move||drop(original));
-    let deadline=Instant::now()+Duration::from_secs(5);
-    while readers.gate.clone().try_read_owned().is_ok() {
-        assert!(Instant::now()<deadline,"the original reader did not reach quiescence");
-        std::thread::yield_now();
-    }
+    quiescent_rx.recv_timeout(Duration::from_secs(5)).expect("the original reader did not reach quiescence");
     let (started_tx,started_rx)=mpsc::channel();let (result_tx,result_rx)=mpsc::channel();
     let entering=readers.clone();
     let worker=std::thread::spawn(move|| {

@@ -21,7 +21,9 @@ enum ReadGuard {
 // constructor is CountedRead::drop after dropping the actual read guard and
 // acquiring the real empty-reader write guard while kernel ownership is alive.
 struct QuiescentEpoch {through:u64}
-struct Epochs {issued:AtomicU64,latest:Mutex<Option<Arc<QuiescentEpoch>>>,admission:Mutex<()>}
+struct Epochs {issued:AtomicU64,latest:Mutex<Option<Arc<QuiescentEpoch>>>,admission:Mutex<()>,
+    #[cfg(test)]
+    quiescent_observer:Mutex<Option<std::sync::mpsc::Sender<()>>>}
 struct CountedRead {guard:Option<OwnedRwLockReadGuard<()>>,gate:Arc<RwLock<()>>,
     epochs:Arc<Epochs>,directory:Option<(Weak<DataDirectoryLock>,PathBuf)>,closed:CancellationToken,issued:u64}
 impl Drop for CountedRead {
@@ -36,6 +38,9 @@ impl Drop for CountedRead {
         let _admission=self.epochs.admission.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Ok(_quiescent)=self.gate.clone().try_write_owned() else {return;};
         if directory.check_for(root).is_err() || self.closed.is_cancelled() {return;}
+        // Observe the actual Drop's exclusion without probing or occupying its gate.
+        #[cfg(test)]
+        if let Some(observer)=self.epochs.quiescent_observer.lock().unwrap().take() {observer.send(()).unwrap();}
         let through=self.epochs.issued.load(Ordering::Acquire);
         *self.epochs.latest.lock().unwrap_or_else(std::sync::PoisonError::into_inner)=Some(Arc::new(QuiescentEpoch {through}));
     }
@@ -76,7 +81,9 @@ pub(super) struct ReaderSet {
     gate:Arc<RwLock<()>>,closed:CancellationToken,directory:Mutex<Option<Directory>>,epochs:Arc<Epochs>,
 }
 impl ReaderSet {
-    pub(super) fn new()->Self {Self {gate:Arc::new(RwLock::new(())),closed:CancellationToken::new(),directory:Mutex::new(None),epochs:Arc::new(Epochs {issued:AtomicU64::new(0),latest:Mutex::new(None),admission:Mutex::new(())})}}
+    pub(super) fn new()->Self {Self {gate:Arc::new(RwLock::new(())),closed:CancellationToken::new(),directory:Mutex::new(None),epochs:Arc::new(Epochs {issued:AtomicU64::new(0),latest:Mutex::new(None),admission:Mutex::new(()),
+        #[cfg(test)]
+        quiescent_observer:Mutex::new(None)})}}
     pub(super) fn enter(&self)->Result<StageReadScope> {
         if self.closed.is_cancelled() {return Err(Error::Cancelled);}
         let guard={
