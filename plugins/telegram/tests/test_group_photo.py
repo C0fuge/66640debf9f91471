@@ -99,6 +99,42 @@ def test_empty_constructor_pair_is_readonly_and_photoempty_id_is_not_an_old_phot
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
+def test_reviewed_photo_becoming_absent_before_dispatch_refuses_without_a_write():
+    async def run():
+        plugin, account, _, native = fixture()
+        assert (await check(plugin, account, native))["can_remove"]
+        native.entity.photo, native.full.chat_photo = tl.ChatPhotoEmpty(), tl.PhotoEmpty(91)
+        with pytest.raises(rpc.PluginError) as caught: await remove(plugin, account, native)
+        assert not caught.value.data.get("outcome")
+        assert not writes(native)
+        assert not (await check(plugin, account, native))["can_remove"]
+        with pytest.raises(rpc.Unavailable): await remove(plugin, account, native)
+        assert not writes(native)
+        account.conversations_upsert.assert_not_awaited()
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("empty_id", [0, -42, 91, 2**63 - 1, -(2**63)])
+def test_rich_ack_and_fresh_dual_empty_readback_confirm_removal_for_any_signed64_empty_id(empty_id):
+    async def run():
+        plugin, account, _, native = fixture()
+        assert (await check(plugin, account, native))["can_remove"]
+        def absent(value):
+            # Empty IDs are neither an old-photo echo nor a server CAS token.
+            value.entity.photo, value.full.chat_photo = tl.ChatPhotoEmpty(), tl.PhotoEmpty(empty_id)
+        native.after_write = absent
+        assert await remove(plugin, account, native) == {}
+        assert native.full_calls == 3 and native.self_reads == 3
+        assert native.removals == 1 and len(writes(native)) == 1
+        assert account.data["chat_settings_work"][photos.FAMILY] is None
+        native.after_write = None
+        assert await check(plugin, account, native) == {"kind": "supergroup", "state": "absent", "can_remove": False}
+        with pytest.raises(rpc.Unavailable): await remove(plugin, account, native)
+        assert native.removals == 1 and len(writes(native)) == 1
+        account.conversations_upsert.assert_not_awaited()
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
 @pytest.mark.parametrize("state", ["present", "absent"])
 @pytest.mark.parametrize("defect", ["denied", "foreign-self", "malformed-self", "foreign-auxiliary"])
 def test_failed_received_self_subread_omits_photo_extension_without_erasing_settings(state, defect):
@@ -201,7 +237,7 @@ def test_recognized_unsupported_photo_is_explicit_unavailable_without_mutation_p
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-@pytest.mark.parametrize("drift", ["id", "hash", "reference", "reference-empty", "date", "dc", "stickers", "thumb-presence", "thumb-bytes", "size-order", "size-type", "size-width", "size-height", "size-bytes", "size-byte-count", "progressive", "title", "about", "defaults", "ttl", "slow", "notify", "username-presence", "self-role", "self-rank", "self-rights", "self-name", "absent"])
+@pytest.mark.parametrize("drift", ["id", "hash", "reference", "reference-empty", "date", "dc", "stickers", "thumb-presence", "thumb-bytes", "size-order", "size-type", "size-width", "size-height", "size-bytes", "size-byte-count", "progressive", "title", "about", "defaults", "ttl", "slow", "notify", "username-presence", "self-role", "self-rank", "self-rights", "self-name"])
 @pytest.mark.parametrize("after_dispatch", [False, True])
 def test_entire_photo_and_all_original_counterparts_drift_refuses_or_stays_permanently_unknown(drift, after_dispatch):
     async def run():
@@ -243,7 +279,6 @@ def test_entire_photo_and_all_original_counterparts_drift_refuses_or_stays_perma
             elif drift == "self-name":
                 async def renamed(user): user.first_name = "Changed"; return user
                 value.me_hook = renamed
-            else: value.entity.photo, value.full.chat_photo = tl.ChatPhotoEmpty(), tl.PhotoEmpty(91)
         if after_dispatch: native.after_write = changed
         else: changed(native)
         with pytest.raises(rpc.PluginError) as caught: await remove(plugin, account, native)
