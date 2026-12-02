@@ -552,9 +552,9 @@ pub(super) fn publish(supervisor: &Supervisor, conn: &Arc<Conn>, call: Call) {
     tokio::spawn(async move {
         tokio::select! { _=cancel.cancelled()=>{},_=record.finished.cancelled()=>return }
         // Cancellation is a permanent callback veto, but cannot release owners.
-        if conn.pending().contains_key(&id) {
+        if record.connection.pending().contains_key(&id) {
             record.cancel();
-            conn.send_cancel(id);
+            record.connection.send_cancel(id);
         }
     });
 }

@@ -1,5 +1,5 @@
 //! Original JSON spans only. No path, owner, phase or request authority.
-use super::transport::Frame;
+use crate::host::transport::Frame;
 use ch_protocol::{ErrorObject, group_photo, jsonrpc::RequestId};
 use serde::Deserialize;
 
