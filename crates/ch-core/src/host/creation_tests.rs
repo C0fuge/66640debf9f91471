@@ -48,7 +48,16 @@ async fn original_supported_choices_preview_ack_and_owned_absence_insert_only() 
     let mut changes=f.core.bus().subscribe();
     let row=f.core.ingest_created_group(observed,Arc::new(||true)).await.unwrap();
     assert_eq!(row.account_id(),"owner");assert_eq!(row.chat_id(),"-42");assert!(f.core.created_group_row_is_current(&row).await.unwrap());
-    let change=changes.recv().await.unwrap();assert!(matches!(change,crate::runtime::CoreChange::Local {service:"group_creation",..}));
+    // Host lifecycle events may already be queued; require the actual creation
+    // effect within the same bound, rather than assuming it is the next event.
+    let applied=tokio::time::timeout(Duration::from_secs(3),async {
+        loop {
+            if let crate::runtime::CoreChange::Local {service:"group_creation",applied}=changes.recv().await.unwrap() {break applied;}
+        }
+    }).await.unwrap();
+    assert_eq!(applied.account_id,"owner");assert_eq!(applied.event,"local.group_created");
+    assert_eq!(applied.changes.len(),1);
+    assert!(matches!(&applied.changes[0],crate::ingest::Change::ConversationUpserted {chat_id,created:true} if chat_id=="-42"));
     assert_eq!(f.count("group.create"),1);assert_eq!(f.count("chats.get"),1);f.no_messages().await;f.core.shutdown().await;
 }
 

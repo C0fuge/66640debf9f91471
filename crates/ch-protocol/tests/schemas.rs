@@ -557,7 +557,7 @@ fn capability_keys_match_schema() {
         .filter(|(_, definition)| definition["type"] == "boolean")
         .map(|(key, _)| key.as_str())
         .collect();
-    assert_eq!(boolean_only, ["join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"]);
+    assert_eq!(boolean_only, ["group.create.preview", "join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"]);
     let parameterised: Vec<&str> = properties
         .iter()
         .filter(|(_, definition)| definition["type"] != "boolean")
@@ -568,7 +568,7 @@ fn capability_keys_match_schema() {
         .map(|(k, _)| *k)
         .collect();
     assert_eq!(parameterised, ours);
-    for key in ["join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"] {
+    for key in ["group.create.preview", "join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"] {
         assert!(!ours.contains(&key));
     }
     // Existing flags accept true; API1.8 upload requires its exact closed object.

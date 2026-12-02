@@ -2,7 +2,7 @@ import { GroupJoinRequestsPanel } from "./groups/GroupJoinRequestsPanel";
 import { groupJoinRequestsAccess } from "./groups/groupJoinRequests";
 import { useLocale } from "../i18n";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import type { AccountSummary, ChatSummary, CoreClient, HistoryItem, HistoryPage, MediaAccess, Message, PluginSummary, ReplyOwnerContext, ReplySelection, ThreadKey, ThreadPaneProps } from "../core";
 import { draftFor, replySelection } from "./composer/drafts";
 import { distinctItems, historyKey, messageDate, pageSize, prependPage } from "./thread/history";
@@ -146,6 +146,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const scrollTarget = useRef<ScrollTarget | null>({ bottom: true });
   const lastScroll = useRef(0);
   const [away, setAway] = useState(false);
+  const [focusedHistoryKey, setFocusedHistoryKey] = useState<string | null>(null);
 
   const rows = useMemo(() => {
     let previousDay: string | undefined;
@@ -174,6 +175,17 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
     count: rows.length + leading, getScrollElement: () => scroller.current,
     estimateSize: index => index < leading ? 44 : 82, overscan: 8,
     getItemKey: index => index < leading ? "older" : rows[index - leading].key,
+    rangeExtractor: range => {
+      const indexes = defaultRangeExtractor(range);
+      const rowIndex = rows.findIndex(row => row.key === focusedHistoryKey);
+      const index = focusedHistoryKey === "older" ? (leading ? 0 : -1)
+        : rowIndex < 0 ? -1 : rowIndex + leading;
+      // Native focus scrolling and scrollToIndex's later measurement corrections
+      // can move the viewport away from its active control. Keep that keyed DOM
+      // row until focus leaves it; overscan alone cannot preserve keyboard focus.
+      if (index >= 0 && index < range.count && !indexes.includes(index)) indexes.push(index);
+      return indexes.sort((a, b) => a - b);
+    },
   });
 
   function rememberPosition(prepending: boolean) {
@@ -433,6 +445,10 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
             const row = rows[cell.index - leading];
             return <div className={"thread-row" + (row?.item.kind === "message" && page?.target === row.item.message.messageId ? " thread-search-target" : "")}
               key={cell.key} data-index={cell.index} data-message-id={row?.item.kind === "message" ? row.item.message.messageId : undefined}
+              onFocusCapture={() => setFocusedHistoryKey(String(cell.key))}
+              onBlurCapture={event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setFocusedHistoryKey(current => current === String(cell.key) ? null : current);
+              }}
               tabIndex={row?.item.kind === "message" && page?.target === row.item.message.messageId ? -1 : undefined} ref={virtual.measureElement}
               style={{ transform: 'translateY(' + cell.start + 'px)' }}>
               {!row ? <button type="button" className="thread-page-button" onClick={loadOlder} disabled={reads.busy}>{t("Load earlier messages")}</button>

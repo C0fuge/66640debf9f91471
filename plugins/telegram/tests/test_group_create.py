@@ -1,6 +1,8 @@
 """ADR0069 synthetic regressions; execution belongs to the combined cloud gate."""
 import asyncio
 import copy
+import hashlib
+import inspect
 import json
 import struct
 from dataclasses import replace
@@ -36,6 +38,13 @@ def refused(msg, basis):
     parsed = match_refusal_response(msg, create.REFUSAL_MESSAGE)
     assert parsed is not None and parsed.error.data.group_create.basis == basis
     assert set(msg["error"]["data"]) == {"code", "group_create"}
+
+
+def test_pinned_transport_reader_hash_matches_runtime_source_extraction():
+    # Class source includes trailing indented comments beyond AST end_lineno.
+    source = inspect.getsource(raw_transport.BinaryReader)
+    assert hashlib.sha256(source.encode()).hexdigest() == raw_transport._READER_SHA
+    assert raw_transport.pinned() and wire.pinned()
 
 
 def test_real_initialize_loads_package_manifest_from_unrelated_working_directory(tmp_path, monkeypatch):

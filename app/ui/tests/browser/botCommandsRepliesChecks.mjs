@@ -99,7 +99,9 @@ export async function checkBotCommandsReplies({page,screenshotDir,chooseTopic}){
     assert.equal((await replyCalls()).at(-1).params.selection.ownerContext.accountId,"Alpha");
     assert.equal((await reply().textContent()).includes("actual-discussion-private-id"),false);await closeReplies();await page.evaluate(()=>window.actionFixture.chatScope("Alpha","group",null));await chooseTopic("Alpha Remote <topic>");await composerReady();await files();await latestTopicHistoryReady();
     // Read lane remains occupied across actual account/component replacement.
-    await page.evaluate(()=>window.actionFixture.nextReplyRead("hold"));await clickVisibleMessageAction(page,"Check replies");await reply().getByText("Reading replies…",{exact:true}).waitFor();
+    const beforeHeldReplies=(await replyCalls()).length;
+    await page.evaluate(()=>window.actionFixture.nextReplyRead("hold"));await clickVisibleMessageAction(page,"Check replies",{checkFocusRetention:true});await reply().getByText("Reading replies…",{exact:true}).waitFor();
+    assert.equal((await replyCalls()).length,beforeHeldReplies+1,"focus and wheel scrolling never read replies; the ordinary click admits exactly one held read");
     assert.deepEqual((await replyCalls()).at(-1).params.thread,scope,"held read uses the restored topic History source");
     const heldAlpha=(await replyCalls()).filter(call=>call.params.thread.accountId==="Alpha").length;await closeReplies();
     await button("Beta, Fixture, connected").click();await button("Alpha, Fixture, connected").click();await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await composerReady();await files();await latestTopicHistoryReady();await clickVisibleMessageAction(page,"Check replies");

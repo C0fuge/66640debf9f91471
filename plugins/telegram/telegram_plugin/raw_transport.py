@@ -29,7 +29,9 @@ _DIGESTS = ((SEND, "874d578d625efe36ac143a3a67a93c1a2158ec3806321fb261dfb9ab1f99
 _RPC_ORIGINAL = sender_module.rpc_message_to_error
 _RPC_SHA = '6a8739b0a7d0c6817c8ac55f3e0e8c518dece882800a66c861586dce9f93d4fb'
 _ERROR_TOKEN = object()
-_READER_SHA = '6808ac730463f6c323b9435028b621395a0a0e399916c2d39dfbbb6ca453c2e4'
+# inspect.getsource includes the class's trailing indented # endregion comment.
+# An AST end_lineno slice omits it and cannot pin this runtime source check.
+_READER_SHA = 'f6571be47f2b2712d8d6bdb3d6d9a34f32163d76413f068d966b23a8a566eaf9'
 _REQUEST_READER = TLRequest.read_result
 _REQUEST_READER_SHA = 'eecb54066775555170550175aab64b2a566b9f20de42c9b696e8e3b365bfb0f2'
 
