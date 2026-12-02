@@ -247,13 +247,16 @@ impl App {
         self.request_with_creation_liveness(value,CancellationToken::new()).await
     }
 
-    /// Trusted transport liveness for the four creation-family requests only.
+    /// Trusted transport liveness for creation and all three join-family requests.
     /// Not a wire parameter or authority: cancellation can only veto work/adoption.
     /// Underlying admitted Host/Native/DB jobs retain their existing drain owners.
     pub async fn request_with_creation_liveness(&self,value:Value,caller:CancellationToken)->Value {
         let group_account=wire::group_action_account(&value);
-        let invalidate=|| {if let Some(account)=&group_account {self.chat_flags.invalidate_creation_account(account);}};
-        let upload=matches!(value.get("method").and_then(Value::as_str),Some("uploadGroupPhoto"|"createGroup"));
+        let joining=matches!(value.get("method").and_then(Value::as_str),Some("reviewGroupJoin"|"joinGroupByLink"));
+        let invalidate=|| {if let Some(account)=&group_account {
+            if joining {self.chat_flags.invalidate_group_account(account);} else {self.chat_flags.invalidate_creation_account(account);}
+        }};
+        let upload=matches!(value.get("method").and_then(Value::as_str),Some("uploadGroupPhoto"|"createGroup"|"joinGroupByLink"));
         let failure=|error:Failure| {let mut reply=error.reply();if upload {reply["error"]["retrySafe"]=json!(false);}reply};
         let Ok(request) = serde_json::from_value::<Request>(value) else {
             invalidate();return failure(Failure::Invalid);
@@ -314,3 +317,6 @@ impl App {
 
 /// Validate original creation frames before generic Value decoding; unrelated methods retain their policy.
 pub fn valid_group_create_transport_frame(raw:&str)->bool {wire::valid_group_create_transport_frame(raw)}
+
+/// Reject duplicate or nonclosed original join frames before generic Value decoding.
+pub fn valid_group_join_transport_frame(raw:&str)->bool {wire::valid_group_join_transport_frame(raw)}

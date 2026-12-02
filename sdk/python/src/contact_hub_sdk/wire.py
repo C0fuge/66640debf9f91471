@@ -103,7 +103,7 @@ def _method_result_payload(value: Any, schema: type | None) -> Any:
 
     if schema in (T.MembersPreviewInviteResult, T.MembersPreviewBanResult,
                   T.MembersPreviewAdminResult, T.JoinRequestsPreviewAnswerResult,
-                  T.GroupPreviewPhotoResult, T.SourcesGroupPhotoResult, T.GroupPreviewCreateResult):
+                  T.GroupPreviewPhotoResult, T.SourcesGroupPhotoResult, T.GroupPreviewCreateResult, T.GroupPreviewJoinByLinkResult):
         if isinstance(value, dict):
             return from_wire(schema, value)
         if not isinstance(value, schema):
@@ -112,6 +112,7 @@ def _method_result_payload(value: Any, schema: type | None) -> Any:
                       T.MembersPreviewAdminResult: "members.preview_admin",
                       T.JoinRequestsPreviewAnswerResult: "join_requests.preview_answer",
                       T.GroupPreviewCreateResult: "group.preview_create",
+                      T.GroupPreviewJoinByLinkResult: "group.preview_join_by_link",
                       T.GroupPreviewPhotoResult: "group.preview_photo",
                       T.SourcesGroupPhotoResult: "sources.group_photo"}[schema]
             raise DecodeError("", f"expected {method} result")
@@ -122,7 +123,7 @@ def _method_result_payload(value: Any, schema: type | None) -> Any:
 @cache
 def _required_preview_hints(cls: type) -> dict[str, Any]:
     # Avoid resolving arbitrary annotations on pre-existing DTOs/user dataclasses.
-    names = ("MembersPreviewAdminResult", "JoinRequestsPreviewAnswerResult", "SourcesGroupPhotoResult", "GroupPreviewCreateResult")
+    names = ("MembersPreviewAdminResult", "JoinRequestsPreviewAnswerResult", "SourcesGroupPhotoResult", "GroupPreviewCreateResult", "GroupPreviewJoinByLinkResult")
     fields = [f for f in dataclasses.fields(cls) if any(name in str(f.type) for name in names)]
     if not fields:
         return {}
@@ -137,7 +138,7 @@ def _required_preview_payload(value: Any, annotation: Any) -> Any:
     """
     from . import types as T
 
-    if annotation in (T.MembersPreviewAdminResult, T.JoinRequestsPreviewAnswerResult, T.SourcesGroupPhotoResult, T.GroupPreviewCreateResult):
+    if annotation in (T.MembersPreviewAdminResult, T.JoinRequestsPreviewAnswerResult, T.SourcesGroupPhotoResult, T.GroupPreviewCreateResult, T.GroupPreviewJoinByLinkResult):
         return from_wire(annotation, value) if isinstance(value, dict) else value
     origin = typing.get_origin(annotation)
     args = typing.get_args(annotation)
@@ -224,6 +225,9 @@ def from_wire(cls: type[T], value: Any, path: str = "") -> T:
         validate_wire(cls.__name__, value, path)
     if getattr(cls, "__wire_group_create__", False):
         from .group_create import validate_wire
+        validate_wire(cls.__name__, value, path)
+    if getattr(cls, "__wire_group_join__", False):
+        from .group_join import validate_wire
         validate_wire(cls.__name__, value, path)
     hints = _hints(cls)
     required = _required(cls)

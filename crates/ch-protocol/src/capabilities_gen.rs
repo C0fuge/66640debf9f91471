@@ -1,4 +1,4 @@
-//! Types generated once from `schemas/capabilities.json` (API v1.9.0). The schemas are the contract; the
+//! Types generated once from `schemas/capabilities.json` (API v1.10.0). The schemas are the contract; the
 //! tests in `tests/` keep these types in step with them. `str_enum!` enums keep unknown values
 //! as `Unknown(String)` (spec §18).
 #![allow(clippy::struct_excessive_bools, missing_docs, unused_imports)]
@@ -185,6 +185,7 @@ str_enum! {
         GroupCreate = "group.create",
         GroupCreatePreview = "group.create.preview",
         GroupJoinByLink = "group.join_by_link",
+        GroupJoinByLinkPreview = "group.join_by_link.preview",
         GroupInviteLink = "group.invite_link",
         GroupEdit = "group.edit",
         GroupPhoto = "group.photo",

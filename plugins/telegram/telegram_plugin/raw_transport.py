@@ -1,8 +1,8 @@
 """Pinned request-local receive holder; no update ingestion or feature authority.
 
-Only actual sender futures settle work. Cancellation of a waiter cannot release
-its original account lane. A cancelled sender future has lost its completion
-channel and remains draining until the owning process exits.
+Only original received results or completed original local transport work settle
+requests. Waiter cancellation cannot release the account lane. A cancelled
+sender future loses its completion channel until the owning process exits.
 """
 import asyncio
 import hashlib
@@ -40,11 +40,14 @@ class ErrorSlot:
     def __init__(self, request):
         self.request = request
         self.received = None
+        self.exception = None
 
 
 def _translate(rpc_error, request):
     error = _RPC_ORIGINAL(rpc_error, request)
     slot = getattr(request, "_ch_raw_error_slot", None)
+    if type(slot) is ErrorSlot and slot.request is request:
+        slot.exception = error
     if (type(slot) is ErrorSlot and slot.request is request and slot.received is None
             and type(rpc_error) is tl.RpcError and type(rpc_error.error_code) is int
             and type(rpc_error.error_message) is str and len(rpc_error.error_message) <= 128):
@@ -68,6 +71,73 @@ def received_error(request, error):
             and proof[1] == id(request) and proof[4] is error):
         return proof[2:4]
     return None
+
+
+def received_exception(request, error):
+    slot = getattr(request, "_ch_raw_error_slot", None)
+    return type(slot) is ErrorSlot and slot.request is request and slot.exception is error
+
+
+class TransportTasks:
+    """Retain original transport identities; never follow replacement handles."""
+    def __init__(self, sender, client):
+        connection = sender._connection
+        self.owners = (sender, connection, client)
+        self.codes = set()
+        for owner in self.owners:
+            for name in ("_disconnect", "disconnect", "_disconnect_coro", "_reconnect",
+                         "_handle_auto_reconnect", "_auth_key_callback"):
+                method = getattr(owner, name, None)
+                function = getattr(method, "__func__", None)
+                if inspect.isfunction(function):
+                    self.codes.add(function.__code__)
+        original = tuple(getattr(owner, name, None) for owner, name in (
+            (sender, "_send_loop_handle"), (sender, "_recv_loop_handle"),
+            (connection, "_send_task"), (connection, "_recv_task")))
+        self.complete_channel = all(isinstance(task, asyncio.Future) for task in original)
+        self.tasks = {task for task in original if isinstance(task, asyncio.Future)}
+        self.capture_callbacks()
+
+    def capture_callbacks(self):
+        # Pinned reconnect/shutdown callbacks may be untracked create_task calls.
+        # Capture their actual Task, by original coroutine owner, not a mutable
+        # sender/client task attribute that may already name a new connection.
+        # Send/receive loops are captured only by their original handles above;
+        # a replacement loop on the same sender cannot substitute for them.
+        current = asyncio.current_task()
+        for task in asyncio.all_tasks():
+            if task is current:
+                continue
+            frame = task.get_coro()
+            while inspect.iscoroutine(frame):
+                local = frame.cr_frame
+                owner = None if local is None else local.f_locals.get("self")
+                if (frame.cr_code in self.codes
+                        and any(owner is original for original in self.owners if original is not None)):
+                    self.tasks.add(task)
+                    break
+                frame = frame.cr_await
+
+    async def drain(self, state):
+        if not self.complete_channel:
+            await lost_completion(state)
+        while True:
+            self.capture_callbacks()
+            pending = tuple(task for task in self.tasks if not task.done())
+            if not pending:
+                return
+            # return_exceptions observes actual task completion, including their
+            # cancellation cleanup; a future exception/closed socket is no proxy.
+            await settle(asyncio.gather(*pending, return_exceptions=True), state)
+
+
+async def lost_completion(state):
+    lost = asyncio.get_running_loop().create_future()
+    while True:
+        try:
+            await asyncio.shield(lost)
+        except asyncio.CancelledError:
+            state["cancelled"] = True
 
 
 _READER_METHODS = tuple((name, value, value.__code__) for name, value in vars(BinaryReader).items()
@@ -102,12 +172,7 @@ async def settle(awaitable, state):
             if task.cancelled():
                 # There is no sender completion signal left. Neither cancellation
                 # nor connection loss proves Telegram has stopped processing it.
-                lost = asyncio.get_running_loop().create_future()
-                while True:
-                    try:
-                        await asyncio.shield(lost)
-                    except asyncio.CancelledError:
-                        state["cancelled"] = True
+                await lost_completion(state)
 
 
 @dataclass(frozen=True, repr=False)
@@ -117,14 +182,15 @@ class Received:
 
 async def raw(guard, request, *, mutation=False):
     guard.check()
-    sender = guard.state["create_owner"]["sender"]
+    owner_key = "join_owner" if guard.state.get("joining") or guard.state.get("canonical_join") else "create_owner"
+    sender = guard.state[owner_key]["sender"]
     if (not pinned() or type(sender) is not MTProtoSender
             or getattr(sender.send, "__func__", None) is not SEND
             or getattr(sender._handle_rpc_result, "__func__", None) is not RECEIVE
             or getattr(sender._store_own_updates, "__func__", None) is not STORE):
         raise rpc.NotSupported("The original creation transport is unavailable.")
     reader = request.read_result
-    def received(stream):
+    def decode(stream):
         if (type(stream) is not BinaryReader or type(stream.stream) is not bytes
                 or stream.tell_position() != 0 or len(stream.stream) > 1024 * 1024):
             raise rpc.Internal("Invalid original creation receive envelope.")
@@ -138,21 +204,37 @@ async def raw(guard, request, *, mutation=False):
         if encoded != stream.stream:
             raise rpc.Internal("Unsupported original creation receive flags.")
         return Received(value)
+    slot = ErrorSlot(request)
+    def received(stream):
+        try:
+            return decode(stream)
+        except Exception as exc:
+            # Exact exception from this request's original receive/decode path.
+            # Unlike a local disconnect set_exception, it settles this request.
+            slot.exception = exc
+            raise
     request.read_result = received
-    request._ch_raw_error_slot = ErrorSlot(request)
+    request._ch_raw_error_slot = slot
     guard.check()
     if mutation:
         # Set BEFORE send: even a local send/serialization exception cannot be
         # guessed to mean that publication did not happen.
         guard.state["dispatched"] = True
+    transport = TransportTasks(sender, guard.client)
     future = sender.send(request)
     try:
         result = await settle(future, guard.state)
     except Exception as exc:
+        if not received_exception(request, exc):
+            await transport.drain(guard.state)
         if mutation:
             # Classify the actual original raw result before any translation.
-            from .group_create import raw_denial
-            guard.state["create_denial"] = raw_denial(exc, request)
+            if guard.state.get("joining"):
+                from .group_join import raw_denial
+                guard.state["join_denial"] = raw_denial(exc, request)
+            else:
+                from .group_create import raw_denial
+                guard.state["create_denial"] = raw_denial(exc, request)
         raise
     guard.check()
     if type(result) is not Received:
@@ -166,7 +248,7 @@ def contains_dispatch(conn, dispatch):
     This checks callback installation, never a feature capability or authority.
     """
     current, seen = conn._dispatch, set()
-    for _ in range(4):
+    for _ in range(8):
         if current is dispatch:
             return True
         owner = getattr(current, "__self__", None)
@@ -175,3 +257,122 @@ def contains_dispatch(conn, dispatch):
         seen.add(id(owner))
         current = getattr(owner, "original", None)
     return False
+
+
+def scan_collisions(conn, fields):
+    """Revoke every original creation/photo/join owner before wrapper filtering.
+
+    One malformed frame can name several outstanding contexts. Never cancel an
+    actual task/sender, replace _inflight, respond, or touch response namespaces.
+    """
+    import json
+    from contact_hub_sdk.transport import RequestContext
+    if not any(key == "method" for key, raw in fields):
+        return False
+    wrappers, current, seen = [], conn._dispatch, set()
+    for _ in range(8):
+        owner = getattr(current, "__self__", None)
+        if owner is None or id(owner) in seen:
+            break
+        seen.add(id(owner))
+        wrappers.append(owner)
+        current = getattr(owner, "original", None)
+    plugins = [owner.plugin for owner in wrappers if getattr(owner, "plugin", None) is not None]
+    collided = False
+    for key, raw in fields:
+        if key != "id":
+            continue
+        try:
+            rid = json.loads(raw)
+        except (ValueError, RecursionError):
+            continue
+        entry = conn._inflight.get(rid) if type(rid) in (int, float, bool) else None
+        if entry is None:
+            continue
+        task, ctx = entry
+        if (type(ctx) is not RequestContext or ctx.conn is not conn
+                or type(ctx.id) is not int or not 0 < ctx.id < 2**63
+                or conn._inflight.get(ctx.id) is not entry):
+            continue
+        family = ("create_view" if ctx.method in ("group.preview_create", "group.create") else
+                  "join_view" if ctx.method in ("group.preview_join_by_link", "group.join_by_link")
+                    or ctx.method == "chats.get" and getattr(ctx, "_native_join_canonical", False) is True else
+                  "photo_view" if ctx.method == "group.preview_photo" or ctx.method == "group.edit_photo"
+                    and type(ctx.raw_params) is dict and "path" in ctx.raw_params else None)
+        if family is None:
+            continue
+        collided = True
+        ctx._cancel.set()
+        account = ctx.account
+        if account is None and type(ctx.raw_params) is dict:
+            aid = ctx.raw_params.get("account_id")
+            account = next((p.accounts.get(aid) for p in plugins if type(aid) is str and p.accounts.get(aid) is not None), None)
+        work = getattr(account, "data", {}).get("chat_settings_work")
+        if type(work) is dict:
+            work[family] = None
+            timer = work.pop({"create_view": "create_timer", "join_view": "group_join_timer", "photo_view": "photo_timer"}[family], None)
+            if timer is not None:
+                timer.cancel()
+        for owner in wrappers:
+            state = getattr(owner, "parents", {}).get(ctx.id)
+            if state is not None:
+                state["cancelled"] = True
+    return collided
+
+
+def request_fields(text):
+    """Best-effort original top-level spans before strict envelope validation.
+
+    Unlike a complete JSON decoder this preserves already delimited ID/method
+    members when later syntax is malformed. It grants no request admission.
+    String/nesting tracking avoids treating nested payload keys as envelope IDs.
+    """
+    import json
+    decoder = json.JSONDecoder()
+    pos, size, fields = 0, len(text), []
+    while pos < size and text[pos] in " \t\r\n":
+        pos += 1
+    if pos == size or text[pos] != "{":
+        return fields
+    pos += 1
+    while pos < size:
+        while pos < size and text[pos] in " \t\r\n,":
+            pos += 1
+        try:
+            key, end = decoder.raw_decode(text, pos)
+        except (ValueError, RecursionError):
+            break
+        if type(key) is not str:
+            break
+        pos = end
+        while pos < size and text[pos] in " \t\r\n":
+            pos += 1
+        if pos == size or text[pos] != ":":
+            break
+        pos += 1
+        start, depth, quoted, escaped = pos, 0, False, False
+        while pos < size:
+            ch = text[pos]
+            if quoted:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    quoted = False
+            elif ch == '"':
+                quoted = True
+            elif ch in "[{":
+                depth += 1
+            elif ch in "]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif ch == "," and depth == 0:
+                break
+            pos += 1
+        fields.append((key, text[start:pos]))
+        if pos == size or text[pos] != ",":
+            break
+        pos += 1
+    return fields

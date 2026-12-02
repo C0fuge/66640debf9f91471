@@ -31,9 +31,9 @@ CASES = [(T.GroupPhotoSource, SOURCE, "GroupPhotoSource"),
 
 
 def test_registry_is_additive_and_never_promises_native_activation():
-    assert API_VERSION == "1.9.0"
-    assert len(METHODS) == 129
-    assert sum(m.direction == "core_to_plugin" for m in METHODS.values()) == 126
+    assert API_VERSION == "1.10.0"
+    assert len(METHODS) == 130
+    assert sum(m.direction == "core_to_plugin" for m in METHODS.values()) == 127
     assert sum(m.direction == "plugin_to_core" for m in METHODS.values()) == 3
     for name, direction, seconds in [("group.preview_photo", "core_to_plugin", 60),
                                      ("sources.group_photo", "plugin_to_core", 30)]:

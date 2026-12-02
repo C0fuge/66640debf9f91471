@@ -7,11 +7,13 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from .group_create import GroupCreateDetail
+from .group_join import GroupJoinDetail
 
 __all__ = [
     "NUMERIC_CODES",
     "GroupPhotoUploadDetail",
     "GroupCreateDetail",
+    "GroupJoinDetail",
     "AuthRequired",
     "Cancelled",
     "FloodWait",
@@ -100,6 +102,14 @@ class PluginError(Exception):
         try:
             return from_wire(GroupPhotoUploadDetail, self.data.get("group_photo_upload"))
         except DecodeError:
+            return None
+
+    def group_join_detail(self) -> GroupJoinDetail | None:
+        """Optional pure syntax only, never actual settled refusal evidence."""
+        from .wire import from_wire, DecodeError
+        try:
+            return from_wire(GroupJoinDetail, self.data.get("group_join"))
+        except (DecodeError, TypeError, ValueError):
             return None
 
     def group_create_detail(self) -> GroupCreateDetail | None:

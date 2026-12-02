@@ -62,7 +62,7 @@ def revoke(work):
     if work is not None:
         for key in pairs.FAMILIES:
             work[key] = None
-        for key in ("invite_timer", "join_requests_timer", "photo_timer"):
+        for key in ("invite_timer", "join_requests_timer", "photo_timer", "create_timer", "group_join_timer"):
             timer = work.pop(key, None)
             if timer is not None:
                 timer.cancel()

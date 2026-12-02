@@ -53,8 +53,8 @@ impl Capabilities {
     /// Declare `key` with a parameter object.
     pub fn enable_with<T: Serialize>(&mut self, key: impl AsRef<str>, params: &T) -> &mut Self {
         let v = serde_json::to_value(params).expect("capability params serialise");
-        let flag = if key.as_ref() == "group.create.preview" {
-            // This new key is literal-boolean only, including its stored advertisement.
+        let flag = if matches!(key.as_ref(), "group.create.preview" | "group.join_by_link.preview") {
+            // These preview keys are literal-boolean only, including stored advertisements.
             Flag::Bool(matches!(v, serde_json::Value::Bool(true)))
         } else {
             match v {
@@ -69,8 +69,8 @@ impl Capabilities {
 
     /// Is `key` declared (`true` or an object)?
     pub fn has(&self, key: impl AsRef<str>) -> bool {
-        if key.as_ref() == "group.create.preview" {
-            return matches!(self.get("group.create.preview"), Some(Flag::Bool(true)));
+        if matches!(key.as_ref(), "group.create.preview" | "group.join_by_link.preview") {
+            return matches!(self.get(key.as_ref()), Some(Flag::Bool(true)));
         }
         if key.as_ref() == "group.photo.upload" {
             return self.group_photo_upload_supported();

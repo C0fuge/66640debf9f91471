@@ -113,7 +113,32 @@ class Queue:
             self.h.transport_acks.append(state)
             return
         self.h.sent_states.append(state)
-        self.h.spawn(self.h.receive(state))
+        self.h.outgoing.put_nowait(state)
+
+
+class Connection:
+    """Offline queues with real original local loop lifetime signals."""
+    def __init__(self, h):
+        self.h, self._connected = h, True
+        self._reader, self._writer = object(), object()
+        self.incoming = asyncio.Queue()
+        self._send_task = h.spawn(self.idle())
+        self._recv_task = h.spawn(self.idle())
+
+    async def idle(self):
+        await asyncio.get_running_loop().create_future()
+
+    async def recv(self):
+        value = await self.incoming.get()
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+    async def disconnect(self):
+        self._connected = False
+        for task in (self._send_task, self._recv_task):
+            task.cancel()
+        await asyncio.gather(self._send_task, self._recv_task, return_exceptions=True)
 
 
 class Harness(PhotoHarness):
@@ -123,10 +148,21 @@ class Harness(PhotoHarness):
         h.native = Native()
         h.transport_acks = []
         h.sender._send_queue = Queue(h)
-        h.sender._connection = SimpleNamespace(_connected=True, _reader=object(), _writer=object(),
-            _send_task=object(), _recv_task=object())
+        h.outgoing, h.next_message_id = asyncio.Queue(), 100
+        h.local_connection = Connection(h)
+        h.sender._connection = h.local_connection
         h.sender._reconnecting = False
-        h.sender._send_loop_handle, h.sender._recv_loop_handle, h.sender._state = object(), object(), object()
+        h.sender._state = SimpleNamespace(decrypt_message_data=lambda message: message)
+        h.sender._log = SimpleNamespace(**{key: lambda *args: None for key in ("debug", "info", "warning", "exception")})
+        h.sender._pending_ack = set()
+        h.sender._handlers = {0xf35c6d01: h.sender._handle_rpc_result}
+        h.sender._MTProtoSender__disconnected = asyncio.get_running_loop().create_future()
+        h.sender._MTProtoSender__disconnected.add_done_callback(lambda future: future.exception() if not future.cancelled() else None)
+        h.cleanup_hook = None
+        h.sender._send_loop_handle = h.spawn(h.send_loop())
+        h.sender._recv_loop_handle = h.spawn(h.sender._recv_loop())
+        h.transport_tasks = (h.sender._send_loop_handle, h.sender._recv_loop_handle,
+            h.local_connection._send_task, h.local_connection._recv_task)
         h.account.conversations_upsert = AsyncMock(side_effect=AssertionError("No native upsert"))
         h.account.data["chat_settings_self_key"] = (100, 1)
         h.client._mb_entity_cache.extend([h.native.user], [])
@@ -141,24 +177,45 @@ class Harness(PhotoHarness):
         await h.conn._dispatch(encode_frame({"jsonrpc": "2.0", "id": 9, "method": "initialize",
             "params": to_wire(h.plugin.init_params)}))
         initialized = await h.wait(9)
-        assert initialized["result"]["api_version"] == "1.9.0"
+        assert initialized["result"]["api_version"] == "1.10.0"
         assert initialized["result"]["capabilities"]["group.create"] is True
         assert create_module.supported(h.plugin)
         # Raw hook composition must preserve existing API1.8 upload authority.
         assert group_photo_upload.supported(h.plugin)
         return h
 
-    async def receive(self, state):
+    async def send_loop(self):
+        failed = False
         try:
-            body = await self.native.body(state.request)
-            mid = len(self.native.raw_requests) + 100
-            state.msg_id = mid
-            self.sender._pending_state[mid] = state
-            outer = BinaryReader(struct.pack("<Iq", 0xf35c6d01, mid) + body).tgread_object()
-            await self.sender._handle_rpc_result(type("Envelope", (), {"obj": outer})())
-        except BaseException as exc:
-            if not state.future.done():
-                state.future.set_exception(exc)
+            while True:
+                state = await self.outgoing.get()
+                self.next_message_id += 1
+                state.msg_id = self.next_message_id
+                self.sender._pending_state[state.msg_id] = state
+                try:
+                    body = await self.native.body(state.request)
+                    outer = BinaryReader(struct.pack("<Iq", 0xf35c6d01, state.msg_id) + body).tgread_object()
+                    self.local_connection.incoming.put_nowait(SimpleNamespace(obj=outer, msg_id=state.msg_id + 1000))
+                except Exception as exc:
+                    # A synthetic local failure has no request-local receive
+                    # provenance. Its original local loops must actually finish.
+                    if not state.future.done():
+                        state.future.set_exception(exc)
+                    failed = True
+                    raise
+        finally:
+            if self.cleanup_hook is not None:
+                await self.cleanup_hook()
+            if failed:
+                self.sender._recv_loop_handle.cancel()
+                await self.local_connection.disconnect()
+
+    async def close(self):
+        for task in self.transport_tasks:
+            task.cancel()
+        await asyncio.gather(*self.transport_tasks, return_exceptions=True)
+        self.sender._MTProtoSender__disconnected.cancel()
+        await super().close()
 
     async def write(self, data):
         msg = json.loads(data)

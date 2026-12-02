@@ -25,7 +25,7 @@ use ch_protocol::methods::{AccountStartParams, InitializeParams, InitializeResul
 use ch_protocol::{Empty, ErrorCode, ErrorObject};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout};
+use tokio::process::{Child, ChildStdout};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -50,6 +50,9 @@ pub(super) mod photo;
 #[cfg(target_os="linux")]
 #[path="creation.rs"]
 pub(super) mod creation;
+#[cfg(target_os="linux")]
+#[path="join.rs"]
+pub(super) mod join;
 #[path="photo_raw.rs"]
 mod photo_raw;
 
@@ -423,6 +426,8 @@ pub(crate) enum Command {
     Photo(Box<photo::Call>),
     #[cfg(target_os="linux")]
     Creation(Box<creation::Call>),
+    #[cfg(target_os="linux")]
+    Join(Box<join::Call>),
     #[cfg(target_os = "linux")]
     SourceProducer { account:String, reply:oneshot::Sender<Result<super::NativeProducer,HostError>> },
     #[cfg(target_os="linux")]
@@ -470,6 +475,8 @@ enum PendingKind {
     #[cfg(target_os="linux")]
     Creation(Arc<creation::Record>),
     #[cfg(target_os="linux")]
+    Join(Arc<join::Record>),
+    #[cfg(target_os="linux")]
     ManagedFile(Box<crate::outbox::ManagedCompletion>),
     Initialize,
     Ping,
@@ -496,8 +503,19 @@ struct Pending {
     _done: Option<oneshot::Sender<()>>,
 }
 
+/// Authority for byte zero belongs to the original record. A Pending write has
+/// published nothing, so admission must be repeatable until a positive write.
+#[cfg(target_os="linux")]
+trait FramePublication: Send + Sync {
+    fn admit(&self)->bool;
+    fn published(&self);
+}
+
 enum Out {
     Frame(Vec<u8>),
+    /// Original work guard outlives queueing, write_all and flush. Never Debug.
+    #[cfg(target_os="linux")]
+    OwnedFrame(Vec<u8>, Arc<dyn Send + Sync>, Arc<dyn FramePublication>),
     /// Close stdin and end the writer.
     Close,
 }
@@ -512,6 +530,10 @@ struct Conn {
     creation_work:Mutex<HashMap<i64,Arc<creation::Record>>>,
     #[cfg(target_os="linux")]
     creation_support_raw:AtomicBool,
+    #[cfg(target_os="linux")]
+    join_work:Mutex<HashMap<i64,Arc<join::Record>>>,
+    #[cfg(target_os="linux")]
+    join_support_raw:AtomicBool,
     #[cfg(target_os="linux")]
     photo_support_raw:AtomicBool,
     #[cfg(target_os="linux")]
@@ -538,6 +560,10 @@ struct Conn {
 }
 
 impl Conn {
+    #[cfg(target_os="linux")]
+    fn joins(&self)->std::sync::MutexGuard<'_,HashMap<i64,Arc<join::Record>>> {
+        self.join_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
     #[cfg(target_os="linux")]
     fn creations(&self)->std::sync::MutexGuard<'_,HashMap<i64,Arc<creation::Record>>> {
         self.creation_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -573,6 +599,11 @@ impl Conn {
             }
             Err(mpsc::error::TrySendError::Closed(_)) => false,
         }
+    }
+
+    #[cfg(target_os="linux")]
+    fn send_owned_frame(&self,frame:Vec<u8>,actual:Arc<dyn Send+Sync>,publication:Arc<dyn FramePublication>)->bool {
+        self.writer.try_send(Out::OwnedFrame(frame,actual,publication)).is_ok()
     }
 
     fn send_json<T: serde::Serialize>(&self, msg: &T) -> bool {
@@ -712,6 +743,8 @@ impl Conn {
             if let PendingKind::Photo(record)=&p.kind {record.cancel();}
             #[cfg(target_os="linux")]
             if let PendingKind::Creation(record)=&p.kind {record.cancel();}
+            #[cfg(target_os="linux")]
+            if let PendingKind::Join(record)=&p.kind {record.retain();}
             #[cfg(target_os="linux")]
             if let PendingKind::ManagedFile(completion)=p.kind {
                 completion.observe(Err(ErrorObject::new(ErrorCode::Internal,"native process ended; holders remain unknown")));
@@ -947,6 +980,8 @@ impl Supervisor {
                     match cmd {
                         #[cfg(target_os = "linux")]
                         Command::Creation(call)=>{let _=call.reply.send(Err(self.not_running()));},
+                        #[cfg(target_os="linux")]
+                        Command::Join(call)=>{let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os = "linux")]
                         Command::Photo(call)=>{let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
@@ -1079,6 +1114,10 @@ impl Supervisor {
             #[cfg(target_os="linux")]
             photo_work:Mutex::default(),
             #[cfg(target_os="linux")]
+            join_work:Mutex::default(),
+            #[cfg(target_os="linux")]
+            join_support_raw:AtomicBool::new(false),
+            #[cfg(target_os="linux")]
             creation_work:Mutex::default(),
             #[cfg(target_os="linux")]
             creation_support_raw:AtomicBool::new(false),
@@ -1185,6 +1224,8 @@ impl Supervisor {
                         }
                         #[cfg(target_os = "linux")]
                         Some(Command::Creation(call))=>{let _=call.reply.send(Err(self.not_running()));},
+                        #[cfg(target_os="linux")]
+                        Some(Command::Join(call))=>{let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os = "linux")]
                         Some(Command::Photo(call))=>{let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
@@ -1300,6 +1341,8 @@ impl Supervisor {
                     Some(Command::Photo(call))=>{photo::publish(self,&conn,*call);},
                     #[cfg(target_os="linux")]
                     Some(Command::Creation(call))=>{creation::publish(self,&conn,*call);},
+                    #[cfg(target_os="linux")]
+                    Some(Command::Join(call))=>{join::publish(self,&conn,*call);},
                     #[cfg(target_os="linux")]
                     Some(Command::SourceProducer {account,reply}) => {
                         let captured=(|| {
@@ -1419,6 +1462,11 @@ impl Supervisor {
         for (id, p) in expired {
             fail_lifecycle(conn, &self.registry, id, &p.kind);
             match p.kind {
+                #[cfg(target_os="linux")]
+                PendingKind::Join(record)=>{
+                    record.retain();conn.send_cancel(id);
+                    let _=p.reply.send(Err(timeout_error(p.method)));
+                },
                 #[cfg(target_os="linux")]
                 PendingKind::Creation(record)=>{
                     record.cancel();conn.send_cancel(id);
@@ -1933,16 +1981,20 @@ impl Process {
             }
         }
         // The reader ends on EOF once the process is dead; give it a moment, then abort.
-        if let Some(reader) = self.reader.take()
-            && tokio::time::timeout(Duration::from_secs(2), reader)
-                .await
-                .is_err()
-        {
-            // The timeout dropped the handle; the task is detached and ends on EOF.
-            warn!(plugin = %plugin_id, "reader did not end after the process exited");
+        if let Some(mut reader) = self.reader.take() {
+            if tokio::time::timeout(Duration::from_secs(2), &mut reader).await.is_err() {
+                reader.abort();
+                let _=reader.await;
+            }
         }
         let _ = self.conn.writer.try_send(Out::Close);
         self.writer.abort();
+        let _=(&mut self.writer).await;
+        #[cfg(target_os="linux")]
+        if self.child.try_wait().ok().flatten().is_some() {
+            let records:Vec<_>=self.conn.joins().values().cloned().collect();
+            for record in records {record.process_exited();}
+        }
         if tokio::time::timeout(Duration::from_secs(2), &mut self.stderr_task)
             .await
             .is_err()
@@ -1961,19 +2013,34 @@ async fn join_opt<T>(h: &mut Option<JoinHandle<T>>) -> Result<T, tokio::task::Jo
     }
 }
 
-async fn writer_loop(mut stdin: ChildStdin, mut rx: mpsc::Receiver<Out>) -> Option<std::io::Error> {
+async fn writer_loop<W:tokio::io::AsyncWrite+Unpin>(mut stdin: W, mut rx: mpsc::Receiver<Out>) -> Option<std::io::Error> {
     while let Some(out) = rx.recv().await {
-        match out {
-            Out::Close => break,
-            Out::Frame(f) => {
-                if let Err(e) = stdin.write_all(&f).await {
-                    return Some(e);
-                }
-                if let Err(e) = stdin.flush().await {
-                    return Some(e);
-                }
-            }
-        }
+        let (frame,actual,written)=match out {
+            Out::Close=>break,
+            Out::Frame(frame)=>(frame,None::<Arc<dyn Send+Sync>>,0),
+            #[cfg(target_os="linux")]
+            Out::OwnedFrame(frame,actual,publication)=>{
+                let first=std::future::poll_fn(|cx| {
+                    use std::task::Poll;
+                    if !publication.admit() {return Poll::Ready(Ok(None));}
+                    match std::pin::Pin::new(&mut stdin).poll_write(cx,&frame) {
+                        Poll::Ready(Ok(0))=>Poll::Ready(Err(std::io::Error::from(std::io::ErrorKind::WriteZero))),
+                        Poll::Ready(Ok(n))=>{
+                            publication.published();
+                            Poll::Ready(Ok(Some(n)))
+                        },
+                        Poll::Ready(Err(error))=>Poll::Ready(Err(error)),
+                        Poll::Pending=>Poll::Pending,
+                    }
+                }).await;
+                let written=match first {Ok(Some(n))=>n,Ok(None)=>continue,Err(error)=>return Some(error)};
+                (frame,Some(actual),written)
+            },
+        };
+        if let Err(error)=stdin.write_all(&frame[written..]).await {return Some(error);}
+        if let Err(error)=stdin.flush().await {return Some(error);}
+        drop(frame);
+        drop(actual);
     }
     drop(stdin);
     None
@@ -2052,15 +2119,23 @@ async fn reader_loop(
         #[cfg(target_os="linux")]
         {
             creation::observe_initialize(&conn,raw);
-            if creation::observe_response(&conn,raw) {
-                return Some(Frame::Invalid {id:None,reason:"original creation frame handled".into()});
+            join::observe_initialize(&conn,raw);
+            let joined=join::observe_response(&conn,raw);
+            let created=creation::observe_response(&conn,raw);
+            let photo=photo_raw::check(raw,|id|conn.photo_phase(id));
+            if joined || created {
+                if let Some(Frame::Invalid {id:Some(RequestId::Number(id)),..})=photo {
+                    conn.pending().remove(&id);
+                    if let Some(record)=conn.photos().get(&id).cloned() {record.cancel();conn.send_cancel(id);}
+                }
+                return Some(Frame::Invalid {id:None,reason:"original group frame handled".into()});
             }
         }
         photo_raw::check(raw,|id|conn.photo_phase(id))
     }).await? {
         match frame {
             Frame::Invalid { id, reason } => {
-                if reason=="original creation frame handled" {continue;}
+                if reason=="original group frame handled" {continue;}
                 #[cfg(target_os="linux")]
                 if reason=="invalid original photo response frame"
                     && let Some(RequestId::Number(n))=&id {
@@ -2185,6 +2260,7 @@ fn resolve(
         PendingKind::ManagedFile(completion)=>completion.observe(result.clone()),
         PendingKind::Photo(record)=>record.complete(result.clone()),
         PendingKind::Creation(record)=>record.cancel(),
+        PendingKind::Join(record)=>record.retain(),
         _=>{},
     }
     let _ = p.reply.send(result);
@@ -2340,7 +2416,7 @@ async fn handle_incoming(
                 {
                     // §4.6: each transfer.progress for a request resets its timeout.
                     #[cfg(target_os="linux")]
-                    if !matches!(p.kind,PendingKind::Photo(_)|PendingKind::Creation(_)) {p.deadline=Instant::now()+p.timeout;}
+                    if !matches!(p.kind,PendingKind::Photo(_)|PendingKind::Creation(_)|PendingKind::Join(_)) {p.deadline=Instant::now()+p.timeout;}
                     #[cfg(not(target_os="linux"))]
                     {p.deadline=Instant::now()+p.timeout;}
                 }

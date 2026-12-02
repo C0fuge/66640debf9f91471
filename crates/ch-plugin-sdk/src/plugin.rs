@@ -186,6 +186,7 @@ impl PluginBuilder {
     {
         let photo_preview = name == "group.preview_photo";
         let create_preview = name == "group.preview_create";
+        let join_preview = name == "group.preview_join_by_link";
         let h: Handler = Arc::new(
             move |call: Call<Value>| -> BoxFuture<Result<Value, PluginError>> {
                 match call.try_map(|v| serde_json::from_value::<P>(v)) {
@@ -194,7 +195,14 @@ impl PluginBuilder {
                         let fut = f(call);
                         Box::pin(async move {
                             let result = fut.await?;
-                            if create_preview {
+                            if join_preview {
+                                let raw = serde_json::to_string(&result)
+                                    .map_err(|_| error::internal("invalid join preview result"))?;
+                                ch_protocol::group_join::decode_preview_result(&raw)
+                                    .map_err(|_| error::internal("invalid join preview result"))?;
+                                serde_json::from_str(&raw)
+                                    .map_err(|_| error::internal("invalid join preview result"))
+                            } else if create_preview {
                                 let raw = serde_json::to_string(&result)
                                     .map_err(|_| error::internal("invalid creation preview result"))?;
                                 ch_protocol::group_create::decode_preview_result(&raw)
@@ -476,6 +484,10 @@ impl Ctx {
         initialized: &mut bool,
         done: &mut Option<oneshot::Sender<()>>,
     ) {
+        if let Err(failure) = crate::transport::check_join_preview_frame(frame) {
+            self.reply(failure.id, Err(failure.error));
+            return;
+        }
         if let Err(failure) = crate::transport::check_create_preview_frame(frame) {
             self.reply(failure.id, Err(failure.error));
             return;
@@ -1290,6 +1302,74 @@ mod creation_wire_tests {
             };
             assert_eq!(
                 builder.handlers["group.preview_create"](call).await.is_ok(),
+                index == 0
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod join_wire_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn original_preview_admission_rejects_closed_duplicates_and_padding_only_on_new_path() {
+        let good = r#"{"account_id":"synthetic","link":"https://t.me/+Synthetic"}"#;
+        let request = |body: &str| {
+            format!(r#"{{"jsonrpc":"2.0","id":1,"method":"group.preview_join_by_link","params":{body}}}"#)
+        };
+        assert!(crate::transport::check_join_preview_frame(request(good).as_bytes()).is_ok());
+        for body in [
+            good.replace("\"link\":", "\"link\":\"Other\",\"link\":"),
+            good.replace("\"link\":", "\"extra\":null,\"link\":"),
+            format!("{}{}", " ".repeat(131072), good),
+        ] {
+            assert!(
+                crate::transport::check_join_preview_frame(request(&body).as_bytes()).is_err()
+            );
+        }
+        let bad_envelope = request(good).replace("\"id\":1", "\"id\":1,\"\\u0069d\":1");
+        assert!(crate::transport::check_join_preview_frame(bad_envelope.as_bytes()).is_err());
+        assert!(crate::transport::check_join_preview_frame(br#"{"jsonrpc":"2.0","id":1,"method":"group.join_by_link","params":{"account_id":"a","link":"frozen syntax","extra":1,"extra":2}}"#).is_ok());
+    }
+
+    #[tokio::test]
+    async fn result_validates_original_serialization_before_generic_value() {
+        let good=json!({"chat_id":null,"title":null,"about":null,"kind":null,"state":"unavailable","can_join":false}).to_string();
+        let mut missing: Value = serde_json::from_str(&good).unwrap();
+        missing.as_object_mut().unwrap().remove("about");
+        for (index, body) in [
+            good.clone(),
+            good.replace(
+                "\"can_join\":false",
+                "\"can_join\":false,\"can_join\":false",
+            ),
+            missing.to_string(),
+            good.replace("\"can_join\":false", "\"can_join\":true"),
+            format!("{}{} }}", &good[..good.len() - 1], " ".repeat(131072)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let builder =
+                PluginBuilder::new().method("group.preview_join_by_link", move |_: Call<Value>| {
+                    let raw = serde_json::value::RawValue::from_string(body.clone()).unwrap();
+                    async move { Ok(raw) }
+                });
+            let (tx, _rx) = mpsc::unbounded_channel();
+            let host = Host(Arc::new(Shared::new(tx, Default::default())));
+            let call = Call {
+                params: json!({}),
+                id: RequestId::Number(1),
+                method: "group.preview_join_by_link".into(),
+                host,
+                account: None,
+                token: CancellationToken::new(),
+                reset: Arc::new(Notify::new()),
+            };
+            assert_eq!(
+                builder.handlers["group.preview_join_by_link"](call).await.is_ok(),
                 index == 0
             );
         }

@@ -12,7 +12,7 @@ from contact_hub_sdk.transport import Connection
 from telethon import __version__, functions, types as tl
 from telethon.network.mtprotosender import MTProtoSender
 from telethon.tl.alltlobjects import LAYER, tlobjects
-from .raw_transport import contains_dispatch
+from .raw_transport import contains_dispatch, scan_collisions, request_fields
 
 CAPABILITY = {"source": "host_bytes_v1", "image": "png_rgb8_square_v1", "max_bytes": 1048576}
 _SEND = MTProtoSender.send
@@ -88,31 +88,15 @@ class Boundary:
 
     async def receive(self, line):
         try:
+            original_spans = line.decode("utf-8", errors="surrogateescape").rstrip("\r\n")
+            if scan_collisions(self.conn, request_fields(original_spans)):
+                return
             text = line.decode("utf-8").rstrip("\r\n")
             fields = members(text)
             if fields is None:
                 return await self.original(line)
             methods = [json.loads(raw) for key, raw in fields if key == "method"]
             ids = [json.loads(raw) for key, raw in fields if key == "id"]
-            # The SDK owns the whole lifetime: queued _serve, admitted work,
-            # then response write/cleanup. parents covers only the middle.
-            active = []
-            for rid in ids:
-                entry = self.conn._inflight.get(rid) if type(rid) is int else None
-                if entry is not None:
-                    ctx = entry[1]
-                    if (ctx.method == "group.preview_photo" or ctx.method == "group.edit_photo"
-                            and "path" in ctx.raw_params):
-                        active.append((rid, ctx))
-            if methods and active:
-                for rid, ctx in active:
-                    # Do not cancel the response writer or replace the original
-                    # task. Its checks revoke authority and its sole reply drains.
-                    ctx._cancel.set()
-                    state = self.parents.get(rid)
-                    if state is not None:
-                        state["cancelled"] = True
-                return
             callbacks = [rid for rid in ids if type(rid) in (str, int)
                 and self.conn._pending_methods.get(rid) == "sources.group_photo"
                 and rid in self.conn._pending and not self.conn._pending[rid].done()]

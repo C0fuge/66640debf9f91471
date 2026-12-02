@@ -182,6 +182,9 @@ class Gen:
         if s.get("x-group-create-validation"):
             lines.append("    __wire_group_create__ = True")
             lines.append("")
+        if s.get("x-group-join-validation"):
+            lines.append("    __wire_group_join__ = True")
+            lines.append("")
         if not props:
             lines.append("    pass")
         for pname, (pfile, ps) in props.items():
@@ -202,12 +205,14 @@ class Gen:
                     assert nullable and t == "bool" and ps.get("default") is False and not all_optional
                     lines.append(f'    {pname}: bool | None = field(default=False, metadata={{"wire_null": True}})')
                 else:
-                    assert (file == "methods/groups.json" and name == "sources.group_photo.result") or (file == "methods/groups.json" and name in {"members.preview_invite.result", "members.preview_ban.result", "members.preview_admin.result", "join_requests.preview_answer.result", "group.preview_create.result"})
+                    assert (file == "methods/groups.json" and name == "sources.group_photo.result") or (file == "methods/groups.json" and name in {"members.preview_invite.result", "members.preview_ban.result", "members.preview_admin.result", "join_requests.preview_answer.result", "group.preview_create.result", "group.preview_join_by_link.result"})
                     allowed = {"title", "user_label", "kind"}
                     if name == "members.preview_admin.result":
                         allowed |= {"rights", "grantable", "rank"}
                     if name == "join_requests.preview_answer.result":
                         allowed |= {"requested_at", "about"}
+                    if name == "group.preview_join_by_link.result":
+                        allowed = {"chat_id", "title", "about", "kind"}
                     if name == "group.preview_create.result":
                         allowed = {"user_label", "kind", "auto_delete_seconds"}
                     if name == "sources.group_photo.result":

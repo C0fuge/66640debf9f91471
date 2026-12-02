@@ -25,6 +25,9 @@ pub(crate) enum Failure {
     StorageUnavailable,
     Internal,
     OutcomeUnknown,
+    GroupJoinUnknown,
+    GroupJoinNotDispatched,
+    GroupJoinRejected,
     GroupCreateUnknown,
     GroupCreateNotDispatched,
     GroupCreateRejected,
@@ -35,6 +38,8 @@ pub(crate) enum Failure {
 impl Failure {
     pub(crate) fn reply(self) -> Value {
         let (code, message) = match self {
+            Self::GroupJoinUnknown => ("unavailable", "Joining may have occurred or a request may have been sent. This action is not retried."),
+            Self::GroupJoinNotDispatched | Self::GroupJoinRejected => ("unavailable", "This action did not join the group."),
             Self::GroupCreateUnknown => ("unavailable", "A group may have been created. This action is not retried."),
             Self::GroupCreateNotDispatched | Self::GroupCreateRejected => ("unavailable", "The group was not created."),
             Self::Invalid => ("invalid_request", "Invalid request or cursor."),
@@ -52,9 +57,13 @@ impl Failure {
         };
         let mut reply = json!({"ok":false,"error":{"code":code,"message":message}});
         if matches!(self,Self::StorageUnavailable) {reply["error"]["reason"]=json!("storageUnavailable");}
-        if matches!(self, Self::OutcomeUnknown | Self::GroupCreateUnknown) {
+        if matches!(self, Self::OutcomeUnknown | Self::GroupCreateUnknown | Self::GroupJoinUnknown) {
             reply["error"]["outcomeUnknown"] = json!(true);
             reply["error"]["retrySafe"] = json!(false);
+        }
+        if matches!(self, Self::GroupJoinNotDispatched | Self::GroupJoinRejected) {
+            reply["error"]["retrySafe"]=json!(false);
+            reply["error"]["groupJoin"]=json!({"version":1,"outcome":"not_performed","basis":if matches!(self,Self::GroupJoinRejected) {"telegram_rejected"} else {"not_dispatched"},"retrySafe":false});
         }
         if matches!(self, Self::GroupCreateNotDispatched | Self::GroupCreateRejected) {
             reply["error"]["retrySafe"]=json!(false);
@@ -315,6 +324,9 @@ pub(crate) enum Request {
     SetGroupPermissions {thread:Thread,context:String,permissions:std::collections::BTreeMap<String,bool>},
     ReadGroupSlowMode {thread:Thread},
     SetGroupSlowMode {thread:Thread,context:String,seconds:u64},
+    ReviewGroupJoin {account_id:String,link:String},
+    JoinGroupByLink {account_id:String,context:String},
+    OpenJoinedGroup {account_id:String,open_context:String},
     ReadGroupCreateChoices {account_id:String},
     ReviewGroupCreate {account_id:String,choice_context:String,user_id:String,title:String},
     CreateGroup {account_id:String,context:String},
@@ -483,11 +495,65 @@ pub(crate) fn valid_group_create_transport_frame(raw:&str)->bool {
     serde_json::from_str::<Frame>(raw).is_ok_and(|f|!f.id.is_empty()&&f.id.len()<=128&&matches!(f.request,Request::ReadGroupCreateChoices {..}|Request::ReviewGroupCreate {..}|Request::CreateGroup {..}|Request::OpenCreatedGroup {..}))
 }
 
-// Failed admissions cannot restore a creation proof (including malformed params,
+pub(crate) fn valid_group_join_transport_frame(raw:&str)->bool {
+    fn named(s:&str)->bool {matches!(s,"reviewGroupJoin"|"joinGroupByLink"|"openJoinedGroup")}
+    struct Probe(bool);
+    impl<'de> Deserialize<'de> for Probe {
+        fn deserialize<D:serde::Deserializer<'de>>(d:D)->std::result::Result<Self,D::Error> {
+            struct Visitor;
+            impl<'de> serde::de::Visitor<'de> for Visitor {
+                type Value=Probe;
+                fn expecting(&self,f:&mut std::fmt::Formatter)->std::fmt::Result {f.write_str("request envelope")}
+                fn visit_map<M:serde::de::MapAccess<'de>>(self,mut map:M)->std::result::Result<Probe,M::Error> {
+                    let mut found=false;
+                    while let Some(key)=map.next_key::<String>()? {
+                        if key=="request" {found|=map.next_value::<MethodProbe>()?.0;} else {map.next_value::<serde::de::IgnoredAny>()?;}
+                    }
+                    Ok(Probe(found))
+                }
+            }
+            d.deserialize_map(Visitor)
+        }
+    }
+    struct MethodProbe(bool);
+    impl<'de> Deserialize<'de> for MethodProbe {
+        fn deserialize<D:serde::Deserializer<'de>>(d:D)->std::result::Result<Self,D::Error> {
+            struct Visitor;
+            impl<'de> serde::de::Visitor<'de> for Visitor {
+                type Value=MethodProbe;
+                fn expecting(&self,f:&mut std::fmt::Formatter)->std::fmt::Result {f.write_str("request object")}
+                fn visit_unit<E:serde::de::Error>(self)->std::result::Result<MethodProbe,E> {Ok(MethodProbe(false))}
+                fn visit_bool<E:serde::de::Error>(self,_:bool)->std::result::Result<MethodProbe,E> {Ok(MethodProbe(false))}
+                fn visit_i64<E:serde::de::Error>(self,_:i64)->std::result::Result<MethodProbe,E> {Ok(MethodProbe(false))}
+                fn visit_u64<E:serde::de::Error>(self,_:u64)->std::result::Result<MethodProbe,E> {Ok(MethodProbe(false))}
+                fn visit_f64<E:serde::de::Error>(self,_:f64)->std::result::Result<MethodProbe,E> {Ok(MethodProbe(false))}
+                fn visit_str<E:serde::de::Error>(self,_:&str)->std::result::Result<MethodProbe,E> {Ok(MethodProbe(false))}
+                fn visit_seq<S:serde::de::SeqAccess<'de>>(self,mut seq:S)->std::result::Result<MethodProbe,S::Error> {while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}Ok(MethodProbe(false))}
+                fn visit_map<M:serde::de::MapAccess<'de>>(self,mut map:M)->std::result::Result<MethodProbe,M::Error> {
+                    let mut found=false;
+                    while let Some(key)=map.next_key::<String>()? {
+                        if key=="method" {let value=map.next_value::<Value>()?;found|=value.as_str().is_some_and(named);} else {map.next_value::<serde::de::IgnoredAny>()?;}
+                    }
+                    Ok(MethodProbe(found))
+                }
+            }
+            d.deserialize_any(Visitor)
+        }
+    }
+    let found=match serde_json::from_str::<Probe>(raw) {Ok(p)=>p.0,Err(_)=>return true};
+    if !found {return true;}
+    if raw.len()>32768 {return false;}
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Frame {id:String,request:Request}
+    serde_json::from_str::<Frame>(raw).is_ok_and(|f|!f.id.is_empty()&&f.id.len()<=128&&matches!(f.request,Request::ReviewGroupJoin {..}|Request::JoinGroupByLink {..}|Request::OpenJoinedGroup {..}))
+}
+
+// Failed admissions cannot restore creation/join proofs (including malformed params,
 // support/capacity errors before the common lane, and failed refreshes).
 pub(crate) fn group_action_account(value:&Value)->Option<String> {
     let method=value.get("method")?.as_str()?;
-    if !matches!(method,"refreshChatFlags"|"setChatFlag"|"setChatAutoDelete"|"readGroupMetadata"|"setGroupTitle"|"setGroupAbout"|"readGroupPhoto"|"removeGroupPhoto"|"startGroupPhotoSelection"|"cancelGroupPhotoSelection"|"discardGroupPhotoSelection"|"previewGroupPhotoUpload"|"uploadGroupPhoto"|"readGroupSlowMode"|"setGroupSlowMode"|"readGroupInviteLink"|"useGroupInviteLink"|"readGroupPermissions"|"setGroupPermissions"|"readGroupInviteChoices"|"readGroupMemberInvite"|"inviteGroupMember"|"readGroupMemberBan"|"setGroupMemberBan"|"readGroupMemberAdmin"|"setGroupMemberAdmin"|"readGroupJoinRequests"|"checkGroupJoinRequest"|"answerGroupJoinRequest"|"readGroupCreateChoices"|"reviewGroupCreate"|"createGroup") {return None;}
+    if !matches!(method,"refreshChatFlags"|"setChatFlag"|"setChatAutoDelete"|"readGroupMetadata"|"setGroupTitle"|"setGroupAbout"|"readGroupPhoto"|"removeGroupPhoto"|"startGroupPhotoSelection"|"cancelGroupPhotoSelection"|"discardGroupPhotoSelection"|"previewGroupPhotoUpload"|"uploadGroupPhoto"|"readGroupSlowMode"|"setGroupSlowMode"|"readGroupInviteLink"|"useGroupInviteLink"|"readGroupPermissions"|"setGroupPermissions"|"readGroupInviteChoices"|"readGroupMemberInvite"|"inviteGroupMember"|"readGroupMemberBan"|"setGroupMemberBan"|"readGroupMemberAdmin"|"setGroupMemberAdmin"|"readGroupJoinRequests"|"checkGroupJoinRequest"|"answerGroupJoinRequest"|"readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"reviewGroupJoin"|"joinGroupByLink") {return None;}
     let params=value.get("params")?;
     params.get("accountId").or_else(||params.get("thread")?.get("accountId"))?.as_str().map(str::to_owned)
 }

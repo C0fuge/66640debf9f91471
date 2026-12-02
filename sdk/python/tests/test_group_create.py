@@ -138,8 +138,8 @@ def test_actual_wire_admission_precedes_generic_decoding_and_preserves_frozen_cr
 
 
 def test_api19_negotiation_requires_both_versions_methods_and_literal_flags():
-    assert API_VERSION == "1.9.0" and len(METHODS) == 129
-    assert len([m for m in METHODS.values() if m.direction == "core_to_plugin"]) == 126
+    assert API_VERSION == "1.10.0" and len(METHODS) == 130
+    assert len([m for m in METHODS.values() if m.direction == "core_to_plugin"]) == 127
     row = METHODS["group.preview_create"]
     assert (row.timeout_seconds, row.progress, row.capability) == (60, False, "group.create.preview")
     caps = dict.fromkeys(("contacts.list", "chat.get", "group.create", "group.create.preview"), True)
@@ -160,24 +160,25 @@ def test_frozen_registry_schema_and_generated_dto_definitions():
     fixture = json.loads((Path(__file__).parent / "fixtures/group_create_frozen.json").read_text())
     digest = lambda value: hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     registry = json.loads((root / "schemas/methods/registry.json").read_text())
-    assert digest([r for r in registry["methods"] if r["name"] != "group.preview_create"]) == fixture["registry"]
+    assert digest([r for r in registry["methods"] if r["name"] not in {"group.preview_create", "group.preview_join_by_link"}]) == fixture["registry"]
     schemas = {}
     for file in sorted((root / "schemas/methods").glob("*.json")):
         if file.name == "registry.json": continue
         defs = json.loads(file.read_text())["$defs"]
-        schemas[file.name] = {key: value for key, value in defs.items() if not key.startswith("group.preview_create.")}
+        schemas[file.name] = {key: value for key, value in defs.items() if not key.startswith(("group.preview_create.", "group.preview_join_by_link."))}
     assert digest(schemas) == fixture["method_defs"]
     for name in ("types", "capabilities"):
         tree = ast.parse((root / f"sdk/python/src/contact_hub_sdk/{name}.py").read_text())
-        classes = [ast.dump(node, include_attributes=False) for node in tree.body if isinstance(node, ast.ClassDef) and node.name not in {"GroupPreviewCreateParams", "GroupPreviewCreateResult"}]
+        classes = [ast.dump(node, include_attributes=False) for node in tree.body if isinstance(node, ast.ClassDef) and node.name not in {"GroupPreviewCreateParams", "GroupPreviewCreateResult", "GroupPreviewJoinByLinkParams", "GroupPreviewJoinByLinkResult"}]
         assert digest(classes) == fixture[name + "_classes"]
     for name in ("methods", "dto", "common", "capabilities_gen"):
         text = (root / f"crates/ch-protocol/src/{name}.rs").read_text()
         if name == "methods":
             text = text.split("\n// API1.9 additive closed preview;")[0]
         if name == "capabilities_gen":
+            text = text.replace('        GroupJoinByLinkPreview = "group.join_by_link.preview",\n', '')
             text = text.replace('        GroupCreatePreview = "group.create.preview",\n', '')
-        text = text.replace("API v1.9.0", "API v1.8.0")
+        text = text.replace("API v1.10.0", "API v1.8.0")
         assert hashlib.sha256(text.encode()).hexdigest() == fixture["rust_" + name]
 
 

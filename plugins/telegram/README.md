@@ -2,10 +2,12 @@
 
 The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The source plugin uses API 1.9.0 and pinned Telethon 1.46.0/layer233. API1.8 peers retain existing photo upload/removal and other features; creation is unavailable on those peers. Mixed API1.7 peers retain the verified removal subset. The bounded original photo upload/replacement subset passed the combined cloud gate below. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
-Current verified baseline: native96/125 after full cloud run46892902406 (Telegram3804), paired with App116/API1.8, including bounded original static group photo set/replacement and existing removal, bounded aggregate join-request paging, original selected-pair preview and one approve/decline answer, selected-user administrator promotion/fixed-rights editing/rank-absent demotion and its API1.6 preview, original ordinary-member permanent ban/pure unban and its API1.5 preview, original one-contact group invitation and its API1.4 preview, three ordinary-member defaults plus eleven modern sending defaults, existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+Current verified baseline: native98/126 after full cloud run46946082134 (Telegram4006), paired with App120/API1.9, including original private basic group creation for self plus one chosen existing ordinary contact, bounded original static group photo set/replacement and existing removal, bounded aggregate join-request paging, original selected-pair preview and one approve/decline answer, selected-user administrator promotion/fixed-rights editing/rank-absent demotion and its API1.6 preview, original ordinary-member permanent ban/pure unban and its API1.5 preview, original one-contact group invitation and its API1.4 preview, three ordinary-member defaults plus eleven modern sending defaults, existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
 
-ADR0069 creation is **source only; combined cloud/runtime verification is pending**.
-The verified counts and API1.8 baseline above are unchanged. The source adds
+ADR0069 creation passed full same-source [Verify46946082134](https://github.com/C0fuge/66640debf9f91471/actions/runs/46946082134),
+with App120/native98/API1.9, UI564 and SDK562 tests. Six first EN/RU desktop/375
+form/review captures were inspected once. Real-account acceptance remains pending.
+This bounded checkpoint adds
 `group.preview_create` and the narrow frozen `group.create` profile for exactly
 one reviewed existing ordinary contact, a safe exact title and the freshly
 observed account default auto-delete period (including explicit integer0).
@@ -103,6 +105,7 @@ Verify46623577423, with new EN/RU desktop/mobile capture inspection.
 | `delete`, `delete.for_me`, `forward`, `forward.drop_author` | `messages.delete`, `messages.forward` | Batch deletion and forwarding with complete chat validation before mutation; silent forwarding and author/caption removal. Channel deletion only for me is rejected. Scheduling is unsupported. |
 | `chat.get` | `chats.get` | Reads one ordinary dialog and returns its ID, kind, pin, manual unread mark and archive state. The caller receives the observation in the response. |
 | `group.photo` + `group.photo.upload` + `chat.get` | `group.preview_photo`, `group.edit_photo`, existing `chats.get`; Host `sources.group_photo` | Verified native96/API1.8: explicit original static photo set/replacement using request-bound Host bytes, strict square RGB8 PNG subset, one reviewed upload/edit and new-photo ACK plus fresh full readback. Existing omitted-path removal remains available. Verified in46892902406; other image formats and group types remain unfinished. |
+| `group.create.preview` + `group.create` | `group.preview_create`, `group.create` | Verified native98/API1.9: one original private basic group for self plus one selected existing ordinary contact, exact reviewed title and fresh inherited default TTL; one raw create, rich acknowledgement and full exact two-person confirmation. Other group kinds, descriptions/photos, retries and repairs remain unsupported. |
 | `chat.flags`, `chat.pin`, `chat.mark_unread`, `chat.archive` | `chats.set_flags` | Pins, manual unread marks and archive moves on ordinary dialogs. A single-dialog observation confirms the requested flags. A partial or interrupted write can require a refresh. |
 | `pins.list` | `pins.list` | Bounded newest-first pinned-message search with exact topic and original-run continuation. Short slices retain continuation. Verified in cloud run46313636422. |
 | `pin`, `unpin` | `messages.pin`, `messages.unpin` | Silent and personal private-chat pins, one-message or all-message unpinning, including paged unpin acknowledgements. |
@@ -402,7 +405,7 @@ actual deadline. Their dependency-backed cloud verification is pending.
 
 ## Remaining method groups
 
-The API1.8 registry contains128 methods:125 core-to-plugin methods and three host services. The verified baseline covers96/125 at API1.8 after full cloud run46892902406, including bounded original static group photo set/replacement and existing removal paired with App116/API1.8. The29 methods below remain unimplemented. Broader photo formats and group types remain unfinished within the partially supported group.edit_photo method. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The API1.9 registry contains129 methods:126 core-to-plugin methods and three host services. The verified baseline covers98/126 at API1.9 after full cloud run46946082134, including bounded original private basic group creation and static group photo set/replacement with existing removal, paired with App120/API1.9. The28 methods below remain unimplemented. Broader photo formats and group types remain unfinished within the partially supported group.edit_photo method. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -410,7 +413,7 @@ The API1.8 registry contains128 methods:125 core-to-plugin methods and three hos
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.press_button` |
 | Chat settings and folders | `chats.clear_history`, `chats.leave`, `chats.reorder_pinned`, `folders.set_rules` |
-| Groups and members | `group.create`, `group.join_by_link` |
+| Groups and members | `group.join_by_link` |
 | Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
 | GIFs and emoji | `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 
@@ -1406,3 +1409,26 @@ fix reviews closed. Full same-source [Verify46892902406](https://github.com/C0fu
 passed with App116/API1.8, Telegram3804, UI546 and SDK455 tests. Six first EN/RU
 desktop/375 selected-image/set/replacement captures were inspected once. Other
 image formats/group types and real-account acceptance remain follow-up.
+
+## Original private-invite joining (ADR0070, source pending)
+
+API1.10 adds the pure `group.preview_join_by_link` seam. The Native source subset
+reviews one original account and literal private ASCII invite. Only a genuine
+expiring Peek for a private ordinary nonforum supergroup with a successful exact
+Full read can retain a one-use proof. Supported Already reads are observations;
+ID-less and other unsupported previews cannot authorize joining or adoption.
+
+Final repeats the original self/Peek/Full observations, sends one raw layer233
+`ImportChatInviteRequest`, requires `ChatInviteJoinResultOk` wrapping rich updates
+with the original self-join service witness, then makes new self/Already/Full/
+self-participant reads. Request-sent, WebView, missing witness, loss and drift stay
+unknown and nonretryable. Original sender/read futures retain shared job/account
+ownership through actual settlement. No helper, retry, own-update ingestion,
+leave, repair or rollback is used. Joining shares the existing four settings jobs
+and eleven-family combined64 proof/receipt ledger. Bearer input and native hashes
+stay ephemeral and are excluded from receipts, diagnostics and canonical ext.
+
+This is source-ready implementation only. Synthetic raw SDK/sender/barrier test
+sources are included; local runtime/tests/builds were not run. Coherent cloud,
+App/UI and real-account acceptance remain pending. Verified support counts are
+unchanged.

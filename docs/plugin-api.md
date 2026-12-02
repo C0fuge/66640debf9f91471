@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.9.0
+# Contact Hub plugin API, version 1.10.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -83,14 +83,15 @@ defaults (§6.1), installation (§3.4), vendor methods (§12.3), local search (�
 
 ---
 
-Version 1.9.0 adds only the pure closed `group.preview_create` read and boolean
-`group.create.preview`, plus optional closed version1 `error.data.group_create`
-syntax. The registry contains **126 core-to-plugin + 3 host = 129 contracts**;
-this is arithmetic, never verified support. The verified application baseline
-remains App116/nativeTelegram96 of125, API1.8/database-schema15. This foundation
-activates no Native advertisement, Host settlement, App ingestion or UI creation.
-All 128 earlier registry rows and existing method/DTO meanings stay unchanged.
-See [ADR0069](adr/0069-original-group-creation.md).
+Version 1.10.0 adds the pure closed `group.preview_join_by_link` read and literal
+boolean `group.join_by_link.preview`, plus optional closed version1
+`error.data.group_join` refusal syntax. The registry contains **127 core-to-plugin
++ 3 host = 130 contracts**; this is arithmetic, never verified support. All 129
+previous registry rows and existing method/DTO meanings stay unchanged, including
+the globally open frozen `group.join_by_link`. Database-schema15 is unchanged.
+This source foundation activates no Native advertisement, Host settlement, App
+adoption or UI flow; coherent cloud/runtime acceptance remains pending.
+See [ADR0070](adr/0070-original-group-join-by-link.md).
 
 ## 1. Model and vocabulary
 
@@ -244,7 +245,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.9.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.10.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -1392,6 +1393,35 @@ result: `{}`.
 **`group.create`** (`group.create`) — params: `account_id`, `title`, `user_ids:
 [id]`, `kind?: group | channel` (default group), `about?`. result: `chat_id: id`.
 
+**`group.preview_join_by_link`** (`group.join_by_link.preview`, API1.10) — pure
+core → plugin read, timeout60s, progress=false. Params are EXACT
+`{account_id,link}`. Link is literal ASCII `https://t.me/+HASH` or
+`https://t.me/joinchat/HASH`, HASH `[A-Za-z0-9_-]+`, total<=2048 bytes. No trimming,
+normalization, escaping, alternate host/scheme, query/fragment or fetch.
+Result is EXACT `{chat_id,title,about,kind,state,can_join}` with ALL fields
+required, including nulls. `eligible` requires true, concrete canonical marked
+PeerChannel ID, safe nonblank observed title, complete safe observed about (empty
+allowed), and `supergroup`; `already_member` requires the same facts and false.
+`unavailable` requires false, null ID/kind and safe observed title/about or null.
+All other combinations fail. Safe text is <=32768 UTF-8 bytes with no controls,
+unsafe bidi characters or unpaired surrogates. No boolean/DTO creates proof.
+The marked ID is canonical decimal `-(1000000000000 + positive signed64 channel
+ID)`; SDKs enforce range/canonicality independently of opaque frozen IDs.
+
+The `group_join` helpers expose strict raw request/result/response codecs. The
+separate final profile requires EXACT `{chat_id:canonicalPeerChannelId,pending:false}`;
+it never narrows the frozen final DTO's optional/null chat ID or pending semantics.
+Optional `data.group_join` is EXACT `{version:1,outcome:"not_performed",
+basis:"not_dispatched"|"telegram_rejected",retry_safe:false}`. Specialized error
+syntax is EXACT `{code,message,data}`, data EXACT `{code,group_join}`, message
+`"This action did not join the group."`, strict known numeric/string code pair.
+Not-dispatched permits INVALID_PARAMS/NOT_SUPPORTED/AUTH_REQUIRED/UNAVAILABLE;
+Telegram-rejected permits INVALID_PARAMS/FORBIDDEN. Raw matchers reject duplicate
+members, integral floats/exponents, coercion and oversized JSON; schema numeric
+integer semantics alone cannot enforce original number spelling. Globally open
+errors stay open. Matching syntax grants no original request/owner/sender or
+actual settled refusal evidence; consumers must retain private runtime checks.
+
 **`group.preview_create`** (`group.create.preview`, API1.9) — pure read,
 core → plugin, timeout60s, progress=false. Params are EXACT
 `{account_id,title,user_id}`. Result is EXACT
@@ -2078,6 +2108,7 @@ conformance suite calls each one.
 | `folders.edit` | `folders.set_chats` | |
 | `folders.rules` | `folders.set_rules` | |
 | `group.create` | `group.create` | `{kinds: [group]}` |
+| `group.join_by_link.preview` | `group.preview_join_by_link` | Literal boolean; API1.10 pure invite preview (§11.17). |
 | `group.create.preview` | `group.preview_create` | Boolean; API1.9, pure creation intent preview (§11.17). |
 | `group.join_by_link` | `group.join_by_link` | |
 | `group.invite_link` | `group.invite_link` | |
@@ -2238,7 +2269,7 @@ user that "{platform} may still show you online".
 
 ## 18. Versioning and stability
 
-- `api_version` is **semver**. This document is `1.9.0`. The core and the plugin
+- `api_version` is **semver**. This document is `1.10.0`. The core and the plugin
   each state theirs in `initialize`; they are compatible when the **major** versions
   are equal. (The amendments listed under "Changes since the first draft" were made
   before anything shipped and did not bump the version.)

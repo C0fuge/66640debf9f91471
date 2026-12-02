@@ -1,6 +1,6 @@
 # contact-hub-sdk
 
-Python SDK for Contact Hub plugins (plugin API v1.9.0, `docs/plugin-api.md`). It speaks the
+Python SDK for Contact Hub plugins (plugin API v1.10.0, `docs/plugin-api.md`). It speaks the
 NDJSON JSON-RPC transport and answers `initialize`, `ping` and `shutdown`. It also manages
 `account.start`/`account.stop`, checks capabilities, and turns exceptions into spec errors.
 You write the handlers.
@@ -241,3 +241,29 @@ Registry arithmetic is126 plugin +3 host =129 contracts. Verified support remain
 App116/nativeTelegram96 of125, API1.8/schema15. No Native capability, Host/Core
 ownership, App or UI behavior is activated. See
 [ADR0069](../../docs/adr/0069-original-group-creation.md).
+
+API1.10 adds the pure `group.preview_join_by_link` read and literal boolean
+`group.join_by_link.preview`. Both SDKs require exactly `account_id`/`link` and
+exactly six result fields: `chat_id`, `title`, `about`, `kind`, `state`, `can_join`,
+including required explicit nulls. Supported `eligible`/`already_member` rows
+require a canonical marked PeerChannel ID, safe nonblank title, observed safe
+about (empty allowed), and `supergroup`; only eligible has `can_join=true`.
+Unavailable requires false and null ID/kind, with safe observed title/about or null.
+
+`group_join` provides strict raw preview/profile envelopes, exact literal invite
+validation, a separate `GroupJoinByLinkProfileResult` requiring `chat_id` and
+`pending=false`, and fixed-message closed refusal syntax. `match_refusal_error`
+and `match_refusal_response` accept raw/dict/typed syntax and return no private
+runtime authority. Optional `errors.GroupJoinDetail` and
+`PluginError.group_join_detail()` are syntax only. Original Host/Native request,
+owner, sender and actual settlement checks remain independently mandatory.
+Frozen `group.join_by_link` still allows absent/null `chat_id` and boolean pending;
+all preexisting DTOs, registry rows and globally open errors retain their meaning.
+Input is exact ASCII `https://t.me/+HASH` or `https://t.me/joinchat/HASH` (at most
+2048 bytes); helpers never trim, normalize, decode, fetch or join.
+
+Registry arithmetic is127 plugin +3 host =130 contracts, never verified support.
+This source foundation activates no Native capability, Host settlement, App
+adoption or UI flow. Database-schema15 and published acceptance counts stay put;
+coherent cloud and runtime verification remain pending. See
+[ADR0070](../../docs/adr/0070-original-group-join-by-link.md).

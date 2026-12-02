@@ -1,4 +1,4 @@
-//! Rust SDK for Contact Hub plugins (plugin API v1.9.0, `docs/plugin-api.md`).
+//! Rust SDK for Contact Hub plugins (plugin API v1.10.0, `docs/plugin-api.md`).
 //!
 //! A plugin is a child process speaking NDJSON JSON-RPC 2.0 on stdio. This crate does the
 //! protocol work so the author only writes platform code:
@@ -67,6 +67,15 @@
 //! activation or verified support count follows from this foundation.
 //!
 //! Runtime: tokio (ADR 0001). See `examples/echo.rs` for a complete minimal plugin.
+
+//! API1.10 adds only pure `group.preview_join_by_link`, its literal boolean
+//! capability, required-null six-field preview, and optional join refusal syntax.
+//! Raw preview admission/result validation precedes generic Value decoding; the
+//! globally open final join DTO remains frozen. `ch_protocol::group_join` exposes
+//! separate strict final-profile codecs and fixed-message refusal matchers.
+//! Serializable DTOs grant no attempt ownership, Native proof, original response
+//! correlation or actual settlement authority. Registry arithmetic is 127 plugin
+//! plus 3 host contracts; cloud/runtime acceptance and consumer work remain pending.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

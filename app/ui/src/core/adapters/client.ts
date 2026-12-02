@@ -1,3 +1,4 @@
+import { groupJoinMethods,validGroupJoinParams,validGroupJoinReview,validJoinedGroup,groupJoinUnknown,decodeGroupJoinRefusal,isGroupJoinRefusal,type GroupJoinMethod } from "../groupJoin";
 import { closed,isGroupCreateRefusal,groupCreateMethods,validGroupCreateParams,validGroupCreateChoices,validGroupCreateReview,validCreatedGroup,groupCreateUnknown,decodeGroupCreateRefusal,type GroupCreateMethod } from "../groupCreate";
 import { validPhotoUploadFailure,photoUploadMethods,registerPhotoWrapper,validPhotoUploadParams,validPhotoSelection,validPhotoUploadView,validPhotoChunk,type PhotoUploadMethod } from "../groupPhotoUpload";
 import { validGroupPhoto,validPhotoParams } from "../groupPhoto";
@@ -64,9 +65,9 @@ function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite
   throw { ...failure("unavailable"), ...(mutation ? { outcomeUnknown: true, ...(nonreplayable ? { retrySafe: false } : {}) } : {}) };
 }
 
-const nonreplayableMetadata = new Set<keyof CoreOperations>(["createGroup", "uploadGroupPhoto", "removeGroupPhoto", "setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
+const nonreplayableMetadata = new Set<keyof CoreOperations>(["joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 const nonreplayable = (name:keyof CoreOperations)=>name==="answerGroupJoinRequest"||name==="setGroupMemberAdmin"||name==="setGroupMemberBan"||name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
-const messageMutations = new Set<keyof CoreOperations>(["createGroup", "uploadGroupPhoto", "removeGroupPhoto", "answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
+const messageMutations = new Set<keyof CoreOperations>(["joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
   "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
   "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 
@@ -74,6 +75,20 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   const photoWrapperOwner={};
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
+      if(groupJoinMethods.includes(name as GroupJoinMethod)){
+        const operation=name as GroupJoinMethod;
+        if(!validGroupJoinParams(operation,params))throw {...failure("invalid_request"),retrySafe:false};
+        const input=Object.freeze(structuredClone(params)) as unknown as {accountId:string};
+        let reply:unknown;
+        try{reply=await send({method:name,params:input} as CoreRequest);}catch{throw name==="joinGroupByLink"?groupJoinUnknown():{...failure("unavailable"),retrySafe:false};}
+        try{
+          if(name==="joinGroupByLink"){
+            const refused=decodeGroupJoinRefusal(reply);if(refused)throw refused;
+            if(!closed(reply,["ok","value"])||reply.ok!==true||!validJoinedGroup(reply.value,input.accountId))throw groupJoinUnknown();
+          }else if(!closed(reply,["ok","value"])||reply.ok!==true||(name==="reviewGroupJoin"?!validGroupJoinReview(reply.value,input.accountId):!validJoinedGroup(reply.value,input.accountId,true)))throw {...failure("unavailable"),retrySafe:false};
+          return structuredClone(reply.value) as Awaited<ReturnType<CoreOperations[K]>>;
+        }catch(cause){if(name==="joinGroupByLink")throw isGroupJoinRefusal(cause)?cause:groupJoinUnknown();throw {...failure("unavailable"),retrySafe:false};}
+      }
       if(groupCreateMethods.includes(name as GroupCreateMethod)){
         const operation=name as GroupCreateMethod;
         if(!validGroupCreateParams(operation,params))throw {...failure("invalid_request"),retrySafe:false};
@@ -200,6 +215,9 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     setGroupPermissions: method("setGroupPermissions"),
     readGroupInviteLink: method("readGroupInviteLink"),
     useGroupInviteLink: method("useGroupInviteLink"),
+    reviewGroupJoin: method("reviewGroupJoin"),
+    joinGroupByLink: method("joinGroupByLink"),
+    openJoinedGroup: method("openJoinedGroup"),
     readGroupCreateChoices: method("readGroupCreateChoices"),
     reviewGroupCreate: method("reviewGroupCreate"),
     createGroup: method("createGroup"),

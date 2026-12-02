@@ -23,6 +23,9 @@ use super::start_scope::StartScope;
 #[cfg(target_os="linux")]
 #[path="creation_handle.rs"]
 mod creation;
+#[cfg(target_os="linux")]
+#[path="join_handle.rs"]
+mod join;
 
 /// Lifecycle methods only the host sends (§4); `call` refuses them.
 const LIFECYCLE: &[&str] = &[

@@ -1,6 +1,6 @@
 //! Same production socket dispatch source used by the dev binary and isolated
-//! App regression tests. Cancellation vetoes creation adoption, never actual work.
-use super::{Invalidation, valid_group_create_transport_frame, valid_group_photo_transport_frame};
+//! App regression tests. Cancellation vetoes creation/join adoption, never actual work.
+use super::{Invalidation, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
 use futures_util::{SinkExt, StreamExt, stream::FuturesUnordered};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -79,17 +79,20 @@ pub(crate) async fn dispatch_frames<F: Future<Output = Value> + Send + 'static>(
                 match next {
                     Some(Ok(Message::Text(data)))=>{
                         if !valid_group_create_transport_frame(&data) {return Err(io::Error::other("Invalid group creation request").into());}
+                        if !valid_group_join_transport_frame(&data) {return Err(io::Error::other("Invalid group join request").into());}
                         let frame:Envelope=serde_json::from_str(&data)?;
                         if matches!(frame.request["method"].as_str(),Some("startGroupPhotoSelection"|"getGroupPhotoSelection"|"cancelGroupPhotoSelection"|"discardGroupPhotoSelection"|"readGroupPhotoSelection"|"previewGroupPhotoUpload"|"uploadGroupPhoto")) && !valid_group_photo_transport_frame(&data) {return Err(io::Error::other("Invalid group photo request").into());}
                         if frame.id.is_empty() || frame.id.len()>128 || active.len()>=16 || !active.insert(frame.id.clone()){break;}
-                        let mutation = matches!(frame.request["method"].as_str(), Some("enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup"));
-                        let nonretryable = matches!(frame.request["method"].as_str(), Some("setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup"));
+                        let mutation = matches!(frame.request["method"].as_str(), Some("enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
+                        let nonretryable = matches!(frame.request["method"].as_str(), Some("setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
+                        let joining=frame.request["method"]=="joinGroupByLink";
                         let creation=frame.request["method"]=="createGroup";
-                        let creation_family=matches!(frame.request["method"].as_str(),Some("readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"openCreatedGroup"));
-                        let caller=if creation_family {connection.0.child_token()}else{CancellationToken::new()};
+                        let account_family=matches!(frame.request["method"].as_str(),Some("readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"openCreatedGroup"|"reviewGroupJoin"|"joinGroupByLink"|"openJoinedGroup"));
+                        let caller=if account_family {connection.0.child_token()}else{CancellationToken::new()};
                         if let Some(task)=operations.start(dispatch(frame.request,caller)){
                             pending.push(async move {
                                 let reply=task.await.unwrap_or_else(|_| {
+                                    if joining {return json!({"ok":false,"error":{"code":"unavailable","message":"Joining may have occurred or a request may have been sent. This action is not retried.","outcomeUnknown":true,"retrySafe":false}});}
                                     if creation {return json!({"ok":false,"error":{"code":"unavailable","message":"A group may have been created. This action is not retried.","outcomeUnknown":true,"retrySafe":false}});}
                                     let mut reply = json!({"ok":false,"error":{"code":"internal","message":"The operation could not be completed."}});
                                     if mutation { reply["error"]["outcomeUnknown"] = json!(true); }

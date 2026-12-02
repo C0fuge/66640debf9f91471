@@ -18,3 +18,5 @@ mod managed_sources;
 
 #[cfg(target_os="linux")]
 pub mod group_creation;
+#[cfg(target_os="linux")]
+pub mod group_join;

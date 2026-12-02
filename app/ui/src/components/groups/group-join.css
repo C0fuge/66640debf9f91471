@@ -1,0 +1,11 @@
+.group-join-panel,.group-join-review { position:fixed; inset:0; width:min(580px,calc(100vw - 24px)); max-width:calc(100vw - 24px); max-height:88dvh; height:fit-content; overflow:auto; margin:auto; border:1px solid var(--border); border-radius:12px; background:var(--surface); color:var(--text); font-family:inherit; }
+.group-join-review { border:2px solid var(--accent-text); }
+.group-join-literal { display:block; white-space:break-spaces; overflow-wrap:anywhere; min-width:0; max-width:100%; }
+.group-join-link { user-select:text; }
+.group-join-panel button,.group-join-review button,.group-join-panel textarea { min-height:44px; }
+.group-join-panel textarea { display:block; box-sizing:border-box; width:100%; max-width:100%; min-height:88px; resize:vertical; font:inherit; }
+.group-join-review dd { margin:4px 0 12px; }
+.group-join-review dt { color:var(--muted); }
+.group-join-review .group-new-intent { display:flex; gap:8px; align-items:flex-start; min-height:44px; }
+.group-join-entry { min-height:44px; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+@media (max-width:600px) { .group-join-review button { display:block; width:100%; max-width:100%; margin-right:0; } }

@@ -216,6 +216,13 @@ class Connection:
             return
         try:
             text = line.decode("utf-8")
+            from .group_join import preview_request_admission as join_preview_admission
+            join = join_preview_admission(text)
+            if join is not None and not join[1]:
+                rid = join[0]
+                await self._respond(rid if _valid_id(rid) else None,
+                                    error=PluginError("invalid join preview params", code="INVALID_PARAMS"))
+                return
             from .group_create import preview_request_admission
             create = preview_request_admission(text)
             if create is not None and not create[1]:
@@ -330,6 +337,10 @@ class Connection:
                 ctx._timeout = tm
                 ctx.extend_deadline()
                 result = await self._on_request(ctx)
+            if ctx.method == "group.preview_join_by_link":
+                from .group_join import decode_json
+                from .types import GroupPreviewJoinByLinkResult
+                decode_json(GroupPreviewJoinByLinkResult, json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
             if ctx.method == "group.preview_create":
                 from .group_create import decode_json
                 from .types import GroupPreviewCreateResult

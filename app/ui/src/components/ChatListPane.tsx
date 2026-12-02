@@ -1,3 +1,4 @@
+import { GroupJoinPanel } from "./groups/GroupJoinPanel";
 import type { PrepareCreationNavigation } from "./groups/groupCreate";
 import { GroupCreatePanel } from "./groups/GroupCreatePanel";
 import { useLocale, type Locale } from "../i18n";
@@ -59,6 +60,7 @@ export function ChatListPane(props: Props) {
 
 function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, prepareOpenThread, client, account, plugin, accountName, platformName, platformColor }: Props & { accountId: string }) {
   const { t, locale, formatNumber,renderNotice } = useLocale();
+  const [joinOpen,setJoinOpen]=useState(false),joinOpener=useRef<HTMLButtonElement|null>(null);
   const [creationOpen,setCreationOpen]=useState(false),creationOpener=useRef<HTMLButtonElement|null>(null);
   const [manualOpen,setManualOpen]=useState(false),manualOpener=useRef<HTMLButtonElement|null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -110,6 +112,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
   return <section className="chat-pane" aria-label={t("Chats")}>
     <header className="chats-heading">
       <h1>{t("Chats")}</h1>
+      {account&&plugin&&prepareOpenThread&&<button className="group-join-entry" type="button" aria-haspopup="dialog" onClick={event=>{joinOpener.current=event.currentTarget;setJoinOpen(true);}}>{t("Join by invite link")}</button>}
       {account&&plugin&&prepareOpenThread&&<button className="group-create-entry" type="button" aria-haspopup="dialog" onClick={event=>{creationOpener.current=event.currentTarget;setCreationOpen(true);}}>{t("New group")}</button>}
       <div className="account-caption"><span>{accountName || accountId}</span>{platformName && platformName !== accountName && <span className="platform-name">{platformName}</span>}</div>
       <div className="chat-search">
@@ -182,6 +185,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
         })}
       </ul>
     </div>
+    {joinOpen&&account&&plugin&&prepareOpenThread&&<GroupJoinPanel key={account.accountId} client={client} account={account} plugin={plugin} prepareOpenThread={prepareOpenThread} close={()=>{setJoinOpen(false);joinOpener.current?.focus();}}/>}
     {creationOpen&&account&&plugin&&prepareOpenThread&&<GroupCreatePanel client={client} account={account} plugin={plugin} prepareOpenThread={prepareOpenThread} close={()=>{setCreationOpen(false);creationOpener.current?.focus();}}/>}
     {manualOpen&&account&&plugin&&<ManualFoldersPanel client={client} account={account} plugin={plugin} close={()=>{setManualOpen(false);manualOpener.current?.focus();}}/>}
     {target && plugin && account && !error && <ChatFlagsPanel key={target.thread.chatId} client={client} row={target}

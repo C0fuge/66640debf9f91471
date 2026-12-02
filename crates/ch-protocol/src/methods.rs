@@ -1,4 +1,4 @@
-//! Types generated once from `schemas/methods/*.json` (API v1.9.0). The schemas are the contract; the
+//! Types generated once from `schemas/methods/*.json` (API v1.10.0). The schemas are the contract; the
 //! tests in `tests/` keep these types in step with them. `str_enum!` enums keep unknown values
 //! as `Unknown(String)` (spec §18).
 #![allow(clippy::struct_excessive_bools, missing_docs, unused_imports)]
@@ -1913,3 +1913,6 @@ pub use crate::group_photo::{GroupPhotoSource, GroupPreviewPhotoParams, GroupPre
 
 // API1.9 additive closed preview; frozen group.create remains unchanged.
 pub use crate::group_create::{GroupPreviewCreateParams, GroupPreviewCreateResult};
+
+// API1.10 additive closed preview; frozen group.join_by_link DTOs remain unchanged.
+pub use crate::group_join::{GroupPreviewJoinByLinkParams, GroupPreviewJoinByLinkResult};

@@ -1,7 +1,7 @@
 //! Transient permanent invite links; original authority and actual settings lane.
 use super::*;
 use super::group_metadata::{Original,bounded,scope,definite};
-use futures_util::FutureExt;
+use futures_util::{FutureExt, StreamExt};
 use std::panic::AssertUnwindSafe;
 
 /// Conservative raw ASCII subset; preserve bytes and never navigate to validate.
@@ -69,7 +69,13 @@ impl Service {
             state.invite.insert(id.clone(),Proof {original:job.original.clone(),observed:obs.as_ref().ok_or(Failure::Internal)?.clone(),expires:job.expires});Some(id)
         }else{None};
         let issued=context.is_some();
-        if issued&&!state.invite_cleaner {
+        if issued {self.start_invite_cleaner(&mut state,core);}else{self.invite_wake.notify_one();}
+        let value=json!({"thread":job.original.target.thread,"context":context,"title":obs.as_ref().and_then(|o|o.title.as_ref()),"kind":obs.as_ref().map(|o|&o.kind),"link":obs.as_ref().and_then(|o|o.link.as_ref()),"canReuse":issued,"canRotate":issued});
+        bounded(&value,128*1024)?;Ok(value)
+    }
+    // Both secret-bearing proof families share one tracked service task.
+    pub(super) fn start_invite_cleaner(self:&Arc<Self>,state:&mut State,core:&Arc<Core>) {
+        if !state.invite_cleaner {
             state.invite_cleaner=true;
             let service=Arc::downgrade(self);let current=core.clone();let changes=core.subscribe();
             let cancel=CancellationToken::new();let worker_cancel=cancel.clone();
@@ -77,8 +83,6 @@ impl Service {
             state.tasks.push(Task {cancel,handle});
         }
         self.invite_wake.notify_one();
-        let value=json!({"thread":job.original.target.thread,"context":context,"title":obs.as_ref().and_then(|o|o.title.as_ref()),"kind":obs.as_ref().map(|o|&o.kind),"link":obs.as_ref().and_then(|o|o.link.as_ref()),"canReuse":issued,"canRotate":issued});
-        bounded(&value,128*1024)?;Ok(value)
     }
 }
 // One bounded, tracked cleanup task per service, never a timer per proof. No URL
@@ -86,16 +90,24 @@ impl Service {
 async fn expire_proofs(service:std::sync::Weak<Service>,core:Arc<Core>,mut changes:tokio::sync::broadcast::Receiver<ch_core::runtime::CoreChange>,cancel:CancellationToken) {
     loop {
         let Some(current)=service.upgrade() else {return;};
-        let expires={
+        let (expires,revocations)={
             let mut state=current.state();
             state.invite.retain(|_,proof|proof.retained()&&proof.original.live(&core).is_ok());
-            if state.closed||state.invite.is_empty() {state.invite_cleaner=false;return;}
-            state.invite.values().map(|proof|proof.expires).min().expect("nonempty invite proofs")
+            state.join_reviews.retain(|_,proof|proof.live(&core));
+            if state.closed||(state.invite.is_empty()&&state.join_reviews.is_empty()) {state.invite_cleaner=false;return;}
+            let watches:Vec<_>=state.join_reviews.values().map(|proof|proof.cleanup_watch()).collect();
+            let expires=state.invite.values().map(|proof|proof.expires).chain(watches.iter().map(|(expires,_)|*expires)).min().expect("nonempty secret proofs");
+            let revocations:futures_util::stream::FuturesUnordered<_>=watches.into_iter().flat_map(|(_,tokens)|tokens).map(|token|token.cancelled_owned()).collect();
+            (expires,revocations)
         };
         let wake=current.invite_wake.clone();drop(current);
         tokio::select! {biased;
             _=cancel.cancelled()=>return,
             _=tokio::time::sleep_until(tokio::time::Instant::from_std(expires))=>{},
+            _=async move {
+                let mut revocations=revocations;
+                if revocations.next().await.is_none() {std::future::pending::<()>().await;}
+            }=>{},
             _=wake.notified()=>{},
             change=changes.recv()=>{if matches!(change,Err(tokio::sync::broadcast::error::RecvError::Closed)) {return;}},
         }

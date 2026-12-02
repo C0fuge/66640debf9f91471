@@ -3,6 +3,27 @@ import type { MessageCatalog } from "./types";
 // Combined notices enumerate the controlled failure + recovery suffixes, so a
 // previously stored notice changes language without parsing native payloads.
 export const featureMessages = {
+  "Join by invite link": {en:"Join by invite link",ru:"Вступить по приглашению"},
+  "Private invitation link": {en:"Private invitation link",ru:"Закрытая ссылка-приглашение"},
+  "Enter one exact private invitation link. It is cleared when this form closes or refreshes.": {en:"Enter one exact private invitation link. It is cleared when this form closes or refreshes.",ru:"Введите одну точную закрытую ссылку-приглашение. Она удаляется при закрытии или обновлении формы."},
+  "Joining is unavailable for this account or connection.": {en:"Joining is unavailable for this account or connection.",ru:"Вступление недоступно для этого аккаунта или подключения."},
+  "Could not watch joining. Reopen this form.": {en:"Could not watch joining. Reopen this form.",ru:"Не удалось отслеживать вступление. Откройте форму заново."},
+  "Reading invitation details…": {en:"Reading invitation details…",ru:"Получение сведений о приглашении…"},
+  "Review invitation": {en:"Review invitation",ru:"Проверить приглашение"},
+  "Clear invitation": {en:"Clear invitation",ru:"Очистить приглашение"},
+  "Group joining history": {en:"Group joining history",ru:"История вступления в группы"},
+  "Join group": {en:"Join group",ru:"Вступить в группу"},
+  "One group join is pending. This action is not retried.": {en:"One group join is pending. This action is not retried.",ru:"Одна попытка вступления ещё выполняется. Это действие не повторяется."},
+  "Telegram may require approval. A sent request does not mean you have joined.": {en:"Telegram may require approval. A sent request does not mean you have joined.",ru:"Telegram может потребовать одобрение. Отправленная заявка не означает вступление."},
+  "Membership or a request may already exist. The earlier outcome stays unknown.": {en:"Membership or a request may already exist. The earlier outcome stays unknown.",ru:"Участие или заявка уже могут существовать. Результат прежней попытки остаётся неизвестным."},
+  "You are already a member. No join was sent.": {en:"You are already a member. No join was sent.",ru:"Вы уже участник. Команда вступления не отправлялась."},
+  "This invitation cannot be used here.": {en:"This invitation cannot be used here.",ru:"Это приглашение нельзя использовать здесь."},
+  "Could not review this invitation. Enter the link and review again.": {en:"Could not review this invitation. Enter the link and review again.",ru:"Не удалось проверить приглашение. Введите ссылку и выполните проверку заново."},
+  "Telegram acknowledged joining; a fresh check confirmed membership.": {en:"Telegram acknowledged joining; a fresh check confirmed membership.",ru:"Telegram подтвердил вступление; новая проверка подтвердила участие."},
+  "Joining is acknowledged. This saved group cannot be opened in the current connection.": {en:"Joining is acknowledged. This saved group cannot be opened in the current connection.",ru:"Вступление подтверждено. Не удалось открыть сохранённую группу в текущем подключении."},
+  "Joining may have occurred or a request may have been sent. This action is not retried.": {en:"Joining may have occurred or a request may have been sent. This action is not retried.",ru:"Возможно, вы вступили или была отправлена заявка. Действие не повторяется."},
+  "This action did not join the group.": {en:"This action did not join the group.",ru:"Эта попытка не привела к вступлению в группу."},
+
   "New group": {en:"New group",ru:"Новая группа"},
   "Choose one contact": {en:"Choose one contact",ru:"Выберите один контакт"},
   "Filter contacts": {en:"Filter contacts",ru:"Фильтр контактов"},

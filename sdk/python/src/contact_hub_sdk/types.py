@@ -153,6 +153,8 @@ __all__ = [
     'GroupPhotoSource',
     'GroupPreviewCreateParams',
     'GroupPreviewCreateResult',
+    'GroupPreviewJoinByLinkParams',
+    'GroupPreviewJoinByLinkResult',
     'GroupPreviewPhotoParams',
     'GroupPreviewPhotoResult',
     'GroupSetPermissionsParams',
@@ -1983,6 +1985,34 @@ class ScheduledEditParams:
     text: str | None = None
     entities: list[Entity] | None = None
     schedule_at: datetime | None = None
+
+
+@dataclass(kw_only=True, slots=True)
+class GroupPreviewJoinByLinkParams:
+    """API1.10 pure literal invite input. Validity grants no join authority."""
+
+    __wire_strict__ = True
+
+    __wire_group_join__ = True
+
+    account_id: str
+    link: str
+
+
+@dataclass(kw_only=True, slots=True)
+class GroupPreviewJoinByLinkResult:
+    """Pure observations only; all six fields, including nulls, are required. No runtime proof or settlement."""
+
+    __wire_strict__ = True
+
+    __wire_group_join__ = True
+
+    chat_id: str | None = field(metadata={"wire_null": True})
+    title: str | None = field(metadata={"wire_null": True})
+    about: str | None = field(metadata={"wire_null": True})
+    kind: Literal['supergroup'] | None = field(metadata={"wire_null": True})
+    state: Literal['eligible', 'already_member', 'unavailable']
+    can_join: bool
 
 
 @dataclass(kw_only=True, slots=True)

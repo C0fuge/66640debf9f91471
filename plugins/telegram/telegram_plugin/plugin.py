@@ -4,7 +4,7 @@ import copy
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, bot_replies, chat_flags, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, bot_replies, chat_flags, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, group_join, group_join_boundary, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -12,7 +12,7 @@ from .session import disconnect, make_client, options, platform_errors, session_
 
 
 class TelegramPlugin(Plugin):
-    api_version = "1.9.0"
+    api_version = "1.10.0"
     capabilities = {
         "chat.get": True, "chat.flags": True, "chat.pin": True, "chat.mark_unread": True, "chat.archive": True,
         "chat.mute": True, "auto_delete": True,
@@ -51,6 +51,7 @@ class TelegramPlugin(Plugin):
 
     async def on_initialize(self, params):
         group_create.initialize(self, params)
+        group_join.initialize(self, params)
         # Effective per-instance gates, not a presentation-only override. Older
         # actual cores cannot enter native matching handlers through dispatch.
         self.capabilities = {key: value for key, value in self.capabilities.items()
@@ -59,6 +60,12 @@ class TelegramPlugin(Plugin):
             self._photo_boundary = group_photo_upload_wire.Boundary(self._conn)
         if self._conn is not None and not hasattr(self, "_create_boundary"):
             self._create_boundary = group_create_wire.Boundary(self._conn, self)
+        if self._conn is not None and not hasattr(self, "_group_join_boundary"):
+            self._group_join_boundary = group_join_boundary.Boundary(self._conn, self)
+        for key in ("group.join_by_link", "group.join_by_link.preview"):
+            self.capabilities.pop(key, None)
+        if group_join.supported(self, advertising=True):
+            self.capabilities.update({"group.join_by_link": True, "group.join_by_link.preview": True})
         for key in ("group.create", "group.create.preview"):
             self.capabilities.pop(key, None)
         if group_create.supported(self, advertising=True):
@@ -88,6 +95,22 @@ class TelegramPlugin(Plugin):
             self.capabilities.update({"folders": True, "folders.matching": True, "folders.manage": True, "folders.edit": True})
 
     async def _on_request(self, ctx):
+        if ctx.method in (group_join.PREVIEW, group_join.METHOD):
+            try:
+                group_join_boundary.params(ctx.raw_params)
+                return await super()._on_request(ctx)
+            except BaseException as exc:
+                # Includes SDK capability/account admission BEFORE invoke. A
+                # later capability restoration can never resurrect this proof.
+                aid = ctx.raw_params.get("account_id") if type(ctx.raw_params) is dict else None
+                group_join_boundary.revoke(self, aid if type(aid) is str else None, siblings=True)
+                if isinstance(exc, rpc.PluginError):
+                    # Only actual settled job errors can contain private detail.
+                    raise
+                raise rpc.Unavailable("The original invitation action is unavailable.") from None
+        if ctx.method in chat_flags.AUTHORITY_METHODS:
+            aid = ctx.raw_params.get("account_id") if type(ctx.raw_params) is dict else None
+            group_join_boundary.revoke(self, aid if type(aid) is str else None)
         if ctx.method in (group_create.PREVIEW, group_create.METHOD):
             try:
                 group_create_wire.params(ctx.raw_params, ctx.method)
@@ -382,6 +405,14 @@ class TelegramPlugin(Plugin):
     @method("stickers.clip")
     async def sticker_clip(self, account, params):
         return await sticker_clips.invoke(self, account, self.ready(account), params)
+
+    @method("group.preview_join_by_link")
+    async def preview_group_join(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, group_join.PREVIEW)
+
+    @method("group.join_by_link")
+    async def join_group_by_link(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, group_join.METHOD)
 
     @method("group.preview_create")
     async def group_preview_create(self, account, params):
@@ -729,3 +760,7 @@ class TelegramPlugin(Plugin):
     @method("messages.translate")
     async def translate_message(self, account, params):
         return await message_extras.invoke(self, account, self.ready(account), params, "messages.translate")
+
+
+# Freeze the actual original implementations after class construction.
+group_join.bind_handlers(TelegramPlugin)

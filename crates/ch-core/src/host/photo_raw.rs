@@ -77,6 +77,19 @@ pub(super) fn members(raw: &[u8]) -> Option<Vec<(String, &[u8])>> {
     Some(out)
 }
 
+/// Correlation scan only, never valid wire identity. Malformed numeric and
+/// boolean aliases must revoke every actual owner they could name before map
+/// decoding; strict envelopes still require a positive integer wire ID.
+pub(super) fn id_candidate(raw: &[u8]) -> Option<i64> {
+    if let Ok(id)=serde_json::from_slice::<i64>(raw) {return Some(id);}
+    if let Ok(value)=serde_json::from_slice::<bool>(raw) {return Some(i64::from(value));}
+    let value=serde_json::from_slice::<serde_json::Number>(raw).ok()?;
+    let number=value.as_f64()?;
+    if !number.is_finite() || number.fract()!=0.0 {return None;}
+    let integer=number as i128;
+    (integer>=i128::from(i64::MIN) && integer<=i128::from(i64::MAX)).then_some(integer as i64)
+}
+
 /// Phase belongs to the actual original record, including after Pending removal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Phase {

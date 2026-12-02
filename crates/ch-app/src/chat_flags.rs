@@ -179,6 +179,8 @@ struct State {
     creation_choices:BTreeMap<String,group_create::Choice>,
     creation_reviews:BTreeMap<String,group_create::Proof>,
     creation_receipts:BTreeMap<String,group_create::Receipt>,
+    join_reviews:BTreeMap<String,group_join::Proof>,
+    join_receipts:BTreeMap<String,group_join::Receipt>,
     invite_cleaner:bool,
     accounts:BTreeSet<String>,
     tasks: Vec<Task>,
@@ -194,9 +196,11 @@ impl State {
         #[cfg(not(target_os="linux"))] {let _=id;false}
     }
 
-    fn group_proof_count(&self)->usize {self.creation_choices.len()+self.creation_reviews.len()+self.creation_receipts.len()+self.photo_extra_count()+self.metadata.len()+self.photo.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()+self.join_requests.len()}
-    fn group_token_exists(&self,id:&str)->bool {self.creation_choices.contains_key(id)||self.creation_reviews.contains_key(id)||self.creation_receipts.contains_key(id)||self.creation_receipts.values().any(|r|r.open_context==id)||self.photo_extra_token(id)||self.metadata.contains_key(id)||self.photo.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)||self.join_requests.contains_key(id)}
+    fn group_proof_count(&self)->usize {self.join_reviews.len()+self.join_receipts.len()+self.creation_choices.len()+self.creation_reviews.len()+self.creation_receipts.len()+self.photo_extra_count()+self.metadata.len()+self.photo.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()+self.join_requests.len()}
+    fn group_token_exists(&self,id:&str)->bool {self.join_reviews.contains_key(id)||self.join_receipts.contains_key(id)||self.join_receipts.values().any(|r|r.open_context==id)||self.creation_choices.contains_key(id)||self.creation_reviews.contains_key(id)||self.creation_receipts.contains_key(id)||self.creation_receipts.values().any(|r|r.open_context==id)||self.photo_extra_token(id)||self.metadata.contains_key(id)||self.photo.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)||self.join_requests.contains_key(id)}
     fn prune_group_proofs(&mut self) {
+        self.join_reviews.retain(|_,p|p.retained());
+        self.join_receipts.retain(|_,r|r.retained());
         self.creation_choices.retain(|_,p|p.retained());
         self.creation_reviews.retain(|_,p|p.retained());
         self.creation_receipts.retain(|_,r|r.retained());
@@ -226,6 +230,8 @@ pub(crate) struct Service {
     after_reply: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     creation_adopt: Mutex<Option<Arc<dyn Fn()->bool+Send+Sync>>>,
+    #[cfg(test)]
+    join_adopt: Mutex<Option<Arc<dyn Fn()->bool+Send+Sync>>>,
 }
 
 struct AccountGuard {service:Arc<Service>,account:String}
@@ -249,6 +255,8 @@ impl Service {
             after_reply: Mutex::default(),
             #[cfg(test)]
             creation_adopt: Mutex::default(),
+            #[cfg(test)]
+            join_adopt: Mutex::default(),
         })
     }
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -259,6 +267,8 @@ impl Service {
         s.closed = true;
         s.proofs.clear();
         s.metadata.clear();
+        s.join_reviews.clear();
+        for r in s.join_receipts.values_mut() {r.revoke();}
         s.creation_choices.clear();
         s.creation_reviews.clear();
         for r in s.creation_receipts.values_mut() {r.revoke();}
@@ -288,10 +298,12 @@ impl Service {
         if state.closed {return Err(Failure::Unavailable);}
         if state.accounts.contains(account) {return Err(Failure::Conflict);}
         let value=match admit(&mut state) {Ok(value)=>value,Err(error)=> {
+            state.join_reviews.retain(|_,p|p.account()!=account);
             state.creation_choices.retain(|_,p|p.account()!=account);
             state.creation_reviews.retain(|_,p|p.account()!=account);
             return Err(error);
         }};
+        state.join_reviews.retain(|_,p|p.account()!=account);
         state.creation_choices.retain(|_,p|p.account()!=account);
         state.creation_reviews.retain(|_,p|p.account()!=account);
         state.metadata.retain(|_,proof|proof.account()!=account);
@@ -311,11 +323,13 @@ impl Service {
     }
     pub(crate) fn invalidate_creation_account(&self,account:&str) {
         let mut state=self.state();
+        state.join_reviews.retain(|_,p|p.account()!=account);
         state.creation_choices.retain(|_,p|p.account()!=account);
         state.creation_reviews.retain(|_,p|p.account()!=account);
     }
     pub(crate) fn invalidate_group_account(&self,account:&str) {
         let mut state=self.state();
+        state.join_reviews.retain(|_,p|p.account()!=account);
         state.creation_choices.retain(|_,p|p.account()!=account);state.creation_reviews.retain(|_,p|p.account()!=account);
         state.proofs.retain(|_,p|p.target.thread.account_id!=account);
         state.metadata.retain(|_,p|p.account()!=account);state.photo.retain(|_,p|p.account()!=account);
@@ -629,3 +643,6 @@ pub(crate) use group_join_requests::Operation as GroupJoinRequestOperation;
 
 #[path="group_create.rs"]
 pub(crate) mod group_create;
+
+#[path="group_join.rs"]
+pub(crate) mod group_join;

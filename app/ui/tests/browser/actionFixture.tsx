@@ -1,3 +1,4 @@
+import { groupJoinFixture } from "./groupJoinFixture";
 import { groupCreateFixture } from "./groupCreateFixture";
 import { groupPhotoUploadFixture } from "./groupPhotoUploadFixture";
 import { groupPhotoFixture } from "./groupPhotoFixture";
@@ -41,6 +42,7 @@ const groupMemberInvite = groupMemberInviteFixture(plugin,listeners);
 const groupPermissions = groupPermissionsFixture(plugin,listeners);
 const groupInviteLink = groupInviteLinkFixture(plugin,listeners);
 const creation=groupCreateFixture(plugin,listeners);
+const joining=groupJoinFixture(plugin,listeners);
 const groupPhoto=groupPhotoFixture(plugin,listeners);
 const photoUpload=groupPhotoUploadFixture(plugin,listeners);
 const groupSlowMode = groupSlowModeFixture(plugin,listeners);
@@ -404,6 +406,7 @@ const client: CoreClient = {
   ...groupPermissions.methods,
   ...groupInviteLink.methods,
   ...creation.methods,
+  ...joining.methods,
   ...groupPhoto.methods,
   ...photoUpload.methods,
   ...groupSlowMode.methods,
@@ -846,7 +849,7 @@ const client: CoreClient = {
     listeners.add(listener); return () => { listeners.delete(listener); };
   },
   inventory: async () => {const value=structuredClone({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts:accountsVisible?accounts:[] });if(stickerPreviewsEnabled)thumbnailInventories.add(value.plugins[0]);return value;},
-  listChats: async ({ accountId }) => creation.listRows(accountId,foldersEnabled?folderRows(accountId):[chat(accountId)]),
+  listChats: async ({ accountId }) => joining.listRows(accountId,await creation.listRows(accountId,foldersEnabled?folderRows(accountId):[chat(accountId)])),
   history: async params => {
     const {thread}=params;
     if(cachedSearchEnabled)cachedHistoryCalls.push(structuredClone({method:"history",params}));
@@ -1004,6 +1007,8 @@ Object.assign(window, { actionFixture: {
   ...groupPermissions.controls,
   ...groupInviteLink.controls,
   ...creation.controls,
+  ...joining.controls,
+  groupJoinHistory(){return groupActionLedger(client).joiningReceipts.map(row=>({...row}));},
   groupCreateHistory(){return groupActionLedger(client).creationReceipts.map(row=>({...row}));},
   ...groupPhoto.controls,
   ...photoUpload.controls,

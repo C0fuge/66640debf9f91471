@@ -77,11 +77,44 @@
       },
       "additionalProperties": false
     },
+    "GroupJoinDetail": {
+      "description": "Optional API1.10 pure join refusal syntax; no ownership or settlement authority.",
+      "type": "object",
+      "required": [
+        "version",
+        "outcome",
+        "basis",
+        "retry_safe"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "outcome": {
+          "type": "string",
+          "const": "not_performed"
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "not_dispatched",
+            "telegram_rejected"
+          ]
+        },
+        "retry_safe": {
+          "type": "boolean",
+          "const": false
+        }
+      },
+      "additionalProperties": false
+    },
     "ErrorData": {
       "type": "object",
       "required": ["code"],
       "properties": {
         "code": { "$ref": "#/$defs/ErrorCode" },
+        "group_join": { "$ref": "#/$defs/GroupJoinDetail" },
         "group_create": { "$ref": "#/$defs/GroupCreateDetail" },
         "group_photo_upload": { "$ref": "#/$defs/GroupPhotoUploadDetail" },
         "seconds": {

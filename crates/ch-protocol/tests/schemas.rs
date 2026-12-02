@@ -557,7 +557,7 @@ fn capability_keys_match_schema() {
         .filter(|(_, definition)| definition["type"] == "boolean")
         .map(|(key, _)| key.as_str())
         .collect();
-    assert_eq!(boolean_only, ["group.create.preview", "join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"]);
+    assert_eq!(boolean_only, ["group.create.preview", "group.join_by_link.preview", "join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"]);
     let parameterised: Vec<&str> = properties
         .iter()
         .filter(|(_, definition)| definition["type"] != "boolean")
@@ -568,7 +568,7 @@ fn capability_keys_match_schema() {
         .map(|(k, _)| *k)
         .collect();
     assert_eq!(parameterised, ours);
-    for key in ["group.create.preview", "join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"] {
+    for key in ["group.create.preview", "group.join_by_link.preview", "join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"] {
         assert!(!ours.contains(&key));
     }
     // Existing flags accept true; API1.8 upload requires its exact closed object.
@@ -1119,4 +1119,22 @@ fn group_creation_preview_schema_has_closed_required_nulls_and_boolean_capabilit
     // The Native four-key subset does not narrow the platform-neutral frozen schema.
     let old = schemas.validator("methods/groups.json#/$defs/group.create.params");
     assert!(old.is_valid(&json!({"account_id":"a","title":"Study","user_ids":[],"kind":null,"about":null,"extra":true})));
+}
+
+#[test]
+fn group_join_preview_schema_required_nulls_matrix_and_literal_boolean() {
+    let schemas = Schemas::load();
+    let p=schemas.validator("methods/groups.json#/$defs/group.preview_join_by_link.params");
+    let r=schemas.validator("methods/groups.json#/$defs/group.preview_join_by_link.result");
+    let d=schemas.validator("errors.json#/$defs/GroupJoinDetail");
+    let good=json!({"account_id":"synthetic","link":"https://t.me/+Synthetic_42-"});assert!(p.is_valid(&good));
+    for link in ["https://t.me/+A\n","https://t.me/+A?x","https://t.me/+","https://t.me/+%41"," https://t.me/+A"] {let mut bad=good.clone();bad["link"]=json!(link);assert!(!p.is_valid(&bad));}
+    let concrete=json!({"chat_id":"-1000000000042","title":"Synthetic","about":"","kind":"supergroup","state":"eligible","can_join":true});assert!(r.is_valid(&concrete));
+    let mut already=concrete.clone();already["state"]=json!("already_member");already["can_join"]=json!(false);assert!(r.is_valid(&already));
+    let unavailable=json!({"chat_id":null,"title":null,"about":null,"kind":null,"state":"unavailable","can_join":false});assert!(r.is_valid(&unavailable));
+    for title in [Value::Null,json!("Observed"),json!("")] {for about in [Value::Null,json!("Observed"),json!("")] {let mut v=unavailable.clone();v["title"]=title.clone();v["about"]=about;assert!(r.is_valid(&v));}}
+    for value in [concrete.clone(),unavailable.clone()] {for key in ["chat_id","title","about","kind","state","can_join"] {let mut bad=value.clone();bad.as_object_mut().unwrap().remove(key);assert!(!r.is_valid(&bad));}let mut bad=value;bad["extra"]=Value::Null;assert!(!r.is_valid(&bad));}
+    for (key,bad) in [("chat_id",Value::Null),("chat_id",json!("-1000000000000")),("chat_id",json!("-9223373036854775808")),("title",json!(" ")),("title",json!("a\n")),("about",Value::Null),("about",json!("\u{202e}")),("can_join",json!(false)),("state",json!("alreadyMember"))] {let mut v=concrete.clone();v[key]=bad;assert!(!r.is_valid(&v),"{key}");}
+    let detail=json!({"version":1,"outcome":"not_performed","basis":"not_dispatched","retry_safe":false});assert!(d.is_valid(&detail));let mut extra=detail;extra["proof"]=json!(true);assert!(!d.is_valid(&extra));
+    let caps=schemas.validator("capabilities.json#/$defs/Capabilities");for value in [json!(true),json!(false)] {assert!(caps.is_valid(&json!({"group.join_by_link.preview":value})));}for value in [Value::Null,json!(1),json!("true"),json!([]),json!({})] {assert!(!caps.is_valid(&json!({"group.join_by_link.preview":value})));}
 }

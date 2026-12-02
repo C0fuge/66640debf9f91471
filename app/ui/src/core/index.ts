@@ -132,6 +132,7 @@ export interface GroupMemberInviteView {thread:ThreadKey;userId:string;context:s
 export interface GroupPermissionsView {thread:ThreadKey;context:string|null;title:string|null;kind:"basicGroup"|"supergroup"|null;permissions:GroupPermissions|null;keys:string[];writableKeys:string[];canSet:boolean}
 export interface GroupInviteLinkView {thread:ThreadKey;context:string|null;title:string|null;kind:"basicGroup"|"supergroup"|"broadcast"|null;link:string|null;canReuse:boolean;canRotate:boolean}
 export interface PhotoSelection {selection:string;thread:ThreadKey;state:"choosing"|"copying"|"ready"|"cancelled"|"failed"|"claimed"|"consumed";name:string|null;size:number|null;width:number|null;height:number|null;error:string|null}
+export interface GroupJoinReview {accountId:string;context:string|null;chatId:string|null;title:string|null;about:string|null;kind:"supergroup"|null;state:"eligible"|"alreadyMember"|"unavailable";canJoin:boolean}
 export interface GroupCreateCandidate {userId:string;label:string;username:string|null}
 export interface GroupCreateChoices {accountId:string;choiceContext:string|null;items:GroupCreateCandidate[]}
 export interface GroupCreateReview {accountId:string;context:string|null;title:string;userId:string;userLabel:string|null;kind:"basicGroup"|null;autoDeleteSeconds:number|null;canCreate:boolean}
@@ -396,6 +397,7 @@ export interface CoreFailure {
   outcomeUnknown?: boolean;
   retrySafe?: false;
   reason?: "storageUnavailable";
+  groupJoin?: {version:1;outcome:"not_performed";basis:"not_dispatched"|"telegram_rejected";retrySafe:false};
   groupCreate?: {version:1;outcome:"not_created";basis:"not_dispatched"|"telegram_rejected";retrySafe:false};
   groupPhotoUpload?: {version:1;phase:"before_remote"|"upload_only";finalDispatched:false;retrySafe:false};
 }
@@ -442,6 +444,9 @@ export interface CoreOperations {
   setGroupPermissions(params:InThread&{context:string;permissions:Partial<GroupPermissions>}):Promise<null>;
   readGroupInviteLink(params:InThread):Promise<GroupInviteLinkView>;
   useGroupInviteLink(params:InThread&{context:string;revoke:boolean}):Promise<{link:string}>;
+  reviewGroupJoin(params:Account&{link:string}):Promise<GroupJoinReview>;
+  joinGroupByLink(params:Account&{context:string}):Promise<{thread:ThreadKey;openContext:string}>;
+  openJoinedGroup(params:Account&{openContext:string}):Promise<{thread:ThreadKey}>;
   readGroupCreateChoices(params:Account):Promise<GroupCreateChoices>;
   reviewGroupCreate(params:Account&{choiceContext:string;userId:string;title:string}):Promise<GroupCreateReview>;
   createGroup(params:Account&{context:string}):Promise<{thread:ThreadKey;openContext:string}>;

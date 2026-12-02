@@ -20,6 +20,8 @@
 mod local;
 #[cfg(target_os="linux")]
 pub(crate) mod created_group;
+#[cfg(target_os="linux")]
+pub(crate) mod joined_group;
 mod owned_actions;
 mod owned_metadata;
 mod owned_folders;

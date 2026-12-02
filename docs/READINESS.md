@@ -4,7 +4,38 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `13566b0`, public
+Latest verified production source: `80feadd`, public
+`6c0acec4083bd9582f04830500e4f4600256b265`,
+[Verify46946082134](https://github.com/C0fuge/66640debf9f91471/actions/runs/46946082134).
+Both required jobs passed compact evidence checks, including regular mode755
+ELF64 binaries: contact-hub 115841112 bytes and ch 22311504 bytes. All999
+committed build sources, modes and inventory matched the staged merge before
+promotion status documentation updates. UI564 / SDK562 / fake9 / MAX278 /
+Telegram4006 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
+native WebKit gates passed. Six first EN/RU desktop/375 creation form/review
+captures were inspected once. Focused virtual History rows now remain mounted
+through range changes; the wheel-away/same-control regression passed in CI.
+
+App120/nativeTelegram98/126 (28 pending), API1.9/schema15 adds explicit original
+private basic group creation for self plus one chosen existing ordinary contact.
+Choose contact, exact title, fresh inherited default auto-delete period and an
+immutable Review precede one named Create action. The existing frozen
+`group.create` stays unchanged; additive `group.preview_create` is pure.
+One original raw CreateChat, rich acknowledgement and fresh exact two-person
+roster/dialog/self/contact/default-TTL confirmation are required. No channel,
+supergroup, public group, photo, description, repair, rollback or retry is added.
+
+Only actual settled original refusal evidence can say the group was not created.
+Possible-write loss, missing invitees and post-state drift remain permanently
+unknown and nonretryable. Original Native/read/DB jobs retain shared work,
+account/thread/storage ownership until real settlement. Conditional absent-row
+ingestion uses the ordinary writer/change bus; every Open verifies the exact
+original row after ordinary navigation preparation. Pending/unknown receipts
+persist within the live client, without cold-start recovery. There is no server
+CAS, idempotency or sole-causation guarantee. Real-account behavior remains
+unverified; this closes ADR0069, not whole-app readiness.
+
+Previously verified production source: `13566b0`, public
 `34de969064111ab4e8a9e03c1098b02e4ccac87e`,
 [Verify46892902406](https://github.com/C0fuge/66640debf9f91471/actions/runs/46892902406).
 Both required jobs passed compact evidence checks, including regular mode755
@@ -16,7 +47,7 @@ integration/browser/native WebKit gates passed. Six first EN/RU desktop/375
 selected-image form/set/replacement-review captures were inspected once;
 subsequent changes affected transport, ownership and test readiness only.
 
-App116/nativeTelegram96/125 (29 pending), API1.8/schema15 adds explicit original
+The previously verified App116/nativeTelegram96/125 (29 pending), API1.8/schema15 added explicit original
 static photo set/replacement in a whole private unlinked ordinary supergroup/
 forum parent. Choose, full-image display, Review and named Set/Replace use the
 same selected immutable bytes. The supported image profile is opaque RGB8 square

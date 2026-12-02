@@ -9,14 +9,16 @@ export type GroupActionReceipt=Receipt&(PhotoIntent|JoinRequestIntent|AdminInten
 type NewReceipt=Omit<Receipt,"id">&(PhotoIntent|JoinRequestIntent|AdminIntent|{field:"title"|"about";value:string}|{field:"slowMode";seconds:number}|{field:"inviteLink";operation:"reuse"|"rotate"}|{field:"memberBan";operation:"banPermanently"|"unban";accountLabel:string;userLabel:string;permanentMeaning:true}|{field:"memberInvite";operation:"addMember";accountLabel:string;userLabel:string}|{field:"permissions";permissions:Readonly<Partial<GroupPermissions>>});
 type Draft={photoRemoval?:true;joinRequest?:Readonly<{userId:string;label:string;operation:"approve"|"decline"|null}>;memberAdmin?:Readonly<{userId:string;label:string;rights:Readonly<AdminRights>|null}>;title?:string;about?:string;slowMode?:number;permissions?:Readonly<Partial<GroupPermissions>>;memberBan?:Readonly<{userId:string;label:string;username:string|null}>;memberInvite?:Readonly<{userId:string;label:string;username:string|null}>};
 export type GroupCreationReceipt={id:number;field:"creation";accountId:string;accountLabel:string;targetLabel:string;userLabel:string;operation:"createPrivateGroup";phase:"pending"|"acknowledged"|"refused"|"unknown";notice:string};
+export type GroupJoiningReceipt={id:number;field:"joining";accountId:string;accountLabel:string;targetLabel:string;operation:"join";phase:"pending"|"acknowledged"|"refused"|"unknown";notice:string};
 const ledgers=new WeakMap<CoreClient,ReturnType<typeof createLedger>>();
 function createLedger(){
-  const entries:(GroupActionReceipt|GroupCreationReceipt)[]=[],drafts=new Map<string,Draft>(),listeners=new Set<()=>void>();let serial=0;
+  const entries:(GroupActionReceipt|GroupCreationReceipt|GroupJoiningReceipt)[]=[],drafts=new Map<string,Draft>(),listeners=new Set<()=>void>();let serial=0;
   const creationDrafts=new Map<string,{title:string;userId:string|null;userLabel:string|null}>();
-  const receipts=()=>entries.filter((r):r is GroupActionReceipt=>r.field!=="creation");
+  const receipts=()=>entries.filter((r):r is GroupActionReceipt=>r.field!=="creation"&&r.field!=="joining");
   const reserve=()=>{if(entries.length<64)return true;const index=entries.findIndex(settled);if(index<0)return false;entries.splice(index,1);return true;};
-  const settled=(value:GroupActionReceipt|GroupCreationReceipt)=>value.phase==="acknowledged"||value.phase==="refused";
-  return {get history(){return entries.slice();},get receipts(){return receipts();},get creationReceipts(){return entries.filter((r):r is GroupCreationReceipt=>r.field==="creation");},creationDrafts,drafts,listeners,
+  const settled=(value:GroupActionReceipt|GroupCreationReceipt|GroupJoiningReceipt)=>value.phase==="acknowledged"||value.phase==="refused";
+  return {get history(){return entries.slice();},get receipts(){return receipts();},get creationReceipts(){return entries.filter((r):r is GroupCreationReceipt=>r.field==="creation");},get joiningReceipts(){return entries.filter((r):r is GroupJoiningReceipt=>r.field==="joining");},creationDrafts,drafts,listeners,
+    admitJoining(receipt:Omit<GroupJoiningReceipt,"id"|"field"|"operation">){if(!reserve())return null;const value:GroupJoiningReceipt={...receipt,id:++serial,field:"joining",operation:"join"};for(const field of Object.keys(value))if(field!=="phase"&&field!=="notice")Object.defineProperty(value,field,{writable:false,configurable:false});entries.push(value);return value;},
     admitCreation(receipt:Omit<GroupCreationReceipt,"id"|"field"|"operation">){if(!reserve())return null;const value:GroupCreationReceipt={...receipt,id:++serial,field:"creation",operation:"createPrivateGroup"};for(const field of Object.keys(value))if(field!=="phase"&&field!=="notice")Object.defineProperty(value,field,{writable:false,configurable:false});entries.push(value);return value;},
     notify:()=>listeners.forEach(listener=>listener()),capacityBlocked:()=>entries.length>=64&&!entries.some(settled),
     admit(receipt:NewReceipt){

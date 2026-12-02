@@ -71,57 +71,17 @@ class Boundary:
                 and not self.conn.closed and not self.conn._done_reading)
 
     def collides(self, fields):
-        # Request and response ID spaces are independent. Even an invalid method
-        # value is a request candidate; genuine opposite-direction replies pass.
-        if not any(key == "method" for key, raw in fields):
-            return False
-        collided = False
-        for key, raw in fields:
-            if key != "id":
-                continue
-            try:
-                rid = json.loads(raw)
-            except (ValueError, RecursionError):
-                continue
-            # Python dictionary IDs alias int with integral float and bool. Check
-            # those malformed candidates too; admission still requires strict int.
-            entry = self.conn._inflight.get(rid) if type(rid) in (int, float, bool) else None
-            if entry is None:
-                continue
-            _task, ctx = entry
-            if (type(ctx) is not RequestContext or ctx.conn is not self.conn
-                    or type(ctx.id) is not int or not 0 < ctx.id < 2**63
-                    or ctx.method not in (METHOD, PREVIEW)
-                    or self.conn._inflight.get(ctx.id) is not entry):
-                continue
-            collided = True
-            # The actual SDK entry covers queued _serve, actual work, response
-            # writing and its finally cleanup. Never replace it, cancel its task
-            # or send another reply while any part of that interval remains.
-            ctx._cancel.set()
-            account = ctx.account
-            if account is None and self.plugin is not None:
-                aid = ctx.raw_params.get("account_id")
-                account = self.plugin.accounts.get(aid) if type(aid) is str else None
-            data = getattr(account, "data", None)
-            work = data.get("chat_settings_work") if type(data) is dict else None
-            if type(work) is dict:
-                work["create_view"] = None
-                timer = work.pop("create_timer", None)
-                if timer is not None:
-                    timer.cancel()
-        return collided
+        return raw_transport.scan_collisions(self.conn, fields)
 
     async def receive(self, line):
         try:
+            original_spans = line.decode("utf-8", errors="surrogateescape").rstrip("\r\n")
+            if raw_transport.scan_collisions(self.conn, raw_transport.request_fields(original_spans)):
+                return
             text = line.decode("utf-8").rstrip("\r\n")
             fields = raw_members(text)
             if fields is None:
                 return await self.original(line)
-            # Inspect EVERY raw ID (including duplicate members and numeric
-            # aliases) before method filtering, error responses or delegation.
-            if self.collides(fields):
-                return
             methods = [json.loads(raw) for key, raw in fields if key == "method"]
             if not any(value in (METHOD, PREVIEW) for value in methods):
                 return await self.original(line)
@@ -145,7 +105,7 @@ class Boundary:
                         work = account.data.get("chat_settings_work") or {}
                         for family in group_member_invite.FAMILIES:
                             work[family] = None
-                        for key in ("invite_timer", "join_requests_timer", "photo_timer", "create_timer"):
+                        for key in ("invite_timer", "join_requests_timer", "photo_timer", "create_timer", "group_join_timer"):
                             timer = work.pop(key, None)
                             if timer is not None:
                                 timer.cancel()
