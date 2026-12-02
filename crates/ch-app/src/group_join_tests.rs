@@ -21,7 +21,10 @@ impl Fixture {
             .replace(r#"    return result
 
 
-def conversation"#,r#"    if MODE == "unavailable_title":
+def conversation"#,r#"    # The base peer normalizes every unavailable* mode to null ID/kind first.
+    if MODE == "unavailable_id":
+        result["chat_id"] = CHAT
+    elif MODE == "unavailable_title":
         result["about"] = None
     elif MODE == "unavailable_about":
         result["title"] = None
@@ -254,12 +257,28 @@ fn safe_cleanup_receipts_remain(f: &Fixture) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn idle_review_drops_at_its_original_deadline_without_another_group_action() {
-    let f = Fixture::new("valid").await;
-    let admitted = Instant::now();
-    let p = f.review().await;
+    let f = Fixture::new("hold_preview").await;
+    let before_review = Instant::now();
+    let app = f.app.clone();
+    let call = tokio::spawn(async move {
+        app.request(json!({"method":"reviewGroupJoin","params":{"accountId":"owner","link":"https://t.me/+SyntheticPrivateBearer"}})).await
+    });
+    until(|| f.count("group.preview_join_by_link") == 1).await;
+    // Admission happened before this held original preview reached the peer.
+    // Its response must not start a fresh TTL when we release it below.
+    let preview_held = Instant::now();
+    f.barrier("valid").await;
+    let reply = bounded(call).await.unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    let p = &reply["value"];
     let context = p["context"].as_str().unwrap();
-    let expires = f.app.chat_flags.state().join_reviews[context].expires;
-    assert!(expires > admitted && expires <= admitted + TTL);
+    let expires = {
+        let state = f.app.chat_flags.state();
+        let proof = &state.join_reviews[context];
+        assert_eq!(proof.expires, proof.review.expires_at());
+        proof.expires
+    };
+    assert!(before_review + TTL <= expires && expires <= preview_held + TTL);
     retain_safe_cleanup_receipts(&f, context);
     // Deliberately wait for the real, unchanged admission deadline. No test TTL
     // override, explicit wake, prune call or follow-up group API can hide APP-001.
@@ -311,11 +330,12 @@ async fn idle_review_drops_on_original_caller_run_or_storage_revocation_without_
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exact_review_join_and_every_open_checks_original_row_without_native_reimport() {
     let f = Fixture::new("valid").await;
-    let admitted = Instant::now();
+    let before_review = Instant::now();
     let review = f.review().await;
+    let after_review = Instant::now();
     let deadline =
         f.app.chat_flags.state().join_reviews[review["context"].as_str().unwrap()].expires;
-    assert!(deadline <= admitted + TTL && deadline > admitted);
+    assert!(before_review + TTL <= deadline && deadline <= after_review + TTL);
     closed(
         &review,
         &[
@@ -1170,12 +1190,18 @@ async fn original_deadlines_and_account_self_run_drift_cannot_be_renewed_by_fina
     until(|| f.count("group.join_by_link") == 1).await;
     assert_eq!(bounded(call).await.unwrap(), unknown());
     assert!(Instant::now() >= cutoff);
+    assert_eq!(f.count("chats.get"), 0);
     assert_eq!(f.app.chat_flags.slots.available_permits(), 3);
     assert!(f.app.chat_flags.state().accounts.contains("owner"));
     f.barrier("valid").await;
     until(|| f.app.chat_flags.slots.available_permits() == 4).await;
     assert_eq!(f.status(), "unknown");
     assert_eq!(f.count("group.join_by_link"), 1);
+    assert_eq!(
+        f.count("chats.get"),
+        1,
+        "only the release barrier, no late postread"
+    );
     f.no_messages().await;
     f.stop().await;
 }
