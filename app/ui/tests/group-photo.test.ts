@@ -76,6 +76,21 @@ test("ninth-family receipts share all 64 slots without evicting pending/unknown 
  const protectedIds=ledger.receipts.slice(0,63).map(receipt=>receipt.id),state=session(client);await state.read();assert.equal(state.canReview(),false);ledger.receipts[63].phase="refused";await state.perform(state.review()!);assert.equal(ledger.receipts.length,64);assert.deepEqual(ledger.receipts.slice(0,63).map(receipt=>receipt.id),protectedIds);const receipt=state.snapshot().receipts[0];assert.equal(receipt.accountLabel,"Human <account>");assert.equal(receipt.targetLabel,"Fresh <group> & title");assert.doesNotMatch(JSON.stringify(receipt),/private-photo-proof|context|photo_id|path|bytes/);assert.deepEqual(ledger.drafts.get(JSON.stringify([thread.accountId,thread.chatId,thread.topicId])),{about:"Unchanged about",slowMode:10,photoRemoval:true});state.dispose();
 });
 
+test("capacity dismissal revokes its review without changing history or renewing the original observation",async()=>{
+ const originalNow=Date.now;let now=1000,reads=0,writes=0;Date.now=()=>now;
+ const client=core({readGroupPhoto:async()=>{++reads;return view();},removeGroupPhoto:async()=>{++writes;return null;}}),state=session(client),ledger=groupActionLedger(client);
+ try{
+  await state.read();const captured=state.review()!,observation=state.snapshot().view;
+  for(let index=0;index<64;++index)ledger.admit({thread:{accountId:"other",chatId:String(index),topicId:null},field:"title",value:"Exact "+index,targetLabel:"Other group "+index,phase:index%2===0?"pending":"unknown",notice:"Retained "+index});
+  ledger.notify();const full=structuredClone(ledger.receipts),drafts=structuredClone([...ledger.drafts]);assert.equal(full.length,64);assert.equal(state.snapshot().capacityBlocked,true);assert.equal(state.snapshot().stale,false);assert.equal(state.snapshot().busy,false);assert.equal(state.snapshot().view,observation);assert.equal(state.reviewMatches(captured),false);
+  // The panel cancels this exact review when capacity invalidates it.
+  state.cancelReview();assert.deepEqual(ledger.receipts,full);assert.deepEqual([...ledger.drafts],drafts);assert.equal(reads,1);assert.equal(writes,0);
+  ledger.receipts[63].phase="refused";ledger.notify();assert.equal(state.canReview(),true);assert.equal(state.canSubmit(captured),false);await state.perform(captured);assert.equal(writes,0);assert.equal(state.snapshot().view,observation);
+  now=60_999;const deliberate=state.review()!;assert.notEqual(deliberate.revision,captured.revision);assert.equal(deliberate.context,captured.context);assert.equal(deliberate.targetTitle,captured.targetTitle);assert.equal(state.canSubmit(deliberate),true);assert.equal(state.canSubmit(captured),false);
+  now=61_000;assert.equal(state.canSubmit(deliberate),false,"new review cannot renew the original Check deadline");await state.perform(deliberate);assert.equal(reads,1);assert.equal(writes,0);assert.deepEqual(ledger.receipts,full.map((receipt,index)=>index===63?{...receipt,phase:"refused"}:receipt));assert.deepEqual([...ledger.drafts],drafts);
+ }finally{state.dispose();Date.now=originalNow;}
+});
+
 test("photo Check and join-request list/selection/pair invalidate in both directions while harmless drafts survive",async()=>{
  const client=core({readGroupPhoto:async()=>view(),removeGroupPhoto:async()=>null,
  readGroupJoinRequests:async()=>({thread,requests:[{userId:"42",userLabel:"Human requester",requestedAt:"2026-12-01T10:20:30Z",about:null}],nextCursor:"cursor",selectionContext:"selection"}),

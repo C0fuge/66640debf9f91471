@@ -20,7 +20,7 @@ export function GroupPhotoPanel({client,row,account,plugin,close}:{client:CoreCl
   },[client,row.thread.accountId,row.thread.chatId,session]);
   useLayoutEffect(()=>{session.invalidate(true);setReview(null);},[session,permission.read,permission.set,permission.scope]);
   const state=session.snapshot();
-  useLayoutEffect(()=>{if(review&&!session.reviewMatches(review)){restoreReview.current=true;setReview(null);}},[review,state.stale,state.busy,state.view,session,permission.scope]);
+  useLayoutEffect(()=>{if(review&&!session.reviewMatches(review)){session.cancelReview();restoreReview.current=true;setReview(null);}},[review,state.stale,state.busy,state.view,state.capacityBlocked,session,permission.scope]);
   useLayoutEffect(()=>{if(review){const dialog=reviewRoot.current!;dialog.showModal();cancelButton.current?.focus();return()=>dialog.close();}else if(restoreReview.current){restoreReview.current=false;if(reviewOpener.current?.isConnected&&!reviewOpener.current.disabled)reviewOpener.current.focus();else closeButton.current?.focus();}},[review?.revision]);
   const cancel=()=>{session.cancelReview();restoreReview.current=true;setReview(null);};
   const status=(phase:string)=>phase==="pending"?t("Pending"):phase==="unknown"?t("Outcome unknown"):phase==="acknowledged"?t("Acknowledged"):t("Refused");
