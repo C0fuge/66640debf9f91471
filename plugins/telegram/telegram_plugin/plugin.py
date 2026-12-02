@@ -4,7 +4,7 @@ import copy
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, bot_replies, chat_flags, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, bot_replies, chat_flags, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -12,7 +12,7 @@ from .session import disconnect, make_client, options, platform_errors, session_
 
 
 class TelegramPlugin(Plugin):
-    api_version = "1.8.0"
+    api_version = "1.9.0"
     capabilities = {
         "chat.get": True, "chat.flags": True, "chat.pin": True, "chat.mark_unread": True, "chat.archive": True,
         "chat.mute": True, "auto_delete": True,
@@ -50,12 +50,19 @@ class TelegramPlugin(Plugin):
         self._contact_phone_attempts = {}
 
     async def on_initialize(self, params):
+        group_create.initialize(self, params)
         # Effective per-instance gates, not a presentation-only override. Older
         # actual cores cannot enter native matching handlers through dispatch.
         self.capabilities = {key: value for key, value in self.capabilities.items()
                              if key not in ("folders", "folders.matching", "folders.manage", "folders.edit", "folders.rules")}
         if self._conn is not None and not hasattr(self, "_photo_boundary"):
             self._photo_boundary = group_photo_upload_wire.Boundary(self._conn)
+        if self._conn is not None and not hasattr(self, "_create_boundary"):
+            self._create_boundary = group_create_wire.Boundary(self._conn, self)
+        for key in ("group.create", "group.create.preview"):
+            self.capabilities.pop(key, None)
+        if group_create.supported(self, advertising=True):
+            self.capabilities.update({"group.create": True, "group.create.preview": True})
         self.capabilities.pop("group.photo.upload", None)
         self.capabilities.pop("group.photo", None)
         if group_photo.version_supported(self):
@@ -81,6 +88,8 @@ class TelegramPlugin(Plugin):
             self.capabilities.update({"folders": True, "folders.matching": True, "folders.manage": True, "folders.edit": True})
 
     async def _on_request(self, ctx):
+        if ctx.method in (group_create.PREVIEW, group_create.METHOD):
+            group_create_wire.params(ctx.raw_params, ctx.method)
         if ctx.method in (group_photo.METHOD, group_photo_upload.PREVIEW):
             group_photo.raw_params(ctx.raw_params)  # Before SDK decoding loses absent versus null.
             if (ctx.method == group_photo.METHOD and "path" in ctx.raw_params
@@ -359,6 +368,14 @@ class TelegramPlugin(Plugin):
     @method("stickers.clip")
     async def sticker_clip(self, account, params):
         return await sticker_clips.invoke(self, account, self.ready(account), params)
+
+    @method("group.preview_create")
+    async def group_preview_create(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, group_create.PREVIEW)
+
+    @method("group.create")
+    async def group_create(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, group_create.METHOD)
 
     @method("chats.get")
     async def chats_get(self, account, params):

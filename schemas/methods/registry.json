@@ -25,7 +25,7 @@
     }
   },
   "properties": {
-    "api_version": { "const": "1.8.0" },
+    "api_version": { "const": "1.9.0" },
     "methods": {
       "type": "array",
       "items": {
@@ -57,7 +57,7 @@
     "events": { "type": "array", "items": { "$ref": "../events.json#/$defs/EventName" } },
     "cancel": { "const": "$/cancelRequest" }
   },
-  "api_version": "1.8.0",
+  "api_version": "1.9.0",
   "default_timeout_seconds": 60,
   "cancel": "$/cancelRequest",
   "events": [
@@ -67,6 +67,7 @@
     "transfer.progress", "auth.step"
   ],
   "methods": [
+    { "name": "group.preview_create", "direction": "core_to_plugin", "schema": "groups.json", "capability": "group.create.preview", "timeout_seconds": 60, "progress": false },
     { "name": "group.preview_photo", "direction": "core_to_plugin", "schema": "groups.json", "capability": "group.photo.upload", "timeout_seconds": 60, "progress": false },
     { "name": "sources.group_photo", "direction": "plugin_to_core", "schema": "groups.json", "capability": "group.photo.upload", "timeout_seconds": 30, "progress": false },
     { "name": "initialize", "direction": "core_to_plugin", "schema": "lifecycle.json", "capability": "required", "timeout_seconds": 30 },

@@ -45,11 +45,44 @@
       ]
     },
     "GroupPhotoUploadDetail": {"type": "object", "required": ["version", "phase", "final_dispatched", "retry_safe"], "properties": {"version": {"type": "integer", "const": 1}, "phase": {"type": "string", "enum": ["before_remote", "upload_only"]}, "final_dispatched": {"type": "boolean", "const": false}, "retry_safe": {"type": "boolean", "const": false}}, "additionalProperties": false},
+    "GroupCreateDetail": {
+      "description": "Optional API1.9 pure refusal detail. JSON validity never establishes sender settlement or original response provenance.",
+      "type": "object",
+      "required": [
+        "version",
+        "outcome",
+        "basis",
+        "retry_safe"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "outcome": {
+          "type": "string",
+          "const": "not_created"
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "not_dispatched",
+            "telegram_rejected"
+          ]
+        },
+        "retry_safe": {
+          "type": "boolean",
+          "const": false
+        }
+      },
+      "additionalProperties": false
+    },
     "ErrorData": {
       "type": "object",
       "required": ["code"],
       "properties": {
         "code": { "$ref": "#/$defs/ErrorCode" },
+        "group_create": { "$ref": "#/$defs/GroupCreateDetail" },
         "group_photo_upload": { "$ref": "#/$defs/GroupPhotoUploadDetail" },
         "seconds": {
           "description": "FLOOD_WAIT: how long to wait before retrying.",

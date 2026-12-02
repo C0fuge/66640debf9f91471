@@ -4,7 +4,39 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `ccf1f48`, public
+Latest verified production source: `13566b0`, public
+`34de969064111ab4e8a9e03c1098b02e4ccac87e`,
+[Verify46892902406](https://github.com/C0fuge/66640debf9f91471/actions/runs/46892902406).
+Both required jobs passed compact evidence checks, including regular mode755
+ELF64 binaries: contact-hub 112934784 bytes and ch 22296352 bytes. All 970
+committed build sources, modes and inventory matched the staged merge before
+promotion status documentation updates. UI546 / SDK455 / fake9 / MAX278 /
+Telegram3804, App635/Core349 and required Rust/Clippy/build/D-Bus/no-default/
+integration/browser/native WebKit gates passed. Six first EN/RU desktop/375
+selected-image form/set/replacement-review captures were inspected once;
+subsequent changes affected transport, ownership and test readiness only.
+
+App116/nativeTelegram96/125 (29 pending), API1.8/schema15 adds explicit original
+static photo set/replacement in a whole private unlinked ordinary supergroup/
+forum parent. Choose, full-image display, Review and named Set/Replace use the
+same selected immutable bytes. The supported image profile is opaque RGB8 square
+PNG, 160..1024 pixels and at most1MiB, fully decoded by Core; JPEG, alpha,
+metadata-bearing/animated PNG, crop and re-encoding remain unsupported.
+Original request-bound Host byte delivery, native source correlation, fixed
+600-second review lifetime and shared resource/proof ceilings precede at most
+eight sequential parts and one final edit. Strict new-photo acknowledgement and
+fresh full readback are required. The existing omission-only removal stays intact.
+
+Human review retains sealed metadata; actual final FD/storage/work ownership
+survives caller loss until original Native and callback settlement. Claimed,
+consumed or uncertain Source bytes and charges remain retained, without replay or
+cleanup authority. Pending/unknown UI receipts survive navigation/remounts within
+the live client; cold-start UI history persistence is not provided. Unknown
+outcomes are permanently nonretryable. There is no server CAS, server-output byte
+equality or sole-causation guarantee. Real-account behavior remains unverified;
+this closes the bounded ADR0068 checkpoint, not whole-app readiness.
+
+Previously verified production source: `ccf1f48`, public
 `8178685bfb0f90ea7d8d925466dc0ee2b210b784`,
 [Verify46789813386](https://github.com/C0fuge/66640debf9f91471/actions/runs/46789813386).
 Both required jobs passed compact evidence checks, including regular mode755
@@ -15,7 +47,7 @@ Telegram3592 and required Rust/Clippy/build/D-Bus/no-default/integration/browser
 native WebKit gates passed. Six first EN/RU desktop/375 photo form/review captures
 were inspected once; later changes affected review cancellation and focus only.
 
-App109/nativeTelegram95/124 (29 pending), API1.7/schema15 adds explicit removal
+The previously verified App109/nativeTelegram95/124 (29 pending), API1.7/schema15 adds explicit removal
 of one current static group photo in a whole private unlinked ordinary supergroup/
 forum parent. Existing fresh chats.get supplies minimal present/absent/unavailable
 state; original complete received photo/self/group/rights/settings facts stay
@@ -25,7 +57,7 @@ new dual-empty readback. Missing/failed self subreads never imply absence. Unkno
 effects remain nonretryable; there is no server CAS or sole-causation guarantee.
 Native modal reviews remain visible across mobile resize; full unresolved history
 cancels the captured review without renewing its deadline or evicting receipts.
-Photo upload/replacement and real-account behavior remain unverified/unfinished.
+This removal checkpoint preceded the upload/replacement subset above; real-account behavior remains unverified.
 
 The previously verified App107/nativeTelegram94/124 (30 pending), API1.7/schema15 adds bounded aggregate
 join-request paging, a pure selected-pair preview and one explicitly reviewed

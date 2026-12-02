@@ -17,7 +17,7 @@ from .mapping import identifier, peer_id, resolve_chat
 PREVIEW = "members.preview_invite"
 METHOD = "members.invite"
 CAPS = ("contacts.list", "members", "members.invite", "members.invite.preview")
-FAMILIES = ("group_view", "slow_view", "invite_view", "permissions_view", "member_invite_view", "member_ban_view", "member_admin_view", "join_requests_view", "photo_view")
+FAMILIES = ("group_view", "slow_view", "invite_view", "permissions_view", "member_invite_view", "member_ban_view", "member_admin_view", "join_requests_view", "photo_view", "create_view")
 
 
 def version_supported(plugin):
@@ -344,11 +344,27 @@ async def fresh(guard, p, *, readback=False):
 
 
 def proof_count(plugin):
+    from .group_create import prune_receipts
+    prune_receipts(plugin)
     now = monotonic()
-    return sum(view is not None and view["expires"] > now
+    proofs = sum(view is not None and view["expires"] > now
                for account in plugin.accounts.values()
                for work in [account.data.get("chat_settings_work", {})]
                for key in FAMILIES for view in [work.get(key)])
+    receipts = sum(len(account.data.get("group_create_receipts", {})) for account in plugin.accounts.values())
+    return proofs + receipts
+
+
+def token_live(plugin, token):
+    for account in plugin.accounts.values():
+        if token in account.data.get("group_create_receipts", {}):
+            return True
+        work = account.data.get("chat_settings_work") or {}
+        for family in FAMILIES:
+            view = work.get(family)
+            if view is not None and (view.get("context") == token or view.get("token") == token):
+                return True
+    return False
 
 
 async def preview(guard, p):

@@ -1,3 +1,4 @@
+import { noGroupCreate } from "./noGroupCreate";
 import { noPhotoUpload } from "./noPhotoUpload";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -26,6 +27,7 @@ function chat(accountId: string): ChatSummary {
 }
 const unused = async () => { throw { code: "unsupported" }; };
 const client: CoreClient = {
+  ...noGroupCreate,
   ...noPhotoUpload,
   readGroupPhoto: async () => { throw Error("Unexpected photo read"); },
   removeGroupPhoto: async () => { throw Error("Unexpected photo removal"); },

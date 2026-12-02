@@ -6,16 +6,7 @@ use serde_json::Value;
 impl App {
     // Concurrent clicks cannot mutate a thread twice while a response is pending.
     pub(crate) async fn action_lock(&self, thread: &Thread) -> Result<tokio::sync::OwnedMutexGuard<()>> {
-        let key = serde_json::to_string(thread).map_err(|_| Failure::Invalid)?;
-        let lock = {
-            let mut locks = self.action_locks.lock().unwrap_or_else(|e| e.into_inner());
-            locks.retain(|_, weak| weak.strong_count() > 0);
-            let lock = locks.get(&key).and_then(std::sync::Weak::upgrade)
-                .unwrap_or_else(|| std::sync::Arc::new(tokio::sync::Mutex::new(())));
-            locks.insert(key, std::sync::Arc::downgrade(&lock));
-            lock
-        };
-        lock.try_lock_owned().map_err(|_| Failure::Conflict)
+        thread_lock(&self.action_locks, &thread.account_id, &thread.chat_id, thread.topic_id.as_deref())
     }
 
     pub(crate) async fn edit_text(&self, thread: Thread, id: String, text: String, spans: Vec<Span>) -> Result<Value> {
@@ -40,3 +31,15 @@ impl App {
 #[cfg(test)]
 #[path = "actions_tests.rs"]
 mod tests;
+
+// Same real coordination key for existing and newly acknowledged whole threads.
+pub(crate) fn thread_lock(locks:&std::sync::Mutex<std::collections::BTreeMap<String,std::sync::Weak<tokio::sync::Mutex<()>>>>, account:&str, chat:&str, topic:Option<&str>)->Result<tokio::sync::OwnedMutexGuard<()>> {
+    #[derive(serde::Serialize)]
+    #[serde(rename_all="camelCase")]
+    struct Key<'a> {account_id:&'a str,chat_id:&'a str,topic_id:Option<&'a str>}
+    let key=serde_json::to_string(&Key {account_id:account,chat_id:chat,topic_id:topic}).map_err(|_|Failure::Invalid)?;
+    let lock={let mut locks=locks.lock().unwrap_or_else(|e|e.into_inner());locks.retain(|_,w|w.strong_count()>0);
+        let lock=locks.get(&key).and_then(std::sync::Weak::upgrade).unwrap_or_else(||std::sync::Arc::new(tokio::sync::Mutex::new(())));
+        locks.insert(key,std::sync::Arc::downgrade(&lock));lock};
+    lock.try_lock_owned().map_err(|_|Failure::Conflict)
+}

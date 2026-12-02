@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { prepareCreatedGroupNavigation } from "./components/groups/groupCreate";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, LogIn, MessagesSquare, PanelsTopLeft, Plus, Settings, Star, UserRound } from "lucide-react";
 import type { AccountSummary, ChatSummary, CoreChange, CoreClient, TopicSummary } from "./core";
 import { ChatListPane, initials } from "./components/ChatListPane";
@@ -73,6 +74,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   const closePanel = useCallback(() => setPanel(null), []);
   const account = inventory?.accounts.find(a => a.accountId === chosenAccount) ?? inventory?.accounts[0];
   const accountId = account?.accountId ?? null;
+  const activeAccount=useRef(accountId);activeAccount.current=accountId;
   const platform = inventory?.plugins.find(p => p.pluginId === account?.pluginId);
   const parent = selection?.thread.accountId === accountId ? selection : null;
   const hasTopics = parent?.kind === "group" && parent.isForum === true && typeof client.listChatTopics === "function" && typeof client.getChatTopic === "function";
@@ -191,7 +193,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
           : inventory && !inventory.accounts.length ? <div className="pane-message"><PanelsTopLeft /><p>{t("No accounts configured")}</p></div>
           : <ChatListPane account={error ? null : account} plugin={platform} client={client} accountId={accountId} selectedThread={chat?.thread ?? null}
               accountName={account?.label || accountId || undefined} platformName={platform?.name} platformColor={pluginColor(platform?.brandColor)}
-              onSnapshot={reconcile} onSelectChat={selectChat} />}
+              onSnapshot={reconcile} onSelectChat={selectChat} prepareOpenThread={thread=>prepareCreatedGroupNavigation(client,thread,()=>activeAccount.current===thread.accountId,selectChat)} />}
       </div>
       <div className="thread-column">
         {chat && <button className="back-to-chats" onClick={() => setShowThread(false)}><ArrowLeft size={16} />{t("Chats")}</button>}

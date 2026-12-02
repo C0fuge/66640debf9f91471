@@ -3,6 +3,133 @@
   "$id": "https://contacthub.dev/schemas/v1/methods/groups.json",
   "title": "Group and member methods",
   "$defs": {
+    "group.preview_create.params": {
+      "description": "API1.9 pure creation intent; validation grants no creation authority.",
+      "type": "object",
+      "required": [
+        "account_id",
+        "title",
+        "user_id"
+      ],
+      "properties": {
+        "account_id": {
+          "$ref": "../common.json#/$defs/AccountId"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "x-max-utf16-units": 128,
+          "x-max-utf8-bytes": 32768,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]*\\S[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"
+          }
+        },
+        "user_id": {
+          "$ref": "../common.json#/$defs/Id"
+        }
+      },
+      "additionalProperties": false,
+      "x-group-create-validation": true,
+      "x-max-json-bytes": 131072
+    },
+    "group.preview_create.result": {
+      "description": "Pure intent echo and observations, never proof or settlement. All nullable fields remain required.",
+      "type": "object",
+      "required": [
+        "title",
+        "user_id",
+        "user_label",
+        "kind",
+        "auto_delete_seconds",
+        "can_create"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "x-max-utf16-units": 128,
+          "x-max-utf8-bytes": 32768,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]*\\S[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"
+          }
+        },
+        "user_id": {
+          "$ref": "../common.json#/$defs/Id"
+        },
+        "user_label": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 32768,
+          "x-max-utf8-bytes": 32768,
+          "x-wire-preserve-null": true,
+          "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]*\\S[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "not": {
+            "type": "string",
+            "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"
+          }
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "basicGroup"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-wire-preserve-null": true
+        },
+        "auto_delete_seconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 2147483647,
+          "x-wire-preserve-null": true
+        },
+        "can_create": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "x-group-create-validation": true,
+      "x-max-json-bytes": 131072,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "can_create": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "user_label": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "basicGroup"
+              },
+              "auto_delete_seconds": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      ]
+    },
     "GroupKind": { "type": "string", "enum": ["group", "channel"] },
     "group.create.params": {
       "type": "object",

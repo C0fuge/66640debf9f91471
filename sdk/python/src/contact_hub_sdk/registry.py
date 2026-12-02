@@ -8,7 +8,7 @@ from typing import Any
 
 from . import types as T
 
-API_VERSION = '1.8.0'
+API_VERSION = '1.9.0'
 CANCEL_METHOD = '$/cancelRequest'
 #: Timeout for requests without their own, both directions (spec 4.6, 12).
 DEFAULT_TIMEOUT_SECONDS = 60
@@ -65,6 +65,7 @@ class MethodInfo:
 
 
 METHODS: dict[str, MethodInfo] = {
+    'group.preview_create': MethodInfo('group.preview_create', 'core_to_plugin', 'group.create.preview', 60, False, T.GroupPreviewCreateParams, T.GroupPreviewCreateResult, 'groups.json', ()),
     'group.preview_photo': MethodInfo('group.preview_photo', 'core_to_plugin', 'group.photo.upload', 60, False, T.GroupPreviewPhotoParams, T.GroupPreviewPhotoResult, 'groups.json', ()),
     'sources.group_photo': MethodInfo('sources.group_photo', 'plugin_to_core', 'group.photo.upload', 30, False, T.SourcesGroupPhotoParams, T.SourcesGroupPhotoResult, 'groups.json', ()),
     'initialize': MethodInfo('initialize', 'core_to_plugin', 'required', 30, False, T.InitializeParams, T.InitializeResult, 'lifecycle.json', ()),

@@ -10,21 +10,22 @@ from contact_hub_sdk.registry import METHODS
 from telethon import errors as tg, functions, types as tl, utils
 
 from .mapping import archive_state, identifier, peer_id, resolve_chat
-from . import group_metadata, group_slow_mode, group_invite_link, group_permissions, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire
+from . import group_metadata, group_slow_mode, group_invite_link, group_permissions, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, raw_transport
 from .session import translated
 
 _UPDATES = (tl.Updates, tl.UpdatesCombined, tl.UpdatesTooLong, tl.UpdateShort,
             tl.UpdateShortMessage, tl.UpdateShortChatMessage, tl.UpdateShortSentMessage)
-_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.photo", "group.photo.upload", "group.slow_mode", "group.invite_link", "group.permissions", *group_member_invite.CAPS, *group_member_ban.CAPS, *group_member_admin.CAPS, *join_requests.CAPS)
+_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.photo", "group.photo.upload", *group_create.CAPS, "group.slow_mode", "group.invite_link", "group.permissions", *group_member_invite.CAPS, *group_member_ban.CAPS, *group_member_admin.CAPS, *join_requests.CAPS)
 
 
 def invalidate(account):
     work = account.data.pop("chat_settings_work", None)
     if work is not None:
         work["invite_view"] = None
+        work[group_create.FAMILY] = None
         work[group_photo.FAMILY] = None
         work[join_requests.FAMILY] = None
-        for key in ("invite_timer", "join_requests_timer", "photo_timer"):
+        for key in ("invite_timer", "join_requests_timer", "photo_timer", "create_timer"):
             timer = work.pop(key, None)
             if timer is not None:
                 timer.cancel()
@@ -51,6 +52,8 @@ def mute_end(value):
 
 
 def validate(p, method):
+    if method in (group_create.PREVIEW, group_create.METHOD):
+        return
     if method in (group_photo.METHOD, group_photo_upload.PREVIEW):
         group_photo.validate(p)
         return
@@ -114,6 +117,8 @@ class Guard:
             if self.state.get("photo"):
                 group_photo.revoke(self.work)
             raise rpc.Unavailable("The original chat settings account run is unavailable.")
+        if self.state.get("creation"):
+            group_create.check(self)
         if self.state.get("join_requests"):
             join_requests.require(self.plugin)
             if (self.account.running is not True or self.account.data.get("chat_settings_ready") is not True
@@ -174,6 +179,8 @@ class Guard:
             self.check()
 
     async def __call__(self, request):
+        if self.state.get("creation"):
+            return await raw_transport.raw(self, request)
         if self.state.get("photo_upload"):
             return await group_photo_upload_wire.raw(self, request)
         return await self.call(self.client, request)
@@ -257,6 +264,14 @@ class Guard:
 
 async def perform(guard, pool, p, method):
     try:
+        if guard.state.get("creation"):
+            async with guard.state["create_owner"]["lock"]:
+                guard.check()
+                result = await (group_create.preview(guard, p) if method == group_create.PREVIEW
+                    else group_create.execute(guard, p))
+                guard.check()
+                group_create.finish_receipt(guard, success=True)
+                return result
         if guard.state.get("photo_upload"):
             # Deadline/caller loss revokes authority around each await, without
             # cancelling the actual sender/source task or releasing its lane.
@@ -317,6 +332,10 @@ async def perform(guard, pool, p, method):
                     result = group_member_invite.publish_preview(guard, result)
                 return result
     except (Exception, asyncio.CancelledError) as exc:
+        if guard.state.get("creation"):
+            error = group_create.terminal_error(guard, exc)
+            group_create.finish_receipt(guard, error=error)
+            raise error from None
         error = translated(exc) if isinstance(exc, Exception) else rpc.Cancelled()
         if guard.state["dispatched"] and not guard.state["rejected"]:
             raise uncertain(error) from None
@@ -326,7 +345,7 @@ async def perform(guard, pool, p, method):
     finally:
         if guard.state.get("photo_upload"):
             guard.plugin._photo_boundary.parents.pop(guard.state["photo_parent"].id, None)
-        pool["accounts"].discard(guard.account.id)
+        pool["accounts"].discard(guard.state.get("lane_account_id", guard.account.id))
 
 
 def publish_views(guard, result):
@@ -370,6 +389,28 @@ def publish_views(guard, result):
 async def invoke(plugin, account, client, p, method):
     # Admission anchors precede every callback, lock wait and network await.
     admitted = monotonic()
+    prior_work = account.data.get("chat_settings_work")
+    create_saved = None if prior_work is None else prior_work.get(group_create.FAMILY)
+    if prior_work is not None:
+        # Every settings-family admission revokes creation even when validation,
+        # support negotiation or a subsequent read fails. Never revive on A-B-A.
+        prior_work[group_create.FAMILY] = None
+        timer = prior_work.pop("create_timer", None)
+        if timer is not None:
+            timer.cancel()
+    creation = method in (group_create.PREVIEW, group_create.METHOD)
+    if creation:
+        if prior_work is not None:
+            for family in group_member_invite.FAMILIES:
+                prior_work[family] = None
+            for key in ("invite_timer", "join_requests_timer", "photo_timer"):
+                timer = prior_work.pop(key, None)
+                if timer is not None:
+                    timer.cancel()
+        from contact_hub_sdk import current_request
+        ctx = current_request()
+        p = group_create.wire.params(ctx.raw_params if ctx is not None else None, method)
+        group_create.require(plugin)
     if method in (group_photo.METHOD, group_photo_upload.PREVIEW):
         p = group_photo.validate(p)  # Freeze intent and raw omitted-path presence.
     if p.account_id != account.id:
@@ -405,7 +446,8 @@ async def invoke(plugin, account, client, p, method):
     member_invite = method in (group_member_invite.PREVIEW, group_member_invite.METHOD)
     if member_invite:
         group_member_invite.require(plugin)
-    required = ([*group_photo.CAPS, group_photo_upload.CAP] if upload else
+    required = (list(group_create.CAPS) if creation else
+                [*group_photo.CAPS, group_photo_upload.CAP] if upload else
                 list(group_photo.CAPS) if method == group_photo.METHOD else
                 list(join_requests.CAPS) if join else
                 list(group_member_admin.CAPS) if member_admin else
@@ -434,9 +476,10 @@ async def invoke(plugin, account, client, p, method):
             or work["init_api"] != getattr(plugin.init_params, "api_version", None)):
         if work is not None:
             work["invite_view"] = None
+            work[group_create.FAMILY] = None
             work[group_photo.FAMILY] = None
             work[join_requests.FAMILY] = None
-            for key in ("invite_timer", "join_requests_timer", "photo_timer"):
+            for key in ("invite_timer", "join_requests_timer", "photo_timer", "create_timer"):
                 timer = work.pop(key, None)
                 if timer is not None:
                     timer.cancel()
@@ -450,12 +493,16 @@ async def invoke(plugin, account, client, p, method):
                 "upload_methods": group_photo_upload.methods(plugin),
                 "upload_sender": getattr(client, "_sender", None),
                 "init_api": getattr(plugin.init_params, "api_version", None), "group_view": None, "slow_view": None,
-                "invite_view": None, "permissions_view": None, "member_invite_view": None, "member_ban_view": None, "member_admin_view": None, "join_requests_view": None, group_photo.FAMILY: None}
+                "invite_view": None, "permissions_view": None, "member_invite_view": None, "member_ban_view": None, "member_admin_view": None, "join_requests_view": None, group_photo.FAMILY: None, group_create.FAMILY: None}
         account.data["chat_settings_work"] = work
     started = admitted
     state = {"cancelled": False, "dispatched": False, "acknowledged": False, "rejected": False,
              "deadline": started + METHODS[method].timeout_seconds, "started": started, "group_view": None,
+             "lane_account_id": account.id,
              "member_invite": member_invite, "member_ban": member_ban, "member_admin": member_admin, "join_requests": join, "photo": photo}
+    state["creation"] = creation
+    if creation:
+        state["create_owner"] = group_create.capture(plugin, account, client, work, method)
     state["photo_upload"], state["photo_parent"] = upload, parent
     if photo and not upload:
         state["deadline"] = min(state["deadline"], started + 60)
@@ -469,6 +516,13 @@ async def invoke(plugin, account, client, p, method):
             if method == join_requests.LIST:
                 raise  # A foreign/replayed cursor is never admitted or read.
             admission_error = exc
+    # Consume this exact one-use intent before invalidating sibling families.
+    state[group_create.FAMILY] = create_saved if prior_work is work else None
+    work[group_create.FAMILY] = None
+    if method == group_create.METHOD and state[group_create.FAMILY] is not None:
+        state["deadline"] = min(state["deadline"], state[group_create.FAMILY]["expires"])
+    if method != group_create.METHOD:
+        state[group_create.FAMILY] = None
     work[join_requests.FAMILY] = None
     state["group_view"], work["group_view"] = work["group_view"], None
     state["slow_view"], work["slow_view"] = work["slow_view"], None
@@ -478,7 +532,7 @@ async def invoke(plugin, account, client, p, method):
     state["member_ban_view"], work["member_ban_view"] = work.get("member_ban_view"), None
     state["member_admin_view"], work["member_admin_view"] = work.get("member_admin_view"), None
     state[group_photo.FAMILY], work[group_photo.FAMILY] = work.get(group_photo.FAMILY), None
-    for key in ("invite_timer", "join_requests_timer", "photo_timer"):
+    for key in ("invite_timer", "join_requests_timer", "photo_timer", "create_timer"):
         timer = work.pop(key, None)
         if timer is not None:
             timer.cancel()
@@ -510,6 +564,8 @@ async def invoke(plugin, account, client, p, method):
         state[group_photo.FAMILY] = None
     if admission_error is not None:
         raise admission_error
+    if method == group_create.METHOD:
+        group_create.reserve(guard)
     pool["accounts"].add(account.id)
     owned = account.data.setdefault("chat_settings_tasks", set())
     if upload:
@@ -517,6 +573,8 @@ async def invoke(plugin, account, client, p, method):
     try:
         task = asyncio.create_task(perform(guard, pool, p, method))
     except BaseException:
+        if creation:
+            group_create.finish_receipt(guard, error=rpc.Unavailable())
         if upload:
             plugin._photo_boundary.parents.pop(parent.id, None)
         pool["accounts"].discard(account.id)
@@ -533,6 +591,14 @@ async def invoke(plugin, account, client, p, method):
         return await asyncio.shield(task)
     except asyncio.CancelledError:
         state["cancelled"] = True
+        if creation:
+            try:
+                await raw_transport.settle(task, state)
+            except (Exception, asyncio.CancelledError):
+                pass
+            if state["dispatched"]:
+                raise group_create.unknown() from None
+            raise rpc.Cancelled() from None
         if upload:
             # The SDK cannot serialize even an error before ALL actual original
             # source/part/final/readback work ends. Repeated cancellation drains.
@@ -685,6 +751,11 @@ async def get(client, chat_id):
                 "kind": snapshot.kind, "can_edit_title": snapshot.can_edit and allowed,
                 "can_edit_about": snapshot.can_edit and allowed}
             conversation = replace(conversation, title=snapshot.title, about=snapshot.about, ext=ext)
+            if snapshot.kind == "basicGroup" and type(snapshot.raw_entity) is tl.Chat:
+                # A genuine complete basic Chat has no forum subtype. Preserve
+                # its strict observed count for targeted new-group adoption.
+                conversation = replace(conversation, member_count=group_metadata.number(snapshot.raw_entity.participants_count),
+                    is_forum=False)
             client.state["group_issue"] = snapshot
             if captured:
                 observed = captured[0]

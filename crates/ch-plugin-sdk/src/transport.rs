@@ -272,3 +272,41 @@ pub(crate) fn check_photo_frame(
     };
     valid.map_err(|_| invalid())
 }
+
+pub(crate) struct CreatePreviewFailure {
+    pub(crate) id: Option<ch_protocol::RequestId>,
+    pub(crate) error: crate::error::PluginError,
+}
+
+/// The API1.9 preview request is admitted from original bytes before Value decoding.
+/// Frozen group.create and unrelated/photo frames retain their existing policy.
+pub(crate) fn check_create_preview_frame(frame: &[u8]) -> Result<(), CreatePreviewFailure> {
+    use ch_protocol::group_create::{RawMembers, decode_preview_request};
+    let Ok(fields) = serde_json::from_slice::<RawMembers<'_>>(frame) else {
+        return Ok(());
+    };
+    if !fields.0.iter().any(|(key, value)| {
+        key == "method"
+            && serde_json::from_str::<String>(value.get())
+                .is_ok_and(|m| m == "group.preview_create")
+    }) {
+        return Ok(());
+    }
+    let id = fields
+        .0
+        .iter()
+        .filter(|(key, _)| key == "id")
+        .filter_map(|(_, value)| serde_json::from_str::<ch_protocol::RequestId>(value.get()).ok())
+        .next_back();
+    let valid = std::str::from_utf8(frame)
+        .ok()
+        .is_some_and(|raw| decode_preview_request(raw).is_ok());
+    if valid {
+        Ok(())
+    } else {
+        Err(CreatePreviewFailure {
+            id,
+            error: crate::error::invalid_params("params", "invalid raw creation preview"),
+        })
+    }
+}

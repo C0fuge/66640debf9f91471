@@ -1,8 +1,34 @@
 # Telegram plugin
 
-The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The source implementation uses API 1.8.0 and Telethon 1.46.0; mixed API1.7 peers retain the verified removal subset. Original photo upload/replacement source is pending the combined cloud gate. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
+The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The source plugin uses API 1.9.0 and pinned Telethon 1.46.0/layer233. API1.8 peers retain existing photo upload/removal and other features; creation is unavailable on those peers. Mixed API1.7 peers retain the verified removal subset. The bounded original photo upload/replacement subset passed the combined cloud gate below. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
-Current verified baseline: native95/124 after full cloud run46789813386 (Telegram3592), paired with App109/API1.7, including original current static group photo removal, bounded aggregate join-request paging, original selected-pair preview and one approve/decline answer, selected-user administrator promotion/fixed-rights editing/rank-absent demotion and its API1.6 preview, original ordinary-member permanent ban/pure unban and its API1.5 preview, original one-contact group invitation and its API1.4 preview, three ordinary-member defaults plus eleven modern sending defaults, existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+Current verified baseline: native96/125 after full cloud run46892902406 (Telegram3804), paired with App116/API1.8, including bounded original static group photo set/replacement and existing removal, bounded aggregate join-request paging, original selected-pair preview and one approve/decline answer, selected-user administrator promotion/fixed-rights editing/rank-absent demotion and its API1.6 preview, original ordinary-member permanent ban/pure unban and its API1.5 preview, original one-contact group invitation and its API1.4 preview, three ordinary-member defaults plus eleven modern sending defaults, existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+
+ADR0069 creation is **source only; combined cloud/runtime verification is pending**.
+The verified counts and API1.8 baseline above are unchanged. The source adds
+`group.preview_create` and the narrow frozen `group.create` profile for exactly
+one reviewed existing ordinary contact, a safe exact title and the freshly
+observed account default auto-delete period (including explicit integer0).
+Both capabilities require the actual original API1.9 initialize request, exact
+registered handler/method/capability identities, the raw four-key decoder and
+pinned original sender/receive functions. No cached DTO, photo/source authority,
+contact creation, description, photo, helper, retry or rollback grants creation.
+
+The metadata-only review joins the same ten-family combined64 ledger and actual
+four-job settings pool/account lane/sync lock. Its Native60 deadline starts before
+preview awaits and never renews; the App has its own independent deadline.
+Final work consumes the one-use exact intent, repeats original full self/contact/
+TTL reads, sends one raw CreateChat, then requires a genuine rich InvitedUsers
+ACK with a new basic Chat and creation-service witness plus fresh exact two-person
+Full roster and targeted Dialog/self/contact/TTL reads. Native emits only chat_id.
+Missing invitees, unfamiliar ACK effects, post-state drift and any possible-write
+loss remain unknown and nonretryable. Original sender/read futures drain before
+any correlated response, even after cancellation; losing the sender completion
+channel intentionally retains the job until process exit. Only a genuinely
+settled never-dispatched job or one of the five exact allowlisted raw Telegram
+rejections may emit the fixed closed refusal detail. The Host must independently
+correlate its original pending request; App adoption still requires its original
+owner, targeted canonical getter and conditional absent-row ingestion.
 
 ADR0060 adds verified existing self-owned permanent group invite reuse
 and rotation through the frozen `group.invite_link` seam. The shared `chats.get`
@@ -59,6 +85,7 @@ Verify46623577423, with new EN/RU desktop/mobile capture inspection.
 
 | Capability | Methods | Behavior |
 | --- | --- | --- |
+| `group.create.preview`, `group.create` | `group.preview_create`, `group.create` | Source-only ADR0069 original one-contact basic-group review and one raw creation, strict rich ACK/fresh roster, honest nonretryable uncertainty; combined cloud gate pending. |
 | `topics` | `topics.list` | Bounded ordinary full supergroup forum pages, exact native triple/mode cursor and safe observed topic/draft metadata; no hydration, cache/upsert or management claim. |
 | `topics.manage`, `topics.pin` | `topics.create`, `topics.edit`, `topics.pin` | Candidate original-run ordinary forum writes: one actual write per forum/four total, exact create random-ID correlation and full post-read; edits/pins await canonical partial metadata ACK even for no-ops. Unknown creation never retries. Awaiting combined cloud gate. |
 | SDK lifecycle | `initialize`, `ping`, `account.start`, `account.stop`, `shutdown` | Background connection, sign-in state, bounded network reconnect, initial sync, per-account stop and EOF cleanup. A failed initial sync reports a status error or retry. |
@@ -75,7 +102,7 @@ Verify46623577423, with new EN/RU desktop/mobile capture inspection.
 | `messages.get`, `edit`, `edit.caption` | `messages.get`, `messages.edit` | Chat-scoped lookup, text/caption and entity edits, preview suppression, unchanged-edit retries. Media replacement is unsupported. |
 | `delete`, `delete.for_me`, `forward`, `forward.drop_author` | `messages.delete`, `messages.forward` | Batch deletion and forwarding with complete chat validation before mutation; silent forwarding and author/caption removal. Channel deletion only for me is rejected. Scheduling is unsupported. |
 | `chat.get` | `chats.get` | Reads one ordinary dialog and returns its ID, kind, pin, manual unread mark and archive state. The caller receives the observation in the response. |
-| `group.photo` + `chat.get` | `group.edit_photo`, existing `chats.get` | Verified native95/API1.7: remove one existing static current photo on a private unlinked ordinary supergroup/forum parent. Omitted path only; rich RPC ACK plus new full dual-empty readback. Verified in46789813386; upload/replacement remain unfinished. |
+| `group.photo` + `group.photo.upload` + `chat.get` | `group.preview_photo`, `group.edit_photo`, existing `chats.get`; Host `sources.group_photo` | Verified native96/API1.8: explicit original static photo set/replacement using request-bound Host bytes, strict square RGB8 PNG subset, one reviewed upload/edit and new-photo ACK plus fresh full readback. Existing omitted-path removal remains available. Verified in46892902406; other image formats and group types remain unfinished. |
 | `chat.flags`, `chat.pin`, `chat.mark_unread`, `chat.archive` | `chats.set_flags` | Pins, manual unread marks and archive moves on ordinary dialogs. A single-dialog observation confirms the requested flags. A partial or interrupted write can require a refresh. |
 | `pins.list` | `pins.list` | Bounded newest-first pinned-message search with exact topic and original-run continuation. Short slices retain continuation. Verified in cloud run46313636422. |
 | `pin`, `unpin` | `messages.pin`, `messages.unpin` | Silent and personal private-chat pins, one-message or all-message unpinning, including paged unpin acknowledgements. |
@@ -375,7 +402,7 @@ actual deadline. Their dependency-backed cloud verification is pending.
 
 ## Remaining method groups
 
-The API1.7 registry contains126 methods:124 core-to-plugin methods and two host services. The verified baseline covers95/124 at API1.7 after full cloud run46789813386, including original current static group photo removal paired with App109/API1.7. The29 methods below remain unimplemented. Photo upload/replacement remain unfinished within the partially supported group.edit_photo method. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The API1.8 registry contains128 methods:125 core-to-plugin methods and three host services. The verified baseline covers96/125 at API1.8 after full cloud run46892902406, including bounded original static group photo set/replacement and existing removal paired with App116/API1.8. The29 methods below remain unimplemented. Broader photo formats and group types remain unfinished within the partially supported group.edit_photo method. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -1296,7 +1323,9 @@ closed `ext.telegram.group_photo` kind/state/can_remove object. It never uses a
 cached avatar path as current-photo evidence or publishes photo facts.
 
 Only exact raw `account_id`/`chat_id` with path ABSENT can remove a photo.
-`path:null`, every supplied path and extra keys are refused before SDK decoding.
+`path:null` and extra keys remain refused before SDK decoding. Non-null paths
+belong only to the separately authorized ADR0068 upload branch below; generic
+path calls cannot obtain its source authority.
 Direct typed callers must retain raw presence or use the canonical two-key form;
 an optional-default DTO alone is ambiguous. A coherent received static Photo and
 ChatPhoto pair, complete immutable decoded photo fields, original group/self/
@@ -1330,5 +1359,50 @@ diff checks were performed locally. Focused Native/App reviews and root UI revie
 closed; full same-source [Verify46789813386](https://github.com/C0fuge/66640debf9f91471/actions/runs/46789813386) passed with paired App109/API1.7 and Telegram3592 tests.
 Six first EN/RU desktop/375 form/review captures were inspected once. Photo dialogs
 use an always-visible portal across responsive layout; capacity invalidation
-cancels the exact review revision without renewing the proof. Upload/replacement
-remain unfinished; no real-account action was performed.
+cancels the exact review revision without renewing the proof. This checkpoint
+preceded the upload subset below; no real-account action was performed.
+
+
+## Original static group photo set/replacement (verified native96, ADR0068)
+
+[ADR0068](../../docs/adr/0068-original-group-photo-upload-replacement.md) adds
+`group.preview_photo` and the Host service `sources.group_photo`. API1.8 and the
+exact upload capability object are required. Raw omitted-path removal and its
+original sixty-second proof remain unchanged; explicit null is refused. The
+nonnull branch accepts exactly account_id/chat_id/path and never opens the path.
+One callback is correlated to the actual original positive numeric parent and
+connection/account interval. Preview metadata has both required null fields;
+final bytes must match its original path, descriptor, context, canonical base64,
+length and SHA256. Strict original JSON envelope/duplicate/byte admission runs
+before generic decoding in Core and both SDKs.
+
+Core fully reconstructs the exact immutable opaque RGB8 square PNG, 160..1024
+pixels, at most1MiB, with the restricted IHDR/IDAT/IEND container. No crop,
+re-encoding, alpha, JPEG, ancillary chunks or animation is accepted. Metadata-only
+human review retains the original fixed600-second deadline. Final admission
+reverifies the same selected source under the original storage generation, then
+holds actual FD/storage/work ownership through durable claim/FULL Source, original
+Native completion and all callback settlement, including caller loss.
+
+Native performs fresh complete original peer/self/rights/settings/full-photo
+checks before parts and again afterward. One fresh file ID, at most eight
+sequential128KiB parts with exact true acknowledgements, exact MD5/InputFile and
+one file-only edit are used without application retries or update ingestion.
+Confirmation requires a strict coherent new-photo identity and genuinely fresh
+full/compact readback preserving all original counterparts. No server CAS,
+server-output byte equality, isolation or sole-causation guarantee is made.
+Malformed/lost acknowledgement or uncertain final dispatch stays nonretryable;
+a safe prefinal detail is emitted only after actual never-final work settles.
+
+Shared16 retained-byte slots, original job/account/thread ownership and the same
+ninth combined64 proof family remain in force. Claimed/consumed/uncertain sources,
+bytes and charges stay retained; no source release, replay or retirement grant is
+added. Only a genuinely unclaimed/unexposed Ready selection can be discarded with
+actual closure proof. UI receipts persist across navigation/remounts in the live
+client, without a new cold-start history API.
+
+Focused foundation and reciprocal Native/App reviews plus root UI and concrete
+fix reviews closed. Full same-source [Verify46892902406](https://github.com/C0fuge/66640debf9f91471/actions/runs/46892902406)
+passed with App116/API1.8, Telegram3804, UI546 and SDK455 tests. Six first EN/RU
+desktop/375 selected-image/set/replacement captures were inspected once. Other
+image formats/group types and real-account acceptance remain follow-up.

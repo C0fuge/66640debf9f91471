@@ -1,3 +1,5 @@
+import type { PrepareCreationNavigation } from "./groups/groupCreate";
+import { GroupCreatePanel } from "./groups/GroupCreatePanel";
 import { useLocale, type Locale } from "../i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Archive, ChevronRight, MessageCircle, MoreHorizontal, Pin, Search, VolumeX, X } from "lucide-react";
@@ -34,6 +36,7 @@ function avatarTone(id: string) {
 }
 
 interface Props extends ChatListPaneProps {
+  prepareOpenThread?: PrepareCreationNavigation;
   onSnapshot?: (rows: ChatSummary[]) => void;
   account?: AccountSummary | null;
   plugin?: PluginSummary | null;
@@ -54,8 +57,9 @@ export function ChatListPane(props: Props) {
   return <AccountChats key={JSON.stringify([props.plugin?.pluginId, accountId])} {...props} accountId={accountId} />;
 }
 
-function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, client, account, plugin, accountName, platformName, platformColor }: Props & { accountId: string }) {
+function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, prepareOpenThread, client, account, plugin, accountName, platformName, platformColor }: Props & { accountId: string }) {
   const { t, locale, formatNumber,renderNotice } = useLocale();
+  const [creationOpen,setCreationOpen]=useState(false),creationOpener=useRef<HTMLButtonElement|null>(null);
   const [manualOpen,setManualOpen]=useState(false),manualOpener=useRef<HTMLButtonElement|null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
@@ -106,6 +110,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, cli
   return <section className="chat-pane" aria-label={t("Chats")}>
     <header className="chats-heading">
       <h1>{t("Chats")}</h1>
+      {account&&plugin&&prepareOpenThread&&<button className="group-create-entry" type="button" aria-haspopup="dialog" onClick={event=>{creationOpener.current=event.currentTarget;setCreationOpen(true);}}>{t("New group")}</button>}
       <div className="account-caption"><span>{accountName || accountId}</span>{platformName && platformName !== accountName && <span className="platform-name">{platformName}</span>}</div>
       <div className="chat-search">
         <Search size={16} aria-hidden="true" />
@@ -177,6 +182,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, cli
         })}
       </ul>
     </div>
+    {creationOpen&&account&&plugin&&prepareOpenThread&&<GroupCreatePanel client={client} account={account} plugin={plugin} prepareOpenThread={prepareOpenThread} close={()=>{setCreationOpen(false);creationOpener.current?.focus();}}/>}
     {manualOpen&&account&&plugin&&<ManualFoldersPanel client={client} account={account} plugin={plugin} close={()=>{setManualOpen(false);manualOpener.current?.focus();}}/>}
     {target && plugin && account && !error && <ChatFlagsPanel key={target.thread.chatId} client={client} row={target}
       account={account} plugin={plugin} close={() => {

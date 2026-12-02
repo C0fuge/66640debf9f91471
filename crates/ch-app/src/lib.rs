@@ -1,5 +1,7 @@
 //! One desktop or development-server session over the Rust core.
 mod bridge;
+#[cfg(test)]
+mod development_transport;
 mod startup;
 mod actions;
 mod polls;
@@ -75,7 +77,7 @@ pub struct App {
     outbox: Outbox,
     steps: Steps,
     auth_locks: Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    action_locks: Mutex<BTreeMap<String, Weak<tokio::sync::Mutex<()>>>>,
+    action_locks: Arc<Mutex<BTreeMap<String, Weak<tokio::sync::Mutex<()>>>>>,
     changes: broadcast::Sender<Invalidation>,
     stop: CancellationToken,
     tasks: tokio::sync::Mutex<AppTasks>,
@@ -216,7 +218,7 @@ impl App {
             db,
             steps,
             auth_locks: Mutex::default(),
-            action_locks: Mutex::default(),
+            action_locks: Arc::default(),
             changes,
             stop,
             tasks: tokio::sync::Mutex::new(AppTasks { pump: Some(pump), teardown: None }),
@@ -242,18 +244,27 @@ impl App {
     }
 
     pub async fn request(&self, value: Value) -> Value {
-        let upload=value.get("method").and_then(Value::as_str)==Some("uploadGroupPhoto");
+        self.request_with_creation_liveness(value,CancellationToken::new()).await
+    }
+
+    /// Trusted transport liveness for the four creation-family requests only.
+    /// Not a wire parameter or authority: cancellation can only veto work/adoption.
+    /// Underlying admitted Host/Native/DB jobs retain their existing drain owners.
+    pub async fn request_with_creation_liveness(&self,value:Value,caller:CancellationToken)->Value {
+        let group_account=wire::group_action_account(&value);
+        let invalidate=|| {if let Some(account)=&group_account {self.chat_flags.invalidate_creation_account(account);}};
+        let upload=matches!(value.get("method").and_then(Value::as_str),Some("uploadGroupPhoto"|"createGroup"));
         let failure=|error:Failure| {let mut reply=error.reply();if upload {reply["error"]["retrySafe"]=json!(false);}reply};
         let Ok(request) = serde_json::from_value::<Request>(value) else {
-            return failure(Failure::Invalid);
+            invalidate();return failure(Failure::Invalid);
         };
-        if self.core.storage_failed() {return failure(Failure::StorageUnavailable);}
+        if self.core.storage_failed() {invalidate();return failure(Failure::StorageUnavailable);}
         if self.stop.is_cancelled() {
-            return failure(Failure::Unavailable);
+            invalidate();return failure(Failure::Unavailable);
         }
-        match self.dispatch(request).await {
+        match self.dispatch(request,caller).await {
             Ok(value) => json!({"ok":true,"value":value}),
-            Err(e) => failure(e),
+            Err(e) => {invalidate();failure(e)},
         }
     }
 
@@ -300,3 +311,6 @@ impl App {
         }
     }
 }
+
+/// Validate original creation frames before generic Value decoding; unrelated methods retain their policy.
+pub fn valid_group_create_transport_frame(raw:&str)->bool {wire::valid_group_create_transport_frame(raw)}

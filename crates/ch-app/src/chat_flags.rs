@@ -151,7 +151,7 @@ struct Proof {
     settings: Settings,
 }
 
-struct Actual { _account:Arc<AccountGuard>, _guard:tokio::sync::OwnedMutexGuard<()>, _permit:tokio::sync::OwnedSemaphorePermit, _binding:AccountStorageBinding }
+struct Actual { _account:Arc<AccountGuard>, _guard:Option<tokio::sync::OwnedMutexGuard<()>>, _permit:tokio::sync::OwnedSemaphorePermit, _binding:AccountStorageBinding }
 
 struct Task {
     cancel: CancellationToken,
@@ -176,6 +176,9 @@ struct State {
     member_bans:BTreeMap<String,group_member_ban::Proof>,
     member_admins:BTreeMap<String,group_member_admin::Proof>,
     join_requests:BTreeMap<String,group_join_requests::Context>,
+    creation_choices:BTreeMap<String,group_create::Choice>,
+    creation_reviews:BTreeMap<String,group_create::Proof>,
+    creation_receipts:BTreeMap<String,group_create::Receipt>,
     invite_cleaner:bool,
     accounts:BTreeSet<String>,
     tasks: Vec<Task>,
@@ -191,9 +194,12 @@ impl State {
         #[cfg(not(target_os="linux"))] {let _=id;false}
     }
 
-    fn group_proof_count(&self)->usize {self.photo_extra_count()+self.metadata.len()+self.photo.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()+self.join_requests.len()}
-    fn group_token_exists(&self,id:&str)->bool {self.photo_extra_token(id)||self.metadata.contains_key(id)||self.photo.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)||self.join_requests.contains_key(id)}
+    fn group_proof_count(&self)->usize {self.creation_choices.len()+self.creation_reviews.len()+self.creation_receipts.len()+self.photo_extra_count()+self.metadata.len()+self.photo.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()+self.join_requests.len()}
+    fn group_token_exists(&self,id:&str)->bool {self.creation_choices.contains_key(id)||self.creation_reviews.contains_key(id)||self.creation_receipts.contains_key(id)||self.creation_receipts.values().any(|r|r.open_context==id)||self.photo_extra_token(id)||self.metadata.contains_key(id)||self.photo.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)||self.join_requests.contains_key(id)}
     fn prune_group_proofs(&mut self) {
+        self.creation_choices.retain(|_,p|p.retained());
+        self.creation_reviews.retain(|_,p|p.retained());
+        self.creation_receipts.retain(|_,r|r.retained());
         self.metadata.retain(|_,proof|proof.retained());
         self.photo.retain(|_,proof|proof.retained());
         #[cfg(target_os="linux")] {
@@ -218,6 +224,8 @@ pub(crate) struct Service {
     invite_wake:Arc<tokio::sync::Notify>,
     #[cfg(test)]
     after_reply: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    creation_adopt: Mutex<Option<Arc<dyn Fn()->bool+Send+Sync>>>,
 }
 
 struct AccountGuard {service:Arc<Service>,account:String}
@@ -239,6 +247,8 @@ impl Service {
             invite_wake:Arc::new(tokio::sync::Notify::new()),
             #[cfg(test)]
             after_reply: Mutex::default(),
+            #[cfg(test)]
+            creation_adopt: Mutex::default(),
         })
     }
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -249,6 +259,9 @@ impl Service {
         s.closed = true;
         s.proofs.clear();
         s.metadata.clear();
+        s.creation_choices.clear();
+        s.creation_reviews.clear();
+        for r in s.creation_receipts.values_mut() {r.revoke();}
         s.photo.clear();
         #[cfg(target_os="linux")] s.photo_upload.clear();
         s.slow_mode.clear();
@@ -274,7 +287,13 @@ impl Service {
         let mut state=self.state();
         if state.closed {return Err(Failure::Unavailable);}
         if state.accounts.contains(account) {return Err(Failure::Conflict);}
-        let value=admit(&mut state)?;
+        let value=match admit(&mut state) {Ok(value)=>value,Err(error)=> {
+            state.creation_choices.retain(|_,p|p.account()!=account);
+            state.creation_reviews.retain(|_,p|p.account()!=account);
+            return Err(error);
+        }};
+        state.creation_choices.retain(|_,p|p.account()!=account);
+        state.creation_reviews.retain(|_,p|p.account()!=account);
         state.metadata.retain(|_,proof|proof.account()!=account);
         state.photo.retain(|_,proof|proof.account()!=account);
         #[cfg(target_os="linux")] state.photo_upload.retain(|_,proof|proof.account()!=account);
@@ -290,8 +309,15 @@ impl Service {
         state.accounts.insert(account.into());
         Ok((Arc::new(AccountGuard {service:self.clone(),account:account.into()}),value))
     }
+    pub(crate) fn invalidate_creation_account(&self,account:&str) {
+        let mut state=self.state();
+        state.creation_choices.retain(|_,p|p.account()!=account);
+        state.creation_reviews.retain(|_,p|p.account()!=account);
+    }
     pub(crate) fn invalidate_group_account(&self,account:&str) {
         let mut state=self.state();
+        state.creation_choices.retain(|_,p|p.account()!=account);state.creation_reviews.retain(|_,p|p.account()!=account);
+        state.proofs.retain(|_,p|p.target.thread.account_id!=account);
         state.metadata.retain(|_,p|p.account()!=account);state.photo.retain(|_,p|p.account()!=account);
         #[cfg(target_os="linux")] state.photo_upload.retain(|_,p|p.account()!=account);
         state.slow_mode.retain(|_,p|p.account()!=account);state.invite.retain(|_,p|p.account()!=account);state.permissions.retain(|_,p|p.account()!=account);
@@ -418,7 +444,7 @@ impl App {
             let handle = tokio::spawn(async move {
                 let result=match core.accounts().storage_binding_for_observation(&target.original).await {
                     Ok(binding)=> {
-                        let actual=Arc::new(Actual {_account:account_guard,_guard:guard,_permit:permit,_binding:binding});
+                        let actual=Arc::new(Actual {_account:account_guard,_guard:Some(guard),_permit:permit,_binding:binding});
                         operate(&core, &service, &target, write, worker_cancel, tracked,actual).await
                     },
                     Err(error)=>{drop((account_guard,guard,permit));Err(error.into())},
@@ -600,3 +626,6 @@ pub(crate) use group_member_admin::AdminRights;
 #[path="group_join_requests.rs"]
 mod group_join_requests;
 pub(crate) use group_join_requests::Operation as GroupJoinRequestOperation;
+
+#[path="group_create.rs"]
+pub(crate) mod group_create;

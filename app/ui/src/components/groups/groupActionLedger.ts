@@ -8,17 +8,23 @@ type Receipt={id:number;thread:ThreadKey;targetLabel:string;phase:"pending"|"ack
 export type GroupActionReceipt=Receipt&(PhotoIntent|JoinRequestIntent|AdminIntent|{field:"title"|"about";value:string}|{field:"slowMode";seconds:number}|{field:"inviteLink";operation:"reuse"|"rotate"}|{field:"memberBan";operation:"banPermanently"|"unban";accountLabel:string;userLabel:string;permanentMeaning:true}|{field:"memberInvite";operation:"addMember";accountLabel:string;userLabel:string}|{field:"permissions";permissions:Readonly<Partial<GroupPermissions>>;meanings:ReturnType<typeof capturedPermissionMeanings>});
 type NewReceipt=Omit<Receipt,"id">&(PhotoIntent|JoinRequestIntent|AdminIntent|{field:"title"|"about";value:string}|{field:"slowMode";seconds:number}|{field:"inviteLink";operation:"reuse"|"rotate"}|{field:"memberBan";operation:"banPermanently"|"unban";accountLabel:string;userLabel:string;permanentMeaning:true}|{field:"memberInvite";operation:"addMember";accountLabel:string;userLabel:string}|{field:"permissions";permissions:Readonly<Partial<GroupPermissions>>});
 type Draft={photoRemoval?:true;joinRequest?:Readonly<{userId:string;label:string;operation:"approve"|"decline"|null}>;memberAdmin?:Readonly<{userId:string;label:string;rights:Readonly<AdminRights>|null}>;title?:string;about?:string;slowMode?:number;permissions?:Readonly<Partial<GroupPermissions>>;memberBan?:Readonly<{userId:string;label:string;username:string|null}>;memberInvite?:Readonly<{userId:string;label:string;username:string|null}>};
+export type GroupCreationReceipt={id:number;field:"creation";accountId:string;accountLabel:string;targetLabel:string;userLabel:string;operation:"createPrivateGroup";phase:"pending"|"acknowledged"|"refused"|"unknown";notice:string};
 const ledgers=new WeakMap<CoreClient,ReturnType<typeof createLedger>>();
 function createLedger(){
-  const receipts:GroupActionReceipt[]=[],drafts=new Map<string,Draft>(),listeners=new Set<()=>void>();let serial=0;
-  const settled=(value:GroupActionReceipt)=>value.phase==="acknowledged"||value.phase==="refused";
-  return {receipts,drafts,listeners,notify:()=>listeners.forEach(listener=>listener()),capacityBlocked:()=>receipts.length>=64&&!receipts.some(settled),
+  const entries:(GroupActionReceipt|GroupCreationReceipt)[]=[],drafts=new Map<string,Draft>(),listeners=new Set<()=>void>();let serial=0;
+  const creationDrafts=new Map<string,{title:string;userId:string|null;userLabel:string|null}>();
+  const receipts=()=>entries.filter((r):r is GroupActionReceipt=>r.field!=="creation");
+  const reserve=()=>{if(entries.length<64)return true;const index=entries.findIndex(settled);if(index<0)return false;entries.splice(index,1);return true;};
+  const settled=(value:GroupActionReceipt|GroupCreationReceipt)=>value.phase==="acknowledged"||value.phase==="refused";
+  return {get history(){return entries.slice();},get receipts(){return receipts();},get creationReceipts(){return entries.filter((r):r is GroupCreationReceipt=>r.field==="creation");},creationDrafts,drafts,listeners,
+    admitCreation(receipt:Omit<GroupCreationReceipt,"id"|"field"|"operation">){if(!reserve())return null;const value:GroupCreationReceipt={...receipt,id:++serial,field:"creation",operation:"createPrivateGroup"};for(const field of Object.keys(value))if(field!=="phase"&&field!=="notice")Object.defineProperty(value,field,{writable:false,configurable:false});entries.push(value);return value;},
+    notify:()=>listeners.forEach(listener=>listener()),capacityBlocked:()=>entries.length>=64&&!entries.some(settled),
     admit(receipt:NewReceipt){
-      if(receipts.length>=64){const index=receipts.findIndex(settled);if(index<0)return null;receipts.splice(index,1);}
+      if(!reserve())return null;
       const intent=receipt.field==="memberAdmin"?{...receipt,before:receipt.before===null?null:Object.freeze({...receipt.before}),after:receipt.after===null?null:Object.freeze({...receipt.after})}:receipt.field==="permissions"?{...receipt,permissions:Object.freeze({...receipt.permissions}),meanings:capturedPermissionMeanings(receipt.permissions)}:receipt;
       const value:GroupActionReceipt={...intent,thread:Object.freeze({...receipt.thread}),id:++serial};
       // Attempt intent is immutable; only settlement phase/notice may change.
-      for(const field of Object.keys(value))if(field!=="phase"&&field!=="notice")Object.defineProperty(value,field,{writable:false,configurable:false});receipts.push(value);return value;
+      for(const field of Object.keys(value))if(field!=="phase"&&field!=="notice")Object.defineProperty(value,field,{writable:false,configurable:false});entries.push(value);return value;
     }};
 }
 // All group actions share one bounded history, including after panel remounts.

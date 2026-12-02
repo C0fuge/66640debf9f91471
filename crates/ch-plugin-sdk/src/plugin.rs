@@ -185,6 +185,7 @@ impl PluginBuilder {
         Fut: Future<Output = Result<R, PluginError>> + Send + 'static,
     {
         let photo_preview = name == "group.preview_photo";
+        let create_preview = name == "group.preview_create";
         let h: Handler = Arc::new(
             move |call: Call<Value>| -> BoxFuture<Result<Value, PluginError>> {
                 match call.try_map(|v| serde_json::from_value::<P>(v)) {
@@ -193,7 +194,14 @@ impl PluginBuilder {
                         let fut = f(call);
                         Box::pin(async move {
                             let result = fut.await?;
-                            if photo_preview {
+                            if create_preview {
+                                let raw = serde_json::to_string(&result)
+                                    .map_err(|_| error::internal("invalid creation preview result"))?;
+                                ch_protocol::group_create::decode_preview_result(&raw)
+                                    .map_err(|_| error::internal("invalid creation preview result"))?;
+                                serde_json::from_str(&raw)
+                                    .map_err(|_| error::internal("invalid creation preview result"))
+                            } else if photo_preview {
                                 // Validate the actual serialized result before Value can
                                 // discard duplicate fields or raw whitespace.
                                 let raw = serde_json::to_string(&result)
@@ -468,6 +476,10 @@ impl Ctx {
         initialized: &mut bool,
         done: &mut Option<oneshot::Sender<()>>,
     ) {
+        if let Err(failure) = crate::transport::check_create_preview_frame(frame) {
+            self.reply(failure.id, Err(failure.error));
+            return;
+        }
         if let Err(failure) =
             crate::transport::check_photo_frame(frame, "group.preview_photo", |id| {
                 self.shared().expects_photo_source(id)
@@ -1213,5 +1225,73 @@ mod photo_wire_tests {
         let mut expected = result();
         expected["remaining_ms"] = json!(1);
         assert_eq!(pending.await.unwrap().unwrap(), expected);
+    }
+}
+
+#[cfg(test)]
+mod creation_wire_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn original_preview_admission_rejects_closed_duplicates_and_padding_only_on_new_path() {
+        let good = r#"{"account_id":"synthetic","title":"Study","user_id":"42"}"#;
+        let request = |body: &str| {
+            format!(r#"{{"jsonrpc":"2.0","id":1,"method":"group.preview_create","params":{body}}}"#)
+        };
+        assert!(crate::transport::check_create_preview_frame(request(good).as_bytes()).is_ok());
+        for body in [
+            good.replace("\"title\":", "\"title\":\"Other\",\"title\":"),
+            good.replace("\"title\":", "\"extra\":null,\"title\":"),
+            format!("{}{}", " ".repeat(131072), good),
+        ] {
+            assert!(
+                crate::transport::check_create_preview_frame(request(&body).as_bytes()).is_err()
+            );
+        }
+        let bad_envelope = request(good).replace("\"id\":1", "\"id\":1,\"\\u0069d\":1");
+        assert!(crate::transport::check_create_preview_frame(bad_envelope.as_bytes()).is_err());
+        assert!(crate::transport::check_create_preview_frame(br#"{"jsonrpc":"2.0","id":1,"method":"group.create","params":{"account_id":"a","title":"x","user_ids":[],"kind":null,"about":null,"extra":1,"extra":2}}"#).is_ok());
+    }
+
+    #[tokio::test]
+    async fn result_validates_original_serialization_before_generic_value() {
+        let good=json!({"title":"Study","user_id":"42","user_label":null,"kind":null,"auto_delete_seconds":null,"can_create":false}).to_string();
+        let mut missing: Value = serde_json::from_str(&good).unwrap();
+        missing.as_object_mut().unwrap().remove("user_label");
+        for (index, body) in [
+            good.clone(),
+            good.replace(
+                "\"can_create\":false",
+                "\"can_create\":false,\"can_create\":false",
+            ),
+            missing.to_string(),
+            good.replace("\"can_create\":false", "\"can_create\":true"),
+            format!("{}{} }}", &good[..good.len() - 1], " ".repeat(131072)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let builder =
+                PluginBuilder::new().method("group.preview_create", move |_: Call<Value>| {
+                    let raw = serde_json::value::RawValue::from_string(body.clone()).unwrap();
+                    async move { Ok(raw) }
+                });
+            let (tx, _rx) = mpsc::unbounded_channel();
+            let host = Host(Arc::new(Shared::new(tx, Default::default())));
+            let call = Call {
+                params: json!({}),
+                id: RequestId::Number(1),
+                method: "group.preview_create".into(),
+                host,
+                account: None,
+                token: CancellationToken::new(),
+                reset: Arc::new(Notify::new()),
+            };
+            assert_eq!(
+                builder.handlers["group.preview_create"](call).await.is_ok(),
+                index == 0
+            );
+        }
     }
 }

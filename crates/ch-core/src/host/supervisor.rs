@@ -47,6 +47,9 @@ use crate::runtime::LogicalOwnerObservation;
 #[cfg(target_os="linux")]
 #[path="photo.rs"]
 pub(super) mod photo;
+#[cfg(target_os="linux")]
+#[path="creation.rs"]
+pub(super) mod creation;
 #[path="photo_raw.rs"]
 mod photo_raw;
 
@@ -418,6 +421,8 @@ impl Registry {
 pub(crate) enum Command {
     #[cfg(target_os="linux")]
     Photo(Box<photo::Call>),
+    #[cfg(target_os="linux")]
+    Creation(Box<creation::Call>),
     #[cfg(target_os = "linux")]
     SourceProducer { account:String, reply:oneshot::Sender<Result<super::NativeProducer,HostError>> },
     #[cfg(target_os="linux")]
@@ -463,6 +468,8 @@ enum PendingKind {
     #[cfg(target_os="linux")]
     Photo(Arc<photo::Record>),
     #[cfg(target_os="linux")]
+    Creation(Arc<creation::Record>),
+    #[cfg(target_os="linux")]
     ManagedFile(Box<crate::outbox::ManagedCompletion>),
     Initialize,
     Ping,
@@ -502,6 +509,10 @@ struct Conn {
     #[cfg(target_os="linux")]
     photo_work:Mutex<HashMap<i64,Arc<photo::Record>>>,
     #[cfg(target_os="linux")]
+    creation_work:Mutex<HashMap<i64,Arc<creation::Record>>>,
+    #[cfg(target_os="linux")]
+    creation_support_raw:AtomicBool,
+    #[cfg(target_os="linux")]
     photo_support_raw:AtomicBool,
     #[cfg(target_os="linux")]
     photo_jobs:Option<Arc<crate::managed_sources::OwnedJobs>>,
@@ -527,6 +538,10 @@ struct Conn {
 }
 
 impl Conn {
+    #[cfg(target_os="linux")]
+    fn creations(&self)->std::sync::MutexGuard<'_,HashMap<i64,Arc<creation::Record>>> {
+        self.creation_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
     #[cfg(target_os="linux")]
     fn photos(&self)->std::sync::MutexGuard<'_,HashMap<i64,Arc<photo::Record>>> {
         self.photo_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -695,6 +710,8 @@ impl Conn {
             }
             #[cfg(target_os="linux")]
             if let PendingKind::Photo(record)=&p.kind {record.cancel();}
+            #[cfg(target_os="linux")]
+            if let PendingKind::Creation(record)=&p.kind {record.cancel();}
             #[cfg(target_os="linux")]
             if let PendingKind::ManagedFile(completion)=p.kind {
                 completion.observe(Err(ErrorObject::new(ErrorCode::Internal,"native process ended; holders remain unknown")));
@@ -929,6 +946,8 @@ impl Supervisor {
                     };
                     match cmd {
                         #[cfg(target_os = "linux")]
+                        Command::Creation(call)=>{let _=call.reply.send(Err(self.not_running()));},
+                        #[cfg(target_os = "linux")]
                         Command::Photo(call)=>{let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
                         Command::SourceProducer {reply,..} => {let _=reply.send(Err(self.not_running()));},
@@ -1060,6 +1079,10 @@ impl Supervisor {
             #[cfg(target_os="linux")]
             photo_work:Mutex::default(),
             #[cfg(target_os="linux")]
+            creation_work:Mutex::default(),
+            #[cfg(target_os="linux")]
+            creation_support_raw:AtomicBool::new(false),
+            #[cfg(target_os="linux")]
             photo_support_raw:AtomicBool::new(false),
             #[cfg(target_os="linux")]
             photo_jobs:self.photo_jobs.clone(),
@@ -1160,6 +1183,8 @@ impl Supervisor {
                             }
                             let _ = reply.send(outcome);
                         }
+                        #[cfg(target_os = "linux")]
+                        Some(Command::Creation(call))=>{let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os = "linux")]
                         Some(Command::Photo(call))=>{let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
@@ -1273,6 +1298,8 @@ impl Supervisor {
                     }
                     #[cfg(target_os = "linux")]
                     Some(Command::Photo(call))=>{photo::publish(self,&conn,*call);},
+                    #[cfg(target_os="linux")]
+                    Some(Command::Creation(call))=>{creation::publish(self,&conn,*call);},
                     #[cfg(target_os="linux")]
                     Some(Command::SourceProducer {account,reply}) => {
                         let captured=(|| {
@@ -1392,6 +1419,11 @@ impl Supervisor {
         for (id, p) in expired {
             fail_lifecycle(conn, &self.registry, id, &p.kind);
             match p.kind {
+                #[cfg(target_os="linux")]
+                PendingKind::Creation(record)=>{
+                    record.cancel();conn.send_cancel(id);
+                    let _=p.reply.send(Err(timeout_error(p.method)));
+                },
                 #[cfg(target_os="linux")]
                 PendingKind::Photo(record)=>{
                     record.cancel();conn.send_cancel(id);
@@ -1893,6 +1925,8 @@ impl Process {
         self.conn.fail_all(registry, "plugin restarted");
         #[cfg(target_os="linux")]
         if self.child.try_wait().ok().flatten().is_some() {
+            let creations:Vec<_>=self.conn.creations().values().cloned().collect();
+            for record in creations {record.process_exited();}
             let records:Vec<_>=self.conn.photos().values().cloned().collect();
             for record in records {
                 record.closed(ErrorObject::new(ErrorCode::Internal,"original native process drained"));
@@ -2015,10 +2049,18 @@ async fn reader_loop(
         if photo_raw::initialize_upload(raw,|id|matches!(conn.pending().get(&id).map(|p|&p.kind),Some(PendingKind::Initialize))) {
             conn.photo_support_raw.store(true,Ordering::Release);
         }
+        #[cfg(target_os="linux")]
+        {
+            creation::observe_initialize(&conn,raw);
+            if creation::observe_response(&conn,raw) {
+                return Some(Frame::Invalid {id:None,reason:"original creation frame handled".into()});
+            }
+        }
         photo_raw::check(raw,|id|conn.photo_phase(id))
     }).await? {
         match frame {
             Frame::Invalid { id, reason } => {
+                if reason=="original creation frame handled" {continue;}
                 #[cfg(target_os="linux")]
                 if reason=="invalid original photo response frame"
                     && let Some(RequestId::Number(n))=&id {
@@ -2142,6 +2184,7 @@ fn resolve(
     match p.kind {
         PendingKind::ManagedFile(completion)=>completion.observe(result.clone()),
         PendingKind::Photo(record)=>record.complete(result.clone()),
+        PendingKind::Creation(record)=>record.cancel(),
         _=>{},
     }
     let _ = p.reply.send(result);
@@ -2297,7 +2340,7 @@ async fn handle_incoming(
                 {
                     // §4.6: each transfer.progress for a request resets its timeout.
                     #[cfg(target_os="linux")]
-                    if !matches!(p.kind,PendingKind::Photo(_)) {p.deadline=Instant::now()+p.timeout;}
+                    if !matches!(p.kind,PendingKind::Photo(_)|PendingKind::Creation(_)) {p.deadline=Instant::now()+p.timeout;}
                     #[cfg(not(target_os="linux"))]
                     {p.deadline=Instant::now()+p.timeout;}
                 }

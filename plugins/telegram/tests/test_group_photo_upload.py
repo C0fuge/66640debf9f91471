@@ -572,10 +572,10 @@ def test_upload_preview_and_every_other_ninth_family_share_combined64_and_invali
         for index in range(64):
             view = {"expires": 10**15}
             held.append(view)
-            h.plugin.accounts[f"held-{index}"] = SimpleNamespace(data={"chat_settings_work": {pairs.FAMILIES[index % 9]: view}})
+            h.plugin.accounts[f"held-{index}"] = SimpleNamespace(data={"chat_settings_work": {pairs.FAMILIES[index % len(pairs.FAMILIES)]: view}})
         failure(await h.call())
         assert pairs.proof_count(h.plugin) == 64 and not h.native.parts
-        assert all(h.plugin.accounts[f"held-{index}"].data["chat_settings_work"][pairs.FAMILIES[index % 9]] is view
+        assert all(h.plugin.accounts[f"held-{index}"].data["chat_settings_work"][pairs.FAMILIES[index % len(pairs.FAMILIES)]] is view
             for index, view in enumerate(held))
         for index in range(64): h.plugin.accounts.pop(f"held-{index}")
         await h.call()
@@ -583,7 +583,7 @@ def test_upload_preview_and_every_other_ninth_family_share_combined64_and_invali
         old = {key: work[key] for key in pairs.FAMILIES}
         work[family] = {"expires": 10**15}
         await h.call()
-        assert len(pairs.FAMILIES) == 9 and all(work[key] is None for key in pairs.FAMILIES if key != photo.FAMILY)
+        assert len(pairs.FAMILIES) == 10 and all(work[key] is None for key in pairs.FAMILIES if key != photo.FAMILY)
         assert work[photo.FAMILY] is not old[photo.FAMILY]
         # Existing public read admission consumes the upload variant as well.
         h.client.side_effect, h.client.get_me.side_effect = h.native.__call__, h.native.me

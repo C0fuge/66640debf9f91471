@@ -223,7 +223,7 @@ impl App {
                     Ok(binding) => {
                         let actual = Arc::new(Actual {
                             _account: account,
-                            _guard: guard,
+                            _guard: Some(guard),
                             _permit: permit,
                             _binding: binding,
                         });

@@ -80,6 +80,7 @@
         "folders.edit",
         "folders.rules",
         "group.create",
+        "group.create.preview",
         "group.join_by_link",
         "group.invite_link",
         "group.edit",
@@ -259,6 +260,7 @@
     "Capabilities": {
       "type": "object",
       "properties": {
+        "group.create.preview": { "type": "boolean", "description": "API1.9 pure creation preview; never creation authority." },
         "group.photo.upload": { "oneOf": [{ "const": false }, { "$ref": "#/$defs/GroupPhotoUploadParams" }] },
         "join_requests.preview": { "type": "boolean", "description": "API1.7 pure selected-pair preview; also requires join_requests. No answer authority." },
         "members.admin.preview": { "type": "boolean", "description": "API1.6 pure pair preview; also requires members and members.admin. No mutation authority." },

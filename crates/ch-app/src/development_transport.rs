@@ -1,0 +1,125 @@
+//! Same production socket dispatch source used by the dev binary and isolated
+//! App regression tests. Cancellation vetoes creation adoption, never actual work.
+use super::{Invalidation, valid_group_create_transport_frame, valid_group_photo_transport_frame};
+use futures_util::{SinkExt, StreamExt, stream::FuturesUnordered};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{future::Future, io, sync::Arc, time::Duration};
+use tokio::{
+    net::TcpStream,
+    sync::{Semaphore, broadcast::error::RecvError},
+    time::timeout,
+};
+use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
+use tokio_util::sync::CancellationToken;
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    id: String,
+    request: Value,
+}
+
+// The server owns accepted operations across peer disconnects. A permit stays with
+// each task through completion, including unwinding. Core service calls retain their
+// bounded host/SQLite timeouts. Draining after peer shutdown cannot admit new work.
+#[derive(Clone)]
+pub(crate) struct Operations(pub(crate) Arc<Semaphore>);
+impl Operations {
+    pub(crate) const LIMIT: u32 = 64;
+
+    pub(crate) fn new() -> Self {
+        Self(Arc::new(Semaphore::new(Self::LIMIT as usize)))
+    }
+
+    pub(crate) fn start(
+        &self,
+        request: impl Future<Output = Value> + Send + 'static,
+    ) -> Option<tokio::task::JoinHandle<Value>> {
+        let permit = self.0.clone().try_acquire_owned().ok()?;
+        Some(tokio::spawn(async move {
+            let _permit = permit;
+            request.await
+        }))
+    }
+    pub(crate) async fn drain(&self) {
+        let _all = self
+            .0
+            .acquire_many(Self::LIMIT)
+            .await
+            .expect("operation semaphore stays open");
+    }
+}
+
+pub(crate) async fn dispatch_frames<F: Future<Output = Value> + Send + 'static>(
+    mut ws: WebSocketStream<TcpStream>,
+    mut events: tokio::sync::broadcast::Receiver<Invalidation>,
+    operations: Operations,
+    dispatch: impl Fn(Value, CancellationToken) -> F,
+) -> Result<()> {
+    // Every return, ? error, malformed frame, send failure and dropped dispatcher
+    // loses adoption authority. This never aborts an Operations/Host/DB task.
+    struct Connection(CancellationToken);
+    impl Drop for Connection {
+        fn drop(&mut self) {
+            self.0.cancel();
+        }
+    }
+    let mut pending = FuturesUnordered::new();
+    let mut active = std::collections::BTreeSet::new();
+    // Declared last so cancellation precedes dropping detached reply waiters.
+    let connection = Connection(CancellationToken::new());
+    loop {
+        let frame = tokio::select! {
+            Some((id,reply))=pending.next(),if !pending.is_empty()=>{
+                active.remove(&id);
+                json!({"id":id,"reply":reply})
+            }
+            next=ws.next()=>{
+                match next {
+                    Some(Ok(Message::Text(data)))=>{
+                        if !valid_group_create_transport_frame(&data) {return Err(io::Error::other("Invalid group creation request").into());}
+                        let frame:Envelope=serde_json::from_str(&data)?;
+                        if matches!(frame.request["method"].as_str(),Some("startGroupPhotoSelection"|"getGroupPhotoSelection"|"cancelGroupPhotoSelection"|"discardGroupPhotoSelection"|"readGroupPhotoSelection"|"previewGroupPhotoUpload"|"uploadGroupPhoto")) && !valid_group_photo_transport_frame(&data) {return Err(io::Error::other("Invalid group photo request").into());}
+                        if frame.id.is_empty() || frame.id.len()>128 || active.len()>=16 || !active.insert(frame.id.clone()){break;}
+                        let mutation = matches!(frame.request["method"].as_str(), Some("enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup"));
+                        let nonretryable = matches!(frame.request["method"].as_str(), Some("setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup"));
+                        let creation=frame.request["method"]=="createGroup";
+                        let creation_family=matches!(frame.request["method"].as_str(),Some("readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"openCreatedGroup"));
+                        let caller=if creation_family {connection.0.child_token()}else{CancellationToken::new()};
+                        if let Some(task)=operations.start(dispatch(frame.request,caller)){
+                            pending.push(async move {
+                                let reply=task.await.unwrap_or_else(|_| {
+                                    if creation {return json!({"ok":false,"error":{"code":"unavailable","message":"A group may have been created. This action is not retried.","outcomeUnknown":true,"retrySafe":false}});}
+                                    let mut reply = json!({"ok":false,"error":{"code":"internal","message":"The operation could not be completed."}});
+                                    if mutation { reply["error"]["outcomeUnknown"] = json!(true); }
+                                    if nonretryable { reply["error"]["retrySafe"] = json!(false); }
+                                    reply
+                                });
+                                (frame.id,reply)
+                            });
+                            continue;
+                        }
+                        active.remove(&frame.id);
+                        let mut reply = json!({"ok":false,"error":{"code":"unavailable","message":"The service is busy."}});
+                        if nonretryable { reply["error"]["retrySafe"] = json!(false); }
+                        json!({"id":frame.id,"reply":reply})
+                    }
+                    Some(Ok(Message::Ping(data)))=>{ws.send(Message::Pong(data)).await?;continue;}
+                    Some(Ok(Message::Pong(_)))=>continue,
+                    _=>break,
+                }
+            }
+            event=events.recv()=>{
+                let change=match event{Ok(e)=>e,Err(RecvError::Lagged(_))=>Invalidation::Reset,Err(RecvError::Closed)=>break};
+                json!({"change":change})
+            }
+        };
+        timeout(
+            Duration::from_secs(5),
+            ws.send(Message::text(frame.to_string())),
+        )
+        .await??;
+    }
+    Ok(())
+}

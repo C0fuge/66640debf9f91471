@@ -24,10 +24,10 @@ REF = "methods/groups.json#/$defs/members.preview_admin."
 
 def test_preview_is_one_optional_registry_entry_and_boolean_capability():
     info = METHODS["members.preview_admin"]
-    assert API_VERSION == "1.8.0"
+    assert API_VERSION == "1.9.0"
     assert (info.direction, info.capability, info.timeout_seconds) == ("core_to_plugin", "members.admin.preview", 60)
     assert (info.params, info.result) == (T.MembersPreviewAdminParams, T.MembersPreviewAdminResult)
-    assert len([m for m in METHODS.values() if m.direction == "core_to_plugin"]) == 125
+    assert len([m for m in METHODS.values() if m.direction == "core_to_plugin"]) == 126
     assert len([m for m in METHODS.values() if m.direction == "plugin_to_core"]) == 3
     assert "members.admin.preview" in CAPABILITY_KEYS
     assert all(key not in PARAMS_OF for key in ("members.admin.preview", "members.ban.preview", "members.invite.preview"))

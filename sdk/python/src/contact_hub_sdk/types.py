@@ -151,6 +151,8 @@ __all__ = [
     'GroupJoinByLinkResult',
     'GroupKind',
     'GroupPhotoSource',
+    'GroupPreviewCreateParams',
+    'GroupPreviewCreateResult',
     'GroupPreviewPhotoParams',
     'GroupPreviewPhotoResult',
     'GroupSetPermissionsParams',
@@ -1981,6 +1983,35 @@ class ScheduledEditParams:
     text: str | None = None
     entities: list[Entity] | None = None
     schedule_at: datetime | None = None
+
+
+@dataclass(kw_only=True, slots=True)
+class GroupPreviewCreateParams:
+    """API1.9 pure creation intent; validation grants no creation authority."""
+
+    __wire_strict__ = True
+
+    __wire_group_create__ = True
+
+    account_id: str
+    title: str
+    user_id: str
+
+
+@dataclass(kw_only=True, slots=True)
+class GroupPreviewCreateResult:
+    """Pure intent echo and observations, never proof or settlement. All nullable fields remain required."""
+
+    __wire_strict__ = True
+
+    __wire_group_create__ = True
+
+    title: str
+    user_id: str
+    user_label: str | None = field(metadata={"wire_null": True})
+    kind: Literal['basicGroup'] | None = field(metadata={"wire_null": True})
+    auto_delete_seconds: int | None = field(metadata={"wire_null": True})
+    can_create: bool
 
 
 @dataclass(kw_only=True, slots=True)

@@ -216,6 +216,13 @@ class Connection:
             return
         try:
             text = line.decode("utf-8")
+            from .group_create import preview_request_admission
+            create = preview_request_admission(text)
+            if create is not None and not create[1]:
+                rid = create[0]
+                await self._respond(rid if _valid_id(rid) else None,
+                                    error=PluginError("invalid creation preview params", code="INVALID_PARAMS"))
+                return
             photo = photo_body(text, {rid: method for rid, method in self._pending_methods.items()
                                       if rid in self._pending and not self._pending[rid].done()})
             if photo is not None:
@@ -323,6 +330,10 @@ class Connection:
                 ctx._timeout = tm
                 ctx.extend_deadline()
                 result = await self._on_request(ctx)
+            if ctx.method == "group.preview_create":
+                from .group_create import decode_json
+                from .types import GroupPreviewCreateResult
+                decode_json(GroupPreviewCreateResult, json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
             if ctx.method == "group.preview_photo":
                 raw_result = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
                 validate_body(raw_result, source=False, result=True)

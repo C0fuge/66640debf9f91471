@@ -1069,3 +1069,54 @@ fn group_photo_foundation_schemas_are_closed_and_do_not_inherit_generic_flags() 
     }
     let mut extra=good;extra["proof"]=json!(true);assert!(!detail.is_valid(&extra));
 }
+
+#[test]
+fn group_creation_preview_schema_has_closed_required_nulls_and_boolean_capability() {
+    let schemas = Schemas::load();
+    let params = schemas.validator("methods/groups.json#/$defs/group.preview_create.params");
+    let result = schemas.validator("methods/groups.json#/$defs/group.preview_create.result");
+    let detail = schemas.validator("errors.json#/$defs/GroupCreateDetail");
+    let good_params = json!({"account_id":"synthetic","title":"Study","user_id":"42"});
+    let good_result = json!({"title":"Study","user_id":"42","user_label":null,"kind":null,"auto_delete_seconds":null,"can_create":false});
+    let good_detail =
+        json!({"version":1,"outcome":"not_created","basis":"not_dispatched","retry_safe":false});
+    for (validator, value) in [
+        (&params, good_params),
+        (&result, good_result.clone()),
+        (&detail, good_detail),
+    ] {
+        assert!(validator.is_valid(&value));
+        for field in value.as_object().unwrap().keys() {
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(!validator.is_valid(&missing));
+        }
+        let mut extra = value;
+        extra["extra"] = Value::Null;
+        assert!(!validator.is_valid(&extra));
+    }
+    let mut incoherent = good_result.clone();
+    incoherent["can_create"] = json!(true);
+    assert!(!result.is_valid(&incoherent));
+    for (field, bad) in [
+        ("kind", json!("channel")),
+        ("kind", json!("group")),
+        ("auto_delete_seconds", json!(-1)),
+        ("auto_delete_seconds", json!(2147483648_i64)),
+        ("auto_delete_seconds", json!(true)),
+        ("can_create", json!(1)),
+    ] {
+        let mut bad_result = good_result.clone();
+        bad_result[field] = bad;
+        assert!(!result.is_valid(&bad_result));
+    }
+    let caps = schemas.validator("capabilities.json#/$defs/Capabilities");
+    assert!(caps.is_valid(&json!({"group.create.preview":true})));
+    assert!(caps.is_valid(&json!({"group.create.preview":false})));
+    for bad in [Value::Null, json!(1), json!({}), json!({"enabled":true})] {
+        assert!(!caps.is_valid(&json!({"group.create.preview":bad})));
+    }
+    // The Native four-key subset does not narrow the platform-neutral frozen schema.
+    let old = schemas.validator("methods/groups.json#/$defs/group.create.params");
+    assert!(old.is_valid(&json!({"account_id":"a","title":"Study","user_ids":[],"kind":null,"about":null,"extra":true})));
+}

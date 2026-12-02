@@ -1,7 +1,11 @@
 //! Browser development transport. This entry point only opens an isolated demo.
-use ch_app::{App, Invalidation};
-use futures_util::{SinkExt, StreamExt, stream::FuturesUnordered};
+use ch_app::{App, Invalidation, valid_group_create_transport_frame, valid_group_photo_transport_frame};
+#[path="../development_transport.rs"]
+mod development_transport;
+use development_transport::{Operations,dispatch_frames};
+use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
+#[cfg(test)]
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
@@ -12,12 +16,11 @@ use std::{
 };
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{Semaphore, broadcast::error::RecvError},
     task::JoinSet,
     time::timeout,
 };
 use tokio_tungstenite::{
-    WebSocketStream, accept_hdr_async_with_config,
+    accept_hdr_async_with_config,
     tungstenite::{
         Message,
         handshake::server::{ErrorResponse, Request, Response},
@@ -142,12 +145,6 @@ fn headers(req: &Request, mut res: Response) -> std::result::Result<Response, Er
 struct Auth {
     token: String,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Envelope {
-    id: String,
-    request: Value,
-}
 
 fn verify(s: &str, token: &str) -> bool {
     s.len() == token.len()
@@ -156,37 +153,6 @@ fn verify(s: &str, token: &str) -> bool {
             .zip(token.as_bytes())
             .fold(0u8, |n, (a, b)| n | (a ^ b))
             == 0
-}
-
-// The server owns accepted operations across peer disconnects. A permit stays with
-// each task through completion, including unwinding. Core service calls retain their
-// bounded host/SQLite timeouts. Draining after peer shutdown cannot admit new work.
-#[derive(Clone)]
-struct Operations(Arc<Semaphore>);
-impl Operations {
-    const LIMIT: u32 = 64;
-
-    fn new() -> Self {
-        Self(Arc::new(Semaphore::new(Self::LIMIT as usize)))
-    }
-
-    fn start(
-        &self,
-        request: impl Future<Output = Value> + Send + 'static,
-    ) -> Option<tokio::task::JoinHandle<Value>> {
-        let permit = self.0.clone().try_acquire_owned().ok()?;
-        Some(tokio::spawn(async move {
-            let _permit = permit;
-            request.await
-        }))
-    }
-    async fn drain(&self) {
-        let _all = self
-            .0
-            .acquire_many(Self::LIMIT)
-            .await
-            .expect("operation semaphore stays open");
-    }
 }
 
 async fn serve(
@@ -211,69 +177,11 @@ async fn serve(
     }
     let events = app.subscribe();
     ws.send(Message::text(r#"{"ready":true}"#)).await?;
-    dispatch_frames(ws, events, operations, move |request| {
+    dispatch_frames(ws, events, operations, move |request, caller| {
         let app = app.clone();
-        async move { app.request(request).await }
+        async move { app.request_with_creation_liveness(request,caller).await }
     })
     .await
-}
-
-async fn dispatch_frames<F: Future<Output = Value> + Send + 'static>(
-    mut ws: WebSocketStream<TcpStream>,
-    mut events: tokio::sync::broadcast::Receiver<Invalidation>,
-    operations: Operations,
-    dispatch: impl Fn(Value) -> F,
-) -> Result<()> {
-    let mut pending = FuturesUnordered::new();
-    let mut active = std::collections::BTreeSet::new();
-    loop {
-        let frame = tokio::select! {
-            Some((id,reply))=pending.next(),if !pending.is_empty()=>{
-                active.remove(&id);
-                json!({"id":id,"reply":reply})
-            }
-            next=ws.next()=>{
-                match next {
-                    Some(Ok(Message::Text(data)))=>{
-                        let frame:Envelope=serde_json::from_str(&data)?;
-                        if matches!(frame.request["method"].as_str(),Some("startGroupPhotoSelection"|"getGroupPhotoSelection"|"cancelGroupPhotoSelection"|"discardGroupPhotoSelection"|"readGroupPhotoSelection"|"previewGroupPhotoUpload"|"uploadGroupPhoto")) && !ch_app::valid_group_photo_transport_frame(&data) {return Err(io::Error::other("Invalid group photo request").into());}
-                        if frame.id.is_empty() || frame.id.len()>128 || active.len()>=16 || !active.insert(frame.id.clone()){break;}
-                        let mutation = matches!(frame.request["method"].as_str(), Some("enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto"));
-                        let nonretryable = matches!(frame.request["method"].as_str(), Some("setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto"));
-                        if let Some(task)=operations.start(dispatch(frame.request)){
-                            pending.push(async move {
-                                let reply=task.await.unwrap_or_else(|_| {
-                                    let mut reply = json!({"ok":false,"error":{"code":"internal","message":"The operation could not be completed."}});
-                                    if mutation { reply["error"]["outcomeUnknown"] = json!(true); }
-                                    if nonretryable { reply["error"]["retrySafe"] = json!(false); }
-                                    reply
-                                });
-                                (frame.id,reply)
-                            });
-                            continue;
-                        }
-                        active.remove(&frame.id);
-                        let mut reply = json!({"ok":false,"error":{"code":"unavailable","message":"The service is busy."}});
-                        if nonretryable { reply["error"]["retrySafe"] = json!(false); }
-                        json!({"id":frame.id,"reply":reply})
-                    }
-                    Some(Ok(Message::Ping(data)))=>{ws.send(Message::Pong(data)).await?;continue;}
-                    Some(Ok(Message::Pong(_)))=>continue,
-                    _=>break,
-                }
-            }
-            event=events.recv()=>{
-                let change=match event{Ok(e)=>e,Err(RecvError::Lagged(_))=>Invalidation::Reset,Err(RecvError::Closed)=>break};
-                json!({"change":change})
-            }
-        };
-        timeout(
-            Duration::from_secs(5),
-            ws.send(Message::text(frame.to_string())),
-        )
-        .await??;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -322,7 +230,7 @@ mod tests {
             async move {
                 let (socket, _) = listener.accept().await.unwrap();
                 let ws = tokio_tungstenite::accept_async(socket).await.unwrap();
-                dispatch_frames(ws, rx, operations, move |request| {
+                dispatch_frames(ws, rx, operations, move |request,_caller| {
                     assert_eq!(request["method"], method);
                     let (stage, started, resume) = (stage.clone(), started.clone(), resume.clone());
                     async move {
@@ -364,7 +272,7 @@ mod tests {
 
     #[tokio::test]
     async fn failed_action_worker_is_unknown_but_read_failure_is_not() {
-        async fn fail(_: Value) -> Value {
+        async fn fail(_: Value,_:tokio_util::sync::CancellationToken) -> Value {
             panic!("synthetic worker failure")
         }
         for method in ["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startMediaDownload", "startMediaSave", "cancelMediaJob", "startFileSelection", "cancelFileSelection", "enqueueFile", "listMediaJobs", "listFileStages", "refreshChatFlags", "refreshMessageReactions", "listMessageReactors", "refreshPoll", "inventory", "setGroupMemberAdmin", "answerGroupJoinRequest", "readGroupMemberAdmin", "readGroupJoinRequests", "checkGroupJoinRequest", "readGroupPhoto", "removeGroupPhoto"] {
@@ -414,7 +322,7 @@ mod tests {
             async move {
                 let (socket, _) = listener.accept().await.unwrap();
                 let ws = tokio_tungstenite::accept_async(socket).await.unwrap();
-                dispatch_frames(ws, rx, operations, move |request| {
+                dispatch_frames(ws, rx, operations, move |request,_caller| {
                     // Construction precedes admission; App/Core work starts only on poll.
                     constructed.fetch_add(1, Ordering::SeqCst);
                     let polled = polled.clone();
@@ -488,7 +396,7 @@ mod tests {
             async move {
                 let (socket, _) = listener.accept().await.unwrap();
                 let ws = tokio_tungstenite::accept_async(socket).await.unwrap();
-                dispatch_frames(ws, rx, Operations::new(), move |request| {
+                dispatch_frames(ws, rx, Operations::new(), move |request,_caller| {
                     let value = match request["method"].as_str().unwrap() {
                         "readGroupPhoto" => view.clone(),
                         "removeGroupPhoto" => Value::Null,
@@ -520,7 +428,7 @@ mod tests {
         let server=tokio::spawn(async move {
             let (socket,_)=listener.accept().await.unwrap();
             let ws=tokio_tungstenite::accept_async(socket).await.unwrap();
-            dispatch_frames(ws,events,Operations::new(),|request| async move {
+            dispatch_frames(ws,events,Operations::new(),|request,_caller| async move {
                 let thread=request["params"]["thread"].clone();
                 assert_eq!(thread["topicId"],Value::Null);
                 assert!(request["params"].get("path").is_none());
@@ -546,6 +454,68 @@ mod tests {
             if method=="uploadGroupPhoto"||method=="getGroupPhotoSelection" {assert_eq!(reply["reply"]["value"],Value::Null);}else if method=="readGroupPhotoSelection" {assert_eq!(reply["reply"]["value"]["bytesBase64"],"iVBORw0KGgo=");}else if method=="previewGroupPhotoUpload" {assert_eq!(reply["reply"]["value"]["operation"],"set");}else {for k in ["name","size","width","height","error"] {assert!(reply["reply"]["value"].as_object().unwrap().contains_key(k));assert_eq!(reply["reply"]["value"][k],Value::Null);}}
         }
         socket.close(None).await.unwrap();server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn creation_four_closed_frames_and_required_nulls_cross_socket() {
+        let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();let address=listener.local_addr().unwrap();
+        let (_events,rx)=tokio::sync::broadcast::channel(16);
+        let server=tokio::spawn(async move {
+            let (socket,_)=listener.accept().await.unwrap();let ws=tokio_tungstenite::accept_async(socket).await.unwrap();
+            dispatch_frames(ws,rx,Operations::new(),|request,_caller| async move {
+                let thread=json!({"accountId":"owner","chatId":"-42","topicId":null});
+                let value=match request["method"].as_str().unwrap() {
+                    "readGroupCreateChoices"=>json!({"accountId":"owner","choiceContext":null,"items":[{"userId":"2","label":"Synthetic Person","username":null}]}),
+                    "reviewGroupCreate"=>json!({"accountId":"owner","context":null,"title":"Synthetic","userId":"2","userLabel":null,"kind":null,"autoDeleteSeconds":null,"canCreate":false}),
+                    "createGroup"=>json!({"thread":thread,"openContext":"opaque-original-row"}),
+                    "openCreatedGroup"=>json!({"thread":thread}),_=>unreachable!(),
+                };json!({"ok":true,"value":value})
+            }).await.unwrap();
+        });
+        let (mut client,_)=tokio_tungstenite::connect_async(format!("ws://{address}")).await.unwrap();
+        for (method,params) in [
+            ("readGroupCreateChoices",json!({"accountId":"owner"})),
+            ("reviewGroupCreate",json!({"accountId":"owner","choiceContext":"a","userId":"2","title":"Synthetic"})),
+            ("createGroup",json!({"accountId":"owner","context":"b"})),
+            ("openCreatedGroup",json!({"accountId":"owner","openContext":"c"})),
+        ] {
+            client.send(Message::text(json!({"id":method,"request":{"method":method,"params":params}}).to_string())).await.unwrap();
+            let frame=timeout(Duration::from_secs(2),client.next()).await.unwrap().unwrap().unwrap();let reply:Value=serde_json::from_str(frame.to_text().unwrap()).unwrap();assert_eq!(reply["reply"]["ok"],true);
+            let value=&reply["reply"]["value"];
+            if method=="readGroupCreateChoices" {assert!(value.as_object().unwrap().contains_key("choiceContext"));assert_eq!(value["choiceContext"],Value::Null);assert_eq!(value["items"][0]["username"],Value::Null);}
+            if method=="reviewGroupCreate" {for key in ["context","userLabel","kind","autoDeleteSeconds"] {assert!(value.as_object().unwrap().contains_key(key));assert_eq!(value[key],Value::Null);}}
+            if matches!(method,"createGroup"|"openCreatedGroup") {assert!(value["thread"].as_object().unwrap().contains_key("topicId"));assert_eq!(value["thread"]["topicId"],Value::Null);}
+        }
+        client.close(None).await.unwrap();server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn duplicate_creation_original_json_is_rejected_before_generic_value_or_dispatch() {
+        use std::sync::atomic::{AtomicUsize,Ordering};
+        for raw in [
+            r#"{"id":"a","request":{"method":"createGroup","params":{"accountId":"owner","accountId":"foreign","context":"x"}}}"#,
+            r#"{"id":"a","request":{"method":"createGroup","method":"inventory","params":{"accountId":"owner","context":"x"}}}"#,
+            r#"{"id":"a","request":{"method":"createGroup","params":{"accountId":"owner","context":"x","extra":null}}}"#,
+            r#"{"id":"a","request":{"method":"createGroup","params":{"accountId":"owner","context":"x"}},"request":{"method":"inventory","params":{}}}"#,
+        ] {
+            let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();let address=listener.local_addr().unwrap();let (_events,rx)=tokio::sync::broadcast::channel(1);let calls=Arc::new(AtomicUsize::new(0));let count=calls.clone();
+            let server=tokio::spawn(async move {let (socket,_)=listener.accept().await.unwrap();let ws=tokio_tungstenite::accept_async(socket).await.unwrap();dispatch_frames(ws,rx,Operations::new(),move|_,_caller| {count.fetch_add(1,Ordering::SeqCst);async {Value::Null}}).await});
+            let (mut client,_)=tokio_tungstenite::connect_async(format!("ws://{address}")).await.unwrap();client.send(Message::text(raw)).await.unwrap();
+            assert!(timeout(Duration::from_secs(2),server).await.unwrap().unwrap().is_err());assert_eq!(calls.load(Ordering::SeqCst),0);
+        }
+    }
+
+    #[tokio::test]
+    async fn creation_worker_loss_is_exact_unknown_and_busy_is_nonretryable_before_poll() {
+        for busy in [false,true] {
+            let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();let address=listener.local_addr().unwrap();let (_events,rx)=tokio::sync::broadcast::channel(1);let operations=Operations::new();
+            let held=if busy {Some(operations.0.clone().try_acquire_many_owned(Operations::LIMIT).unwrap())}else{None};
+            let server=tokio::spawn(async move {let (socket,_)=listener.accept().await.unwrap();let ws=tokio_tungstenite::accept_async(socket).await.unwrap();dispatch_frames(ws,rx,operations,|_,_caller|async {panic!("synthetic failure")}).await.unwrap();});
+            let (mut client,_)=tokio_tungstenite::connect_async(format!("ws://{address}")).await.unwrap();client.send(Message::text(json!({"id":"a","request":{"method":"createGroup","params":{"accountId":"owner","context":"x"}}}).to_string())).await.unwrap();
+            let frame=timeout(Duration::from_secs(2),client.next()).await.unwrap().unwrap().unwrap();let reply:Value=serde_json::from_str(frame.to_text().unwrap()).unwrap();
+            let error=if busy {json!({"code":"unavailable","message":"The service is busy.","retrySafe":false})}else{json!({"code":"unavailable","message":"A group may have been created. This action is not retried.","outcomeUnknown":true,"retrySafe":false})};
+            assert_eq!(reply,json!({"id":"a","reply":{"ok":false,"error":error}}));client.close(None).await.unwrap();server.await.unwrap();drop(held);
+        }
     }
 
 }

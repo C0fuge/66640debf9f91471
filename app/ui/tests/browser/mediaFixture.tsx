@@ -1,3 +1,4 @@
+import { noGroupCreate } from "./noGroupCreate";
 import { noPhotoUpload } from "./noPhotoUpload";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -41,6 +42,7 @@ function records(accountId: string): Message[] {
 }
 const unused = async () => { throw new Error("Unexpected fixture mutation"); };
 const client: CoreClient = {
+  ...noGroupCreate,
   ...noPhotoUpload,
   readGroupPhoto: async () => { throw Error("Unexpected photo read"); },
   removeGroupPhoto: async () => { throw Error("Unexpected photo removal"); },

@@ -12,6 +12,7 @@ from contact_hub_sdk.transport import Connection
 from telethon import __version__, functions, types as tl
 from telethon.network.mtprotosender import MTProtoSender
 from telethon.tl.alltlobjects import LAYER, tlobjects
+from .raw_transport import contains_dispatch
 
 CAPABILITY = {"source": "host_bytes_v1", "image": "png_rgb8_square_v1", "max_bytes": 1048576}
 _SEND = MTProtoSender.send
@@ -73,7 +74,7 @@ class Boundary:
         conn._dispatch = self.dispatch
 
     def live(self):
-        return (type(self.conn) is Connection and self.conn._dispatch is self.dispatch
+        return (type(self.conn) is Connection and contains_dispatch(self.conn, self.dispatch)
                 and self.conn.send is self.send_hook
                 and not self.conn.closed and not self.conn._done_reading)
 

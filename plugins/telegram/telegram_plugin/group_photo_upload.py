@@ -138,12 +138,8 @@ async def preview(guard, p):
         raise rpc.Unavailable("No original photo review capacity is available.")
     context = secrets.token_hex(16)
     # Collision check includes every live proof family; no live eviction/reissue.
-    for account in guard.plugin.accounts.values():
-        work = account.data.get("chat_settings_work") or {}
-        for family in pairs.FAMILIES:
-            view = work.get(family)
-            if view is not None and view.get("context") == context:
-                raise rpc.Unavailable("No original photo review token is available.")
+    if pairs.token_live(guard.plugin, context):
+        raise rpc.Unavailable("No original photo review token is available.")
     result = {"context": context, "title": observed.base.metadata.title, "kind": "supergroup",
         "current": observed.state, "operation": "replace" if observed.state == "present" else "set",
         "source": copy.deepcopy(raw["source"])}

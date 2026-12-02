@@ -143,7 +143,7 @@ impl App {
             let handle=tokio::spawn(async move {
                 let result=match core.accounts().storage_binding_for_observation(&job.original.target.original).await {
                     Ok(binding)=>{
-                        let actual=Arc::new(Actual {_account:account,_guard:guard,_permit:permit,_binding:binding});
+                        let actual=Arc::new(Actual {_account:account,_guard:Some(guard),_permit:permit,_binding:binding});
                         match AssertUnwindSafe(execute(&core,&service,&job,worker_cancel,tracked.clone(),actual)).catch_unwind().await {Ok(value)=>value,Err(_) if is_write&&tracked.get().is_some()=>Err(Failure::OutcomeUnknown),Err(_)=>Err(Failure::Internal)}
                     },Err(error)=>{drop((account,guard,permit));Err(error.into())},
                 };

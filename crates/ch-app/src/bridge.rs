@@ -50,7 +50,7 @@ impl App {
         .await
     }
 
-    pub(crate) async fn dispatch(&self, request: Request) -> Result<Value> {
+    pub(crate) async fn dispatch(&self, request: Request, caller:tokio_util::sync::CancellationToken) -> Result<Value> {
         match request {
             Request::StartFileSelection {thread,session_id,request_key}=>self.ingress.start(thread,session_id,request_key).await,
             Request::ListFileStages {thread,request_key,cursor}=>self.ingress.list(thread,request_key,cursor).await,
@@ -75,6 +75,10 @@ impl App {
             Request::SetGroupPermissions {thread,context,permissions}=>self.group_permissions(thread,Some((context,permissions))).await,
             Request::ReadGroupSlowMode {thread}=>self.group_slow_mode(thread,None).await,
             Request::SetGroupSlowMode {thread,context,seconds}=>self.group_slow_mode(thread,Some((context,seconds))).await,
+            Request::ReadGroupCreateChoices {account_id}=>self.group_create(account_id,crate::chat_flags::group_create::Operation::Choices,caller).await,
+            Request::ReviewGroupCreate {account_id,choice_context,user_id,title}=>self.group_create(account_id,crate::chat_flags::group_create::Operation::Review {context:choice_context,user_id,title},caller).await,
+            Request::CreateGroup {account_id,context}=>self.group_create(account_id,crate::chat_flags::group_create::Operation::Create {context},caller).await,
+            Request::OpenCreatedGroup {account_id,open_context}=>self.open_created_group(account_id,open_context,caller).await,
             Request::ReadGroupMetadata {thread}=>self.group_metadata(thread,None).await,
             Request::StartGroupPhotoSelection {thread,request_key}=>self.start_group_photo_selection(thread,request_key).await,
             Request::GetGroupPhotoSelection {thread,request_key}=>self.ingress.get_photo(thread,request_key).await,

@@ -1,6 +1,6 @@
 # contact-hub-sdk
 
-Python SDK for Contact Hub plugins (plugin API v1.8.0, `docs/plugin-api.md`). It speaks the
+Python SDK for Contact Hub plugins (plugin API v1.9.0, `docs/plugin-api.md`). It speaks the
 NDJSON JSON-RPC transport and answers `initialize`, `ping` and `shutdown`. It also manages
 `account.start`/`account.stop`, checks capabilities, and turns exceptions into spec errors.
 You write the handlers.
@@ -201,8 +201,43 @@ The optional `PluginError.group_photo_upload_detail()` recognizes only the exact
 closed version1 pre-final detail; correlation and actual settlement remain runtime
 requirements. No standard error or retry semantics change.
 
-The registry is125 plugin +3 host =128 contracts. Verified support remains
-App109/nativeTelegram95 of124, API1.7/schema15 after Verify46789813386. Frozen
+The API1.8 amendment defined125 plugin +3 host =128 contracts. Its earlier
+source foundation retained App109/nativeTelegram95 of124, API1.7/schema15 after
+Verify46789813386. Frozen
 `group.edit_photo` and API1.7 removal stay unchanged; this foundation neither
 advertises Native upload nor activates Core/App/UI behavior. See
 [ADR0068](../../docs/adr/0068-original-group-photo-upload-replacement.md).
+
+
+API1.9 adds only pure `group.preview_create` (60s, no progress), boolean
+`group.create.preview`, and the optional `errors.GroupCreateDetail` version1
+syntax. `types.GroupPreviewCreateParams` is closed account_id/title/user_id;
+the exact six-field result retains required nullable user_label/kind/TTL through
+known-type, nested/container and repeated encoding. True can_create requires all
+supported observations; TTL is strict nonnegative int32 and title <=128 UTF-16
+units. Frozen group.create and unrelated/photo codecs keep their old policies.
+
+`group_create.decode_json` and the preview envelope helpers reject duplicate keys
+before generic dictionaries and count all original whitespace toward the131072
+body/135168 envelope byte limits. The actual preview wire admission and handler
+result paths use these checks. `declarations_supported` checks both original
+initialize and plugin API1.9+ declarations, four literal true capabilities and
+four method names; actual negotiated handler identities and runtime ownership
+remain consumer obligations. API1.8 remains compatible for existing features,
+with creation unavailable.
+
+`decode_refusal_error/response` parse exact versioned code-paired error syntax;
+`match_refusal_error/response` also require a fixed local expected safe message
+(<=256UTF-8 bytes). Raw error/envelope caps4096/8192 include surrounding whitespace.
+The generic `PluginError.group_create_detail()` accessor validates detail syntax
+only. All these helpers return DTOs, never private settled evidence. Future Native
+must settle actual original tasks and classify the original raw denial; future
+Host must correlate its actual pending group.create and retain drain ownership;
+future App must consume private evidence and apply its original deadline and
+conditional new-row ingestion. A DTO, generic error, timeout or closed connection
+cannot attest any of that work. Creation errors never authorize retry.
+
+Registry arithmetic is126 plugin +3 host =129 contracts. Verified support remains
+App116/nativeTelegram96 of125, API1.8/schema15. No Native capability, Host/Core
+ownership, App or UI behavior is activated. See
+[ADR0069](../../docs/adr/0069-original-group-creation.md).

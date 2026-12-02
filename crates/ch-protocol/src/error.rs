@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 pub use crate::group_photo::GroupPhotoUploadDetail;
+pub use crate::group_create::GroupCreateDetail;
 
 str_enum! {
     /// The string error code in `error.data.code`. It is authoritative for behaviour; the
@@ -120,6 +121,12 @@ impl ErrorData {
     /// correlated response and settled original runtime job.
     pub fn group_photo_upload_detail(&self) -> Option<GroupPhotoUploadDetail> {
         serde_json::from_value(self.extra.get("group_photo_upload")?.clone()).ok()
+    }
+
+    /// Optional detail syntax only. A generic error is never settled refusal evidence;
+    /// use the strict raw matcher AND future original runtime correlation/settlement.
+    pub fn group_create_detail(&self) -> Option<GroupCreateDetail> {
+        serde_json::from_value(self.extra.get("group_create")?.clone()).ok()
     }
 
     /// Data with just a code.

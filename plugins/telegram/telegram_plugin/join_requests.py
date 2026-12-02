@@ -546,6 +546,9 @@ async def list_requests(guard, p):
         if pairs.proof_count(guard.plugin) >= 64:
             raise rpc.Unavailable("Request observation capacity is full. Refresh later.")
         cursor = secrets.token_urlsafe(32)
+        old = guard.state.get(FAMILY) or {}
+        if pairs.token_live(guard.plugin, cursor) or old.get("token") == cursor:
+            raise rpc.Unavailable("No original request cursor token is available.")
         saved = retained(guard, (p.chat_id, p.limit, base.fingerprint,
             seen | frozenset(row.user_id for row in rows), calls + 1, rows[-1].anchor))
         saved.update(kind="cursor", token=cursor)

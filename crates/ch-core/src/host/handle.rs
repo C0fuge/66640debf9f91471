@@ -20,6 +20,10 @@ use super::state::{
 use super::supervisor::{Command, PluginEntry, Registry, Supervisor};
 use super::start_scope::StartScope;
 
+#[cfg(target_os="linux")]
+#[path="creation_handle.rs"]
+mod creation;
+
 /// Lifecycle methods only the host sends (§4); `call` refuses them.
 const LIFECYCLE: &[&str] = &[
     "initialize",

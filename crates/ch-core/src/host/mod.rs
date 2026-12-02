@@ -50,6 +50,8 @@ pub use error::{HostError, SecretError};
 pub use handle::HostHandle;
 #[cfg(target_os="linux")]
 pub use supervisor::photo::{PhotoOrigin,PhotoReview,PhotoWorkOwner};
+#[cfg(target_os="linux")]
+pub use supervisor::creation::{CreationCandidate,CreationOrigin,CreationReview,CreationOutcome,CreationAck,SettledCreationRefusal,CreationWorkOwner,NewGroupObservation};
 #[cfg(target_os = "linux")]
 pub(crate) use removal::RemovalStop;
 pub use sink::{EventSink, MemorySecretStore, NullSink, SecretStore};

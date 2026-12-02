@@ -1,0 +1,11 @@
+{
+  "base": "a5e13441afc552eb90394cef1453c7362a489937",
+  "registry": "f8dae881fc5d97a5804ff5e69bb056dc53d48fb7f3947ac3a733e52b224a77fb",
+  "method_defs": "5cac0cf65d4b3d47c2aa432a2178ef66641ab5a4324b6e24abf9bf4d1e6872c2",
+  "types_classes": "ae7b5d5ba0b8a82f8813eb7c5e8175452f9ec3b11aebcd9e6a0dbe3d3d883c3c",
+  "capabilities_classes": "9f2b429611f49216af729e1e3a1324cdedcc91bb24f95126c7b9a85320778a03",
+  "rust_methods": "36070ef3b81538ee83d5f5c9b88ce8e440636dc05095f2c2247647cc93989a60",
+  "rust_dto": "f50b779040cfe205f5a90abaa8fb7bd1637db5a11989a48bf41fb98a735ab94f",
+  "rust_common": "520126a51d201ab78a3a78a4ddd236082a60a8a218e78ef1140dded4662abdb9",
+  "rust_capabilities_gen": "b441cbd09d4d8f9f9f79f3c6e4e3ed7142b531e53f7045aca695acd8ff085954"
+}

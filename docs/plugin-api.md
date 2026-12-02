@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.8.0
+# Contact Hub plugin API, version 1.9.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -63,9 +63,9 @@ foundation alone enables no native handler or App/UI operation.
 Version 1.8.0 adds closed `group.preview_photo` (core → plugin, 60 s) and
 `sources.group_photo` (plugin → core, 30 s), both without progress and gated by
 `group.photo.upload`. Only the exact closed object in §14 grants this subset.
-The registry now contains **125 core-to-plugin methods + 3 host services = 128**;
-these are contract counts. The verified baseline remains App109/nativeTelegram95
-of124, API1.7/database-schema15 after Verify46789813386. This source foundation
+The API1.8 amendment brought the registry to **125 core-to-plugin methods + 3 host services = 128**;
+these were contract counts. Its verified baseline was App109/nativeTelegram95
+of124, API1.7/database-schema15 after Verify46789813386. That source foundation
 activates no Core source service, Native capability, App or UI upload. Existing
 removal contracts and optional-path semantics remain unchanged. See
 [ADR0068](adr/0068-original-group-photo-upload-replacement.md).
@@ -82,6 +82,15 @@ requests in flight (§2.5), echoes of core-initiated changes (§10.1), settings
 defaults (§6.1), installation (§3.4), vendor methods (§12.3), local search (§11.4).
 
 ---
+
+Version 1.9.0 adds only the pure closed `group.preview_create` read and boolean
+`group.create.preview`, plus optional closed version1 `error.data.group_create`
+syntax. The registry contains **126 core-to-plugin + 3 host = 129 contracts**;
+this is arithmetic, never verified support. The verified application baseline
+remains App116/nativeTelegram96 of125, API1.8/database-schema15. This foundation
+activates no Native advertisement, Host settlement, App ingestion or UI creation.
+All 128 earlier registry rows and existing method/DTO meanings stay unchanged.
+See [ADR0069](adr/0069-original-group-creation.md).
 
 ## 1. Model and vocabulary
 
@@ -235,7 +244,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.8.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.9.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -1383,6 +1392,53 @@ result: `{}`.
 **`group.create`** (`group.create`) — params: `account_id`, `title`, `user_ids:
 [id]`, `kind?: group | channel` (default group), `about?`. result: `chat_id: id`.
 
+**`group.preview_create`** (`group.create.preview`, API1.9) — pure read,
+core → plugin, timeout60s, progress=false. Params are EXACT
+`{account_id,title,user_id}`. Result is EXACT
+`{title,user_id,user_label,kind,auto_delete_seconds,can_create}`. Every field is
+required; `user_label`, `kind` and `auto_delete_seconds` retain explicit null.
+Kind is `basicGroup | null`; TTL is a strict integer0..2147483647 or null;
+can_create is a strict boolean. True requires a nonblank safe user label,
+basicGroup and observed nonnull TTL. Title and user ID exactly echo the intent.
+The boolean/result is an observation, never Native proof or permission to create.
+
+Title is nonblank exact Unicode text, <=128 UTF-16 units and <=32768 UTF-8 bytes,
+without unpaired surrogates, control or unsafe bidi characters. User label uses
+the same safe text predicate and <=32768 UTF-8 bytes. Protocol IDs retain their
+opaque nonempty <=256-byte meaning; the future Native profile separately checks
+canonical account/positive signed64 user IDs. Both SDKs enforce these new bounds
+without narrowing old group.create kind/about/null policies. JSON Schema's
+`maxLength` counts Unicode code points; `x-max-utf16-units` is additionally enforced
+by both new codecs. No context, access hash, phone, self DTO or chat ID is exported.
+
+`group_create.decode_preview_params/result` (Rust) and
+`group_create.decode_json` (Python) validate original bodies before generic
+Value/dictionary decoding. Raw body cap is131072 bytes including surrounding
+whitespace; raw preview request/result envelope cap is135168 bytes. Strict raw
+request/response helpers close the JSON-RPC envelope too and retain nested
+member duplicates until validation. Python typed/known-type/nested/repeated
+encoding preserves all three required nulls. The actual SDK preview admission
+and handler result paths use these new validators; unrelated/photo transports
+and frozen group.create decoding retain existing behavior.
+
+The pure `group_create.declarations_supported` helper requires both the ORIGINAL
+InitializeParams.api_version and advertised plugin API major1/minor>=9, literal
+true contacts.list/chat.get/group.create/group.create.preview, and all four
+registered contacts.list/chats.get/group.create/group.preview_create names. It
+checks declarations only. Consumers must independently pin actual handler and
+method identities/metadata, immutable negotiated capabilities, original account,
+connection/run and all ownership/deadline facts from ADR0069. An old1.8 peer
+leaves creation unavailable while retaining existing features. Generic major1
+compatibility remains unchanged. Registration alone never advertises Native support.
+
+The Native-only supported creation profile requires raw EXACT
+`{account_id,title,user_ids,kind}`, kind literal group and one selected contact;
+any about member, including null/empty, is refused. This is a future Native
+consumer requirement. Frozen open group.create params/result and optional null
+semantics remain unchanged in schemas and generic SDKs. Rust RawMembers/member_span
+and Python group_create.raw_members permit future opt-in raw
+presence/duplicate inspection before optional decoding. They create no authority.
+
 **`group.join_by_link`** (`group.join_by_link`) — params: `account_id`, `link:
 string`. result: `chat_id?: id`, `pending: bool` (a join request was filed
 instead).
@@ -1834,6 +1890,41 @@ Rules:
   plugin did not declare, so a plugin only sees this for param-level capabilities.
 - Errors in notifications cannot be reported; log them to stderr.
 
+The OPTIONAL API1.9 `data.group_create` detail is EXACT
+`{version:1,outcome:"not_created",basis:"not_dispatched"|"telegram_rejected",retry_safe:false}`.
+All fields are required; extras, duplicates, nulls, unknown versions and coercions
+are invalid. For this specialized syntax only, the error is EXACT
+`{code,message,data}`, data is EXACT `{code,group_create}`, and the response is
+EXACT `{jsonrpc:"2.0",id,error}`. Numeric/string codes must agree with the table:
+not_dispatched permits INVALID_PARAMS/NOT_SUPPORTED/AUTH_REQUIRED/UNAVAILABLE;
+telegram_rejected permits INVALID_PARAMS/FORBIDDEN. Message is a fixed local
+safe constant, <=256 UTF-8 bytes, never untrusted UI text. Raw error cap4096 bytes;
+raw error-response cap8192 bytes, including whitespace. `decode_refusal_*` parses
+strict syntax; `match_refusal_*` additionally requires the caller's fixed local
+expected message. Typed matchers validate their closed DTOs but cannot recover
+raw duplicates already lost by a generic decoder. Use the original raw frame
+matcher before any positive classification. No specific wire message literal is
+introduced; consumers choose a fixed safe local constant, never remote text.
+
+These pure validators yield serializable DTOs only. They neither prove that a
+request was sent nor correlate a payload ID with a pending request, attest sender
+completion or create a private settled-refusal reference. Existing open generic
+error decoding stays open, and optional detail accessors check syntax only.
+Locally constructed, translated, timeout, cancelled, draining, foreign, malformed
+or merely equal generic errors cannot establish no creation. All creation
+failures are nonretryable regardless of ordinary error-code retryability.
+
+Future Native may emit the detail only after all actual original tasks/senders
+settle, with genuinely never-dispatched work or the exact original received
+CreateChat denial from ADR0069's closed allowlist (CHAT_TITLE_EMPTY,
+INPUT_USER_DEACTIVATED, TTL_PERIOD_INVALID, USERS_TOO_FEW, USER_RESTRICTED).
+Future Host must match the actual original pending group.create ID/method/account/
+plugin/connection/run/handshake and retain drain ownership before yielding private
+nonserialized settled-refusal evidence. Future App must require that evidence,
+its original live attempt/deadline and all owned Native/Host/App/DB work settled,
+then emit ADR0069's exact normalized failure on both transports. None of those
+runtime obligations is implemented by this protocol foundation.
+
 The optional native error detail `data.group_photo_upload` is EXACT
 `{version:1, phase:"before_remote"|"upload_only", final_dispatched:false,
 retry_safe:false}`. All fields are required and closed. A valid detail has meaning
@@ -1987,6 +2078,7 @@ conformance suite calls each one.
 | `folders.edit` | `folders.set_chats` | |
 | `folders.rules` | `folders.set_rules` | |
 | `group.create` | `group.create` | `{kinds: [group]}` |
+| `group.create.preview` | `group.preview_create` | Boolean; API1.9, pure creation intent preview (§11.17). |
 | `group.join_by_link` | `group.join_by_link` | |
 | `group.invite_link` | `group.invite_link` | |
 | `group.edit` | `group.edit_title`, `group.edit_about` | |
@@ -2146,7 +2238,7 @@ user that "{platform} may still show you online".
 
 ## 18. Versioning and stability
 
-- `api_version` is **semver**. This document is `1.8.0`. The core and the plugin
+- `api_version` is **semver**. This document is `1.9.0`. The core and the plugin
   each state theirs in `initialize`; they are compatible when the **major** versions
   are equal. (The amendments listed under "Changes since the first draft" were made
   before anything shipped and did not bump the version.)

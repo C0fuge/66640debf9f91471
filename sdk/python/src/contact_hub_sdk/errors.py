@@ -6,9 +6,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from .group_create import GroupCreateDetail
+
 __all__ = [
     "NUMERIC_CODES",
     "GroupPhotoUploadDetail",
+    "GroupCreateDetail",
     "AuthRequired",
     "Cancelled",
     "FloodWait",
@@ -96,6 +99,14 @@ class PluginError(Exception):
         from .wire import DecodeError, from_wire
         try:
             return from_wire(GroupPhotoUploadDetail, self.data.get("group_photo_upload"))
+        except DecodeError:
+            return None
+
+    def group_create_detail(self) -> GroupCreateDetail | None:
+        """Optional detail syntax only; generic errors never attest no creation."""
+        from .wire import DecodeError, from_wire
+        try:
+            return from_wire(GroupCreateDetail, self.data.get("group_create"))
         except DecodeError:
             return None
 

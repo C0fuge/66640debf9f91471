@@ -53,3 +53,21 @@ result uses its original query-bound pack receipt and a separate full detail rea
 Preview, management and composer sending then use their independent existing proofs.
 A changed query/source invalidates old actions and late replies, even after A→B→A;
 management or favorite admission requires a fresh explicit search before new actions.
+
+ADR0069 creation sources add an account-scoped **New group** form, explicit contact
+choice, and a separate immutable confirmation dialog. Creation requires the live
+API1.9 inventory and all four capabilities; older peers stay unavailable. Both
+transports use the same exact closed decoder. Only the normalized internal settled
+refusal is classified as not created; every other admitted creation failure is
+unknown and nonretryable. Creation receipts occupy the existing combined64 group
+history, with no fabricated preexisting Thread. Every acknowledged Open, including
+the first navigation, calls the pure `openCreatedGroup` check before normal routing.
+Open failure preserves acknowledgement.
+
+`tests/group-create.test.ts` and `tests/browser/groupCreateChecks.mjs` contain
+synthetic acceptance sources. The browser flow reserves exactly six first captures:
+`group-create-FIRST-RUdesktop-form/review`, `group-create-FIRST-ENdesktop-review`,
+`group-create-FIRST-RU375-review`, and `group-create-FIRST-EN375-form/review` (PNG).
+These sources require the coherent cloud gate and visual inspection; source checks
+alone do not establish TypeScript, runtime, browser, real-account or verified-count
+support. No durable receipt recovery after a cold restart is promised.

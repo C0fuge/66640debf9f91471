@@ -1,0 +1,13 @@
+.group-create-panel,.group-create-review { position:fixed; inset:0; width:min(580px,calc(100vw - 24px)); max-width:calc(100vw - 24px); max-height:88dvh; height:fit-content; margin:auto; border:1px solid var(--border); border-radius:12px; background:var(--surface); color:var(--text); font-family:inherit; }
+.group-create-review { border:2px solid var(--accent-text); }
+.group-create-literal { display:block; white-space:break-spaces; overflow-wrap:anywhere; min-width:0; max-width:100%; }
+.group-create-panel button,.group-create-review button { min-height:44px; }
+.group-create-review dd { margin:4px 0 12px; }
+.group-create-review dt { color:var(--muted); }
+.group-create-choices { list-style:none; padding:0; max-height:240px; overflow:auto; }
+.group-create-panel .group-create-choices label { display:flex; align-items:center; gap:10px; min-height:44px; padding:8px; }
+.group-create-panel .group-create-choices input[type=radio] { flex:none; width:18px; height:18px; min-height:18px; accent-color:var(--accent-text); }
+.group-create-choices label > span { min-width:0; flex:1; }
+.group-create-review .group-new-intent { display:flex; gap:8px; align-items:flex-start; min-height:44px; }
+.group-create-entry { min-height:44px; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+@media (max-width:600px) { .group-create-review button { display:block; width:100%; max-width:100%; } }

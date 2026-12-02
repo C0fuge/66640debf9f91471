@@ -6,7 +6,7 @@ use serde::Deserialize;
 // Validate syntax without Value's duplicate-collapsing map, then identify the
 // original top-level value spans. Nested strings/escapes are handled as bytes;
 // syntax validation has already ruled out unbalanced or invalid JSON.
-fn members(raw: &[u8]) -> Option<Vec<(String, &[u8])>> {
+pub(super) fn members(raw: &[u8]) -> Option<Vec<(String, &[u8])>> {
     let mut de = serde_json::Deserializer::from_slice(raw);
     serde::de::IgnoredAny::deserialize(&mut de).ok()?;
     de.end().ok()?;
@@ -189,7 +189,7 @@ pub(super) fn check(raw: &[u8], photo_phase: impl Fn(i64) -> Option<Phase>) -> O
     })
 }
 
-fn unique(raw: &[u8]) -> bool {
+pub(super) fn unique(raw: &[u8]) -> bool {
     struct Unique;
     impl<'de> Deserialize<'de> for Unique {
         fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
