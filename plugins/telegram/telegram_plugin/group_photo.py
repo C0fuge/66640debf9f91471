@@ -322,9 +322,12 @@ def ack(reply, original, *, upload=False):
             action = getattr(message, "action", None)
             if type(message) is tl.MessageService:
                 if upload:
-                    shape(message, tl.MessageService, {"id", "peer_id", "date", "action", "out", "mentioned",
-                        "media_unread", "reactions_are_possible", "silent", "post", "legacy", "from_id",
-                        "saved_peer_id", "reply_to", "reactions", "ttl_period"})
+                    # The pinned registered MessageService inherits Telethon's
+                    # custom Message initializer, including ordinary-message and
+                    # local getter/cache fields. This neutral object supplies
+                    # ONLY the exact wrapper field names, never ACK evidence.
+                    shape(message, tl.MessageService,
+                        vars(tl.MessageService(id=0, peer_id=None, date=None, action=None)))
                 meta.family(action, tl.MessageActionChatDeletePhoto)
                 for key in ("out", "mentioned", "media_unread", "reactions_are_possible", "silent", "post", "legacy"):
                     pairs.strict_flag(getattr(message, key))

@@ -152,7 +152,7 @@ class Boundary:
                 else:
                     from . import group_photo
                     group_photo.raw_params(msg["params"])
-        except (ValueError, UnicodeError, RecursionError, KeyError, TypeError):
+        except (ValueError, UnicodeError, RecursionError, KeyError, TypeError, rpc.InvalidParams):
             # DecodeError is ValueError. Never echo the original payload.
             for rid in locals().get("callbacks", ()):
                 state = self.sources.get(rid)

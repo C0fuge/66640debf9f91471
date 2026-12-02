@@ -115,6 +115,22 @@ def test_original_source_raw_parts_exact_inputfile_new_identity_and_new_full_rea
         assert not any(isinstance(v, bytes) for v in saved.values())
         assert await h.call(photo.METHOD) == {"jsonrpc": "2.0", "id": 11, "result": {}}
         assert len(h.source_frames) == 2 and n.full_calls == 4
+        if evidence in ("service", "both"):
+            state, = [state for state in h.sent_states if type(state.request) is EDIT]
+            reply = state.future.result().value  # actual pinned RPC receive, not the pre-serialization fixture
+            message = reply.updates[0].message
+            assert type(message) is tl.MessageService and message.message is None and message._client is None
+            assert type(message.action) is tl.MessageActionChatEditPhoto
+            assert message.action.photo.id == 92 and message.from_id == tl.PeerUser(100)
+            # Normal patched-wrapper fields are valid; arbitrary extra fields
+            # and coerced received flags must still fail closed.
+            message.unexpected_photo_field = True
+            with pytest.raises(rpc.PluginError): photo.ack(reply, saved["snapshot"], upload=True)
+            del message.unexpected_photo_field
+            message.out = 1
+            with pytest.raises(rpc.PluginError): photo.ack(reply, saved["snapshot"], upload=True)
+            message.out = True
+            assert photo.ack(reply, saved["snapshot"], upload=True)
         assert b"".join(row.bytes for row in n.parts) == h.data
         assert [row.file_part for row in n.parts] == list(range(3))
         assert [len(row.bytes) for row in n.parts] == [upload.PART, upload.PART, 4]
@@ -159,8 +175,9 @@ def test_raw_null_nonstring_empty_never_becomes_removal_or_source(bad):
     async def case():
         h = await Harness.create()
         params = {"account_id": h.account.id, "chat_id": h.native.chat_id, "path": bad}
-        failure(await h.call(photo.METHOD, params))
+        assert failure(await h.call(photo.METHOD, params))["code"] == "INVALID_PARAMS"
         assert not h.source_frames and not h.native.raw_requests
+        assert not h.conn.closed and not h.conn._inflight
         await h.close()
     run(case())
 
@@ -170,7 +187,7 @@ def test_exact_three_keys_and_raw_duplicate_envelope_or_nested_body_are_closed(e
     async def case():
         h = await Harness.create()
         p = {"account_id": h.account.id, "chat_id": h.native.chat_id, "path": h.path, extra: None}
-        failure(await h.call(photo.METHOD, p))
+        assert failure(await h.call(photo.METHOD, p))["code"] == "INVALID_PARAMS"
         for field in ("path", "id", "jsonrpc"):
             rid = h.next_id
             raw = json.dumps({"jsonrpc": "2.0", "id": rid, "method": photo.METHOD,
@@ -183,6 +200,7 @@ def test_exact_three_keys_and_raw_duplicate_envelope_or_nested_body_are_closed(e
                 raw = raw.replace('"jsonrpc":', '"jsonrpc":"2.0","jsonrpc":')
             failure(await h.wait(await h.begin(photo.METHOD, raw=raw.encode())))
         assert not h.source_frames and not h.native.raw_requests
+        assert not h.conn.closed and not h.conn._inflight
         await h.close()
     run(case())
 

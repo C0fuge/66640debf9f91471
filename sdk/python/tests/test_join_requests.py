@@ -26,7 +26,7 @@ def test_preview_is_one_optional_registry_entry_and_boolean_capability():
     assert (info.direction, info.capability, info.timeout_seconds) == ("core_to_plugin", "join_requests.preview", 60)
     assert (info.params, info.result) == (T.JoinRequestsPreviewAnswerParams, T.JoinRequestsPreviewAnswerResult)
     assert len([m for m in METHODS.values() if m.direction == "core_to_plugin"]) == 125
-    assert len([m for m in METHODS.values() if m.direction == "plugin_to_core"]) == 2
+    assert len([m for m in METHODS.values() if m.direction == "plugin_to_core"]) == 3
     assert "join_requests.preview" in CAPABILITY_KEYS
     assert "join_requests.preview" not in PARAMS_OF
     for flag in (True, False):

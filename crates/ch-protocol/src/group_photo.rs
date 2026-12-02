@@ -235,7 +235,7 @@ impl SourcesGroupPhotoResult {
 // zero pad bits distinguishes e.g. YQ== from the noncanonical YR==.
 fn canonical_base64_size(value: &str) -> Result<usize, &'static str> {
     let bytes = value.as_bytes();
-    if bytes.is_empty() || bytes.len() > MAX_GROUP_PHOTO_BASE64_BYTES || bytes.len() % 4 != 0 {
+    if bytes.is_empty() || bytes.len() > MAX_GROUP_PHOTO_BASE64_BYTES || !bytes.len().is_multiple_of(4) {
         return Err("invalid base64 length");
     }
     fn digit(c: u8) -> Option<u8> {

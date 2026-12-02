@@ -60,8 +60,10 @@ class UploadNative(PhotoNative):
             self.full.chat_photo = tl.Photo(92, -901, b"new-reference", NOW, sizes(), 4, has_stickers=True)
             updates = []
             if self.evidence in ("both", "service"):
-                updates = [tl.UpdateNewChannelMessage(tl.MessageService(33, tl.PeerChannel(8), NOW,
-                    tl.MessageActionChatEditPhoto(copy.deepcopy(self.full.chat_photo)), from_id=tl.PeerUser(100), out=True), 1, 1)]
+                # Telethon's patched MessageService has ordinary `message` as
+                # its fourth positional argument; pass the service action by name.
+                updates = [tl.UpdateNewChannelMessage(tl.MessageService(id=33, peer_id=tl.PeerChannel(8), date=NOW,
+                    action=tl.MessageActionChatEditPhoto(copy.deepcopy(self.full.chat_photo)), from_id=tl.PeerUser(100), out=True), 1, 1)]
             chats = [copy.deepcopy(self.entity)] if self.evidence in ("both", "channel") else []
             reply = (tl.UpdatesCombined(updates, [], chats, NOW, 1, 1) if self.combined
                 else tl.Updates(updates, [], chats, NOW, 1))
