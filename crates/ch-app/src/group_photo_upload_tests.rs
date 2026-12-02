@@ -45,7 +45,7 @@ async fn call(app: &App, method: &str, params: Value) -> Value {
 }
 fn decode_base64(value: &str) -> Vec<u8> {
     let mut out = Vec::new();
-    for q in value.as_bytes().chunks_exact(4) {
+    for q in value.as_bytes().as_chunks::<4>().0 {
         let digit = |b: u8| -> u32 {
             match b {
                 b'A'..=b'Z' => (b - b'A') as u32,
