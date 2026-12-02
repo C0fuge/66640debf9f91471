@@ -19,7 +19,7 @@ from telethon.tl.types import MsgsAck
 from group_photo_upload_native import Harness as PhotoHarness
 from group_metadata_native import codec
 from stub import NOW
-from telegram_plugin import group_create as create, group_create_wire as wire, group_photo_upload
+from telegram_plugin import group_create as create_module, group_create_wire as wire, group_photo_upload
 
 CREATE = functions.messages.CreateChatRequest
 SELF = functions.users.GetUsersRequest
@@ -138,7 +138,7 @@ class Harness(PhotoHarness):
         initialized = await h.wait(9)
         assert initialized["result"]["api_version"] == "1.9.0"
         assert initialized["result"]["capabilities"]["group.create"] is True
-        assert wire.pinned() and create.supported(h.plugin)
+        assert wire.pinned() and create_module.supported(h.plugin)
         # Raw hook composition must preserve existing API1.8 upload authority.
         assert group_photo_upload.supported(h.plugin)
         return h
@@ -164,12 +164,12 @@ class Harness(PhotoHarness):
         if rid in self.waiters:
             self.waiters[rid].set()
 
-    def intent(self, method=create.PREVIEW):
+    def intent(self, method=create_module.PREVIEW):
         result = {"account_id": self.account.id, "title": self.native.title}
-        result.update({"user_id": "17"} if method == create.PREVIEW else {"user_ids": ["17"], "kind": "group"})
+        result.update({"user_id": "17"} if method == create_module.PREVIEW else {"user_ids": ["17"], "kind": "group"})
         return result
 
-    async def begin(self, method=create.PREVIEW, params=None, *, raw=None):
+    async def begin(self, method=create_module.PREVIEW, params=None, *, raw=None):
         rid, self.next_id = self.next_id, self.next_id + 1
         self.waiters[rid] = asyncio.Event()
         frame = {"jsonrpc": "2.0", "id": rid, "method": method,
@@ -177,5 +177,5 @@ class Harness(PhotoHarness):
         await self.conn._dispatch(raw if raw is not None else (json.dumps(frame, ensure_ascii=True) + "\n").encode())
         return rid
 
-    async def call(self, method=create.PREVIEW, params=None):
+    async def call(self, method=create_module.PREVIEW, params=None):
         return await self.wait(await self.begin(method, params))

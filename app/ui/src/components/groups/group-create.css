@@ -10,4 +10,4 @@
 .group-create-choices label > span { min-width:0; flex:1; }
 .group-create-review .group-new-intent { display:flex; gap:8px; align-items:flex-start; min-height:44px; }
 .group-create-entry { min-height:44px; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
-@media (max-width:600px) { .group-create-review button { display:block; width:100%; max-width:100%; } }
+@media (max-width:600px) { .group-create-review button { display:block; width:100%; max-width:100%; margin-right:0; } }
