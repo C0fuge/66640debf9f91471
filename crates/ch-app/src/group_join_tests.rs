@@ -1076,11 +1076,12 @@ async fn known_collision_is_unavailable_without_import_and_bearer_never_enters_s
             .unwrap()
             .contains("SyntheticPrivateBearer")
     );
-    let state = f.app.chat_flags.state();
-    let receipt = state.join_receipts.values().next().unwrap();
-    assert_eq!(receipt._title, "Synthetic");
-    assert_eq!(receipt._account_label, "Synthetic account");
-    drop(state);
+    {
+        let state = f.app.chat_flags.state();
+        let receipt = state.join_receipts.values().next().unwrap();
+        assert_eq!(receipt._title, "Synthetic");
+        assert_eq!(receipt._account_label, "Synthetic account");
+    }
     f.no_messages().await;
     f.stop().await;
 }
@@ -1187,11 +1188,12 @@ async fn close_revokes_review_and_original_row_routing_but_keeps_safe_attempt() 
     assert_eq!(result["ok"], true);
     f.app.chat_flags.close();
     assert!(f.app.chat_flags.state().join_reviews.is_empty());
-    let state = f.app.chat_flags.state();
-    let receipt = state.join_receipts.values().next().unwrap();
-    assert_eq!(receipt.status, "acknowledged");
-    assert!(receipt.row.is_none());
-    drop(state);
+    {
+        let state = f.app.chat_flags.state();
+        let receipt = state.join_receipts.values().next().unwrap();
+        assert_eq!(receipt.status, "acknowledged");
+        assert!(receipt.row.is_none());
+    }
     assert_eq!(f.open(&result).await["ok"], false);
     assert_eq!(f.status(), "acknowledged");
     assert_eq!(f.count("group.join_by_link"), 1);
