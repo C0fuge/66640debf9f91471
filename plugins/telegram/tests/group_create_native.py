@@ -7,6 +7,7 @@ import copy
 import json
 import struct
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -129,16 +130,20 @@ class Harness(PhotoHarness):
         h.account.conversations_upsert = AsyncMock(side_effect=AssertionError("No native upsert"))
         h.account.data["chat_settings_self_key"] = (100, 1)
         h.client._mb_entity_cache.extend([h.native.user], [])
-        h.plugin.init_params = replace(h.plugin.init_params, api_version="1.9.0")
+        # Creation pins the manifest loaded by the SDK's real initialize path.
+        # The inherited photo fixture's "." is the runner's working directory.
+        h.plugin.init_params = replace(h.plugin.init_params, api_version="1.9.0",
+            plugin_dir=str(Path(__file__).resolve().parents[1]))
         h.plugin.core_api_version = (1, 9, 0)
         h.plugin._initialized = False
+        assert wire.pinned()
         h.waiters[9] = asyncio.Event()
         await h.conn._dispatch(encode_frame({"jsonrpc": "2.0", "id": 9, "method": "initialize",
             "params": to_wire(h.plugin.init_params)}))
         initialized = await h.wait(9)
         assert initialized["result"]["api_version"] == "1.9.0"
         assert initialized["result"]["capabilities"]["group.create"] is True
-        assert wire.pinned() and create_module.supported(h.plugin)
+        assert create_module.supported(h.plugin)
         # Raw hook composition must preserve existing API1.8 upload authority.
         assert group_photo_upload.supported(h.plugin)
         return h

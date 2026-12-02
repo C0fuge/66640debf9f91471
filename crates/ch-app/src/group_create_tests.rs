@@ -393,11 +393,11 @@ async fn existing_row_collision_and_db_error_are_unknown_without_repair() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn lost_callers_all_four_actual_phases_retain_shared_slots_and_lane_until_original_settles() {
-    for (mode, method) in [
-        ("hold_choices", "contacts.list"),
-        ("hold_preview", "group.preview_create"),
-        ("hold", "group.create"),
-        ("hold_get", "chats.get"),
+    for (mode, method, release) in [
+        ("hold_choices", "contacts.list", "valid"),
+        ("hold_preview", "group.preview_create", "valid"),
+        ("hold", "group.create", "valid"),
+        ("hold_get", "chats.get", "created_get"),
     ] {
         let f = Fixture::new(mode).await;
         let request = match method {
@@ -429,6 +429,11 @@ async fn lost_callers_all_four_actual_phases_retain_shared_slots_and_lane_until_
         .await;
         assert_eq!(f.app.chat_flags.slots.available_permits(), 3, "{mode}");
         assert!(f.app.chat_flags.state().accounts.contains("owner"));
+        if method == "chats.get" {
+            assert!(
+                crate::actions::thread_lock(&f.app.action_locks, "owner", "-42", None).is_err()
+            );
+        }
         assert_eq!(
             f.call("readGroupCreateChoices", json!({"accountId":"owner"}))
                 .await["ok"],
@@ -437,9 +442,17 @@ async fn lost_callers_all_four_actual_phases_retain_shared_slots_and_lane_until_
         if matches!(method, "group.create" | "chats.get") {
             assert_eq!(f.status(), "unknown");
         }
-        f.barrier("valid").await;
+        // Settle the original phase: a group.create refusal is malformed for
+        // chats.get and must keep its Actual/new-thread guards until drain.
+        f.barrier(release).await;
         until(|| f.app.chat_flags.slots.available_permits() == 4).await;
         assert!(f.app.chat_flags.state().accounts.is_empty());
+        if method == "chats.get" {
+            until(|| {
+                crate::actions::thread_lock(&f.app.action_locks, "owner", "-42", None).is_ok()
+            })
+            .await;
+        }
         if matches!(method, "group.create" | "chats.get") {
             assert_eq!(f.status(), "unknown");
         }
