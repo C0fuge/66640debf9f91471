@@ -1,4 +1,5 @@
 import { useLayoutEffect,useMemo,useRef,useState } from "react";
+import { createPortal } from "react-dom";
 import type { AccountSummary,ChatSummary,CoreClient,PluginSummary } from "../../core";
 import { groupPhotoRemoveLabel } from "../../i18n/features";
 import { useLocale } from "../../i18n";
@@ -24,7 +25,9 @@ export function GroupPhotoPanel({client,row,account,plugin,close}:{client:CoreCl
   const cancel=()=>{session.cancelReview();restoreReview.current=true;setReview(null);};
   const status=(phase:string)=>phase==="pending"?t("Pending"):phase==="unknown"?t("Outcome unknown"):phase==="acknowledged"?t("Acknowledged"):t("Refused");
   const observed=state.stale?t("Unknown"):state.view?.state==="present"?t("Current group photo present"):state.view?.state==="absent"?t("No current group photo"):t("Current group photo unavailable");
-  return <dialog ref={root} className="message-action-dialog group-metadata-panel group-photo-panel" aria-modal="true" aria-label={t("Group photo")} aria-busy={state.reading||state.busy}
+  // The chat column is hidden on mobile while a thread is open. Keep both native
+  // dialogs outside that ancestor without replacing their session on resize.
+  return createPortal(<dialog ref={root} className="message-action-dialog group-metadata-panel group-photo-panel" aria-modal="true" aria-label={t("Group photo")} aria-busy={state.reading||state.busy}
     onCancel={event=>{event.preventDefault();event.stopPropagation();if(review)cancel();else close();}}
     onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();event.preventDefault();if(review)cancel();else close();}
       if(event.key==="Tab"){const scope=review?reviewRoot.current:root.current,controls=Array.from(scope?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled)')??[]).filter(element=>element.getClientRects().length>0),first=controls[0],last=controls.at(-1);
@@ -55,5 +58,5 @@ export function GroupPhotoPanel({client,row,account,plugin,close}:{client:CoreCl
       <button ref={cancelButton} type="button" onClick={cancel}>{t("Cancel")}</button>
       <button type="button" disabled={!session.canSubmit(review)} onClick={()=>{const submitted=review;setReview(null);void session.perform(submitted);closeButton.current?.focus();}}>{groupPhotoRemoveLabel[locale]}</button>
     </dialog>}
-  </dialog>;
+  </dialog>,document.body);
 }
