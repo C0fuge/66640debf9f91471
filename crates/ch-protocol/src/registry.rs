@@ -93,8 +93,26 @@ impl MethodInfo {
     }
 }
 
-/// Every method of API v1.7.0, in spec order.
+/// Every method of API v1.8.0, in spec order.
 pub const METHODS: &[MethodInfo] = &[
+    MethodInfo {
+        name: "group.preview_photo",
+        direction: CallDirection::CoreToPlugin,
+        schema: "groups.json",
+        capability: Some("group.photo.upload"),
+        timeout_seconds: 60,
+        progress: false,
+        gated_params: &[],
+    },
+    MethodInfo {
+        name: "sources.group_photo",
+        direction: CallDirection::PluginToCore,
+        schema: "groups.json",
+        capability: Some("group.photo.upload"),
+        timeout_seconds: 30,
+        progress: false,
+        gated_params: &[],
+    },
     MethodInfo {
         name: "initialize",
         direction: CallDirection::CoreToPlugin,

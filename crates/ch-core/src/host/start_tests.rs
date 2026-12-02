@@ -18,7 +18,7 @@ async fn fixture() -> (tempfile::TempDir, Core) {
 
 fn connection(registry: &Arc<Registry>) -> (Arc<Conn>, mpsc::Receiver<Out>) {
     let (writer, frames) = mpsc::channel(16);
-    (Arc::new(Conn { late:Mutex::default(),producer:None,plugin_id: "fixture".into(), identity: Arc::new(()), registry: Arc::downgrade(registry), origins: None, pending: Mutex::default(), writer,
+    (Arc::new(Conn { photo_work:Mutex::default(),photo_jobs:None,photo_callback_timeout:Duration::from_secs(30),photo_support_raw:AtomicBool::new(false),late:Mutex::default(),producer:None,plugin_id: "fixture".into(), identity: Arc::new(()), registry: Arc::downgrade(registry), origins: None, pending: Mutex::default(), writer,
         ping_misses: AtomicU32::new(0), stalled: AtomicBool::new(false), initialized: AtomicBool::new(true) }), frames)
 }
 
@@ -32,7 +32,7 @@ fn supervisor(core: &Core, registry: Arc<Registry>) -> Supervisor {
     let (_send, rx) = mpsc::channel(1);
     Supervisor { plugin_id: "fixture".into(), info: core.host().plugin("fixture").unwrap().info,
         config: Arc::new(core.host().config().clone()), registry, sink: Arc::new(NullSink),
-        secrets: Arc::new(MemorySecretStore::new()), source_inputs: None, directories: None, owned_sink: None, rx, failures: 0, last_failure: String::new() }
+        secrets: Arc::new(MemorySecretStore::new()), source_inputs: None, photo_jobs:None,directories: None, owned_sink: None, rx, failures: 0, last_failure: String::new() }
 }
 
 #[tokio::test]

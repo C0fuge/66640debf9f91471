@@ -55,6 +55,11 @@ use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use wire::{Failure, Request};
 
+/// Original-raw closed photo request admission for the development transport.
+/// This pure parser grants no selection, source, preview or mutation authority.
+#[doc(hidden)]
+pub fn valid_group_photo_transport_frame(raw:&str)->bool {wire::valid_group_photo_transport_frame(raw)}
+
 pub struct App {
     core: Arc<Core>,
     media: Arc<media::MediaJobs>,
@@ -237,16 +242,18 @@ impl App {
     }
 
     pub async fn request(&self, value: Value) -> Value {
+        let upload=value.get("method").and_then(Value::as_str)==Some("uploadGroupPhoto");
+        let failure=|error:Failure| {let mut reply=error.reply();if upload {reply["error"]["retrySafe"]=json!(false);}reply};
         let Ok(request) = serde_json::from_value::<Request>(value) else {
-            return Failure::Invalid.reply();
+            return failure(Failure::Invalid);
         };
-        if self.core.storage_failed() {return Failure::StorageUnavailable.reply();}
+        if self.core.storage_failed() {return failure(Failure::StorageUnavailable);}
         if self.stop.is_cancelled() {
-            return Failure::Unavailable.reply();
+            return failure(Failure::Unavailable);
         }
         match self.dispatch(request).await {
             Ok(value) => json!({"ok":true,"value":value}),
-            Err(e) => e.reply(),
+            Err(e) => failure(e),
         }
     }
 

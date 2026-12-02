@@ -1,4 +1,4 @@
-//! Types generated once from `schemas/capabilities.json` (API v1.2.0). The schemas are the contract; the
+//! Types generated once from `schemas/capabilities.json` (API v1.8.0). The schemas are the contract; the
 //! tests in `tests/` keep these types in step with them. `str_enum!` enums keep unknown values
 //! as `Unknown(String)` (spec §18).
 #![allow(clippy::struct_excessive_bools, missing_docs, unused_imports)]
@@ -187,6 +187,7 @@ str_enum! {
         GroupInviteLink = "group.invite_link",
         GroupEdit = "group.edit",
         GroupPhoto = "group.photo",
+        GroupPhotoUpload = "group.photo.upload",
         GroupPermissions = "group.permissions",
         GroupSlowMode = "group.slow_mode",
         Members = "members",
@@ -232,6 +233,7 @@ str_enum! {
 
 /// Capability keys that take a parameter object, with the Rust type of that object.
 pub const PARAMETERISED: &[(&str, &str)] = &[
+    ("group.photo.upload", "GroupPhotoUploadParams"),
     ("send.entities", "SendEntitiesParams"),
     ("send.file", "SendFileParams"),
     ("send.album", "SendAlbumParams"),
@@ -248,3 +250,5 @@ pub const PARAMETERISED: &[(&str, &str)] = &[
     ("group.permissions", "KeysParams"),
     ("privacy", "KeysParams"),
 ];
+
+pub use crate::group_photo::GroupPhotoUploadParams;

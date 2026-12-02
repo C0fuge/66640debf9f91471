@@ -1,6 +1,7 @@
 //! Local selection and one-shot admission. Only the owned claim task can enter the outbox.
 mod storage;
 mod work;
+pub(crate) mod photo;
 
 use crate::{
     OpenFileDialog, events, ingress_fs as fs,
@@ -180,6 +181,12 @@ impl Entry {
                 self.proven = true;
                 self.outbox_row = Some("unchecked");
             }
+            fs::Phase::PhotoClaimed(_) | fs::Phase::PhotoConsumed(_) => {
+                // Photo sources never become message FileStage/outbox authority.
+                self.state = State::Failed;
+                self.problem = Some(Problem::new("unsupported", "photoPurpose"));
+                return;
+            }
             fs::Phase::Discarded => {
                 self.state = State::Cancelled;
             }
@@ -202,6 +209,8 @@ struct SendingIdentity {
 #[derive(Default)]
 struct Ledger {
     entries: BTreeMap<u64, Entry>,
+    photos: BTreeMap<String, photo::Entry>,
+    photo_keys: HashMap<String, String>,
     ids: HashMap<String, u64>,
     keys: HashMap<String, u64>,
     next: u64,
@@ -449,7 +458,7 @@ impl Service {
                         .filter(|(_, e)| e.owned(&thread,&owner))
                         .take(PAGE+1).map(|(&n,e)| (n,e.clone())).collect()
                 };
-                (rows, KEYS - l.keys.len())
+                (rows, KEYS - l.keys.len() - l.photo_keys.len())
             };
             let mut items = Vec::new();
             let mut last = None;

@@ -3,10 +3,12 @@ JSON-RPC error object. Any other exception becomes ``INTERNAL``."""
 
 from __future__ import annotations
 
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 __all__ = [
     "NUMERIC_CODES",
+    "GroupPhotoUploadDetail",
     "AuthRequired",
     "Cancelled",
     "FloodWait",
@@ -62,6 +64,17 @@ _DEFAULT_MESSAGES = {
 }
 
 
+@dataclass(kw_only=True, slots=True)
+class GroupPhotoUploadDetail:
+    """Optional pre-final detail; only an actual correlated runtime response is evidence."""
+
+    __wire_strict__ = True
+    version: Literal[1]
+    phase: Literal["before_remote", "upload_only"]
+    final_dispatched: Literal[False]
+    retry_safe: Literal[False]
+
+
 class PluginError(Exception):
     """An error with a spec ``data.code``. ``data`` holds the code-specific extras.
 
@@ -77,6 +90,14 @@ class PluginError(Exception):
         self.message = message or _DEFAULT_MESSAGES.get(self.code, self.code)
         self.data = {k: v for k, v in data.items() if v is not None}
         super().__init__(self.message)
+
+    def group_photo_upload_detail(self) -> GroupPhotoUploadDetail | None:
+        """Ignore malformed detail without changing standard error decoding."""
+        from .wire import DecodeError, from_wire
+        try:
+            return from_wire(GroupPhotoUploadDetail, self.data.get("group_photo_upload"))
+        except DecodeError:
+            return None
 
     @property
     def numeric(self) -> int:

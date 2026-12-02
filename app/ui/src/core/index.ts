@@ -131,6 +131,9 @@ export interface GroupMemberBanView {thread:ThreadKey;userId:string;context:stri
 export interface GroupMemberInviteView {thread:ThreadKey;userId:string;context:string|null;title:string|null;userLabel:string|null;kind:"basicGroup"|"supergroup"|null;eligibility:"eligible"|"already_member"|"unavailable";canInvite:boolean}
 export interface GroupPermissionsView {thread:ThreadKey;context:string|null;title:string|null;kind:"basicGroup"|"supergroup"|null;permissions:GroupPermissions|null;keys:string[];writableKeys:string[];canSet:boolean}
 export interface GroupInviteLinkView {thread:ThreadKey;context:string|null;title:string|null;kind:"basicGroup"|"supergroup"|"broadcast"|null;link:string|null;canReuse:boolean;canRotate:boolean}
+export interface PhotoSelection {selection:string;thread:ThreadKey;state:"choosing"|"copying"|"ready"|"cancelled"|"failed"|"claimed"|"consumed";name:string|null;size:number|null;width:number|null;height:number|null;error:string|null}
+export interface GroupPhotoUploadView {thread:ThreadKey;selection:string;context:string;title:string;kind:"supergroup";current:"present"|"absent";operation:"replace"|"set";name:string;size:number;width:number;height:number}
+export interface PhotoSelectionChunk {selection:string;offset:number;total:number;bytesBase64:string;eof:boolean}
 export interface GroupPhotoView {thread:ThreadKey;context:string|null;title:string|null;kind:"supergroup"|null;state:"present"|"absent"|"unavailable";canRemove:boolean}
 export interface GroupSlowModeView {thread:ThreadKey;context:string|null;title:string|null;seconds:number|null;choices:number[];canSet:boolean}
 export interface GroupMetadataView {thread:ThreadKey;context:string|null;title:string|null;about:string|null;kind:"basicGroup"|"supergroup"|"broadcast"|null;canEditTitle:boolean;canEditAbout:boolean}
@@ -390,6 +393,7 @@ export interface CoreFailure {
   outcomeUnknown?: boolean;
   retrySafe?: false;
   reason?: "storageUnavailable";
+  groupPhotoUpload?: {version:1;phase:"before_remote"|"upload_only";finalDispatched:false;retrySafe:false};
 }
 
 type Account = { accountId: string };
@@ -434,6 +438,13 @@ export interface CoreOperations {
   setGroupPermissions(params:InThread&{context:string;permissions:Partial<GroupPermissions>}):Promise<null>;
   readGroupInviteLink(params:InThread):Promise<GroupInviteLinkView>;
   useGroupInviteLink(params:InThread&{context:string;revoke:boolean}):Promise<{link:string}>;
+  startGroupPhotoSelection(params:InThread&{requestKey:string}):Promise<PhotoSelection>;
+  getGroupPhotoSelection(params:InThread&{requestKey:string}):Promise<PhotoSelection|null>;
+  cancelGroupPhotoSelection(params:InThread&{selection:string}):Promise<PhotoSelection>;
+  discardGroupPhotoSelection(params:InThread&{selection:string}):Promise<PhotoSelection>;
+  readGroupPhotoSelection(params:InThread&{selection:string;offset:number;length:number}):Promise<PhotoSelectionChunk>;
+  previewGroupPhotoUpload(params:InThread&{selection:string}):Promise<GroupPhotoUploadView>;
+  uploadGroupPhoto(params:InThread&{selection:string;context:string}):Promise<null>;
   readGroupPhoto(params:InThread):Promise<GroupPhotoView>;
   removeGroupPhoto(params:InThread&{context:string}):Promise<null>;
   readGroupSlowMode(params:InThread):Promise<GroupSlowModeView>;

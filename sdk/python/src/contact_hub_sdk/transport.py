@@ -28,6 +28,8 @@ from .errors import (
     error_from_exception,
 )
 from .registry import CANCEL_METHOD, DEFAULT_TIMEOUT_SECONDS
+from ._photo_wire import photo_body, validate_body
+from .wire import DecodeError
 
 __all__ = ["MAX_FRAME", "Connection", "RequestContext", "current_request", "open_stdio"]
 
@@ -116,6 +118,7 @@ class Connection:
         self._wlock = asyncio.Lock()
         self._ids = itertools.count(1)
         self._pending: dict[int | str, asyncio.Future[Any]] = {}
+        self._pending_methods: dict[int | str, str] = {}
         self._inflight: dict[int | str, tuple[asyncio.Task[None], RequestContext]] = {}
         #: True once the writer is shut: nothing more is sent.
         self.closed = False
@@ -130,6 +133,9 @@ class Connection:
         if self.closed:
             return
         frame = encode_frame(msg)
+        photo = photo_body(frame.decode("utf-8"), {}, outgoing=True)
+        if photo is not None:
+            validate_body(photo[3], source=True, result=False)
         async with self._wlock:
             await self._write(frame)
 
@@ -146,6 +152,7 @@ class Connection:
         rid = f"p-{next(self._ids)}"
         fut: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._pending[rid] = fut
+        self._pending_methods[rid] = method
         try:
             await self.send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
             if timeout is None:
@@ -161,6 +168,7 @@ class Connection:
                 raise
         finally:
             self._pending.pop(rid, None)
+            self._pending_methods.pop(rid, None)
 
     async def _respond(self, id: Any, result: Any = None, error: PluginError | None = None) -> None:
         if error is not None:
@@ -207,8 +215,27 @@ class Connection:
         if not line.strip():
             return
         try:
-            msg = json.loads(line.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+            text = line.decode("utf-8")
+            photo = photo_body(text, {rid: method for rid, method in self._pending_methods.items()
+                                      if rid in self._pending and not self._pending[rid].done()})
+            if photo is not None:
+                rid, request, duplicate, raw, error = photo
+                try:
+                    if duplicate:
+                        raise DecodeError("", "duplicate photo envelope field")
+                    if request or not error:
+                        validate_body(raw, source=not request, result=not request)
+                except (DecodeError, ValueError, RecursionError):
+                    if request:
+                        await self._respond(rid if _valid_id(rid) else None,
+                                            error=PluginError("invalid photo params", code="INVALID_PARAMS"))
+                    else:
+                        fut = self._pending.get(rid)
+                        if fut is not None and not fut.done():
+                            fut.set_exception(Internal("Malformed photo result", outcome="unknown", retry_safe=False))
+                    return
+            msg = json.loads(text)
+        except (UnicodeDecodeError, ValueError, RecursionError):
             await self._respond(None, error=PluginError(code="PARSE_ERROR"))
             return
         if not isinstance(msg, dict):
@@ -296,6 +323,9 @@ class Connection:
                 ctx._timeout = tm
                 ctx.extend_deadline()
                 result = await self._on_request(ctx)
+            if ctx.method == "group.preview_photo":
+                raw_result = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+                validate_body(raw_result, source=False, result=True)
             if not isinstance(result, dict):
                 raise Internal(f"{ctx.method} returned {type(result).__name__}, not an object")
         except asyncio.CancelledError:

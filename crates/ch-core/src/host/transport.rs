@@ -54,6 +54,14 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
 
     /// The next frame, or `None` at EOF. A partial last line (no `\n`) is dropped as EOF.
     pub async fn next(&mut self) -> Result<Option<Frame>, FrameError> {
+        self.next_checked(|_| None).await
+    }
+
+    // Admission sees ORIGINAL spans before the ordinary Value decoder. A
+    // rejected correlated response must settle as an error, never a proof.
+    pub(super) async fn next_checked(
+        &mut self, check: impl Fn(&[u8]) -> Option<Frame>,
+    ) -> Result<Option<Frame>, FrameError> {
         loop {
             self.buf.clear();
             let limit = (MAX_FRAME_BYTES + 1) as u64;
@@ -80,16 +88,17 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
             if line.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
+            if let Some(rejected) = check(line) { return Ok(Some(rejected)); }
             return Ok(Some(parse(line)?));
         }
     }
 }
 
 fn parse(line: &[u8]) -> Result<Frame, FrameError> {
-    let value: Value = serde_json::from_slice(line).map_err(|e| {
-        let shown: String = String::from_utf8_lossy(&line[..line.len().min(200)]).into_owned();
-        FrameError::NotJson(format!("{e}: {shown:?}"))
-    })?;
+    // Raw frames may contain private source bytes/context. Syntax location is
+    // sufficient diagnostic evidence; never copy a payload prefix into logs.
+    let value: Value = serde_json::from_slice(line)
+        .map_err(|e| FrameError::NotJson(format!("invalid JSON at {}:{}",e.line(),e.column())))?;
     match value {
         Value::Array(_) => Ok(Frame::Invalid {
             id: None,

@@ -63,6 +63,8 @@ pub(super) fn validate(conn:&Connection,config:&HostConfig)->Result<Vec<i64>> {
             if bytes>1_048_576 {return Err(refused());}
             let original=PublicationIdentity::from_persisted_json(&birth.ok_or_else(refused)?).map_err(|_|refused())?;
             let m=identity.manifest();let path=text(8)?;
+            // Photo has no dispatch/receipt/release authority or Source retirement lineage.
+            if m.is_group_photo() {return Err(refused());}
             if m.stage_id!=text(1)? || m.client_id!=text(2)? || m.scope.account!=text(3)? || m.scope.plugin!=text(4)?
                 || m.scope.account_created!=row.get::<_,i64>(5).map_err(ch_db::Error::from)? || m.scope.chat!=text(6)?
                 || m.scope.topic!=row.get::<_,Option<String>>(7).map_err(ch_db::Error::from)?

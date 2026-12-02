@@ -1,5 +1,6 @@
 //! Contact Hub core: ingest, plugin host, services, search, outbox.
 
+pub(crate) mod group_photo_image;
 pub mod history;
 pub mod host;
 pub mod ingest;

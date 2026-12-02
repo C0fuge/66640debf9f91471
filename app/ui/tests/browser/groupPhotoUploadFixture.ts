@@ -1,0 +1,34 @@
+import type { CoreChange,CoreClient,CoreRequest,GroupPhotoUploadView,PhotoSelection,PluginSummary,ThreadKey } from "../../src/core";
+import { createClient } from "../../src/core/adapters/client";
+// Synthetic ORIGINAL image bytes: square RGB8, four distinctive quadrants and
+// coloured full edges. This constructs a fixture PNG, never reencodes a selection.
+function originalPng(){
+ const size=160,raw=new Uint8Array(size*(1+3*size));for(let y=0;y<size;y++)for(let x=0;x<size;x++){const colour=x===0?[255,0,255]:x===size-1?[0,255,255]:y===0?[255,255,255]:y===size-1?[0,0,0]:y<80?(x<80?[220,32,32]:[32,180,64]):x<80?[24,80,224]:[240,200,24];raw.set(colour,y*(1+3*size)+1+3*x);}
+ const encoded:number[]=[0x78,0x01];for(let offset=0;offset<raw.length;){const length=Math.min(65535,raw.length-offset),final=offset+length===raw.length;encoded.push(final?1:0,length&255,length>>>8,(~length)&255,((~length)>>>8)&255,...raw.subarray(offset,offset+length));offset+=length;}
+ let a=1,b=0;for(const value of raw){a=(a+value)%65521;b=(b+a)%65521;}const u32=(n:number)=>[(n>>>24)&255,(n>>>16)&255,(n>>>8)&255,n&255];encoded.push(...u32(((b<<16)|a)>>>0));
+ const chunk=(type:string,data:number[])=>{const body=[...Array.from(type,c=>c.charCodeAt(0)),...data];let crc=0xffffffff;for(const byte of body){crc^=byte;for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}return [...u32(data.length),...body,...u32((crc^0xffffffff)>>>0)];};
+ return new Uint8Array([137,80,78,71,13,10,26,10,...chunk("IHDR",[...u32(size),...u32(size),8,2,0,0,0]),...chunk("IDAT",encoded),...chunk("IEND",[])]);
+}
+export function groupPhotoUploadFixture(plugin:PluginSummary,listeners:Set<(change:CoreChange)=>void>){
+ let enabled=false,serial=0,state:"present"|"absent"="present",title="  <b>Literal upload group</b>  https://example.invalid/photo  Длинная группа  ",name="selected-quadrants.png",next:"normal"|"hold"|"unknown"|"refused"|"upload_only"|"object"="normal",release:(()=>void)|undefined;
+ let originalApi:PluginSummary["negotiatedApi"],originals:PluginSummary["capabilities"]=null;const bytes=originalPng(),requests=new Map<string,PhotoSelection>(),stages=new Map<string,PhotoSelection>(),proofs=new Map<string,GroupPhotoUploadView>(),calls:CoreRequest[]=[],ranges:Uint8Array[]=[];
+ const key=(thread:ThreadKey,request:string)=>JSON.stringify([thread,request]),token=()=>(++serial).toString(16).padStart(32,"0"),revoke=()=>proofs.clear();
+ const client=createClient(async request=>{calls.push(structuredClone(request));try{if(!enabled)throw {code:"unsupported"};let value:unknown;const params=request.params as {thread:ThreadKey;requestKey:string;selection:string;offset:number;length:number;context:string};
+  switch(request.method){
+   case "startGroupPhotoSelection":{const saved=requests.get(key(params.thread,params.requestKey));if(saved){value=saved;break;}const selected:PhotoSelection={selection:token(),thread:{...params.thread},state:"choosing",name:null,size:null,width:null,height:null,error:null};requests.set(key(params.thread,params.requestKey),selected);stages.set(selected.selection,selected);revoke();value=selected;break;}
+   case "getGroupPhotoSelection":value=requests.get(key(params.thread,params.requestKey))??null;break;
+   case "cancelGroupPhotoSelection":case "discardGroupPhotoSelection":{const stage=stages.get(params.selection);if(!stage||!["choosing","copying","ready"].includes(stage.state))throw {code:"conflict"};stage.state="cancelled";revoke();value=stage;break;}
+   case "readGroupPhotoSelection":{const stage=stages.get(params.selection);if(stage?.state!=="ready"||params.offset+params.length>bytes.length)throw {code:"conflict"};const slice=bytes.slice(params.offset,params.offset+params.length);ranges.push(slice);value={selection:stage.selection,offset:params.offset,total:bytes.length,bytesBase64:btoa(Array.from(slice,c=>String.fromCharCode(c)).join("")),eof:params.offset+params.length===bytes.length};break;}
+   case "previewGroupPhotoUpload":{const stage=stages.get(params.selection);if(stage?.state!=="ready")throw {code:"conflict"};revoke();const proof:GroupPhotoUploadView={thread:{...params.thread},selection:stage.selection,context:token(),title,kind:"supergroup",current:state,operation:state==="present"?"replace":"set",name:stage.name!,size:stage.size!,width:160,height:160};proofs.set(proof.context,proof);value=proof;break;}
+   case "uploadGroupPhoto":{const proof=proofs.get(params.context),stage=stages.get(params.selection);if(!proof||proof.selection!==params.selection||stage?.state!=="ready")throw {code:"conflict"};revoke();stage.state="consumed";const mode=next;next="normal";if(mode==="refused")throw {code:"conflict"};if(mode==="upload_only")throw {code:"unavailable",retrySafe:false,groupPhotoUpload:{version:1,phase:"upload_only",finalDispatched:false,retrySafe:false}};state="present";if(mode==="hold")await new Promise<void>(resolve=>{release=resolve;});if(mode==="unknown")throw {code:"unavailable",outcomeUnknown:true,retrySafe:false};value=mode==="object"?{}:null;break;}
+   default:throw {code:"unsupported"};
+  }return {ok:true,value:structuredClone(value)};
+ }catch(error){return {ok:false,error};}},async()=>()=>{});
+ type UploadMethods=Pick<CoreClient,"startGroupPhotoSelection"|"getGroupPhotoSelection"|"cancelGroupPhotoSelection"|"discardGroupPhotoSelection"|"readGroupPhotoSelection"|"previewGroupPhotoUpload"|"uploadGroupPhoto">;
+ const methods:UploadMethods=Object.fromEntries(["startGroupPhotoSelection","getGroupPhotoSelection","cancelGroupPhotoSelection","discardGroupPhotoSelection","readGroupPhotoSelection","previewGroupPhotoUpload","uploadGroupPhoto"].map(name=>[name,client[name as keyof typeof client]])) as UploadMethods;
+ return {methods,controls:{
+  groupPhotoUpload(value:boolean){if(value&&!enabled){originalApi=plugin.negotiatedApi;originals=structuredClone(plugin.capabilities);plugin.negotiatedApi={major:1,minor:8};plugin.capabilities={...plugin.capabilities,"chat.get":true,"group.photo":true,"group.photo.upload":{source:"host_bytes_v1",image:"png_rgb8_square_v1",max_bytes:1048576}};}if(!value&&enabled){plugin.negotiatedApi=originalApi;plugin.capabilities=originals;proofs.clear();}enabled=value;listeners.forEach(listener=>listener({kind:"inventory"}));},
+  completeGroupPhotoChooser(){for(const stage of stages.values())if(stage.state==="choosing"){stage.state="ready";stage.name=name;stage.size=bytes.length;stage.width=160;stage.height=160;}},
+  groupPhotoUploadCalls:()=>calls,groupPhotoUploadOriginal:()=>Array.from(bytes),groupPhotoUploadDisplay:()=>ranges.map(range=>Array.from(range)),groupPhotoUploadState(value:typeof state){state=value;},groupPhotoUploadTitle(value:string){title=value;},groupPhotoUploadName(value:string){name=value;},nextGroupPhotoUpload(value:typeof next){next=value;},releaseGroupPhotoUpload(){release?.();release=undefined;},
+ }};
+}

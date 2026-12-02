@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.7.0
+# Contact Hub plugin API, version 1.8.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -55,11 +55,20 @@ Version 1.6.0 adds the optional pure read `members.preview_admin`, its boolean
 Version 1.7.0 adds the optional pure read `join_requests.preview_answer`, its
 boolean `join_requests.preview` capability, and five required-null observations
 in §11.18. The frozen join-request list/answer contracts stay unchanged.
-Database schema remains 15. The registry has 124 core-to-plugin methods and the
-same two host services; this is a contract count, not verified native support.
+Database schema remains 15. API1.7 added no host service.
 Existing signatures, capabilities and major 1 compatibility remain unchanged.
 API 1.6 peers retain existing features without the new preview; this protocol
 foundation alone enables no native handler or App/UI operation.
+
+Version 1.8.0 adds closed `group.preview_photo` (core → plugin, 60 s) and
+`sources.group_photo` (plugin → core, 30 s), both without progress and gated by
+`group.photo.upload`. Only the exact closed object in §14 grants this subset.
+The registry now contains **125 core-to-plugin methods + 3 host services = 128**;
+these are contract counts. The verified baseline remains App109/nativeTelegram95
+of124, API1.7/database-schema15 after Verify46789813386. This source foundation
+activates no Core source service, Native capability, App or UI upload. Existing
+removal contracts and optional-path semantics remain unchanged. See
+[ADR0068](adr/0068-original-group-photo-upload-replacement.md).
 
 Changes since the first draft (before the 1.0.0 freeze). Merge-updated DTOs
 (`Conversation`, `Topic`, `Message`) lost their on-wire defaults: every non-required
@@ -226,7 +235,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.7.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.8.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -585,7 +594,7 @@ message's `text` (or the caption when the text is a caption).
   while explicitly null means unknown. Preserve that exact value through DTOs,
   method results and events (§9.5); do not apply generic null-as-absent stripping
   to this field.
-- **Required-null preview exceptions (1.4/1.5/1.6/1.7):** `members.preview_invite.result`
+- **Required-null preview/source exceptions (1.4–1.8):** `members.preview_invite.result`
   and `members.preview_ban.result`
   always include `title`, `user_label` and `kind`, even when null. Omission is
   invalid. `members.preview_admin.result` also requires explicit nullable `title`,
@@ -593,7 +602,10 @@ message's `text` (or the caption when the text is a caption).
   `join_requests.preview_answer.result` requires explicit nullable `title`,
   `user_label`, `kind`, `requested_at` and `about`. Only these annotated fields
   join the Folder exception, including known-type/nested typed wrapper round trips;
-  other null/merge conventions remain unchanged.
+  `sources.group_photo.result` additionally requires literal `review_context:null`
+  and `bytes_base64:null` for descriptor-only preview responses; final responses
+  require both values non-null. These annotations survive nested/repeated typed
+  encoding. Other null/merge conventions remain unchanged.
 - **Merge-updated DTOs: absent = unchanged.** `Conversation`, `Topic` and `Message`
   are rows the core keeps and that arrive repeatedly (`conversations.upsert`,
   `topics.upsert`, `messages.upsert`, `message.edited`, method results). For them
@@ -1387,6 +1399,31 @@ result: `{}`.
 **`group.edit_photo`** (`group.photo`) — params: `account_id`, `chat_id`, `path?:
 string` (absent = remove). result: `{}`.
 
+**`group.preview_photo`** (`group.photo.upload`, added in 1.8) — pure read,
+60 s, no progress. EXACT params `{account_id, chat_id, path}`; EXACT result
+`{context, title, kind:"supergroup", current:"present"|"absent",
+operation:"replace"|"set", source}`. Every field is required and objects are
+closed. Present requires replace; absent requires set. `context` is exactly32
+lowercase hex. Safe fresh title is nonblank UTF-8≤32768 bytes, without control,
+bidi or unpaired Unicode characters. Result≤131072 bytes.
+
+`source` is EXACT `{size, sha256, format:"png_rgb8_square_v1", width, height}`:
+size is strict integer1..1048576; SHA256 exactly64 lowercase hex; strict integer
+width/height160..1024 must be equal. This describes the completely validated static
+opaque RGB8 PNG subset; metadata or schema validation alone cannot prove decoding
+or ownership. Path is exact canonical Core-owned UTF-8≤4096 bytes, without NUL.
+Native compares it literally against the original permit and never opens/stats it.
+New account/chat IDs obey the existing nonempty UTF-8≤256 byte identifier bound.
+
+Host/plugin API major1/minor≥8, exact negotiated capability, original connected
+account and an actual Core-minted parent-bound permit are all required before
+activation. Preview receives only the descriptor via §12.4, never file bytes or
+remote upload. The final frozen `group.edit_photo` wire shape/result is unchanged:
+omitted path retains removal; explicit null remains unsupported by the upload
+subset. The eventual upload branch needs exact raw three-key presence plus its
+actual permit/source callback and one-use native context. No caller path, digest,
+source JSON or parameter body can manufacture those facts.
+
 **`group.set_permissions`** (`group.permissions`) — params: `account_id`,
 `chat_id`, `permissions: object of string → bool` (keys from the capability's
 `keys` param; true = allowed). result: `{}`.
@@ -1722,6 +1759,37 @@ ignores (logs) vendor events; vendor names exist so that a plugin, its tests and
 future "plugin actions" UI have a collision-free space. The same prefix rule holds
 for capability keys (§14.3) and `ext` (§8.5).
 
+### 12.4 Group photo source (API1.8 foundation)
+
+**`sources.group_photo`** (`group.photo.upload`) — local read/transfer, 30 s,
+no progress. EXACT params `{account_id, parent_request_id}` where parent_request_id
+is strict integer1..i64::MAX, never the `RequestId` string union, bool or float.
+EXACT result `{path, source, review_context, bytes_base64, remaining_ms}`; all five
+fields are required and closed. Source/path bounds are those in §11.17.
+remaining_ms is strict integer1..600000. Result≤1572864 bytes.
+
+Both nullable fields MUST be literal null for an actual `group.preview_photo`
+parent. For an actual final `group.edit_photo` parent both MUST be non-null:
+review_context is the captured lowercase32hex native context and bytes_base64 is
+canonical padded standard base64, no whitespace, ≤1398104 ASCII bytes, with decoded
+length EXACTLY source.size. Zero padding bits are required. The source descriptor,
+path and context must equal the actual original parent; phase comes from that
+parent/permit, never JSON. JSON Schema expresses shape/literals/bounds/null-pair
+relations; narrow raw/typed codecs additionally enforce strict integer tokens,
+UTF-8 bytes, square dimensions, title safety, canonical pad bits and decoded size.
+Raw decoding must reject duplicate fields and enforce the actual encoded result
+caps before a generic JSON object can erase duplicate presence or whitespace size.
+
+There is no source service, file IO, private permit or automatic callback in this
+foundation. Pure SDK comparison helpers supply no authority. Activation requires
+Core's actual live parent Pending, original initialized connection/account interval,
+private non-Clone permit attached at writer publication, one callback admission,
+original600s deadline and retained FD/source/storage/drain ownership through actual
+work settlement. Preview transfers no bytes; final transfers one completely
+reverified immutable snapshot. Native uses only that snapshot; no second callback,
+path reopening, source release, retries or later filesystem attestation is implied.
+See ADR0068 for ownership, decoder and settlement requirements.
+
 ## 13. Errors
 
 A JSON-RPC error object with a **numeric `code`**, a human `message` (English, for
@@ -1766,6 +1834,15 @@ Rules:
   plugin did not declare, so a plugin only sees this for param-level capabilities.
 - Errors in notifications cannot be reported; log them to stderr.
 
+The optional native error detail `data.group_photo_upload` is EXACT
+`{version:1, phase:"before_remote"|"upload_only", final_dispatched:false,
+retry_safe:false}`. All fields are required and closed. A valid detail has meaning
+only on the actual correlated settled photo job's error response proving no final
+invocation began. Invalid/missing/contradictory detail grants no pre-final certainty;
+it never permits retry. Standard error codes and unrelated codecs are unchanged.
+The SDK's optional typed accessor returns none for malformed details while retaining
+ordinary error interpretation and raw extras.
+
 ## 14. Capabilities
 
 ### 14.1 Shape
@@ -1786,9 +1863,15 @@ a parameter object**:
 ```
 
 - A key that is absent (or `false`) is **not supported**.
-- `true` means supported with default parameters.
+- `true` means supported with default parameters, except `group.photo.upload`.
 - An object means supported with these parameters. Each parameterised key lists its
-  parameters below; every parameter has a default so `true` is always a valid value.
+  parameters below. Existing keys retain their defaults and `true` policy.
+- `group.photo.upload` accepts only the closed exact object
+  `{source:"host_bytes_v1", image:"png_rgb8_square_v1", max_bytes:1048576}`
+  (or false to declare disabled). Missing/true/truthy values, unknown/missing
+  fields, wrong types/literals/limits grant no support. This known property never
+  falls back to the generic open Flag object grammar. It supplies no source permit,
+  mutation authority or `send.file`/source-release implication.
 - Capabilities are per plugin process and static between `initialize` calls.
   Facts that vary per account at runtime (a premium tier) belong in `Profile`
   (`is_premium`) or in `reactions.available`, not here.
@@ -1908,6 +1991,7 @@ conformance suite calls each one.
 | `group.invite_link` | `group.invite_link` | |
 | `group.edit` | `group.edit_title`, `group.edit_about` | |
 | `group.photo` | `group.edit_photo` | |
+| `group.photo.upload` | `group.preview_photo`, `sources.group_photo` | Exact closed host_bytes_v1/png_rgb8_square_v1/max_bytes1048576 object; API1.8. |
 | `group.permissions` | `group.set_permissions` | `{keys: [send_messages, send_media, send_stickers, send_polls, embed_links, invite_users, pin_messages, change_info]}` |
 | `group.slow_mode` | `group.set_slow_mode` | `{choices: [0, 10, 30, 60, 300, 900, 3600]}` |
 | `members` | `members.list` | |
@@ -2062,14 +2146,14 @@ user that "{platform} may still show you online".
 
 ## 18. Versioning and stability
 
-- `api_version` is **semver**. This document is `1.7.0`. The core and the plugin
+- `api_version` is **semver**. This document is `1.8.0`. The core and the plugin
   each state theirs in `initialize`; they are compatible when the **major** versions
   are equal. (The amendments listed under "Changes since the first draft" were made
   before anything shipped and did not bump the version.)
 - Within a major version every change is **additive**: new optional methods,
   events, capability keys, enum values and fields. Nothing is removed, renamed or
   retyped; no required field is added; defaults never change. A plugin written
-  against 1.0 keeps working on a 1.7 core and vice versa.
+  against 1.0 keeps working on a 1.8 core and vice versa.
 - **Unknown fields are ignored on both sides**, in params, results, DTOs and the
   manifest. Schemas say `additionalProperties: true` wherever that applies. Never
   fail on a field you do not know, except the explicitly closed new

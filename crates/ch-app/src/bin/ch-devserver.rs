@@ -236,9 +236,10 @@ async fn dispatch_frames<F: Future<Output = Value> + Send + 'static>(
                 match next {
                     Some(Ok(Message::Text(data)))=>{
                         let frame:Envelope=serde_json::from_str(&data)?;
+                        if matches!(frame.request["method"].as_str(),Some("startGroupPhotoSelection"|"getGroupPhotoSelection"|"cancelGroupPhotoSelection"|"discardGroupPhotoSelection"|"readGroupPhotoSelection"|"previewGroupPhotoUpload"|"uploadGroupPhoto")) && !ch_app::valid_group_photo_transport_frame(&data) {return Err(io::Error::other("Invalid group photo request").into());}
                         if frame.id.is_empty() || frame.id.len()>128 || active.len()>=16 || !active.insert(frame.id.clone()){break;}
-                        let mutation = matches!(frame.request["method"].as_str(), Some("enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "cancelFileSelection" | "enqueueFile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto"));
-                        let nonretryable = matches!(frame.request["method"].as_str(), Some("setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto"));
+                        let mutation = matches!(frame.request["method"].as_str(), Some("enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto"));
+                        let nonretryable = matches!(frame.request["method"].as_str(), Some("setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto"));
                         if let Some(task)=operations.start(dispatch(frame.request)){
                             pending.push(async move {
                                 let reply=task.await.unwrap_or_else(|_| {
@@ -252,7 +253,9 @@ async fn dispatch_frames<F: Future<Output = Value> + Send + 'static>(
                             continue;
                         }
                         active.remove(&frame.id);
-                        json!({"id":frame.id,"reply":{"ok":false,"error":{"code":"unavailable","message":"The service is busy."}}})
+                        let mut reply = json!({"ok":false,"error":{"code":"unavailable","message":"The service is busy."}});
+                        if nonretryable { reply["error"]["retrySafe"] = json!(false); }
+                        json!({"id":frame.id,"reply":reply})
                     }
                     Some(Ok(Message::Ping(data)))=>{ws.send(Message::Pong(data)).await?;continue;}
                     Some(Ok(Message::Pong(_)))=>continue,
@@ -379,11 +382,97 @@ mod tests {
             let reply: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
             assert_eq!(reply["reply"]["error"]["code"], "internal");
             assert_eq!(reply["reply"]["error"]["outcomeUnknown"] == true, !matches!(method, "inventory" | "refreshPoll" | "listMediaJobs" | "listFileStages" | "refreshChatFlags" | "refreshMessageReactions" | "listMessageReactors" | "readGroupMemberAdmin" | "readGroupJoinRequests" | "checkGroupJoinRequest" | "readGroupPhoto"));
-            if matches!(method, "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto") { assert_eq!(reply["reply"]["error"]["retrySafe"], false); }
+            if matches!(method, "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto") { assert_eq!(reply["reply"]["error"]["retrySafe"], false); }
             client.close(None).await.unwrap();
             timeout(Duration::from_secs(2), peer).await.unwrap().unwrap();
             drop(events);
         }
+    }
+
+    #[tokio::test]
+    async fn saturated_socket_rejects_upload_without_polling_or_consuming_its_proof() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let operations = Operations::new();
+        let held = operations
+            .0
+            .clone()
+            .try_acquire_many_owned(Operations::LIMIT)
+            .unwrap();
+        assert_eq!(operations.0.available_permits(), 0);
+        let constructed = Arc::new(AtomicUsize::new(0));
+        let polled = Arc::new(AtomicUsize::new(0));
+        let proof_consumed = Arc::new(AtomicBool::new(false));
+        let (events, rx) = tokio::sync::broadcast::channel(1);
+        let peer = tokio::spawn({
+            let operations = operations.clone();
+            let constructed = constructed.clone();
+            let polled = polled.clone();
+            let proof_consumed = proof_consumed.clone();
+            async move {
+                let (socket, _) = listener.accept().await.unwrap();
+                let ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+                dispatch_frames(ws, rx, operations, move |request| {
+                    // Construction precedes admission; App/Core work starts only on poll.
+                    constructed.fetch_add(1, Ordering::SeqCst);
+                    let polled = polled.clone();
+                    let proof_consumed = proof_consumed.clone();
+                    async move {
+                        polled.fetch_add(1, Ordering::SeqCst);
+                        if request["method"] == "uploadGroupPhoto" {
+                            // Sentinel for the Core proof consumption inside dispatched work.
+                            proof_consumed.store(true, Ordering::SeqCst);
+                        }
+                        panic!("a capacity-rejected operation must never be polled")
+                    }
+                })
+                .await
+                .unwrap();
+            }
+        });
+        let (mut client, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
+            .await
+            .unwrap();
+        let upload = json!({"id":"upload","request":{"method":"uploadGroupPhoto","params":{
+            "thread":{"accountId":"synthetic","chatId":"group","topicId":null},
+            "selection":"11111111111111111111111111111111",
+            "context":"22222222222222222222222222222222"
+        }}});
+        assert!(ch_app::valid_group_photo_transport_frame(&upload.to_string()));
+        for (frame, retry_safe) in [
+            (upload, Some(false)),
+            (
+                json!({"id":"read","request":{"method":"inventory","params":{}}}),
+                None,
+            ),
+        ] {
+            let mut error = json!({"code":"unavailable","message":"The service is busy."});
+            if let Some(value) = retry_safe {
+                error["retrySafe"] = json!(value);
+            }
+            client.send(Message::text(frame.to_string())).await.unwrap();
+            let response = timeout(Duration::from_secs(2), client.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let reply: Value = serde_json::from_str(response.to_text().unwrap()).unwrap();
+            assert_eq!(reply, json!({"id":frame["id"],"reply":{"ok":false,"error":error}}));
+        }
+        client.close(None).await.unwrap();
+        timeout(Duration::from_secs(2), peer)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(constructed.load(Ordering::SeqCst), 2);
+        assert_eq!(polled.load(Ordering::SeqCst), 0);
+        assert!(!proof_consumed.load(Ordering::SeqCst));
+        assert_eq!(operations.0.available_permits(), 0);
+        drop(held);
+        assert_eq!(operations.0.available_permits(), Operations::LIMIT as usize);
+        drop(events);
     }
 
     #[tokio::test]
@@ -423,4 +512,40 @@ mod tests {
         timeout(Duration::from_secs(2),peer).await.unwrap().unwrap();
         drop(events);
     }
+    #[tokio::test]
+    async fn exact_seven_photo_upload_methods_preserve_required_nulls_and_literal_null_on_socket() {
+        let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address=listener.local_addr().unwrap();
+        let (_events_tx,events)=tokio::sync::broadcast::channel(16);
+        let server=tokio::spawn(async move {
+            let (socket,_)=listener.accept().await.unwrap();
+            let ws=tokio_tungstenite::accept_async(socket).await.unwrap();
+            dispatch_frames(ws,events,Operations::new(),|request| async move {
+                let thread=request["params"]["thread"].clone();
+                assert_eq!(thread["topicId"],Value::Null);
+                assert!(request["params"].get("path").is_none());
+                let result=match request["method"].as_str().unwrap() {
+                    "uploadGroupPhoto"|"getGroupPhotoSelection"=>Value::Null,
+                    "readGroupPhotoSelection"=>json!({"selection":"11111111111111111111111111111111","offset":0,"total":8,"bytesBase64":"iVBORw0KGgo=","eof":true}),
+                    "previewGroupPhotoUpload"=>json!({"thread":thread,"selection":"11111111111111111111111111111111","context":"22222222222222222222222222222222","title":"Synthetic group","kind":"supergroup","current":"absent","operation":"set","name":"Synthetic.png","size":8,"width":160,"height":160}),
+                    _=>json!({"selection":"11111111111111111111111111111111","thread":thread,"state":"choosing","name":null,"size":null,"width":null,"height":null,"error":null}),
+                };
+                json!({"ok":true,"value":result})
+            }).await.unwrap();
+        });
+        let (mut socket,_)=tokio_tungstenite::connect_async(format!("ws://{address}")).await.unwrap();
+        let thread=json!({"accountId":"synthetic","chatId":"group","topicId":null});
+        for (i,method) in ["startGroupPhotoSelection","getGroupPhotoSelection","cancelGroupPhotoSelection","discardGroupPhotoSelection","readGroupPhotoSelection","previewGroupPhotoUpload","uploadGroupPhoto"].into_iter().enumerate() {
+            let mut params=json!({"thread":thread});
+            if matches!(method,"startGroupPhotoSelection"|"getGroupPhotoSelection") {params["requestKey"]=json!("synthetic");}else {params["selection"]=json!("11111111111111111111111111111111");}
+            if method=="readGroupPhotoSelection" {params["offset"]=json!(0);params["length"]=json!(8);}
+            if method=="uploadGroupPhoto" {params["context"]=json!("22222222222222222222222222222222");}
+            let frame=json!({"id":format!("photo-{i}"),"request":{"method":method,"params":params}});
+            socket.send(Message::text(frame.to_string())).await.unwrap();
+            let reply:Value=serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();assert_eq!(reply["id"],format!("photo-{i}"));assert_eq!(reply["reply"]["ok"],true);
+            if method=="uploadGroupPhoto"||method=="getGroupPhotoSelection" {assert_eq!(reply["reply"]["value"],Value::Null);}else if method=="readGroupPhotoSelection" {assert_eq!(reply["reply"]["value"]["bytesBase64"],"iVBORw0KGgo=");}else if method=="previewGroupPhotoUpload" {assert_eq!(reply["reply"]["value"]["operation"],"set");}else {for k in ["name","size","width","height","error"] {assert!(reply["reply"]["value"].as_object().unwrap().contains_key(k));assert_eq!(reply["reply"]["value"][k],Value::Null);}}
+        }
+        socket.close(None).await.unwrap();server.await.unwrap();
+    }
+
 }

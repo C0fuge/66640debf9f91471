@@ -12,6 +12,7 @@ impl PrivateByteCatalog {
         self.prepare(proof,metadata,StageKind::Ready)
     }
     pub(in crate::managed_stage) fn prepare_source(self:&Arc<Self>,proof:&VerifiedStageBinding,metadata:&File)->Result<CatalogRetirement> {
+        if proof.manifest().is_group_photo() {return Err(Error::Integrity);}
         self.prepare(proof,metadata,StageKind::Consumed)
     }
     fn prepare(self:&Arc<Self>,proof:&VerifiedStageBinding,metadata:&File,kind:StageKind)->Result<CatalogRetirement> {

@@ -10,12 +10,12 @@ from contact_hub_sdk.registry import METHODS
 from telethon import errors as tg, functions, types as tl, utils
 
 from .mapping import archive_state, identifier, peer_id, resolve_chat
-from . import group_metadata, group_slow_mode, group_invite_link, group_permissions, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo
+from . import group_metadata, group_slow_mode, group_invite_link, group_permissions, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire
 from .session import translated
 
 _UPDATES = (tl.Updates, tl.UpdatesCombined, tl.UpdatesTooLong, tl.UpdateShort,
             tl.UpdateShortMessage, tl.UpdateShortChatMessage, tl.UpdateShortSentMessage)
-_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.photo", "group.slow_mode", "group.invite_link", "group.permissions", *group_member_invite.CAPS, *group_member_ban.CAPS, *group_member_admin.CAPS, *join_requests.CAPS)
+_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.photo", "group.photo.upload", "group.slow_mode", "group.invite_link", "group.permissions", *group_member_invite.CAPS, *group_member_ban.CAPS, *group_member_admin.CAPS, *join_requests.CAPS)
 
 
 def invalidate(account):
@@ -51,7 +51,7 @@ def mute_end(value):
 
 
 def validate(p, method):
-    if method == group_photo.METHOD:
+    if method in (group_photo.METHOD, group_photo_upload.PREVIEW):
         group_photo.validate(p)
         return
     if method == "contacts.list":
@@ -120,6 +120,12 @@ class Guard:
                     or join_requests.methods(self.plugin) != self.work["join_methods"]
                     or group_member_admin.handshake(self.plugin) != self.work["join_handshake"]):
                 raise rpc.Unavailable("The original join request account run is unavailable.")
+        if self.state.get("photo_upload"):
+            try:
+                group_photo_upload.check(self)
+            except rpc.PluginError:
+                group_photo.revoke(self.work)
+                raise
         if self.state.get("photo"):
             try:
                 group_photo.require(self.plugin)
@@ -161,17 +167,47 @@ class Guard:
     async def call(self, operation, *args, **kwargs):
         self.check()
         try:
+            if self.state.get("photo_upload"):
+                return await group_photo_upload_wire.settle(operation(*args, **kwargs), self.state)
             return await operation(*args, **kwargs)
         finally:
             self.check()
 
     async def __call__(self, request):
+        if self.state.get("photo_upload"):
+            return await group_photo_upload_wire.raw(self, request)
         return await self.call(self.client, request)
 
     async def get_input_entity(self, peer):
+        if self.state.get("photo_upload"):
+            self.check()
+            try:
+                # Pinned get_input_entity falls through to high-level _call on
+                # cache miss. Photo jobs may only read its two existing caches.
+                if type(peer) is not tl.PeerChannel:
+                    raise group_metadata.fail()
+                cached = self.client._mb_entity_cache.get(peer.channel_id)
+                if cached is not None:
+                    result = cached._as_input_peer()
+                else:
+                    try:
+                        result = await group_photo_upload_wire.settle(
+                            utils.maybe_async(self.client.session.get_input_entity(peer)), self.state)
+                    except ValueError:
+                        raise rpc.Unavailable("The original photo peer is not cached.") from None
+                if type(result) is not tl.InputPeerChannel or result.channel_id != peer.channel_id:
+                    raise group_metadata.fail()
+                return result
+            finally:
+                self.check()
         return await self.call(self.client.get_input_entity, peer)
 
     async def get_me(self, **kwargs):
+        if self.state.get("photo_upload"):
+            result = await self(functions.users.GetUsersRequest([tl.InputUserSelf()]))
+            if type(result) is not list or len(result) != 1:
+                raise group_metadata.fail()
+            return result[0]
         return await self.call(self.client.get_me, **kwargs)
 
     async def identity(self):
@@ -221,6 +257,13 @@ class Guard:
 
 async def perform(guard, pool, p, method):
     try:
+        if guard.state.get("photo_upload"):
+            # Deadline/caller loss revokes authority around each await, without
+            # cancelling the actual sender/source task or releasing its lane.
+            async with guard.account.data["sync_lock"]:
+                guard.check()
+                return await (group_photo_upload.preview(guard, p) if method == group_photo_upload.PREVIEW
+                    else group_photo_upload.execute(guard, p))
         async with asyncio.timeout(max(0, guard.state["deadline"] - monotonic())):
             async with guard.account.data["sync_lock"]:
                 await guard.identity()
@@ -277,8 +320,12 @@ async def perform(guard, pool, p, method):
         error = translated(exc) if isinstance(exc, Exception) else rpc.Cancelled()
         if guard.state["dispatched"] and not guard.state["rejected"]:
             raise uncertain(error) from None
+        if guard.state.get("photo_upload") and method == group_photo.METHOD:
+            error = group_photo_upload.prefinal(error, guard.state)
         raise error from None
     finally:
+        if guard.state.get("photo_upload"):
+            guard.plugin._photo_boundary.parents.pop(guard.state["photo_parent"].id, None)
         pool["accounts"].discard(guard.account.id)
 
 
@@ -321,12 +368,23 @@ def publish_views(guard, result):
 
 
 async def invoke(plugin, account, client, p, method):
-    if method == group_photo.METHOD:
+    # Admission anchors precede every callback, lock wait and network await.
+    admitted = monotonic()
+    if method in (group_photo.METHOD, group_photo_upload.PREVIEW):
         p = group_photo.validate(p)  # Freeze intent and raw omitted-path presence.
     if p.account_id != account.id:
         raise rpc.InvalidParams(field="account_id")
     validate(p, method)  # Every combination is checked before any constituent write.
-    photo = method == group_photo.METHOD or (method == "chats.get" and group_photo.version_supported(plugin)
+    upload = method == group_photo_upload.PREVIEW or method == group_photo.METHOD and getattr(p, "path", None) is not None
+    parent = None
+    if upload:
+        try:
+            group_photo_upload.require(plugin)
+            parent = group_photo_upload.original_parent(plugin, account, method)
+        except rpc.PluginError:
+            group_photo.revoke(account.data.get("chat_settings_work"))
+            raise
+    photo = method in (group_photo.METHOD, group_photo_upload.PREVIEW) or (method == "chats.get" and group_photo.version_supported(plugin)
         and all(plugin.capabilities.get(key) is True for key in group_photo.CAPS))
     if photo:
         try:
@@ -347,7 +405,8 @@ async def invoke(plugin, account, client, p, method):
     member_invite = method in (group_member_invite.PREVIEW, group_member_invite.METHOD)
     if member_invite:
         group_member_invite.require(plugin)
-    required = (list(group_photo.CAPS) if method == group_photo.METHOD else
+    required = ([*group_photo.CAPS, group_photo_upload.CAP] if upload else
+                list(group_photo.CAPS) if method == group_photo.METHOD else
                 list(join_requests.CAPS) if join else
                 list(group_member_admin.CAPS) if member_admin else
                 list(group_member_ban.CAPS) if member_ban else
@@ -388,14 +447,17 @@ async def invoke(plugin, account, client, p, method):
                 "admin_handshake": group_member_admin.handshake(plugin),
                 "join_methods": join_requests.methods(plugin), "join_handshake": group_member_admin.handshake(plugin),
                 "photo_methods": group_photo.methods(plugin), "photo_handshake": group_member_admin.handshake(plugin),
+                "upload_methods": group_photo_upload.methods(plugin),
+                "upload_sender": getattr(client, "_sender", None),
                 "init_api": getattr(plugin.init_params, "api_version", None), "group_view": None, "slow_view": None,
                 "invite_view": None, "permissions_view": None, "member_invite_view": None, "member_ban_view": None, "member_admin_view": None, "join_requests_view": None, group_photo.FAMILY: None}
         account.data["chat_settings_work"] = work
-    started = monotonic()
+    started = admitted
     state = {"cancelled": False, "dispatched": False, "acknowledged": False, "rejected": False,
              "deadline": started + METHODS[method].timeout_seconds, "started": started, "group_view": None,
              "member_invite": member_invite, "member_ban": member_ban, "member_admin": member_admin, "join_requests": join, "photo": photo}
-    if photo:
+    state["photo_upload"], state["photo_parent"] = upload, parent
+    if photo and not upload:
         state["deadline"] = min(state["deadline"], started + 60)
     guard = Guard(plugin, account, client, work, state, required)
     guard.check()
@@ -450,9 +512,13 @@ async def invoke(plugin, account, client, p, method):
         raise admission_error
     pool["accounts"].add(account.id)
     owned = account.data.setdefault("chat_settings_tasks", set())
+    if upload:
+        plugin._photo_boundary.parents[parent.id] = state
     try:
         task = asyncio.create_task(perform(guard, pool, p, method))
     except BaseException:
+        if upload:
+            plugin._photo_boundary.parents.pop(parent.id, None)
         pool["accounts"].discard(account.id)
         raise
     pool["tasks"].add(task)
@@ -467,6 +533,10 @@ async def invoke(plugin, account, client, p, method):
         return await asyncio.shield(task)
     except asyncio.CancelledError:
         state["cancelled"] = True
+        if upload:
+            # The SDK cannot serialize even an error before ALL actual original
+            # source/part/final/readback work ends. Repeated cancellation drains.
+            return await group_photo_upload_wire.settle(task, state)
         if state["dispatched"]:
             raise uncertain() from None
         raise rpc.Cancelled() from None

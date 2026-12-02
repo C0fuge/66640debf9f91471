@@ -38,43 +38,50 @@ impl VerifiedStageBinding {
         limit: u64,
         checkpoint: impl FnMut(u64) -> Result<()>,
     ) -> Result<Self> {
-        Self::verify_stage(owner,stage_id,limit,None,checkpoint)
+        let proof=Self::verify_stage(owner,stage_id,limit,None,Some(false),checkpoint)?;
+        if proof.manifest.is_group_photo() {return Err(Error::Integrity);}Ok(proof)
     }
 
     pub(crate) fn check_retained(owner:&AccountStorageBinding,expected:&super::StageIdentity,
         checkpoint:impl FnMut(u64)->Result<()>) -> Result<()> {
+        // Photo recovery is negative-only; this existing SendFile seam must not
+        // open a photo source from persisted identity.
+        if expected.manifest().is_group_photo() {return Err(Error::Integrity);}
         // No reader/guard/flock escapes this bounded synchronous verification.
-        Self::verify_stage(owner,&expected.manifest().stage_id,MAX_BYTES,Some(expected),checkpoint).map(drop)
+        Self::verify_stage(owner,&expected.manifest().stage_id,MAX_BYTES,Some(expected),Some(false),checkpoint).map(drop)
     }
 
-    fn verify_stage(owner:&AccountStorageBinding,stage_id:&str,limit:u64,
-        expected:Option<&super::StageIdentity>,checkpoint:impl FnMut(u64)->Result<()>) -> Result<Self> {
+    pub(super) fn verify_stage(owner:&AccountStorageBinding,stage_id:&str,limit:u64,
+        expected:Option<&super::StageIdentity>,photo:Option<bool>,checkpoint:impl FnMut(u64)->Result<()>) -> Result<Self> {
         let readers=owner.stage_mutations()?.read_scope()?;
-        Self::verify_counted(owner,stage_id,limit,expected,readers,checkpoint)
+        Self::verify_counted(owner,stage_id,limit,expected,photo,readers,checkpoint)
     }
 
     pub(super) fn verify_ready_excluded(owner:&AccountStorageBinding,stage_id:&str,
         excluded:&Arc<super::readers::StageExclusion>,checkpoint:impl FnMut(u64)->Result<()>)->Result<Self> {
         let readers=owner.stage_mutations()?.catalog.read_excluded(excluded)?;
-        Self::verify_counted(owner,stage_id,MAX_BYTES,None,readers,checkpoint)
+        Self::verify_counted(owner,stage_id,MAX_BYTES,None,None,readers,checkpoint)
     }
 
     pub(super) fn verify_source_excluded(owner:&AccountStorageBinding,expected:&super::StageIdentity,
         excluded:&Arc<super::readers::StageExclusion>,checkpoint:impl FnMut(u64)->Result<()>)->Result<Self> {
+        if expected.manifest().is_group_photo() {return Err(Error::Integrity);}
         let readers=owner.stage_mutations()?.catalog.read_excluded(excluded)?;
-        let proof=Self::verify_counted(owner,&expected.manifest().stage_id,MAX_BYTES,Some(expected),readers,checkpoint)?;
+        let proof=Self::verify_counted(owner,&expected.manifest().stage_id,MAX_BYTES,Some(expected),Some(false),readers,checkpoint)?;
         if !matches!(proof.manifest.phase,Phase::Consumed(_)) {return Err(Error::Integrity);}Ok(proof)
     }
     fn verify_counted(owner:&AccountStorageBinding,stage_id:&str,limit:u64,
-        expected:Option<&super::StageIdentity>,readers:super::StageReadScope,
+        expected:Option<&super::StageIdentity>,photo:Option<bool>,readers:super::StageReadScope,
         checkpoint:impl FnMut(u64)->Result<()>)->Result<Self> {
         if owner.is_revoked() { return Err(Error::TargetChanged); }
         if !hex(stage_id, 32) { return Err(Error::Integrity); }
         let dir = open_stage(owner, stage_id)?;
         let stage_lock = dir.lock()?;
         let manifest = read_manifest(&dir)?;
+        // Purpose mismatch is rejected from metadata before any payload FD/read.
+        if photo.is_some_and(|expected|expected!=manifest.is_group_photo()) {return Err(Error::Integrity);}
         let row = owner.owner();
-        let phase_matches=if expected.is_some() {matches!(manifest.phase,Phase::Claimed(_)|Phase::Consumed(_))}
+        let phase_matches=if expected.is_some() {matches!(manifest.phase,Phase::Claimed(_)|Phase::Consumed(_)|Phase::PhotoClaimed(_)|Phase::PhotoConsumed(_))}
             else {manifest.phase==Phase::Ready};
         if manifest.stage_id != stage_id || manifest.scope.account != row.account_id
             || manifest.scope.plugin != row.plugin_id || manifest.scope.account_created != row.created_at
@@ -104,20 +111,24 @@ impl VerifiedStageBinding {
         let mut prefix = Vec::with_capacity(8);
         let mut buf = [0u8; 64 * 1024];
         let mut count = 0;
-        let mut reader = &self.bytes;
+        use std::os::unix::fs::FileExt;
+        let mut photo=if self.manifest.is_group_photo() {Vec::with_capacity(self.manifest.size as usize)} else {Vec::new()};
         while count < self.manifest.size {
             let size = (self.manifest.size - count).min(buf.len() as u64) as usize;
-            let n = reader.read(&mut buf[..size])?;
+            let n = self.bytes.read_at(&mut buf[..size],count)?;
             if n == 0 { return Err(Error::Integrity); }
             count += n as u64;
             self.check_bytes()?;
             checkpoint(count)?;
             hash.update(&buf[..n]);
+            if self.manifest.is_group_photo() {photo.extend_from_slice(&buf[..n]);}
             prefix.extend_from_slice(&buf[..n.min(8 - prefix.len())]);
         }
-        if reader.read(&mut buf[..1])? != 0 { return Err(Error::Integrity); }
+        if self.bytes.read_at(&mut buf[..1],count)? != 0 { return Err(Error::Integrity); }
         if format!("{:x}", hash.finalize()) != self.manifest.sha256
             || Format::detect(&prefix) != self.manifest.format { return Err(Error::StageChanged); }
+        if self.manifest.is_group_photo() && crate::group_photo_image::validate(&photo).map_err(|_|Error::Integrity)?
+            !=self.manifest.photo_source()? {return Err(Error::StageChanged);}
         self.check_bytes()
     }
 
@@ -126,6 +137,9 @@ impl VerifiedStageBinding {
         use std::io::Write;
         let readers=owner.stage_mutations()?.read_scope()?;
         let manifest=expected.manifest();let row=owner.owner();
+        // Descriptive photo births cannot distinguish interrupted Ready from a
+        // lost claim. No recovered metadata may reconstruct positive photo IO.
+        if manifest.is_group_photo() {return Err(Error::Integrity);}
         if manifest.scope.account!=row.account_id || manifest.scope.plugin!=row.plugin_id
             || manifest.scope.account_created!=row.created_at {return Err(Error::TargetChanged);}
         let dir=open_stage(owner,&manifest.stage_id)?;
@@ -134,7 +148,7 @@ impl VerifiedStageBinding {
             Ok(_)=>{
                 // Never overwrite/reverse a Claim/Consumed/Discarded publication.
                 drop(stage_lock);drop(dir);drop(readers);
-                let proof=Self::verify_ready(owner,&manifest.stage_id,MAX_BYTES,checkpoint)?;
+                let proof=Self::verify_stage(owner,&manifest.stage_id,MAX_BYTES,None,Some(false),checkpoint)?;
                 if super::PublicationIdentity::capture(owner,&proof.dir,proof.manifest())?!=*expected {
                     return Err(Error::StageChanged);
                 }

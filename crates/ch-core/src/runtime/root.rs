@@ -422,6 +422,16 @@ impl Core {
     #[cfg(target_os="linux")]
     pub fn stage_publisher(&self)->&crate::managed_stage::StagePublisher {&self.stage_publisher}
 
+    /// Consume the genuine original native review and SAME held selected source.
+    /// The caller supplies its original existing settings/account/thread guards;
+    /// actual native/callback drain retains them after any lost outer waiter.
+    #[cfg(target_os="linux")]
+    pub async fn upload_group_photo(&self,review:crate::host::PhotoReview,attempt:String,
+        cancel:tokio_util::sync::CancellationToken,actual:crate::host::PhotoWorkOwner)
+        ->std::result::Result<serde_json::Value,crate::host::HostError> {
+        self.host.finish_group_photo(review,&self.stage_publisher,self.managed_sources.clone(),attempt,cancel,actual).await
+    }
+
     /// `<data_dir>/hub.db`. Services open their own connection with [`Core::open_db`].
     pub fn db_path(&self) -> &Path {
         &self.db_path

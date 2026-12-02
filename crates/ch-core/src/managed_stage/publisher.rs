@@ -40,7 +40,19 @@ impl StagePublisher {
     /// Create one actual new copy on Core's counted blocking worker. No binding,
     /// input descriptor or flock escapes in the returned metadata.
     pub async fn copy<I,C>(&self,binding:AccountStorageBinding,description:CopyDescription,
-        input:I,mut checkpoint:C)->Result<Manifest>
+        input:I,checkpoint:C)->Result<Manifest>
+    where I:CopyInput,C:FnMut(u64)->Result<()>+Send+'static {
+        self.copy_purpose(binding,description,input,checkpoint,false).await
+    }
+    /// Same counted allocation, quota, protected birth and input contract as file copying.
+    /// Only complete supported image bytes can publish a v2 Ready photo.
+    pub async fn copy_group_photo<I,C>(&self,binding:AccountStorageBinding,description:CopyDescription,
+        input:I,checkpoint:C)->Result<Manifest>
+    where I:CopyInput,C:FnMut(u64)->Result<()>+Send+'static {
+        self.copy_purpose(binding,description,input,checkpoint,true).await
+    }
+    async fn copy_purpose<I,C>(&self,binding:AccountStorageBinding,description:CopyDescription,
+        input:I,mut checkpoint:C,photo:bool)->Result<Manifest>
     where I:CopyInput,C:FnMut(u64)->Result<()>+Send+'static {
         if !self.issuer.current(&binding.observation()) {return Err(Error::TargetChanged);}
         self.protection.check(&binding)?;
@@ -51,7 +63,7 @@ impl StagePublisher {
             let mut counted=CountedInput {input,_readers:binding.stage_mutations()?.read_scope()?};
             journal.preflight(&binding,&description.stage_id)?;
             journal.capacity_owned(&binding,description.size)?;
-            super::copy::copy_ready_stage(&binding,description,&mut counted.input,|count| {
+            super::copy::copy_ready_stage(&binding,description,&mut counted.input,photo,|count| {
                 if stopped.is_cancelled() {return Err(Error::Cancelled);}
                 checkpoint(count)
             },|dir,manifest|journal.record(&binding,dir,manifest))

@@ -176,6 +176,9 @@ class Gen:
         if s.get("additionalProperties") is False:
             lines.append("    __wire_strict__ = True")
             lines.append("")
+        if s.get("x-group-photo-validation"):
+            lines.append("    __wire_group_photo__ = True")
+            lines.append("")
         if not props:
             lines.append("    pass")
         for pname, (pfile, ps) in props.items():
@@ -184,6 +187,8 @@ class Gen:
             assert attr == pname, f"keyword field {pname} in {cls}"
             # Closed new shapes use literal enums; existing open enums keep their policy.
             if s.get("additionalProperties") is False:
+                if "const" in ps and (s.get("x-group-photo-validation") or name == "GroupPhotoUploadParams"):
+                    t, nullable = f"Literal[{ps['const']!r}]", False
                 literal = ps.get("enum")
                 if "anyOf" in ps:
                     literal = next((a["enum"] for a in ps["anyOf"] if "enum" in a), None)
@@ -194,12 +199,14 @@ class Gen:
                     assert nullable and t == "bool" and ps.get("default") is False and not all_optional
                     lines.append(f'    {pname}: bool | None = field(default=False, metadata={{"wire_null": True}})')
                 else:
-                    assert file == "methods/groups.json" and name in {"members.preview_invite.result", "members.preview_ban.result", "members.preview_admin.result", "join_requests.preview_answer.result"}
+                    assert (file == "methods/groups.json" and name == "sources.group_photo.result") or (file == "methods/groups.json" and name in {"members.preview_invite.result", "members.preview_ban.result", "members.preview_admin.result", "join_requests.preview_answer.result"})
                     allowed = {"title", "user_label", "kind"}
                     if name == "members.preview_admin.result":
                         allowed |= {"rights", "grantable", "rank"}
                     if name == "join_requests.preview_answer.result":
                         allowed |= {"requested_at", "about"}
+                    if name == "sources.group_photo.result":
+                        allowed = {"review_context", "bytes_base64"}
                     assert pname in allowed and nullable and pname in req and not all_optional
                     lines.append(f'    {pname}: {t} | None = field(metadata={{"wire_null": True}})')
             elif (file, name, pname) in {
@@ -290,7 +297,7 @@ def capabilities_module() -> str:
     classes, param_of = [], {}
     for name, s in doc["$defs"].items():
         if name.endswith("Params"):
-            classes.append(g.dataclass("capabilities.json", name, all_optional=True))
+            classes.append(g.dataclass("capabilities.json", name, all_optional=name != "GroupPhotoUploadParams"))
     for key, ps in caps.items():
         for alt in ps.get("oneOf", []):
             if "$ref" in alt:
@@ -302,7 +309,7 @@ def capabilities_module() -> str:
     return (
         HEADER
         + "from __future__ import annotations\n\n"
-        + "from dataclasses import dataclass\nfrom typing import Any\n\n"
+        + "from dataclasses import dataclass\nfrom typing import Any, Literal\n\n"
         + "from .types import *  # noqa: F403  (enum names used in the annotations below)\n\n"
         + "#: Every capability key defined by API v1 (spec section 14.3).\n"
         + f"CAPABILITY_KEYS: tuple[str, ...] = {tuple(keys)!r}\n\n"

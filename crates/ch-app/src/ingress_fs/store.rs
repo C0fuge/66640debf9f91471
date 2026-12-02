@@ -230,6 +230,8 @@ impl Store {
             drop(bytes);
             dir.file.sync_all()?;
             let manifest = Manifest {
+                purpose: None,
+                image: None,
                 version: 1,
                 stage_id: stage_id.into(),
                 client_id,

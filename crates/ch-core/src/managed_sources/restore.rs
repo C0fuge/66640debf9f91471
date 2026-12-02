@@ -113,6 +113,14 @@ pub(super) fn publications(conn:&Connection,config:&HostConfig)->Result<()> {
             let stored=StageIdentity::from_persisted_json(&stored.ok_or_else(unavailable)?)
                 .map_err(|_|unavailable())?;
             if PublicationIdentity::from_source(&stored).map_err(|_|unavailable())?!=identity {return Err(unavailable());}
+            let intent:Option<String>=conn.query_row("SELECT CASE WHEN length(CAST(intent_json AS BLOB))<=65536
+                THEN intent_json END FROM managed_source WHERE id=?1",[source],|r|r.get(0)).map_err(|_|unavailable())?;
+            let intent=intent.ok_or_else(unavailable)?;bytes+=intent.len();
+            if bytes>1_048_576 {return Err(unavailable());}
+            stored.check_source_intent(&intent).map_err(|_|unavailable())?;
+            if stored.manifest().is_group_photo() {
+                crate::managed_stage::check_retained_source(conn,&stored,source).map_err(|_|unavailable())?;
+            }
         }
     }
     Ok(())

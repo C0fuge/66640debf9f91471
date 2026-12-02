@@ -74,6 +74,85 @@ impl FileAdmissionScope {
 }
 
 impl HostHandle {
+    /// Capture the actual accepted original interval WITHOUT retaining a storage
+    /// lease across the human chooser. IDs or a later current run cannot replace it.
+    #[cfg(target_os="linux")]
+    pub async fn capture_group_photo_origin(&self,storage:crate::runtime::AccountStorageObservation)
+        ->Result<super::PhotoOrigin,HostError> {
+        let owner=storage.owner();
+        let producer=self.source_producer(&owner.plugin_id,&owner.account_id).await?;
+        let registry=self.0.registry.lock();
+        let record=registry.get(&owner.plugin_id).and_then(|entry|entry.accounts.get(&owner.account_id));
+        if storage.is_revoked() || !producer.live() || record.is_none_or(|record|
+            !record.same_storage(&storage)) {
+            return Err(HostError::ShuttingDown);
+        }
+        Ok(super::PhotoOrigin::captured(producer,storage))
+    }
+
+    /// Dedicated original-source preview. Generic raw/typed calls cannot attach
+    /// this private permit. `actual` retains the consumer's existing work guards.
+    #[cfg(target_os="linux")]
+    pub async fn preview_group_photo(&self,origin:super::PhotoOrigin,ready:crate::managed_stage::VerifiedPhotoStage,
+        cancel:CancellationToken,actual:super::PhotoWorkOwner)->Result<super::PhotoReview,HostError> {
+        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(600);
+        self.preview_group_photo_until(&origin,ready,cancel,actual,deadline).await
+    }
+
+    /// Production consumer fixes this deadline at preview admission BEFORE IO.
+    /// Borrow the original lease-free origin so a deliberate new preview never
+    /// captures a replacement owner for the old selection.
+    #[cfg(target_os="linux")]
+    pub async fn preview_group_photo_until(&self,origin:&super::PhotoOrigin,ready:crate::managed_stage::VerifiedPhotoStage,
+        cancel:CancellationToken,actual:super::PhotoWorkOwner,original_deadline:std::time::Instant)->Result<super::PhotoReview,HostError> {
+        let admitted=std::time::Instant::now();
+        let deadline=original_deadline.min(admitted+std::time::Duration::from_secs(600));
+        if deadline<=admitted || cancel.is_cancelled() {return Err(HostError::ShuttingDown);}
+        let input=origin.preview(ready,deadline)?;
+        let result=self.photo_call(input,cancel,actual).await?;
+        match result {super::supervisor::photo::Output::Preview(review)=>Ok(*review),_=>Err(HostError::ShuttingDown)}
+    }
+
+    #[cfg(target_os="linux")]
+    pub(crate) async fn finish_group_photo(&self,review:super::PhotoReview,
+        publisher:&crate::managed_stage::StagePublisher,sources:Arc<crate::managed_sources::ManagedSources>,attempt:String,
+        cancel:CancellationToken,actual:super::PhotoWorkOwner)->Result<Value,HostError> {
+        struct Caller(CancellationToken);
+        impl Drop for Caller {fn drop(&mut self) {self.0.cancel();}}
+        let cancel=cancel.child_token();let _caller=Caller(cancel.clone());
+        let host=self.clone();let publisher=publisher.clone();let (send,receive)=oneshot::channel();
+        // Claim/FULL registration is actual work too: dropping the waiter must
+        // keep the original settings4/account/thread owner through its worker.
+        tokio::spawn(async move {
+            let held=actual.clone();
+            let result=async {
+                if cancel.is_cancelled() {return Err(HostError::ShuttingDown);}
+                let input=review.retain(&publisher,sources,attempt).await?;
+                if cancel.is_cancelled() {return Err(HostError::ShuttingDown);}
+                match host.photo_call(input,cancel,actual).await? {
+                    super::supervisor::photo::Output::Final(value)=>Ok(value),_=>Err(HostError::ShuttingDown),
+                }
+            }.await;
+            drop(held);let _=send.send(result);
+        });
+        receive.await.map_err(|_|HostError::ShuttingDown)?
+    }
+
+    #[cfg(target_os="linux")]
+    pub(crate) async fn photo_call(&self,input:super::supervisor::photo::Input,cancel:CancellationToken,
+        actual:super::PhotoWorkOwner)->Result<super::supervisor::photo::Output,HostError> {
+        let plugin=input.plugin().to_owned();
+        let command=self.supervisor(&plugin)?.ok_or(HostError::ShuttingDown)?;
+        // Loss of THIS waiter permanently vetoes callbacks, but the original
+        // actual-work record still owns all resources until genuine settlement.
+        struct Caller(CancellationToken);
+        impl Drop for Caller {fn drop(&mut self) {self.0.cancel();}}
+        let cancel=cancel.child_token();let _caller=Caller(cancel.clone());
+        let (reply,receive)=oneshot::channel();
+        command.send(Command::Photo(Box::new(super::supervisor::photo::Call {input,cancel,actual,reply})))
+            .await.map_err(|_|HostError::ShuttingDown)?;
+        receive.await.map_err(|_|HostError::ShuttingDown)?
+    }
     #[cfg(target_os="linux")]
     pub(crate) fn protected_inputs(&self)->Result<super::ProtectedInputs,HostError> {
         self.0.source_inputs.as_ref().map(|(barriers,_)|super::ProtectedInputs::attached(barriers.clone()))
@@ -694,6 +773,8 @@ impl HostHandle {
         // Set synchronously so a caller never observes `Stopped` with a live supervisor.
         e.state = PluginState::Starting;
         let sup = Supervisor {
+            #[cfg(target_os="linux")]
+            photo_jobs:self.0.source_inputs.as_ref().map(|(_,jobs)|jobs.clone()),
             #[cfg(target_os = "linux")]
             source_inputs: self.0.source_inputs.as_ref().map(|(barriers,_)|barriers.clone()),
             #[cfg(target_os = "linux")]

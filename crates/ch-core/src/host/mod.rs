@@ -48,6 +48,8 @@ pub use config::HostConfig;
 pub use discovery::{Discovered, DiscoveryProblem, discover, resolve_entry};
 pub use error::{HostError, SecretError};
 pub use handle::HostHandle;
+#[cfg(target_os="linux")]
+pub use supervisor::photo::{PhotoOrigin,PhotoReview,PhotoWorkOwner};
 #[cfg(target_os = "linux")]
 pub(crate) use removal::RemovalStop;
 pub use sink::{EventSink, MemorySecretStore, NullSink, SecretStore};

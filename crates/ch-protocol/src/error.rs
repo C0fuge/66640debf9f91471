@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::group_photo::GroupPhotoUploadDetail;
+
 str_enum! {
     /// The string error code in `error.data.code`. It is authoritative for behaviour; the
     /// numeric code mirrors it. Receivers treat an unknown code as `INTERNAL`.
@@ -113,6 +115,13 @@ pub struct ErrorData {
 }
 
 impl ErrorData {
+    /// Read only the exact optional API1.8 pre-final detail. Invalid or missing
+    /// detail yields none. Even valid detail proves nothing without the actual
+    /// correlated response and settled original runtime job.
+    pub fn group_photo_upload_detail(&self) -> Option<GroupPhotoUploadDetail> {
+        serde_json::from_value(self.extra.get("group_photo_upload")?.clone()).ok()
+    }
+
     /// Data with just a code.
     pub fn new(code: ErrorCode) -> Self {
         Self {

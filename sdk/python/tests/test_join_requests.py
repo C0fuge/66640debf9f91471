@@ -22,10 +22,10 @@ REF = "methods/groups.json#/$defs/join_requests.preview_answer."
 
 def test_preview_is_one_optional_registry_entry_and_boolean_capability():
     info = METHODS["join_requests.preview_answer"]
-    assert API_VERSION == "1.7.0"
+    assert API_VERSION == "1.8.0"
     assert (info.direction, info.capability, info.timeout_seconds) == ("core_to_plugin", "join_requests.preview", 60)
     assert (info.params, info.result) == (T.JoinRequestsPreviewAnswerParams, T.JoinRequestsPreviewAnswerResult)
-    assert len([m for m in METHODS.values() if m.direction == "core_to_plugin"]) == 124
+    assert len([m for m in METHODS.values() if m.direction == "core_to_plugin"]) == 125
     assert len([m for m in METHODS.values() if m.direction == "plugin_to_core"]) == 2
     assert "join_requests.preview" in CAPABILITY_KEYS
     assert "join_requests.preview" not in PARAMS_OF

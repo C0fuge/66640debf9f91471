@@ -1,6 +1,6 @@
 import type { CoreClient } from "../core";
 
-// Native chats.get, settings, metadata, photo removal, slow-mode, link, permissions, contact choices and member invitations and member bans and administrator changes and join-request answers replace the same original
+// Native chats.get, settings, metadata, photo selection/upload/removal, slow-mode, link, permissions, contact choices and member invitations and member bans and administrator changes and join-request answers replace the same original
 // metadata authority. Keep one actual UI admission per account across panels.
 const ledgers=new WeakMap<CoreClient,ReturnType<typeof createWork>>();
 function createWork(){
@@ -10,6 +10,7 @@ function createWork(){
     // View navigation may invalidate its own read without freeing account admission.
     busyExcept:(accountId:string,owner:object)=>pending.has(accountId)&&pending.get(accountId)!==owner,
     subscribe(listener:(accountId:string)=>void){listeners.add(listener);return()=>{listeners.delete(listener);};},
+    invalidateViews(accountId:string){invalidators.forEach(listener=>listener(accountId));},
     watchView(listener:(accountId:string)=>void){invalidators.add(listener);return()=>{invalidators.delete(listener);};},
     async run<T>(accountId:string,call:()=>Promise<T>,owner?:object):Promise<T>{
       if(pending.has(accountId)||pending.size>=4)throw {code:"conflict"};

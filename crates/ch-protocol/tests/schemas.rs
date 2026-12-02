@@ -571,11 +571,12 @@ fn capability_keys_match_schema() {
     for key in ["join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"] {
         assert!(!ours.contains(&key));
     }
-    // Every value in `true` form is valid, and every parameter struct's default is valid.
+    // Existing flags accept true; API1.8 upload requires its exact closed object.
     let mut all = Capabilities::new();
     for k in CapabilityKey::KNOWN {
-        all.enable(k);
+        if *k != "group.photo.upload" { all.enable(k); }
     }
+    all.enable_with("group.photo.upload", &json!({"source":"host_bytes_v1", "image":"png_rgb8_square_v1", "max_bytes":1048576}));
     schemas.check(
         "capabilities.json#/$defs/Capabilities",
         &serde_json::to_value(&all).unwrap(),
@@ -1022,4 +1023,49 @@ fn join_request_preview_schema_requires_exact_fields_nulls_and_closed_literals()
     assert!(answer.is_valid(&json!({"account_id":"a","chat_id":"group","user_id":"42","approve":true,"future":true})));
     let answer_result = schemas.validator("methods/groups.json#/$defs/join_requests.answer.result");
     assert!(answer_result.is_valid(&json!({})));
+}
+
+#[test]
+fn group_photo_foundation_schemas_are_closed_and_do_not_inherit_generic_flags() {
+    let schemas = Schemas::load();
+    let source = json!({"size":1,"sha256":"a".repeat(64),"format":"png_rgb8_square_v1","width":160,"height":160});
+    let preview = json!({"context":"b".repeat(32),"title":"Synthetic group","kind":"supergroup","current":"absent","operation":"set","source":source});
+    let result = json!({"path":"/synthetic/stage/bytes","source":source,"review_context":null,"bytes_base64":null,"remaining_ms":600000});
+    for (definition,value) in [
+        ("GroupPhotoSource",source),
+        ("group.preview_photo.params",json!({"account_id":"a","chat_id":"group","path":"/synthetic/stage/bytes"})),
+        ("group.preview_photo.result",preview.clone()),
+        ("sources.group_photo.params",json!({"account_id":"a","parent_request_id":1})),
+        ("sources.group_photo.result",result.clone()),
+    ] {
+        let validator=schemas.validator(&format!("methods/groups.json#/$defs/{definition}"));
+        assert!(validator.is_valid(&value),"{definition}");
+        for field in value.as_object().unwrap().keys() {
+            let mut missing=value.clone();missing.as_object_mut().unwrap().remove(field);
+            assert!(!validator.is_valid(&missing),"{definition}: missing {field}");
+        }
+        let mut extra=value;extra["extra"]=Value::Null;assert!(!validator.is_valid(&extra));
+    }
+    let p=schemas.validator("methods/groups.json#/$defs/group.preview_photo.result");
+    let mut incoherent=preview;incoherent["current"]=json!("present");assert!(!p.is_valid(&incoherent));
+    let s=schemas.validator("methods/groups.json#/$defs/sources.group_photo.result");
+    let mut mismatch=result;mismatch["review_context"]=json!("b".repeat(32));assert!(!s.is_valid(&mismatch));
+    mismatch["bytes_base64"]=json!("YQ==");assert!(s.is_valid(&mismatch));
+    let caps=schemas.validator("capabilities.json#/$defs/Capabilities");
+    let good=json!({"source":"host_bytes_v1","image":"png_rgb8_square_v1","max_bytes":1048576});
+    assert!(caps.is_valid(&json!({"group.photo.upload":good})));
+    assert!(caps.is_valid(&json!({"group.photo.upload":false})));
+    for bad in [Value::Null,json!(true),json!(1),json!("true"),json!({}),
+        json!({"source":"host_bytes_v1","image":"png_rgb8_square_v1","max_bytes":1048576,"extra":false}),
+        json!({"source":"path_v1","image":"png_rgb8_square_v1","max_bytes":1048576}),
+        json!({"source":"host_bytes_v1","image":"png_rgb8_square_v1","max_bytes":1048577})] {
+        assert!(!caps.is_valid(&json!({"group.photo.upload":bad})),"known property cannot fall back to generic Flag");
+    }
+    let detail=schemas.validator("errors.json#/$defs/GroupPhotoUploadDetail");
+    let good=json!({"version":1,"phase":"before_remote","final_dispatched":false,"retry_safe":false});
+    assert!(detail.is_valid(&good));
+    for field in ["version","phase","final_dispatched","retry_safe"] {
+        let mut bad=good.clone();bad.as_object_mut().unwrap().remove(field);assert!(!detail.is_valid(&bad));
+    }
+    let mut extra=good;extra["proof"]=json!(true);assert!(!detail.is_valid(&extra));
 }

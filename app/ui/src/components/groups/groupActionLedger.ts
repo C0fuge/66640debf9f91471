@@ -3,7 +3,7 @@ import { capturedPermissionMeanings } from "./permissionMeaning";
 
 type JoinRequestIntent={field:"joinRequest";operation:"approve"|"decline";accountLabel:string;userLabel:string;meaning:"admitToGroup"|"dismissRequest"};
 type AdminIntent={field:"memberAdmin";operation:"promote"|"edit"|"demote";accountLabel:string;userLabel:string;before:Readonly<AdminRights>|null;after:Readonly<AdminRights>|null;beforeBaseAccess:boolean;afterBaseAccess:boolean;rank:string|null};
-type PhotoIntent={field:"photo";operation:"remove";accountLabel:string};
+type PhotoIntent={field:"photo";operation:"remove"|"set"|"replace";accountLabel:string};
 type Receipt={id:number;thread:ThreadKey;targetLabel:string;phase:"pending"|"acknowledged"|"refused"|"unknown";notice:string};
 export type GroupActionReceipt=Receipt&(PhotoIntent|JoinRequestIntent|AdminIntent|{field:"title"|"about";value:string}|{field:"slowMode";seconds:number}|{field:"inviteLink";operation:"reuse"|"rotate"}|{field:"memberBan";operation:"banPermanently"|"unban";accountLabel:string;userLabel:string;permanentMeaning:true}|{field:"memberInvite";operation:"addMember";accountLabel:string;userLabel:string}|{field:"permissions";permissions:Readonly<Partial<GroupPermissions>>;meanings:ReturnType<typeof capturedPermissionMeanings>});
 type NewReceipt=Omit<Receipt,"id">&(PhotoIntent|JoinRequestIntent|AdminIntent|{field:"title"|"about";value:string}|{field:"slowMode";seconds:number}|{field:"inviteLink";operation:"reuse"|"rotate"}|{field:"memberBan";operation:"banPermanently"|"unban";accountLabel:string;userLabel:string;permanentMeaning:true}|{field:"memberInvite";operation:"addMember";accountLabel:string;userLabel:string}|{field:"permissions";permissions:Readonly<Partial<GroupPermissions>>});

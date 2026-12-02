@@ -1,3 +1,4 @@
+import { validPhotoUploadFailure,photoUploadMethods,registerPhotoWrapper,validPhotoUploadParams,validPhotoSelection,validPhotoUploadView,validPhotoChunk,type PhotoUploadMethod } from "../groupPhotoUpload";
 import { validGroupPhoto,validPhotoParams } from "../groupPhoto";
 import { validGroupJoinRequestsPage,validGroupJoinRequest } from "../groupJoinRequests";
 import { validGroupMemberAdmin } from "../groupMemberAdmin";
@@ -43,7 +44,7 @@ export function validInviteResult(value:unknown):value is {link:string} {
 export function validMemberInviteResult(value:unknown):value is {added:boolean} {
   return isObject(value)&&Object.keys(value).length===1&&Object.hasOwn(value,"added")&&typeof value.added==="boolean";
 }
-function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite = false, memberInvite = false): unknown {
+function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite = false, memberInvite = false, photoUpload = false): unknown {
   if (isObject(reply)) {
     if (reply.ok === true && Object.hasOwn(reply, "value")) {
       if (memberInvite ? !validMemberInviteResult(reply.value) : invite ? !validInviteResult(reply.value) : nonreplayable && reply.value !== null) throw { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
@@ -54,6 +55,7 @@ function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite
       if (typeof code === "string" && Object.hasOwn(reasons, code)
         && (!Object.hasOwn(reply.error, "outcomeUnknown") || typeof reply.error.outcomeUnknown === "boolean")) {
         throw { ...failure(code as CoreFailure["code"]), ...(reply.error.outcomeUnknown === true ? { outcomeUnknown: true, ...(nonreplayable ? { retrySafe: false } : {}) } : {}),
+          ...(photoUpload&&reply.error.retrySafe===false&&reply.error.outcomeUnknown!==true&&validPhotoUploadFailure(reply.error.groupPhotoUpload)?{groupPhotoUpload:{...reply.error.groupPhotoUpload},retrySafe:false}:{}),
           ...(code === "unavailable" && reply.error.reason === "storageUnavailable" ? { reason: "storageUnavailable" } : {}) };
       }
     }
@@ -61,16 +63,20 @@ function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite
   throw { ...failure("unavailable"), ...(mutation ? { outcomeUnknown: true, ...(nonreplayable ? { retrySafe: false } : {}) } : {}) };
 }
 
-const nonreplayableMetadata = new Set<keyof CoreOperations>(["removeGroupPhoto", "setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
+const nonreplayableMetadata = new Set<keyof CoreOperations>(["uploadGroupPhoto", "removeGroupPhoto", "setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 const nonreplayable = (name:keyof CoreOperations)=>name==="answerGroupJoinRequest"||name==="setGroupMemberAdmin"||name==="setGroupMemberBan"||name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
-const messageMutations = new Set<keyof CoreOperations>(["removeGroupPhoto", "answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
+const messageMutations = new Set<keyof CoreOperations>(["uploadGroupPhoto", "removeGroupPhoto", "answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
   "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
   "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 
 export function createClient(send: Request, subscribe: CoreClient["subscribe"]): CoreClient {
+  const photoWrapperOwner={};
   function method<K extends keyof CoreOperations>(name: K) {
-    return async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
+    const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
       if((name==="readGroupPhoto"||name==="removeGroupPhoto")&&!validPhotoParams(params,name==="removeGroupPhoto"))throw failure("invalid_request");
+      const photoUpload=photoUploadMethods.includes(name as PhotoUploadMethod);
+      if(photoUpload&&!validPhotoUploadParams(name as PhotoUploadMethod,params))throw failure("invalid_request");
+      if(photoUpload){params=structuredClone(params);Object.freeze((params as {thread:object}).thread);Object.freeze(params);}
       let reply: unknown;
       try {
         // The call site's method and parameters share K.
@@ -78,7 +84,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       } catch {
         throw { ...failure("unavailable"), ...(messageMutations.has(name) ? { outcomeUnknown: true, ...(nonreplayable(name) ? { retrySafe: false } : {}) } : {}) };
       }
-      const value=unpack(reply, messageMutations.has(name), nonreplayable(name), name==="useGroupInviteLink", name==="inviteGroupMember");
+      const value=unpack(reply, messageMutations.has(name), nonreplayable(name), name==="useGroupInviteLink", name==="inviteGroupMember", name==="uploadGroupPhoto");
       if(name==="readGroupPhoto"){const input=params as Parameters<CoreOperations["readGroupPhoto"]>[0];if(!validGroupPhoto(value,input.thread))throw failure("unavailable");}
       if(name==="readGroupInviteChoices"||name==="readGroupMemberInvite"){
         const input=params as Parameters<CoreOperations["readGroupMemberInvite"]>[0];
@@ -88,8 +94,14 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       if(name==="checkGroupJoinRequest"){const input=params as Parameters<CoreOperations["checkGroupJoinRequest"]>[0];if(!validGroupJoinRequest(value,input.thread,input.userId))throw failure("unavailable");}
       if(name==="readGroupMemberAdmin"){const input=params as Parameters<CoreOperations["readGroupMemberAdmin"]>[0];if(!validGroupMemberAdmin(value,input.thread,input.userId))throw failure("unavailable");}
       if(name==="readGroupMemberBan"){const input=params as Parameters<CoreOperations["readGroupMemberBan"]>[0];if(!validGroupMemberBan(value,input.thread,input.userId))throw failure("unavailable");}
+      if(photoUpload){const input=params as {thread:Parameters<CoreOperations["readGroupPhotoSelection"]>[0]["thread"];selection?:string;offset?:number;length?:number};
+        const valid=name==="uploadGroupPhoto"?value===null:name==="getGroupPhotoSelection"&&value===null?true:name==="readGroupPhotoSelection"?validPhotoChunk(value,input.selection!,input.offset!,input.length!):name==="previewGroupPhotoUpload"?validPhotoUploadView(value,input.thread,input.selection!):validPhotoSelection(value,input.thread,input.selection);
+        if(!valid)throw failure("unavailable");
+      }
       return value as Awaited<ReturnType<CoreOperations[K]>>;
     };
+    if(photoUploadMethods.includes(name as PhotoUploadMethod))registerPhotoWrapper(name as PhotoUploadMethod,call,photoWrapperOwner);
+    return call;
   }
   return {
     getOwnProfile: method("getOwnProfile"),
@@ -169,6 +181,13 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     setGroupPermissions: method("setGroupPermissions"),
     readGroupInviteLink: method("readGroupInviteLink"),
     useGroupInviteLink: method("useGroupInviteLink"),
+    startGroupPhotoSelection: method("startGroupPhotoSelection"),
+    getGroupPhotoSelection: method("getGroupPhotoSelection"),
+    cancelGroupPhotoSelection: method("cancelGroupPhotoSelection"),
+    discardGroupPhotoSelection: method("discardGroupPhotoSelection"),
+    readGroupPhotoSelection: method("readGroupPhotoSelection"),
+    previewGroupPhotoUpload: method("previewGroupPhotoUpload"),
+    uploadGroupPhoto: method("uploadGroupPhoto"),
     readGroupPhoto: method("readGroupPhoto"),
     removeGroupPhoto: method("removeGroupPhoto"),
     readGroupSlowMode: method("readGroupSlowMode"),

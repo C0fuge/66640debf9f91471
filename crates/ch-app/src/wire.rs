@@ -25,6 +25,8 @@ pub(crate) enum Failure {
     StorageUnavailable,
     Internal,
     OutcomeUnknown,
+    PhotoBeforeRemote,
+    PhotoUploadOnly,
 }
 
 impl Failure {
@@ -40,6 +42,7 @@ impl Failure {
             Self::Unavailable => ("unavailable", "The service is currently unavailable."),
             Self::StorageUnavailable => ("unavailable", "The service is unavailable after a storage error."),
             Self::Internal => ("internal", "The operation could not be completed."),
+            Self::PhotoBeforeRemote | Self::PhotoUploadOnly => ("unavailable", "The upload stopped before changing the group photo."),
             Self::OutcomeUnknown => ("unavailable", "The action may have completed. Reload before trying again."),
         };
         let mut reply = json!({"ok":false,"error":{"code":code,"message":message}});
@@ -47,6 +50,10 @@ impl Failure {
         if matches!(self, Self::OutcomeUnknown) {
             reply["error"]["outcomeUnknown"] = json!(true);
             reply["error"]["retrySafe"] = json!(false);
+        }
+        if matches!(self,Self::PhotoBeforeRemote|Self::PhotoUploadOnly) {
+            reply["error"]["retrySafe"]=json!(false);
+            reply["error"]["groupPhotoUpload"]=json!({"version":1,"phase":if matches!(self,Self::PhotoUploadOnly) {"upload_only"}else{"before_remote"},"finalDispatched":false,"retrySafe":false});
         }
         reply
     }
@@ -59,7 +66,7 @@ impl From<&HostError> for Failure {
             HostError::AccountBusy(..)
             | HostError::AccountAlreadyStarted(_)
             | HostError::SingleAccount(_) => Self::Conflict,
-            HostError::Rpc(err) => match err.code() {
+            HostError::Rpc(err) | HostError::PhotoSettled(err) => match err.code() {
                 ErrorCode::InvalidParams | ErrorCode::InvalidRequest => Self::Invalid,
                 ErrorCode::NotFound | ErrorCode::UnknownAccount => Self::Missing,
                 ErrorCode::MethodNotFound | ErrorCode::NotSupported => Self::Unsupported,
@@ -300,6 +307,13 @@ pub(crate) enum Request {
     ReadGroupSlowMode {thread:Thread},
     SetGroupSlowMode {thread:Thread,context:String,seconds:u64},
     ReadGroupMetadata {thread:Thread},
+    StartGroupPhotoSelection {thread:Thread,request_key:String},
+    GetGroupPhotoSelection {thread:Thread,request_key:String},
+    CancelGroupPhotoSelection {thread:Thread,selection:String},
+    DiscardGroupPhotoSelection {thread:Thread,selection:String},
+    ReadGroupPhotoSelection {thread:Thread,selection:String,offset:u64,length:usize},
+    PreviewGroupPhotoUpload {thread:Thread,selection:String},
+    UploadGroupPhoto {thread:Thread,selection:String,context:String},
     ReadGroupPhoto {thread:Thread},
     RemoveGroupPhoto {thread:Thread,context:String},
     SetGroupTitle {thread:Thread,context:String,title:String},
@@ -389,3 +403,14 @@ pub(crate) fn phase(s: &PluginState) -> &'static str {
 }
 
 fn sticker_send_target<'de,D:serde::Deserializer<'de>>(decoder:D)->std::result::Result<Option<crate::pinned::StickerSendTarget>,D::Error> {crate::pinned::StickerSendTarget::deserialize(decoder).map(Some)}
+
+// Only the seven new photo requests use this original-raw admission check. The
+// development envelope's generic Value must not erase duplicate request/params/
+// thread fields before the closed derived visitors see them.
+pub(crate) fn valid_group_photo_transport_frame(raw:&str)->bool {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Frame {id:String,request:Request}
+    serde_json::from_str::<Frame>(raw).is_ok_and(|f|!f.id.is_empty()&&f.id.len()<=128&&matches!(f.request,
+        Request::StartGroupPhotoSelection {..}|Request::GetGroupPhotoSelection {..}|Request::CancelGroupPhotoSelection {..}|Request::DiscardGroupPhotoSelection {..}|Request::ReadGroupPhotoSelection {..}|Request::PreviewGroupPhotoUpload {..}|Request::UploadGroupPhoto {..}))
+}

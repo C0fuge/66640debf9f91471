@@ -67,7 +67,7 @@ fn closed_preview_rejects_extras_wrong_scalars_and_unknown_literals() {
 
 #[test]
 fn additive_optional_entry_keeps_major_compatibility_and_frozen_setter() {
-    assert_eq!(API_VERSION, "1.7.0");
+    assert_eq!(API_VERSION, "1.8.0");
     for old in ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0"] {
         assert!(versions_compatible(API_VERSION, old));
         assert!(versions_compatible(old, API_VERSION));
@@ -76,8 +76,8 @@ fn additive_optional_entry_keeps_major_compatibility_and_frozen_setter() {
     assert_eq!(preview.capability, Some("members.admin.preview"));
     assert_eq!(preview.timeout_seconds, 60);
     assert_eq!(preview.direction, CallDirection::CoreToPlugin);
-    assert_eq!(METHODS.iter().filter(|m| m.direction == CallDirection::CoreToPlugin).count(), 124);
-    assert_eq!(METHODS.iter().filter(|m| m.direction == CallDirection::PluginToCore).count(), 2);
+    assert_eq!(METHODS.iter().filter(|m| m.direction == CallDirection::CoreToPlugin).count(), 125);
+    assert_eq!(METHODS.iter().filter(|m| m.direction == CallDirection::PluginToCore).count(), 3);
     let mut caps = Capabilities::new();
     caps.enable("members.admin.preview");
     assert!(!caps.has("members") && !caps.has("members.admin"));

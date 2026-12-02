@@ -102,14 +102,17 @@ def _method_result_payload(value: Any, schema: type | None) -> Any:
     from . import types as T
 
     if schema in (T.MembersPreviewInviteResult, T.MembersPreviewBanResult,
-                  T.MembersPreviewAdminResult, T.JoinRequestsPreviewAnswerResult):
+                  T.MembersPreviewAdminResult, T.JoinRequestsPreviewAnswerResult,
+                  T.GroupPreviewPhotoResult, T.SourcesGroupPhotoResult):
         if isinstance(value, dict):
             return from_wire(schema, value)
         if not isinstance(value, schema):
             method = {T.MembersPreviewInviteResult: "members.preview_invite",
                       T.MembersPreviewBanResult: "members.preview_ban",
                       T.MembersPreviewAdminResult: "members.preview_admin",
-                      T.JoinRequestsPreviewAnswerResult: "join_requests.preview_answer"}[schema]
+                      T.JoinRequestsPreviewAnswerResult: "join_requests.preview_answer",
+                      T.GroupPreviewPhotoResult: "group.preview_photo",
+                      T.SourcesGroupPhotoResult: "sources.group_photo"}[schema]
             raise DecodeError("", f"expected {method} result")
         return value
     return _folder_payload(value, schema)
@@ -118,7 +121,7 @@ def _method_result_payload(value: Any, schema: type | None) -> Any:
 @cache
 def _required_preview_hints(cls: type) -> dict[str, Any]:
     # Avoid resolving arbitrary annotations on pre-existing DTOs/user dataclasses.
-    names = ("MembersPreviewAdminResult", "JoinRequestsPreviewAnswerResult")
+    names = ("MembersPreviewAdminResult", "JoinRequestsPreviewAnswerResult", "SourcesGroupPhotoResult")
     fields = [f for f in dataclasses.fields(cls) if any(name in str(f.type) for name in names)]
     if not fields:
         return {}
@@ -127,13 +130,13 @@ def _required_preview_hints(cls: type) -> dict[str, Any]:
 
 
 def _required_preview_payload(value: Any, annotation: Any) -> Any:
-    """Normalize only API1.6/1.7 preview positions inside typed wrappers/containers.
+    """Normalize only declared preview/source positions inside typed wrappers/containers.
 
     Never infer a DTO from dictionary keys; ordinary DTO/null policy is unchanged.
     """
     from . import types as T
 
-    if annotation in (T.MembersPreviewAdminResult, T.JoinRequestsPreviewAnswerResult):
+    if annotation in (T.MembersPreviewAdminResult, T.JoinRequestsPreviewAnswerResult, T.SourcesGroupPhotoResult):
         return from_wire(annotation, value) if isinstance(value, dict) else value
     origin = typing.get_origin(annotation)
     args = typing.get_args(annotation)
@@ -215,6 +218,9 @@ def from_wire(cls: type[T], value: Any, path: str = "") -> T:
     """Build dataclass ``cls`` from a JSON object. Raises :class:`DecodeError`."""
     if not isinstance(value, dict):
         raise DecodeError(path, "expected an object")
+    if getattr(cls, "__wire_group_photo__", False):
+        from .group_photo import validate_wire
+        validate_wire(cls.__name__, value, path)
     hints = _hints(cls)
     required = _required(cls)
     if getattr(cls, "__wire_strict__", False):

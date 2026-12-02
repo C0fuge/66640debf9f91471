@@ -93,18 +93,18 @@ impl Settings {
     }
 }
 
-struct Target {
-    thread: Thread,
-    owner: AccountRow,
-    original: AccountStorageObservation,
-    self_id: Option<String>,
-    row: ConversationRow,
-    caps: Arc<Capabilities>,
-    run: CancellationToken,
+pub(crate) struct Target {
+    pub(crate) thread: Thread,
+    pub(crate) owner: AccountRow,
+    pub(crate) original: AccountStorageObservation,
+    pub(crate) self_id: Option<String>,
+    pub(crate) row: ConversationRow,
+    pub(crate) caps: Arc<Capabilities>,
+    pub(crate) run: CancellationToken,
 }
 
 impl Target {
-    fn live(&self, core: &Core) -> Result<()> {
+    pub(crate) fn live(&self, core: &Core) -> Result<()> {
         if core.storage_failed() || self.original.is_revoked() || self.run.is_cancelled()
             || !core
                 .host()
@@ -119,7 +119,7 @@ impl Target {
         Ok(())
     }
 
-    fn exists(&self, db: &Db) -> Result<()> {
+    pub(crate) fn exists(&self, db: &Db) -> Result<()> {
         if self.original.is_revoked() {return Err(Failure::Unavailable);}
         if !ch_db::get_account(db.conn(), &self.owner.account_id)?.is_some_and(|a| {
             a.enabled
@@ -164,6 +164,10 @@ struct State {
     proofs: BTreeMap<String, Proof>,
     metadata:BTreeMap<String,group_metadata::Proof>,
     photo:BTreeMap<String,group_photo::Proof>,
+    #[cfg(target_os="linux")]
+    photo_upload:BTreeMap<String,group_photo_upload::Proof>,
+    #[cfg(target_os="linux")]
+    photo_receipts:BTreeMap<String,group_photo_upload::Receipt>,
     slow_mode:BTreeMap<String,group_slow_mode::Proof>,
     invite:BTreeMap<String,group_invite_link::Proof>,
     permissions:BTreeMap<String,group_permissions::Proof>,
@@ -178,11 +182,24 @@ struct State {
 }
 
 impl State {
-    fn group_proof_count(&self)->usize {self.metadata.len()+self.photo.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()+self.join_requests.len()}
-    fn group_token_exists(&self,id:&str)->bool {self.metadata.contains_key(id)||self.photo.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)||self.join_requests.contains_key(id)}
+    fn photo_extra_count(&self)->usize {
+        #[cfg(target_os="linux")] {self.photo_upload.len()+self.photo_receipts.len()}
+        #[cfg(not(target_os="linux"))] {0}
+    }
+    fn photo_extra_token(&self,id:&str)->bool {
+        #[cfg(target_os="linux")] {self.photo_upload.contains_key(id)||self.photo_receipts.contains_key(id)}
+        #[cfg(not(target_os="linux"))] {let _=id;false}
+    }
+
+    fn group_proof_count(&self)->usize {self.photo_extra_count()+self.metadata.len()+self.photo.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()+self.join_requests.len()}
+    fn group_token_exists(&self,id:&str)->bool {self.photo_extra_token(id)||self.metadata.contains_key(id)||self.photo.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)||self.join_requests.contains_key(id)}
     fn prune_group_proofs(&mut self) {
         self.metadata.retain(|_,proof|proof.retained());
         self.photo.retain(|_,proof|proof.retained());
+        #[cfg(target_os="linux")] {
+            self.photo_upload.retain(|_,proof|proof.retained());
+            self.photo_receipts.retain(|_,receipt|matches!(receipt.status,"pending"|"unknown"));
+        }
         self.slow_mode.retain(|_,proof|proof.retained());
         self.invite.retain(|_,proof|proof.retained());
         self.permissions.retain(|_,proof|proof.retained());
@@ -233,6 +250,7 @@ impl Service {
         s.proofs.clear();
         s.metadata.clear();
         s.photo.clear();
+        #[cfg(target_os="linux")] s.photo_upload.clear();
         s.slow_mode.clear();
         s.invite.clear();
         s.permissions.clear();
@@ -259,6 +277,7 @@ impl Service {
         let value=admit(&mut state)?;
         state.metadata.retain(|_,proof|proof.account()!=account);
         state.photo.retain(|_,proof|proof.account()!=account);
+        #[cfg(target_os="linux")] state.photo_upload.retain(|_,proof|proof.account()!=account);
         state.slow_mode.retain(|_,proof|proof.account()!=account);
         state.invite.retain(|_,proof|proof.account()!=account);
         state.permissions.retain(|_,proof|proof.account()!=account);
@@ -270,6 +289,14 @@ impl Service {
         self.invite_wake.notify_one();
         state.accounts.insert(account.into());
         Ok((Arc::new(AccountGuard {service:self.clone(),account:account.into()}),value))
+    }
+    pub(crate) fn invalidate_group_account(&self,account:&str) {
+        let mut state=self.state();
+        state.metadata.retain(|_,p|p.account()!=account);state.photo.retain(|_,p|p.account()!=account);
+        #[cfg(target_os="linux")] state.photo_upload.retain(|_,p|p.account()!=account);
+        state.slow_mode.retain(|_,p|p.account()!=account);state.invite.retain(|_,p|p.account()!=account);state.permissions.retain(|_,p|p.account()!=account);
+        state.member_choices.retain(|_,p|p.account()!=account);state.member_invites.retain(|_,p|p.account()!=account);state.member_bans.retain(|_,p|p.account()!=account);state.member_admins.retain(|_,p|p.account()!=account);state.join_requests.retain(|_,p|p.account()!=account);
+        self.invite_wake.notify_one();
     }
     fn review(
         &self,
@@ -541,11 +568,14 @@ async fn operate(
 mod tests;
 
 #[path="group_metadata.rs"]
-mod group_metadata;
+pub(crate) mod group_metadata;
 pub(crate) use group_metadata::Change as GroupMetadataChange;
 
 #[path="group_photo.rs"]
 mod group_photo;
+#[cfg(target_os="linux")]
+#[path="group_photo_upload.rs"]
+pub(crate) mod group_photo_upload;
 
 #[path="group_slow_mode.rs"]
 mod group_slow_mode;

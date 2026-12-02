@@ -47,13 +47,47 @@ impl Intent {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhotoOperation { Set, Replace }
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub enum Phase {
-    Ready,
-    Claimed(Intent),
-    Consumed(Intent),
-    Discarded,
+#[serde(deny_unknown_fields)]
+pub struct PhotoIntent { pub attempt_id: String, pub operation: PhotoOperation }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PhotoPurpose { #[serde(rename="group_photo")] GroupPhoto }
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhotoImage { pub format: String, pub width: u32, pub height: u32 }
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Phase { Ready, Claimed(Intent), Consumed(Intent), PhotoClaimed(PhotoIntent), PhotoConsumed(PhotoIntent), Discarded }
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum PhaseIntent { File(Intent), Photo(PhotoIntent) }
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+enum PhaseWire { Ready, Claimed(PhaseIntent), Consumed(PhaseIntent), Discarded }
+impl Serialize for Phase {
+    fn serialize<S:serde::Serializer>(&self,s:S)->std::result::Result<S::Ok,S::Error> {
+        let wire=match self {
+            Self::Ready=>PhaseWire::Ready, Self::Discarded=>PhaseWire::Discarded,
+            Self::Claimed(v)=>PhaseWire::Claimed(PhaseIntent::File(v.clone())),
+            Self::Consumed(v)=>PhaseWire::Consumed(PhaseIntent::File(v.clone())),
+            Self::PhotoClaimed(v)=>PhaseWire::Claimed(PhaseIntent::Photo(v.clone())),
+            Self::PhotoConsumed(v)=>PhaseWire::Consumed(PhaseIntent::Photo(v.clone())),
+        }; wire.serialize(s)
+    }
+}
+impl<'de> Deserialize<'de> for Phase {
+    fn deserialize<D:serde::Deserializer<'de>>(d:D)->std::result::Result<Self,D::Error> {
+        Ok(match PhaseWire::deserialize(d)? {
+            PhaseWire::Ready=>Self::Ready, PhaseWire::Discarded=>Self::Discarded,
+            PhaseWire::Claimed(PhaseIntent::File(v))=>Self::Claimed(v),
+            PhaseWire::Consumed(PhaseIntent::File(v))=>Self::Consumed(v),
+            PhaseWire::Claimed(PhaseIntent::Photo(v))=>Self::PhotoClaimed(v),
+            PhaseWire::Consumed(PhaseIntent::Photo(v))=>Self::PhotoConsumed(v),
+        })
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -120,7 +154,7 @@ impl Fingerprint {
             && (0..1_000_000_000).contains(&self.ctime_nsec)
     }
 }
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub version: u8,
@@ -134,6 +168,64 @@ pub struct Manifest {
     pub fingerprint: Fingerprint,
     pub sha256: String,
     pub phase: Phase,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub purpose: Option<PhotoPurpose>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub image: Option<PhotoImage>,
+}
+// Distinct strict wire structs preserve v1 decoding while keeping every v2 field
+// required and every photo literal a STRING (serde unit enums also accept maps).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileManifestWire {
+    version:u8,stage_id:String,client_id:String,scope:Scope,created:i64,name:String,size:u64,
+    format:Format,fingerprint:Fingerprint,sha256:String,phase:Phase,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhotoManifestWire {
+    version:u8,stage_id:String,client_id:String,scope:Scope,created:i64,name:String,size:u64,
+    format:String,fingerprint:Fingerprint,sha256:String,phase:PhotoPhaseWire,purpose:String,image:PhotoImage,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhotoIntentWire { attempt_id:String, operation:String }
+#[derive(Deserialize)]
+#[serde(rename_all="lowercase",deny_unknown_fields)]
+enum PhotoClaimWire { Claimed(PhotoIntentWire), Consumed(PhotoIntentWire) }
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PhotoPhaseWire { Unit(String), Claim(PhotoClaimWire) }
+impl PhotoPhaseWire {
+    fn phase(self)->std::result::Result<Phase,&'static str> {
+        let (intent,consumed)=match self {
+            Self::Unit(unit)=>return match unit.as_str() {"ready"=>Ok(Phase::Ready),"discarded"=>Ok(Phase::Discarded),_=>Err("invalid photo phase")},
+            Self::Claim(PhotoClaimWire::Claimed(intent))=>(intent,false),
+            Self::Claim(PhotoClaimWire::Consumed(intent))=>(intent,true),
+        };
+        let operation=match intent.operation.as_str() {"set"=>PhotoOperation::Set,"replace"=>PhotoOperation::Replace,_=>return Err("invalid photo operation")};
+        let intent=PhotoIntent {attempt_id:intent.attempt_id,operation};
+        Ok(if consumed {Phase::PhotoConsumed(intent)} else {Phase::PhotoClaimed(intent)})
+    }
+}
+impl<'de> Deserialize<'de> for Manifest {
+    fn deserialize<D:serde::Deserializer<'de>>(d:D)->std::result::Result<Self,D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire { File(FileManifestWire), Photo(PhotoManifestWire) }
+        let result=match Wire::deserialize(d)? {
+            Wire::File(v)=>Self {version:v.version,stage_id:v.stage_id,client_id:v.client_id,scope:v.scope,
+                created:v.created,name:v.name,size:v.size,format:v.format,fingerprint:v.fingerprint,
+                sha256:v.sha256,phase:v.phase,purpose:None,image:None},
+            Wire::Photo(v)=>{
+                if v.version!=2 || v.purpose!="group_photo" || v.format!="png" {return Err(serde::de::Error::custom("invalid photo purpose/version/format"));}
+                Self {version:2,stage_id:v.stage_id,client_id:v.client_id,scope:v.scope,created:v.created,
+                    name:v.name,size:v.size,format:Format::Png,fingerprint:v.fingerprint,sha256:v.sha256,
+                    phase:v.phase.phase().map_err(serde::de::Error::custom)?,purpose:Some(PhotoPurpose::GroupPhoto),image:Some(v.image)}
+            },
+        };
+        result.check().map_err(|_|serde::de::Error::custom("invalid managed manifest"))?;Ok(result)
+    }
 }
 pub fn hex(value: &str, size: usize) -> bool {
     value.len() == size
@@ -159,8 +251,16 @@ pub fn sanitize(name: Option<&str>) -> String {
     }
 }
 impl Manifest {
+    pub fn is_group_photo(&self)->bool { self.version==2 && self.purpose==Some(PhotoPurpose::GroupPhoto) }
+    pub fn photo_source(&self)->Result<ch_protocol::group_photo::GroupPhotoSource> {
+        self.check()?;
+        let image=self.image.as_ref().filter(|_|self.is_group_photo()).ok_or(Error::Integrity)?;
+        Ok(ch_protocol::group_photo::GroupPhotoSource {size:self.size as i64,sha256:self.sha256.clone(),
+            format:image.format.clone(),width:image.width as i64,height:image.height as i64})
+    }
+
     pub fn check(&self) -> Result<()> {
-        if self.version != 1
+        if !matches!(self.version,1|2)
             || !hex(&self.stage_id, 32)
             || !hex(&self.client_id, 32)
             || self.client_id == self.stage_id
@@ -178,6 +278,21 @@ impl Manifest {
             || !hex(&self.sha256, 64)
         {
             return Err(Error::Integrity);
+        }
+        match (self.version,self.purpose,self.image.as_ref()) {
+            (1,None,None) if !matches!(self.phase,Phase::PhotoClaimed(_)|Phase::PhotoConsumed(_))=>{},
+            (2,Some(PhotoPurpose::GroupPhoto),Some(image)) => {
+                if self.scope.topic.is_some() || self.size>1_048_576 || self.format!=Format::Png
+                    || image.format!="png_rgb8_square_v1" || !(160..=1024).contains(&image.width)
+                    || image.width!=image.height || matches!(self.phase,Phase::Claimed(_)|Phase::Consumed(_)) {
+                    return Err(Error::Integrity);
+                }
+                if let Phase::PhotoClaimed(intent)|Phase::PhotoConsumed(intent)=&self.phase
+                    && (!hex(&intent.attempt_id,32) || intent.attempt_id==self.stage_id || intent.attempt_id==self.client_id) {
+                    return Err(Error::Integrity);
+                }
+            },
+            _=>return Err(Error::Integrity),
         }
         if let Phase::Claimed(intent) | Phase::Consumed(intent) = &self.phase {
             intent.check()?;

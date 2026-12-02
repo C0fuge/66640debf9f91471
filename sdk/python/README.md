@@ -1,6 +1,6 @@
 # contact-hub-sdk
 
-Python SDK for Contact Hub plugins (plugin API v1, `docs/plugin-api.md`). It speaks the
+Python SDK for Contact Hub plugins (plugin API v1.8.0, `docs/plugin-api.md`). It speaks the
 NDJSON JSON-RPC transport and answers `initialize`, `ping` and `shutdown`. It also manages
 `account.start`/`account.stop`, checks capabilities, and turns exceptions into spec errors.
 You write the handlers.
@@ -150,8 +150,8 @@ nonreconnecting running account/plugin. SDK registry/declaration checks supply
 only the primary key and require its handler. They supply no platform/native/App
 proof or automatic setter authority. API 1.5 peers retain their existing features.
 The frozen `members.set_admin` signature/result, all prior DTO null policies and
-database schema 15 stay unchanged; the registry is 124 core-to-plugin methods
-plus two host services. This protocol foundation activates no native/App/UI work.
+database schema 15 stay unchanged; API1.8 registry is 125 core-to-plugin methods
+plus three host services. This protocol foundation activates no native/App/UI work.
 
 
 API 1.7 adds optional pure `join_requests.preview_answer`, boolean capability
@@ -178,3 +178,31 @@ no answer authority. API 1.6 peers retain existing features. The frozen list and
 answer signatures/results, existing capability meanings, old DTO null policies,
 database schema 15 and verified support counts stay unchanged. No native/App/UI
 feature is activated by this foundation. See [ADR0066](../../docs/adr/0066-original-group-join-requests.md).
+
+
+API 1.8 adds the source-only group photo foundation: `group.preview_photo`
+(core → plugin,60s) and `sources.group_photo` (plugin → core,30s), neither with
+progress. The exact closed upload declaration is
+`{"source":"host_bytes_v1","image":"png_rgb8_square_v1","max_bytes":1048576}`.
+Only this object grants support; true, arbitrary objects and coerced literals do
+not. The known schema property does not inherit generic Flag's open object policy.
+Use `group_photo_upload_supported` for this declaration, then independently gate
+actual host/plugin API1.8+, methods, account and runtime source ownership.
+
+The five new closed types are generated in `types`; `GroupPhotoUploadParams` is
+in `capabilities`. `SourcesGroupPhotoResult` requires both review_context and
+bytes_base64 even when null; declared null intent survives direct, known-type,
+nested/container and repeated encoding. Generic dictionaries and old DTO null
+policies are unchanged. `group_photo.decode_json` rejects duplicate fields and
+actual raw result byte overflow; typed codecs enforce strict bounds and relations.
+`group_photo.validate_parent_result` is a pure comparison to captured parent facts,
+not a live-parent lookup, permit, file IO, source service or upload implementation.
+The optional `PluginError.group_photo_upload_detail()` recognizes only the exact
+closed version1 pre-final detail; correlation and actual settlement remain runtime
+requirements. No standard error or retry semantics change.
+
+The registry is125 plugin +3 host =128 contracts. Verified support remains
+App109/nativeTelegram95 of124, API1.7/schema15 after Verify46789813386. Frozen
+`group.edit_photo` and API1.7 removal stay unchanged; this foundation neither
+advertises Native upload nor activates Core/App/UI behavior. See
+[ADR0068](../../docs/adr/0068-original-group-photo-upload-replacement.md).

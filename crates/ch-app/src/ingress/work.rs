@@ -124,14 +124,14 @@ impl Service {
             return Ok(v);
         }
         l.capacity()?;
-        if l.keys.len() >= KEYS || l.unsettled_charge {
+        if l.keys.len() + l.photo_keys.len() >= KEYS || l.unsettled_charge {
             return Err(Failure::Conflict);
         }
         if generation.is_cancelled() || handshake.token.is_cancelled() {
             return Err(Failure::Conflict);
         }
         let stage = token().map_err(|_| Failure::Internal)?;
-        if l.ids.contains_key(&stage) {
+        if l.ids.contains_key(&stage) || l.photos.contains_key(&stage) {
             return Err(Failure::Conflict);
         }
         let seq = l.insert(Entry {

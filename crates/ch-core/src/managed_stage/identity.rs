@@ -29,11 +29,11 @@ pub(crate) struct StageIdentity(Record);
 impl StageIdentity {
     pub(super) fn capture(proof: &VerifiedStageBinding) -> Result<Self> {
         let mut manifest = proof.manifest.clone();
-        let intent = match &manifest.phase {
-            Phase::Claimed(intent) | Phase::Consumed(intent) => intent.clone(),
+        manifest.phase = match &manifest.phase {
+            Phase::Claimed(intent) | Phase::Consumed(intent) => Phase::Claimed(intent.clone()),
+            Phase::PhotoClaimed(intent) | Phase::PhotoConsumed(intent) => Phase::PhotoClaimed(intent.clone()),
             _ => return Err(Error::Integrity),
         };
-        manifest.phase = Phase::Claimed(intent);
         let identity=Self(capture_record(&proof.owner,&proof.dir,manifest)?);
         identity.validate()?;
         Ok(identity)
@@ -47,6 +47,27 @@ impl StageIdentity {
     }
     pub(crate) fn manifest(&self) -> &Manifest { &self.0.manifest }
     pub(crate) fn path(&self) -> &Path { Path::new(&self.0.path) }
+    // Closed durable intent union. Photo sources cannot be reconstructed as an OutboxRequest.
+    pub(crate) fn source_intent(&self)->Result<serde_json::Value> {
+        if let Phase::PhotoClaimed(intent)=&self.manifest().phase {
+            let m=self.manifest();
+            return serde_json::to_value(super::photo::SourceIntent {kind:super::photo::SourceKind::GroupPhoto,
+                attempt_id:intent.attempt_id.clone(),operation:intent.operation,account_id:m.scope.account.clone(),
+                chat_id:m.scope.chat.clone(),path:self.path().to_str().ok_or(Error::Integrity)?.into()})
+                .map_err(|_|Error::Integrity);
+        }
+        let request=serde_json::to_value(self.request()?).map_err(|_|Error::Integrity)?;
+        Ok(request["params"].clone())
+    }
+    pub(crate) fn check_source_intent(&self,json:&str)->Result<()> {
+        if json.len()>65536 {return Err(Error::Integrity);}
+        let actual=if self.manifest().is_group_photo() {
+            // Derived strict map visitor rejects duplicate and unknown photo fields.
+            serde_json::to_value(serde_json::from_str::<super::photo::SourceIntent>(json)
+                .map_err(|_|Error::Integrity)?).map_err(|_|Error::Integrity)?
+        } else { serde_json::from_str(json).map_err(|_|Error::Integrity)? };
+        if actual!=self.source_intent()? {return Err(Error::Integrity);}Ok(())
+    }
     pub(crate) fn request(&self) -> Result<crate::outbox::OutboxRequest> {
         super::claim::canonical_request(self.manifest(),self.path())
     }
@@ -68,7 +89,7 @@ impl StageIdentity {
     fn validate(&self) -> Result<()> {
         let record = &self.0;
         record.manifest.check()?;
-        if record.version != 1 || !matches!(record.manifest.phase, Phase::Claimed(_)) {
+        if record.version != 1 || !matches!(record.manifest.phase, Phase::Claimed(_)|Phase::PhotoClaimed(_)) {
             return Err(Error::Integrity);
         }
         validate_record(record)

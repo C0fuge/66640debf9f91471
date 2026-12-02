@@ -742,7 +742,7 @@ async fn echo_example_process() {
 
 #[tokio::test]
 async fn optional_source_promise_survives_older_core_handshakes() {
-    for core_version in ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0"] {
+    for core_version in ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0"] {
         let plugin = PluginBuilder::new()
             .capability_with("send.file", &json!({"source_release":"on_success"}))
             .method(
@@ -1086,4 +1086,96 @@ async fn preview_registration_alone_never_enables_join_request_answer() {
     core.start("a", json!({})).await.unwrap();
     assert_eq!(core.call("join_requests.answer", json!({"account_id":"a","chat_id":"group","user_id":"42","approve":true})).await.unwrap_err().code(), ErrorCode::NotSupported);
     core.shutdown().await;
+}
+
+#[tokio::test]
+async fn group_photo_preview_is_typed_closed_and_never_implicitly_requests_source_or_upload() {
+    for enabled in [false, true] {
+        let entered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = entered.clone();
+        let edited = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let edit_count = edited.clone();
+        let mut builder = PluginBuilder::new()
+            .capability("group.photo")
+            .on_account_start(|account: Account| async move { account.connected(None)?; Ok(()) })
+            .method("messages.fetch_recent", |_: Call<MessagesFetchRecentParams>| async {
+                Ok(PagedMessagesResult::default())
+            })
+            .method("messages.send", ok_value)
+            .method("group.edit_photo", move |_: Call<GroupEditPhotoParams>| {
+                edit_count.fetch_add(1, Ordering::SeqCst);
+                async { Ok(GroupEditPhotoResult {}) }
+            })
+            .method("group.preview_photo", move |_: Call<GroupPreviewPhotoParams>| {
+                count.fetch_add(1, Ordering::SeqCst);
+                async {
+                    Ok(GroupPreviewPhotoResult {
+                        context: "b".repeat(32), title: "Synthetic group".into(),
+                        kind: "supergroup".into(), current: "absent".into(), operation: "set".into(),
+                        source: GroupPhotoSource { size: 1, sha256: "a".repeat(64),
+                            format: "png_rgb8_square_v1".into(), width: 160, height: 160 },
+                    })
+                }
+            });
+        if enabled {
+            builder = builder.capability_with("group.photo.upload", &json!({"source":"host_bytes_v1", "image":"png_rgb8_square_v1", "max_bytes":1048576}));
+        }
+        let mut core = FakeCore::new(builder.build().unwrap());
+        let init = core.initialize().await.unwrap();
+        assert_eq!(init["api_version"], "1.8.0");
+        core.start("a", json!({})).await.unwrap();
+        let params = json!({"account_id":"a","chat_id":"group","path":"/synthetic/stage/bytes"});
+        if enabled {
+            let result = core.call("group.preview_photo", params.clone()).await.unwrap();
+            let typed: GroupPreviewPhotoResult = serde_json::from_value(result).unwrap();
+            assert_eq!(typed.operation, "set");
+            for extra in ["source", "context", "crop", "topic_id"] {
+                let mut raw = params.clone(); raw[extra] = Value::Null;
+                assert_eq!(core.call("group.preview_photo", raw).await.unwrap_err().code(), ErrorCode::InvalidParams);
+            }
+            assert_eq!(entered.load(Ordering::SeqCst), 1);
+        } else {
+            assert_eq!(core.call("group.preview_photo", params).await.unwrap_err().code(), ErrorCode::NotSupported);
+            assert_eq!(entered.load(Ordering::SeqCst), 0);
+        }
+        assert_eq!(edited.load(Ordering::SeqCst), 0);
+        // Existing removal remains available independently of the new declaration.
+        assert_eq!(core.call("group.edit_photo", json!({"account_id":"a","chat_id":"group"})).await.unwrap(), json!({}));
+        core.shutdown().await;
+    }
+}
+
+#[test]
+fn group_photo_capability_requires_preview_handler_and_malformed_flag_grants_none() {
+    let base = || PluginBuilder::new()
+        .method("messages.fetch_recent", |_: Call<MessagesFetchRecentParams>| async { Ok(PagedMessagesResult::default()) })
+        .method("messages.send", ok_value);
+    let error = match base().capability_with("group.photo.upload", &json!({"source":"host_bytes_v1","image":"png_rgb8_square_v1","max_bytes":1048576})).build() {
+        Ok(_) => panic!("the exact upload declaration requires the preview handler"),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("group.preview_photo"));
+    // These declarations are invalid on the wire and cannot enable the new handler.
+    assert!(base().capability("group.photo.upload").build().is_ok());
+    assert!(base().capability_with("group.photo.upload", &json!({"unknown":true})).build().is_ok());
+}
+
+#[test]
+fn group_photo_source_nulls_and_malformed_callbacks_use_protocol_codecs_in_rust_sdk() {
+    use ch_plugin_sdk::ch_protocol::group_photo::decode_source_result;
+    let descriptor = json!({"size":1,"sha256":"a".repeat(64),"format":"png_rgb8_square_v1","width":160,"height":160});
+    let raw = json!({"path":"/synthetic/stage/bytes","source":descriptor,"review_context":null,"bytes_base64":null,"remaining_ms":600000});
+    let typed = decode_source_result(&raw.to_string()).unwrap();
+    assert_eq!(serde_json::to_value(&typed).unwrap(), raw);
+    assert!(typed.validate_parent("group.preview_photo", &typed.path, &typed.source, None).is_ok());
+    assert!(typed.validate_parent("group.edit_photo", &typed.path, &typed.source, None).is_err());
+    for field in ["review_context", "bytes_base64"] {
+        let mut missing = raw.clone(); missing.as_object_mut().unwrap().remove(field);
+        assert!(decode_source_result(&missing.to_string()).is_err());
+    }
+    let mut malformed = raw.clone(); malformed["bytes_base64"] = json!("YQ==");
+    assert!(decode_source_result(&malformed.to_string()).is_err());
+    let duplicate = raw.to_string().replacen("{", "{\"remaining_ms\":1,", 1);
+    assert!(decode_source_result(&duplicate).is_err());
+    // No Host request is made by decoding or comparing a caller-supplied body.
 }

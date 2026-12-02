@@ -26,7 +26,7 @@ pub struct CopyDescription {
 /// All created byte descriptors/flocks drop before returning metadata. This is
 /// exclusive creation; the Core publisher records protected birth before Ready.
 pub(super) fn copy_ready_stage(owner:&AccountStorageBinding,description:CopyDescription,
-    reader:&mut impl CopyInput,mut checkpoint:impl FnMut(u64)->Result<()>,
+    reader:&mut impl CopyInput,photo:bool,mut checkpoint:impl FnMut(u64)->Result<()>,
     before_ready:impl FnOnce(&fd::Dir,&Manifest)->std::result::Result<(),super::publisher::PublicationWriteError>)
     ->Result<Manifest> {
     let _readers=owner.stage_mutations()?.read_scope()?;
@@ -36,6 +36,8 @@ pub(super) fn copy_ready_stage(owner:&AccountStorageBinding,description:CopyDesc
         || scope.plugin!=account.plugin_id || scope.account_created!=account.created_at {
         return Err(Error::Integrity);
     }
+    if photo && size>1_048_576 {return Err(Error::TooLarge);}
+    if photo && scope.topic.is_some() {return Err(Error::Integrity);}
     if size>limit.min(MAX_BYTES) {return Err(Error::TooLarge);}
     if size==0 {return Err(Error::Integrity);}
     let client_id=crate::host::managed_nonce().ok_or(Error::Storage)?;
@@ -76,10 +78,21 @@ pub(super) fn copy_ready_stage(owner:&AccountStorageBinding,description:CopyDesc
         if bytes.metadata()?.len()!=size {return Err(Error::Storage);}
         fd::link(&dir,&bytes,c"bytes")?;published=Some(fd::id(&bytes)?);
         bytes.set_permissions(Permissions::from_mode(0o400))?;bytes.sync_all()?;
-        let manifest=Manifest {version:1,stage_id:stage_id.clone(),client_id,scope,created,
+        let fingerprint=Fingerprint::from(bytes.metadata()?);
+        let sha256=format!("{:x}",hash.finalize());
+        let descriptor=if photo {
+            let descriptor=super::photo::validate_file(&bytes,size)?.1;
+            if descriptor.sha256!=sha256 || descriptor.size!=size as i64
+                || Fingerprint::from(bytes.metadata()?)!=fingerprint {return Err(Error::StageChanged);}
+            Some(descriptor)
+        } else {None};
+        let manifest=Manifest {purpose:descriptor.as_ref().map(|_|super::manifest::PhotoPurpose::GroupPhoto),
+            image:descriptor.map(|source|super::manifest::PhotoImage {format:source.format,width:source.width as u32,height:source.height as u32}),
+            version:if photo {2} else {1},stage_id:stage_id.clone(),client_id,scope,created,
             name:display_name,size,format:Format::detect(&prefix),
-            fingerprint:Fingerprint::from(bytes.metadata()?),sha256:format!("{:x}",hash.finalize()),phase:Phase::Ready};
+            fingerprint,sha256,phase:Phase::Ready};
         manifest.check()?;dir.bind(c"bytes",&bytes)?;dir.file.sync_all()?;
+        if photo && Fingerprint::from(bytes.metadata()?)!=manifest.fingerprint {return Err(Error::StageChanged);}
         match before_ready(&dir,&manifest) {
             Ok(())=>birth_committed=true,
             Err(super::publisher::PublicationWriteError::Refused(error))=>return Err(error),
@@ -90,6 +103,7 @@ pub(super) fn copy_ready_stage(owner:&AccountStorageBinding,description:CopyDesc
         let mut metadata=fd::temp(&dir)?;metadata.write_all(&encoded)?;
         metadata.flush()?;metadata.sync_all()?;
         checkpoint(size)?;reader.publication_check()?;dir.bind(c"bytes",&bytes)?;
+        if photo && Fingerprint::from(bytes.metadata()?)!=manifest.fingerprint {return Err(Error::StageChanged);}
         if owner.is_revoked() {return Err(Error::TargetChanged);}
         fd::link(&dir,&metadata,c"manifest.json")?;
         // Ready may survive any following error. Never roll this publication back.

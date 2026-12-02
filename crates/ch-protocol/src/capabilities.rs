@@ -64,6 +64,9 @@ impl Capabilities {
 
     /// Is `key` declared (`true` or an object)?
     pub fn has(&self, key: impl AsRef<str>) -> bool {
+        if key.as_ref() == "group.photo.upload" {
+            return self.group_photo_upload_supported();
+        }
         self.0.get(key.as_ref()).is_some_and(Flag::is_on)
     }
 
@@ -76,6 +79,16 @@ impl Capabilities {
                 params.get("source_release").and_then(serde_json::Value::as_str)
                     == Some("on_success")
             }
+            _ => false,
+        }
+    }
+
+    /// Only the exact closed API1.8 object grants this subset. This is support,
+    /// never a source permit, parent correlation or upload authority.
+    pub fn group_photo_upload_supported(&self) -> bool {
+        match self.get("group.photo.upload") {
+            Some(Flag::Params(params)) => serde_json::from_value::<GroupPhotoUploadParams>(
+                serde_json::Value::Object(params.clone())).is_ok(),
             _ => false,
         }
     }

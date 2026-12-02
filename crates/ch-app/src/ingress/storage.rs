@@ -179,6 +179,7 @@ impl Service {
             .map(|m| m.stage_id.clone())
             .collect();
         for m in inventory.manifests {
+            if m.is_group_photo() {continue;} // Negative inventory remains charged; never recover positive photo selections.
             {
                 let l = lock(&self.ledger);
                 if l.ids

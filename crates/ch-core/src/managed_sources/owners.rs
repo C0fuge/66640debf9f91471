@@ -57,6 +57,7 @@ impl OwnerBarriers {
         let mut state=self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if state.stopped {return Err(Error::Closed);}
         let eligible=|record:&&Record|record.dispatched && !record.retiring
+            && record.identity.as_ref().is_some_and(|identity|!identity.manifest().is_group_photo())
             && record.native.as_ref().is_some_and(|native|native.current() && native.canonical().is_some())
             && record.deferred.is_none_or(|(old,deadline)|revision.is_some_and(|current|current!=old) || std::time::Instant::now()>=deadline)
             && !record.owner.is_revoked() && !state.closing.contains_key(record.owner.namespace());
@@ -100,7 +101,8 @@ impl OwnerBarriers {
         // native selection while that same claim still owns the stage flock.
         if state.pending.contains_key(&stage) {return Err(Error::Busy);}
         let record=state.records.get(&stage).ok_or(Error::Conflict)?;
-        if record.dispatched || record.native.is_some() || record.retiring || record.owner.is_revoked() || state.closing.contains_key(record.owner.namespace()) {
+        if record.identity.as_ref().is_some_and(|identity|identity.manifest().is_group_photo())
+            || record.dispatched || record.native.is_some() || record.retiring || record.owner.is_revoked() || state.closing.contains_key(record.owner.namespace()) {
             return Err(Error::Busy);
         }
         let input=SourceInput {barriers:self.clone(),stage:stage.clone(),owner:record.owner.clone(),

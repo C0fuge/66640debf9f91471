@@ -1,8 +1,8 @@
 # Telegram plugin
 
-The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The plugin uses API 1.7.0 and Telethon 1.46.0. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
+The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The source implementation uses API 1.8.0 and Telethon 1.46.0; mixed API1.7 peers retain the verified removal subset. Original photo upload/replacement source is pending the combined cloud gate. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
-Current verified baseline: native94/124 after full cloud run46771803215 (Telegram3299), paired with App107/API1.7, including bounded aggregate join-request paging, original selected-pair preview and one approve/decline answer, selected-user administrator promotion/fixed-rights editing/rank-absent demotion and its API1.6 preview, original ordinary-member permanent ban/pure unban and its API1.5 preview, original one-contact group invitation and its API1.4 preview, three ordinary-member defaults plus eleven modern sending defaults, existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+Current verified baseline: native95/124 after full cloud run46789813386 (Telegram3592), paired with App109/API1.7, including original current static group photo removal, bounded aggregate join-request paging, original selected-pair preview and one approve/decline answer, selected-user administrator promotion/fixed-rights editing/rank-absent demotion and its API1.6 preview, original ordinary-member permanent ban/pure unban and its API1.5 preview, original one-contact group invitation and its API1.4 preview, three ordinary-member defaults plus eleven modern sending defaults, existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
 
 ADR0060 adds verified existing self-owned permanent group invite reuse
 and rotation through the frozen `group.invite_link` seam. The shared `chats.get`
@@ -75,7 +75,7 @@ Verify46623577423, with new EN/RU desktop/mobile capture inspection.
 | `messages.get`, `edit`, `edit.caption` | `messages.get`, `messages.edit` | Chat-scoped lookup, text/caption and entity edits, preview suppression, unchanged-edit retries. Media replacement is unsupported. |
 | `delete`, `delete.for_me`, `forward`, `forward.drop_author` | `messages.delete`, `messages.forward` | Batch deletion and forwarding with complete chat validation before mutation; silent forwarding and author/caption removal. Channel deletion only for me is rejected. Scheduling is unsupported. |
 | `chat.get` | `chats.get` | Reads one ordinary dialog and returns its ID, kind, pin, manual unread mark and archive state. The caller receives the observation in the response. |
-| `group.photo` + `chat.get` | `group.edit_photo`, existing `chats.get` | Source-ready ADR0067 candidate: remove one existing static current photo on a private unlinked ordinary supergroup/forum parent. Omitted path only; rich RPC ACK plus new full dual-empty readback. Awaiting focused review and combined verification; verified native94/API1.7 counts remain unchanged. |
+| `group.photo` + `chat.get` | `group.edit_photo`, existing `chats.get` | Verified native95/API1.7: remove one existing static current photo on a private unlinked ordinary supergroup/forum parent. Omitted path only; rich RPC ACK plus new full dual-empty readback. Verified in46789813386; upload/replacement remain unfinished. |
 | `chat.flags`, `chat.pin`, `chat.mark_unread`, `chat.archive` | `chats.set_flags` | Pins, manual unread marks and archive moves on ordinary dialogs. A single-dialog observation confirms the requested flags. A partial or interrupted write can require a refresh. |
 | `pins.list` | `pins.list` | Bounded newest-first pinned-message search with exact topic and original-run continuation. Short slices retain continuation. Verified in cloud run46313636422. |
 | `pin`, `unpin` | `messages.pin`, `messages.unpin` | Silent and personal private-chat pins, one-message or all-message unpinning, including paged unpin acknowledgements. |
@@ -375,7 +375,7 @@ actual deadline. Their dependency-backed cloud verification is pending.
 
 ## Remaining method groups
 
-The API1.7 registry contains126 methods:124 core-to-plugin methods and two host services. The verified baseline covers94/124 at API1.7 after full cloud run46771803215, including bounded selected join-request list/preview/answer paired with App107/API1.7. The30 methods below remain unimplemented. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
+The API1.7 registry contains126 methods:124 core-to-plugin methods and two host services. The verified baseline covers95/124 at API1.7 after full cloud run46789813386, including original current static group photo removal paired with App109/API1.7. The29 methods below remain unimplemented. Photo upload/replacement remain unfinished within the partially supported group.edit_photo method. Source implementation alone is not verified native or App/UI readiness. Archive extends an existing setter rather than adding another method. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -383,7 +383,7 @@ The API1.7 registry contains126 methods:124 core-to-plugin methods and two host 
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.press_button` |
 | Chat settings and folders | `chats.clear_history`, `chats.leave`, `chats.reorder_pinned`, `folders.set_rules` |
-| Groups and members | `group.create`, `group.join_by_link`, `group.edit_photo` |
+| Groups and members | `group.create`, `group.join_by_link` |
 | Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
 | GIFs and emoji | `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 
@@ -1285,7 +1285,7 @@ closed; full same-source [Verify46771803215](https://github.com/C0fuge/66640debf
 First EN desktop and EN/RU375 form/review captures were inspected once. Real-account
 acceptance remains follow-up.
 
-## Source-ready current group photo removal (ADR0067)
+## Original current group photo removal (verified native95, ADR0067)
 
 [ADR0067](../../docs/adr/0067-original-group-photo-removal.md) adds a bounded
 removal-only implementation on the existing `group.edit_photo` seam. The plugin
@@ -1326,5 +1326,9 @@ Pinned receive/serialization fixture sources cover raw omitted/null/path/extras,
 all static size fields and presence distinctions, complete drift, role provenance,
 empty and contradictory ACKs, full absence readback, both-direction invalidation,
 capacity, original lifetime and actual caller-loss drain. Only AST/source and
-diff checks were performed locally. Focused reciprocal review and the combined
-same-source cloud gate are pending; no verified count is promoted here.
+diff checks were performed locally. Focused Native/App reviews and root UI review
+closed; full same-source [Verify46789813386](https://github.com/C0fuge/66640debf9f91471/actions/runs/46789813386) passed with paired App109/API1.7 and Telegram3592 tests.
+Six first EN/RU desktop/375 form/review captures were inspected once. Photo dialogs
+use an always-visible portal across responsive layout; capacity invalidation
+cancels the exact review revision without renewing the proof. Upload/replacement
+remain unfinished; no real-account action was performed.

@@ -84,6 +84,7 @@
         "group.invite_link",
         "group.edit",
         "group.photo",
+        "group.photo.upload",
         "group.permissions",
         "group.slow_mode",
         "members",
@@ -254,9 +255,11 @@
       "properties": { "keys": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true } },
       "additionalProperties": true
     },
+    "GroupPhotoUploadParams": {"type": "object", "required": ["source", "image", "max_bytes"], "properties": {"source": {"type": "string", "const": "host_bytes_v1"}, "image": {"type": "string", "const": "png_rgb8_square_v1"}, "max_bytes": {"type": "integer", "const": 1048576}}, "additionalProperties": false},
     "Capabilities": {
       "type": "object",
       "properties": {
+        "group.photo.upload": { "oneOf": [{ "const": false }, { "$ref": "#/$defs/GroupPhotoUploadParams" }] },
         "join_requests.preview": { "type": "boolean", "description": "API1.7 pure selected-pair preview; also requires join_requests. No answer authority." },
         "members.admin.preview": { "type": "boolean", "description": "API1.6 pure pair preview; also requires members and members.admin. No mutation authority." },
         "members.ban.preview": { "type": "boolean", "description": "API1.5 pure pair preview; also requires members and members.ban. No mutation authority." },

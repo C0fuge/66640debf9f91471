@@ -31,6 +31,6 @@ fn real_existing_result_and_event_wrappers_keep_unknown_share_state() {
 }
 #[test]
 fn additive_minor_keeps_major_compatibility_and_a_separate_matching_promise() {
-    assert_eq!(API_VERSION,"1.7.0");for old in ["1.0.0","1.1.0","1.2.0","1.3.0"] {assert!(versions_compatible(API_VERSION,old));assert!(versions_compatible(old,API_VERSION));}assert!(!versions_compatible(API_VERSION,"2.0.0"));
+    assert_eq!(API_VERSION,"1.8.0");for old in ["1.0.0","1.1.0","1.2.0","1.3.0"] {assert!(versions_compatible(API_VERSION,old));assert!(versions_compatible(old,API_VERSION));}assert!(!versions_compatible(API_VERSION,"2.0.0"));
     let mut caps=Capabilities::new();caps.enable("folders");assert!(!caps.has("folders.matching"));caps.enable("folders.matching");assert!(caps.has("folders.matching"));assert!(caps.unknown_keys().next().is_none());
 }

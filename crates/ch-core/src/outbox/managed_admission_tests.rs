@@ -1216,7 +1216,7 @@ async fn actual_other_owner_claim_invalidates_final_delete_epoch_but_not_folder_
     for dir in [&uploads,&stage] {std::fs::set_permissions(dir,std::fs::Permissions::from_mode(0o700)).unwrap();}
     let bytes=stage.join("bytes");std::fs::write(&bytes,b"synthetic bytes").unwrap();
     std::fs::set_permissions(&bytes,std::fs::Permissions::from_mode(0o400)).unwrap();
-    let manifest=Manifest {version:1,stage_id:id.into(),client_id:"44444444444444444444444444444444".into(),
+    let manifest=Manifest {purpose:None,image:None,version:1,stage_id:id.into(),client_id:"44444444444444444444444444444444".into(),
         scope:Scope {account:"other".into(),plugin:"fixture".into(),account_created:other.created_at,
             chat:"chat".into(),topic:None},created:1,name:"other.bin".into(),size:15,format:Format::Other,
         fingerprint:Fingerprint::from(std::fs::metadata(&bytes).unwrap()),

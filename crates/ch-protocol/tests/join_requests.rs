@@ -79,7 +79,7 @@ fn preview_rejects_extras_wrong_scalars_unknown_literals_and_non_timestamps() {
 
 #[test]
 fn additive_optional_entry_keeps_major_compatibility_and_frozen_list_answer() {
-    assert_eq!(API_VERSION, "1.7.0");
+    assert_eq!(API_VERSION, "1.8.0");
     for old in ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0"] {
         assert!(versions_compatible(API_VERSION, old));
         assert!(versions_compatible(old, API_VERSION));
@@ -89,9 +89,9 @@ fn additive_optional_entry_keeps_major_compatibility_and_frozen_list_answer() {
     assert_eq!(preview.capability, Some("join_requests.preview"));
     assert_eq!(preview.timeout_seconds, 60);
     assert_eq!(preview.direction, CallDirection::CoreToPlugin);
-    assert_eq!(METHODS.len(), 126);
-    assert_eq!(METHODS.iter().filter(|m| m.direction == CallDirection::CoreToPlugin).count(), 124);
-    assert_eq!(METHODS.iter().filter(|m| m.direction == CallDirection::PluginToCore).count(), 2);
+    assert_eq!(METHODS.len(), 128);
+    assert_eq!(METHODS.iter().filter(|m| m.direction == CallDirection::CoreToPlugin).count(), 125);
+    assert_eq!(METHODS.iter().filter(|m| m.direction == CallDirection::PluginToCore).count(), 3);
     let mut caps = Capabilities::new();
     caps.enable("join_requests.preview");
     assert!(!caps.has("join_requests"));

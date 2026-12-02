@@ -33,7 +33,7 @@ fn stage_at(data: &Path, account: &str, stage: &str, client: &str, phase: Phase)
     let bytes = directory.join("bytes");
     fs::write(&bytes, b"private").unwrap();
     fs::set_permissions(&bytes, fs::Permissions::from_mode(0o400)).unwrap();
-    let manifest = Manifest { version: 1, stage_id: stage.into(), client_id: client.into(),
+    let manifest = Manifest { purpose:None,image:None, version: 1, stage_id: stage.into(), client_id: client.into(),
         scope: Scope { account: account.into(), plugin: "fixture".into(), account_created: 1,
             chat: "chat".into(), topic: None }, created: 1, name: "synthetic.bin".into(), size: 7,
         format: Format::Other, fingerprint: Fingerprint::from(fs::metadata(&bytes).unwrap()),

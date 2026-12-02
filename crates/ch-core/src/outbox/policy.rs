@@ -91,7 +91,8 @@ pub fn classify(
         | HostError::AccountBusy(..) => Verdict::PauseUntilOnline,
         HostError::Io(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => retry(policy),
         HostError::Io(_) | HostError::ShuttingDown => unknown_or_retry(policy, kind, attempts),
-        HostError::Json(_)
+        HostError::PhotoSettled(_)
+        | HostError::Json(_)
         | HostError::InvalidMethod(..)
         | HostError::SingleAccount(_)
         | HostError::AccountAlreadyStarted(_) => Verdict::Permanent,

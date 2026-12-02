@@ -4,18 +4,30 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `a3e3339`, public
-`fa4aabd1d55bd08399717901ee97049557002493`,
-[Verify46771803215](https://github.com/C0fuge/66640debf9f91471/actions/runs/46771803215).
+Latest verified production source: `ccf1f48`, public
+`8178685bfb0f90ea7d8d925466dc0ee2b210b784`,
+[Verify46789813386](https://github.com/C0fuge/66640debf9f91471/actions/runs/46789813386).
 Both required jobs passed compact evidence checks, including regular mode755
-ELF64 binaries: contact-hub 107405480 bytes and ch 22212960 bytes. All 929
+ELF64 binaries: contact-hub 108148064 bytes and ch 22212960 bytes. All 940
 committed build sources, modes and inventory matched the staged merge before
-promotion status documentation updates. UI520 / SDK371 / fake9 / MAX278 /
-Telegram3299 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
-native WebKit gates passed. First new EN desktop and EN/RU375 request form/review
-captures were inspected once; literal whitespace wrapping passed strict geometry.
+promotion status documentation updates. UI534 / SDK371 / fake9 / MAX278 /
+Telegram3592 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
+native WebKit gates passed. Six first EN/RU desktop/375 photo form/review captures
+were inspected once; later changes affected review cancellation and focus only.
 
-App107/nativeTelegram94/124 (30 pending), API1.7/schema15 adds bounded aggregate
+App109/nativeTelegram95/124 (29 pending), API1.7/schema15 adds explicit removal
+of one current static group photo in a whole private unlinked ordinary supergroup/
+forum parent. Existing fresh chats.get supplies minimal present/absent/unavailable
+state; original complete received photo/self/group/rights/settings facts stay
+private. The original sixty-second proof, ninth-family shared capacity and actual
+job lifetime cover one raw removal, strict rich RPC acknowledgement and genuinely
+new dual-empty readback. Missing/failed self subreads never imply absence. Unknown
+effects remain nonretryable; there is no server CAS or sole-causation guarantee.
+Native modal reviews remain visible across mobile resize; full unresolved history
+cancels the captured review without renewing its deadline or evicting receipts.
+Photo upload/replacement and real-account behavior remain unverified/unfinished.
+
+The previously verified App107/nativeTelegram94/124 (30 pending), API1.7/schema15 adds bounded aggregate
 join-request paging, a pure selected-pair preview and one explicitly reviewed
 approve/decline answer for an existing current-actor-owned permanent request-gated
 invite in a whole private unlinked ordinary supergroup/forum parent. Original

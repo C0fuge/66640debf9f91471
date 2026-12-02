@@ -35,14 +35,15 @@ impl VerifiedStageBinding {
         Ok(LiveStageClaim { proof: self, used: false })
     }
 
-    fn publish_phase(&mut self, next: Manifest, sync: impl Fn(&File, bool) -> io::Result<()>) -> Result<()> {
+    pub(super) fn publish_phase(&mut self, next: Manifest, sync: impl Fn(&File, bool) -> io::Result<()>) -> Result<()> {
         next.check()?;
         check_layout(&self.dir)?;
         let (current, previous) = read_manifest_file(&self.dir)?;
         if current != self.manifest { return Err(Error::StageChanged); }
         let previous=super::phase_metadata::PhaseMetadata::capture(self,previous,current.clone())?;
         let claiming = match (&current.phase, &next.phase) {
-            (Phase::Ready, Phase::Claimed(_)) => true,
+            (Phase::Ready, Phase::Claimed(_)) | (Phase::Ready, Phase::PhotoClaimed(_)) => true,
+            (Phase::PhotoClaimed(old), Phase::PhotoConsumed(new)) if old == new => false,
             (Phase::Claimed(old), Phase::Consumed(new)) if old == new => false,
             _ => return Err(Error::Integrity),
         };
@@ -193,7 +194,7 @@ mod tests {
             let bytes = stage.join("bytes");
             std::fs::write(&bytes, content).unwrap();
             std::fs::set_permissions(&bytes, std::fs::Permissions::from_mode(0o400)).unwrap();
-            let manifest = Manifest {
+            let manifest = Manifest { purpose:None,image:None,
                 version:1,stage_id:STAGE.into(),client_id:CLIENT.into(),
                 scope:Scope { account:"owner".into(),plugin:"fixture".into(),account_created:owner.created_at,
                     chat:"chat".into(),topic:Some("topic".into()) },

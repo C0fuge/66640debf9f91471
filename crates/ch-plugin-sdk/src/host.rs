@@ -36,7 +36,10 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-type Pending = oneshot::Sender<Result<Value, PluginError>>;
+pub(crate) struct Pending {
+    method: String,
+    sender: oneshot::Sender<Result<Value, PluginError>>,
+}
 
 /// State shared by every handle of one plugin process.
 pub(crate) struct Shared {
@@ -137,12 +140,19 @@ impl Shared {
     /// Send a request to the core and wait for its answer (or the timeout, then cancel it).
     async fn call(
         &self,
+        method: &str,
         frame: impl FnOnce(RequestId) -> Result<(), EmitError>,
         timeout: Duration,
     ) -> Result<Value, EmitError> {
         let id = self.new_id();
         let (tx, rx) = oneshot::channel();
-        lock(&self.pending).insert(id.clone(), tx);
+        lock(&self.pending).insert(
+            id.clone(),
+            Pending {
+                method: method.to_owned(),
+                sender: tx,
+            },
+        );
         if self.gone.load(Ordering::SeqCst) {
             lock(&self.pending).remove(&id);
             return Err(EmitError::Closed);
@@ -165,10 +175,16 @@ impl Shared {
         }
     }
 
+    pub(crate) fn expects_photo_source(&self, id: &RequestId) -> bool {
+        lock(&self.pending)
+            .get(id)
+            .is_some_and(|p| p.method == "sources.group_photo" && !p.sender.is_closed())
+    }
+
     pub(crate) fn complete(&self, id: &RequestId, result: Result<Value, PluginError>) {
         match lock(&self.pending).remove(id) {
-            Some(tx) => {
-                let _ = tx.send(result);
+            Some(pending) => {
+                let _ = pending.sender.send(result);
             }
             None => tracing::debug!("response for unknown request id {id}"),
         }
@@ -341,6 +357,7 @@ impl Host {
         let shared = &self.0;
         shared
             .call(
+                event.name(),
                 |id| shared.emit(&event, Some(id)),
                 Duration::from_secs(DEFAULT_TIMEOUT_SECONDS.into()),
             )
@@ -356,11 +373,20 @@ impl Host {
         method: &str,
         params: &P,
     ) -> Result<R, EmitError> {
+        // Typed serializers can reject invalid new-contract fields themselves.
+        // Convert that rejection into an SDK error before encode's frozen infallible
+        // message serializer. encode separately checks the actual outgoing bytes.
+        if method == "sources.group_photo" {
+            serde_json::to_string(params).map_err(|_| {
+                EmitError::Rejected(error::invalid_params("params", "invalid photo params"))
+            })?;
+        }
         let timeout =
             ch_protocol::method(method).map_or(DEFAULT_TIMEOUT_SECONDS, |m| m.timeout_seconds);
         let shared = &self.0;
         let v = shared
             .call(
+                method,
                 |id| shared.send(&Request::new(id, method, params)),
                 Duration::from_secs(timeout.into()),
             )

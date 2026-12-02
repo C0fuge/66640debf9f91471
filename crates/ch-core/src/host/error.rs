@@ -13,6 +13,10 @@ pub enum HostError {
     /// capability or gated parameter).
     #[error("plugin error {}: {}", .0.code().as_str(), .0.message)]
     Rpc(Box<ErrorObject>),
+    /// Genuine correlated photo error after original Native and callback settlement.
+    /// Locally synthesized timeout/cancel/malformed errors never use this variant.
+    #[error("settled photo error: {0}")]
+    PhotoSettled(Box<ErrorObject>),
     /// No plugin with this id was discovered.
     #[error("unknown plugin {0:?}")]
     UnknownPlugin(String),
@@ -63,7 +67,7 @@ impl HostError {
     /// The wire error code, when this is a wire error.
     pub fn error_code(&self) -> Option<ErrorCode> {
         match self {
-            Self::Rpc(e) => Some(e.code()),
+            Self::Rpc(e) | Self::PhotoSettled(e) => Some(e.code()),
             _ => None,
         }
     }

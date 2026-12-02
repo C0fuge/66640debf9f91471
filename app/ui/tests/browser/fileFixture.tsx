@@ -1,3 +1,4 @@
+import { noPhotoUpload } from "./noPhotoUpload";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
@@ -25,6 +26,7 @@ function chat(accountId: string): ChatSummary {
 }
 const unused = async () => { throw { code: "unsupported" }; };
 const client: CoreClient = {
+  ...noPhotoUpload,
   readGroupPhoto: async () => { throw Error("Unexpected photo read"); },
   removeGroupPhoto: async () => { throw Error("Unexpected photo removal"); },
   readGroupInviteChoices: async () => { throw Error("Unexpected member invite choices"); },

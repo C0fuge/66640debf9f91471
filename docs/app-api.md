@@ -1696,3 +1696,92 @@ refusals consume authority. No DB/cache/event/contact updates, synthetic success
 automatic refresh, replay, invitation or compensation occur. Both transports
 mark this setter nonreplayable and require its literal null result, preserving
 the invitation and invite-link object decoders. Database schema remains15.
+
+## Original group photo selection, upload and replacement (ADR0068)
+
+The existing six-field photo read DTO and omitted-path removal remain unchanged.
+The upload surface adds these seven closed operations. Every listed field is
+required, including literal null metadata and `thread.topicId:null`:
+
+```ts
+type PhotoSelection={selection:string;thread:Thread;state:
+  "choosing"|"copying"|"ready"|"cancelled"|"failed"|"claimed"|"consumed";
+  name:string|null;size:number|null;width:number|null;height:number|null;
+  error:string|null};
+startGroupPhotoSelection({thread:Thread,requestKey:string}):Promise<PhotoSelection>;
+getGroupPhotoSelection({thread:Thread,requestKey:string}):Promise<PhotoSelection|null>;
+cancelGroupPhotoSelection({thread:Thread,selection:string}):Promise<PhotoSelection>;
+discardGroupPhotoSelection({thread:Thread,selection:string}):Promise<PhotoSelection>;
+readGroupPhotoSelection({thread:Thread,selection:string,offset:number,length:number}):
+  Promise<{selection:string;offset:number;total:number;bytesBase64:string;eof:boolean}>;
+previewGroupPhotoUpload({thread:Thread,selection:string}):Promise<{
+  thread:Thread;selection:string;context:string;title:string;kind:"supergroup";
+  current:"present"|"absent";operation:"replace"|"set";name:string;
+  size:number;width:number;height:number}>;
+uploadGroupPhoto({thread:Thread,selection:string,context:string}):Promise<null>;
+```
+
+Selection and App context are independent random128-bit lowercase32hex tokens.
+The receipt-first request key is bounded to128 safe ASCII bytes. Repeating it
+reads its original current-session receipt; it never reopens a chooser. Only an
+explicit Choose image starts the existing singleton chooser. Recovery and
+cancellation stay bound to the original thread, receipt and phase. A reconstructed
+or foreign session cannot create positive selection authority.
+
+The initial subset is static opaque square RGB8 PNG, 160..1024 pixels per side,
+1..1048576 bytes. Names are original sanitized nonblank UTF-8 basenames<=255bytes;
+errors are static ASCII machine codes<=64bytes. Unknown error codes display a
+generic failure. Ready/claimed/consumed carry full valid image metadata. The
+selection result is<=64KiB and preview<=128KiB. No path, digest, native source
+context or byte payload is part of these DTOs, except the dedicated display read.
+
+Display reads are strict integral ranges: length1..65536, offset>=0,
+offset+length<=the original size, total1..1048576. The result must echo the exact
+selection and offset, canonical padded standard base64 of exactly `length` bytes,
+and exact EOF. The result is<=128KiB. The renderer assembles at most1MiB and fully
+decodes the original local Blob before enabling Review; no crop, browser
+reencoding, remote image or path reopening is involved. Closing or changing the
+image revokes its object URL. Harmless retained local drafts can be decoded again
+on remount without reading a source or renewing a preview automatically.
+
+Upload controls require genuine methods from one adapter wrapper bundle,
+negotiated major1/minor>=8, the existing literal `chat.get`/`group.photo` gates,
+and exactly this closed upload capability value:
+
+```json
+{"source":"host_bytes_v1","image":"png_rgb8_square_v1","max_bytes":1048576}
+```
+
+Core/App still authoritatively verify the original actual Host/plugin handshake,
+source ownership and method admission. API1.7 peers retain supported removal and
+read-only observations. Choosing only stages/displays an image. Separate Review
+performs the pure original preview, then a Cancel-first immutable named modal
+submits exactly Set photo or Replace current photo. Telegram may process the
+image. Source, owner, support, capacity or original deadline changes revoke the
+review; no refresh, chooser, preview or mutation is automatic.
+
+The upload deadline is fixed600000ms from original preview admission before any
+bridge await. It never renews at display, review, submit or progress; removal
+keeps its original60000ms. Photo upload and removal use the same ninth family and
+combined64 safe receipt history. Pending/unknown receipts retain original labels
+through panel remount, navigation, reconnect and caller loss and are never
+evicted or retried. A separate deliberate new-action acknowledgement and fresh
+preview are required after unknown. Selected private copies share the existing
+retained16 limit with file attachments; completed upload copies remain retained.
+
+Both transports require literal `null` upload success. Malformed/missing/lost
+possible-dispatch results are unknown and nonretryable. A genuine correlated App
+error may additionally expose only this normalized closed detail, with outer
+`retrySafe:false` and no `outcomeUnknown:true`:
+
+```ts
+groupPhotoUpload:{version:1;phase:"before_remote"|"upload_only";
+  finalDispatched:false;retrySafe:false}
+```
+
+Only exact validated detail can grant a pre-final notice; upload_only warns that
+temporary uploaded bytes may remain. Missing, invalid or contradictory detail
+grants no pre-final certainty. Existing genuine definite final denials remain
+refusals; possible-dispatch errors stay unknown. Neither outcome grants source
+release, replay, proof renewal or a composer/outbox operation. This source
+contract does not promote verified counts or claim runtime acceptance.

@@ -75,6 +75,8 @@ pub(crate) fn encode<T: Serialize>(msg: &T) -> Result<Vec<u8>, EmitError> {
     if v.len() > MAX_FRAME_BYTES {
         return Err(EmitError::FrameTooLarge(v.len()));
     }
+    check_photo_frame(&v, "sources.group_photo", |_| false)
+        .map_err(|failure| EmitError::Rejected(failure.error))?;
     Ok(v)
 }
 
@@ -140,4 +142,133 @@ pub(crate) fn stdin_reader() -> impl AsyncRead + Unpin + Send + 'static {
         })
         .expect("spawn stdin thread");
     rx
+}
+
+// Borrow original values: no generic Value has discarded duplicate fields or raw
+// whitespace yet. The frame reader bounds this pass to MAX_FRAME_BYTES.
+struct RawMembers<'a>(Vec<(String, &'a serde_json::value::RawValue)>);
+
+impl<'de> serde::Deserialize<'de> for RawMembers<'de> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct MembersVisitor;
+        impl<'de> serde::de::Visitor<'de> for MembersVisitor {
+            type Value = RawMembers<'de>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON-RPC object")
+            }
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> Result<Self::Value, M::Error> {
+                let mut fields = Vec::new();
+                while let Some(field) = map.next_entry()? {
+                    fields.push(field);
+                }
+                Ok(RawMembers(fields))
+            }
+        }
+        d.deserialize_map(MembersVisitor)
+    }
+}
+
+pub(crate) struct PhotoFailure {
+    pub(crate) id: Option<ch_protocol::RequestId>,
+    pub(crate) response: bool,
+    pub(crate) error: crate::error::PluginError,
+}
+
+/// Check only the named new photo request or a live source callback response.
+/// Errors on unrelated frames are left to the existing generic decoder.
+pub(crate) fn check_photo_frame(
+    frame: &[u8],
+    request_method: &str,
+    expects_source: impl Fn(&ch_protocol::RequestId) -> bool,
+) -> Result<(), PhotoFailure> {
+    use ch_protocol::group_photo::{
+        GroupPreviewPhotoParams, SourcesGroupPhotoParams, decode_source_result,
+    };
+    let Ok(fields) = serde_json::from_slice::<RawMembers<'_>>(frame) else {
+        return Ok(());
+    };
+    let methods: Vec<_> = fields.0.iter().filter(|(k, _)| k == "method").collect();
+    let request = methods
+        .iter()
+        .any(|(_, v)| serde_json::from_str::<String>(v.get()).is_ok_and(|m| m == request_method));
+    let ids: Vec<_> = fields
+        .0
+        .iter()
+        .filter(|(k, _)| k == "id")
+        .filter_map(|(_, v)| serde_json::from_str::<ch_protocol::RequestId>(v.get()).ok())
+        .collect();
+    let correlated = ids.iter().find(|id| expects_source(id));
+    // Independent inbound request IDs may overlap pending callback IDs. Preserve
+    // those requests, but never let a method member disguise a correlated result.
+    let has_result = fields.0.iter().any(|(key, _)| key == "result");
+    if !request && (correlated.is_none() || (!methods.is_empty() && !has_result)) {
+        return Ok(());
+    }
+    let id = if request { ids.last() } else { correlated }.cloned();
+    let invalid = || PhotoFailure {
+        id: id.clone(),
+        response: !request,
+        error: if request {
+            crate::error::invalid_params("params", "invalid raw photo params")
+        } else {
+            crate::error::internal("invalid raw photo result")
+        },
+    };
+    let mut keys = std::collections::HashSet::new();
+    if fields.0.iter().any(|(key, _)| !keys.insert(key)) {
+        return Err(invalid());
+    }
+    if !request && fields.0.iter().any(|(key, _)| key == "error") {
+        return Ok(()); // Existing error policy remains unchanged.
+    }
+    let expected: &[&str] = if request {
+        &["jsonrpc", "id", "method", "params"]
+    } else {
+        &["jsonrpc", "id", "result"]
+    };
+    if fields.0.len() != expected.len()
+        || fields
+            .0
+            .iter()
+            .any(|(key, _)| !expected.contains(&key.as_str()))
+        || !fields.0.iter().any(|(key, value)| {
+            key == "jsonrpc"
+                && serde_json::from_str::<String>(value.get()).is_ok_and(|v| v == "2.0")
+        })
+        || (request && !matches!(id.as_ref(), Some(ch_protocol::RequestId::Number(n)) if *n > 0))
+    {
+        return Err(invalid());
+    }
+    let key = if request { "params" } else { "result" };
+    let raw = fields
+        .0
+        .iter()
+        .find(|(k, _)| k == key)
+        .ok_or_else(invalid)?
+        .1
+        .get();
+    // RawValue borrows a subslice of frame. Include surrounding JSON whitespace,
+    // which serde skips, so padding cannot evade the actual result byte budget.
+    let mut start = raw.as_ptr() as usize - frame.as_ptr() as usize;
+    let mut end = start + raw.len();
+    while start > 0 && frame[start - 1].is_ascii_whitespace() {
+        start -= 1;
+    }
+    while end < frame.len() && frame[end].is_ascii_whitespace() {
+        end += 1;
+    }
+    let raw = std::str::from_utf8(&frame[start..end]).map_err(|_| invalid())?;
+    let valid = if request {
+        if request_method == "sources.group_photo" {
+            serde_json::from_str::<SourcesGroupPhotoParams>(raw).map(drop)
+        } else {
+            serde_json::from_str::<GroupPreviewPhotoParams>(raw).map(drop)
+        }
+    } else {
+        decode_source_result(raw).map(drop)
+    };
+    valid.map_err(|_| invalid())
 }

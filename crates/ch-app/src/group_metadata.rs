@@ -26,7 +26,7 @@ impl Observation {
     }
 }
 #[derive(Clone)]
-pub(super) struct Original {pub(super) target:Arc<Target>,me:Contact,handshake:String,requires_chat_get:bool}
+pub(crate) struct Original {pub(crate) target:Arc<Target>,me:Contact,handshake:String,requires_chat_get:bool}
 impl Original {
     pub(super) fn capture(core:&Core,target:Arc<Target>)->Result<Self> {
         Self::capture_with_chat_get(core,target,true)
@@ -44,7 +44,7 @@ impl Original {
         Self::capture_with_chat_get(core,target,false)
     }
     // Photo support is checked strictly and can project an unavailable read on older runs.
-    pub(super) fn capture_group_photo(core:&Core,target:Arc<Target>)->Result<Self> {
+    pub(crate) fn capture_group_photo(core:&Core,target:Arc<Target>)->Result<Self> {
         Self::capture_with_chat_get(core,target,false)
     }
     fn capture_with_chat_get(core:&Core,target:Arc<Target>,requires_chat_get:bool)->Result<Self> {
@@ -54,7 +54,7 @@ impl Original {
         let value=Self {target,me,handshake,requires_chat_get};value.live(core)?;Ok(value)
     }
     pub(super) fn self_id(&self)->&str {&self.me.id}
-    pub(super) fn live(&self,core:&Core)->Result<()> {
+    pub(crate) fn live(&self,core:&Core)->Result<()> {
         self.target.live(core)?;
         let row=core.host().account(&self.target.owner.plugin_id,&self.target.owner.account_id).ok_or(Failure::Unavailable)?;
         if row.phase!=AccountPhase::Running||row.state!=AccountState::Connected||row.reconnecting||row.me.as_ref()!=Some(&self.me) {return Err(Failure::Conflict);}

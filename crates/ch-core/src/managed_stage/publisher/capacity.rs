@@ -59,11 +59,13 @@ impl StagePublisher {
                         params![source,m.stage_id,m.client_id,m.scope.account,m.scope.plugin,m.scope.account_created,
                             identity.path().to_str(),m.scope.chat,m.scope.topic],|r|r.get(0)).optional().map_err(|_|Error::Storage)?.flatten();
                     let values:serde_json::Value=serde_json::from_str(&raw.ok_or(Error::Busy)?).map_err(|_|Error::Busy)?;
+                    let source_id=source;
                     let source=StageIdentity::from_persisted_json(values[0].as_str().ok_or(Error::Busy)?).map_err(|_|Error::Busy)?;
                     if PublicationIdentity::from_source(&source).map_err(|_|Error::Busy)?!=identity {return Err(Error::Busy);}
-                    let request=serde_json::to_value(source.request().map_err(|_|Error::Busy)?).map_err(|_|Error::Busy)?;
-                    let intent:serde_json::Value=serde_json::from_str(values[1].as_str().ok_or(Error::Busy)?).map_err(|_|Error::Busy)?;
-                    if request["params"]!=intent {return Err(Error::Busy);}
+                    source.check_source_intent(values[1].as_str().ok_or(Error::Busy)?).map_err(|_|Error::Busy)?;
+                    if source.manifest().is_group_photo() {
+                        super::super::photo::check_retained_source(tx,&source,source_id)?;
+                    }
                 } else if !values[7].is_null() {return Err(Error::Busy);}
             }
             issuer.check_in(tx,&observed).map_err(|_|Error::TargetChanged)?;

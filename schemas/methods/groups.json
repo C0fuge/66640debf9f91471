@@ -337,6 +337,250 @@
       },
       "additionalProperties": true
     },
-    "join_requests.answer.result": { "$ref": "../common.json#/$defs/Empty" }
+    "join_requests.answer.result": { "$ref": "../common.json#/$defs/Empty" },
+    "GroupPhotoSource": {
+      "type": "object",
+      "required": [
+        "size",
+        "sha256",
+        "format",
+        "width",
+        "height"
+      ],
+      "properties": {
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "format": {
+          "type": "string",
+          "const": "png_rgb8_square_v1"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 160,
+          "maximum": 1024
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 160,
+          "maximum": 1024
+        }
+      },
+      "additionalProperties": false,
+      "description": "Exact bounded source descriptor; width must equal height (also checked by the typed codecs).",
+      "x-group-photo-validation": true
+    },
+    "group.preview_photo.params": {
+      "type": "object",
+      "required": [
+        "account_id",
+        "chat_id",
+        "path"
+      ],
+      "properties": {
+        "account_id": {
+          "$ref": "../common.json#/$defs/AccountId"
+        },
+        "chat_id": {
+          "$ref": "../common.json#/$defs/Id"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^[^\u0000]+$",
+          "x-max-utf8-bytes": 4096
+        }
+      },
+      "additionalProperties": false,
+      "x-group-photo-validation": true
+    },
+    "group.preview_photo.result": {
+      "type": "object",
+      "required": [
+        "context",
+        "title",
+        "kind",
+        "current",
+        "operation",
+        "source"
+      ],
+      "properties": {
+        "context": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "minLength": 32,
+          "maxLength": 32
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32768,
+          "pattern": "^[^\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]*\\S[^\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]*$",
+          "x-max-utf8-bytes": 32768,
+          "not": {
+            "pattern": "[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+          }
+        },
+        "kind": {
+          "type": "string",
+          "const": "supergroup"
+        },
+        "current": {
+          "type": "string",
+          "enum": [
+            "present",
+            "absent"
+          ]
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "replace",
+            "set"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/GroupPhotoSource"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "current": {
+                "const": "present"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "operation": {
+                "const": "replace"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "operation": {
+                "const": "set"
+              }
+            }
+          }
+        }
+      ],
+      "x-group-photo-validation": true,
+      "x-max-json-bytes": 131072
+    },
+    "sources.group_photo.params": {
+      "type": "object",
+      "required": [
+        "account_id",
+        "parent_request_id"
+      ],
+      "properties": {
+        "account_id": {
+          "$ref": "../common.json#/$defs/AccountId"
+        },
+        "parent_request_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        }
+      },
+      "additionalProperties": false,
+      "x-group-photo-validation": true
+    },
+    "sources.group_photo.result": {
+      "type": "object",
+      "required": [
+        "path",
+        "source",
+        "review_context",
+        "bytes_base64",
+        "remaining_ms"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^[^\u0000]+$",
+          "x-max-utf8-bytes": 4096
+        },
+        "source": {
+          "$ref": "#/$defs/GroupPhotoSource"
+        },
+        "review_context": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "minLength": 32,
+              "maxLength": 32
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-wire-preserve-null": true
+        },
+        "bytes_base64": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 1398104,
+              "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+              "not": {
+                "pattern": "[^A-Za-z0-9+/=]"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-wire-preserve-null": true
+        },
+        "remaining_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 600000
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "review_context": {
+              "type": "null"
+            },
+            "bytes_base64": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "review_context": {
+              "type": "string"
+            },
+            "bytes_base64": {
+              "type": "string"
+            }
+          }
+        }
+      ],
+      "x-group-photo-validation": true,
+      "x-max-json-bytes": 1572864
+    }
   }
 }

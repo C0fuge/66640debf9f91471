@@ -54,6 +54,7 @@ fn read(file:&File)->Result<Manifest> {
     let manifest:Manifest=serde_json::from_slice(&bytes).map_err(|_|Error::Integrity)?;manifest.check()?;Ok(manifest)
 }
 impl OwnedPhaseClose {
+    pub(super) fn is_group_photo(&self)->bool {self.before.is_group_photo()}
     pub(super) fn metadata(&self)->fd::Identity {self.metadata}
     pub(super) fn namespace(&self)->&[fd::Identity;5] {&self.namespace}
     pub(super) fn stage(&self)->&str {&self.before.stage_id}

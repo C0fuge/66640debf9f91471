@@ -1,4 +1,4 @@
-//! Rust SDK for Contact Hub plugins (plugin API v1.7.0, `docs/plugin-api.md`).
+//! Rust SDK for Contact Hub plugins (plugin API v1.8.0, `docs/plugin-api.md`).
 //!
 //! A plugin is a child process speaking NDJSON JSON-RPC 2.0 on stdio. This crate does the
 //! protocol work so the author only writes platform code:
@@ -45,6 +45,15 @@
 //! both exact boolean `join_requests` keys and the original connected running account.
 //! Frozen list/answer DTOs, old capability meanings and API1.6 features stay unchanged.
 //! No native/App/UI feature or verified support count is enabled by this foundation.
+//!
+//! API1.8 adds only the closed `group.preview_photo`/`sources.group_photo` contracts,
+//! exact `group.photo.upload` parameter object and optional narrow pre-final error
+//! detail. [`ch_protocol::group_photo`] supplies pure raw/typed validators and
+//! parent-fact comparison helpers, with required explicit source nulls in nested
+//! serialization. No Core source service, permit, IO, automatic callback, Native
+//! advertisement, App/UI upload or verified support count is enabled. Actual
+//! host/plugin major1/minor>=8 and original runtime ownership must gate activation.
+//! Frozen API1.7 removal and unrelated DTO/error codecs remain unchanged.
 //!
 //! Runtime: tokio (ADR 0001). See `examples/echo.rs` for a complete minimal plugin.
 

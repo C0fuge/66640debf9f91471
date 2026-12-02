@@ -142,8 +142,8 @@ impl Scan {
         valid &= if bytes { byte_fingerprint.as_ref() == Some(&manifest.fingerprint) }
             else { manifest.phase == Phase::Discarded };
         let kind = match &manifest.phase {
-            Phase::Ready => StageKind::Ready, Phase::Claimed(_) => StageKind::Claimed,
-            Phase::Consumed(_) => StageKind::Consumed, Phase::Discarded => StageKind::Discarded,
+            Phase::Ready => StageKind::Ready, Phase::Claimed(_)|Phase::PhotoClaimed(_) => StageKind::Claimed,
+            Phase::Consumed(_)|Phase::PhotoConsumed(_) => StageKind::Consumed, Phase::Discarded => StageKind::Discarded,
         };
         if valid && bytes {
             self.charges.push(super::quota::PhysicalCharge {

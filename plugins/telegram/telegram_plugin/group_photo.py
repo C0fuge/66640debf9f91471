@@ -70,13 +70,20 @@ def revoke(work):
 
 def raw_params(raw):
     # Called by the plugin BEFORE the generated optional-default decoder.
-    if type(raw) is not dict or set(raw) != {"account_id", "chat_id"}:
-        raise rpc.InvalidParams("Only an omitted path can remove a group photo.")
+    if type(raw) is not dict or set(raw) not in ({"account_id", "chat_id"}, {"account_id", "chat_id", "path"}):
+        raise rpc.InvalidParams("Invalid original group photo parameters.")
     if type(raw["account_id"]) is not str or not raw["account_id"]:
         raise rpc.InvalidParams(field="account_id")
     if type(raw["chat_id"]) is not str:
         raise rpc.InvalidParams(field="chat_id")
     identifier(raw["chat_id"], "chat_id", peer=True)
+    if "path" in raw:
+        from contact_hub_sdk.group_photo import validate_wire
+        from contact_hub_sdk.wire import DecodeError
+        try:
+            validate_wire("GroupPreviewPhotoParams", raw)
+        except DecodeError:
+            raise rpc.InvalidParams(field="path") from None
 
 
 @dataclass(frozen=True)
@@ -93,6 +100,9 @@ def validate(p):
     raw_params(raw)
     if any(type(getattr(p, key, None)) is not str or getattr(p, key) != raw[key] for key in raw):
         raise rpc.InvalidParams()
+    if "path" in raw:
+        from .group_photo_upload import Params as UploadParams
+        return UploadParams(raw["account_id"], raw["chat_id"], raw["path"])
     return Params(raw["account_id"], raw["chat_id"])
 
 
@@ -256,7 +266,7 @@ async def fresh(guard, p):
     return await finish(guard, captured[0])
 
 
-def ack(reply, original):
+def ack(reply, original, *, upload=False):
     if type(reply) not in (tl.Updates, tl.UpdatesCombined):
         raise meta.fail()
     shape(reply, type(reply), {"updates", "users", "chats", "date", "seq"} | ({"seq_start"} if type(reply) is tl.UpdatesCombined else set()))
@@ -269,8 +279,14 @@ def ack(reply, original):
     # Validate actual pinned constructors, distinct identities and optional
     # complete target rows against original counterparts, excluding only photo.
     groups.auxiliary(reply, original.base)
+    evidence = []
     for row in reply.chats:
-        shape(row.photo, tl.ChatPhotoEmpty, ())
+        if upload:
+            from .group_photo_upload import compact_photo
+            facts = compact_photo(row.photo)
+            evidence.append((facts[1], facts[2], facts, None))
+        else:
+            shape(row.photo, tl.ChatPhotoEmpty, ())
         usernames = None if row.usernames is None else tuple((item.username, item.active, item.editable) for item in row.usernames)
         if usernames != original.usernames:
             raise meta.fail()
@@ -305,6 +321,10 @@ def ack(reply, original):
                 seen.add(key)
             action = getattr(message, "action", None)
             if type(message) is tl.MessageService:
+                if upload:
+                    shape(message, tl.MessageService, {"id", "peer_id", "date", "action", "out", "mentioned",
+                        "media_unread", "reactions_are_possible", "silent", "post", "legacy", "from_id",
+                        "saved_peer_id", "reply_to", "reactions", "ttl_period"})
                 meta.family(action, tl.MessageActionChatDeletePhoto)
                 for key in ("out", "mentioned", "media_unread", "reactions_are_possible", "silent", "post", "legacy"):
                     pairs.strict_flag(getattr(message, key))
@@ -322,11 +342,17 @@ def ack(reply, original):
                     meta.family(message.reactions, tl.MessageReactions)
             if type(action) in (tl.MessageActionChatDeletePhoto, tl.MessageActionChatEditPhoto):
                 if (type(update) is not tl.UpdateNewChannelMessage or type(peer) is not tl.PeerChannel or peer.channel_id != target
-                        or type(action) is not tl.MessageActionChatDeletePhoto or witness
+                        or type(action) is not (tl.MessageActionChatEditPhoto if upload else tl.MessageActionChatDeletePhoto) or witness
                         or type(message.from_id) is not tl.PeerUser or type(message.from_id.user_id) is not int
                         or message.from_id.user_id != owner):
                     raise meta.fail()
-                shape(action, tl.MessageActionChatDeletePhoto, ())
+                if upload:
+                    from .group_photo_upload import full_photo
+                    shape(action, tl.MessageActionChatEditPhoto, ("photo",))
+                    facts = full_photo(action.photo)
+                    evidence.append((facts[1], facts[-1], None, facts))
+                else:
+                    shape(action, tl.MessageActionChatDeletePhoto, ())
                 witness = True
         elif (type(update) in (tl.UpdatePeerHistoryTTL, tl.UpdatePeerSettings, tl.UpdateChatDefaultBannedRights)
                 and peer_id(update.peer) == peer_id(original.base.metadata.peer)):
@@ -340,6 +366,11 @@ def ack(reply, original):
             ban.date(update.date); meta.number(update.qts)
             if update.channel_id == target and update.user_id == owner:
                 raise meta.fail()  # Optional self-role transition contradicts preservation.
+    if upload:
+        if (not evidence or len({(row[0], row[1]) for row in evidence}) != 1
+                or original.state == "present" and evidence[0][0] == original.facts[1]):
+            raise meta.fail()
+        return tuple(evidence)
     # Empty rich vectors are a valid ACK; a target event is neither mandatory
     # nor a causal receipt. ALWAYS obtain the next genuinely new full read.
 
@@ -350,7 +381,7 @@ DENIALS = tuple(getattr(tg, name) for name in ("ChatAdminRequiredError", "ChatWr
 
 async def execute(guard, p):
     saved = guard.state.get(FAMILY)
-    if saved is None or saved["expires"] <= monotonic():
+    if saved is None or saved.get("upload") is True or saved["expires"] <= monotonic():
         raise rpc.Unavailable("Check the current group photo before removal.")
     original = saved["snapshot"]
     if (original.state != "present" or not original.base.eligible or peer_id(original.base.metadata.peer) != p.chat_id

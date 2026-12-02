@@ -1,3 +1,4 @@
+import { groupPhotoUploadFixture } from "./groupPhotoUploadFixture";
 import { groupPhotoFixture } from "./groupPhotoFixture";
 import { groupJoinRequestsFixture } from "./groupJoinRequestsFixture";
 import { groupActionLedger } from "../../src/components/groups/groupActionLedger";
@@ -39,6 +40,7 @@ const groupMemberInvite = groupMemberInviteFixture(plugin,listeners);
 const groupPermissions = groupPermissionsFixture(plugin,listeners);
 const groupInviteLink = groupInviteLinkFixture(plugin,listeners);
 const groupPhoto=groupPhotoFixture(plugin,listeners);
+const photoUpload=groupPhotoUploadFixture(plugin,listeners);
 const groupSlowMode = groupSlowModeFixture(plugin,listeners);
 const calls: CoreRequest[] = [];
 const sends: CoreRequest[] = [];
@@ -400,6 +402,7 @@ const client: CoreClient = {
   ...groupPermissions.methods,
   ...groupInviteLink.methods,
   ...groupPhoto.methods,
+  ...photoUpload.methods,
   ...groupSlowMode.methods,
   ...manualFolders.methods,
   openCachedMedia:async params=>{
@@ -998,6 +1001,7 @@ Object.assign(window, { actionFixture: {
   ...groupPermissions.controls,
   ...groupInviteLink.controls,
   ...groupPhoto.controls,
+  ...photoUpload.controls,
   groupPhotoAccountLabel(value:string){accounts[0].label=value;listeners.forEach(listener=>listener({kind:"inventory"}));},
   ...groupSlowMode.controls,
   folders(enabled:boolean){manualCachedTitle=null;foldersEnabled=enabled;folderDefault=true;folderExplicit=true;++folderRevision;folderContexts.clear();

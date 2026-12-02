@@ -22,7 +22,7 @@ Minimal plugin::
 """
 
 from . import capabilities, errors, types
-from .capability_policy import file_source_released_on_success
+from .capability_policy import file_source_released_on_success, group_photo_upload_supported
 from .errors import (
     AuthRequired,
     Cancelled,
@@ -47,6 +47,7 @@ __version__ = "1.0.0"
 
 __all__ = [
     "file_source_released_on_success",
+    "group_photo_upload_supported",
     "API_VERSION",
     "DEFAULT_TIMEOUT_SECONDS",
     "EVENTS",

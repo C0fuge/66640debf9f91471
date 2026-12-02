@@ -527,6 +527,9 @@ class Plugin:
 
     @staticmethod
     def _enabled(caps: dict[str, Any], key: str) -> bool:
+        if key == "group.photo.upload":
+            from .capability_policy import group_photo_upload_supported
+            return group_photo_upload_supported(caps)
         value = caps.get(key)
         return value is True or isinstance(value, dict)
 

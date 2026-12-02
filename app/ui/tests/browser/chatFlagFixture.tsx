@@ -1,3 +1,4 @@
+import { noPhotoUpload } from "./noPhotoUpload";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
@@ -33,6 +34,7 @@ const stage: FileStage = { thread: draftThread, sessionId: "1".repeat(32), stage
   error: { code: "unavailable", reason: "admissionUnknown", outcomeUnknown: true } };
 const unused = async () => { throw Error("Unexpected fixture operation"); };
 const client: CoreClient = {
+  ...noPhotoUpload,
   readGroupPhoto: async () => { throw Error("Unexpected photo read"); },
   removeGroupPhoto: async () => { throw Error("Unexpected photo removal"); },
   readGroupInviteChoices: async () => { throw Error("Unexpected member invite choices"); },

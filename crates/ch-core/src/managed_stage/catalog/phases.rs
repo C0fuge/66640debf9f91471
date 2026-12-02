@@ -19,6 +19,9 @@ impl ClosedPhaseMetadata {
 }
 impl PrivateByteCatalog {
     pub(in crate::managed_stage) fn observe_phase_close(&self,fact:OwnedPhaseClose)->Result<()> {
+        // Photo has no metadata-negative retirement authority. Actual old FDs
+        // have closed, but their observed private inode origins stay retained.
+        if fact.is_group_photo() {return Ok(());}
         let namespace=*fact.namespace();let id=fact.metadata();
         let inode=Inode {dev:id.dev,ino:id.ino};
         let key=StageKey {account:fact.account_folder().to_vec(),stage:fact.stage().as_bytes().to_vec()};

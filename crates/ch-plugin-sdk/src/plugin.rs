@@ -184,13 +184,28 @@ impl PluginBuilder {
         F: Fn(Call<P>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<R, PluginError>> + Send + 'static,
     {
+        let photo_preview = name == "group.preview_photo";
         let h: Handler = Arc::new(
             move |call: Call<Value>| -> BoxFuture<Result<Value, PluginError>> {
                 match call.try_map(|v| serde_json::from_value::<P>(v)) {
                     Err(e) => Box::pin(std::future::ready(Err(params_error(&e)))),
                     Ok(call) => {
                         let fut = f(call);
-                        Box::pin(async move { result_object(fut.await?) })
+                        Box::pin(async move {
+                            let result = fut.await?;
+                            if photo_preview {
+                                // Validate the actual serialized result before Value can
+                                // discard duplicate fields or raw whitespace.
+                                let raw = serde_json::to_string(&result)
+                                    .map_err(|_| error::internal("invalid photo result"))?;
+                                ch_protocol::group_photo::decode_preview_result(&raw)
+                                    .map_err(|_| error::internal("invalid photo result"))?;
+                                serde_json::from_str(&raw)
+                                    .map_err(|_| error::internal("invalid photo result"))
+                            } else {
+                                result_object(result)
+                            }
+                        })
                     }
                 }
             },
@@ -453,6 +468,20 @@ impl Ctx {
         initialized: &mut bool,
         done: &mut Option<oneshot::Sender<()>>,
     ) {
+        if let Err(failure) =
+            crate::transport::check_photo_frame(frame, "group.preview_photo", |id| {
+                self.shared().expects_photo_source(id)
+            })
+        {
+            if failure.response {
+                if let Some(id) = failure.id {
+                    self.shared().complete(&id, Err(failure.error));
+                }
+            } else {
+                self.reply(failure.id, Err(failure.error));
+            }
+            return;
+        }
         let v: Value = match serde_json::from_slice(frame) {
             Ok(v) => v,
             Err(e) => {
@@ -852,5 +881,337 @@ async fn supervise(
                 error::cancelled()
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod photo_wire_tests {
+    use super::*;
+    use crate::error::EmitError;
+    use crate::transport::Out;
+    use serde_json::json;
+
+    fn context() -> (Arc<Ctx>, mpsc::UnboundedReceiver<Out>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let def = Arc::new(PluginBuilder::new());
+        let ctx = Arc::new(Ctx {
+            host: Host(Arc::new(Shared::new(tx, def.caps.clone()))),
+            def,
+            tasks: Tasks::default(),
+        });
+        (ctx, rx)
+    }
+
+    fn source() -> Value {
+        json!({"size":1,"sha256":"a".repeat(64),"format":"png_rgb8_square_v1","width":160,"height":160})
+    }
+
+    fn result() -> Value {
+        json!({"path":"/synthetic/stage/bytes","source":source(),"review_context":null,"bytes_base64":null,"remaining_ms":600000})
+    }
+
+    async fn frame(rx: &mut mpsc::UnboundedReceiver<Out>) -> Value {
+        match rx.recv().await.unwrap() {
+            Out::Frame(bytes) => serde_json::from_slice(&bytes).unwrap(),
+            Out::Close(_) => panic!("unexpected close"),
+        }
+    }
+
+    #[tokio::test]
+    async fn actual_frame_path_rejects_duplicate_and_unknown_preview_params() {
+        let (ctx, mut rx) = context();
+        let mut initialized = true;
+        let mut done = None;
+        for params in [
+            r#"{"account_id":"a","chat_id":"group","path":"/synthetic/stage/bytes","path":"/foreign"}"#,
+            r#"{"account_id":"a","chat_id":"group","path":"/synthetic/stage/bytes","extra":null}"#,
+            r#"{"account_id":"a","chat_id":"group"}"#,
+            r#"{"account_id":"a","chat_id":"group","path":"\u0000"}"#,
+        ] {
+            let raw = format!(
+                r#"{{"jsonrpc":"2.0","id":41,"method":"group.preview_photo","params":{params}}}"#
+            );
+            ctx.handle_frame(raw.as_bytes(), &mut initialized, &mut done);
+            assert_eq!(
+                frame(&mut rx).await["error"]["data"]["code"],
+                "INVALID_PARAMS"
+            );
+        }
+        let params = r#"{"account_id":"a","chat_id":"group","path":"/synthetic/stage/bytes"}"#;
+        for members in [
+            r#""id":41"#,
+            r#""jsonrpc":"2.0""#,
+            r#""jsonrpc":"1.0","id":41"#,
+            r#""jsonrpc":2.0,"id":41"#,
+            r#""jsonrpc":"2.0","id":41,"extra":null"#,
+            r#""jsonrpc":"2.0","id":41,"result":{}"#,
+            r#""jsonrpc":"2.0","id":41,"error":{}"#,
+            r#""jsonrpc":"2.0","id":null"#,
+            r#""jsonrpc":"2.0","id":0"#,
+            r#""jsonrpc":"2.0","id":-1"#,
+            r#""jsonrpc":"2.0","id":"41""#,
+            r#""jsonrpc":"2.0","id":41.0"#,
+            r#""jsonrpc":"2.0","id":41,"\u0069d":42"#,
+            r#""jsonrpc":"2.0","id":41,"\u006dethod":"secrets.set""#,
+        ] {
+            let raw = format!(r#"{{"method":"group.preview_photo",{members},"params":{params}}}"#);
+            ctx.handle_frame(raw.as_bytes(), &mut initialized, &mut done);
+            assert_eq!(
+                frame(&mut rx).await["error"]["data"]["code"],
+                "INVALID_PARAMS"
+            );
+        }
+        // A valid envelope reaches the ordinary capability gate.
+        let valid = format!(
+            r#"{{"jsonrpc":"2.0","id":41,"method":"group.preview_photo","params":{params}}}"#
+        );
+        ctx.handle_frame(valid.as_bytes(), &mut initialized, &mut done);
+        assert_eq!(
+            frame(&mut rx).await["error"]["data"]["code"],
+            "NOT_SUPPORTED"
+        );
+        // Frozen API1.7 removal stays under its existing capability/DTO handling.
+        ctx.handle_frame(br#"{"jsonrpc":"2.0","id":42,"method":"group.edit_photo","params":{"account_id":"a","chat_id":"group","path":null,"old":1,"old":2}}"#, &mut initialized, &mut done);
+        assert_eq!(
+            frame(&mut rx).await["error"]["data"]["code"],
+            "NOT_SUPPORTED"
+        );
+        assert!(rx.try_recv().is_err()); // no implicit source request or upload
+    }
+
+    #[tokio::test]
+    async fn actual_callback_correlation_checks_original_raw_result_before_value() {
+        let mut bad = Vec::new();
+        let raw = result().to_string();
+        bad.push(format!("{},\"remaining_ms\":1}}", &raw[..raw.len() - 1]));
+        let mut extra = result();
+        extra["extra"] = Value::Null;
+        bad.push(extra.to_string());
+        let mut missing = result();
+        missing.as_object_mut().unwrap().remove("review_context");
+        bad.push(missing.to_string());
+        let mut mixed = result();
+        mixed["review_context"] = json!("b".repeat(32));
+        bad.push(mixed.to_string());
+        let mut base64 = result();
+        base64["review_context"] = json!("b".repeat(32));
+        base64["bytes_base64"] = json!("YR==");
+        bad.push(base64.to_string());
+        let mut descriptor = result();
+        descriptor["source"]["size"] = json!(true);
+        bad.push(descriptor.to_string());
+        bad.push(format!(
+            "{}{} }}",
+            &raw[..raw.len() - 1],
+            " ".repeat(1_572_864)
+        ));
+        bad.push(format!("{}{}", " ".repeat(1_572_864), raw));
+        let mut envelopes: Vec<_> = bad
+            .into_iter()
+            .map(|body| (format!(r#""jsonrpc":"2.0","result":{body}"#), false))
+            .collect();
+        envelopes.extend(
+            [
+                format!(r#""result":{raw}"#),
+                format!(r#""jsonrpc":"1.0","result":{raw}"#),
+                format!(r#""jsonrpc":null,"result":{raw}"#),
+                format!(r#""jsonrpc":"2.0","result":{raw},"extra":null"#),
+                format!(r#""jsonrpc":"2.0","result":{raw},"\u0069d":99999"#),
+                format!(r#""jsonrpc":"2.0","result":{raw},"\u006asonrpc":"1.0""#),
+            ]
+            .map(|envelope| (envelope, false)),
+        );
+        envelopes.push((
+            format!(r#""jsonrpc":"2.0","result":{raw},"method":"secrets.set","params":{{}}"#),
+            true,
+        ));
+        for (envelope, unrelated_request) in envelopes {
+            let (ctx, mut rx) = context();
+            let host = ctx.host.clone();
+            let pending = tokio::spawn(async move {
+                host.request::<_, Value>(
+                    "sources.group_photo",
+                    &json!({"account_id":"a","parent_request_id":41}),
+                )
+                .await
+            });
+            let sent = frame(&mut rx).await;
+            assert_eq!(sent["method"], "sources.group_photo");
+            let id = &sent["id"];
+            let mut initialized = true;
+            let mut done = None;
+            let foreign = format!(r#"{{"id":99999,{envelope}}}"#);
+            ctx.handle_frame(foreign.as_bytes(), &mut initialized, &mut done);
+            assert!(!pending.is_finished());
+            if unrelated_request {
+                assert!(frame(&mut rx).await.get("error").is_some());
+            }
+            let raw = format!(r#"{{"id":{id},{envelope}}}"#);
+            ctx.handle_frame(raw.as_bytes(), &mut initialized, &mut done);
+            assert!(matches!(
+                pending.await.unwrap(),
+                Err(EmitError::Rejected(_))
+            ));
+            // Stale frames return to the ordinary response/request policy.
+            ctx.handle_frame(raw.as_bytes(), &mut initialized, &mut done);
+            if unrelated_request {
+                assert!(frame(&mut rx).await.get("error").is_some());
+            }
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn actual_source_request_encoding_checks_closed_raw_envelope() {
+        for (index, members) in [
+            r#""jsonrpc":"2.0","id":41"#,
+            r#""id":41"#,
+            r#""jsonrpc":"1.0","id":41"#,
+            r#""jsonrpc":"2.0","id":41,"extra":null"#,
+            r#""jsonrpc":"2.0","id":41,"result":{}"#,
+            r#""jsonrpc":"2.0","id":41,"\u006dethod":"secrets.set""#,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let raw = serde_json::value::RawValue::from_string(format!(
+                r#"{{"method":"sources.group_photo",{members},"params":{{"account_id":"a","parent_request_id":41}}}}"#
+            )).unwrap();
+            assert_eq!(crate::transport::encode(&raw).is_ok(), index == 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn callback_nulls_roundtrip_and_strict_parent_rejection_use_real_host_request() {
+        let (ctx, mut rx) = context();
+        for parent in [
+            json!(true),
+            json!(0),
+            json!(-1),
+            json!(1.0),
+            json!("41"),
+            json!(9223372036854775808_u64),
+        ] {
+            let rejected = ctx
+                .host
+                .request::<_, Value>(
+                    "sources.group_photo",
+                    &json!({"account_id":"a","parent_request_id":parent}),
+                )
+                .await;
+            assert!(matches!(rejected, Err(EmitError::Rejected(_))));
+            assert!(rx.try_recv().is_err());
+        }
+        let host = ctx.host.clone();
+        let pending = tokio::spawn(async move {
+            host.request::<_, Value>(
+                "sources.group_photo",
+                &json!({"account_id":"a","parent_request_id":41}),
+            )
+            .await
+        });
+        let sent = frame(&mut rx).await;
+        assert_eq!(sent["params"]["parent_request_id"], 41);
+        let response = json!({"jsonrpc":"2.0","id":sent["id"],"result":result()});
+        ctx.handle_frame(response.to_string().as_bytes(), &mut true, &mut None);
+        assert_eq!(pending.await.unwrap().unwrap(), result());
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn correlated_source_error_keeps_existing_envelope_policy() {
+        let (ctx, mut rx) = context();
+        let host = ctx.host.clone();
+        let pending = tokio::spawn(async move {
+            host.request::<_, Value>(
+                "sources.group_photo",
+                &json!({"account_id":"a","parent_request_id":41}),
+            )
+            .await
+        });
+        let sent = frame(&mut rx).await;
+        // Existing errors keep their generic envelope policy, even with a result.
+        let response = json!({"id":sent["id"],"extra":null,"result":result(),"error":{"code":-32601,"message":"synthetic unchanged error"}});
+        ctx.handle_frame(response.to_string().as_bytes(), &mut true, &mut None);
+        assert!(matches!(
+            pending.await.unwrap(),
+            Err(EmitError::Rejected(_))
+        ));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn registered_preview_result_checks_actual_serialization_before_value() {
+        let valid = json!({"context":"b".repeat(32),"title":"Synthetic group","kind":"supergroup","current":"absent","operation":"set","source":source()}).to_string();
+        let mut bodies = vec![valid.clone()];
+        bodies.push(format!(
+            "{},\"operation\":\"set\"}}",
+            &valid[..valid.len() - 1]
+        ));
+        bodies.push(format!(
+            "{}{} }}",
+            &valid[..valid.len() - 1],
+            " ".repeat(131072)
+        ));
+        let mut unsafe_title: Value = serde_json::from_str(&valid).unwrap();
+        unsafe_title["title"] = json!("bad\u{202e}title");
+        bodies.push(unsafe_title.to_string());
+        for (index, body) in bodies.into_iter().enumerate() {
+            let builder =
+                PluginBuilder::new().method("group.preview_photo", move |_: Call<Value>| {
+                    let raw = serde_json::value::RawValue::from_string(body.clone()).unwrap();
+                    async move { Ok(raw) }
+                });
+            let (ctx, _rx) = context();
+            let call = Call {
+                params: json!({}),
+                id: RequestId::Number(41),
+                method: "group.preview_photo".into(),
+                host: ctx.host.clone(),
+                account: None,
+                token: CancellationToken::new(),
+                reset: Arc::new(Notify::new()),
+            };
+            let answer = builder.handlers["group.preview_photo"](call).await;
+            assert_eq!(answer.is_ok(), index == 0);
+        }
+    }
+
+    #[test]
+    fn nested_source_nulls_survive_actual_frame_serialization() {
+        #[derive(serde::Serialize)]
+        struct Wrapper {
+            sources: Vec<ch_protocol::group_photo::SourcesGroupPhotoResult>,
+        }
+        let source = ch_protocol::group_photo::decode_source_result(&result().to_string()).unwrap();
+        let wrapped = Wrapper {
+            sources: vec![source],
+        };
+        let encoded =
+            crate::transport::encode(&ch_protocol::Response::ok(RequestId::Number(41), wrapped))
+                .unwrap();
+        let value: Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(value["result"]["sources"][0], result());
+    }
+
+    #[tokio::test]
+    async fn unrelated_pending_method_keeps_old_result_policy() {
+        let (ctx, mut rx) = context();
+        let host = ctx.host.clone();
+        let pending = tokio::spawn(async move {
+            host.request::<_, Value>(
+                "secrets.set",
+                &json!({"account_id":"a","key":"synthetic","value":"synthetic"}),
+            )
+            .await
+        });
+        let sent = frame(&mut rx).await;
+        let raw = result().to_string();
+        let body = format!("{},\"remaining_ms\":1}}", &raw[..raw.len() - 1]);
+        let response = format!(r#"{{"id":{},"result":{body},"extra":null}}"#, sent["id"]);
+        ctx.handle_frame(response.as_bytes(), &mut true, &mut None);
+        let mut expected = result();
+        expected["remaining_ms"] = json!(1);
+        assert_eq!(pending.await.unwrap().unwrap(), expected);
     }
 }

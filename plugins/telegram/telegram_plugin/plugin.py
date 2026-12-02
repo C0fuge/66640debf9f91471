@@ -4,7 +4,7 @@ import copy
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, bot_replies, chat_flags, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, bot_replies, chat_flags, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -12,6 +12,7 @@ from .session import disconnect, make_client, options, platform_errors, session_
 
 
 class TelegramPlugin(Plugin):
+    api_version = "1.8.0"
     capabilities = {
         "chat.get": True, "chat.flags": True, "chat.pin": True, "chat.mark_unread": True, "chat.archive": True,
         "chat.mute": True, "auto_delete": True,
@@ -53,9 +54,14 @@ class TelegramPlugin(Plugin):
         # actual cores cannot enter native matching handlers through dispatch.
         self.capabilities = {key: value for key, value in self.capabilities.items()
                              if key not in ("folders", "folders.matching", "folders.manage", "folders.edit", "folders.rules")}
+        if self._conn is not None and not hasattr(self, "_photo_boundary"):
+            self._photo_boundary = group_photo_upload_wire.Boundary(self._conn)
+        self.capabilities.pop("group.photo.upload", None)
         self.capabilities.pop("group.photo", None)
         if group_photo.version_supported(self):
             self.capabilities["group.photo"] = True
+        if group_photo_upload.supported(self):
+            self.capabilities["group.photo.upload"] = copy.deepcopy(group_photo_upload_wire.CAPABILITY)
         for key in join_requests.CAPS:
             self.capabilities.pop(key, None)
         if join_requests.version_supported(self):
@@ -75,8 +81,12 @@ class TelegramPlugin(Plugin):
             self.capabilities.update({"folders": True, "folders.matching": True, "folders.manage": True, "folders.edit": True})
 
     async def _on_request(self, ctx):
-        if ctx.method == group_photo.METHOD:
+        if ctx.method in (group_photo.METHOD, group_photo_upload.PREVIEW):
             group_photo.raw_params(ctx.raw_params)  # Before SDK decoding loses absent versus null.
+            if (ctx.method == group_photo.METHOD and "path" in ctx.raw_params
+                    and (not group_photo_upload.supported(self)
+                         or not group_photo_upload_wire.capability(self.capabilities.get("group.photo.upload")))):
+                raise rpc.InvalidParams("Only omitted-path removal is supported on this peer.")
         return await super()._on_request(ctx)
 
     async def on_account_start(self, account):
@@ -369,6 +379,10 @@ class TelegramPlugin(Plugin):
     @method("group.edit_about")
     async def group_edit_about(self, account, params):
         return await chat_flags.invoke(self, account, self.ready(account), params, "group.edit_about")
+
+    @method("group.preview_photo")
+    async def group_preview_photo(self, account, params):
+        return await chat_flags.invoke(self, account, self.ready(account), params, group_photo_upload.PREVIEW)
 
     @method("group.edit_photo")
     async def group_edit_photo(self, account, params):

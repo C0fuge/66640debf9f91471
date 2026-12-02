@@ -150,6 +150,9 @@ __all__ = [
     'GroupJoinByLinkParams',
     'GroupJoinByLinkResult',
     'GroupKind',
+    'GroupPhotoSource',
+    'GroupPreviewPhotoParams',
+    'GroupPreviewPhotoResult',
     'GroupSetPermissionsParams',
     'GroupSetPermissionsResult',
     'GroupSetSlowModeParams',
@@ -327,6 +330,8 @@ __all__ = [
     'SessionsTerminateResult',
     'ShutdownParams',
     'ShutdownResult',
+    'SourcesGroupPhotoParams',
+    'SourcesGroupPhotoResult',
     'StatusEvent',
     'Sticker',
     'StickerFormat',
@@ -2286,6 +2291,77 @@ class JoinRequestsAnswerParams:
     chat_id: str
     user_id: str
     approve: bool
+
+
+@dataclass(kw_only=True, slots=True)
+class GroupPhotoSource:
+    """Exact bounded source descriptor; width must equal height (also checked by the typed codecs)."""
+
+    __wire_strict__ = True
+
+    __wire_group_photo__ = True
+
+    size: int
+    sha256: str
+    format: Literal['png_rgb8_square_v1']
+    width: int
+    height: int
+
+
+@dataclass(kw_only=True, slots=True)
+class GroupPreviewPhotoParams:
+    """group.preview_photo.params (methods/groups.json)."""
+
+    __wire_strict__ = True
+
+    __wire_group_photo__ = True
+
+    account_id: str
+    chat_id: str
+    path: str
+
+
+@dataclass(kw_only=True, slots=True)
+class GroupPreviewPhotoResult:
+    """group.preview_photo.result (methods/groups.json)."""
+
+    __wire_strict__ = True
+
+    __wire_group_photo__ = True
+
+    context: str
+    title: str
+    kind: Literal['supergroup']
+    current: Literal['present', 'absent']
+    operation: Literal['replace', 'set']
+    source: GroupPhotoSource
+
+
+@dataclass(kw_only=True, slots=True)
+class SourcesGroupPhotoParams:
+    """sources.group_photo.params (methods/groups.json)."""
+
+    __wire_strict__ = True
+
+    __wire_group_photo__ = True
+
+    account_id: str
+    parent_request_id: int
+
+
+@dataclass(kw_only=True, slots=True)
+class SourcesGroupPhotoResult:
+    """sources.group_photo.result (methods/groups.json)."""
+
+    __wire_strict__ = True
+
+    __wire_group_photo__ = True
+
+    path: str
+    source: GroupPhotoSource
+    review_context: str | None = field(metadata={"wire_null": True})
+    bytes_base64: str | None = field(metadata={"wire_null": True})
+    remaining_ms: int
 
 
 @dataclass(kw_only=True, slots=True)

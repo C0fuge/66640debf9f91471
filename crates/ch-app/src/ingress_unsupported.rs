@@ -92,3 +92,14 @@ impl Service {
         Err(Failure::Missing)
     }
 }
+
+impl Service {
+    pub(crate) async fn get_photo(&self,_:Thread,_:String)->Result<Value> {Err(Failure::Unsupported)}
+    pub(crate) async fn cancel_photo(&self,_:Thread,_:String)->Result<Value> {Err(Failure::Unsupported)}
+    pub(crate) async fn discard_photo(&self,_:Thread,_:String)->Result<Value> {Err(Failure::Unsupported)}
+    pub(crate) async fn read_photo(&self,_:Thread,_:String,_:u64,_:usize)->Result<Value> {Err(Failure::Unsupported)}
+}
+impl crate::App {
+    pub(crate) async fn start_group_photo_selection(&self,_:Thread,_:String)->Result<Value> {Err(Failure::Unsupported)}
+    pub(crate) async fn group_photo_upload(&self,_:Thread,_:String,_:Option<String>)->Result<Value> {Err(Failure::Unsupported)}
+}
