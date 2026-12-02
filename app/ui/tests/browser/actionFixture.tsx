@@ -1142,6 +1142,7 @@ Object.assign(window, { actionFixture: {
       uncertain:"review",pending:false,error:null,outboxPhase:null});publish(thread.accountId);
   },
   cachedSearchCalls:()=>cachedSearchCalls,cachedOpenCalls:()=>cachedOpenCalls,cachedHistoryCalls:()=>cachedHistoryCalls,
+  cachedHistoryTail:(thread:ThreadKey)=>cachedRows(thread).at(-1)?.messageId??null,
   nextCachedSearch(mode:typeof nextCachedSearch){nextCachedSearch=mode;},releaseCachedSearch(){releaseCachedSearch?.();releaseCachedSearch=undefined;},
   nextCachedOpen(mode:typeof nextCachedOpen){nextCachedOpen=mode;},releaseCachedOpen(){releaseCachedOpen?.();releaseCachedOpen=undefined;},
   revokeSearch(accountId:string){searchGenerations.set(accountId,(searchGenerations.get(accountId)??0)+1);publish(accountId);},

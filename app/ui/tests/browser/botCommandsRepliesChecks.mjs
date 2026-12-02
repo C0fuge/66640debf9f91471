@@ -12,6 +12,22 @@ export async function checkBotCommandsReplies({page,screenshotDir,chooseTopic}){
   const commandCalls=()=>page.evaluate(()=>window.actionFixture.botCommandCalls()),replyCalls=()=>page.evaluate(()=>window.actionFixture.messageReplyCalls());
   const composerReady=()=>page.waitForFunction(()=>{const element=document.querySelector('.composer-form textarea');return element&&!element.disabled;});
   async function files(){const disclosure=page.locator('.composer-files .composer-disclosure');if(await disclosure.getAttribute('aria-expanded')!=="true")await disclosure.click();await caption().waitFor();}
+  async function latestTopicHistoryReady(){
+    // Composer readiness and the History read finish before the virtualizer's
+    // latest-page scroll/row measurements. After remounting and opening files,
+    // wait for the intended DOM tail at the actual bottom before choosing a row.
+    await page.waitForFunction(scope=>{
+      const history=document.querySelector('.thread-scroll'),heading=document.querySelector('.thread-heading h2');
+      const call=window.actionFixture.cachedHistoryCalls().at(-1),thread=call?.params.thread;
+      const tail=window.actionFixture.cachedHistoryTail(scope);
+      if(!history||history.getAttribute('aria-busy')!=="false"||heading?.textContent!=="Alpha Remote <topic>"
+        ||thread?.accountId!==scope.accountId||thread.chatId!==scope.chatId||thread.topicId!==scope.topicId||call.params.window.kind!=="latest"||!tail)return false;
+      const row=[...history.querySelectorAll('[data-message-id]')].find(element=>element.dataset.messageId===tail);
+      if(!row||history.clientHeight<=0)return false;
+      const clip=history.getBoundingClientRect(),box=row.getBoundingClientRect();
+      return box.height>0&&Math.abs(history.scrollHeight-history.scrollTop-history.clientHeight)<=1&&Math.abs(box.bottom-clip.bottom)<=1;
+    },scope,{timeout:30_000});
+  }
   const snapshot=()=>page.evaluate(()=>({draft:document.querySelector('.composer-form textarea').value,caption:document.querySelector('.composer-file-review textarea').value,
     heading:document.querySelector('.thread-heading h2').textContent,reply:document.querySelector('.composer-reply')?.textContent??null,outbox:document.querySelectorAll('.composer-outbox-list > li').length,
     warning:document.querySelector('.composer-warning')?.textContent??null,sends:window.actionFixture.sends().length,mutations:window.actionFixture.calls().length}));
@@ -81,10 +97,12 @@ export async function checkBotCommandsReplies({page,screenshotDir,chooseTopic}){
     const channelReads=(await replyCalls()).length;await openReplies();await reply().getByText("Replies were returned in a different conversation. This preview does not open it.",{exact:true}).waitFor();
     assert.equal((await replyCalls()).length,channelReads+1);assert.equal((await replyCalls()).at(-1).params.thread.topicId,null,"the one admitted read uses the actually selected whole-chat source");
     assert.equal((await replyCalls()).at(-1).params.selection.ownerContext.accountId,"Alpha");
-    assert.equal((await reply().textContent()).includes("actual-discussion-private-id"),false);await closeReplies();await page.evaluate(()=>window.actionFixture.chatScope("Alpha","group",null));await chooseTopic("Alpha Remote <topic>");await composerReady();await files();
+    assert.equal((await reply().textContent()).includes("actual-discussion-private-id"),false);await closeReplies();await page.evaluate(()=>window.actionFixture.chatScope("Alpha","group",null));await chooseTopic("Alpha Remote <topic>");await composerReady();await files();await latestTopicHistoryReady();
     // Read lane remains occupied across actual account/component replacement.
-    await page.evaluate(()=>window.actionFixture.nextReplyRead("hold"));await clickVisibleMessageAction(page,"Check replies");await reply().getByText("Reading replies…",{exact:true}).waitFor();const heldAlpha=(await replyCalls()).filter(call=>call.params.thread.accountId==="Alpha").length;await closeReplies();
-    await button("Beta, Fixture, connected").click();await button("Alpha, Fixture, connected").click();await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await composerReady();await files();await clickVisibleMessageAction(page,"Check replies");
+    await page.evaluate(()=>window.actionFixture.nextReplyRead("hold"));await clickVisibleMessageAction(page,"Check replies");await reply().getByText("Reading replies…",{exact:true}).waitFor();
+    assert.deepEqual((await replyCalls()).at(-1).params.thread,scope,"held read uses the restored topic History source");
+    const heldAlpha=(await replyCalls()).filter(call=>call.params.thread.accountId==="Alpha").length;await closeReplies();
+    await button("Beta, Fixture, connected").click();await button("Alpha, Fixture, connected").click();await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await composerReady();await files();await latestTopicHistoryReady();await clickVisibleMessageAction(page,"Check replies");
     assert.equal(await reply().getByRole("button",{name:"Refresh replies",exact:true}).isDisabled(),true);await page.evaluate(()=>window.actionFixture.releaseReplyRead());await repliesReady();assert.equal(await items().count(),0);
     assert.equal((await replyCalls()).filter(call=>call.params.thread.accountId==="Alpha").length,heldAlpha);await refreshReplies("spoiler");
     const localeReads=(await replyCalls()).length;await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"ru"}));await page.setViewportSize({width:375,height:667});

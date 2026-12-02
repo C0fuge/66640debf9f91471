@@ -14,7 +14,7 @@ from contact_hub_sdk.transport import encode_frame
 from contact_hub_sdk.wire import to_wire
 from telethon import functions, types as tl
 from telethon.extensions import BinaryReader
-from telethon.tl.core import MsgsAck
+from telethon.tl.types import MsgsAck
 
 from group_photo_upload_native import Harness as PhotoHarness
 from group_metadata_native import codec

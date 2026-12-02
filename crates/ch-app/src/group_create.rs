@@ -10,6 +10,7 @@ use futures_util::FutureExt;
 use std::{future::Future, panic::AssertUnwindSafe};
 
 type ThreadLocks = Arc<Mutex<BTreeMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>>;
+type OpenAdmission = (Arc<AccountGuard>, (Original, Arc<CreatedGroupRow>));
 #[derive(Clone)]
 struct Original {
     origin: Arc<CreationOrigin>,
@@ -230,8 +231,7 @@ impl App {
             user_id,
             title,
         } = &operation
-        {
-            if !context(c)
+            && (!context(c)
                 || !positive(user_id)
                 || (GroupPreviewCreateParams {
                     account_id: account.clone(),
@@ -239,11 +239,10 @@ impl App {
                     title: title.clone(),
                 })
                 .validate()
-                .is_err()
-            {
-                self.chat_flags.invalidate_group_account(&account);
-                return Err(Failure::Invalid);
-            }
+                .is_err())
+        {
+            self.chat_flags.invalidate_group_account(&account);
+            return Err(Failure::Invalid);
         }
         if matches!(&operation,Operation::Create {context:c} if !context(c)) {
             self.chat_flags.invalidate_group_account(&account);
@@ -602,11 +601,7 @@ impl App {
     }
 }
 impl Service {
-    fn admit_open(
-        self: &Arc<Self>,
-        account: &str,
-        open: &str,
-    ) -> Result<(Arc<AccountGuard>, (Original, Arc<CreatedGroupRow>))> {
+    fn admit_open(self: &Arc<Self>, account: &str, open: &str) -> Result<OpenAdmission> {
         let mut state = self.state();
         if state.closed {
             return Err(Failure::Unavailable);
