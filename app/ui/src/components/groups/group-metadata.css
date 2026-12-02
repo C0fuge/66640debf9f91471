@@ -73,3 +73,9 @@
 .group-member-admin-panel .group-metadata-review button { display:block; width:100%; }
 .group-member-admin-panel .group-new-intent { display:flex; align-items:center; gap:8px; min-height:44px; }
 .group-admin-comparison > div { margin-block:8px; }
+
+/* Literal labels preserve every space without pre-wrap hanging-space overflow. */
+.group-photo-panel .group-photo-label { display: block; white-space: break-spaces; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+.group-photo-panel,.group-photo-review { position: fixed; inset: 0; width: min(600px,calc(100vw - 24px)); max-width: calc(100vw - 24px); max-height: 88dvh; height: fit-content; margin: auto; border: 1px solid var(--border); border-radius: 12px; }
+.group-photo-review { border: 2px solid var(--accent-text); }
+.group-photo-panel button,.group-photo-review button { min-height: 44px; }

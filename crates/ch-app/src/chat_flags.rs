@@ -163,6 +163,7 @@ struct State {
     closed: bool,
     proofs: BTreeMap<String, Proof>,
     metadata:BTreeMap<String,group_metadata::Proof>,
+    photo:BTreeMap<String,group_photo::Proof>,
     slow_mode:BTreeMap<String,group_slow_mode::Proof>,
     invite:BTreeMap<String,group_invite_link::Proof>,
     permissions:BTreeMap<String,group_permissions::Proof>,
@@ -177,10 +178,11 @@ struct State {
 }
 
 impl State {
-    fn group_proof_count(&self)->usize {self.metadata.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()+self.join_requests.len()}
-    fn group_token_exists(&self,id:&str)->bool {self.metadata.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)||self.join_requests.contains_key(id)}
+    fn group_proof_count(&self)->usize {self.metadata.len()+self.photo.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()+self.join_requests.len()}
+    fn group_token_exists(&self,id:&str)->bool {self.metadata.contains_key(id)||self.photo.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)||self.join_requests.contains_key(id)}
     fn prune_group_proofs(&mut self) {
         self.metadata.retain(|_,proof|proof.retained());
+        self.photo.retain(|_,proof|proof.retained());
         self.slow_mode.retain(|_,proof|proof.retained());
         self.invite.retain(|_,proof|proof.retained());
         self.permissions.retain(|_,proof|proof.retained());
@@ -230,6 +232,7 @@ impl Service {
         s.closed = true;
         s.proofs.clear();
         s.metadata.clear();
+        s.photo.clear();
         s.slow_mode.clear();
         s.invite.clear();
         s.permissions.clear();
@@ -255,6 +258,7 @@ impl Service {
         if state.accounts.contains(account) {return Err(Failure::Conflict);}
         let value=admit(&mut state)?;
         state.metadata.retain(|_,proof|proof.account()!=account);
+        state.photo.retain(|_,proof|proof.account()!=account);
         state.slow_mode.retain(|_,proof|proof.account()!=account);
         state.invite.retain(|_,proof|proof.account()!=account);
         state.permissions.retain(|_,proof|proof.account()!=account);
@@ -539,6 +543,9 @@ mod tests;
 #[path="group_metadata.rs"]
 mod group_metadata;
 pub(crate) use group_metadata::Change as GroupMetadataChange;
+
+#[path="group_photo.rs"]
+mod group_photo;
 
 #[path="group_slow_mode.rs"]
 mod group_slow_mode;

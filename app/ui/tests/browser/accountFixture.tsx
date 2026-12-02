@@ -26,6 +26,8 @@ function step(accountId: string, kind: string, stepId: string) {
 }
 const unused = async () => { throw new Error("Unexpected thread operation"); };
 const client: CoreClient = {
+  readGroupPhoto: async () => { throw Error("Unexpected photo read"); },
+  removeGroupPhoto: async () => { throw Error("Unexpected photo removal"); },
   readGroupInviteChoices: async () => { throw Error("Unexpected member invite choices"); },
   readGroupMemberInvite: async () => { throw Error("Unexpected member invite preview"); },
   readGroupMemberAdmin: async () => { throw Error("Unexpected member admin preview"); },

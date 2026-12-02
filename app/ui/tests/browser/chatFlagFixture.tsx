@@ -33,6 +33,8 @@ const stage: FileStage = { thread: draftThread, sessionId: "1".repeat(32), stage
   error: { code: "unavailable", reason: "admissionUnknown", outcomeUnknown: true } };
 const unused = async () => { throw Error("Unexpected fixture operation"); };
 const client: CoreClient = {
+  readGroupPhoto: async () => { throw Error("Unexpected photo read"); },
+  removeGroupPhoto: async () => { throw Error("Unexpected photo removal"); },
   readGroupInviteChoices: async () => { throw Error("Unexpected member invite choices"); },
   readGroupMemberInvite: async () => { throw Error("Unexpected member invite preview"); },
   readGroupMemberAdmin: async () => { throw Error("Unexpected member admin preview"); },

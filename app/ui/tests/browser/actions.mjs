@@ -1,3 +1,4 @@
+import { checkGroupPhoto } from "./groupPhotoChecks.mjs";
 import { checkGroupJoinRequests } from "./groupJoinRequestsChecks.mjs";
 import { checkGroupMemberAdmin } from "./groupMemberAdminChecks.mjs";
 import { checkGroupMemberBan } from "./groupMemberBanChecks.mjs";
@@ -769,6 +770,7 @@ try {
   await checkStickerChoices({page,screenshotDir,chooseTopic});
   await checkFolders({page,screenshotDir,chooseTopic});
   await checkGroupMetadata({page,screenshotDir,chooseTopic,showFiles});
+  await checkGroupPhoto({page,screenshotDir,chooseTopic});
   await checkGroupSlowMode({page,screenshotDir,chooseTopic});
   await checkGroupInviteLink({page,screenshotDir,chooseTopic});
   await checkGroupPermissions({page,screenshotDir,chooseTopic});

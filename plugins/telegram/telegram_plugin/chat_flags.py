@@ -10,20 +10,21 @@ from contact_hub_sdk.registry import METHODS
 from telethon import errors as tg, functions, types as tl, utils
 
 from .mapping import archive_state, identifier, peer_id, resolve_chat
-from . import group_metadata, group_slow_mode, group_invite_link, group_permissions, group_member_invite, group_member_ban, group_member_admin, join_requests
+from . import group_metadata, group_slow_mode, group_invite_link, group_permissions, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo
 from .session import translated
 
 _UPDATES = (tl.Updates, tl.UpdatesCombined, tl.UpdatesTooLong, tl.UpdateShort,
             tl.UpdateShortMessage, tl.UpdateShortChatMessage, tl.UpdateShortSentMessage)
-_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.slow_mode", "group.invite_link", "group.permissions", *group_member_invite.CAPS, *group_member_ban.CAPS, *group_member_admin.CAPS, *join_requests.CAPS)
+_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.photo", "group.slow_mode", "group.invite_link", "group.permissions", *group_member_invite.CAPS, *group_member_ban.CAPS, *group_member_admin.CAPS, *join_requests.CAPS)
 
 
 def invalidate(account):
     work = account.data.pop("chat_settings_work", None)
     if work is not None:
         work["invite_view"] = None
+        work[group_photo.FAMILY] = None
         work[join_requests.FAMILY] = None
-        for key in ("invite_timer", "join_requests_timer"):
+        for key in ("invite_timer", "join_requests_timer", "photo_timer"):
             timer = work.pop(key, None)
             if timer is not None:
                 timer.cancel()
@@ -50,6 +51,9 @@ def mute_end(value):
 
 
 def validate(p, method):
+    if method == group_photo.METHOD:
+        group_photo.validate(p)
+        return
     if method == "contacts.list":
         return
     if method in join_requests.OPERATIONS:
@@ -107,6 +111,8 @@ class Guard:
                 or self.plugin.init_params is not self.work["init"]
                 or getattr(self.plugin.init_params, "api_version", None) != self.work["init_api"]
                 or tuple(self.plugin.capabilities.get(k) for k in _CAPS) != self.work["cap_values"]):
+            if self.state.get("photo"):
+                group_photo.revoke(self.work)
             raise rpc.Unavailable("The original chat settings account run is unavailable.")
         if self.state.get("join_requests"):
             join_requests.require(self.plugin)
@@ -114,19 +120,32 @@ class Guard:
                     or join_requests.methods(self.plugin) != self.work["join_methods"]
                     or group_member_admin.handshake(self.plugin) != self.work["join_handshake"]):
                 raise rpc.Unavailable("The original join request account run is unavailable.")
+        if self.state.get("photo"):
+            try:
+                group_photo.require(self.plugin)
+            except rpc.PluginError:
+                group_photo.revoke(self.work)
+                raise
+            if (self.account.running is not True or self.account.data.get("chat_settings_ready") is not True
+                    or group_photo.methods(self.plugin) != self.work["photo_methods"]
+                    or group_member_admin.handshake(self.plugin) != self.work["photo_handshake"]):
+                group_photo.revoke(self.work)
+                raise rpc.Unavailable("The original group photo account run is unavailable.")
         if self.state.get("member_admin"):
             group_member_admin.require(self.plugin)
             if (self.account.running is not True or self.account.data.get("chat_settings_ready") is not True
                     or group_member_admin.methods(self.plugin) != self.work["admin_methods"]
                     or group_member_admin.handshake(self.plugin) != self.work["admin_handshake"]):
                 raise rpc.Unavailable("The original administrator account run is unavailable.")
-        if self.state.get("member_ban") or self.state.get("member_admin") or self.state.get("join_requests"):
+        if self.state.get("member_ban") or self.state.get("member_admin") or self.state.get("join_requests") or self.state.get("photo"):
             if self.state.get("member_ban"):
                 group_member_ban.require(self.plugin)
             key = self.work["host_self_key"]
             if (type(key) is not tuple or len(key) != 2 or type(key[0]) is not int or not 0 < key[0] < 2**63
                     or type(key[1]) is not int or not -(2**63) <= key[1] < 2**63 or key[1] == 0
                     or self.account.data.get("chat_settings_self_key") != key):
+                if self.state.get("photo"):
+                    group_photo.revoke(self.work)
                 raise rpc.Unavailable("The original authenticated Telegram identity changed.")
         if self.state.get("member_invite"):
             group_member_invite.require(self.plugin)
@@ -165,7 +184,7 @@ class Guard:
         if type(peer) is not tl.InputPeerUser or peer.user_id != user.id:
             raise rpc.AuthRequired()
         key = (peer.user_id, peer.access_hash)
-        if (self.state.get("member_ban") or self.state.get("member_admin") or self.state.get("join_requests")) and key != self.work["host_self_key"]:
+        if (self.state.get("member_ban") or self.state.get("member_admin") or self.state.get("join_requests") or self.state.get("photo")) and key != self.work["host_self_key"]:
             raise rpc.Unavailable("The original authenticated Telegram identity changed.")
         if (self.work["me"] is not None and peer.user_id != self.work["me"]
                 or self.work["self_key"] is not None and key != self.work["self_key"]):
@@ -180,6 +199,10 @@ class Guard:
                 raise group_metadata.fail()
         if self.state.get("join_requests") and self.state.get("join_self_facts") is not None:
             if group_member_ban.identity(user, peer.user_id, peer.access_hash) != self.state["join_self_facts"]:
+                raise group_metadata.fail()
+        if self.state.get("photo") and self.state.get("photo_self_facts") is not None:
+            if (user.bot is not False or group_member_ban.identity(user, peer.user_id, peer.access_hash)
+                    != self.state["photo_self_facts"]):
                 raise group_metadata.fail()
         self.state["self"] = copy.deepcopy(user)
 
@@ -226,6 +249,8 @@ async def perform(guard, pool, p, method):
                     result = await get(guard, p.chat_id)
                 elif method == "chats.set_flags":
                     result = await set_flags(guard.account, guard, p)
+                elif method == group_photo.METHOD:
+                    result = await group_photo.execute(guard, p)
                 elif method in group_metadata.METHODS:
                     result = await group_metadata.execute(guard, p, method)
                 elif method == group_slow_mode.METHOD:
@@ -268,21 +293,24 @@ def publish_views(guard, result):
     for key, issue, fields in (("group_view", "group_issue", ("can_edit_title", "can_edit_about")),
                                ("slow_view", "slow_issue", ("can_set",)),
                                ("invite_view", "invite_issue", ("can_reuse", "can_rotate")),
-                               ("permissions_view", "permissions_issue", ("can_set",))):
+                               ("permissions_view", "permissions_issue", ("can_set",)),
+                               (group_photo.FAMILY, "photo_issue", ("can_remove",))):
         meta = namespace.get({"group_view": "group_metadata", "slow_view": "group_slow_mode",
-                              "invite_view": "group_invite_link", "permissions_view": "group_permissions"}[key])
+                              "invite_view": "group_invite_link", "permissions_view": "group_permissions",
+                              group_photo.FAMILY: "group_photo"}[key])
         snapshot = guard.state.get(issue)
         eligible = meta is not None and (key == "group_view" or any(meta.get(field) is True for field in fields))
         if eligible and snapshot is not None and count < 64 and guard.state["started"] + 60 > now:
             guard.work[key] = {"snapshot": snapshot, "me": guard.work["me"], "self_key": guard.work["self_key"],
                                "expires": guard.state["started"] + 60}
-            if key == "invite_view":
+            if key in ("invite_view", group_photo.FAMILY):
                 view = guard.work[key]
-                def expire(work=guard.work, original=view):
-                    if work.get("invite_view") is original:
-                        work["invite_view"] = None
-                    work.pop("invite_timer", None)
-                guard.work["invite_timer"] = asyncio.get_running_loop().call_later(max(0, view["expires"] - monotonic()), expire)
+                timer_key = "invite_timer" if key == "invite_view" else "photo_timer"
+                def expire(work=guard.work, original=view, family=key, timer=timer_key):
+                    if work.get(family) is original:
+                        work[family] = None
+                    work.pop(timer, None)
+                guard.work[timer_key] = asyncio.get_running_loop().call_later(max(0, view["expires"] - monotonic()), expire)
             count += 1
         elif meta is not None:
             for field in fields:
@@ -293,9 +321,19 @@ def publish_views(guard, result):
 
 
 async def invoke(plugin, account, client, p, method):
+    if method == group_photo.METHOD:
+        p = group_photo.validate(p)  # Freeze intent and raw omitted-path presence.
     if p.account_id != account.id:
         raise rpc.InvalidParams(field="account_id")
     validate(p, method)  # Every combination is checked before any constituent write.
+    photo = method == group_photo.METHOD or (method == "chats.get" and group_photo.version_supported(plugin)
+        and all(plugin.capabilities.get(key) is True for key in group_photo.CAPS))
+    if photo:
+        try:
+            group_photo.require(plugin)
+        except rpc.PluginError:
+            group_photo.revoke(account.data.get("chat_settings_work"))
+            raise
     join = method in join_requests.OPERATIONS
     if join:
         join_requests.require(plugin)
@@ -309,7 +347,8 @@ async def invoke(plugin, account, client, p, method):
     member_invite = method in (group_member_invite.PREVIEW, group_member_invite.METHOD)
     if member_invite:
         group_member_invite.require(plugin)
-    required = (list(join_requests.CAPS) if join else
+    required = (list(group_photo.CAPS) if method == group_photo.METHOD else
+                list(join_requests.CAPS) if join else
                 list(group_member_admin.CAPS) if member_admin else
                 list(group_member_ban.CAPS) if member_ban else
                 list(group_member_invite.CAPS) if member_invite else
@@ -336,8 +375,9 @@ async def invoke(plugin, account, client, p, method):
             or work["init_api"] != getattr(plugin.init_params, "api_version", None)):
         if work is not None:
             work["invite_view"] = None
+            work[group_photo.FAMILY] = None
             work[join_requests.FAMILY] = None
-            for key in ("invite_timer", "join_requests_timer"):
+            for key in ("invite_timer", "join_requests_timer", "photo_timer"):
                 timer = work.pop(key, None)
                 if timer is not None:
                     timer.cancel()
@@ -347,13 +387,16 @@ async def invoke(plugin, account, client, p, method):
                 "admin_methods": group_member_admin.methods(plugin),
                 "admin_handshake": group_member_admin.handshake(plugin),
                 "join_methods": join_requests.methods(plugin), "join_handshake": group_member_admin.handshake(plugin),
+                "photo_methods": group_photo.methods(plugin), "photo_handshake": group_member_admin.handshake(plugin),
                 "init_api": getattr(plugin.init_params, "api_version", None), "group_view": None, "slow_view": None,
-                "invite_view": None, "permissions_view": None, "member_invite_view": None, "member_ban_view": None, "member_admin_view": None, "join_requests_view": None}
+                "invite_view": None, "permissions_view": None, "member_invite_view": None, "member_ban_view": None, "member_admin_view": None, "join_requests_view": None, group_photo.FAMILY: None}
         account.data["chat_settings_work"] = work
     started = monotonic()
     state = {"cancelled": False, "dispatched": False, "acknowledged": False, "rejected": False,
              "deadline": started + METHODS[method].timeout_seconds, "started": started, "group_view": None,
-             "member_invite": member_invite, "member_ban": member_ban, "member_admin": member_admin, "join_requests": join}
+             "member_invite": member_invite, "member_ban": member_ban, "member_admin": member_admin, "join_requests": join, "photo": photo}
+    if photo:
+        state["deadline"] = min(state["deadline"], started + 60)
     guard = Guard(plugin, account, client, work, state, required)
     guard.check()
     admission_error = None
@@ -372,7 +415,8 @@ async def invoke(plugin, account, client, p, method):
     state["member_invite_view"], work["member_invite_view"] = work["member_invite_view"], None
     state["member_ban_view"], work["member_ban_view"] = work.get("member_ban_view"), None
     state["member_admin_view"], work["member_admin_view"] = work.get("member_admin_view"), None
-    for key in ("invite_timer", "join_requests_timer"):
+    state[group_photo.FAMILY], work[group_photo.FAMILY] = work.get(group_photo.FAMILY), None
+    for key in ("invite_timer", "join_requests_timer", "photo_timer"):
         timer = work.pop(key, None)
         if timer is not None:
             timer.cancel()
@@ -398,6 +442,10 @@ async def invoke(plugin, account, client, p, method):
         state["deadline"] = min(state["deadline"], state["member_admin_view"]["expires"])
     if method != group_member_admin.METHOD:
         state["member_admin_view"] = None
+    if method == group_photo.METHOD and state[group_photo.FAMILY] is not None:
+        state["deadline"] = min(state["deadline"], state[group_photo.FAMILY]["expires"])
+    if method != group_photo.METHOD:
+        state[group_photo.FAMILY] = None
     if admission_error is not None:
         raise admission_error
     pool["accounts"].add(account.id)
@@ -548,7 +596,16 @@ async def get(client, chat_id):
     conversation, _ = await settings(client, target, chat_id)
     if type(target.peer) in (tl.InputPeerChat, tl.InputPeerChannel):
         try:
-            snapshot, raw_invite, invite_complete = await group_metadata.observe(client, target.peer, chat_id, include_invite=True)
+            captured = []
+            def receive_photo(result, snapshot):
+                if client.state.get("photo"):
+                    try:
+                        captured.append(group_photo.capture(client, result, snapshot))
+                    except Exception:
+                        # A malformed photo cannot erase independent settings.
+                        client.check()
+            snapshot, raw_invite, invite_complete = await group_metadata.observe(client, target.peer, chat_id, include_invite=True,
+                validate_auxiliary=receive_photo)
             kind = "channel" if snapshot.kind == "broadcast" else "group"
             if conversation.kind != kind:
                 raise rpc.Internal("Group metadata contradicts the original dialog kind.")
@@ -559,6 +616,22 @@ async def get(client, chat_id):
                 "can_edit_about": snapshot.can_edit and allowed}
             conversation = replace(conversation, title=snapshot.title, about=snapshot.about, ext=ext)
             client.state["group_issue"] = snapshot
+            if captured:
+                observed = captured[0]
+                can_remove = False
+                try:
+                    observed = await group_photo.finish(client, observed)
+                    can_remove = observed.state == "present" and observed.base.eligible
+                except Exception:
+                    # A failed/foreign/malformed self subread cannot complete
+                    # even an absent photo observation. Keep sibling settings.
+                    client.check()
+                else:
+                    ext = copy.deepcopy(conversation.ext)
+                    ext["telegram"]["group_photo"] = {"kind": "supergroup", "state": observed.state, "can_remove": can_remove}
+                    conversation = replace(conversation, ext=ext)
+                    if can_remove:
+                        client.state["photo_issue"] = observed
             try:
                 slow = group_slow_mode.observe(snapshot)
                 allowed = bool(group_slow_mode.choices(client.plugin.capabilities.get("group.slow_mode")))

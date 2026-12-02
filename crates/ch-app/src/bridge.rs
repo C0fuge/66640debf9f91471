@@ -76,6 +76,8 @@ impl App {
             Request::ReadGroupSlowMode {thread}=>self.group_slow_mode(thread,None).await,
             Request::SetGroupSlowMode {thread,context,seconds}=>self.group_slow_mode(thread,Some((context,seconds))).await,
             Request::ReadGroupMetadata {thread}=>self.group_metadata(thread,None).await,
+            Request::ReadGroupPhoto {thread}=>self.group_photo(thread,None).await,
+            Request::RemoveGroupPhoto {thread,context}=>self.group_photo(thread,Some(context)).await,
             Request::SetGroupTitle {thread,context,title}=>self.group_metadata(thread,Some((context,crate::chat_flags::GroupMetadataChange::Title(title)))).await,
             Request::SetGroupAbout {thread,context,about}=>self.group_metadata(thread,Some((context,crate::chat_flags::GroupMetadataChange::About(about)))).await,
             Request::RefreshChatFlags { thread } => self.chat_flags(thread, None).await,

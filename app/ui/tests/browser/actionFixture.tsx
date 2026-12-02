@@ -1,3 +1,4 @@
+import { groupPhotoFixture } from "./groupPhotoFixture";
 import { groupJoinRequestsFixture } from "./groupJoinRequestsFixture";
 import { groupActionLedger } from "../../src/components/groups/groupActionLedger";
 import { emptyAdminRights } from "../../src/core/groupMemberAdmin";
@@ -37,6 +38,7 @@ const groupMemberBan = groupMemberBanFixture(plugin,listeners);
 const groupMemberInvite = groupMemberInviteFixture(plugin,listeners);
 const groupPermissions = groupPermissionsFixture(plugin,listeners);
 const groupInviteLink = groupInviteLinkFixture(plugin,listeners);
+const groupPhoto=groupPhotoFixture(plugin,listeners);
 const groupSlowMode = groupSlowModeFixture(plugin,listeners);
 const calls: CoreRequest[] = [];
 const sends: CoreRequest[] = [];
@@ -397,6 +399,7 @@ const client: CoreClient = {
   ...groupMemberInvite.methods,
   ...groupPermissions.methods,
   ...groupInviteLink.methods,
+  ...groupPhoto.methods,
   ...groupSlowMode.methods,
   ...manualFolders.methods,
   openCachedMedia:async params=>{
@@ -988,12 +991,14 @@ Object.assign(window, { actionFixture: {
   ...groupJoinRequests.controls,
   memberAdminHistory(){return groupActionLedger(client).receipts.map(receipt=>({field:receipt.field,phase:receipt.phase}));},
   memberAdminCapacity(full:boolean){const ledger=groupActionLedger(client);if(!full){for(const receipt of ledger.receipts)if(receipt.targetLabel==="Capacity fixture")receipt.phase="refused";ledger.notify();return;}
-    // Synthetic safe history deliberately fills the existing eight-family ledger.
-    for(let index=0;index<64;++index){const common={thread:{accountId:"capacity-account",chatId:"capacity-group",topicId:null},targetLabel:"Capacity fixture",phase:"unknown" as const,notice:""};switch(index%8){case 0:ledger.admit({...common,field:"title",value:"Title"});break;case 1:ledger.admit({...common,field:"slowMode",seconds:5});break;case 2:ledger.admit({...common,field:"inviteLink",operation:"reuse"});break;case 3:ledger.admit({...common,field:"permissions",permissions:{change_info:false}});break;case 4:ledger.admit({...common,field:"memberInvite",operation:"addMember",accountLabel:"Account",userLabel:"Person"});break;case 5:ledger.admit({...common,field:"memberBan",operation:"unban",accountLabel:"Account",userLabel:"Person",permanentMeaning:true});break;case 6:ledger.admit({...common,field:"memberAdmin",operation:"promote",accountLabel:"Account",userLabel:"Person",before:null,after:emptyAdminRights(),beforeBaseAccess:false,afterBaseAccess:true,rank:null});break;default:ledger.admit({...common,field:"joinRequest",operation:"decline",accountLabel:"Account",userLabel:"Person",meaning:"dismissRequest"});}}ledger.notify();
+    // Synthetic safe history deliberately fills the same nine-family ledger.
+    for(let index=0;index<64;++index){const common={thread:{accountId:"capacity-account",chatId:"capacity-group",topicId:null},targetLabel:"Capacity fixture",phase:"unknown" as const,notice:""};switch(index%9){case 0:ledger.admit({...common,field:"title",value:"Title"});break;case 1:ledger.admit({...common,field:"slowMode",seconds:5});break;case 2:ledger.admit({...common,field:"inviteLink",operation:"reuse"});break;case 3:ledger.admit({...common,field:"permissions",permissions:{change_info:false}});break;case 4:ledger.admit({...common,field:"memberInvite",operation:"addMember",accountLabel:"Account",userLabel:"Person"});break;case 5:ledger.admit({...common,field:"memberBan",operation:"unban",accountLabel:"Account",userLabel:"Person",permanentMeaning:true});break;case 6:ledger.admit({...common,field:"memberAdmin",operation:"promote",accountLabel:"Account",userLabel:"Person",before:null,after:emptyAdminRights(),beforeBaseAccess:false,afterBaseAccess:true,rank:null});break;case 7:ledger.admit({...common,field:"joinRequest",operation:"decline",accountLabel:"Account",userLabel:"Person",meaning:"dismissRequest"});break;default:ledger.admit({...common,field:"photo",operation:"remove",accountLabel:"Account"});}}ledger.notify();
   },
   ...groupMemberInvite.controls,
   ...groupPermissions.controls,
   ...groupInviteLink.controls,
+  ...groupPhoto.controls,
+  groupPhotoAccountLabel(value:string){accounts[0].label=value;listeners.forEach(listener=>listener({kind:"inventory"}));},
   ...groupSlowMode.controls,
   folders(enabled:boolean){manualCachedTitle=null;foldersEnabled=enabled;folderDefault=true;folderExplicit=true;++folderRevision;folderContexts.clear();
     if(enabled&&!originalFolderCapabilities){originalFolderCapabilities={};for(const key of ["folders","folders.matching"]){originalFolderCapabilities[key]=plugin.capabilities![key];plugin.capabilities![key]=true;}}

@@ -131,6 +131,7 @@ export interface GroupMemberBanView {thread:ThreadKey;userId:string;context:stri
 export interface GroupMemberInviteView {thread:ThreadKey;userId:string;context:string|null;title:string|null;userLabel:string|null;kind:"basicGroup"|"supergroup"|null;eligibility:"eligible"|"already_member"|"unavailable";canInvite:boolean}
 export interface GroupPermissionsView {thread:ThreadKey;context:string|null;title:string|null;kind:"basicGroup"|"supergroup"|null;permissions:GroupPermissions|null;keys:string[];writableKeys:string[];canSet:boolean}
 export interface GroupInviteLinkView {thread:ThreadKey;context:string|null;title:string|null;kind:"basicGroup"|"supergroup"|"broadcast"|null;link:string|null;canReuse:boolean;canRotate:boolean}
+export interface GroupPhotoView {thread:ThreadKey;context:string|null;title:string|null;kind:"supergroup"|null;state:"present"|"absent"|"unavailable";canRemove:boolean}
 export interface GroupSlowModeView {thread:ThreadKey;context:string|null;title:string|null;seconds:number|null;choices:number[];canSet:boolean}
 export interface GroupMetadataView {thread:ThreadKey;context:string|null;title:string|null;about:string|null;kind:"basicGroup"|"supergroup"|"broadcast"|null;canEditTitle:boolean;canEditAbout:boolean}
 export interface FolderMember {memberId:string;title:string|null;pinned:boolean;excluded:boolean}
@@ -433,6 +434,8 @@ export interface CoreOperations {
   setGroupPermissions(params:InThread&{context:string;permissions:Partial<GroupPermissions>}):Promise<null>;
   readGroupInviteLink(params:InThread):Promise<GroupInviteLinkView>;
   useGroupInviteLink(params:InThread&{context:string;revoke:boolean}):Promise<{link:string}>;
+  readGroupPhoto(params:InThread):Promise<GroupPhotoView>;
+  removeGroupPhoto(params:InThread&{context:string}):Promise<null>;
   readGroupSlowMode(params:InThread):Promise<GroupSlowModeView>;
   setGroupSlowMode(params:InThread&{context:string;seconds:number}):Promise<null>;
   readGroupMetadata(params:InThread):Promise<GroupMetadataView>;

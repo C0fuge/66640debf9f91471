@@ -5,6 +5,8 @@ import sys
 import time
 from pathlib import Path
 mode = sys.argv[1]
+photo_mode = mode.startswith("member-join-photo-")
+photo_state = {}
 held = []
 holding = False
 state = {}
@@ -316,6 +318,40 @@ def finish(request):
             telegram["group_invite_link"] = {"kind": "basicGroup", "link": "https://t.me/+FAKE_fixture_old", "can_reuse": True, "can_rotate": True}
             telegram["group_permissions"] = {"kind": "basicGroup", "can_set": True}
             conversation["permissions"] = default_permissions()
+        if photo_mode:
+            photo = {"kind": "supergroup", "state": photo_state.get(key, "present"),
+                     "can_remove": key not in photo_state}
+            conversation["ext"]["telegram"]["group_photo"] = photo
+            # A cached avatar is deliberately irrelevant to the fresh observation.
+            conversation["avatar_path"] = "cache/fixture-avatar.png"
+            if mode.endswith("-absent"):
+                photo.update(state="absent", can_remove=False)
+            if mode.endswith("-unavailable"):
+                photo.update(state="unavailable", can_remove=False)
+            if mode.endswith("-readonly"):
+                photo["can_remove"] = False
+            if mode.endswith("-missing-extension"):
+                conversation["ext"]["telegram"].pop("group_photo")
+            if mode.endswith("-extra-extension"):
+                photo["photo_id"] = "private-do-not-project"
+            if mode.endswith("-missing-field"):
+                photo.pop("can_remove")
+            if mode.endswith("-truthy-state"):
+                photo["state"] = True
+            if mode.endswith("-truthy-can-remove"):
+                photo["can_remove"] = 1
+            if mode.endswith("-wrong-kind"):
+                photo["kind"] = "basicGroup"
+            if mode.endswith("-inconsistent"):
+                photo["state"] = "absent"
+            if mode.endswith("-missing-title"):
+                conversation.pop("title")
+            if mode.endswith("-blank-title"):
+                conversation["title"] = " "
+            if mode.endswith("-unsafe-title"):
+                conversation["title"] = "Unsafe\x00title"
+            if mode.endswith("-oversized-title"):
+                conversation["title"] = "x" * 32769
         if mode.startswith("permissions-"):
             telegram = conversation["ext"]["telegram"]
             metadata["kind"] = "supergroup" if mode == "permissions-supergroup" else "basicGroup"
@@ -366,6 +402,29 @@ def finish(request):
             if mode == "permissions-missing-title":
                 conversation.pop("title")
         send(rid, {"conversation": conversation})
+    elif method == "group.edit_photo":
+        # Native fixture receives the canonical raw two-key removal form.
+        if set(p) != {"account_id", "chat_id"}:
+            raise AssertionError("noncanonical photo mutation")
+        if mode.endswith("-denied") or mode.endswith("-unknown"):
+            data = {"code": "FORBIDDEN"}
+            if mode.endswith("-unknown"):
+                data["reason"] = "outcome_unknown"
+            print(json.dumps({"jsonrpc": "2.0", "id": rid,
+                              "error": {"code": -32005, "message": "Synthetic photo result", "data": data}}), flush=True)
+        elif mode.endswith("-null-write"):
+            send(rid, None)
+        elif mode.endswith("-false-write"):
+            send(rid, False)
+        elif mode.endswith("-true-write"):
+            send(rid, True)
+        elif mode.endswith("-rich-write"):
+            send(rid, {"success": True})
+        elif mode.endswith("-lost-write"):
+            raise SystemExit(0)
+        else:
+            photo_state[key] = "absent"
+            send(rid, {})
     elif method == "group.set_permissions":
         if mode == "permissions-denied":
             print(json.dumps({"jsonrpc": "2.0", "id": rid, "error": {"code": -32005, "message": "Synthetic denial",
@@ -489,6 +548,20 @@ for line in sys.stdin:
                 if mode == "member-join-bad-" + name:
                     caps[name] = {}
             api = "1.6.0" if mode == "member-join-old-api" else "1.7.0"
+        if photo_mode:
+            record({"initialize": p})
+            caps["group.photo"] = True
+            # Existing editing capability is intentionally unnecessary for photo reads.
+            caps["group.edit"] = not mode.endswith("-no-edit")
+            for name in ("chat.get", "group.photo"):
+                if mode.endswith("-no-" + name):
+                    caps.pop(name)
+                if mode.endswith("-false-" + name):
+                    caps[name] = False
+                if mode.endswith("-object-" + name):
+                    caps[name] = {}
+            if mode.endswith("-old-api"):
+                api = "1.6.0"
         send(rid, {"api_version": api, "capabilities": caps})
     elif method == "account.start":
         send(rid, {})
@@ -507,14 +580,14 @@ for line in sys.stdin:
         if command == "new-self-hash":
             status(p["account_id"], access_hash="202")
         send(rid, {"messages": []})
-    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about", "group.set_slow_mode", "group.invite_link", "group.set_permissions", "contacts.list", "members.preview_invite", "members.invite", "members.preview_ban", "members.ban", "members.preview_admin", "members.set_admin", "join_requests.list", "join_requests.preview_answer", "join_requests.answer"):
+    elif method in ("chats.get", "chats.set_flags", "chats.set_auto_delete", "group.edit_title", "group.edit_about", "group.edit_photo", "group.set_slow_mode", "group.invite_link", "group.set_permissions", "contacts.list", "members.preview_invite", "members.invite", "members.preview_ban", "members.ban", "members.preview_admin", "members.set_admin", "join_requests.list", "join_requests.preview_answer", "join_requests.answer"):
         record({"method": method, "params": p})
         if holding:
             held.append(request)
         else:
             finish(request)
     elif method == "shutdown":
-        if mode in ("hold-shutdown", "slow-hold-shutdown", "invite-hold-shutdown", "permissions-hold-shutdown", "permissions-send-hold-shutdown", "member-hold-shutdown", "member-ban-hold-shutdown", "member-admin-hold-shutdown", "member-join-hold-shutdown") and held:
+        if (mode in ("hold-shutdown", "slow-hold-shutdown", "invite-hold-shutdown", "permissions-hold-shutdown", "permissions-send-hold-shutdown", "member-hold-shutdown", "member-ban-hold-shutdown", "member-admin-hold-shutdown", "member-join-hold-shutdown") or (photo_mode and mode.endswith("-hold-shutdown"))) and held:
             # Host admission is closed now: use an isolated sideband gate rather
             # than expecting a new control RPC to enter a shutting-down plugin.
             release = Path(os.environ["CH_GROUP_TRACE"]).with_name("release-group-shutdown")

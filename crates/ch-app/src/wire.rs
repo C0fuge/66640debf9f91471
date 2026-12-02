@@ -300,6 +300,8 @@ pub(crate) enum Request {
     ReadGroupSlowMode {thread:Thread},
     SetGroupSlowMode {thread:Thread,context:String,seconds:u64},
     ReadGroupMetadata {thread:Thread},
+    ReadGroupPhoto {thread:Thread},
+    RemoveGroupPhoto {thread:Thread,context:String},
     SetGroupTitle {thread:Thread,context:String,title:String},
     SetGroupAbout {thread:Thread,context:String,about:String},
     RefreshChatFlags { thread: Thread },

@@ -1,3 +1,5 @@
+import { GroupPhotoPanel } from "./groups/GroupPhotoPanel";
+import { groupPhotoAccess } from "./groups/groupPhoto";
 import { GroupPermissionsPanel } from "./groups/GroupPermissionsPanel";
 import { groupPermissionsAccess } from "./groups/groupPermissions";
 import { GroupInviteLinkPanel } from "./groups/GroupInviteLinkPanel";
@@ -18,6 +20,7 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
   const { t, renderNotice, formatDate, formatNumber } = useLocale();
   const { accountId, chatId, topicId } = row.thread;
   const fieldId = useId();
+  const [photoOpen,setPhotoOpen]=useState(false),photoOpener=useRef<HTMLButtonElement|null>(null);
   const [permissionsOpen,setPermissionsOpen]=useState(false),permissionsOpener=useRef<HTMLButtonElement|null>(null);
   const [inviteOpen,setInviteOpen]=useState(false),inviteOpener=useRef<HTMLButtonElement|null>(null);
   const [slowModeOpen,setSlowModeOpen]=useState(false),slowModeOpener=useRef<HTMLButtonElement|null>(null);
@@ -68,6 +71,7 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
     <p>{t("Whole-chat preferences, including all topics.")}</p>
     {groupMetadataAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{metadataOpener.current=event.currentTarget;setMetadataOpen(true);}}>{t("Group title and description")}</button>}
     {groupInviteLinkAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{inviteOpener.current=event.currentTarget;setInviteOpen(true);}}>{t("Group invite link")}</button>}
+    {groupPhotoAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{photoOpener.current=event.currentTarget;setPhotoOpen(true);}}>{t("Group photo")}</button>}
     {groupPermissionsAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{permissionsOpener.current=event.currentTarget;setPermissionsOpen(true);}}>{t("Group permissions")}</button>}
     {groupSlowModeAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{slowModeOpener.current=event.currentTarget;setSlowModeOpen(true);}}>{t("Group slow mode")}</button>}
     <button type="button" disabled={!allowed.refresh || busy} onClick={() => { setReview(null); run(session.refresh()); }}>{t("Refresh flags")}</button>
@@ -125,5 +129,5 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
       <button type="button" onClick={cancelReview}>{t("Cancel")}</button>
     </div>}
     {(message || capacityBlocked) && <p role="status">{message ? renderNotice(message) : t("Refresh unresolved flags before changing another chat.")}</p>}
-  </section>{permissionsOpen&&<GroupPermissionsPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setPermissionsOpen(false);permissionsOpener.current?.focus();}}/>}{inviteOpen&&<GroupInviteLinkPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setInviteOpen(false);inviteOpener.current?.focus();}}/>}{slowModeOpen&&<GroupSlowModePanel client={client} row={row} account={account} plugin={plugin} close={()=>{setSlowModeOpen(false);slowModeOpener.current?.focus();}}/>}{metadataOpen&&<GroupMetadataPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setMetadataOpen(false);metadataOpener.current?.focus();}}/>}</>;
+  </section>{photoOpen&&<GroupPhotoPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setPhotoOpen(false);photoOpener.current?.focus();}}/>}{permissionsOpen&&<GroupPermissionsPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setPermissionsOpen(false);permissionsOpener.current?.focus();}}/>}{inviteOpen&&<GroupInviteLinkPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setInviteOpen(false);inviteOpener.current?.focus();}}/>}{slowModeOpen&&<GroupSlowModePanel client={client} row={row} account={account} plugin={plugin} close={()=>{setSlowModeOpen(false);slowModeOpener.current?.focus();}}/>}{metadataOpen&&<GroupMetadataPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setMetadataOpen(false);metadataOpener.current?.focus();}}/>}</>;
 }

@@ -1,3 +1,4 @@
+import { validGroupPhoto,validPhotoParams } from "../groupPhoto";
 import { validGroupJoinRequestsPage,validGroupJoinRequest } from "../groupJoinRequests";
 import { validGroupMemberAdmin } from "../groupMemberAdmin";
 import { validGroupMemberBan } from "../groupMemberBan";
@@ -60,15 +61,16 @@ function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite
   throw { ...failure("unavailable"), ...(mutation ? { outcomeUnknown: true, ...(nonreplayable ? { retrySafe: false } : {}) } : {}) };
 }
 
-const nonreplayableMetadata = new Set<keyof CoreOperations>(["setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
+const nonreplayableMetadata = new Set<keyof CoreOperations>(["removeGroupPhoto", "setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 const nonreplayable = (name:keyof CoreOperations)=>name==="answerGroupJoinRequest"||name==="setGroupMemberAdmin"||name==="setGroupMemberBan"||name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
-const messageMutations = new Set<keyof CoreOperations>(["answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
+const messageMutations = new Set<keyof CoreOperations>(["removeGroupPhoto", "answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
   "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
   "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 
 export function createClient(send: Request, subscribe: CoreClient["subscribe"]): CoreClient {
   function method<K extends keyof CoreOperations>(name: K) {
     return async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
+      if((name==="readGroupPhoto"||name==="removeGroupPhoto")&&!validPhotoParams(params,name==="removeGroupPhoto"))throw failure("invalid_request");
       let reply: unknown;
       try {
         // The call site's method and parameters share K.
@@ -77,6 +79,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         throw { ...failure("unavailable"), ...(messageMutations.has(name) ? { outcomeUnknown: true, ...(nonreplayable(name) ? { retrySafe: false } : {}) } : {}) };
       }
       const value=unpack(reply, messageMutations.has(name), nonreplayable(name), name==="useGroupInviteLink", name==="inviteGroupMember");
+      if(name==="readGroupPhoto"){const input=params as Parameters<CoreOperations["readGroupPhoto"]>[0];if(!validGroupPhoto(value,input.thread))throw failure("unavailable");}
       if(name==="readGroupInviteChoices"||name==="readGroupMemberInvite"){
         const input=params as Parameters<CoreOperations["readGroupMemberInvite"]>[0];
         if(name==="readGroupInviteChoices"?!validGroupInviteChoices(value,input.thread):!validGroupMemberInvite(value,input.thread,input.userId))throw failure("unavailable");
@@ -166,6 +169,8 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     setGroupPermissions: method("setGroupPermissions"),
     readGroupInviteLink: method("readGroupInviteLink"),
     useGroupInviteLink: method("useGroupInviteLink"),
+    readGroupPhoto: method("readGroupPhoto"),
+    removeGroupPhoto: method("removeGroupPhoto"),
     readGroupSlowMode: method("readGroupSlowMode"),
     setGroupSlowMode: method("setGroupSlowMode"),
     readGroupMetadata: method("readGroupMetadata"),

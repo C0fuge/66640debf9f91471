@@ -4,18 +4,29 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `83eb646`, public
-`eb76fe01cb10493da18ab946f5cd814925bbad83`,
-[Verify46751386437](https://github.com/C0fuge/66640debf9f91471/actions/runs/46751386437).
+Latest verified production source: `a3e3339`, public
+`fa4aabd1d55bd08399717901ee97049557002493`,
+[Verify46771803215](https://github.com/C0fuge/66640debf9f91471/actions/runs/46771803215).
 Both required jobs passed compact evidence checks, including regular mode755
-ELF64 binaries: contact-hub 106461760 bytes and ch 22210728 bytes. All 912
+ELF64 binaries: contact-hub 107405480 bytes and ch 22212960 bytes. All 929
 committed build sources, modes and inventory matched the staged merge before
-promotion status documentation updates. UI504 / SDK277 / fake9 / MAX278 /
-Telegram3005 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
-native WebKit VP9 alpha gates passed. First new EN desktop and EN/RU375 admin
-review captures were inspected once; final deltas affected only typing/tests.
+promotion status documentation updates. UI520 / SDK371 / fake9 / MAX278 /
+Telegram3299 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
+native WebKit gates passed. First new EN desktop and EN/RU375 request form/review
+captures were inspected once; literal whitespace wrapping passed strict geometry.
 
-App104/nativeTelegram91/123 (32 pending), API1.6/schema15 adds pure selected-user
+App107/nativeTelegram94/124 (30 pending), API1.7/schema15 adds bounded aggregate
+join-request paging, a pure selected-pair preview and one explicitly reviewed
+approve/decline answer for an existing current-actor-owned permanent request-gated
+invite in a whole private unlinked ordinary supergroup/forum parent. Original
+date/InputUser cursors, received rights/source provenance, immutable page selection,
+one-use pair evidence, shared eight-family capacity and actual work lifetime are
+required. A bounded rich RPC acknowledgement and genuinely fresh complete observed
+post-state confirm success. Decline has no unique request-incarnation receipt;
+identical re-requests and concurrent actors prevent a sole-causation or server-CAS
+claim. Unknown effects remain nonretryable. Real-account behavior is unverified.
+
+The previously verified App104/nativeTelegram91/123 (32 pending), API1.6/schema15 adds pure selected-user
 administrator preview, explicit promotion with base administrator access, fixed
 eight-rights editing and rank-absent demotion in whole private unlinked ordinary
 supergroups/forum parents. Received whole-mask provenance, exact original self/

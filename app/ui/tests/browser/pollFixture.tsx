@@ -45,6 +45,8 @@ async function pollCall(request: CoreRequest) {
   return { poll: next === "missing" ? null : structuredClone(row.poll!) };
 }
 const client: CoreClient = {
+  readGroupPhoto: async () => { throw Error("Unexpected photo read"); },
+  removeGroupPhoto: async () => { throw Error("Unexpected photo removal"); },
   readGroupInviteChoices: async () => { throw Error("Unexpected member invite choices"); },
   readGroupMemberInvite: async () => { throw Error("Unexpected member invite preview"); },
   readGroupMemberAdmin: async () => { throw Error("Unexpected member admin preview"); },

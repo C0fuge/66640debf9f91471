@@ -25,6 +25,8 @@ function chat(accountId: string): ChatSummary {
 }
 const unused = async () => { throw { code: "unsupported" }; };
 const client: CoreClient = {
+  readGroupPhoto: async () => { throw Error("Unexpected photo read"); },
+  removeGroupPhoto: async () => { throw Error("Unexpected photo removal"); },
   readGroupInviteChoices: async () => { throw Error("Unexpected member invite choices"); },
   readGroupMemberInvite: async () => { throw Error("Unexpected member invite preview"); },
   readGroupMemberAdmin: async () => { throw Error("Unexpected member admin preview"); },

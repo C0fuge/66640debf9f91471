@@ -1339,8 +1339,32 @@ export const featureMessages = {
   "Back to search results": {en:"Back to search results",ru:"К результатам поиска"},
   "Pack search observations": {en:"Pack search observations",ru:"Полученные результаты поиска наборов"},
   "No pack search observations were returned.": {en:"No pack search observations were returned.",ru:"Сведения о наборах по этому запросу не получены."},
+  "Group photo": {en:"Group photo",ru:"Фото группы"},
+  "Check current photo": {en:"Check current photo",ru:"Проверить текущее фото"},
+  "Remove group photo": {en:"Remove group photo",ru:"Удалить фото группы"},
+  "Confirm group photo removal": {en:"Confirm group photo removal",ru:"Подтвердить удаление фото группы"},
+  "Remove the current group photo for everyone?": {en:"Remove the current group photo for everyone?",ru:"Удалить текущее фото группы для всех?"},
+  "Check the current photo of the whole group. Only the owner or an administrator with permission to change group information can remove a supported photo.": {en:"Check the current photo of the whole group. Only the owner or an administrator with permission to change group information can remove a supported photo.",ru:"Проверьте текущее фото всей группы. Удалить поддерживаемое фото может только владелец или администратор с правом изменять информацию группы."},
+  "Could not watch group photo. Reopen this editor.": {en:"Could not watch group photo. Reopen this editor.",ru:"Не удалось отслеживать фото группы. Откройте это окно заново."},
+  "Checking current group photo…": {en:"Checking current group photo…",ru:"Проверка текущего фото группы…"},
+  "This photo observation is stale. Check again before removal.": {en:"This photo observation is stale. Check again before removal.",ru:"Сведения о фото устарели. Проверьте фото заново перед удалением."},
+  "Observed photo group": {en:"Observed photo group",ru:"Группа проверенного фото"},
+  "Observed group photo": {en:"Observed group photo",ru:"Проверенное фото группы"},
+  "Reviewed photo account": {en:"Reviewed photo account",ru:"Аккаунт для удаления фото"},
+  "Reviewed photo group": {en:"Reviewed photo group",ru:"Группа для удаления фото"},
+  "Current group photo present": {en:"Current group photo present",ru:"Текущее фото группы есть"},
+  "No current group photo": {en:"No current group photo",ru:"Текущего фото группы нет"},
+  "Current group photo unavailable": {en:"Current group photo unavailable",ru:"Текущее фото группы недоступно"},
+  "Removal is read-only until a fresh present photo and removal permission are available. An absent or unavailable photo cannot be removed here.": {en:"Removal is read-only until a fresh present photo and removal permission are available. An absent or unavailable photo cannot be removed here.",ru:"Удаление доступно только после свежей проверки имеющегося фото и прав на удаление. Отсутствующее или недоступное фото удалить здесь нельзя."},
+  "Other clients may change the group photo during this action. Telegram does not reserve the photo for this review.": {en:"Other clients may change the group photo during this action. Telegram does not reserve the photo for this review.",ru:"Другие клиенты могут изменить фото группы во время этого действия. Telegram не резервирует фото на время проверки."},
+  "Telegram acknowledged removal; a fresh group read shows no current photo.": {en:"Telegram acknowledged removal; a fresh group read shows no current photo.",ru:"Telegram подтвердил запрос удаления; свежая проверка группы показывает отсутствие текущего фото."},
+  "The group photo may have been removed. This outcome remains unknown and is not retried. Another removal requires a separate new action and fresh review.": {en:"The group photo may have been removed. This outcome remains unknown and is not retried. Another removal requires a separate new action and fresh review.",ru:"Фото группы могло быть удалено. Результат остаётся неизвестным; автоматического повтора не будет. Для другого удаления нужны отдельное новое действие и свежая проверка."},
+  "Removal was refused. Check the current photo and deliberately review a new action.": {en:"Removal was refused. Check the current photo and deliberately review a new action.",ru:"В удалении отказано. Проверьте текущее фото и явно подтвердите новое действие."},
 } as const satisfies MessageCatalog;
 
 // All reachable feature controls/notices/date paths use this catalog/provider.
 // The selector is still gated by the shell catalog completion and full CI.
 export const featureLocaleComplete = true;
+
+// Context-specific destructive confirmation; generic Remove keeps its existing meaning.
+export const groupPhotoRemoveLabel={en:"Remove",ru:"Удалить"} as const;

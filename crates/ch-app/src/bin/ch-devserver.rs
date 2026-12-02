@@ -237,8 +237,8 @@ async fn dispatch_frames<F: Future<Output = Value> + Send + 'static>(
                     Some(Ok(Message::Text(data)))=>{
                         let frame:Envelope=serde_json::from_str(&data)?;
                         if frame.id.is_empty() || frame.id.len()>128 || active.len()>=16 || !active.insert(frame.id.clone()){break;}
-                        let mutation = matches!(frame.request["method"].as_str(), Some("enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "cancelFileSelection" | "enqueueFile" | "setGroupMemberAdmin" | "answerGroupJoinRequest"));
-                        let nonretryable = matches!(frame.request["method"].as_str(), Some("setGroupMemberAdmin" | "answerGroupJoinRequest"));
+                        let mutation = matches!(frame.request["method"].as_str(), Some("enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "cancelFileSelection" | "enqueueFile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto"));
+                        let nonretryable = matches!(frame.request["method"].as_str(), Some("setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto"));
                         if let Some(task)=operations.start(dispatch(frame.request)){
                             pending.push(async move {
                                 let reply=task.await.unwrap_or_else(|_| {
@@ -296,7 +296,7 @@ mod tests {
 
     #[tokio::test]
     async fn accepted_mutation_finishes_after_socket_disconnect() {
-        for method in ["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startMediaDownload", "startMediaSave", "cancelMediaJob", "startFileSelection", "cancelFileSelection", "enqueueFile", "setGroupMemberAdmin", "answerGroupJoinRequest"] {
+        for method in ["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startMediaDownload", "startMediaSave", "cancelMediaJob", "startFileSelection", "cancelFileSelection", "enqueueFile", "setGroupMemberAdmin", "answerGroupJoinRequest", "removeGroupPhoto"] {
             disconnected_mutation(method).await;
         }
     }
@@ -364,7 +364,7 @@ mod tests {
         async fn fail(_: Value) -> Value {
             panic!("synthetic worker failure")
         }
-        for method in ["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startMediaDownload", "startMediaSave", "cancelMediaJob", "startFileSelection", "cancelFileSelection", "enqueueFile", "listMediaJobs", "listFileStages", "refreshChatFlags", "refreshMessageReactions", "listMessageReactors", "refreshPoll", "inventory", "setGroupMemberAdmin", "answerGroupJoinRequest", "readGroupMemberAdmin", "readGroupJoinRequests", "checkGroupJoinRequest"] {
+        for method in ["enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startMediaDownload", "startMediaSave", "cancelMediaJob", "startFileSelection", "cancelFileSelection", "enqueueFile", "listMediaJobs", "listFileStages", "refreshChatFlags", "refreshMessageReactions", "listMessageReactors", "refreshPoll", "inventory", "setGroupMemberAdmin", "answerGroupJoinRequest", "readGroupMemberAdmin", "readGroupJoinRequests", "checkGroupJoinRequest", "readGroupPhoto", "removeGroupPhoto"] {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
             let (events, rx) = tokio::sync::broadcast::channel(1);
@@ -378,11 +378,49 @@ mod tests {
             let frame = timeout(Duration::from_secs(2), client.next()).await.unwrap().unwrap().unwrap();
             let reply: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
             assert_eq!(reply["reply"]["error"]["code"], "internal");
-            assert_eq!(reply["reply"]["error"]["outcomeUnknown"] == true, !matches!(method, "inventory" | "refreshPoll" | "listMediaJobs" | "listFileStages" | "refreshChatFlags" | "refreshMessageReactions" | "listMessageReactors" | "readGroupMemberAdmin" | "readGroupJoinRequests" | "checkGroupJoinRequest"));
-            if matches!(method, "setGroupMemberAdmin" | "answerGroupJoinRequest") { assert_eq!(reply["reply"]["error"]["retrySafe"], false); }
+            assert_eq!(reply["reply"]["error"]["outcomeUnknown"] == true, !matches!(method, "inventory" | "refreshPoll" | "listMediaJobs" | "listFileStages" | "refreshChatFlags" | "refreshMessageReactions" | "listMessageReactors" | "readGroupMemberAdmin" | "readGroupJoinRequests" | "checkGroupJoinRequest" | "readGroupPhoto"));
+            if matches!(method, "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto") { assert_eq!(reply["reply"]["error"]["retrySafe"], false); }
             client.close(None).await.unwrap();
             timeout(Duration::from_secs(2), peer).await.unwrap().unwrap();
             drop(events);
         }
+    }
+
+    #[tokio::test]
+    async fn photo_transport_preserves_every_explicit_null_and_literal_null_acknowledgement() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (events, rx) = tokio::sync::broadcast::channel(1);
+        let thread = json!({"accountId":"fixture","chatId":"group","topicId":null});
+        let view = json!({"thread":thread,"context":null,"title":null,"kind":null,
+            "state":"unavailable","canRemove":false});
+        let peer = tokio::spawn({
+            let view = view.clone();
+            async move {
+                let (socket, _) = listener.accept().await.unwrap();
+                let ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+                dispatch_frames(ws, rx, Operations::new(), move |request| {
+                    let value = match request["method"].as_str().unwrap() {
+                        "readGroupPhoto" => view.clone(),
+                        "removeGroupPhoto" => Value::Null,
+                        _ => panic!("unexpected fixture method"),
+                    };
+                    async move {json!({"ok":true,"value":value})}
+                }).await.unwrap();
+            }
+        });
+        let (mut client, _) = tokio_tungstenite::connect_async(format!("ws://{addr}")).await.unwrap();
+        for (id, method, params, expected) in [
+            ("read", "readGroupPhoto", json!({"thread":thread}), view),
+            ("remove", "removeGroupPhoto", json!({"thread":thread,"context":"fixture-context"}), Value::Null),
+        ] {
+            client.send(Message::text(json!({"id":id,"request":{"method":method,"params":params}}).to_string())).await.unwrap();
+            let frame = timeout(Duration::from_secs(2),client.next()).await.unwrap().unwrap().unwrap();
+            let reply:Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+            assert_eq!(reply,json!({"id":id,"reply":{"ok":true,"value":expected}}));
+        }
+        client.close(None).await.unwrap();
+        timeout(Duration::from_secs(2),peer).await.unwrap().unwrap();
+        drop(events);
     }
 }

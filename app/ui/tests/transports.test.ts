@@ -552,3 +552,28 @@ test("both join-request transports decode closed required-null list/preview with
   }
  }
 });
+
+test("both photo transports preserve required nulls, close params/results and never accept non-null removal",async()=>{
+ const thread={accountId:"account",chatId:"group",topicId:null};
+ const readonly={thread,context:null,title:null,kind:null,state:"unavailable",canRemove:false};
+ for(const transport of ["native","browser"] as const){
+  const socket=new FakeSocket();let next:unknown={ok:true,value:readonly};const sent:unknown[]=[];
+  const client=transport==="native"?createNativeClient(async(_command,args)=>{sent.push(args.request);return next;}):createBrowserClient("ephemeral",()=>socket as unknown as WebSocket);
+  let stop=()=>{};if(transport==="browser"){const subscribed=client.subscribe(()=>{});socket.authenticate();stop=await subscribed;}
+  async function reply<T>(call:()=>Promise<T>,value:unknown):Promise<T>{next=value;const pending=call();if(transport==="browser"){const frame=socket.sent.at(-1)!;sent.push(frame.request);socket.receive({id:frame.id,reply:value});}return pending;}
+  assert.deepEqual(await reply(()=>client.readGroupPhoto({thread}),{ok:true,value:readonly}),readonly);
+  for(const field of ["context","title","kind"]){const missing:Partial<typeof readonly>={...readonly};delete missing[field as keyof typeof missing];await assert.rejects(reply(()=>client.readGroupPhoto({thread}),{ok:true,value:missing}),{code:"unavailable"});}
+  await assert.rejects(reply(()=>client.readGroupPhoto({thread}),{ok:true,value:{...readonly,extra:"private"}}),{code:"unavailable"});
+  for(const value of [undefined,{},true,false,1,"acknowledged"]){await assert.rejects(reply(()=>client.removeGroupPhoto({thread,context:"proof"}),{ok:true,value}),{code:"unavailable",outcomeUnknown:true,retrySafe:false});}
+  await assert.rejects(reply(()=>client.removeGroupPhoto({thread,context:"proof"}),{ok:true}),{code:"unavailable",outcomeUnknown:true,retrySafe:false});
+  assert.equal(await reply(()=>client.removeGroupPhoto({thread,context:"proof"}),{ok:true,value:null}),null);
+  const count=sent.length;for(const params of [{thread:{accountId:"account",chatId:"group"},context:"proof"},{thread:{...thread,topicId:"topic"},context:"proof"},{thread,context:"proof",path:null}])await assert.rejects(client.removeGroupPhoto(params as Parameters<CoreClient["removeGroupPhoto"]>[0]),{code:"invalid_request"});assert.equal(sent.length,count);
+  stop();if(transport==="browser")socket.close();
+ }
+});
+test("lost photo dispatch is unknown on native and browser and is never replayed",async()=>{
+ const thread={accountId:"account",chatId:"group",topicId:null};let nativeCalls=0;
+ const native=createNativeClient(async()=>{++nativeCalls;throw new Error("private");});await assert.rejects(native.removeGroupPhoto({thread,context:"proof"}),{code:"unavailable",outcomeUnknown:true,retrySafe:false});assert.equal(nativeCalls,1);
+ const socket=new FakeSocket(),browser=createBrowserClient("ephemeral",()=>socket as unknown as WebSocket),subscribed=browser.subscribe(()=>{});socket.authenticate();const stop=await subscribed;
+ const pending=browser.removeGroupPhoto({thread,context:"proof"}),rejected=assert.rejects(pending,{code:"unavailable",outcomeUnknown:true,retrySafe:false});stop();socket.close();await rejected;assert.equal(socket.sent.filter(frame=>frame.request).length,1);
+});
