@@ -396,7 +396,7 @@ async fn malformed_live_and_draining_final_frames_never_settle_original_resource
                 // First original malformed frame targets live Pending. The
                 // second targets the SAME retained drain record after authority
                 // removal. The unrelated reply is a reader stream-order barrier.
-                f.core.host().call_raw("fixture", "chat.get", json!({
+                f.core.host().call_raw("fixture", "chats.get", json!({
                     "account_id":"owner", "chat_id":"chat", "fixture_photo_response":"invalid"
                 }), None).await.unwrap();
                 assert!(f.held(), "{mode}");
@@ -419,7 +419,7 @@ async fn malformed_live_and_draining_final_frames_never_settle_original_resource
                     .host()
                     .call_raw(
                         "fixture",
-                        "chat.get",
+                        "chats.get",
                         json!({
                             "account_id":"owner", "chat_id":"chat", "fixture_photo_response":"valid"
                         }),
@@ -656,14 +656,80 @@ async fn changed_durable_source_after_final_admission_prevents_byte_exposure() {
     })
     .await;
     assert_eq!(f.count("managed_source"), 1);
-    f.core
-        .open_db()
-        .unwrap()
-        .conn()
-        .execute("UPDATE managed_source SET intent_json='{}'", [])
-        .unwrap();
+    assert!(
+        f.held(),
+        "the admitted parent still owns the original Source"
+    );
+    {
+        let db = f.core.open_db().unwrap();
+        let conn = db.conn();
+        let original: String = conn
+            .query_row(
+                "SELECT intent_json FROM managed_source WHERE stage_id=?1",
+                [STAGE],
+                |r| r.get(0),
+            )
+            .unwrap();
+        // Production must reject identity changes. The corruption below is
+        // deliberately confined to this isolated test database, after proving
+        // that the real immutable-identity trigger protects the admitted row.
+        let blocked = conn
+            .execute(
+                "UPDATE managed_source SET intent_json='{}' WHERE stage_id=?1",
+                [STAGE],
+            )
+            .unwrap_err();
+        assert!(
+            matches!(blocked, rusqlite::Error::SqliteFailure(ref error, Some(ref message))
+            if error.extended_code == 1811 && message == "managed source identity is immutable")
+        );
+        assert_eq!(
+            conn.query_row(
+                "SELECT intent_json FROM managed_source WHERE stage_id=?1",
+                [STAGE],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            original
+        );
+        let trigger: String = conn.query_row(
+            "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='managed_source_identity_immutable'", [], |r| r.get(0),
+        ).unwrap();
+        // TEST-ONLY fault injection: atomically corrupt the durable intent and
+        // restore the exact original trigger before the actual source callback.
+        // No production schema or writer/retirement authority is changed.
+        let tx = conn.unchecked_transaction().unwrap();
+        tx.execute_batch("DROP TRIGGER managed_source_identity_immutable")
+            .unwrap();
+        assert_eq!(
+            tx.execute(
+                "UPDATE managed_source SET intent_json='{}' WHERE stage_id=?1",
+                [STAGE]
+            )
+            .unwrap(),
+            1
+        );
+        tx.execute_batch(&trigger).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT intent_json FROM managed_source WHERE stage_id=?1",
+                [STAGE],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            "{}"
+        );
+        assert_eq!(conn.query_row("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='managed_source_identity_immutable'", [], |r| r.get::<_, String>(0)).unwrap(), trigger);
+    }
     assert!(call.await.unwrap().is_err());
+    assert!(
+        f.events()
+            .iter()
+            .any(|event| event["kind"] == "callback" && event["ok"] == false)
+    );
     assert!(!f.events().iter().any(|event| event["kind"] == "bytes"));
+    assert_eq!(f.count("managed_source"), 1);
     assert!(f.stage().join("bytes").exists());
     f.no_message_artifacts();
     f.core.shutdown().await;

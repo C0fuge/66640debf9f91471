@@ -243,12 +243,34 @@ async fn selected(app: &App, t: &Thread, key: &str) -> Value {
     })
     .await
 }
-fn trace(app: &App) -> Vec<Value> {
-    std::fs::read_to_string(app.core.data_dir().join("trace.jsonl"))
-        .unwrap_or_default()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
+fn trace_records(bytes: &[u8]) -> Vec<Value> {
+    // The fixture appends buffered JSON + newline. A concurrent read may stop
+    // inside that write; only the newline commits a record, including UTF-8.
+    bytes
+        .split_inclusive(|b| *b == b'\n')
+        .take_while(|line| line.ends_with(b"\n"))
+        .map(|line| serde_json::from_slice(line).expect("invalid committed trace record"))
         .collect()
+}
+fn trace(app: &App) -> Vec<Value> {
+    trace_records(&std::fs::read(app.core.data_dir().join("trace.jsonl")).unwrap_or_default())
+}
+#[test]
+fn trace_waits_for_newline_before_decoding_an_appended_record() {
+    let first = json!({"phase":"parent"});
+    let second = json!({"phase":"bytes","label":"Картинка"});
+    let mut bytes = format!("{first}\n").into_bytes();
+    let appended = format!("{second}\n").into_bytes();
+    for byte in appended {
+        assert_eq!(trace_records(&bytes), vec![first.clone()]);
+        bytes.push(byte);
+    }
+    assert_eq!(trace_records(&bytes), vec![first, second]);
+}
+#[test]
+#[should_panic(expected = "invalid committed trace record")]
+fn malformed_newline_committed_trace_record_still_fails() {
+    trace_records(b"{\"phase\":\"parent\"}\n{\"phase\":\"broken\n");
 }
 fn no_messages(app: &App) {
     for table in [
@@ -634,6 +656,10 @@ async fn selected_manifest_drift_row_loss_and_shared64_join_capacity_refuse_with
     let (app, t, _source, _dialog) = fixture("valid").await;
     let ready = selected(&app, &t, "drift").await;
     let id = ready["selection"].as_str().unwrap();
+    // Allocate before deliberately corrupting the first source: its retained
+    // fingerprint negative correctly blocks later copies in the shared catalog.
+    let other = selected(&app, &t, "capacity").await;
+    assert_ne!(other["selection"], ready["selection"]);
     let p = call(
         &app,
         "previewGroupPhotoUpload",
@@ -673,7 +699,6 @@ async fn selected_manifest_drift_row_loss_and_shared64_join_capacity_refuse_with
         s.prune_group_proofs();
         assert_eq!(s.photo_receipts.len(), 64);
     }
-    let other = selected(&app, &t, "capacity").await;
     assert_eq!(
         call(
             &app,
@@ -683,6 +708,31 @@ async fn selected_manifest_drift_row_loss_and_shared64_join_capacity_refuse_with
         .await["ok"],
         false
     );
+    assert_eq!(
+        call(
+            &app,
+            "readGroupJoinRequests",
+            json!({"thread":t,"limit":32,"cursor":null})
+        )
+        .await["ok"],
+        false
+    );
+    {
+        let s = app.chat_flags.state();
+        assert_eq!(s.photo_receipts.len(), 64);
+        assert_eq!(s.group_proof_count(), 64);
+        assert!(s.photo_upload.is_empty());
+        assert!(s.join_requests.is_empty());
+    }
+    // The preexisting intact selection is still readable at the proof ceiling;
+    // the following refusal must therefore depend on losing its original row.
+    let readable = call(
+        &app,
+        "readGroupPhotoSelection",
+        json!({"thread":t,"selection":other["selection"],"offset":0,"length":8}),
+    )
+    .await;
+    assert_eq!(readable["ok"], true, "{readable}");
     app.core
         .ingest()
         .with_ingest(|ingest| -> ch_db::Result<()> {
@@ -896,7 +946,7 @@ async fn malformed_support_or_preview_never_issues_upload_proof_and_join_reads_i
     let joins = call(
         &app,
         "readGroupJoinRequests",
-        json!({"thread":t,"limit":8,"cursor":null}),
+        json!({"thread":t,"limit":32,"cursor":null}),
     )
     .await;
     assert_eq!(joins["ok"], true, "{joins}");

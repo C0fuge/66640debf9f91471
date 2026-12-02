@@ -132,7 +132,7 @@ for line in sys.stdin:
         answer(request["id"], {"api_version": "1.8.0", "capabilities": caps})
     elif method in ("account.start", "account.stop", "ping"):
         answer(request["id"], {})
-    elif method == "chat.get" and mode.startswith("final_"):
+    elif method == "chats.get" and mode.startswith("final_"):
         assert held_final is not None
         command = request["params"]["fixture_photo_response"]
         if command == "invalid":

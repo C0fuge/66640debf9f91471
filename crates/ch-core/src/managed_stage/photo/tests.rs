@@ -52,6 +52,11 @@ impl Fixture {
         Self {temp,core,png:png_bytes()}
     }
     async fn binding(&self)->AccountStorageBinding {self.core.accounts().storage_binding_for("owner").await.unwrap()}
+    async fn bind_directory(&self)->Arc<crate::runtime::DataDirectoryLock> {
+        self.core.drain_initial_references_for_test().await;
+        let directory=Arc::new(crate::runtime::DataDirectoryLock::acquire(self.temp.path()).unwrap());
+        self.core.bind_data_directory_lock(&directory).unwrap();directory
+    }
     async fn copy(&self,id:&str,bytes:&[u8],photo:bool)->Result<Manifest> {
         let path=self.temp.path().join("original.png");std::fs::write(&path,bytes).unwrap();
         let file=File::open(&path).unwrap();let original=Fingerprint::from(file.metadata().unwrap());
@@ -192,11 +197,54 @@ async fn claim_sync_uncertainty_never_mints_a_source_or_restores_ready() {
 #[tokio::test]
 async fn only_actual_never_claimed_photo_ready_can_use_explicit_ready_discard() {
     let f=Fixture::new().await;let manifest=f.copy(STAGE,&f.png,true).await.unwrap();
-    let result=f.core.stage_publisher().discard_ready(&f.binding().await,manifest).await.unwrap();
-    assert!(matches!(result,ReadyDiscard::Fresh(_)));assert!(!f.stage().exists());
+    let binding=f.binding().await;let publisher=f.core.stage_publisher();
+    // An unbound Core cannot prove actual kernel/reader closure for retirement.
+    assert!(matches!(publisher.discard_ready(&binding,manifest.clone()).await,Err(Error::TargetChanged)));
+    assert!(f.stage().join("bytes").exists());assert_eq!(f.count("managed_ready_receipt"),0);
+    let directory=f.bind_directory().await;
+    let ready=f.ready().await;
+    assert!(matches!(publisher.discard_ready(&binding,manifest.clone()).await,Err(Error::Busy)));
+    let (ready,range)=publisher.read_group_photo_range(ready,0,32).await.unwrap();
+    assert_eq!(range,&f.png[..32]);drop(ready);
+    let result=publisher.discard_ready(&binding,manifest.clone()).await.unwrap();
+    let ReadyDiscard::Fresh(closed)=result else {panic!("actual unclaimed photo Ready must close");};
+    closed.validate_original(&binding,&manifest,&f.stage().join("bytes")).unwrap();
+    assert!(!f.stage().exists());assert_eq!(f.count("managed_stage_publication"),0);
     assert_eq!(f.count("managed_ready_receipt"),1);assert_eq!(f.count("managed_source"),0);f.no_message_artifacts();
     let db=f.core.open_db().unwrap();let version:i64=db.conn().query_row("SELECT version FROM managed_ready_receipt",[],|r|r.get(0)).unwrap();
-    assert_eq!(version,1);f.core.shutdown().await;
+    assert_eq!(version,1);drop(binding);f.core.shutdown().await;drop(directory);
+}
+
+#[tokio::test]
+async fn actual_photo_claim_source_and_uncertain_phase_never_gain_ready_discard_authority() {
+    for phase in ["claimed","consumed","uncertain"] {
+        let f=Fixture::new().await;let ready=f.copy(STAGE,&f.png,true).await.unwrap();
+        let directory=f.bind_directory().await;let binding=f.binding().await;
+        let publisher=f.core.stage_publisher();
+        if phase=="uncertain" {
+            let mut proof=f.ready().await.proof;
+            let mut next=ready.clone();next.phase=Phase::PhotoClaimed(PhotoIntent {attempt_id:ATTEMPT.into(),operation:PhotoOperation::Set});
+            assert!(matches!(proof.publish_phase(next,|file,directory|if directory {
+                Err(std::io::Error::other("synthetic directory sync fault"))
+            } else {file.sync_all()}),Err(Error::Unknown)));drop(proof);
+        } else {
+            let claim=f.claim().await;
+            assert!(matches!(publisher.discard_ready(&binding,claim.manifest().clone()).await,Err(Error::TargetChanged)));
+            if phase=="consumed" {
+                let source=publisher.retain_photo_claim(claim,f.core.managed_sources()).await.unwrap();
+                assert!(matches!(publisher.discard_ready(&binding,source.manifest().clone()).await,Err(Error::TargetChanged)));
+                assert!(matches!(publisher.discard_ready(&binding,ready.clone()).await,Err(Error::Busy)));
+                drop(source);
+            } else {drop(claim);}
+        }
+        // Even after the actual FD/read scope closes, stale Ready metadata
+        // cannot undo a durable claim, retained Source or uncertain transition.
+        assert!(matches!(publisher.discard_ready(&binding,ready).await,Err(Error::Integrity)),"{phase}");
+        assert!(f.stage().join("bytes").exists());assert_eq!(f.count("managed_ready_receipt"),0);
+        assert_eq!(f.count("managed_stage_publication"),1);
+        assert_eq!(f.count("managed_source"),i64::from(phase=="consumed"));
+        f.no_message_artifacts();drop(binding);f.core.shutdown().await;drop(directory);
+    }
 }
 
 #[tokio::test]
