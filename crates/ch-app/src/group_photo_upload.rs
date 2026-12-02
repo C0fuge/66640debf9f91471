@@ -289,10 +289,10 @@ impl App {
         let cancel = job.original.target.run.child_token();
         let _caller = Caller(cancel.clone());
         if let Err(error) = job.check(&self.core, &cancel) {
-            if let Some(key) = &context {
-                if let Some(r) = svc.state().photo_receipts.get_mut(key) {
-                    r.status = "refused";
-                }
+            if let Some(key) = &context
+                && let Some(r) = svc.state().photo_receipts.get_mut(key)
+            {
+                r.status = "refused";
             }
             return Err(error);
         }
@@ -357,14 +357,14 @@ impl App {
                     }
                 }
                 .await;
-                if let Some(receipt) = receipt {
-                    if let Some(r) = service.state().photo_receipts.get_mut(&receipt) {
-                        r.status = match &result {
-                            Ok(_) => "acknowledged",
-                            Err(Failure::OutcomeUnknown) => "unknown",
-                            Err(_) => "refused",
-                        };
-                    }
+                if let Some(receipt) = receipt
+                    && let Some(r) = service.state().photo_receipts.get_mut(&receipt)
+                {
+                    r.status = match &result {
+                        Ok(_) => "acknowledged",
+                        Err(Failure::OutcomeUnknown) => "unknown",
+                        Err(_) => "refused",
+                    };
                 }
                 if !is_write {
                     ingress.photo_state(&selected, "ready");
