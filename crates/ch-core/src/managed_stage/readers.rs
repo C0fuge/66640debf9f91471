@@ -21,7 +21,7 @@ enum ReadGuard {
 // constructor is CountedRead::drop after dropping the actual read guard and
 // acquiring the real empty-reader write guard while kernel ownership is alive.
 struct QuiescentEpoch {through:u64}
-struct Epochs {issued:AtomicU64,latest:Mutex<Option<Arc<QuiescentEpoch>>>}
+struct Epochs {issued:AtomicU64,latest:Mutex<Option<Arc<QuiescentEpoch>>>,admission:Mutex<()>}
 struct CountedRead {guard:Option<OwnedRwLockReadGuard<()>>,gate:Arc<RwLock<()>>,
     epochs:Arc<Epochs>,directory:Option<(Weak<DataDirectoryLock>,PathBuf)>,closed:CancellationToken,issued:u64}
 impl Drop for CountedRead {
@@ -30,6 +30,10 @@ impl Drop for CountedRead {
         if self.closed.is_cancelled() {return;}
         let Some((directory,root))=&self.directory else {return;};
         let Some(directory)=directory.upgrade() else {return;};
+        // Serialize only reader entry with this short bookkeeping exclusion.
+        // Its genuine empty-reader check must not look like live retirement to
+        // a concurrently starting retained verifier and burn its one dispatch.
+        let _admission=self.epochs.admission.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Ok(_quiescent)=self.gate.clone().try_write_owned() else {return;};
         if directory.check_for(root).is_err() || self.closed.is_cancelled() {return;}
         let through=self.epochs.issued.load(Ordering::Acquire);
@@ -72,10 +76,15 @@ pub(super) struct ReaderSet {
     gate:Arc<RwLock<()>>,closed:CancellationToken,directory:Mutex<Option<Directory>>,epochs:Arc<Epochs>,
 }
 impl ReaderSet {
-    pub(super) fn new()->Self {Self {gate:Arc::new(RwLock::new(())),closed:CancellationToken::new(),directory:Mutex::new(None),epochs:Arc::new(Epochs {issued:AtomicU64::new(0),latest:Mutex::new(None)})}}
+    pub(super) fn new()->Self {Self {gate:Arc::new(RwLock::new(())),closed:CancellationToken::new(),directory:Mutex::new(None),epochs:Arc::new(Epochs {issued:AtomicU64::new(0),latest:Mutex::new(None),admission:Mutex::new(())})}}
     pub(super) fn enter(&self)->Result<StageReadScope> {
         if self.closed.is_cancelled() {return Err(Error::Cancelled);}
-        let guard=self.gate.clone().try_read_owned().map_err(|_|Error::Busy)?;
+        let guard={
+            let _admission=self.epochs.admission.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Actual StageExclusion still refuses immediately. No permission or
+            // retry escapes: only the real read guard survives this section.
+            self.gate.clone().try_read_owned().map_err(|_|Error::Busy)?
+        };
         if self.closed.is_cancelled() {return Err(Error::Cancelled);}
         let (directory,root)={
             let bound=self.directory.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -142,3 +151,6 @@ impl ReaderSet {
         self.gate.clone().try_write_owned().map_err(|_|Error::Busy)
     }
 }
+
+#[cfg(test)]
+mod tests;
