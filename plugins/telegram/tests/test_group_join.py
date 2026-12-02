@@ -328,7 +328,8 @@ def test_original_new_target_canonical_get_uses_native_private_read_reference_wi
                 if type(request) is PARTICIPANT:
                     assert request.channel == tl.InputChannel(81, -77) and request.participant == tl.InputPeerUser(100, 1)
                     h.native.calls.append(codec(request))
-                    row = tl.ChannelParticipantAdmin(100, 17, NOW, admin, is_self=True)
+                    # Layer233 couples is_self and inviter_id on the same flag.
+                    row = tl.ChannelParticipantAdmin(100, 17, NOW, admin, is_self=True, inviter_id=17)
                     return bytes(tl.channels.ChannelParticipant(row, [h.native.entity()], [h.native.own]))
                 return await body(request)
             h.native.body = with_role

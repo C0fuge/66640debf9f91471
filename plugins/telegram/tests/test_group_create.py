@@ -393,14 +393,14 @@ def test_creation_admission_revokes_each_family_and_combined64_receipts_are_not_
         assert view["can_create"] is True
         assert all(work.get(k) is None for k in pairs.FAMILIES if k != create.FAMILY)
         for index in range(63):
-            h.plugin.accounts[f"synthetic-{index}"] = SimpleNamespace(data={"group_create_receipts": {
+            h.plugin.accounts[f"synthetic-{index}"] = SimpleNamespace(id=f"synthetic-{index}", data={"group_create_receipts": {
                 str(index): {"status": "unknown", "expires": None}}})
         assert pairs.proof_count(h.plugin) == 64
         assert (await h.call())["result"]["can_create"] is True  # revoke one, retain same shared slot
-        h.plugin.accounts["last"] = SimpleNamespace(data={"group_create_receipts": {"held": {"status": "pending", "expires": None}}})
+        h.plugin.accounts["last"] = SimpleNamespace(id="last", data={"group_create_receipts": {"held": {"status": "pending", "expires": None}}})
         assert (await h.call())["result"]["can_create"] is False
         assert all(a.data["group_create_receipts"] for key, a in h.plugin.accounts.items() if key != h.account.id)
-        assert len(pairs.FAMILIES) == 10 and not h.native.creates
+        assert len(pairs.FAMILIES) == 11 and not h.native.creates
         await h.close()
     run(case())
 

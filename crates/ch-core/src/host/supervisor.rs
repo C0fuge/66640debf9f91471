@@ -1981,11 +1981,11 @@ impl Process {
             }
         }
         // The reader ends on EOF once the process is dead; give it a moment, then abort.
-        if let Some(mut reader) = self.reader.take() {
-            if tokio::time::timeout(Duration::from_secs(2), &mut reader).await.is_err() {
-                reader.abort();
-                let _=reader.await;
-            }
+        if let Some(mut reader) = self.reader.take()
+            && tokio::time::timeout(Duration::from_secs(2), &mut reader).await.is_err()
+        {
+            reader.abort();
+            let _=reader.await;
         }
         let _ = self.conn.writer.try_send(Out::Close);
         self.writer.abort();

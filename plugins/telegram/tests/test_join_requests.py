@@ -661,12 +661,12 @@ def test_new_admissions_revoke_all_seven_siblings_and_invite_choices(operation):
 def test_nine_families_combined64_includes_cursors_pairs_and_invite_choices_without_eviction():
     async def run():
         plugin, account, _, native = fixture()
-        assert len(pairs.FAMILIES) == 10 and requests.FAMILY in pairs.FAMILIES
+        assert len(pairs.FAMILIES) == 11 and requests.FAMILY in pairs.FAMILIES
         held = []
         for index in range(63):
             view = {"expires": monotonic() + 60}
             held.append(view)
-            plugin.accounts[f"held-{index}"] = SimpleNamespace(data={"chat_settings_work": {pairs.FAMILIES[index % len(pairs.FAMILIES)]: view}})
+            plugin.accounts[f"held-{index}"] = SimpleNamespace(id=f"held-{index}", data={"chat_settings_work": {pairs.FAMILIES[index % len(pairs.FAMILIES)]: view}})
         first = await page(plugin, account, native)
         assert first.next_cursor and pairs.proof_count(plugin) == 64
         original = account.data["chat_settings_work"][requests.FAMILY]

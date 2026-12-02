@@ -2,6 +2,7 @@
 import asyncio
 import json
 from time import monotonic
+from types import SimpleNamespace
 import pytest
 from contact_hub_sdk.transport import encode_frame
 from group_join_native import Harness, SELF, FULL, IMPORT, LINK
@@ -10,6 +11,32 @@ from group_photo_upload_native import Harness as PhotoHarness, SAVE
 from telegram_plugin import group_join as join_module, group_create as creation, group_photo_upload as upload
 from telegram_plugin import group_photo_upload_wire
 from test_group_join import run, unknown
+
+
+@pytest.mark.parametrize("variant", ["exact", "duplicate_account", "duplicate_params", "invalid_account", "unknown_account", "invalid_id"])
+def test_raw_sibling_admission_preserves_foreign_proofs_only_for_exact_account(variant):
+    async def case():
+        h = await Harness.create()
+        await h.call()
+        work = h.account.data["chat_settings_work"]
+        held = {"expires": monotonic() + 60}
+        h.plugin.accounts["foreign"] = SimpleNamespace(id="foreign", data={"chat_settings_work": {"join_view": held}})
+        h.plugin.capabilities["contacts.list"] = False
+        aid = json.dumps(h.account.id)
+        params = '{"account_id":%s}' % aid
+        if variant == "duplicate_account": params = '{"account_id":%s,"account_id":%s}' % (aid, aid)
+        if variant == "invalid_account": params = '{"account_id":true}'
+        if variant == "unknown_account": params = '{"account_id":"missing"}'
+        raw = '{"jsonrpc":"2.0","id":99,"method":"contacts.list","params":%s}' % params
+        if variant == "duplicate_params": raw = raw[:-1] + ',"params":' + params + '}'
+        if variant == "invalid_id": raw = raw.replace('"id":99', '"id":99.0')
+        before = len(h.native.calls)
+        await h.conn._dispatch(raw.encode())
+        assert work["join_view"] is None
+        assert h.plugin.accounts["foreign"].data["chat_settings_work"]["join_view"] is (held if variant == "exact" else None)
+        await h.close()
+        assert len(h.native.calls) == before and not h.native.imports
+    run(case())
 
 
 def collision(rid, variant):

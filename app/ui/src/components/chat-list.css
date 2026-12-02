@@ -46,7 +46,10 @@
 .chat-flags-panel strong { display: block; margin-bottom: 8px; }
 .chat-flags-panel > button:first-child { float: right; }
 .chat-flags-panel div { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 8px; }
-.chat-flags-panel { max-height: 65%; overflow-y: auto; overflow-x: hidden; min-height: 0; flex-shrink: 0; }
+/* Keep a virtualized row mounted while the settings panel uses the remaining
+   space, including when translated heading actions wrap on a narrow screen. */
+.chat-pane:has(> .chat-flags-panel) > .chat-scroll { min-height: 78px; }
+.chat-flags-panel { max-height: 65%; overflow-y: auto; overflow-x: hidden; min-height: 0; flex-shrink: 1; }
 .chat-flags-panel p { margin: 8px 0; overflow-wrap: anywhere; }
 .chat-flags-panel fieldset { min-width: 0; margin: 12px 0; padding: 8px; border: 1px solid var(--border); border-radius: 6px; }
 .chat-flags-panel legend { max-width: 100%; padding: 0 4px; }

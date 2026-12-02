@@ -162,8 +162,13 @@ try {
   await dialog.getByLabel("Длительность автоудаления", { exact: true }).fill("1");
   await control("Проверить таймер автоудаления").click();
   await control("Подтвердить настройку чата").waitFor();
+  // Wrapped header actions must leave a mounted chat row to restore focus to.
+  assert.equal(await page.locator(".chat-scroll").evaluate(el => el.getBoundingClientRect().height >= 78), true);
+  assert.equal(await button("Настройки чата «Alpha dialog 0»").isVisible(), true);
   await snap("chat-settings-ru-mobile.png");
-  await dialog.press("Escape"); await dialog.press("Escape");
+  await dialog.press("Escape");
+  assert.equal(await control("Проверить таймер автоудаления").evaluate(el => el === document.activeElement), true);
+  await dialog.press("Escape");
   assert.equal(await button("Настройки чата «Alpha dialog 0»").evaluate(el => el === document.activeElement), true);
   assert.deepEqual(errors, []);
   console.log("Whole-chat preference controls passed Chromium checks.");

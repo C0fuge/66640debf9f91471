@@ -527,12 +527,12 @@ def test_photo_admissions_invalidate_all_eight_siblings_and_invite_or_cursor_con
 def test_same_ninth_family_combined64_retains_live_siblings_and_readonly_photo_at_capacity():
     async def run():
         plugin, account, _, native = fixture()
-        assert len(pairs.FAMILIES) == 10 and photos.FAMILY in pairs.FAMILIES
+        assert len(pairs.FAMILIES) == 11 and photos.FAMILY in pairs.FAMILIES
         held = []
         for index in range(64):
             view = {"expires": monotonic() + 60}
             held.append(view)
-            plugin.accounts[f"held-{index}"] = SimpleNamespace(data={"chat_settings_work": {pairs.FAMILIES[index % len(pairs.FAMILIES)]: view}})
+            plugin.accounts[f"held-{index}"] = SimpleNamespace(id=f"held-{index}", data={"chat_settings_work": {pairs.FAMILIES[index % len(pairs.FAMILIES)]: view}})
         state = await check(plugin, account, native)
         assert state == {"kind": "supergroup", "state": "present", "can_remove": False} and pairs.proof_count(plugin) == 64
         assert all(plugin.accounts[f"held-{index}"].data["chat_settings_work"][pairs.FAMILIES[index % len(pairs.FAMILIES)]] is value for index, value in enumerate(held))

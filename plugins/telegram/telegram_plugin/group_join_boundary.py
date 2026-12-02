@@ -45,6 +45,21 @@ def revoke(plugin, account_id=None, *, siblings=False):
                 timer.cancel()
 
 
+def sibling_account(plugin, text):
+    """Scope only an unambiguous original request; malformed frames fail closed."""
+    try:
+        msg = closed_json(text)
+        if (type(msg) is dict and set(msg) == {"jsonrpc", "id", "method", "params"}
+                and msg["jsonrpc"] == "2.0" and type(msg["id"]) is int and 0 < msg["id"] < 2**63
+                and type(msg["method"]) is str and type(msg["params"]) is dict):
+            aid = msg["params"].get("account_id")
+            if type(aid) is str and aid and plugin.accounts.get(aid) is not None:
+                return aid
+    except (ValueError, KeyError, TypeError, RecursionError):
+        pass
+    return None
+
+
 class Boundary:
     def __init__(self, conn, plugin):
         self.conn, self.plugin, self.original = conn, plugin, conn._dispatch
@@ -68,8 +83,9 @@ class Boundary:
             from .chat_flags import AUTHORITY_METHODS
             if any(type(value) is str and value in AUTHORITY_METHODS for value in methods):
                 # Failed raw sibling admission must revoke too, before any inner
-                # wrapper or SDK validation error can return.
-                revoke(self.plugin)
+                # wrapper or SDK validation error can return. An exact account
+                # must not evict another account's live proof at combined64.
+                revoke(self.plugin, sibling_account(self.plugin, text))
             if not any(value in (PREVIEW, METHOD) for value in methods):
                 if "chats.get" in methods:
                     try:

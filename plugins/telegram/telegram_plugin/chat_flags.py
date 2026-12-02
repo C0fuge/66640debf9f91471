@@ -435,7 +435,7 @@ async def invoke(plugin, account, client, p, method):
     admitted = (getattr(current_request(), "_native_join_started", None)
         if method in (group_join.PREVIEW, group_join.METHOD) else None)
     admitted = monotonic() if type(admitted) is not float else admitted
-    canonical = group_join.take_canonical(account, p.chat_id) if method == "chats.get" else None
+    canonical = group_join.take_canonical(account, getattr(p, "chat_id", None)) if method == "chats.get" else None
     prior_work = account.data.get("chat_settings_work")
     create_saved = None if prior_work is None else prior_work.get(group_create.FAMILY)
     from contact_hub_sdk import current_request

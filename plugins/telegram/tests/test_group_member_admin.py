@@ -554,12 +554,12 @@ def test_every_shared_admission_invalidates_seventh_pair_proof(operation):
 def test_nine_families_share_combined64_including_live_invite_choices_without_eviction():
     async def run():
         plugin, account, _, native = fixture()
-        assert len(invite.FAMILIES) == 10 and "member_admin_view" in invite.FAMILIES and "invite_view" in invite.FAMILIES
+        assert len(invite.FAMILIES) == 11 and "member_admin_view" in invite.FAMILIES and "invite_view" in invite.FAMILIES
         held = []
         for index in range(63):
             view = {"expires": monotonic() + 60}
             held.append(view)
-            plugin.accounts[f"held-{index}"] = SimpleNamespace(data={"chat_settings_work": {invite.FAMILIES[index % len(invite.FAMILIES)]: view}})
+            plugin.accounts[f"held-{index}"] = SimpleNamespace(id=f"held-{index}", data={"chat_settings_work": {invite.FAMILIES[index % len(invite.FAMILIES)]: view}})
         assert (await preview(plugin, account, native)).can_set and invite.proof_count(plugin) == 64
         original = account.data["chat_settings_work"]["member_admin_view"]
         plugin, other, _, second = fixture(name="overflow", plugin=plugin)
