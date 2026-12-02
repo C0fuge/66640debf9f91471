@@ -89,7 +89,21 @@ class TelegramPlugin(Plugin):
 
     async def _on_request(self, ctx):
         if ctx.method in (group_create.PREVIEW, group_create.METHOD):
-            group_create_wire.params(ctx.raw_params, ctx.method)
+            try:
+                group_create_wire.params(ctx.raw_params, ctx.method)
+                return await super()._on_request(ctx)
+            except rpc.PluginError:
+                # SDK capability checks can reject before native admission.
+                # That failed attempt must still consume the original review.
+                aid = ctx.raw_params.get("account_id") if type(ctx.raw_params) is dict else None
+                account = self.accounts.get(aid) if type(aid) is str else None
+                work = account.data.get("chat_settings_work") if account is not None else None
+                if work is not None:
+                    work[group_create.FAMILY] = None
+                    timer = work.pop("create_timer", None)
+                    if timer is not None:
+                        timer.cancel()
+                raise
         if ctx.method in (group_photo.METHOD, group_photo_upload.PREVIEW):
             group_photo.raw_params(ctx.raw_params)  # Before SDK decoding loses absent versus null.
             if (ctx.method == group_photo.METHOD and "path" in ctx.raw_params

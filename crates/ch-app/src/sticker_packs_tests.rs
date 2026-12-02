@@ -1,7 +1,7 @@
 //! Actual NDJSON pack reads and genuine returned-document purpose proofs, isolated only.
 use super::*;
 use crate::{App,CachedMediaRequest};
-use ch_core::{host::MemorySecretStore,runtime::{CoreConfig,NewAccount,SpecDefaults}};
+use ch_core::{host::MemorySecretStore,runtime::{CoreConfig,DataDirectoryLock,NewAccount,SpecDefaults}};
 use ch_db::ConversationRow;
 use std::{path::Path,sync::{Condvar,atomic::{AtomicUsize,Ordering}}};
 pub(in crate::pinned) async fn step<T>(work:impl std::future::Future<Output=T>)->T {tokio::time::timeout(Duration::from_secs(5),work).await.expect("pack fixture deadline")}
@@ -179,7 +179,43 @@ async fn management_post_callback_self_and_actual_storage_loss_refuse_adoption_a
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn management_lost_native_caller_and_shutdown_waiter_retain_actual_lane_and_directory() {
-    let (root,app)=fixture("good").await;let packs=list(&app).await;let view=detail(&app,&packs,false).await;control(&app,"hold").await;let a=app.clone();let caller=tokio::spawn(async move{manage(&a,&view,true).await});wait(||calls(&app,"stickers.install")==1).await;caller.abort();let _=caller.await;let a=app.clone();let closing=tokio::spawn(async move{a.shutdown().await});wait(||trace(&app).iter().any(|row|row.get("cancel").is_some())).await;assert!(!closing.is_finished());closing.abort();let _=closing.await;assert_eq!(app.pinned.slots.available_permits(),3);assert!(app.pinned.sticker_favorites.lock().unwrap().writing("owner"));assert!(App::open(config(root.path()),None).await.is_err());control(&app,"release").await;step(app.shutdown()).await;assert_eq!(app.pinned.slots.available_permits(),4);assert!(!app.pinned.sticker_favorites.lock().unwrap().writing("owner"));drop(app);let reopened=App::open(config(root.path()),None).await.unwrap();reopened.shutdown().await;
+    let (root, app) = fixture("good").await;
+    let packs = list(&app).await;
+    let view = detail(&app, &packs, false).await;
+    control(&app, "hold").await;
+    let a = app.clone();
+    let caller = tokio::spawn(async move { manage(&a, &view, true).await });
+    wait(|| calls(&app, "stickers.install") == 1).await;
+    caller.abort();
+    let _ = caller.await;
+    let a = app.clone();
+    let closing = tokio::spawn(async move { a.shutdown().await });
+    wait(|| trace(&app).iter().any(|row| row.get("cancel").is_some())).await;
+    assert!(!closing.is_finished());
+    closing.abort();
+    let _ = closing.await;
+    assert_eq!(app.pinned.slots.available_permits(), 3);
+    assert!(app.pinned.sticker_favorites.lock().unwrap().writing("owner"));
+    assert!(App::open(config(root.path()), None).await.is_err());
+    control(&app, "release").await;
+    step(app.shutdown()).await;
+    assert_eq!(app.pinned.slots.available_permits(), 4);
+    assert!(!app.pinned.sticker_favorites.lock().unwrap().writing("owner"));
+    drop(app);
+    // Drained work/returned permits do not certify final owner destruction.
+    // Observe the actual kernel lock becoming acquirable before reopening;
+    // a retained owner still fails within the fixture's original deadline.
+    let released = step(async {
+        loop {
+            if let Ok(lock) = DataDirectoryLock::acquire(root.path()) {
+                break lock;
+            }
+            tokio::task::yield_now().await;
+        }
+    }).await;
+    drop(released);
+    let reopened = App::open(config(root.path()), None).await.unwrap();
+    reopened.shutdown().await;
 }
 
 #[tokio::test(flavor="multi_thread",worker_threads=3)]

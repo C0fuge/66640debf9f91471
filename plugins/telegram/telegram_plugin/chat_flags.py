@@ -754,8 +754,13 @@ async def get(client, chat_id):
             if snapshot.kind == "basicGroup" and type(snapshot.raw_entity) is tl.Chat:
                 # A genuine complete basic Chat has no forum subtype. Preserve
                 # its strict observed count for targeted new-group adoption.
-                conversation = replace(conversation, member_count=group_metadata.number(snapshot.raw_entity.participants_count),
-                    is_forum=False)
+                try:
+                    member_count = group_metadata.number(snapshot.raw_entity.participants_count)
+                except rpc.PluginError:
+                    # Invalid count cannot become an adoption fact or erase
+                    # independently validated title/about/settings observations.
+                    member_count = None
+                conversation = replace(conversation, member_count=member_count, is_forum=False)
             client.state["group_issue"] = snapshot
             if captured:
                 observed = captured[0]

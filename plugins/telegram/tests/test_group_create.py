@@ -143,6 +143,7 @@ def test_original_interval_and_review_facts_drift_refuses_without_repair(change)
     async def case():
         h = await Harness.create()
         await h.call()
+        timer = h.account.data["chat_settings_work"]["create_timer"]
         n = h.native
         if change == "self_hash": n.own.access_hash = 9
         elif change == "contact_hash": n.user.access_hash = 9
@@ -159,6 +160,11 @@ def test_original_interval_and_review_facts_drift_refuses_without_repair(change)
         msg = await h.call(create.METHOD)
         assert "error" in msg and not n.creates
         assert h.account.data.get("chat_settings_work", {}).get(create.FAMILY) is None
+        if change == "caps":
+            assert timer.cancelled()
+            h.plugin.capabilities["group.create"] = True
+            refused(await h.call(create.METHOD), "not_dispatched")
+            assert not n.creates
         # Restore only for fixture cleanup; equal new state cannot revive proof.
         h.client._sender = h.sender
         h.account.data["client"] = h.client

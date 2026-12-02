@@ -239,6 +239,9 @@ def test_full_counters_require_strict_nonnegative_int_before_invite_authority_an
         observed = await read(plugin, account, native)
         assert "group_invite_link" not in observed.ext["telegram"]
         assert observed.ext["telegram"]["group_metadata"]["can_edit_title"] is True
+        if kind == "basicGroup" and field == "entity.participants_count":
+            assert observed.member_count is None and observed.is_forum is False
+            assert account.data["chat_settings_work"]["group_view"] is not None
         assert observed.ext["telegram"]["chat_settings"]["mute_state"] == "inherited"
         if kind == "supergroup": assert observed.ext["telegram"]["group_slow_mode"]["can_set"] is True
         with pytest.raises(rpc.Unavailable): await use(plugin, account, native, True)
