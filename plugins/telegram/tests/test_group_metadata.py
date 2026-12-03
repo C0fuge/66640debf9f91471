@@ -308,7 +308,8 @@ def test_original_fullself_and_control_identity_are_fenced_before_or_after_dispa
             elif change == "client": account.data["client"] = AsyncMock()
             elif change == "version": plugin.core_api_version = (1, 2, 0)
             elif change == "run": chat_flags.invalidate(account)
-            else: plugin.accounts["a"] = SimpleNamespace(id="a")
+            # A replacement SDK account has its own data, never the original's authority.
+            else: plugin.accounts["a"] = SimpleNamespace(id="a", data={})
         if point == "before": changed(native)
         else: native.after_write = changed
         with pytest.raises(rpc.PluginError) as caught: await title(plugin, account, native)

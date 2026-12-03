@@ -344,16 +344,23 @@ fn hard_clear_uses_reference_delete_accounting_retains_files_and_send_receipts()
             client_id: "retained-send".into(),
             kind: "send_text".into(),
             method: "messages.send".into(),
-            state: "sent".into(),
             params: serde_json::json!({}),
             echo_message_id: Some(id),
             ..Default::default()
         },
     )
     .unwrap();
+    // insert_outbox always enqueues. Retain the unresolved-work veto, then
+    // record the real successful-send transition before testing receipt retention.
+    assert_eq!(get_outbox(db.conn(), outbox).unwrap().unwrap().state, "queued");
+    assert!(history_clear_preflight(db.conn(), conv).is_err());
+    assert!(set_outbox_sent(db.conn(), outbox, &["1".into()]).unwrap());
+    assert!(history_clear_preflight(db.conn(), conv).is_ok());
     clear(&db, conv, 1);
     assert!(std::path::Path::new(path).is_file());
-    assert!(get_outbox(db.conn(), outbox).unwrap().is_some());
+    let receipt = get_outbox(db.conn(), outbox).unwrap().unwrap();
+    assert_eq!(receipt.state, "sent");
+    assert_eq!(receipt.result_message_ids, Some(vec!["1".to_owned()]));
     let reference_count:i64=db.conn().query_row("SELECT count(*) FROM managed_ref_row WHERE consumer_kind IN ('message','message_version')",[],|r|r.get(0)).unwrap();
     assert_eq!(reference_count, 0);
     let after: i64 = db

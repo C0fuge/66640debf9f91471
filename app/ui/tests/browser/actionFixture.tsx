@@ -1005,9 +1005,9 @@ Object.assign(window, { actionFixture: {
   ...groupMemberBan.controls,
   ...groupMemberAdmin.controls,
   ...groupJoinRequests.controls,
-  memberAdminHistory(){return groupActionLedger(client).history.map(receipt=>({field:receipt.field,phase:receipt.phase}));},
+  memberAdminHistory(){return groupActionLedger(client).history.map(receipt=>({id:receipt.id,field:receipt.field,phase:receipt.phase}));},
   memberAdminCapacity(full:boolean){const ledger=groupActionLedger(client);if(!full){for(const receipt of ledger.history)if(receipt.targetLabel==="Capacity fixture")receipt.phase="refused";ledger.notify();return;}
-    // Synthetic safe history deliberately fills the same ten-family ledger.
+    // Seed ten families; earlier unresolved families remain in the shared ledger.
     for(let index=0;index<64;++index){const common={thread:{accountId:"capacity-account",chatId:"capacity-group",topicId:null},targetLabel:"Capacity fixture",phase:"unknown" as const,notice:""};switch(index%10){case 0:ledger.admit({...common,field:"title",value:"Title"});break;case 1:ledger.admit({...common,field:"slowMode",seconds:5});break;case 2:ledger.admit({...common,field:"inviteLink",operation:"reuse"});break;case 3:ledger.admit({...common,field:"permissions",permissions:{change_info:false}});break;case 4:ledger.admit({...common,field:"memberInvite",operation:"addMember",accountLabel:"Account",userLabel:"Person"});break;case 5:ledger.admit({...common,field:"memberBan",operation:"unban",accountLabel:"Account",userLabel:"Person",permanentMeaning:true});break;case 6:ledger.admit({...common,field:"memberAdmin",operation:"promote",accountLabel:"Account",userLabel:"Person",before:null,after:emptyAdminRights(),beforeBaseAccess:false,afterBaseAccess:true,rank:null});break;case 7:ledger.admit({...common,field:"joinRequest",operation:"decline",accountLabel:"Account",userLabel:"Person",meaning:"dismissRequest"});break;case 8:ledger.admitCreation({accountId:"capacity-account",accountLabel:"Account",targetLabel:"Capacity fixture",userLabel:"Person",phase:"unknown",notice:""});break;default:ledger.admit({...common,field:"photo",operation:"remove",accountLabel:"Account"});}}ledger.notify();
   },
   ...groupMemberInvite.controls,

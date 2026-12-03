@@ -1329,8 +1329,38 @@ async fn original_read_cancellation_and_idle_expiry_revoke_without_final_or_stat
         .await
         .unwrap();
     let id = review.lineage.id;
+    assert_eq!(review.expires_at(), expires);
     assert!(conn.clear_reads().contains_key(&id));
-    until(|| !conn.clear_reads().contains_key(&id)).await;
+    assert!(
+        f.core
+            .host()
+            .test_registry()
+            .clear_admissions
+            .0
+            .lock()
+            .unwrap()
+            .get(&("fixture".into(), "owner".into()))
+            .is_some_and(|admission| !admission.is_cancelled())
+    );
+    // The original lineage and admission have separate autonomous deadline
+    // tasks. Observe both completions before asserting their final state;
+    // lineage removal alone does not mean the admission task has been polled.
+    // Neither observation nor can_clear() performs expiry cleanup.
+    until(|| {
+        !conn.clear_reads().contains_key(&id)
+            && review.lineage.collision.is_cancelled()
+            && f.core
+                .host()
+                .test_registry()
+                .clear_admissions
+                .0
+                .lock()
+                .unwrap()
+                .get(&("fixture".into(), "owner".into()))
+                .is_none()
+    })
+    .await;
+    assert!(Instant::now() >= expires);
     assert!(!review.can_clear());
     assert!(review.lineage.collision.is_cancelled());
     assert!(

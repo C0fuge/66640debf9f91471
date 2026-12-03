@@ -20,6 +20,7 @@ macro_rules! embed {
 
 embed!(
     "capabilities.json",
+    "clear_history.json",
     "common.json",
     "dto/auth.json",
     "dto/contact.json",
@@ -229,6 +230,35 @@ mod tests {
             embedded, on_disk,
             "schemas.rs FILES must list every schema file"
         );
+    }
+
+    #[test]
+    fn embedded_references_resolve() {
+        fn walk(schemas: &Schemas, file: &str, value: &Value) {
+            if let Some(reference) = value.get("$ref").and_then(Value::as_str) {
+                assert!(
+                    schemas.resolve(file, reference).is_some(),
+                    "{file}: unresolved embedded schema reference {reference}"
+                );
+            }
+            match value {
+                Value::Object(fields) => {
+                    for child in fields.values() {
+                        walk(schemas, file, child);
+                    }
+                }
+                Value::Array(items) => {
+                    for child in items {
+                        walk(schemas, file, child);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let schemas = Schemas::embedded();
+        for (file, _) in FILES {
+            walk(schemas, file, schemas.doc(file));
+        }
     }
 
     #[test]

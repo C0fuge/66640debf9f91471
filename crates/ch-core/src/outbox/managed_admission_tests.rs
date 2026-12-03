@@ -367,7 +367,7 @@ async fn admitted_source_blocks_all_generic_file_routes_and_aliases_without_harm
     ] {
         assert_input_barrier(f.core.host().call_raw("fixture",method,params,None).await.unwrap_err());
     }
-    let params=serde_json::json!({"account_id":"owner","path":f.stage().join("bytes")});
+    let params=serde_json::json!({"account_id":"owner","chat_id":"chat","path":f.stage().join("bytes")});
     let error=f.core.host().call::<_,serde_json::Value>("fixture","messages.send_file",&params).await.unwrap_err();
     assert_input_barrier(error);
     let id=Arc::new(std::sync::OnceLock::new());
@@ -395,14 +395,21 @@ async fn private_inputs_are_denied_before_initial_admission_and_empty_registry_i
     let f=Fixture::new(true).await;
     for method in ["messages.send_file","x-fixture.upload"] {
         let error=f.core.host().call_raw("fixture",method,
-            serde_json::json!({"account_id":"owner","path":f.stage().join("bytes")}),None).await.unwrap_err();
-        assert_ne!(error.error_code(),Some(ch_protocol::ErrorCode::MethodNotFound));
+            serde_json::json!({"account_id":"owner","chat_id":"chat","path":f.stage().join("bytes")}),None).await.unwrap_err();
+        assert_input_barrier(error);
         f.assert_no_wire();
     }
     assert_eq!(f.count("managed_source"),0);
     let outside=f.temp.path().join("independent.bin");std::fs::write(&outside,b"outside").unwrap();
+    // An external path cannot replace the original send target. This refusal
+    // stays ahead of generic input inspection and never reaches the peer.
     let error=f.core.host().call_raw("fixture","messages.send_file",
         serde_json::json!({"account_id":"owner","path":outside}),None).await.unwrap_err();
+    assert_input_barrier(error);
+    f.assert_no_wire();
+    // A complete send target then exercises the independent-input policy.
+    let error=f.core.host().call_raw("fixture","messages.send_file",
+        serde_json::json!({"account_id":"owner","chat_id":"chat","path":outside}),None).await.unwrap_err();
     assert_eq!(error.error_code(),Some(ch_protocol::ErrorCode::MethodNotFound));
     assert_eq!(std::fs::read_to_string(f.temp.path().join("wire")).unwrap(),"messages.send_file");
     f.close().await;
@@ -420,8 +427,8 @@ async fn complete_catalog_allows_independent_external_files_and_aliases_with_a_r
     std::os::unix::fs::symlink(&outside,&symlink).unwrap();
     for path in [&outside,&hardlink,&symlink] {
         for (method,params) in [
-            ("messages.send_file",serde_json::json!({"account_id":"owner","path":path})),
-            ("messages.send_album",serde_json::json!({"account_id":"owner","items":[{"path":path},{"path":path}]})),
+            ("messages.send_file",serde_json::json!({"account_id":"owner","chat_id":"chat","path":path})),
+            ("messages.send_album",serde_json::json!({"account_id":"owner","chat_id":"chat","items":[{"path":path},{"path":path}]})),
             ("messages.edit",serde_json::json!({"account_id":"owner","path":path})),
             ("group.edit_photo",serde_json::json!({"account_id":"owner","path":path})),
             ("profile.update",serde_json::json!({"account_id":"owner","photo_path":path})),
