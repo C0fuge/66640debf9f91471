@@ -11,8 +11,17 @@ export CH_SCREENSHOT_DIR="$RUNNER_TEMP/ci-result/browser"
 mkdir -p "$CH_SCREENSHOT_DIR"
 # Generate the shared genuine VP9+alpha fixture in CI, never on the user's host.
 if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-  sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update
-  sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 install -y --no-install-recommends ffmpeg
+  # Match the native job's signed official HTTPS sources without changing the
+  # runner's apt configuration. Leave time in the quick job for browser checks.
+  ubuntu_source_dir=$(mktemp -d "$RUNNER_TEMP/ubuntu-sources.XXXXXX")
+  ubuntu_sources="$ubuntu_source_dir/ubuntu.sources"
+  python3 tools/cloud/ubuntu_sources.py /etc/apt/sources.list.d/ubuntu.sources "$ubuntu_sources"
+  apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+    -o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+  sudo timeout --signal=TERM --kill-after=15s 3m apt-get "${apt_options[@]}" \
+    -o APT::Update::Error-Mode=any update
+  sudo timeout --signal=TERM --kill-after=15s 5m apt-get "${apt_options[@]}" \
+    install -y --no-install-recommends ffmpeg
 fi
 bash app/src-tauri/tools/sticker-video-fixture.sh app/ui/public/sticker-smoke-vp9-alpha.webm
 cd app/ui
