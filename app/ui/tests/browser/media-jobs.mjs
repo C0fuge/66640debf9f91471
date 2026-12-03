@@ -111,9 +111,22 @@ try {
   await capture("attachment-jobs-save-copy.png");
   const writes = await starts();
   assert.equal(writes.length, 3); assert.notEqual(writes[1].params.requestKey, writes[2].params.requestKey);
-  await page.evaluate(() => { window.mediaJobsFixture.deleteTarget(); window.mediaJobsFixture.reset(); });
+  // A scoped descriptor change keeps the panel open but revokes new starts.
+  await page.evaluate(() => window.mediaJobsFixture.deleteTarget());
   await panel().getByText(/The attachment changed/).waitFor();
-  await close();
+  assert.equal(await panel().getByRole("button", { name: "Download attachment", exact: true }).isDisabled(), true);
+  assert.equal(await panel().getByRole("button", { name: "Save a new copy", exact: true }).isDisabled(), true);
+  assert.equal(await panel().getByText("Alpha download caption", { exact: true }).count(), 0, "changed attachment captions are withheld");
+  assert.deepEqual(await starts(), writes, "descriptor invalidation never restarts an operation");
+  // A hard reset can lose a history-clear event, so it discards the selection
+  // entirely. Fresh synthetic history must not reopen that old descriptor.
+  await page.evaluate(() => window.mediaJobsFixture.reset());
+  await panel().waitFor({ state: "detached" });
+  await page.getByText("Last caption", { exact: true }).waitFor();
+  assert.equal(await panel().count(), 0, "reset disposes the selected attachment panel");
+  assert.equal(await page.getByText("Alpha download caption", { exact: true }).count(), 0, "fresh history does not restore the deleted attachment row");
+  assert.deepEqual(await starts(), writes, "reset never automatically downloads or saves the discarded attachment");
+  assert.equal(await page.evaluate(() => window.mediaJobsFixture.copies()), 1);
   await page.getByRole("button", { name: "Attachment jobs", exact: true }).click();
   await panel().getByLabel("Job scope").selectOption({ label: "Topic 42" });
   await panel().getByRole("button", { name: "Earlier jobs", exact: true }).click();
