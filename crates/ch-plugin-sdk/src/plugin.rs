@@ -228,14 +228,12 @@ impl PluginBuilder {
                                 } else if let Some(metadata) =
                                     ch_protocol::clear_history::decode_read_result_metadata(&raw)
                                         .map_err(|_| error::internal("invalid clear metadata"))?
+                                    && metadata.can_clear
+                                    && !matches!(original_read_id, ch_protocol::RequestId::Number(n) if Some(n) == metadata.read_id)
                                 {
-                                    if metadata.can_clear
-                                        && !matches!(original_read_id, ch_protocol::RequestId::Number(n) if Some(n) == metadata.read_id)
-                                    {
-                                        return Err(error::internal(
-                                            "clear metadata read ID mismatch",
-                                        ));
-                                    }
+                                    return Err(error::internal(
+                                        "clear metadata read ID mismatch",
+                                    ));
                                 }
                                 serde_json::from_str(&raw)
                                     .map_err(|_| error::internal("invalid clear result"))

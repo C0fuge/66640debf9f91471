@@ -167,9 +167,9 @@ impl ClearHistoryAck {
 /// Shared by every Host clone. Replacing a generation revokes provisional reads,
 /// issued reviews and future adoption of consumed attempts without releasing work.
 #[derive(Default)]
-pub(super) struct Admissions(Mutex<HashMap<(String, String), CancellationToken>>);
+pub(in crate::host) struct Admissions(Mutex<HashMap<(String, String), CancellationToken>>);
 impl Admissions {
-    pub(super) fn revoke(&self, plugin: &str, account: Option<&str>) -> CancellationToken {
+    pub(in crate::host) fn revoke(&self, plugin: &str, account: Option<&str>) -> CancellationToken {
         let mut entries = self
             .0
             .lock()
@@ -185,7 +185,7 @@ impl Admissions {
         }
         token
     }
-    pub(super) fn invalidate(&self, plugin: &str, account: Option<&str>) {
+    pub(in crate::host) fn invalidate(&self, plugin: &str, account: Option<&str>) {
         let mut entries = self
             .0
             .lock()
@@ -198,14 +198,14 @@ impl Admissions {
             keep
         });
     }
-    pub(super) fn prune(&self, plugin: &str, account: &str) {
+    pub(in crate::host) fn prune(&self, plugin: &str, account: &str) {
         let mut entries = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         entries.retain(|(p, a), token| p != plugin || a != account || !token.is_cancelled());
     }
-    pub(super) fn consume(
+    pub(in crate::host) fn consume(
         &self,
         plugin: &str,
         account: &str,

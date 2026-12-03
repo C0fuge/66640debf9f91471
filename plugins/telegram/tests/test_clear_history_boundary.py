@@ -4,6 +4,7 @@ import copy
 import json
 from time import monotonic
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from contact_hub_sdk.transport import encode_frame
@@ -554,7 +555,8 @@ def test_original_uncached_numeric_resolution_uses_same_owned_raw_sender(monkeyp
         from telethon._updates.entitycache import EntityCache
         h = await Harness.create()
         h.client._mb_entity_cache = EntityCache()
-        h.client.session.get_input_entity.side_effect = ValueError()
+        # The inherited session only has close; model its synchronous cache miss.
+        h.client.session.get_input_entity = Mock(side_effect=ValueError())
         entered, release = asyncio.Event(), asyncio.Event()
         async def hold(request):
             if type(request) is SELF and request.id != [tl.InputUserSelf()]:

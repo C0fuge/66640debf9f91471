@@ -1027,6 +1027,13 @@ impl Supervisor {
                     };
                     match cmd {
                         #[cfg(target_os = "linux")]
+                        Command::ClearHistory(call) => {
+                            // No frame from this queued call was published. Revoke
+                            // only its authority; retained records drain separately.
+                            call.cancel.cancel();
+                            let _ = call.reply.send(Err(self.not_running()));
+                        },
+                        #[cfg(target_os = "linux")]
                         Command::Creation(call)=>{let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
                         Command::Join(call)=>{let _=call.reply.send(Err(self.not_running()));},
@@ -1278,6 +1285,11 @@ impl Supervisor {
                             }
                             let _ = reply.send(outcome);
                         }
+                        #[cfg(target_os = "linux")]
+                        Some(Command::ClearHistory(call)) => {
+                            call.cancel.cancel();
+                            let _ = call.reply.send(Err(self.not_running()));
+                        },
                         #[cfg(target_os = "linux")]
                         Some(Command::Creation(call))=>{let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
@@ -2268,7 +2280,13 @@ async fn reader_loop(
             },
             Frame::Envelope(Envelope::Notification(n)) => {
                 #[cfg(target_os="linux")]
-                let n={let mut n=n;clear_history::strip_metadata(&mut n.params);n};
+                let n = {
+                    let mut n = n;
+                    if let Some(params) = n.params.as_mut() {
+                        clear_history::strip_metadata(params);
+                    }
+                    n
+                };
                 handle_incoming(
                     &conn, &registry, &secrets, &deliver, None, &n.method, n.params,
                 )
@@ -2276,7 +2294,13 @@ async fn reader_loop(
             }
             Frame::Envelope(Envelope::Request(r)) => {
                 #[cfg(target_os="linux")]
-                let r={let mut r=r;clear_history::strip_metadata(&mut r.params);r};
+                let r = {
+                    let mut r = r;
+                    if let Some(params) = r.params.as_mut() {
+                        clear_history::strip_metadata(params);
+                    }
+                    r
+                };
                 handle_incoming(
                     &conn,
                     &registry,

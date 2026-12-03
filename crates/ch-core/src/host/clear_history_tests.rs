@@ -223,6 +223,78 @@ impl Drop for Actual {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn idle_clear_refusal_cancels_only_its_original_call_and_answers_lifecycle_error() {
+    let f = Fixture::new("valid").await;
+    let review = f.review().await;
+    let conn = review.origin.connection.upgrade().unwrap();
+    let guard = f.guard(&review).await;
+    let blocked = blocked_original_write(Input::Final {
+        review,
+        admission: CancellationToken::new(),
+        guard: Arc::new(guard),
+        thread: Arc::new(()),
+    })
+    .await;
+    blocked.record.retain();
+    let input = {
+        let work = blocked.record.lock();
+        let Input::Final { review, .. } = work.input.as_ref().unwrap() else {
+            unreachable!()
+        };
+        Input::read(&review.origin, deadline(), CancellationToken::new())
+    };
+    let (send, rx) = mpsc::channel(2);
+    let mut idle = Supervisor {
+        plugin_id: "stopped-fixture".into(),
+        info: f.core.host().plugin("fixture").unwrap().info,
+        config: Arc::new(f.core.host().config().clone()),
+        registry: f.core.host().test_registry(),
+        sink: Arc::new(crate::host::NullSink),
+        secrets: Arc::new(MemorySecretStore::new()),
+        source_inputs: None,
+        photo_jobs: None,
+        directories: None,
+        owned_sink: None,
+        rx,
+        failures: 0,
+        last_failure: String::new(),
+    };
+    let cancel = CancellationToken::new();
+    let queued_drops = Arc::new(AtomicUsize::new(0));
+    let (reply, receive) = oneshot::channel();
+    assert!(
+        send.try_send(Command::ClearHistory(Box::new(Call {
+            input,
+            cancel: cancel.clone(),
+            actual: Some(Arc::new(Actual(queued_drops.clone()))),
+            reply,
+        })))
+        .is_ok()
+    );
+    let (reply, _) = oneshot::channel();
+    assert!(send.try_send(Command::Shutdown { reply }).is_ok());
+    assert!(matches!(
+        idle.wait_idle(None).await,
+        super::super::Idle::Shutdown(_)
+    ));
+    assert!(matches!(receive.await.unwrap(), Err(HostError::PluginNotRunning {
+        plugin_id, state: PluginState::Stopped,
+    }) if plugin_id == "stopped-fixture"));
+    assert!(cancel.is_cancelled());
+    assert_eq!(queued_drops.load(Ordering::SeqCst), 1);
+    // Refusing another queued call cannot settle the original owned writer.
+    assert!(conn.clears().contains_key(&blocked.record.id));
+    assert_eq!(blocked.drops.load(Ordering::SeqCst), 0);
+    assert!(blocked.bytes.lock().unwrap().is_empty());
+    blocked.release.send(()).unwrap();
+    assert!(blocked.writer.await.unwrap().is_none());
+    assert!(blocked.reply.await.unwrap().is_err());
+    until(|| blocked.drops.load(Ordering::SeqCst) == 1).await;
+    assert_eq!(f.count("chats.clear_history"), 0);
+    f.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn genuine_read_lineage_exact_five_keys_and_ack_survive_only_as_sealed_evidence() {
     let f = Fixture::new("valid").await;
     let review = f.review().await;

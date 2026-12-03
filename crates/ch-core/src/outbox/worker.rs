@@ -12,7 +12,7 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
-use super::{Inflight, Inner, OutboxChange, OutboxKind, Result, Verdict, classify, is_online};
+use super::{Inflight, Inner, OutboxChange, OutboxError, OutboxKind, Result, Verdict, classify, is_online};
 use crate::host::{HostError, StateChange};
 use crate::ingest::{Applied, Ingest};
 

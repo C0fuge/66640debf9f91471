@@ -125,8 +125,15 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
     await page.evaluate(()=>window.actionFixture.viewerReplaceOwner("Alpha",true));await ready();
     await open("image");await dialog().locator('img').waitFor();await page.evaluate(()=>window.actionFixture.viewerTargetChanged("Alpha","viewer-image"));
     await dialog().getByText("This saved attachment changed. Close the viewer and open it again.",{exact:true}).waitFor();assert.equal(await dialog().locator('img').count(),0);await close();
-    await open("audio");await dialog().locator('audio').waitFor();await page.evaluate(()=>window.actionFixture.viewerReset());
-    await dialog().getByText("The cached viewer is no longer available. Close it and open the attachment again.",{exact:true}).waitFor();assert.equal(await dialog().locator('audio').count(),0);await close();
+    await open("audio");await dialog().locator('audio').waitFor();
+    const resetOpens=(await calls()).length,resetCloses=(await closes()).length,resetResources=await resources();
+    await page.evaluate(()=>window.actionFixture.viewerReset());await dialog().waitFor({state:"hidden"});
+    assert.equal(await dialog().count(),0,"hard reset discards the old viewer selection with its history page");
+    await page.waitForFunction(count=>window.actionFixture.viewerCloses().length===count+1,resetCloses);
+    assert.equal(await page.evaluate(()=>window.actionFixture.viewerLive()),0,"discarding the viewer closes its native media session");
+    const afterReset=await resources();assert.equal(afterReset.sourceCalls,resetResources.sourceCalls);assert.equal(afterReset.created,resetResources.created);assert.equal(afterReset.disposed,afterReset.created);
+    assert.equal(afterReset.unsafeRevocations,0,"reset detaches the player before revoking its owned URL");
+    assert.equal((await calls()).length,resetOpens,"reset never automatically reopens the discarded selection");
     await ready();await page.evaluate(()=>window.actionFixture.nextViewer("hold"));await open("video");const oldAccount=(await calls()).length;
     await page.evaluate(()=>document.querySelector('[aria-label="Beta, Fixture, connected"]').click());await page.getByRole("button").filter({hasText:"Beta chat"}).click();
     await page.evaluate(()=>window.actionFixture.releaseViewer());await page.waitForFunction(()=>window.actionFixture.viewerLive()===0);assert.equal(await dialog().count(),0);assert.equal((await calls()).length,oldAccount);
