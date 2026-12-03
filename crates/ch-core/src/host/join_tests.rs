@@ -24,13 +24,16 @@ impl Fixture {
     }
     async fn origin(&self)->JoinOrigin {self.core.host().capture_group_join_origin(self.core.accounts().storage_observation_for("owner").await.unwrap()).await.unwrap()}
     async fn complete<T>(&self,method:&str,call:impl std::future::Future<Output=Result<T,HostError>>)->Result<T,HostError> {
-        if !self.mode.starts_with("barrier_") {return call.await;}
+        // Arm only this expected response; deliberately raw/held negative calls
+        // never enter this helper. The peer buffers its exact mode-specific
+        // reply, without replacing the original request or its native identity.
+        self.setup(method,"arm").await;
         let before=self.count(method);
         let (result,())=tokio::join!(call,async {
             until(||self.count(method)==before+1).await;
             // Same-writer ordering proves the original positive write/flush
             // before the peer can emit the held original completion.
-            self.barrier("valid").await;
+            self.setup(method,"release").await;
         });
         result
     }
@@ -47,8 +50,12 @@ impl Fixture {
             JoinOutcome::Acknowledged(v)=>v,_=>panic!("mode={} expected ACK",self.mode)
         }
     }
-    async fn observed(&self)->JoinedGroupObservation {self.core.host().read_joined_group(self.ack().await,CancellationToken::new(),Arc::new(())).await.unwrap()}
+    async fn observed(&self)->JoinedGroupObservation {
+        let ack=self.ack().await;
+        self.complete("chats.get",self.core.host().read_joined_group(ack,CancellationToken::new(),Arc::new(()))).await.unwrap()
+    }
     fn count(&self,method:&str)->usize {fs::read_to_string(self.dir.path().join("events.jsonl")).unwrap_or_default().lines().filter_map(|line|serde_json::from_str::<Value>(line).ok()).filter(|v|v["method"]==method).count()}
+    async fn setup(&self,phase:&str,action:&str) {self.core.host().call_raw("fixture","x-fixture.setup",json!({"phase":phase,"action":action}),None).await.unwrap();}
     async fn barrier(&self,action:&str) {self.core.host().call_raw("fixture","chats.get",json!({"account_id":"owner","chat_id":"-1000000000042","fixture_response":action}),None).await.unwrap();}
     async fn unsent_completion(&self,record:&Record,refusal:bool) {
         self.core.host().call_raw("fixture","chats.get",json!({"account_id":"owner","chat_id":"-1000000000042",
@@ -104,12 +111,14 @@ async fn original_ack_canonical_conditional_ingestion_bus_and_pure_same_row_open
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn only_genuine_original_closed_final_refusal_has_positive_private_evidence() {
     let f=Fixture::new("refusal").await;let drops=Arc::new(AtomicUsize::new(0));
-    let result=f.core.host().join_original_group(f.review().await,CancellationToken::new(),Arc::new(Actual(drops.clone())),deadline()).await.unwrap();
+    let review=f.review().await;
+    let result=f.complete("group.join_by_link",f.core.host().join_original_group(review,CancellationToken::new(),Arc::new(Actual(drops.clone())),deadline())).await.unwrap();
     let JoinOutcome::Refused(refused)=result else {panic!("expected private refusal")};
     assert_eq!(refused.basis(),"not_dispatched");assert_eq!(refused.origin().account_id(),"owner");assert_eq!(drops.load(Ordering::SeqCst),0);
     drop(refused);until(||drops.load(Ordering::SeqCst)==1).await;f.core.shutdown().await;
     let f=Fixture::new("generic_error").await;let drops=Arc::new(AtomicUsize::new(0));
-    let result=f.core.host().join_original_group(f.review().await,CancellationToken::new(),Arc::new(Actual(drops.clone())),deadline()).await;
+    let review=f.review().await;
+    let result=f.complete("group.join_by_link",f.core.host().join_original_group(review,CancellationToken::new(),Arc::new(Actual(drops.clone())),deadline())).await;
     let Err(error)=result else {panic!("generic error grants no ACK/refusal")};
     assert_eq!(error.error_code(),Some(ErrorCode::InvalidParams));
     assert!(!format!("{error:?} {error}").contains("SyntheticPrivateBearer"));
@@ -167,7 +176,8 @@ async fn original_handshake_storage_run_and_expiry_cannot_be_recaptured() {
     let f=Fixture::new("valid").await;let origin=f.origin().await;f.core.host().restart_plugin("fixture").await.unwrap();
     assert!(f.core.host().preview_group_join(&origin,intent(),CancellationToken::new(),Arc::new(()),deadline()).await.is_err());f.core.shutdown().await;
     let f=Fixture::new("valid").await;let drops=Arc::new(AtomicUsize::new(0));
-    let mut review=f.core.host().preview_group_join(&f.origin().await,intent(),CancellationToken::new(),Arc::new(Actual(drops.clone())),deadline()).await.unwrap();
+    let origin=f.origin().await;
+    let mut review=f.complete("group.preview_join_by_link",f.core.host().preview_group_join(&origin,intent(),CancellationToken::new(),Arc::new(Actual(drops.clone())),deadline())).await.unwrap();
     until(||drops.load(Ordering::SeqCst)==1).await; // Human review owns no actual work.
     review.deadline=Instant::now();assert!(f.core.host().join_original_group(review,CancellationToken::new(),Arc::new(()),deadline()).await.is_err());assert_eq!(f.count("group.join_by_link"),0);
     let review=f.review().await;f.core.accounts().set_enabled("owner",false).await.unwrap();
@@ -199,7 +209,7 @@ async fn independent_row_collision_replacement_and_account_birth_never_adopt() {
 async fn lost_owned_writer_keeps_same_actual_thread_and_binding_through_worker_settlement() {
     let f=Fixture::new("valid").await;let drops=Arc::new(AtomicUsize::new(0));let thread_drops=Arc::new(AtomicUsize::new(0));
     let ack=f.ack_with(Arc::new(Actual(drops.clone()))).await;
-    let observed=f.core.host().read_joined_group(ack,CancellationToken::new(),Arc::new(Actual(thread_drops.clone()))).await.unwrap();
+    let observed=f.complete("chats.get",f.core.host().read_joined_group(ack,CancellationToken::new(),Arc::new(Actual(thread_drops.clone())))).await.unwrap();
     let (entered_tx,entered_rx)=tokio::sync::oneshot::channel();let entered=Arc::new(Mutex::new(Some(entered_tx)));
     let (release_tx,release_rx)=std::sync::mpsc::channel();let release=Arc::new(Mutex::new(release_rx));let hits=Arc::new(AtomicUsize::new(0));
     let core=f.core.clone();let caller=tokio::spawn(async move {core.ingest_joined_group(observed,Arc::new(move|| {
@@ -213,12 +223,13 @@ async fn lost_owned_writer_keeps_same_actual_thread_and_binding_through_worker_s
 
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn targeted_drift_and_writer_veto_cannot_ingest() {
-    for mode in ["barrier_wrong_title","barrier_wrong_kind","barrier_wrong_metadata"] {
-        let f=Fixture::new(mode).await;assert!(f.core.host().read_joined_group(f.ack().await,CancellationToken::new(),Arc::new(())).await.is_err());
+    for mode in ["wrong_title","wrong_kind","wrong_metadata"] {
+        let f=Fixture::new(mode).await;let ack=f.ack().await;
+        assert!(f.complete("chats.get",f.core.host().read_joined_group(ack,CancellationToken::new(),Arc::new(()))).await.is_err());
         assert_eq!(f.count("group.preview_join_by_link"),1,"{mode}");assert_eq!(f.count("group.join_by_link"),1,"{mode}");
         assert!(f.core.ingest().with_ingest(|ing|ch_db::get_conversation(ing.db().conn(),"owner","-1000000000042").unwrap().is_none()).await.unwrap());f.core.shutdown().await;
     }
-    let f=Fixture::new("barrier_valid").await;assert!(f.core.ingest_joined_group(f.observed().await,Arc::new(||false)).await.is_err());f.no_messages().await;f.core.shutdown().await;
+    let f=Fixture::new("valid").await;assert!(f.core.ingest_joined_group(f.observed().await,Arc::new(||false)).await.is_err());f.no_messages().await;f.core.shutdown().await;
 }
 
 #[tokio::test(flavor="multi_thread",worker_threads=2)]

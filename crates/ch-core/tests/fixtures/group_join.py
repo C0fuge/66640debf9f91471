@@ -12,10 +12,22 @@ LOG = os.environ["CH_TEST_JOIN_LOG"]
 CHAT = "-1000000000042"
 held = None
 held_many = []
+setup_phase = None
+setup_id = None
+setup_reply = None
+
+
+def emit(rid, raw):
+    global setup_reply
+    if rid == setup_id:
+        assert setup_reply is None
+        setup_reply = raw
+    else:
+        print(raw, flush=True)
 
 
 def send(rid, result):
-    print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": result}), flush=True)
+    emit(rid, json.dumps({"jsonrpc": "2.0", "id": rid, "result": result}))
 
 
 def preview():
@@ -129,7 +141,24 @@ for line in sys.stdin:
     # Never record params, results, errors, URL or bearer fingerprint.
     with open(LOG, "a", encoding="utf-8") as target:
         target.write(json.dumps({"method": method, "id": rid}) + "\n")
-    if method == "initialize":
+    if method == setup_phase:
+        setup_phase, setup_id = None, rid
+    if method == "x-fixture.setup":
+        # Only shared successful Host setup opts in. Raw negative tests and
+        # App's held-frame controls keep their original response paths.
+        if params["action"] == "arm":
+            assert setup_phase is None and setup_id is None and setup_reply is None
+            assert params["phase"] in ("group.preview_join_by_link", "group.join_by_link", "chats.get")
+            setup_phase = params["phase"]
+        else:
+            assert params["action"] == "release"
+            assert setup_phase is None and setup_id is not None and setup_reply is not None
+            # Reading this later frame proves the original positive write and
+            # flush settled in the same Host writer. Preserve its exact reply.
+            print(setup_reply, flush=True)
+            setup_id, setup_reply = None, None
+        send(rid, {})
+    elif method == "initialize":
         caps = {name: True for name in ("chat.get", "group.join_by_link", "group.join_by_link.preview")}
         if MODE == "truthy":
             caps["group.join_by_link.preview"] = {"supported": True}
@@ -143,9 +172,9 @@ for line in sys.stdin:
             if MODE == "hold_two_previews":
                 held_many.append(held)
         elif method == "group.join_by_link" and MODE == "refusal":
-            print(json.dumps(refusal(rid)), flush=True)
+            emit(rid, json.dumps(refusal(rid)))
         elif method == "group.join_by_link" and MODE == "generic_error":
-            print(generic(rid), flush=True)
+            emit(rid, generic(rid))
         else:
             send(rid, phase_result(method))
     elif method == "chats.get":
