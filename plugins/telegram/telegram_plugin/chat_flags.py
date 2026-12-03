@@ -28,16 +28,7 @@ AUTHORITY_METHODS = frozenset(("contacts.list", "chats.get", "chats.set_flags", 
 def invalidate(account):
     clear_history.invalidate(account)
     work = account.data.pop("chat_settings_work", None)
-    if work is not None:
-        work["invite_view"] = None
-        work[group_create.FAMILY] = None
-        work[group_join.FAMILY] = None
-        work[group_photo.FAMILY] = None
-        work[join_requests.FAMILY] = None
-        for key in ("invite_timer", "join_requests_timer", "photo_timer", "create_timer", "group_join_timer"):
-            timer = work.pop(key, None)
-            if timer is not None:
-                timer.cancel()
+    group_member_invite.revoke_proofs(work)
     account.data.pop("group_join_canonical", None)
     timer = account.data.pop("group_join_canonical_timer", None)
     if timer is not None:
@@ -502,13 +493,7 @@ async def invoke(plugin, account, client, p, method):
             timer.cancel()
     creation = method in (group_create.PREVIEW, group_create.METHOD)
     if creation:
-        if prior_work is not None:
-            for family in group_member_invite.FAMILIES:
-                prior_work[family] = None
-            for key in ("invite_timer", "join_requests_timer", "photo_timer"):
-                timer = prior_work.pop(key, None)
-                if timer is not None:
-                    timer.cancel()
+        group_member_invite.revoke_proofs(prior_work)
         from contact_hub_sdk import current_request
         ctx = current_request()
         p = group_create.wire.params(ctx.raw_params if ctx is not None else None, method)
@@ -577,16 +562,7 @@ async def invoke(plugin, account, client, p, method):
             or work["cap_values"] != values or work["version"] != plugin.core_api_version
             or work["init"] is not plugin.init_params
             or work["init_api"] != getattr(plugin.init_params, "api_version", None)):
-        if work is not None:
-            work["invite_view"] = None
-            work[group_create.FAMILY] = None
-            work[group_join.FAMILY] = None
-            work[group_photo.FAMILY] = None
-            work[join_requests.FAMILY] = None
-            for key in ("invite_timer", "join_requests_timer", "photo_timer", "create_timer", "group_join_timer"):
-                timer = work.pop(key, None)
-                if timer is not None:
-                    timer.cancel()
+        group_member_invite.revoke_proofs(work)
         work = {"client": client, "caps": plugin.capabilities, "cap_values": values, "me": None, "self_key": None,
                 "version": copy.deepcopy(plugin.core_api_version), "init": plugin.init_params,
                 "host_self_key": copy.deepcopy(account.data.get("chat_settings_self_key")),
@@ -657,10 +633,9 @@ async def invoke(plugin, account, client, p, method):
     state["member_ban_view"], work["member_ban_view"] = work.get("member_ban_view"), None
     state["member_admin_view"], work["member_admin_view"] = work.get("member_admin_view"), None
     state[group_photo.FAMILY], work[group_photo.FAMILY] = work.get(group_photo.FAMILY), None
-    for key in ("invite_timer", "join_requests_timer", "photo_timer", "create_timer", "group_join_timer"):
-        timer = work.pop(key, None)
-        if timer is not None:
-            timer.cancel()
+    # The captured original proofs above belong only to this attempt. Revoke
+    # every shared slot from the canonical family set, including clear_view.
+    group_member_invite.revoke_proofs(work)
     if method != group_invite_link.METHOD:
         state["invite_view"] = None
     if method in group_metadata.METHODS and state["group_view"] is not None:

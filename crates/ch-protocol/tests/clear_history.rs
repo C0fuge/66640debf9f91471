@@ -180,7 +180,7 @@ fn additive_version_capabilities_and_registry_unchanged() {
         );
         assert!(!declarations_supported("1.11.0", "1.11.0", &caps, &methods));
     }
-    let old: ch_protocol::ChatClearParams =
+    let old: ch_protocol::capabilities::ChatClearParams =
         serde_json::from_value(json!({"revoke":false})).unwrap();
     assert_eq!(serde_json::to_value(old).unwrap(), json!({"revoke":false}));
     let old: ch_protocol::methods::ChatsClearHistoryParams = serde_json::from_value(

@@ -571,7 +571,7 @@ def test_twelve_families_share_combined64_including_live_invite_choices_without_
 
 
 @pytest.mark.parametrize("operation", ["preview", "failed-preview", "setter"])
-def test_admin_admission_revokes_all_six_siblings_including_invite_choice_authority(operation):
+def test_admin_admission_revokes_all_sibling_families_including_clear_authority(operation):
     async def run():
         plugin, account, _, native = fixture()
         await preview(plugin, account, native)
@@ -586,8 +586,46 @@ def test_admin_admission_revokes_all_six_siblings_including_invite_choice_author
             await preview(plugin, account, native)
         else:
             assert await apply(plugin, account, native) == {}
-        assert all(work[key] is None for key in invite.FAMILIES if key != "member_admin_view")
+        assert all(work[key] is None for key in invite.FAMILIES if key != "member_admin_view"), [
+            key for key in invite.FAMILIES if key != "member_admin_view" and work[key] is not None]
         assert (work["member_admin_view"] is not None) is (operation == "preview")
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("operation", ["invalidate", "replace-work"])
+def test_shared_work_retirement_clears_all_families_without_losing_actual_receipts(operation):
+    async def run():
+        plugin, account, _, native = fixture()
+        await preview(plugin, account, native)
+        work = account.data["chat_settings_work"]
+        # Slot cleanup is independent of clear's separate raw authority ledger.
+        # Keep the old work reference: replacing the account pointer is not revocation.
+        for key in invite.FAMILIES:
+            work[key] = {"expires": monotonic() + 60}
+        timers = {}
+        for key in ("invite_timer", "join_requests_timer", "photo_timer", "create_timer", "group_join_timer"):
+            timers[key] = work[key] = asyncio.get_running_loop().call_later(60, lambda: None)
+        receipts = {}
+        for key in ("group_create_receipts", "group_join_receipts", "clear_history_receipts"):
+            receipts[key] = account.data[key] = {
+                "pending": {"status": "pending", "expires": None},
+                "unknown": {"status": "unknown", "expires": None}}
+        plugin._clear_receipts = receipts["clear_history_receipts"]
+        actual_tasks = account.data["chat_settings_tasks"]
+        if operation == "invalidate":
+            chat_flags.invalidate(account)
+        else:
+            plugin.capabilities["chat.mute"] = False
+            assert (await preview(plugin, account, native)).can_set
+        assert account.data.get("chat_settings_work") is not work
+        assert all(work[key] is None for key in invite.FAMILIES), [
+            key for key in invite.FAMILIES if work[key] is not None]
+        assert all(timer.cancelled() for timer in timers.values())
+        assert account.data["chat_settings_tasks"] is actual_tasks
+        assert plugin._clear_receipts is receipts["clear_history_receipts"]
+        for key, original in receipts.items():
+            assert account.data[key] is original and set(original) == {"pending", "unknown"}
+        assert invite.proof_count(plugin) == (7 if operation == "replace-work" else 6)
     asyncio.run(asyncio.wait_for(run(), 5))
 
 

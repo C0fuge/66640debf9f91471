@@ -20,6 +20,21 @@ CAPS = ("contacts.list", "members", "members.invite", "members.invite.preview")
 FAMILIES = ("group_view", "slow_view", "invite_view", "permissions_view", "member_invite_view", "member_ban_view", "member_admin_view", "join_requests_view", "photo_view", "create_view", "join_view", "clear_view")
 
 
+def revoke_proofs(work):
+    """Clear every shared proof slot, retaining actual tasks and receipts.
+
+    Callers must consume their original write proof first. Clear-generation and
+    provisional authority revocation remain owned by clear_history.revoke.
+    """
+    if work is not None:
+        for family in FAMILIES:
+            work[family] = None
+        for key in ("invite_timer", "join_requests_timer", "photo_timer", "create_timer", "group_join_timer"):
+            timer = work.pop(key, None)
+            if timer is not None:
+                timer.cancel()
+
+
 def version_supported(plugin):
     # The actual InitializeParams is necessary: assigning a convenience tuple
     # cannot negotiate the new seam on an old/uninitialized run.

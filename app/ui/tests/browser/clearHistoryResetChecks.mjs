@@ -67,7 +67,9 @@ export async function checkClearHistoryReset({page,screenshotDir,chooseTopic}){
   phase='folder projections reset';const folder=()=>pane().getByRole('button',{name:'Folder Synthetic reset folder',exact:true});await folder().waitFor();await folder().click();
   await pane().getByRole('list',{name:'Saved chats in this folder',exact:true}).locator('.preview').waitFor();
   await page.evaluate(()=>window.actionFixture.resetFixtureHold(['listFolderChats']));await pane().getByRole('searchbox',{name:'Search chats',exact:true}).fill('Synthetic');await pending(['listFolderChats']);
-  await failReset();await settleFailed();await pane().getByText('Cached folders are unavailable.',{exact:true}).waitFor();
+  // The cache failure status combines its prefix and nested failure reason.
+  // Require the complete known error rather than matching only its text node.
+  await failReset();await settleFailed();await pane().locator('.folder-local-status').getByText('Cached folders are unavailable. The connection is unavailable.',{exact:true}).waitFor();
   assert.equal(await pane().getByRole('list',{name:'Saved chats in this folder',exact:true}).locator('li').count(),0);
   await recover();await pane().getByRole('list',{name:'Saved chats in this folder',exact:true}).locator('.preview').filter({hasText:`Synthetic reset generation ${(await state()).generation}`}).waitFor();
   assert.deepEqual(await clearCalls(),initial,'all reset recovery uses cache reads only');

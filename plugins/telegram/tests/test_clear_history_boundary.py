@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from contact_hub_sdk import errors as rpc
 from contact_hub_sdk.transport import encode_frame
 from telethon import types as tl
 from clear_history_native import Harness, SELF, DIALOG, DELETE, NOTIFY, FULL
@@ -44,7 +45,7 @@ def test_initial_original_getter_survives_nested_collision_scans_before_retainin
     run(case())
 
 
-@pytest.mark.parametrize("variant", ["raw_equal_B", "raw_B2", "failed_validation", "failed_capability", "omitted_topic", "direct_handler", "direct_invoke", "sibling", "ambiguous_account", "duplicate_params"])
+@pytest.mark.parametrize("variant", ["raw_equal_B", "raw_B2", "failed_validation", "failed_capability", "omitted_topic", "direct_handler", "direct_invoke", "sibling", "admin_raw", "admin_direct", "ambiguous_account", "duplicate_params"])
 def test_every_same_account_getter_admission_revokes_original_tuple_even_equal_B_and_failures(variant):
     async def case():
         h = await Harness.create()
@@ -67,6 +68,17 @@ def test_every_same_account_getter_admission_revokes_original_tuple_even_equal_B
         elif variant == "sibling":
             h.plugin.capabilities["contacts.list"] = False
             await h.call("contacts.list", {"account_id": h.account.id})
+        elif variant in ("admin_raw", "admin_direct"):
+            # Use a genuine registered clear authority. Failed admin validation
+            # must revoke its generation before any native work can begin.
+            params = {"account_id": h.account.id, "chat_id": h.native.chat_id, "user_id": False}
+            before = len(h.native.calls)
+            if variant == "admin_raw":
+                assert "error" in await h.call("members.preview_admin", params)
+            else:
+                with pytest.raises(rpc.PluginError):
+                    await h.plugin.member_preview_admin(h.account, SimpleNamespace(**params))
+            assert len(h.native.calls) == before
         elif variant in ("ambiguous_account", "duplicate_params"):
             raw = json.dumps({"jsonrpc": "2.0", "id": h.next_id, "method": clear.READ, "params": params})
             if variant == "ambiguous_account": raw = raw.replace('"account_id":', '"account_id":true, "account_id":')
