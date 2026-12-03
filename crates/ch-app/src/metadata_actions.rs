@@ -27,7 +27,11 @@ impl Original {
     pub(super) fn requiring(&mut self,method:&'static str,params:Value)->Result<()> {self.require(method,&params)?;self.required.push((method,params));Ok(())}
 }
 #[derive(Clone)]
-pub(super) struct Captured {pub(super) original:Original,pub(super) thread:Thread,pub(super) id:String,pub(super) target:MessageMetadataTarget}
+pub(super) struct Captured {pub(super) original:Original,pub(super) thread:Thread,pub(super) id:String,pub(super) target:MessageMetadataTarget,
+    // Core's metadata target does not carry history lineage. Retain the same
+    // generation read with its original parent/message under the actual binding.
+    generation:ch_db::HistoryGeneration,
+}
 impl Captured {
     pub(super) fn row(&self)->&MessageRow {&self.target.message.messages[0]}
     pub(super) fn match_message(&self,message:&mut Message)->Result<()> {
@@ -61,7 +65,7 @@ pub(super) fn canonical(rows:&[ReactionRow])->Result<Canonical> {
 }
 fn checked(db:&Db,captured:&Captured)->Result<(MessageRow,Option<Vec<ReactionRow>>)> {
     let expected=&captured.target.message;
-    Target {chat:expected.chat.clone(),topic:expected.topic.clone()}.check(db,&captured.thread)?;
+    Target {chat:expected.chat.clone(),topic:expected.topic.clone(),generation:captured.generation.clone()}.check(db,&captured.thread)?;
     let row=ch_db::get_message(db.conn(),expected.chat.id,&captured.id)?.ok_or(Failure::Missing)?;
     let old=captured.row();
     if row.id!=old.id {return Err(Failure::Missing);}eligible(&row)?;
@@ -87,7 +91,7 @@ impl Service {
             let row=ch_db::get_message(db.conn(),scope.chat.id,&id)?.ok_or(Failure::Missing)?;
             if row.topic_id!=thread.topic_id {return Err(Failure::Missing);}eligible(&row)?;
             let baseline=if reaction {Some(reactions(db,row.id)?)} else {None};captured.live(&service)?;
-            Ok(Captured {original:captured,thread,id,target:MessageMetadataTarget {message:MessageActionTarget {chat:scope.chat,topic:scope.topic,messages:vec![row]},reactions:baseline}})
+            Ok(Captured {original:captured,thread,id,generation:scope.generation,target:MessageMetadataTarget {message:MessageActionTarget {chat:scope.chat,topic:scope.topic,messages:vec![row]},reactions:baseline}})
         }).await?;
         #[cfg(test)] self.at("metadata_captured");
         value.original.live(self)?;Ok(value)
@@ -112,6 +116,7 @@ impl Service {
             let effect=match &observed {Observed::Poll(poll)=>MessageMetadataEffect::Poll(poll.as_ref()),Observed::Reactions(rows)=>MessageMetadataEffect::Reactions(rows)};
             let applied=ing.apply_message_metadata_owned(&captured.original.owner,&binding,&stop,&captured.target,effect,|conn| {
                 #[cfg(test)] service.at("metadata_commit");
+                ch_db::check_history_generation(conn,&captured.generation)?;
                 captured.original.live(&service).map_err(|_|ch_core::ingest::IngestError::from(ch_db::Error::Invalid("message metadata generation changed".into())))?;
                 let row=ch_db::get_message(conn,captured.target.message.chat.id,&captured.id)?.ok_or_else(||ch_db::Error::Invalid("message metadata target disappeared".into()))?;
                 if row.sender_id.as_ref().zip(native_sender.as_ref()).is_some_and(|(current,observed)|current!=observed) {return Err(ch_db::Error::Invalid("message metadata sender changed".into()).into());}Ok(())

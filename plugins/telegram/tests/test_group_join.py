@@ -52,6 +52,7 @@ def test_original_peek_full_one_import_wrapped_rich_ack_and_new_confirmation(com
         saved = h.account.data["chat_settings_work"][join_module.FAMILY]
         assert saved["expires"] <= monotonic() + 60 and saved["absolute"] == n.expires.timestamp()
         result = await h.call(join_module.METHOD, params)
+        assert "result" in result, repr(result)
         assert result["result"] == {"chat_id": "-1000000000081", "pending": False}
         assert [type(r) for r in n.calls] == [SELF, CHECK, FULL, SELF, CHECK, FULL, IMPORT, SELF, CHECK, FULL, PARTICIPANT]
         assert len(n.imports) == 1 and codec(n.imports[0]).hash == "Synthetic_Only-123"

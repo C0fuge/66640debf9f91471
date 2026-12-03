@@ -1,5 +1,5 @@
 import type { ChatSummary,CoreChange,CoreClient,HistoryPage,Message,PinnedPage,PinnedPreview,ThreadKey } from "../../src/core";
-import { binaryMediaSource } from "../../src/core/mediaSource";
+import { blobMediaSource } from "../../src/core/mediaSource";
 
 // Original successes are captured before reset and released afterwards. This
 // fixture deliberately bypasses adapters to exercise mounted UI adoption too.
@@ -25,7 +25,8 @@ export function clearHistoryResetFixture(client:CoreClient,listeners:Set<(change
   listPinnedMessages:params=>enabled?project("listPinnedMessages",pinned(params.thread)):original.listPinnedMessages(params),
   openCachedMessage:params=>enabled?project("openCachedMessage",history(params.thread,params.messageId)):original.openCachedMessage(params),
   openCachedMedia:params=>enabled?project("openCachedMedia",{historyGeneration:`12:${generation}`,sessionId:"d".repeat(32),kind:"image",mime:"image/png",byteLength:String(bytes.length)}):original.openCachedMedia(params),
-  cachedMediaSource:async descriptor=>{if(!enabled){if(!original.cachedMediaSource)throw {code:"unsupported"};return original.cachedMediaSource(descriptor);}await project("cachedMediaSource",null);return binaryMediaSource(descriptor,bytes);},
+  // Image fixtures use the trusted Blob factory; binaryMediaSource rejects images.
+  cachedMediaSource:async descriptor=>{if(!enabled){if(!original.cachedMediaSource)throw {code:"unsupported"};return original.cachedMediaSource(descriptor);}await project("cachedMediaSource",null);return blobMediaSource(descriptor,new Blob([bytes],{type:descriptor.mime}));},
  };
  return {
   resetFixtureEnabled(value:boolean){if(value&&!enabled){for(const name of Object.keys(original) as (keyof typeof original)[])Object.assign(original,{[name]:client[name]});Object.assign(client,wrapped);}else if(!value&&enabled)Object.assign(client,original);enabled=value;failed=false;holds.clear();generation=1;listeners.forEach(listener=>listener({kind:"account",accountId:"Alpha"}));},

@@ -72,6 +72,28 @@ fn mutation(method:&str)->bool {matches!(method,"votePoll"|"closePoll"|"setMessa
 const METHODS:[&str;6]=["votePoll","closePoll","refreshPoll","refreshMessageReactions","setMessageReactions","listMessageReactors"];
 
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn original_metadata_generation_rejects_surviving_equal_rows_at_preflight_and_commit() {
+    for phase in ["metadata_check","metadata_reply"] {for method in ["votePoll","setMessageReactions"] {
+        let (_root,app,thread)=fixture("good").await;let context=proof(&app,&thread,method).await;
+        let before=stored(&app,&thread,message_id(&thread,method)).await;let before_reactions=baseline(&app,&thread).await;
+        let native=if method=="votePoll" {"polls.vote"} else {"reactions.set"};let before_calls=calls(&app,native);
+        let gate=checkpoint(&app,phase);let caller=pending(app.clone(),thread.clone(),method,context);gate.reached().await;
+        // Advance only the committed clear generation: the original parent,
+        // message incarnation and metadata all survive byte-for-byte unchanged.
+        let scope=thread.clone();app.core.ingest().with_ingest(move|ingest| {
+            let conn=ingest.db().conn();let chat=ch_db::conversation_rowid(conn,&scope.account_id,&scope.chat_id).unwrap().unwrap();
+            assert_eq!(conn.execute("UPDATE conversation_clear_state SET generation=generation+1 WHERE conversation_id=?1",[chat]).unwrap(),1);
+        }).await.unwrap();
+        gate.release();let value=caller.await.unwrap();clear(&app);
+        assert_eq!(value["ok"],false,"{phase}/{method}: {value}");
+        assert_eq!(value["error"]["outcomeUnknown"]==true,phase=="metadata_reply","{phase}/{method}: {value}");
+        assert_eq!(calls(&app,native)-before_calls,usize::from(phase=="metadata_reply"));
+        assert_eq!(stored(&app,&thread,message_id(&thread,method)).await,before);assert_eq!(baseline(&app,&thread).await,before_reactions);
+        app.shutdown().await;
+    }}
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn all_six_received_replies_refuse_equal_birth_original_owner_replacement() {
     for method in METHODS {
         let (_root,app,thread)=fixture("good").await;let context=proof(&app,&thread,method).await;

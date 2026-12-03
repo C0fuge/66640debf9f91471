@@ -49,6 +49,11 @@ export async function checkClearHistory({page,screenshotDir,chooseTopic}){
    await read();await humanReview();await page.setViewportSize({width:375,height:812});await capture(`clear-history-${locale}-375-human-review.png`,review());
    await hit(button(n().cancel,review()));await hit(button(n().clear,review()));const ack=review().getByRole('checkbox',{name:n().ack,exact:true});await ack.scrollIntoViewIfNeeded();await ack.check();await page.keyboard.press('Enter');assert.equal((await counts()).writes,initial.writes,'checkbox Enter does not submit');await review().evaluate(e=>e.querySelector('.clear-history-review-body').scrollTop=0);
    if(await review().getByRole('checkbox').count()===2)await review().getByRole('checkbox').first().check();assert.equal(await button(n().clear,review()).isEnabled(),true);await page.evaluate(()=>window.actionFixture.nextClearHistory('unknown'));await button(n().clear,review()).click();await panel().getByText(n().unknown,{exact:true}).first().waitFor();
+   if(locale==='ru'){
+    const closeControl=button('Закрыть');assert.equal(await closeControl.textContent(),'Закрыть');
+    assert.equal(await closeControl.evaluate(element=>{const box=element.getBoundingClientRect(),style=getComputedStyle(element);return innerWidth===375&&style.whiteSpace==='nowrap'&&element.scrollWidth<=element.clientWidth+1&&box.left>=0&&box.right<=innerWidth;}),true,'Russian mobile Close stays unbroken and inside the viewport');
+    await hit(closeControl);
+   }
    await capture(`clear-history-${locale}-375-unknown.png`,panel());const beforeStatus=await counts();await button(n().status).first().click();assert.deepEqual(await counts(),{...beforeStatus,status:beforeStatus.status+1},'status only reads original receipt');
    await close();await open();await panel().getByText(n().unknown,{exact:true}).first().waitFor();assert.equal((await counts()).writes,initial.writes+1,'remount retains unknown without replay');
    await read();await humanReview();assert.equal(await button(n().clear,review()).isDisabled(),true,'new intent remains unchecked');await button(n().cancel,review()).click();await close();

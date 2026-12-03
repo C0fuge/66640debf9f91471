@@ -776,7 +776,7 @@ try {
   await checkFolders({page,screenshotDir,chooseTopic});
   await checkGroupMetadata({page,screenshotDir,chooseTopic,showFiles});
   await checkClearHistory({page,screenshotDir,chooseTopic});
-  await checkClearHistoryReset({page,chooseTopic});
+  await checkClearHistoryReset({page,screenshotDir,chooseTopic});
   await checkGroupPhoto({page,screenshotDir,chooseTopic});
   await checkGroupPhotoUpload({page,screenshotDir,chooseTopic});
   await checkGroupSlowMode({page,screenshotDir,chooseTopic});

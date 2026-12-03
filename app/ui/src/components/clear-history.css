@@ -1,6 +1,8 @@
 .clear-history-panel { box-sizing:border-box; width:min(580px,calc(100vw - 24px)); max-width:calc(100vw - 24px); max-height:calc(100dvh - 24px); margin:auto; padding:18px; overflow:auto; overscroll-behavior:contain; border:1px solid var(--control-border); border-radius:10px; background:var(--surface); color:var(--text); font:inherit; font-size:14px; line-height:1.45; overflow-wrap:anywhere; }
 .clear-history-panel::backdrop { background:rgb(0 0 0 / .5); }
 .clear-history-panel header {display:flex;align-items:flex-start;justify-content:space-between;gap:12px;}
+.clear-history-panel header h2 {min-width:0;}
+.clear-history-panel header button {flex:none;white-space:nowrap;overflow-wrap:normal;}
 .clear-history-panel h2,.clear-history-panel h3 {margin-top:0;font-size:18px;}
 .clear-history-panel button {min-height:44px;min-width:44px;max-width:100%;margin:4px 0;padding:9px 12px;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--control-border);border-radius:6px;background:var(--selected);color:var(--text);font:inherit;}
 .clear-history-panel button:disabled {opacity:.5;}

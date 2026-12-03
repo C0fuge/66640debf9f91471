@@ -81,10 +81,13 @@ class Boundary:
                 return await self.original(line)
             methods = [json.loads(raw) for key, raw in fields if key == "method"]
             from .chat_flags import AUTHORITY_METHODS
-            if any(type(value) is str and value in AUTHORITY_METHODS for value in methods):
+            if any(type(value) is str and value in AUTHORITY_METHODS and value not in (PREVIEW, METHOD)
+                    for value in methods):
                 # Failed raw sibling admission must revoke too, before any inner
                 # wrapper or SDK validation error can return. An exact account
                 # must not evict another account's live proof at combined64.
+                # Our own final admission consumes below, before revocation;
+                # these methods also belong to clear's shared authority set.
                 revoke(self.plugin, sibling_account(self.plugin, text))
             if not any(value in (PREVIEW, METHOD) for value in methods):
                 if "chats.get" in methods:
