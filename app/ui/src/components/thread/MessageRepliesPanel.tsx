@@ -6,10 +6,15 @@ import { RichText } from "./RichText";
 import { replyPages,watchDiscovery } from "./discoveryReads";
 import { threadId } from "./shared";
 import "./discovery.css";
+function focusRevealedAttachment(element:HTMLDivElement|null){
+  element?.focus({preventScroll:true});
+}
 function ReplyAttachment({message}:{message:ReplyPreview}){
   const {t,locale}=useLocale(),[revealed,setRevealed]=useState(false),attachment=message.attachment;
   if(attachment?.hasSpoiler&&!revealed)return <button type="button" onClick={()=>setRevealed(true)}>{t("Reveal attachment details")}</button>;
-  return <div className="thread-attachment" dir="auto" tabIndex={attachment?.hasSpoiler?-1:undefined} ref={attachment?.hasSpoiler?element=>element?.focus({preventScroll:true}):undefined}>
+  // Transfer focus when disclosure mounts, without taking it back on a later
+  // locale/parent render after the user moves to a footer control.
+  return <div className="thread-attachment" dir="auto" tabIndex={attachment?.hasSpoiler?-1:undefined} ref={attachment?.hasSpoiler?focusRevealedAttachment:undefined}>
     <strong>{attachment?.name||t("Attachment")}</strong>{attachment&&<span className="thread-attachment-facts">{attachmentFacts(attachment,locale).join(" · ")}</span>}</div>;
 }
 export function MessageRepliesPanel({client,thread,selection,available,title,context,close}: {

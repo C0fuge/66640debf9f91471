@@ -41,9 +41,13 @@ export async function checkBotCommandsReplies({page,screenshotDir,chooseTopic}){
   async function openReplies(){await composerReady();await clickVisibleMessageAction(page,"Check replies");await repliesReady();}
   const closeReplies=()=>reply().getByRole("button",{name:"Close replies",exact:true}).click();
   async function refreshReplies(mode="normal"){await page.evaluate(mode=>window.actionFixture.nextReplyRead(mode),mode);await reply().getByRole("button",{name:"Refresh replies",exact:true}).click();await repliesReady();}
-  async function reachable(control){await control.scrollIntoViewIfNeeded();await control.focus();assert.equal(await control.evaluate(element=>{
+  async function reachable(control){await control.scrollIntoViewIfNeeded();await control.focus();const result=await control.evaluate(element=>{
     const box=element.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
-    return !element.disabled&&document.activeElement===element&&(hit===element||element.contains(hit));}),true,"actual discovery control accepts keyboard and pointer after ordinary scrolling");}
+    return {enabled:!element.disabled,focused:document.activeElement===element,hit:hit===element||element.contains(hit),
+      label:element.textContent,active:document.activeElement?.textContent?.slice(0,160),point:{x:box.x+box.width/2,y:box.y+box.height/2},hitLabel:hit?.textContent?.slice(0,160)};});
+    const accepted=result.enabled&&result.focused&&result.hit;
+    if(!accepted&&screenshotDir)await page.screenshot({path:join(screenshotDir,"reply-discovery-reachability-failure.png"),fullPage:true}).catch(()=>{});
+    assert.equal(accepted,true,`actual discovery control accepts keyboard and pointer after ordinary scrolling: ${JSON.stringify(result)}`);}
   await page.evaluate(()=>window.actionFixture.discoveryReads(true));await chooseTopic("Alpha Remote <topic>");await composerReady();await files();
   const initialDraft=await composer.inputValue(),initialCaption=await caption().inputValue();await page.evaluate(scope=>window.actionFixture.crowdedComposer(scope,true),scope);
   await page.waitForFunction(()=>document.querySelectorAll('.composer-outbox-list > li').length===12);const original=await snapshot();
@@ -109,7 +113,14 @@ export async function checkBotCommandsReplies({page,screenshotDir,chooseTopic}){
     assert.equal((await replyCalls()).filter(call=>call.params.thread.accountId==="Alpha").length,heldAlpha);await refreshReplies("spoiler");
     const localeReads=(await replyCalls()).length;await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"ru"}));await page.setViewportSize({width:375,height:667});
     const ruReveal=reply().getByRole("button",{name:"Показать сведения о вложении",exact:true});await reachable(ruReveal);await page.keyboard.press("Enter");await reply().getByText("Private <reply>.txt",{exact:true}).waitFor();assert.equal((await replyCalls()).length,localeReads);
-    const ruClose=reply().getByRole("button",{name:"Закрыть ответы",exact:true});await reachable(ruClose);if(screenshotDir)await page.screenshot({path:join(screenshotDir,"reply-preview-russian-375.png"),fullPage:true});await page.keyboard.press("Escape");
+    const ruClose=reply().getByRole("button",{name:"Закрыть ответы",exact:true});await reachable(ruClose);
+    // A parent locale render must not reattach the revealed attachment's ref
+    // and pull focus away from the user's current footer control.
+    await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"en"}));const enClose=reply().getByRole("button",{name:"Close replies",exact:true});await enClose.waitFor();
+    assert.equal(await enClose.evaluate(element=>document.activeElement===element),true,"revealed attachment does not steal footer focus on a locale render");
+    await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"ru"}));await ruClose.waitFor();
+    assert.equal(await ruClose.evaluate(element=>document.activeElement===element),true,"footer keeps keyboard focus after restoring Russian");assert.equal((await replyCalls()).length,localeReads);
+    if(screenshotDir)await page.screenshot({path:join(screenshotDir,"reply-preview-russian-375.png"),fullPage:true});await page.keyboard.press("Escape");
     await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"en"}));await page.setViewportSize({width:1280,height:900});await composerReady();
     const beforeWatch=(await replyCalls()).length;await page.evaluate(()=>window.actionFixture.subscriptionMode("hold"));await clickVisibleMessageAction(page,"Check replies");await reply().getByText("Watching account changes…",{exact:true}).waitFor();assert.equal((await replyCalls()).length,beforeWatch);await closeReplies();await page.evaluate(()=>window.actionFixture.releaseSubscriptions());
     await page.evaluate(()=>window.actionFixture.subscriptionMode("error"));await clickVisibleMessageAction(page,"Check replies");await reply().getByText("Could not watch the reply source. Close and reopen replies.",{exact:true}).waitFor();assert.equal((await replyCalls()).length,beforeWatch);await closeReplies();await page.evaluate(()=>window.actionFixture.subscriptionMode("normal"));
