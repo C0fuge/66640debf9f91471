@@ -55,7 +55,7 @@ impl Fixture {
         self.complete("chats.get",self.core.host().read_joined_group(ack,CancellationToken::new(),Arc::new(()))).await.unwrap()
     }
     fn count(&self,method:&str)->usize {fs::read_to_string(self.dir.path().join("events.jsonl")).unwrap_or_default().lines().filter_map(|line|serde_json::from_str::<Value>(line).ok()).filter(|v|v["method"]==method).count()}
-    async fn setup(&self,phase:&str,action:&str) {self.core.host().call_raw("fixture","x-fixture.setup",json!({"phase":phase,"action":action}),None).await.unwrap();}
+    async fn setup(&self,phase:&str,action:&str) {self.core.host().call_raw("fixture","chats.get",json!({"account_id":"owner","chat_id":"-1000000000042","fixture_setup":true,"phase":phase,"action":action}),None).await.unwrap();}
     async fn barrier(&self,action:&str) {self.core.host().call_raw("fixture","chats.get",json!({"account_id":"owner","chat_id":"-1000000000042","fixture_response":action}),None).await.unwrap();}
     async fn unsent_completion(&self,record:&Record,refusal:bool) {
         self.core.host().call_raw("fixture","chats.get",json!({"account_id":"owner","chat_id":"-1000000000042",

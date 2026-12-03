@@ -138,6 +138,10 @@ for line in sys.stdin:
         continue
     rid = request["id"]
     params = request.get("params", {})
+    # Fixture-only control rides the same allowed read-only transport route.
+    # Keep its diagnostic identity distinct from actual canonical chat reads.
+    if method == "chats.get" and params.get("fixture_setup") is True:
+        method = "x-fixture.setup"
     # Never record params, results, errors, URL or bearer fingerprint.
     with open(LOG, "a", encoding="utf-8") as target:
         target.write(json.dumps({"method": method, "id": rid}) + "\n")
