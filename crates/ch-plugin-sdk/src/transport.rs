@@ -348,3 +348,30 @@ pub(crate) fn check_join_preview_frame(frame: &[u8]) -> Result<(), JoinPreviewFa
         })
     }
 }
+
+/// Closed profile syntax is admitted from original bytes before Value decoding.
+/// Ordinary broad final calls retain their frozen optional/null meanings.
+pub(crate) fn check_clear_profile_frame(frame: &[u8]) -> Result<(), JoinPreviewFailure> {
+    use ch_protocol::clear_history::{RawMembers, decode_profile_request, profile_request_present};
+    let Ok(raw) = std::str::from_utf8(frame) else {
+        return Ok(());
+    };
+    if !profile_request_present(raw) {
+        return Ok(());
+    }
+    let fields: RawMembers<'_> = serde_json::from_str(raw).expect("presence parsed members");
+    let id = fields
+        .0
+        .iter()
+        .filter(|(k, _)| k == "id")
+        .filter_map(|(_, v)| serde_json::from_str::<ch_protocol::RequestId>(v.get()).ok())
+        .next_back();
+    if decode_profile_request(raw).is_ok() {
+        Ok(())
+    } else {
+        Err(JoinPreviewFailure {
+            id,
+            error: crate::error::invalid_params("params", "invalid raw clear profile"),
+        })
+    }
+}

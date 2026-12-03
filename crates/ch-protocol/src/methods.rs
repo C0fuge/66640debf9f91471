@@ -1,4 +1,4 @@
-//! Types generated once from `schemas/methods/*.json` (API v1.10.0). The schemas are the contract; the
+//! Types generated once from `schemas/methods/*.json` (API v1.11.0). The schemas are the contract; the
 //! tests in `tests/` keep these types in step with them. `str_enum!` enums keep unknown values
 //! as `Unknown(String)` (spec §18).
 #![allow(clippy::struct_excessive_bools, missing_docs, unused_imports)]
@@ -260,9 +260,15 @@ pub struct ChatsClearHistoryParams {
     pub revoke: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::clear_history::ClearHistoryReview>,
 }
 
-pub type ChatsClearHistoryResult = Empty;
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ChatsClearHistoryResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_history: Option<crate::clear_history::ClearHistoryAck>,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ChatsLeaveParams {

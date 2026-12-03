@@ -1,8 +1,9 @@
 //! Browser development transport. This entry point only opens an isolated demo.
-use ch_app::{App, Invalidation, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
+use ch_app::{App, Invalidation, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
 #[path="../development_transport.rs"]
 mod development_transport;
-use development_transport::{Operations,dispatch_frames};
+use development_transport::{Operations,dispatch_frames_admitted};
+#[cfg(test)] use development_transport::dispatch_frames;
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 #[cfg(test)]
@@ -178,7 +179,8 @@ async fn serve(
     }
     let events = app.subscribe();
     ws.send(Message::text(r#"{"ready":true}"#)).await?;
-    dispatch_frames(ws, events, operations, move |request, caller| {
+    let admission=app.clone();
+    dispatch_frames_admitted(ws, events, operations, move|raw|admission.admit_transport_frame(raw),move |request, caller| {
         let app = app.clone();
         async move { app.request_with_creation_liveness(request,caller).await }
     })

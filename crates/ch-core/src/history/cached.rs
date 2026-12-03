@@ -26,13 +26,18 @@ impl History {
         }
         // No ctx(ck), capabilities query or fresh observation capture is allowed
         // here: the supplied observation is the only original-owner authority.
-        let ctx = Ctx {
+        let mut ctx = Ctx {
+            chat:ck.clone(),
+            generation_captured:false,
+            generation:None,
             owner: owner.clone(),
             plugin_id: owner.owner().plugin_id.clone(),
             caps: None,
             serial: None,
         };
         self.active(&ctx)?;
+        ctx.generation=self.capture_generation(&ctx).await?;
+        ctx.generation_captured=true;
         let key = ck.clone();
         let id = message_id.to_owned();
         let original = owner.clone();
@@ -80,6 +85,7 @@ impl History {
                 more_newer: true,
                 target: Some(message_id.to_owned()),
                 owner: None,
+            generation: Some(ch_db::history_generation(conn,conv)?),
             });
         }
         let below = limit / 2;
@@ -108,6 +114,7 @@ impl History {
             more_newer: newer_remain || upper_gap.is_some(),
             target: Some(message_id.to_owned()),
             owner: None,
+            generation: Some(ch_db::history_generation(conn,conv)?),
         })
     }
 }

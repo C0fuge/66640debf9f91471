@@ -97,7 +97,7 @@ test("write invalidation preserves prior observations and valid own receipt orig
 test("hard owner change invalidates late write result; both adapters keep reads read-only and writes unknown on loss",async()=>{
   let complete!:(value:null)=>void,active=true;const ledger=userWork(core({setUserBlocked:()=>new Promise(resolve=>{complete=resolve;})}));
   const pending=ledger.write(intent(),()=>active);active=false;complete(null);assert.equal(await pending,null);
-  const requests:unknown[]=[],client=createNativeClient(async(_,args)=>{requests.push(args.request);return {ok:true,value:null};});
+  const requests:unknown[]=[],client=createNativeClient(async(_,args)=>{requests.push(JSON.parse(args.raw as string));return {ok:true,value:null};});
   await client.listCommonChats({accountId,userContext:"proof",limit:32});await client.listBlockedUsers({accountId,limit:32,cursor:null});await client.setUserBlocked(intent());
   assert.deepEqual(requests.map(request=>(request as {method:string}).method),["listCommonChats","listBlockedUsers","setUserBlocked"]);
   const lost=createNativeClient(async()=>{throw Error("lost");});await assert.rejects(lost.setUserBlocked(intent()),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===true);

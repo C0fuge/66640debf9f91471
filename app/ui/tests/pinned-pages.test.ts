@@ -87,7 +87,7 @@ test("a topic preview cannot accept a whole-chat result for another topic",async
 
 test("native pinned preview operation is typed as a read with exact scope and cursor",async()=>{
   const requests:unknown[]=[];
-  const client=createNativeClient(async(_,args)=>{requests.push(args.request);return {ok:true,value:page([])};});
+  const client=createNativeClient(async(_,args)=>{requests.push(JSON.parse(args.raw as string));return {ok:true,value:page([])};});
   await client.listPinnedMessages({thread,limit:32,cursor:null});
   assert.deepEqual(requests,[{method:"listPinnedMessages",params:{thread,limit:32,cursor:null}}]);
   const lost=createNativeClient(async()=>{throw new Error("synthetic lost read");});

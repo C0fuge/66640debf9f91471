@@ -1,3 +1,5 @@
+import { newerHistoryGeneration,validHistoryGeneration,invalidateClearAuthority,clearHistoryMethods,validClearParams,validClearReceipt,validClearReview,type ClearHistoryMethod } from "../clearHistory";
+import { parseUniqueJson } from "./uniqueJson";
 import { groupJoinMethods,validGroupJoinParams,validGroupJoinReview,validJoinedGroup,groupJoinUnknown,decodeGroupJoinRefusal,isGroupJoinRefusal,type GroupJoinMethod } from "../groupJoin";
 import { closed,isGroupCreateRefusal,groupCreateMethods,validGroupCreateParams,validGroupCreateChoices,validGroupCreateReview,validCreatedGroup,groupCreateUnknown,decodeGroupCreateRefusal,type GroupCreateMethod } from "../groupCreate";
 import { validPhotoUploadFailure,photoUploadMethods,registerPhotoWrapper,validPhotoUploadParams,validPhotoSelection,validPhotoUploadView,validPhotoChunk,type PhotoUploadMethod } from "../groupPhotoUpload";
@@ -30,7 +32,7 @@ export function isChange(value: unknown): value is CoreChange {
   return isObject(value) && (value.kind === "preferences" || value.kind === "storageUnavailable" || value.kind === "reset" || value.kind === "inventory" ||
     (value.kind === "account" && typeof value.accountId === "string") ||
     (value.kind === "folders" && typeof value.accountId === "string" && value.accountId.length > 0 && new TextEncoder().encode(value.accountId).length <= 256) ||
-    (value.kind === "topics" && typeof value.accountId === "string" && value.accountId.length > 0 && new TextEncoder().encode(value.accountId).length <= 256
+    ((value.kind === "topics" || value.kind === "historyClear") && typeof value.accountId === "string" && value.accountId.length > 0 && new TextEncoder().encode(value.accountId).length <= 256
       && typeof value.chatId === "string" && value.chatId.length > 0 && new TextEncoder().encode(value.chatId).length <= 256));
 }
 
@@ -73,8 +75,59 @@ const messageMutations = new Set<keyof CoreOperations>(["joinGroupByLink", "crea
 
 export function createClient(send: Request, subscribe: CoreClient["subscribe"]): CoreClient {
   const photoWrapperOwner={};
+  let transportProjectionEpoch=0;
+  const accountEpoch=new Map<string,number>();
+  const projectionEpoch=new Map<string,number>(),tokens=new Map<string,string>(),forbidden=new Map<string,string>(),cleared=new Set<string>();
+  const projectionKey=(thread:{accountId:string;chatId:string})=>JSON.stringify([thread.accountId,thread.chatId]);
+  const projectionMethods=new Set<keyof CoreOperations>(["history","openCachedMessage","search","listPinnedMessages","searchMedia","openCachedMedia"]);
+  // Observe each transport event once before fanout. Some listeners start cached
+  // replacement reads synchronously; another subscriber must not fence those
+  // fresh reads a second time for the very same reset/clear notification.
+  type Observation={listeners:Set<Parameters<CoreClient["subscribe"]>[0]>;ready:ReturnType<CoreClient["subscribe"]>|null};
+  let observation:Observation|null=null;
+  const observe:CoreClient["subscribe"]=async listener=>{
+    const current=observation??={listeners:new Set(),ready:null};current.listeners.add(listener);
+    try{
+      const stop=await(current.ready??=subscribe(change=>{
+        if(observation!==current)return;
+        // Reset can replace a lost committed-clear event without disconnecting.
+        if(change.kind==="reset")++transportProjectionEpoch;
+        if(change.kind==="historyClear") {accountEpoch.set(change.accountId,(accountEpoch.get(change.accountId)??0)+1);const key=projectionKey(change);projectionEpoch.set(key,(projectionEpoch.get(key)??0)+1);cleared.add(key);const token=tokens.get(key);if(token)forbidden.set(key,token);}
+        current.listeners.forEach(callback=>callback(change));
+      }));
+      let active=true;
+      return()=>{if(!active)return;active=false;current.listeners.delete(listener);if(!current.listeners.size){if(observation===current)observation=null;stop();}};
+    }catch(cause){current.listeners.delete(listener);if(observation===current)observation=null;throw cause;}
+  };
+  const clearReceipts=new Map<string,{thread:Parameters<CoreOperations["reviewClearHistory"]>[0]["thread"];status:"pending"|"acknowledged"|"unknown"}>();
+  let clearOwner:object;
+  const authorityAdmissions=new Set<keyof CoreOperations>(["getOwnProfile","getSenderProfile","lookupUsername","lookupPhone","setUserBlocked","setContact","listAccountSessions","terminateAccountSessions","refreshChatFolders","readFolderManagement","createChatFolder","renameChatFolder","deleteChatFolder","setChatFolderChats","startGroupPhotoSelection","getGroupPhotoSelection","cancelGroupPhotoSelection","discardGroupPhotoSelection","reviewClearHistory","clearHistory","refreshChatFlags","setChatFlag","setChatAutoDelete","readGroupMetadata","setGroupTitle","setGroupAbout","readGroupSlowMode","setGroupSlowMode","readGroupPhoto","removeGroupPhoto","previewGroupPhotoUpload","uploadGroupPhoto","readGroupPermissions","setGroupPermissions","readGroupInviteLink","useGroupInviteLink","readGroupInviteChoices","readGroupMemberInvite","inviteGroupMember","readGroupMemberBan","setGroupMemberBan","readGroupMemberAdmin","setGroupMemberAdmin","readGroupJoinRequests","checkGroupJoinRequest","answerGroupJoinRequest","readGroupCreateChoices","reviewGroupCreate","createGroup","reviewGroupJoin","joinGroupByLink"]);
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
+      if(authorityAdmissions.has(name)||name==="history"&&isObject(params)&&isObject(params.window)&&params.window.kind==="refresh"){
+        const account=isObject(params)?isObject(params.thread)?params.thread.accountId:params.accountId:null;
+        invalidateClearAuthority(clearOwner,typeof account==="string"?account:null);
+      }
+      if(clearHistoryMethods.includes(name as ClearHistoryMethod)){
+        if(!validClearParams(name as ClearHistoryMethod,params))throw {...failure("invalid_request"),retrySafe:false};
+        const input=structuredClone(params) as {thread?:Parameters<CoreOperations["reviewClearHistory"]>[0]["thread"];context?:string;attempt?:string};
+        if(name==="clearHistory"&&clearReceipts.size>=64){const settled=[...clearReceipts].find(([,receipt])=>receipt.status==="acknowledged");if(!settled)throw {...failure("conflict"),retrySafe:false};clearReceipts.delete(settled[0]);}
+        if(name==="clearHistoryStatus"&&!clearReceipts.has(input.attempt!))throw {...failure("not_found"),retrySafe:false};
+        let reply:unknown;
+        try{reply=await send({method:name,params:input} as CoreRequest);if(typeof reply==="string"){if(new TextEncoder().encode(reply).length>128*1024)throw Error();reply=parseUniqueJson(reply);}}catch{throw {...failure("unavailable"),...(name==="clearHistory"?{outcomeUnknown:true}:{}),retrySafe:false};}
+        if(!closed(reply,["ok","value"])||reply.ok!==true){
+          if(closed(reply,["ok","error"])&&reply.ok===false&&isObject(reply.error)&&typeof reply.error.code==="string"&&Object.hasOwn(reasons,reply.error.code))throw {...failure(reply.error.code as CoreFailure["code"]),...(reply.error.outcomeUnknown===true?{outcomeUnknown:true}:{}),retrySafe:false};
+          throw {...failure("unavailable"),...(name==="clearHistory"?{outcomeUnknown:true}:{}),retrySafe:false};
+        }
+        if(name==="reviewClearHistory"?!validClearReview(reply.value,input.thread!):!validClearReceipt(reply.value,input.thread,input.attempt))throw {...failure("unavailable"),...(name==="clearHistory"?{outcomeUnknown:true}:{}),retrySafe:false};
+        if(name!=="reviewClearHistory"){
+          const result=reply.value as Awaited<ReturnType<CoreOperations["clearHistory"]>>,previous=clearReceipts.get(result.attempt);
+          if(name==="clearHistory"&&previous)throw {...failure("unavailable"),outcomeUnknown:true,retrySafe:false};
+          if(previous&&(previous.thread.accountId!==result.thread.accountId||previous.thread.chatId!==result.thread.chatId||previous.status!=="pending"&&previous.status!==result.status))throw {...failure("unavailable"),retrySafe:false};
+          clearReceipts.set(result.attempt,{thread:{...result.thread},status:result.status});
+        }
+        return structuredClone(reply.value) as Awaited<ReturnType<CoreOperations[K]>>;
+      }
       if(groupJoinMethods.includes(name as GroupJoinMethod)){
         const operation=name as GroupJoinMethod;
         if(!validGroupJoinParams(operation,params))throw {...failure("invalid_request"),retrySafe:false};
@@ -111,6 +164,11 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       const photoUpload=photoUploadMethods.includes(name as PhotoUploadMethod);
       if(photoUpload&&!validPhotoUploadParams(name as PhotoUploadMethod,params))throw failure("invalid_request");
       if(photoUpload){params=structuredClone(params);Object.freeze((params as {thread:object}).thread);Object.freeze(params);}
+      const projectedAccount=(name==="listChats"||name==="listFolderChats")&&isObject(params)&&typeof params.accountId==="string"?params.accountId:null;
+      const admittedTransportEpoch=transportProjectionEpoch;
+      const admittedAccountEpoch=projectedAccount===null?0:accountEpoch.get(projectedAccount)??0;
+      const projected=projectionMethods.has(name)&&isObject(params)&&isObject(params.thread)?params.thread as unknown as {accountId:string;chatId:string}:null;
+      const projection=projected?projectionKey(projected):null,admittedEpoch=projection===null?0:projectionEpoch.get(projection)??0;
       let reply: unknown;
       try {
         // The call site's method and parameters share K.
@@ -119,6 +177,16 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         throw { ...failure("unavailable"), ...(messageMutations.has(name) ? { outcomeUnknown: true, ...(nonreplayable(name) ? { retrySafe: false } : {}) } : {}) };
       }
       const value=unpack(reply, messageMutations.has(name), nonreplayable(name), name==="useGroupInviteLink", name==="inviteGroupMember", name==="uploadGroupPhoto");
+      if((projectedAccount!==null||projection!==null)&&admittedTransportEpoch!==transportProjectionEpoch)throw failure("conflict");
+      if(projectedAccount!==null&&admittedAccountEpoch!==(accountEpoch.get(projectedAccount)??0))throw failure("conflict");
+      if(projection!==null){
+        if(admittedEpoch!==(projectionEpoch.get(projection)??0))throw failure("conflict");
+        const token=isObject(value)?value.historyGeneration:undefined;
+        if(token!==undefined&&token!==null&&!validHistoryGeneration(token))throw failure("conflict");
+        const previous=forbidden.get(projection);
+        if(cleared.has(projection)&&(!validHistoryGeneration(token)||previous!==undefined&&!newerHistoryGeneration(token,previous)))throw failure("conflict");
+        if(validHistoryGeneration(token))tokens.set(projection,token);
+      }
       if(name==="readGroupPhoto"){const input=params as Parameters<CoreOperations["readGroupPhoto"]>[0];if(!validGroupPhoto(value,input.thread))throw failure("unavailable");}
       if(name==="readGroupInviteChoices"||name==="readGroupMemberInvite"){
         const input=params as Parameters<CoreOperations["readGroupMemberInvite"]>[0];
@@ -137,7 +205,8 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     if(photoUploadMethods.includes(name as PhotoUploadMethod))registerPhotoWrapper(name as PhotoUploadMethod,call,photoWrapperOwner);
     return call;
   }
-  return {
+  const client:CoreClient={
+    reviewClearHistory:method("reviewClearHistory"),clearHistory:method("clearHistory"),clearHistoryStatus:method("clearHistoryStatus"),
     getOwnProfile: method("getOwnProfile"),
     getSenderProfile: method("getSenderProfile"),
     listCommonChats: method("listCommonChats"),
@@ -261,6 +330,8 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     beginAuth: method("beginAuth"),
     submitAuth: method("submitAuth"),
     cancelAuth: method("cancelAuth"),
-    subscribe,
+    subscribe:observe,
   };
+  clearOwner=client.reviewClearHistory;
+  return client;
 }

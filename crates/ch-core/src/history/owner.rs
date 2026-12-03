@@ -10,6 +10,18 @@ pub struct HistoryReadLease {
     stop: CancellationToken,
 }
 impl HistoryReadLease {
+    /// Check a page/search/media projection's original durable chat generation
+    /// on the actual reader connection, in addition to account ownership.
+    pub fn check_generation(&self,conn:&rusqlite::Connection,generation:&ch_db::HistoryGeneration)->Result<()> {
+        self.check(conn)?;
+        let owner=self.binding.owner();
+        if !ch_db::get_conversation_by_id(conn,generation.conversation_id)?
+            .is_some_and(|row|row.account_id==owner.account_id) {
+            return Err(HistoryError::UnknownAccount(owner.account_id.clone()));
+        }
+        ch_db::check_history_generation(conn,generation)?;
+        Ok(())
+    }
     pub fn check(&self, conn: &rusqlite::Connection) -> Result<()> {
         let owner = self.binding.owner();
         if self.stop.is_cancelled() { return Err(HistoryError::UnknownAccount(owner.account_id.clone())); }
@@ -48,10 +60,10 @@ impl History {
 
     pub(super) fn prune(&self) {
         lock(&self.0.chat_locks).retain(|(owner, _), value| !owner.is_revoked() && value.strong_count() > 0);
-        lock(&self.0.inflight).retain(|((owner, _), _), cell| !owner.is_revoked() && Arc::strong_count(cell) > 1);
+        lock(&self.0.inflight).retain(|((owner, _), _, _), cell| !owner.is_revoked() && Arc::strong_count(cell) > 1);
         let now = Instant::now();
         lock(&self.0.flood).retain(|(owner, _), until| !owner.is_revoked() && *until > now);
-        lock(&self.0.gap_errors).retain(|(owner, _), _| !owner.is_revoked());
+        lock(&self.0.gap_errors).retain(|(owner, _, _), _| !owner.is_revoked());
     }
 
     pub(super) async fn ctx(&self, ck: &ChatKey) -> Result<Ctx> {
@@ -67,9 +79,33 @@ impl History {
             accounts.storage_observation_for(&id).await.map_err(|error| runtime(error, &id))
         }).await.map_err(|_| worker_failed())??;
         let plugin_id = owner.owner().plugin_id.clone();
-        let ctx = Ctx { owner, caps:self.0.api.capabilities(&plugin_id), plugin_id, serial:None };
+        let mut ctx = Ctx { owner, chat:ck.clone(), generation_captured:false, generation:None, caps:self.0.api.capabilities(&plugin_id), plugin_id, serial:None };
+        ctx.generation=self.capture_generation(&ctx).await?;
+        ctx.generation_captured=true;
         self.active(&ctx)?;
         Ok(ctx)
+    }
+
+    pub(super) async fn capture_generation(&self,ctx:&Ctx)->Result<Option<ch_db::HistoryGeneration>> {
+        let chat=ctx.chat.clone();
+        self.read(ctx,move|_,conn| {
+            ch_db::conversation_rowid(conn,&chat.account_id,&chat.chat_id)?
+                .map(|conv|ch_db::history_generation(conn,conv)).transpose().map_err(Into::into)
+        }).await
+    }
+
+    fn check_generation(conn:&rusqlite::Connection,ctx:&Ctx)->Result<()> {
+        if !ctx.generation_captured {return Ok(());}
+        let current=ch_db::conversation_rowid(conn,&ctx.chat.account_id,&ctx.chat.chat_id)?
+            .map(|conv|ch_db::history_generation(conn,conv)).transpose()?;
+        match (&ctx.generation,current) {
+            (Some(original),Some(current)) if *original==current=>Ok(()),
+            // A previously uncached chat may be materialized by this original
+            // page; any acknowledged clear makes that old admission stale.
+            (None,None)=>Ok(()),
+            (None,Some(current)) if current.generation==0=>Ok(()),
+            _=>Err(ch_db::Error::Invalid("history generation changed".into()).into()),
+        }
     }
 
     pub(super) async fn serial(&self, ctx: &Ctx, ck: &ChatKey) -> Result<Ctx> {
@@ -100,6 +136,7 @@ impl History {
     pub(super) fn page(&self, ctx: &Ctx, mut page: Page) -> Result<Page> {
         self.active(ctx)?;
         page.owner = Some(ctx.owner.clone());
+        if ctx.generation.is_some() {page.generation=ctx.generation.clone();}
         Ok(page)
     }
 
@@ -148,8 +185,10 @@ impl History {
             this.active(&ctx)?;
             let ingest = lock(&this.0.ingest);
             lease.check(ingest.db().conn())?;
+            Self::check_generation(ingest.db().conn(),&ctx)?;
             let result = f(&this, &ingest, &ctx.owner, &this.0.stop);
             lease.check(ingest.db().conn())?;
+            Self::check_generation(ingest.db().conn(),&ctx)?;
             this.active(&ctx)?;
             result
         }).await.map_err(|_| HistoryError::Storage(Arc::new(ch_db::Error::Invalid("history DB worker failed".into()))))?

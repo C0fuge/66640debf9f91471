@@ -148,6 +148,7 @@ pub(crate) enum Input {
     Get(CreationAck),
 }
 impl Input {
+    pub(crate) fn account(&self)->&str {match self {Self::Capture {producer,..}=>producer.account(),Self::Choices {origin,..}|Self::Preview {origin,..}=>origin.account_id(),Self::Create(v)=>v.origin.account_id(),Self::Get(v)=>v.origin.account_id()}}
     pub(crate) fn plugin(&self)->&str {
         match self {Self::Capture {producer,..}=>producer.plugin(),Self::Choices {origin,..}|Self::Preview {origin,..}=>origin.producer.plugin(),Self::Create(v)=>v.origin.producer.plugin(),Self::Get(v)=>v.origin.producer.plugin()}
     }
@@ -301,7 +302,7 @@ pub(super) fn publish(supervisor:&Supervisor,conn:&Arc<Conn>,call:Call) {
     let prepared=(|| {
         let (origin,deadline,params)=request(&input)?;
         if actual.is_none() || cancel.is_cancelled() || Instant::now()>=deadline || !origin.current(conn)
-            || Support::capture(supervisor,conn).as_ref()!=Some(&origin.support) || conn.creations().len()+conn.joins().len()>=4 {return Err(unavailable());}
+            || Support::capture(supervisor,conn).as_ref()!=Some(&origin.support) || conn.creations().len()+conn.joins().len()+conn.clears().len()>=4 {return Err(unavailable());}
         let method=match &input {Input::Choices {..}=>METHODS[0],Input::Preview {..}=>METHODS[1],Input::Create(_)=>METHODS[2],Input::Get(_)=>METHODS[3],_=>return Err(unavailable())};
         let id=NEXT_REQUEST_ID.fetch_add(1,Ordering::Relaxed);
         if id<=0 {return Err(unavailable());}
@@ -347,13 +348,14 @@ pub(super) fn observe_initialize(conn:&Conn,raw:&[u8]) {
 /// malformed correlated frame permanently vetoes adoption but cannot settle work.
 pub(super) fn observe_response(conn:&Arc<Conn>,raw:&[u8])->bool {
     let Some(fields)=photo_raw::members(raw) else {return false;};
-    let has_method=fields.iter().any(|(k,_)|k=="method");
-    let completion=fields.iter().any(|(k,_)|k=="result"||k=="error");
-    if has_method && !completion {return false;}
-    let record=fields.iter().filter(|(k,_)|k=="id").find_map(|(_,v)| {
-        let id=serde_json::from_slice::<i64>(v).ok()?;conn.creations().get(&id).cloned()
-    });
-    let Some(record)=record else {return false;};
+    let records:Vec<_>={let work=conn.creations();let mut ids=std::collections::BTreeSet::new();
+        fields.iter().filter(|(k,_)|k=="id").filter_map(|(_,v)|photo_raw::id_candidate(v))
+            .filter(|id|ids.insert(*id)).filter_map(|id|work.get(&id).cloned()).collect()};
+    if clear_history::independent_request(raw,&fields) {return false;}
+    for record in &records {observe_record(conn,raw,&fields,record);}
+    !records.is_empty()
+}
+fn observe_record(conn:&Arc<Conn>,raw:&[u8],fields:&[(String,&[u8])],record:&Arc<Record>) {
     let valid=(|| {
         if !photo_raw::unique(raw) || fields.len()!=3 {return None;}
         let get=|key:&str|fields.iter().find(|(k,_)|k==key).map(|(_,v)|*v);
@@ -405,11 +407,10 @@ pub(super) fn observe_response(conn:&Arc<Conn>,raw:&[u8])->bool {
     })().is_some();
     let pending=conn.pending().remove(&record.id);
     let correlated=record.published.load(Ordering::Acquire) && pending.as_ref().is_none_or(|pending|
-        pending.method==record.method && matches!(&pending.kind,PendingKind::Creation(actual) if Arc::ptr_eq(actual,&record)));
-    if !correlated {record.cancel();return true;}
+        pending.method==record.method && matches!(&pending.kind,PendingKind::Creation(actual) if Arc::ptr_eq(actual,record)));
+    if !correlated {record.cancel();return;}
     if valid {record.finish(std::str::from_utf8(raw).ok());}
     else {record.cancel();conn.send_cancel(record.id);}
-    true
 }
 
 #[cfg(test)]

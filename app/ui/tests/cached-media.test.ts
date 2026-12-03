@@ -85,7 +85,7 @@ test("unrelated text/read-tick/name changes preserve target, actual attachment/d
   assert.notEqual(cachedMediaFingerprint({...message,deleted:true}),original);assert.notEqual(cachedMediaFingerprint({...message,attachment:{...message.attachment!,bytes:"6"}}),original);
 });
 test("viewer JSON operations are reads on both success and lost transport",async()=>{
-  const requests:unknown[]=[];const native=createNativeClient(async(_,args)=>{requests.push(args.request);return {ok:true,value:null};});
+  const requests:unknown[]=[];const native=createNativeClient(async(_,args)=>{requests.push(JSON.parse(args.raw as string));return {ok:true,value:null};});
   await native.openCachedMedia({thread,selection:target().selection});await native.closeCachedMedia({sessionId:"c".repeat(32)});
   assert.deepEqual(requests.map(value=>(value as {method:string}).method),["openCachedMedia","closeCachedMedia"]);
   const lost=createNativeClient(async()=>{throw Error("lost read");});await assert.rejects(lost.openCachedMedia({thread,selection:target().selection}),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);

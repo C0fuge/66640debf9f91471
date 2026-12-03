@@ -10,22 +10,23 @@ from contact_hub_sdk.registry import METHODS
 from telethon import errors as tg, functions, types as tl, utils
 
 from .mapping import archive_state, identifier, peer_id, resolve_chat
-from . import group_metadata, group_slow_mode, group_invite_link, group_permissions, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_join, raw_transport
+from . import group_metadata, group_slow_mode, group_invite_link, group_permissions, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_join, raw_transport, clear_history
 from .session import translated
 
 _UPDATES = (tl.Updates, tl.UpdatesCombined, tl.UpdatesTooLong, tl.UpdateShort,
             tl.UpdateShortMessage, tl.UpdateShortChatMessage, tl.UpdateShortSentMessage)
-_CAPS = ("chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.photo", "group.photo.upload", *group_create.CAPS, *group_join.CAPS, "group.slow_mode", "group.invite_link", "group.permissions", *group_member_invite.CAPS, *group_member_ban.CAPS, *group_member_admin.CAPS, *join_requests.CAPS)
+_CAPS = ("chat.clear", "chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.photo", "group.photo.upload", *group_create.CAPS, *group_join.CAPS, "group.slow_mode", "group.invite_link", "group.permissions", *group_member_invite.CAPS, *group_member_ban.CAPS, *group_member_admin.CAPS, *join_requests.CAPS)
 
 
 AUTHORITY_METHODS = frozenset(("contacts.list", "chats.get", "chats.set_flags", "chats.set_auto_delete",
-    *group_metadata.METHODS, group_slow_mode.METHOD, group_invite_link.METHOD, group_permissions.METHOD,
+    "chats.clear_history", "chats.sync", group_join.PREVIEW, group_join.METHOD, *group_metadata.METHODS, group_slow_mode.METHOD, group_invite_link.METHOD, group_permissions.METHOD,
     group_member_invite.PREVIEW, group_member_invite.METHOD, group_member_ban.PREVIEW, group_member_ban.METHOD,
     group_member_admin.PREVIEW, group_member_admin.METHOD, *join_requests.OPERATIONS,
     group_photo.METHOD, group_photo_upload.PREVIEW, group_create.PREVIEW, group_create.METHOD))
 
 
 def invalidate(account):
+    clear_history.invalidate(account)
     work = account.data.pop("chat_settings_work", None)
     if work is not None:
         work["invite_view"] = None
@@ -129,6 +130,8 @@ class Guard:
             if self.state.get("photo"):
                 group_photo.revoke(self.work)
             raise rpc.Unavailable("The original chat settings account run is unavailable.")
+        if self.state.get("clear_owner") is not None:
+            clear_history.check(self)
         if self.state.get("creation"):
             group_create.check(self)
         if self.state.get("joining") or self.state.get("canonical_join"):
@@ -193,6 +196,10 @@ class Guard:
             self.check()
 
     async def __call__(self, request):
+        if self.state.get("clear_read") is not None:
+            # Every supporting read (notify/full-peer/participant too) belongs
+            # to this same original getter, not just its Dialog observation.
+            return await raw_transport.raw(self, request)
         if self.state.get("creation") or self.state.get("joining") or self.state.get("canonical_join"):
             return await raw_transport.raw(self, request)
         if self.state.get("photo_upload"):
@@ -200,6 +207,8 @@ class Guard:
         return await self.call(self.client, request)
 
     async def get_input_entity(self, peer):
+        if self.state.get("clear_read") is not None:
+            return await clear_history.resolve_peer(self, peer)
         if self.state.get("canonical_join"):
             self.check()
             cid, access_hash = self.state["canonical_join"]["peer"]
@@ -230,6 +239,8 @@ class Guard:
         return await self.call(self.client.get_input_entity, peer)
 
     async def get_me(self, **kwargs):
+        if self.state.get("clear_read") is not None:
+            return await clear_history.identity(self)
         if self.state.get("photo_upload") or self.state.get("canonical_join"):
             result = await self(functions.users.GetUsersRequest([tl.InputUserSelf()]))
             if type(result) is not list or len(result) != 1:
@@ -284,6 +295,13 @@ class Guard:
 
 async def perform(guard, pool, p, method):
     try:
+        if guard.state.get("clear_final"):
+            async with guard.state["clear_owner"]["lock"]:
+                guard.check()
+                result = await clear_history.execute(guard)
+                guard.check()
+                clear_history.finish(guard, success=True)
+                return result
         if guard.state.get("canonical_join"):
             async with guard.state["join_owner"]["lock"]:
                 guard.check()
@@ -316,6 +334,16 @@ async def perform(guard, pool, p, method):
                 guard.check()
                 return await (group_photo_upload.preview(guard, p) if method == group_photo_upload.PREVIEW
                     else group_photo_upload.execute(guard, p))
+        if guard.state.get("clear_read") is not None:
+            # N0/caller loss revokes publication through Guard.check, never
+            # cancels an auxiliary sender or releases this original read lock.
+            async with guard.state["clear_owner"]["lock"]:
+                guard.check()
+                await guard.identity()
+                result = await get(guard, p.chat_id)
+                await guard.identity()
+                guard.check()
+                return clear_history.publish(guard, publish_views(guard, result))
         async with asyncio.timeout(max(0, guard.state["deadline"] - monotonic())):
             async with guard.account.data["sync_lock"]:
                 await guard.identity()
@@ -359,6 +387,7 @@ async def perform(guard, pool, p, method):
                 await guard.identity()
                 if method == "chats.get":
                     result = publish_views(guard, result)
+                    result = clear_history.publish(guard, result)
                 elif method in (join_requests.LIST, join_requests.PREVIEW):
                     result = join_requests.publish(guard, result)
                 elif method == group_member_admin.PREVIEW:
@@ -369,6 +398,11 @@ async def perform(guard, pool, p, method):
                     result = group_member_invite.publish_preview(guard, result)
                 return result
     except (Exception, asyncio.CancelledError) as exc:
+        if guard.state.get("clear_final"):
+            clear_history.finish(guard)
+            if guard.state["dispatched"]:
+                raise clear_history.unknown() from None
+            raise translated(exc) if isinstance(exc, Exception) else rpc.Cancelled() from None
         if guard.state.get("canonical_join"):
             raise rpc.Unavailable("The original joined group could not be observed.") from None
         if guard.state.get("joining"):
@@ -430,11 +464,15 @@ def publish_views(guard, result):
 
 
 async def invoke(plugin, account, client, p, method):
+    # Direct/internal invocations are also admissions, but cannot mint a raw proof.
+    clear_admission = clear_history.handler_admission(plugin, account, method)
+    if method != "chats.get":
+        clear_admission = None
     # Admission anchors precede every callback, lock wait and network await.
     from contact_hub_sdk import current_request
     admitted = (getattr(current_request(), "_native_join_started", None)
         if method in (group_join.PREVIEW, group_join.METHOD) else None)
-    admitted = monotonic() if type(admitted) is not float else admitted
+    admitted = clear_admission["started"] if clear_admission is not None else (monotonic() if type(admitted) is not float else admitted)
     canonical = group_join.take_canonical(account, getattr(p, "chat_id", None)) if method == "chats.get" else None
     prior_work = account.data.get("chat_settings_work")
     create_saved = None if prior_work is None else prior_work.get(group_create.FAMILY)
@@ -559,7 +597,7 @@ async def invoke(plugin, account, client, p, method):
                 "upload_methods": group_photo_upload.methods(plugin),
                 "upload_sender": getattr(client, "_sender", None),
                 "init_api": getattr(plugin.init_params, "api_version", None), "group_view": None, "slow_view": None,
-                "invite_view": None, "permissions_view": None, "member_invite_view": None, "member_ban_view": None, "member_admin_view": None, "join_requests_view": None, group_photo.FAMILY: None, group_create.FAMILY: None, group_join.FAMILY: None}
+                clear_history.FAMILY: None, "invite_view": None, "permissions_view": None, "member_invite_view": None, "member_ban_view": None, "member_admin_view": None, "join_requests_view": None, group_photo.FAMILY: None, group_create.FAMILY: None, group_join.FAMILY: None}
         account.data["chat_settings_work"] = work
     started = admitted
     state = {"cancelled": False, "dispatched": False, "acknowledged": False, "rejected": False,
@@ -581,7 +619,15 @@ async def invoke(plugin, account, client, p, method):
     state["photo_upload"], state["photo_parent"] = upload, parent
     if photo and not upload:
         state["deadline"] = min(state["deadline"], started + 60)
+    if (clear_admission is not None and clear_history.supported(plugin) and canonical is None
+            and clear_admission.get("valid") is True):
+        state["clear_read"] = clear_admission
+        state["deadline"] = min(state["deadline"], clear_admission["expires"])
+        state["clear_owner"] = clear_history.capture(plugin, account, client, work, method)
+        clear_admission["working"] = True
     guard = Guard(plugin, account, client, work, state, required)
+    if state.get("clear_read") is not None:
+        clear_admission["read_guard"] = guard
     guard.check()
     admission_error = None
     if join:
@@ -665,6 +711,10 @@ async def invoke(plugin, account, client, p, method):
     pool["tasks"].add(task)
     owned.add(task)
     def completed(task):
+        if state.get("clear_read") is not None:
+            state["clear_read"]["working"] = False
+            if state["clear_read"]["valid"] is not True:
+                clear_history.expire(state["clear_read"])
         pool["tasks"].discard(task)
         owned.discard(task)
         if not task.cancelled():
@@ -674,6 +724,13 @@ async def invoke(plugin, account, client, p, method):
         return await asyncio.shield(task)
     except asyncio.CancelledError:
         state["cancelled"] = True
+        if state.get("clear_read") is not None:
+            clear_history.expire(state["clear_read"])
+            try:
+                await raw_transport.settle(task, state)
+            except (Exception, asyncio.CancelledError):
+                pass
+            raise rpc.Cancelled() from None
         if joining or canonical:
             try:
                 await raw_transport.settle(task, state)
@@ -712,6 +769,12 @@ def uncertain(error=None):
 
 async def observe(client, target, chat_id, fields, *, capability="chat.flags", details=False):
     result = await client(functions.messages.GetPeerDialogsRequest(peers=[target]))
+    if client.state.get("clear_read") is not None:
+        try:
+            client.state["clear_observation"] = clear_history.observation(client, result, target.peer, chat_id)
+        except Exception:
+            client.state.pop("clear_observation", None)
+            client.check()
     if not isinstance(result, tl.messages.PeerDialogs) or not isinstance(result.dialogs, list):
         raise rpc.Internal("Telegram returned an invalid dialog result.")
     if not result.dialogs:
@@ -817,6 +880,7 @@ async def settings(client, target, chat_id):
 
 
 async def get(client, chat_id):
+    clear_history.handler_admission(client.plugin, client.account, "chats.get")
     target = tl.InputDialogPeer(await resolve_chat(client, chat_id))
     conversation, _ = await settings(client, target, chat_id)
     if type(target.peer) in (tl.InputPeerChat, tl.InputPeerChannel):
@@ -1003,7 +1067,7 @@ async def set_flags(account, client, p):
         if acknowledged or failure:
             current = (await settings(client, target, p.chat_id))[0] if p.muted is not None else await observe(client, target, p.chat_id, observed_fields)
         await client.identity()
-        await client.call(account.conversations_upsert, [current], ack=True)
+        await client.call(account.conversations_upsert, [clear_history.strip_metadata(current)], ack=True)
     except (Exception, asyncio.CancelledError) as exc:
         if acknowledged or failure:
             raise failure or uncertain(translated(exc)) from None
@@ -1035,6 +1099,6 @@ async def set_auto_delete(account, client, p):
             client.state["rejected"] = False
         current, _ = await settings(client, target, p.chat_id)
     await client.identity()
-    await client.call(account.conversations_upsert, [current], ack=True)
+    await client.call(account.conversations_upsert, [clear_history.strip_metadata(current)], ack=True)
     if current.auto_delete_seconds != p.seconds:
         raise uncertain()

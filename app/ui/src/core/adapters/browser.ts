@@ -1,3 +1,4 @@
+import { parseUniqueJson } from "./uniqueJson";
 import type { CoreChange, CoreClient } from "../index";
 import { createClient, failure, isChange, isObject } from "./client";
 
@@ -8,6 +9,7 @@ const maxPending = 16;
 const requestTimeout = 30_000;
 type Listener = (change: CoreChange) => void;
 interface Pending {
+  boundedClear:boolean;
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -91,7 +93,7 @@ export function createBrowserClient(token: string | null, openSocket = () => new
         if (typeof data !== "string") return disconnect();
         let frame: unknown;
         try {
-          frame = JSON.parse(data);
+          frame = parseUniqueJson(data);
         } catch {
           return disconnect();
         }
@@ -109,6 +111,7 @@ export function createBrowserClient(token: string | null, openSocket = () => new
           pending.delete(frame.id);
           if (!item) return;
           clearTimeout(item.timer);
+          if(item.boundedClear&&new TextEncoder().encode(data).length>128*1024){item.reject(failure("unavailable"));return;}
           item.resolve(frame.reply);
         } else if (isChange(frame.change)) {
           notify(frame.change);
@@ -130,7 +133,7 @@ export function createBrowserClient(token: string | null, openSocket = () => new
         pending.set(key, null);
         reject(failure("unavailable"));
       }, requestTimeout);
-      pending.set(key, { resolve, reject, timer });
+      pending.set(key, { resolve, reject, timer,boundedClear:["reviewClearHistory","clearHistory","clearHistoryStatus"].includes(request.method) });
       try {
         ws.send(JSON.stringify({ id: key, request }));
       } catch {

@@ -25,6 +25,7 @@ pub enum Invalidation {
     Folders {account_id:String},
     Account { account_id: String },
     Topics { account_id:String,chat_id:String },
+    HistoryClear {account_id:String,chat_id:String},
 }
 pub(crate) type Steps = Arc<Mutex<BTreeMap<String, (String, AuthStep)>>>;
 
@@ -35,6 +36,10 @@ pub(crate) fn notify(tx: &broadcast::Sender<Invalidation>, id: &str) {
 }
 
 fn notify_applied(tx:&broadcast::Sender<Invalidation>,a:&Applied,notify_empty:bool) {
+    if a.event=="local.history_clear" {
+        let chats:std::collections::BTreeSet<_>=a.changes.iter().filter_map(|change|match change {Change::ConversationUpserted {chat_id,..}=>Some(chat_id.clone()),_=>None}).collect();
+        for chat_id in chats {let _=tx.send(Invalidation::HistoryClear {account_id:a.account_id.clone(),chat_id});}
+    }
     let mut topics=std::collections::BTreeSet::new();let mut folders=false;let mut account=notify_empty && a.changes.is_empty();
     for change in &a.changes {
         match change {
@@ -99,7 +104,10 @@ pub(crate) async fn pump(
                     media.applied(&plugin_id,&a);applied(&steps,&plugin_id,&a);
                     notify_applied(&tx,&a,false);
                 }
-                Ok(CoreChange::Local{applied,..})=>notify_applied(&tx,&applied,!matches!(applied.event.as_str(),"local.topics_page"|"local.folders_snapshot")),
+                Ok(CoreChange::Local{applied,..})=>{
+                    if applied.event=="local.history_clear" {for change in &applied.changes {if let Change::ConversationUpserted {chat_id,..}=change {pinned.invalidate_history(&applied.account_id,chat_id);reactions.invalidate_account(&applied.account_id);}}}
+                    notify_applied(&tx,&applied,!matches!(applied.event.as_str(),"local.topics_page"|"local.folders_snapshot"));
+                },
                 Ok(CoreChange::Host(StateChange::Account(a)))=>{
                     ingress.inventory_changed();
                     if matches!(a.phase,AccountPhase::Stopped|AccountPhase::Stopping) {
@@ -181,5 +189,16 @@ mod folder_events_tests {
         applied.changes.push(Change::AccountStatus {state:"connected".into(),detail:None,reconnecting:false,me:None});notify_applied(&send,&applied,false);
         assert!(matches!(receive.try_recv().unwrap(),Invalidation::Folders {..}));assert!(matches!(receive.try_recv().unwrap(),Invalidation::Account {account_id} if account_id=="owner"));
         applied.changes.clear();notify_applied(&send,&applied,false);assert!(receive.try_recv().is_err());
+    }
+}
+#[cfg(test)]
+mod clear_history_events_tests {
+    use super::*;
+    #[test]
+    fn only_committed_clear_publishes_narrow_discard_and_reload_event() {
+        let (send,mut receive)=broadcast::channel(8);
+        let mut applied=Applied {account_id:"owner".into(),event:"local.history_clear".into(),changes:vec![Change::MessagesDeleted {chat_id:"42".into(),message_ids:vec!["1".into()],tombstoned:false},Change::ConversationUpserted {chat_id:"42".into(),created:false}],..Default::default()};
+        notify_applied(&send,&applied,true);assert_eq!(serde_json::to_value(receive.try_recv().unwrap()).unwrap(),serde_json::json!({"kind":"historyClear","accountId":"owner","chatId":"42"}));assert!(matches!(receive.try_recv().unwrap(),Invalidation::Account {..}));assert!(receive.try_recv().is_err());
+        applied.event="local.other".into();notify_applied(&send,&applied,true);assert!(matches!(receive.try_recv().unwrap(),Invalidation::Account {..}));assert!(receive.try_recv().is_err());
     }
 }

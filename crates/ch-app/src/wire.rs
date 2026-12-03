@@ -223,6 +223,9 @@ impl From<Entity> for Span {
     deny_unknown_fields
 )]
 pub(crate) enum Request {
+    ReviewClearHistory {thread:Thread},
+    ClearHistory {thread:Thread,context:String},
+    ClearHistoryStatus {attempt:String},
     Inventory {},
     GetAppPreferences {},
     SaveAppPreferences {expected_revision:String,preferences:crate::preferences::Preferences},
@@ -556,4 +559,62 @@ pub(crate) fn group_action_account(value:&Value)->Option<String> {
     if !matches!(method,"refreshChatFlags"|"setChatFlag"|"setChatAutoDelete"|"readGroupMetadata"|"setGroupTitle"|"setGroupAbout"|"readGroupPhoto"|"removeGroupPhoto"|"startGroupPhotoSelection"|"cancelGroupPhotoSelection"|"discardGroupPhotoSelection"|"previewGroupPhotoUpload"|"uploadGroupPhoto"|"readGroupSlowMode"|"setGroupSlowMode"|"readGroupInviteLink"|"useGroupInviteLink"|"readGroupPermissions"|"setGroupPermissions"|"readGroupInviteChoices"|"readGroupMemberInvite"|"inviteGroupMember"|"readGroupMemberBan"|"setGroupMemberBan"|"readGroupMemberAdmin"|"setGroupMemberAdmin"|"readGroupJoinRequests"|"checkGroupJoinRequest"|"answerGroupJoinRequest"|"readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"reviewGroupJoin"|"joinGroupByLink") {return None;}
     let params=value.get("params")?;
     params.get("accountId").or_else(||params.get("thread")?.get("accountId"))?.as_str().map(str::to_owned)
+}
+
+/// Duplicate-free raw transport tree. Decode member names before comparison;
+/// ordinary map decoding is never the first destructive-family admission.
+struct Unique(Value);
+impl<'de> Deserialize<'de> for Unique {
+    fn deserialize<D:serde::Deserializer<'de>>(d:D)->std::result::Result<Self,D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value=Unique;
+            fn expecting(&self,f:&mut std::fmt::Formatter)->std::fmt::Result {f.write_str("duplicate-free JSON")}
+            fn visit_map<M:serde::de::MapAccess<'de>>(self,mut map:M)->std::result::Result<Unique,M::Error> {
+                let mut values=Map::new();while let Some(key)=map.next_key::<String>()? {
+                    if values.contains_key(&key) {return Err(serde::de::Error::custom("duplicate member"));}
+                    values.insert(key,map.next_value::<Unique>()?.0);
+                }Ok(Unique(Value::Object(values)))
+            }
+            fn visit_seq<S:serde::de::SeqAccess<'de>>(self,mut seq:S)->std::result::Result<Unique,S::Error> {
+                let mut values=Vec::new();while let Some(v)=seq.next_element::<Unique>()? {values.push(v.0);}Ok(Unique(Value::Array(values)))
+            }
+            fn visit_str<E:serde::de::Error>(self,v:&str)->std::result::Result<Unique,E> {Ok(Unique(json!(v)))}
+            fn visit_bool<E:serde::de::Error>(self,v:bool)->std::result::Result<Unique,E> {Ok(Unique(json!(v)))}
+            fn visit_i64<E:serde::de::Error>(self,v:i64)->std::result::Result<Unique,E> {Ok(Unique(json!(v)))}
+            fn visit_u64<E:serde::de::Error>(self,v:u64)->std::result::Result<Unique,E> {Ok(Unique(json!(v)))}
+            fn visit_f64<E:serde::de::Error>(self,v:f64)->std::result::Result<Unique,E> {Ok(Unique(json!(v)))}
+            fn visit_unit<E:serde::de::Error>(self)->std::result::Result<Unique,E> {Ok(Unique(Value::Null))}
+        }d.deserialize_any(Visitor)
+    }
+}
+pub(crate) fn clear_method(value:&Value)->bool {matches!(value.get("method").and_then(Value::as_str),Some("reviewClearHistory"|"clearHistory"|"clearHistoryStatus"))}
+pub(crate) fn parse_clear_history(raw:&str)->Result<Request> {
+    if raw.len()>128*1024 {return Err(Failure::Invalid);}
+    let value=serde_json::from_str::<Unique>(raw).map_err(|_|Failure::Invalid)?.0;
+    if !clear_method(&value) {return Err(Failure::Invalid);}
+    let request=serde_json::from_value(value).map_err(|_|Failure::Invalid)?;
+    if matches!(&request,Request::ReviewClearHistory {thread}|Request::ClearHistory {thread,..} if thread.topic_id.is_some()) {return Err(Failure::Invalid);}
+    Ok(request)
+}
+pub(crate) fn valid_clear_history_transport_frame(raw:&str)->bool {
+    // All socket envelopes now pass duplicate validation before any Value map.
+    // This also closes aliases hiding a destructive method behind another key.
+    let Ok(value)=serde_json::from_str::<Unique>(raw) else {return false;};
+    if !clear_method(&value.0["request"]) {return true;}
+    if raw.len()>128*1024 {return false;}
+    #[derive(Deserialize)] #[serde(deny_unknown_fields)] struct Frame {id:String,request:Request}
+    serde_json::from_str::<Frame>(raw).is_ok_and(|f|!f.id.is_empty()&&f.id.len()<=128&&matches!(&f.request,Request::ReviewClearHistory {thread}|Request::ClearHistory {thread,..} if thread.topic_id.is_none())||!f.id.is_empty()&&f.id.len()<=128&&matches!(f.request,Request::ClearHistoryStatus {..}))
+}
+
+pub(crate) fn raw_value(raw:&str)->Result<Value> {serde_json::from_str::<Unique>(raw).map(|v|v.0).map_err(|_|Failure::Invalid)}
+pub(crate) fn clear_sibling_scope(value:&Value)->Option<Option<String>> {
+    let method=value.get("method").and_then(Value::as_str)?;
+    if matches!(method,"clearHistory"|"clearHistoryStatus") {return None;}
+    let sibling=method=="reviewClearHistory"||group_action_account(value).is_some()
+        ||["Group","Contact","Blocked","Profile","ChatMembers","CommonChats","AccountSessions","Username","Phone","Privacy","Ghost","TwoFactor","Settings","Auth","ChatFolder"].iter().any(|name|method.contains(name))
+        ||matches!(method,"refresh"|"setAccountEnabled"|"removeAccount"|"signOut");
+    if !sibling {return None;}
+    let params=&value["params"];
+    Some(params.get("accountId").or_else(||params.get("thread")?.get("accountId")).and_then(Value::as_str).map(str::to_owned))
 }

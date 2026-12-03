@@ -53,6 +53,12 @@ pub(super) mod creation;
 #[cfg(target_os="linux")]
 #[path="join.rs"]
 pub(super) mod join;
+#[cfg(target_os="linux")]
+#[path="clear_history.rs"]
+pub(super) mod clear_history;
+#[cfg(target_os="linux")]
+#[path="ordinary_send.rs"]
+mod ordinary_send;
 #[path="photo_raw.rs"]
 mod photo_raw;
 
@@ -112,6 +118,8 @@ pub(crate) struct PluginEntry {
 }
 
 pub(crate) struct Registry {
+    #[cfg(target_os="linux")]
+    pub(super) clear_admissions: clear_history::Admissions,
     pub plugins: Mutex<BTreeMap<String, PluginEntry>>,
     pub changes: broadcast::Sender<StateChange>,
     #[cfg(target_os = "linux")]
@@ -121,6 +129,8 @@ pub(crate) struct Registry {
 impl Registry {
     pub fn new() -> Self {
         Self {
+            #[cfg(target_os="linux")]
+            clear_admissions: clear_history::Admissions::default(),
             plugins: Mutex::new(BTreeMap::new()),
             changes: broadcast::channel(1024).0,
             #[cfg(target_os = "linux")]
@@ -428,6 +438,8 @@ pub(crate) enum Command {
     Creation(Box<creation::Call>),
     #[cfg(target_os="linux")]
     Join(Box<join::Call>),
+    #[cfg(target_os="linux")]
+    ClearHistory(Box<clear_history::Call>),
     #[cfg(target_os = "linux")]
     SourceProducer { account:String, reply:oneshot::Sender<Result<super::NativeProducer,HostError>> },
     #[cfg(target_os="linux")]
@@ -449,6 +461,8 @@ pub(crate) enum Command {
         reply: oneshot::Sender<RemovalStop>,
     },
     Call {
+        #[cfg(target_os="linux")]
+        ordinary:Option<Arc<crate::clear_history::SendLease>>,
         sticker: Option<Box<crate::sticker_sends::StickerFramePermit>>,
         #[cfg(target_os = "linux")]
         input: Option<super::inputs::InputScope>,
@@ -476,6 +490,10 @@ enum PendingKind {
     Creation(Arc<creation::Record>),
     #[cfg(target_os="linux")]
     Join(Arc<join::Record>),
+    #[cfg(target_os="linux")]
+    ClearHistory(Arc<clear_history::Record>),
+    #[cfg(target_os="linux")]
+    OrdinarySend(Arc<ordinary_send::Record>),
     #[cfg(target_os="linux")]
     ManagedFile(Box<crate::outbox::ManagedCompletion>),
     Initialize,
@@ -525,6 +543,14 @@ static NEXT_REQUEST_ID: AtomicI64 = AtomicI64::new(1);
 
 struct Conn {
     #[cfg(target_os="linux")]
+    ordinary_send_work:Mutex<HashMap<i64,Arc<ordinary_send::Record>>>,
+    #[cfg(target_os="linux")]
+    clear_work:Mutex<HashMap<i64,Arc<clear_history::Record>>>,
+    #[cfg(target_os="linux")]
+    clear_read_ids:Mutex<HashMap<i64,std::sync::Weak<clear_history::ReadLineage>>>,
+    #[cfg(target_os="linux")]
+    clear_support_raw:AtomicBool,
+    #[cfg(target_os="linux")]
     photo_work:Mutex<HashMap<i64,Arc<photo::Record>>>,
     #[cfg(target_os="linux")]
     creation_work:Mutex<HashMap<i64,Arc<creation::Record>>>,
@@ -560,6 +586,12 @@ struct Conn {
 }
 
 impl Conn {
+    #[cfg(target_os="linux")]
+    fn ordinary_sends(&self)->std::sync::MutexGuard<'_,HashMap<i64,Arc<ordinary_send::Record>>> {self.ordinary_send_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
+    #[cfg(target_os="linux")]
+    fn clears(&self)->std::sync::MutexGuard<'_,HashMap<i64,Arc<clear_history::Record>>> {self.clear_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
+    #[cfg(target_os="linux")]
+    fn clear_reads(&self)->std::sync::MutexGuard<'_,HashMap<i64,std::sync::Weak<clear_history::ReadLineage>>> {self.clear_read_ids.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
     #[cfg(target_os="linux")]
     fn joins(&self)->std::sync::MutexGuard<'_,HashMap<i64,Arc<join::Record>>> {
         self.join_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -746,6 +778,10 @@ impl Conn {
             #[cfg(target_os="linux")]
             if let PendingKind::Join(record)=&p.kind {record.retain();}
             #[cfg(target_os="linux")]
+            if let PendingKind::ClearHistory(record)=&p.kind {record.retain();}
+            #[cfg(target_os="linux")]
+            if let PendingKind::OrdinarySend(record)=&p.kind {record.retain();}
+            #[cfg(target_os="linux")]
             if let PendingKind::ManagedFile(completion)=p.kind {
                 completion.observe(Err(ErrorObject::new(ErrorCode::Internal,"native process ended; holders remain unknown")));
             }
@@ -855,18 +891,30 @@ impl Supervisor {
     // The ordinary raw/typed/tracked Call paths converge here at the actual
     // writer queue. A local refusal leaves this connection healthy and sends no
     // request/cancellation. Managed admission takes the same short reservation.
+    #[cfg(test)]
     fn queue_call(&self, conn: &Conn, method: &str, params: &Value, frame: Vec<u8>,
         #[cfg(target_os = "linux")] input:Option<&super::inputs::InputScope>)
         -> Result<bool, HostError> {
+        self.queue_call_retained(conn,method,params,frame,#[cfg(target_os="linux")] input,#[cfg(target_os="linux")] None)
+    }
+    fn queue_call_retained(&self, conn: &Conn, method: &str, params: &Value, frame: Vec<u8>,
+        #[cfg(target_os = "linux")] input:Option<&super::inputs::InputScope>,
+        #[cfg(target_os="linux")] ordinary:Option<&Arc<ordinary_send::Record>>)
+        -> Result<bool, HostError> {
+        let send=|| {
+            #[cfg(target_os="linux")]
+            if let Some(record)=ordinary {return record.queue(frame);}
+            conn.send_frame(frame)
+        };
         #[cfg(target_os = "linux")]
         if let Some(inputs) = &self.source_inputs {
             if input.is_some_and(|input|!input.live()) { return Err(HostError::ShuttingDown); }
-            return inputs.generic_frame(method, params,input.map(|input|input.observed()), || conn.send_frame(frame))
+            return inputs.generic_frame(method, params,input.map(|input|input.observed()),send)
                 .map_err(|_| HostError::code(ErrorCode::NotSupported,
                     "generic file inputs are unavailable while managed sources are retained"));
         }
         let _ = (method, params);
-        Ok(conn.send_frame(frame))
+        Ok(send())
     }
 
     pub async fn run(mut self) {
@@ -1112,7 +1160,15 @@ impl Supervisor {
         ));
         let conn = Arc::new(Conn {
             #[cfg(target_os="linux")]
+            ordinary_send_work:Mutex::default(),
+            #[cfg(target_os="linux")]
             photo_work:Mutex::default(),
+            #[cfg(target_os="linux")]
+            clear_work:Mutex::default(),
+            #[cfg(target_os="linux")]
+            clear_read_ids:Mutex::default(),
+            #[cfg(target_os="linux")]
+            clear_support_raw:AtomicBool::new(false),
             #[cfg(target_os="linux")]
             join_work:Mutex::default(),
             #[cfg(target_os="linux")]
@@ -1344,6 +1400,8 @@ impl Supervisor {
                     #[cfg(target_os="linux")]
                     Some(Command::Join(call))=>{join::publish(self,&conn,*call);},
                     #[cfg(target_os="linux")]
+                    Some(Command::ClearHistory(call))=>{clear_history::publish(self,&conn,*call);},
+                    #[cfg(target_os="linux")]
                     Some(Command::SourceProducer {account,reply}) => {
                         let captured=(|| {
                             let origin=conn.origins.as_ref()?.freeze(&account)?;
@@ -1366,6 +1424,7 @@ impl Supervisor {
                         self.handle_removal_stop(&conn, account_id, queued, reply);
                     }
                     Some(Command::Call { method, params, cancel, request_id, reply, sticker,
+                        #[cfg(target_os="linux")] ordinary,
                         #[cfg(target_os = "linux")] input }) => {
                         // A queued call can outlive the account run that authorized it.
                         if cancel.as_ref().is_some_and(|token| token.is_cancelled()) {
@@ -1387,25 +1446,38 @@ impl Supervisor {
                         match encode(&Request::new(id, &frame_method, &params)) {
                             Err(e) => { let _ = reply.send(Err(HostError::Json(e))); }
                             Ok(frame) => {
+                                #[cfg(target_os="linux")]
+                                let ordinary=ordinary.map(|lease|ordinary_send::Record::new(conn.clone(),id,name,&params,Instant::now()+timeout,cancel.as_ref(),lease));
+                                #[cfg(target_os="linux")]
+                                if let Some(record)=&ordinary {conn.ordinary_sends().insert(id,record.clone());}
                                 conn.pending().insert(id, Pending {
                                     owner: PendingOwner::default(),
-                                    kind: PendingKind::Call, method: name,
+                                    #[cfg(target_os="linux")]
+                                    kind:ordinary.as_ref().map_or(PendingKind::Call,|record|PendingKind::OrdinarySend(record.clone())),
+                                    #[cfg(not(target_os="linux"))]
+                                    kind: PendingKind::Call,
+                                    method: name,
                                     deadline: Instant::now() + timeout, timeout,
                                     reply: tx, _done: Some(done_tx),
                                 });
                                 let queued = match if let Some(permit)=sticker {
                                     permit.publish(||conn.send_frame(frame))
-                                } else {self.queue_call(&conn, &frame_method, &params, frame,
-                                    #[cfg(target_os = "linux")] input.as_ref())} {
+                                } else {self.queue_call_retained(&conn, &frame_method, &params, frame,
+                                    #[cfg(target_os = "linux")] input.as_ref(),
+                                    #[cfg(target_os="linux")] ordinary.as_ref())} {
                                     Ok(queued) => queued,
                                     Err(error) => {
                                         conn.pending().remove(&id);
+                                        #[cfg(target_os="linux")]
+                                        conn.ordinary_sends().remove(&id);
                                         let _ = reply.send(Err(error));
                                         continue;
                                     }
                                 };
                                 if !queued {
                                     conn.pending().remove(&id);
+                                    #[cfg(target_os="linux")]
+                                    conn.ordinary_sends().remove(&id);
                                     let _ = reply.send(Err(HostError::code(ErrorCode::Internal, "plugin is not reading stdin")));
                                     break Outcome::Failed("plugin is not reading stdin".into());
                                 }
@@ -1462,6 +1534,15 @@ impl Supervisor {
         for (id, p) in expired {
             fail_lifecycle(conn, &self.registry, id, &p.kind);
             match p.kind {
+                #[cfg(target_os="linux")]
+                PendingKind::OrdinarySend(record)=>{
+                    record.retain();conn.send_cancel(id);let _=p.reply.send(Err(timeout_error(p.method)));
+                },
+                #[cfg(target_os="linux")]
+                PendingKind::ClearHistory(record)=>{
+                    record.retain();conn.send_cancel(id);
+                    let _=p.reply.send(Err(timeout_error(p.method)));
+                },
                 #[cfg(target_os="linux")]
                 PendingKind::Join(record)=>{
                     record.retain();conn.send_cancel(id);
@@ -1990,16 +2071,20 @@ impl Process {
         let _ = self.conn.writer.try_send(Out::Close);
         self.writer.abort();
         let _=(&mut self.writer).await;
-        #[cfg(target_os="linux")]
-        if self.child.try_wait().ok().flatten().is_some() {
-            let records:Vec<_>=self.conn.joins().values().cloned().collect();
-            for record in records {record.process_exited();}
-        }
         if tokio::time::timeout(Duration::from_secs(2), &mut self.stderr_task)
             .await
             .is_err()
         {
             self.stderr_task.abort();
+            let _=(&mut self.stderr_task).await;
+        }
+        #[cfg(target_os="linux")]
+        if self.child.try_wait().ok().flatten().is_some() {
+            self.conn.ordinary_sends().clear();
+            let clears:Vec<_>=self.conn.clears().values().cloned().collect();
+            for record in clears {record.process_exited();}
+            let records:Vec<_>=self.conn.joins().values().cloned().collect();
+            for record in records {record.process_exited();}
         }
         debug!(plugin = %plugin_id, "process finished");
     }
@@ -2120,10 +2205,27 @@ async fn reader_loop(
         {
             creation::observe_initialize(&conn,raw);
             join::observe_initialize(&conn,raw);
+            clear_history::observe_initialize(&conn,raw);
+            let ordinary=ordinary_send::observe_response(&conn,raw);
+            let cleared=clear_history::observe_response(&conn,raw);
             let joined=join::observe_response(&conn,raw);
             let created=creation::observe_response(&conn,raw);
             let photo=photo_raw::check(raw,|id|conn.photo_phase(id));
-            if joined || created {
+            let mut photo_collision=false;
+            if let Some(fields)=photo_raw::members(raw) && !clear_history::independent_request(raw,&fields) {
+                let ids:std::collections::BTreeSet<_>=fields.iter().filter(|(key,_)|key=="id").filter_map(|(_,value)|photo_raw::id_candidate(value)).collect();
+                for id in ids {
+                    let record={conn.photos().get(&id).cloned()};
+                    if let Some(record)=record {
+                        let raw_ids:Vec<_>=fields.iter().filter(|(key,_)|key=="id").collect();
+                        let exact=raw_ids.len()==1 && serde_json::from_slice::<i64>(raw_ids[0].1).ok()==Some(id);
+                        if !exact || photo_raw::check(raw,|candidate|(candidate==id).then(||record.phase())).is_some() {
+                            conn.pending().remove(&id);record.cancel();conn.send_cancel(id);photo_collision=true;
+                        }
+                    }
+                }
+            }
+            if joined || created || cleared || ordinary || photo_collision {
                 if let Some(Frame::Invalid {id:Some(RequestId::Number(id)),..})=photo {
                     conn.pending().remove(&id);
                     if let Some(record)=conn.photos().get(&id).cloned() {record.cancel();conn.send_cancel(id);}
@@ -2153,6 +2255,8 @@ async fn reader_loop(
                 conn.reject_frame(id, reason);
             }
             Frame::Envelope(Envelope::Success(s)) => {
+                #[cfg(target_os="linux")]
+                let s={let mut s=s;clear_history::strip_metadata(&mut s.result);s};
                 let id = s.id.clone();
                 resolve(&conn, &registry, id, Ok(s.result));
             }
@@ -2163,12 +2267,16 @@ async fn reader_loop(
                 }
             },
             Frame::Envelope(Envelope::Notification(n)) => {
+                #[cfg(target_os="linux")]
+                let n={let mut n=n;clear_history::strip_metadata(&mut n.params);n};
                 handle_incoming(
                     &conn, &registry, &secrets, &deliver, None, &n.method, n.params,
                 )
                 .await;
             }
             Frame::Envelope(Envelope::Request(r)) => {
+                #[cfg(target_os="linux")]
+                let r={let mut r=r;clear_history::strip_metadata(&mut r.params);r};
                 handle_incoming(
                     &conn,
                     &registry,
@@ -2261,6 +2369,7 @@ fn resolve(
         PendingKind::Photo(record)=>record.complete(result.clone()),
         PendingKind::Creation(record)=>record.cancel(),
         PendingKind::Join(record)=>record.retain(),
+        PendingKind::ClearHistory(record)=>record.retain(),
         _=>{},
     }
     let _ = p.reply.send(result);
@@ -2416,7 +2525,7 @@ async fn handle_incoming(
                 {
                     // §4.6: each transfer.progress for a request resets its timeout.
                     #[cfg(target_os="linux")]
-                    if !matches!(p.kind,PendingKind::Photo(_)|PendingKind::Creation(_)|PendingKind::Join(_)) {p.deadline=Instant::now()+p.timeout;}
+                    if !matches!(p.kind,PendingKind::Photo(_)|PendingKind::Creation(_)|PendingKind::Join(_)|PendingKind::ClearHistory(_)) {p.deadline=Instant::now()+p.timeout;}
                     #[cfg(not(target_os="linux"))]
                     {p.deadline=Instant::now()+p.timeout;}
                 }

@@ -1,3 +1,5 @@
+import { clearHistoryResetFixture } from "./clearHistoryResetFixture";
+import { clearHistoryFixture } from "./clearHistoryFixture";
 import { groupJoinFixture } from "./groupJoinFixture";
 import { groupCreateFixture } from "./groupCreateFixture";
 import { groupPhotoUploadFixture } from "./groupPhotoUploadFixture";
@@ -43,6 +45,7 @@ const groupPermissions = groupPermissionsFixture(plugin,listeners);
 const groupInviteLink = groupInviteLinkFixture(plugin,listeners);
 const creation=groupCreateFixture(plugin,listeners);
 const joining=groupJoinFixture(plugin,listeners);
+const historyClear=clearHistoryFixture(plugin,listeners);
 const groupPhoto=groupPhotoFixture(plugin,listeners);
 const photoUpload=groupPhotoUploadFixture(plugin,listeners);
 const groupSlowMode = groupSlowModeFixture(plugin,listeners);
@@ -73,6 +76,7 @@ function publishTopics(accountId:string){listeners.forEach(listener=>listener({k
 const memberCalls: CoreRequest[] = [];
 let nextMembers:"normal"|"hold"|"error"|"foreign"|"empty"|"short"|"many"="normal";
 let releaseMembers:(()=>void)|undefined;
+let clearOriginalScope:{kind:string;topicId:string|null}|undefined,clearOriginalForum=false;
 const chatScopes=new Map<string,{kind:string;topicId:string|null}>();
 const mediaCalls: CoreRequest[] = [];
 let nextMedia: "normal" | "hold" | "error" | "foreign" | "empty" | "short" = "normal";
@@ -398,6 +402,7 @@ async function topicMutation(request:CoreRequest,effect:()=>TopicSummary):Promis
   }finally{topicMutationBusy.delete(key);}
 }
 const client: CoreClient = {
+  ...historyClear.methods,
   ...groupMetadata.methods,
   ...groupMemberBan.methods,
   ...groupMemberAdmin.methods,
@@ -927,7 +932,9 @@ const client: CoreClient = {
   fillGap: unused, cancelOutbox: unused, retryOutbox: unused, addAccount: unused,
   getSettings: unused, saveSettings: unused, getAuthStep: unused, beginAuth: unused, submitAuth: unused, cancelAuth: unused,
 };
+const clearReset=clearHistoryResetFixture(client,listeners);
 Object.assign(window, { actionFixture: {
+  ...clearReset,
   ...scheduled.controls,
   cachedViewer(enabled:boolean){viewerEnabled=enabled;
     if(enabled&&!viewerOriginal){viewerOriginal=new Map([...records].map(([id,rows])=>[id,structuredClone(rows)]));
@@ -1011,6 +1018,8 @@ Object.assign(window, { actionFixture: {
   groupJoinHistory(){return groupActionLedger(client).joiningReceipts.map(row=>({...row}));},
   groupCreateHistory(){return groupActionLedger(client).creationReceipts.map(row=>({...row}));},
   ...groupPhoto.controls,
+  ...historyClear.controls,
+  clearHistoryTarget(enabled:boolean){if(enabled){clearOriginalScope=chatScopes.get("Alpha");clearOriginalForum=forums.has("Alpha");chatScopes.set("Alpha",{kind:"private",topicId:null});forums.delete("Alpha");}else{if(clearOriginalScope)chatScopes.set("Alpha",clearOriginalScope);else chatScopes.delete("Alpha");if(clearOriginalForum)forums.add("Alpha");}publish("Alpha");},
   ...photoUpload.controls,
   groupPhotoAccountLabel(value:string){accounts[0].label=value;listeners.forEach(listener=>listener({kind:"inventory"}));},
   ...groupSlowMode.controls,

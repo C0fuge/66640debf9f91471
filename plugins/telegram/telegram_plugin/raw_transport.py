@@ -41,6 +41,7 @@ class ErrorSlot:
         self.request = request
         self.received = None
         self.exception = None
+        self.result = None
 
 
 def _translate(rpc_error, request):
@@ -180,10 +181,19 @@ class Received:
     value: object
 
 
+def owner(guard):
+    """Select a distinct original holder; feature authorities never substitute."""
+    keys = (["clear_owner"] if guard.state.get("clear_owner") is not None else
+            ["join_owner"] if guard.state.get("joining") or guard.state.get("canonical_join") else
+            ["create_owner"] if guard.state.get("creation") else [])
+    if len(keys) != 1 or type(guard.state.get(keys[0])) is not dict:
+        raise rpc.Unavailable("The original raw transport holder is unavailable.")
+    return guard.state[keys[0]]
+
+
 async def raw(guard, request, *, mutation=False):
     guard.check()
-    owner_key = "join_owner" if guard.state.get("joining") or guard.state.get("canonical_join") else "create_owner"
-    sender = guard.state[owner_key]["sender"]
+    sender = owner(guard)["sender"]
     if (not pinned() or type(sender) is not MTProtoSender
             or getattr(sender.send, "__func__", None) is not SEND
             or getattr(sender._handle_rpc_result, "__func__", None) is not RECEIVE
@@ -203,7 +213,9 @@ async def raw(guard, request, *, mutation=False):
             if type(value) is list else bytes(value))
         if encoded != stream.stream:
             raise rpc.Internal("Unsupported original creation receive flags.")
-        return Received(value)
+        result = Received(value)
+        slot.result = result
+        return result
     slot = ErrorSlot(request)
     def received(stream):
         try:
@@ -229,16 +241,21 @@ async def raw(guard, request, *, mutation=False):
             await transport.drain(guard.state)
         if mutation:
             # Classify the actual original raw result before any translation.
-            if guard.state.get("joining"):
+            if guard.state.get("clear_final"):
+                guard.state["clear_received_error"] = received_error(request, exc)
+            elif guard.state.get("joining"):
                 from .group_join import raw_denial
                 guard.state["join_denial"] = raw_denial(exc, request)
             else:
                 from .group_create import raw_denial
                 guard.state["create_denial"] = raw_denial(exc, request)
         raise
+    if type(result) is not Received or slot.result is not result:
+        # A locally completed/replaced future is not original receive evidence.
+        # Preserve its original transport workers rather than guessing settlement.
+        await transport.drain(guard.state)
+        raise rpc.Internal("Invalid original raw transport result.")
     guard.check()
-    if type(result) is not Received:
-        raise rpc.Internal("Invalid original creation transport result.")
     return result.value
 
 
@@ -267,8 +284,6 @@ def scan_collisions(conn, fields):
     """
     import json
     from contact_hub_sdk.transport import RequestContext
-    if not any(key == "method" for key, raw in fields):
-        return False
     wrappers, current, seen = [], conn._dispatch, set()
     for _ in range(8):
         owner = getattr(current, "__self__", None)
@@ -279,6 +294,13 @@ def scan_collisions(conn, fields):
         current = getattr(owner, "original", None)
     plugins = [owner.plugin for owner in wrappers if getattr(owner, "plugin", None) is not None]
     collided = False
+    for wrapper in wrappers:
+        if hasattr(wrapper, "collide"):
+            collided = wrapper.collide(fields) or collided
+    # Older families retain their opposite-direction response namespace. Clear
+    # independently scans its retained read/final IDs before this projection.
+    if not any(key == "method" for key, raw in fields):
+        return collided
     for key, raw in fields:
         if key != "id":
             continue
@@ -294,7 +316,9 @@ def scan_collisions(conn, fields):
                 or type(ctx.id) is not int or not 0 < ctx.id < 2**63
                 or conn._inflight.get(ctx.id) is not entry):
             continue
-        family = ("create_view" if ctx.method in ("group.preview_create", "group.create") else
+        family = ("clear_view" if ctx.method == "chats.clear_history" or ctx.method == "chats.get"
+                    and getattr(ctx, "_native_clear_admission", None) is not None else
+                  "create_view" if ctx.method in ("group.preview_create", "group.create") else
                   "join_view" if ctx.method in ("group.preview_join_by_link", "group.join_by_link")
                     or ctx.method == "chats.get" and getattr(ctx, "_native_join_canonical", False) is True else
                   "photo_view" if ctx.method == "group.preview_photo" or ctx.method == "group.edit_photo"
@@ -310,7 +334,7 @@ def scan_collisions(conn, fields):
         work = getattr(account, "data", {}).get("chat_settings_work")
         if type(work) is dict:
             work[family] = None
-            timer = work.pop({"create_view": "create_timer", "join_view": "group_join_timer", "photo_view": "photo_timer"}[family], None)
+            timer = work.pop({"create_view": "create_timer", "join_view": "group_join_timer", "photo_view": "photo_timer", "clear_view": "clear_timer"}[family], None)
             if timer is not None:
                 timer.cancel()
         for owner in wrappers:

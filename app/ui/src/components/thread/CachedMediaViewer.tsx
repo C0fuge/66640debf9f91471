@@ -23,7 +23,7 @@ export function CachedMediaViewer({client,target,available,close}: {client:CoreC
         // Account/run events alone do not revoke offline cached ownership. The
         // App observes actual original-owner revocation, and checks each byte
         // response; parent observed target changes also clear this source.
-        if(!disposed&&(change.kind==="reset"||change.kind==="storageUnavailable")){
+        if(!disposed&&(change.kind==="reset"||change.kind==="storageUnavailable"||change.kind==="historyClear"&&change.accountId===target.thread.accountId&&change.chatId===target.thread.chatId)){
           invalidated=true;
           clearPlayer();controller.invalidate("The cached viewer is no longer available. Close it and open the attachment again.");
         }

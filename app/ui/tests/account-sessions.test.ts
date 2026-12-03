@@ -90,7 +90,7 @@ test("unknown marker dominates refusal and malformed null-success contract canno
   }
 });
 test("App59 adapter keeps list read-only and sends explicit-null target unchanged with mutation unknown on loss",async()=>{
-  const calls:unknown[]=[],client=createNativeClient(async(_,args)=>{calls.push(args.request);return {ok:true,value:null};});
+  const calls:unknown[]=[],client=createNativeClient(async(_,args)=>{calls.push(JSON.parse(args.raw as string));return {ok:true,value:null};});
   await client.listAccountSessions({accountId});await client.terminateAccountSessions(intent(null));
   assert.deepEqual(calls,[{method:"listAccountSessions",params:{accountId}},{method:"terminateAccountSessions",params:intent(null)}]);
   const lost=createNativeClient(async()=>{throw Error("private IP/device");});await assert.rejects(lost.terminateAccountSessions(intent()),error=>(error as {outcomeUnknown?:boolean}).outcomeUnknown===true);

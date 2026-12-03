@@ -17,7 +17,7 @@ from .mapping import identifier, peer_id, resolve_chat
 PREVIEW = "members.preview_invite"
 METHOD = "members.invite"
 CAPS = ("contacts.list", "members", "members.invite", "members.invite.preview")
-FAMILIES = ("group_view", "slow_view", "invite_view", "permissions_view", "member_invite_view", "member_ban_view", "member_admin_view", "join_requests_view", "photo_view", "create_view", "join_view")
+FAMILIES = ("group_view", "slow_view", "invite_view", "permissions_view", "member_invite_view", "member_ban_view", "member_admin_view", "join_requests_view", "photo_view", "create_view", "join_view", "clear_view")
 
 
 def version_supported(plugin):
@@ -348,18 +348,28 @@ def proof_count(plugin):
     prune_receipts(plugin)
     from .group_join import prune_receipts as prune_join_receipts
     prune_join_receipts(plugin)
+    from .clear_history import prune_receipts as prune_clear_receipts
+    prune_clear_receipts(plugin)
     now = monotonic()
+    provisional = sum(view is not None and view["expires"] > now
+        and view.get("valid") is True and not view.get("proof_id")
+        for account in plugin.accounts.values() for view in [account.data.get("clear_history_authority")])
     proofs = sum(view is not None and view["expires"] > now
                for account in plugin.accounts.values()
                for work in [account.data.get("chat_settings_work", {})]
                for key in FAMILIES for view in [work.get(key)])
     receipts = sum(len(account.data.get("group_create_receipts", {})) for account in plugin.accounts.values())
     receipts += sum(len(account.data.get("group_join_receipts", {})) for account in plugin.accounts.values())
-    return proofs + receipts
+    receipts += len(getattr(plugin, "_clear_receipts", {}))
+    return proofs + receipts + provisional
 
 
 def token_live(plugin, token):
+    if token in getattr(plugin, "_clear_receipts", {}):
+        return True
     for account in plugin.accounts.values():
+        if token in account.data.get("clear_history_receipts", {}):
+            return True
         if token in account.data.get("group_join_receipts", {}):
             return True
         if token in account.data.get("group_create_receipts", {}):
@@ -367,7 +377,7 @@ def token_live(plugin, token):
         work = account.data.get("chat_settings_work") or {}
         for family in FAMILIES:
             view = work.get(family)
-            if view is not None and (view.get("context") == token or view.get("token") == token):
+            if view is not None and (view.get("context") == token or view.get("token") == token or view.get("proof_id") == token):
                 return True
     return False
 

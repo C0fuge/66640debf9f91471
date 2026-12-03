@@ -51,6 +51,8 @@ pub use handle::HostHandle;
 #[cfg(target_os="linux")]
 pub use supervisor::photo::{PhotoOrigin,PhotoReview,PhotoWorkOwner};
 #[cfg(target_os="linux")]
+pub use supervisor::clear_history::{ClearHistoryOrigin,ClearHistoryReview,ClearHistoryAck,ClearHistoryWorkOwner};
+#[cfg(target_os="linux")]
 pub use supervisor::join::{JoinOrigin,JoinReview,JoinOutcome,JoinAck,SettledJoinRefusal,JoinWorkOwner,JoinedGroupObservation};
 #[cfg(target_os="linux")]
 pub use supervisor::creation::{CreationCandidate,CreationOrigin,CreationReview,CreationOutcome,CreationAck,SettledCreationRefusal,CreationWorkOwner,NewGroupObservation};

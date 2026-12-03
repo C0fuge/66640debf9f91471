@@ -27,7 +27,7 @@ async fn genuine_cached_raster_opens_offline_disabled_and_reads_without_host_or_
     let (app,params)=fixture().await;app.core.accounts().set_enabled("owner",false).await.unwrap();
     let before=footprint(&app).await;let opened=open(&app,&params).await;let session=id(&opened);
     assert_eq!(opened["value"]["kind"],"image");assert_eq!(opened["value"]["mime"],"image/png");assert_eq!(opened["value"]["byteLength"],PNG.len().to_string());
-    assert_eq!(opened["value"].as_object().unwrap().len(),4);assert!(!opened.to_string().contains("fixture-"));
+    assert_eq!(opened["value"].as_object().unwrap().len(),5);assert!(!opened.to_string().contains("fixture-"));
     let full=bytes(&app,&session,None,false).await;assert_eq!(full.status,200);assert_eq!(full.content_length,PNG.len() as u64);assert_eq!(full.body,PNG);
     let part=bytes(&app,&session,Some("bytes=1-7"),false).await;assert_eq!(part.status,206);assert_eq!(part.body,&PNG[1..8]);assert_eq!(part.content_range,Some(format!("bytes 1-7/{}",PNG.len())));
     let head=bytes(&app,&session,Some("not a range"),true).await;assert_eq!(head.status,200);assert_eq!(head.content_length,PNG.len() as u64);assert!(head.body.is_empty());
@@ -239,4 +239,13 @@ async fn actual_file_size_and_declared_mime_limits_are_not_guessed_from_cached_m
         else {std::fs::OpenOptions::new().write(true).open(&file).unwrap().set_len(if change=="empty" {0}else{FILE_LIMIT+1}).unwrap();}
         let result=open(&app,&params).await;assert_eq!(result["error"]["code"],"unsupported","{change}: {result}");assert_eq!(app.cached_media.capacity.available_permits(),SESSIONS);app.shutdown().await;
     }
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn old_open_media_generation_is_rejected_even_when_original_file_and_message_survive() {
+    let (app,params)=fixture().await;
+    let opened=open(&app,&params).await;let id=phase_id(&opened,"original media generation");
+    let generation=opened["value"]["historyGeneration"].as_str().unwrap().to_owned();assert!(generation.ends_with(":0"));
+    app.core.ingest().with_ingest(|ingest| {ingest.db().conn().execute("UPDATE conversation_clear_state SET generation=generation+1",[]).unwrap();}).await.unwrap();
+    assert_ne!(bytes(&app,&id,Some("bytes=0-7"),false).await.status,200,"actual descriptor must check its original durable generation before and after read");app.shutdown().await;
 }

@@ -608,6 +608,12 @@ class Plugin:
             res = await asyncio.to_thread(fn, account, params)
             if inspect.isawaitable(res):
                 res = await res
+        ctx = current_request()
+        if ctx is not None and ctx.method in {"chats.get", "chats.clear_history"}:
+            from .clear_history import normalize_result
+            res = normalize_result(res, profile=ctx.method == "chats.clear_history" and "review" in ctx.raw_params,
+                                   final=ctx.method == "chats.clear_history",
+                                   read_id=ctx.id if ctx.method == "chats.get" else None)
         res = _method_result_payload(res, result_type)
         out = to_wire(res) if res is not None else {}
         return out

@@ -267,3 +267,14 @@ This source foundation activates no Native capability, Host settlement, App
 adoption or UI flow. Database-schema15 and published acceptance counts stay put;
 coherent cloud and runtime verification remain pending. See
 [ADR0070](../../docs/adr/0070-original-group-join-by-link.md).
+
+API1.11 adds pure `clear_history` syntax helpers and typed optional fields on
+existing clear-history params/results and capability parameters. Closed final
+profiles validate original proof/read/boundary scalar syntax and compare the
+returned tuple before broad result projection; bare Empty is never a profile ACK.
+The closed original getter helper and seven-field metadata preserve required nulls.
+Ordinary getters and old clear calls retain their broad meanings. Declaration
+checks require original major1/minor>=11 versions and the exact reviewed capability.
+No serializable DTO or helper grants private proof ownership, expiry, dispatch or
+settlement authority. No Native/Host/Core/App/UI activation or database migration
+is included.

@@ -65,9 +65,12 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
   const [manualOpen,setManualOpen]=useState(false),manualOpener=useRef<HTMLButtonElement|null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
-  const read = useCallback(() => client.listChats({ accountId, archived: null }), [client, accountId]);
+  const [stalePreviews,setStalePreviews]=useState<Set<string>|null>(()=>new Set());
+  const previewEpoch=useRef(0);
+  const read = useCallback(async () => {const epoch=previewEpoch.current;const rows=await client.listChats({ accountId, archived: null });if(epoch!==previewEpoch.current)throw {code:"conflict"};setStalePreviews(new Set());return rows;}, [client, accountId]);
   const relevant = useCallback((e: CoreChange) => {
-    if (e.kind === "reset") { setMenu(null); return true; }
+    if (e.kind === "reset") { ++previewEpoch.current;setMenu(null);setStalePreviews(null);return true; }
+    if(e.kind==="historyClear"&&e.accountId===accountId){++previewEpoch.current;setStalePreviews(current=>current===null?null:new Set([...current,e.chatId]));return true;}
     return (e.kind === "account" || e.kind === "topics") && e.accountId === accountId;
   }, [accountId]);
   const { data, error, retry } = useSnapshot(client, read, relevant);
@@ -88,7 +91,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
     &&folders.state.members.context===folders.state.cache?.context&&folders.state.members.query===query?folders.state.members:null;
   const rows = scoped?(memberView?.items.map(item=>item.chat)??[]):(data ?? []).filter(row => row.archived === archive &&
     (!term || (row.title || row.thread.chatId).toLocaleLowerCase().includes(term) ||
-      row.lastMessagePreview?.toLocaleLowerCase().includes(term)));
+      stalePreviews!==null&&!stalePreviews.has(row.thread.chatId)&&row.lastMessagePreview?.toLocaleLowerCase().includes(term)));
   const target = rows.find(row => row.thread.chatId === menu && row.thread.accountId === accountId && row.thread.topicId === null);
   useEffect(() => {
     if (menu !== null && data && !target) {
@@ -160,7 +163,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
           const title = row.title || row.thread.chatId;
           const active = selectedThread?.accountId === accountId && selectedThread.chatId === row.thread.chatId;
           const unread = row.unreadCount > 0 || row.markedUnread;
-          const preview = row.lastMessagePreview || row.lastMessageKind || t("No messages");
+          const preview = (stalePreviews===null||stalePreviews.has(row.thread.chatId))?t("Loading history…"):row.lastMessagePreview || row.lastMessageKind || t("No messages");
           return <li key={item.key} style={{ height: item.size, transform: `translateY(${item.start}px)` }} aria-posinset={item.index + 1} aria-setsize={rows.length}>
             <button className="chat-row" aria-current={active ? "true" : undefined} onClick={() => { setMenu(null); onSelectChat(row); }}>
               <span className={`row-avatar tone-${avatarTone(row.thread.chatId)}`} aria-hidden="true">{initials(title)}

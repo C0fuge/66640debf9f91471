@@ -135,6 +135,7 @@ pub async fn admit(core:&Core,id:Identity,authority:Arc<Authority>)->Result<Admi
     let binding=core.accounts().storage_binding_for_observation(&authority.owner).await.map_err(|_|Error::Unavailable)?;
     let kept=authority.clone();let result=core.managed_proofs().with_transaction(move|full|->Result<(StickerSendRow,bool)> {
         let _binding=binding;let tx=full.transaction();
+        let _send=full.ingest().ordinary_send_fence().send(&authority.owner.owner().account_id,&authority.params.chat_id)?;
         if let Some(row)=retained(tx,&id)? {return Ok((row,false));}
         if authority.owner.owner().account_id!=id.account {return Err(conflict());}authority.check(tx,true)?;
         let local:String=tx.query_row("SELECT lower(hex(randomblob(16)))",[],|r|r.get(0)).map_err(ch_db::Error::from)?;
@@ -145,7 +146,7 @@ pub async fn admit(core:&Core,id:Identity,authority:Arc<Authority>)->Result<Admi
     Ok(Admission {receipt:Receipt::row(&result.0),grant:result.1.then(||Grant {authority:kept,row:result.0})})
 }
 /// Core-private one-use permission checked at the actual Host frame queue, never serialized.
-pub(crate) struct StickerFramePermit {core:Arc<Core>,authority:Arc<Authority>,row:StickerSendRow,published:Arc<AtomicBool>,_binding:AccountStorageBinding}
+pub(crate) struct StickerFramePermit {core:Arc<Core>,authority:Arc<Authority>,row:StickerSendRow,published:Arc<AtomicBool>,_binding:AccountStorageBinding,_send:Arc<crate::clear_history::SendLease>}
 impl StickerFramePermit {
     pub(crate) fn params(&self)->&StickersSendParams {&self.authority.params}
     pub(crate) fn plugin(&self)->&str {&self.authority.owner.owner().plugin_id}
@@ -176,6 +177,11 @@ fn message(authority:&Authority,value:Value)->Result<Message> {
 /// Continue the exact fresh admission once, retaining actual native settlement through cancellation.
 pub async fn execute(core:Arc<Core>,grant:Grant,deadline:tokio::time::Instant)->Receipt {
     let row=grant.row;let authority=grant.authority;let unknown=||{let mut r=Receipt::unknown(&row.request_key);r.send_id=Some(row.id.clone());r};
+    let fenced=authority.clone();
+    let send=match core.ingest().with_ingest(move|ingest|ingest.ordinary_send_fence().send(&fenced.owner.owner().account_id,&fenced.params.chat_id)).await {
+        Ok(Ok(lease))=>Arc::new(lease),_=>return unknown(),
+    };
+    let _send=send.clone();
     let a=authority.clone();let old=row.clone();
     let binding=match core.accounts().storage_binding_for_observation(&authority.owner).await {Ok(b)=>b,Err(_)=>return unknown()};
     let start=core.managed_proofs().with_transaction(move|full|->Result<()> {let _binding=binding;a.check(full.transaction(),true)?;
@@ -183,7 +189,7 @@ pub async fn execute(core:Arc<Core>,grant:Grant,deadline:tokio::time::Instant)->
     }).await;
     if !matches!(&start,Ok(Ok(()))) {return settle(&core,&row,&authority,"refused",Some("unavailable"),None,false).await.unwrap_or_else(|_|unknown());}
     let binding=match core.accounts().storage_binding_for_observation(&authority.owner).await {Ok(b)=>b,Err(_)=>return unknown()};
-    let published=Arc::new(AtomicBool::new(false));let permit=StickerFramePermit {core:core.clone(),authority:authority.clone(),row:row.clone(),published:published.clone(),_binding:binding};
+    let published=Arc::new(AtomicBool::new(false));let permit=StickerFramePermit {core:core.clone(),authority:authority.clone(),row:row.clone(),published:published.clone(),_binding:binding,_send:send};
     let cancel=CancellationToken::new();let call=core.host().call_sticker_once(permit,cancel.clone());tokio::pin!(call);
     let response=tokio::select! {biased;_=authority.run.cancelled()=>{cancel.cancel();call.as_mut().await},_=authority.stop.cancelled()=>{cancel.cancel();call.as_mut().await},_=tokio::time::sleep_until(deadline)=>{cancel.cancel();call.as_mut().await},result=call.as_mut()=>result};
     let (phase,error,observed)=match response {

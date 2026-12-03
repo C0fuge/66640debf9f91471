@@ -4,7 +4,39 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `80feadd`, public
+Latest verified production source: `b42e7be`, public
+`ddf63921ce3722cdd737170b02e5a2170125eff6`,
+[Verify47039769266](https://github.com/C0fuge/66640debf9f91471/actions/runs/47039769266).
+Both required jobs passed compact evidence checks, including regular mode755
+ELF64 binaries: contact-hub 118428576 bytes and ch 22329072 bytes. All1026
+committed build sources, modes and inventory matched staged merge tree
+`50a574d2722ed160da5c0766b9238fb3ddc4b8f6` before status documentation updates.
+UI580 / SDK630 / fake9 / MAX278 / Telegram4137 and required Rust/Clippy/build/
+D-Bus/no-default/integration/browser/native WebKit gates passed. Six FIRST join
+EN/RU desktop/375 form/review captures were inspected once; changed RU375 reply
+preview focus was also inspected after its browser regression passed.
+
+App123/nativeTelegram100/127 (27 pending), API1.10/schema15 adds explicit original
+account joining by one literal private invite. Only a genuine expiring Peek for
+an ordinary private nonforum supergroup, matching Full facts and an immutable
+human Review can authorize one named Join. Already-member observations and
+ID-less/unsupported previews grant no Join or adoption authority. The frozen
+`group.join_by_link` contract stays intact; `group.preview_join_by_link` is pure.
+One original raw import requires rich wrapped ACK, a self-join service witness,
+and genuinely new self/Already/Full/self-participant confirmation. Unexpected
+request-sent/WebView, loss or drift remain unknown and nonretryable.
+
+Native/Host/App share original account work and the eleven-family combined64
+ledger. Actual writer/transport/read/DB ownership survives caller loss until
+settlement. Canonical adoption reads issue no settings mutation proofs; new-row
+insertion is conditional, and every Open checks the exact original row after
+ordinary navigation preparation. Secret review links expire or revoke without
+waiting for a later action. Pending/unknown receipts persist in the live client;
+no retry, leave, repair, rollback, cold-start recovery, server CAS or sole-causation
+guarantee is added. Real-account behavior remains unverified. This closes ADR0070,
+not whole-app readiness.
+
+Previously verified production source: `80feadd`, public
 `6c0acec4083bd9582f04830500e4f4600256b265`,
 [Verify46946082134](https://github.com/C0fuge/66640debf9f91471/actions/runs/46946082134).
 Both required jobs passed compact evidence checks, including regular mode755
@@ -16,7 +48,7 @@ native WebKit gates passed. Six first EN/RU desktop/375 creation form/review
 captures were inspected once. Focused virtual History rows now remain mounted
 through range changes; the wheel-away/same-control regression passed in CI.
 
-App120/nativeTelegram98/126 (28 pending), API1.9/schema15 adds explicit original
+The previously verified App120/nativeTelegram98/126 (28 pending), API1.9/schema15 adds explicit original
 private basic group creation for self plus one chosen existing ordinary contact.
 Choose contact, exact title, fresh inherited default auto-delete period and an
 immutable Review precede one named Create action. The existing frozen

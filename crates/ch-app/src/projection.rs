@@ -88,7 +88,10 @@ pub(crate) fn chat(c: ConversationRow) -> Value {
         "lastMessagePreview":c.last_message_preview,"lastMessageKind":c.last_message_kind})
 }
 
+pub(crate) fn generation(value:&ch_db::HistoryGeneration)->String {format!("{}:{}",value.incarnation,value.generation)}
+
 pub(crate) fn history(page: Page) -> Value {
+    let history_generation=page.history_generation().map(generation);
     let items=page.items.into_iter().map(|i|match i{
         Item::Gap(g)=>json!({"kind":"gap","gapId":g.gap_id.to_string()}),
         Item::Message(m)=>{
@@ -106,7 +109,7 @@ pub(crate) fn history(page: Page) -> Value {
                 "mediaKind":media,"attachment":attachment,"poll":poll,"reactions":null,"replyTo":reply,"edited":m.edited,"deleted":m.deleted_at.is_some(),"delivery":m.delivery,"isPinned":m.is_pinned.unwrap_or(false)}})
         }
     }).collect::<Vec<_>>();
-    json!({"items":items,"moreOlder":page.more_older,"moreNewer":page.more_newer,"target":page.target})
+    json!({"historyGeneration":history_generation,"items":items,"moreOlder":page.more_older,"moreNewer":page.more_newer,"target":page.target})
 }
 
 pub(crate) fn poll(message: &MessageRow) -> Option<Value> {

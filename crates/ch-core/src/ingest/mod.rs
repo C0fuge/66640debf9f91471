@@ -255,6 +255,7 @@ impl Applied {
 
 /// Applies events and core-initiated effects to one database.
 pub struct Ingest {
+    pub(crate) send_fence: crate::clear_history::SendFence,
     db: Db,
     opts: IngestOptions,
 }
@@ -268,7 +269,7 @@ impl std::fmt::Debug for Ingest {
 impl Ingest {
     /// Wrap an open database.
     pub fn new(db: Db, opts: IngestOptions) -> Self {
-        Self { db, opts }
+        Self { db, opts, send_fence: crate::clear_history::SendFence::default() }
     }
 
     /// The database (for the services that read it).
@@ -624,6 +625,13 @@ impl Ingest {
             Some(row) => {
                 let mut merged = row.clone();
                 merge::merge_conversation(&mut merged, &c);
+                if ch_db::history_generation(conn,row.id)?.watermark>0 {
+                    // Dialog metadata has no History generation; the canonical
+                    // surviving message projection remains authoritative locally.
+                    merged.last_message_at=row.last_message_at;
+                    merged.last_message_preview=row.last_message_preview.clone();
+                    merged.last_message_kind=row.last_message_kind.clone();
+                }
                 let changed = merged != row;
                 if changed {
                     merged.updated_at = now;
@@ -725,6 +733,11 @@ impl Ingest {
         self.filter_message_paths(account_id, &mut m, out);
         let (conv_id, _) = self.conversation_or_stub(conn, account_id, &m.chat_id, now)?;
         let mut existing = ch_db::get_message(conn, conv_id, &m.id)?;
+        let scheduled=m.is_scheduled.unwrap_or_else(||existing.as_ref().is_some_and(|row|row.is_scheduled));
+        if ch_db::history_message_suppressed(conn,conv_id,&m.id,scheduled)? {
+            out.ignore("message precedes acknowledged history boundary");
+            return Ok((false,false,None));
+        }
         let mut confirmed = None;
         if m.direction == Direction::Out
             && let Some(cid) = client_id_of(&m, plugin_id)

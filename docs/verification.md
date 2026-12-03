@@ -29,6 +29,19 @@ recheck unchanged screenshots. Existing browser behavior/geometry/focus tests re
 required; manual visual inspection targets new/changed UI and concrete failures.
 Reports do not replace source review or authorize automatic promotion.
 
+The Actions Rust entrypoint `tools/cloud/ci.sh rust` also requires the actual
+Native SDK → MTProtoSender → Host boundary via `tools/cloud/native-host-boundary.sh`.
+It syncs Telegram's locked dev dependencies in that job, sets absolute checkout
+paths for `CH_TEST_TELEGRAM_PYTHON` and `CH_TEST_TELEGRAM_BRIDGE`, then explicitly
+runs the ignored `native_sdk_unmarked_send_errors_feed_real_host_reader_and_block_core_until_owned_drain`
+test. Dependency sync and the test each have a five-minute limit. Telegram pytest
+remains in the quick job. A successful Cargo exit with zero selected tests is a
+failure here: the helper requires exactly one named passing test and its success
+summary before emitting `CH_NATIVE_HOST_BOUNDARY_V1: PASS ...`. The compact report
+requires that marker exactly once in `rust.log`; absent, skipped or duplicate
+evidence is incomplete. Older artifacts without this boundary marker cannot
+establish this required coverage. Normal workspace runs still ignore this test.
+
 Fast isolated reporter checks (stdlib only, no app imports/dependencies/builds):
 
 ```bash

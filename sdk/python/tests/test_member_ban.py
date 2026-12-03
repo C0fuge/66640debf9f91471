@@ -21,7 +21,7 @@ REF = "methods/groups.json#/$defs/members.preview_ban."
 
 def test_preview_is_one_optional_registry_entry_and_boolean_capability():
     info = METHODS["members.preview_ban"]
-    assert API_VERSION == "1.10.0"
+    assert API_VERSION == "1.11.0"
     assert (info.direction, info.capability, info.timeout_seconds) == ("core_to_plugin", "members.ban.preview", 60)
     assert (info.params, info.result) == (T.MembersPreviewBanParams, T.MembersPreviewBanResult)
     assert len([m for m in METHODS.values() if m.direction == "core_to_plugin"]) == 127

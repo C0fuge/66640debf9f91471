@@ -85,7 +85,7 @@ export function watchPinned(client:CoreClient,thread:ThreadKey,session:ReturnTyp
     const unsubscribe=await client.subscribe(change=>{
       if(!disposed&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"
         ||change.kind==="account"&&change.accountId===thread.accountId
-        ||change.kind==="topics"&&change.accountId===thread.accountId&&change.chatId===thread.chatId)){session.invalidate();changed();}
+        ||(change.kind==="topics"||change.kind==="historyClear")&&change.accountId===thread.accountId&&change.chatId===thread.chatId)){session.invalidate();changed();}
     });
     if(disposed){unsubscribe();return;}stop=unsubscribe;watching=true;changed();
     // Preserve the panel's existing initial fetch, after actual watch setup.

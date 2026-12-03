@@ -216,6 +216,12 @@ class Connection:
             return
         try:
             text = line.decode("utf-8")
+            from .clear_history import profile_request_admission
+            clear = profile_request_admission(text)
+            if clear is not None and not clear[1]:
+                await self._respond(clear[0] if _valid_id(clear[0]) else None,
+                                    error=PluginError("invalid clear profile params", code="INVALID_PARAMS"))
+                return
             from .group_join import preview_request_admission as join_preview_admission
             join = join_preview_admission(text)
             if join is not None and not join[1]:
@@ -337,6 +343,15 @@ class Connection:
                 ctx._timeout = tm
                 ctx.extend_deadline()
                 result = await self._on_request(ctx)
+            if ctx.method in {"chats.get", "chats.clear_history"}:
+                from .clear_history import normalize_result
+                from .wire import to_wire
+                profile = ctx.method == "chats.clear_history" and "review" in ctx.raw_params
+                normalized = normalize_result(result, profile=profile, final=ctx.method == "chats.clear_history", read_id=ctx.id if ctx.method == "chats.get" else None)
+                if normalized is not result:
+                    result = to_wire(normalized)
+                if profile and any(result["clear_history"][k] != v for k, v in ctx.raw_params["review"].items()):
+                    raise DecodeError("clear_history", "original tuple mismatch")
             if ctx.method == "group.preview_join_by_link":
                 from .group_join import decode_json
                 from .types import GroupPreviewJoinByLinkResult

@@ -1,10 +1,11 @@
+import { validHistoryGeneration } from "./clearHistory";
 import type { CachedMediaDescriptor,CachedMediaSource } from "./index";
 import { failure,isObject } from "./adapters/client";
 
 export const cachedMediaToken=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{32}$/.test(value);
 const formats={image:new Set(["image/jpeg","image/png","image/webp"]),audio:new Set(["audio/mp4","audio/webm","audio/ogg","audio/mpeg","audio/wav"]),video:new Set(["video/mp4","video/webm"])};
 export function validCachedMedia(value:unknown):value is CachedMediaDescriptor{
-  if(!isObject(value)||Object.keys(value).length!==4||!cachedMediaToken(value.sessionId)||!(value.kind==="image"||value.kind==="audio"||value.kind==="video")
+  if(!isObject(value)||!(Object.keys(value).length===4&&!Object.hasOwn(value,"historyGeneration")||Object.keys(value).length===5&&Object.hasOwn(value,"historyGeneration")&&(value.historyGeneration===null||validHistoryGeneration(value.historyGeneration)))||!cachedMediaToken(value.sessionId)||!(value.kind==="image"||value.kind==="audio"||value.kind==="video")
     ||typeof value.mime!=="string"||!formats[value.kind].has(value.mime)||typeof value.byteLength!=="string"||!(/^[1-9]\d{0,19}$/).test(value.byteLength))return false;
   return BigInt(value.byteLength)<=67108864n;
 }
@@ -14,7 +15,7 @@ export function validStickerThumbnail(value:unknown):value is CachedMediaDescrip
 export function validStickerClip(value:unknown):value is CachedMediaDescriptor{
   return validCachedMedia(value)&&value.kind==="video"&&value.mime==="video/webm"&&BigInt(value.byteLength)<=8388608n;
 }
-const signature=(descriptor:CachedMediaDescriptor)=>JSON.stringify([descriptor.sessionId,descriptor.kind,descriptor.mime,descriptor.byteLength]);
+const signature=(descriptor:CachedMediaDescriptor)=>JSON.stringify([descriptor.sessionId,descriptor.kind,descriptor.mime,descriptor.byteLength,descriptor.historyGeneration??null]);
 const owned=new WeakMap<object,{signature:string;disposed:boolean;dispose:()=>void}>();
 function resource(descriptor:CachedMediaDescriptor,url:string,release:()=>void):CachedMediaSource{
   const state={signature:signature(descriptor),disposed:false,dispose(){if(state.disposed)return;state.disposed=true;release();}};

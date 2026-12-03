@@ -15,7 +15,7 @@ const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", phase: "ru
 test("poll session only explicit scoped refresh releases uncertainty; null never invents votes", async () => {
   const calls: CoreRequest[] = [];
   let result: unknown = { ok: true, value: { poll } };
-  const client = createNativeClient(async (_name, args) => { calls.push(args.request as CoreRequest); return result; });
+  const client = createNativeClient(async (_name, args) => { calls.push(JSON.parse(args.raw as string) as CoreRequest); return result; });
   const session = pollSession(client, thread, "older", poll);
   assert.equal((await session.perform("vote", ["opaque"])).ok, false);
   assert.equal(calls.length, 0, "a fresh cached snapshot cannot authorize a write");
@@ -89,7 +89,7 @@ test("malformed successful write value blocks replay until scoped recovery", asy
 
 test("fresh sessions after remount or poll ID discovery require their own targeted read", async () => {
   const calls: CoreRequest[] = [];
-  const client = createNativeClient(async (_name,args) => { calls.push(args.request as CoreRequest); return { ok: true, value: { poll } }; });
+  const client = createNativeClient(async (_name,args) => { calls.push(JSON.parse(args.raw as string) as CoreRequest); return { ok: true, value: { poll } }; });
   const first = pollSession(client, thread, "older", { ...poll, id: null });
   await first.perform("refresh");
   await first.perform("vote", ["opaque"]);

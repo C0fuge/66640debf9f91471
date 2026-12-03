@@ -1,3 +1,4 @@
+import { groupActionLedger } from "./groups/groupActionLedger";
 import { GroupJoinRequestsPanel } from "./groups/GroupJoinRequestsPanel";
 import { groupJoinRequestsAccess } from "./groups/groupJoinRequests";
 import { useLocale } from "../i18n";
@@ -108,6 +109,10 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
 }) {
   const { t, renderNotice, locale } = useLocale();
   const { thread } = chat;
+  const clearLedger=useMemo(()=>groupActionLedger(client),[client]);
+  const [,renderClearLedger]=useState(0);
+  useEffect(()=>{const changed=()=>renderClearLedger(v=>v+1);clearLedger.listeners.add(changed);return()=>{clearLedger.listeners.delete(changed);};},[clearLedger]);
+  const unknownClear=clearLedger.receipts.some(receipt=>receipt.field==="clearHistory"&&receipt.phase==="unknown"&&receipt.thread.accountId===thread.accountId&&receipt.thread.chatId===thread.chatId);
   const [page, setPage] = useState<HistoryPage | null>(null);
   const [profile, setProfile] = useState<ReplySelection | null>(null);
   const [replySource,setReplySource]=useState<ReplySelection|null>(null);
@@ -211,6 +216,14 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   }
   const reads = useAccountReads(client, thread.accountId, readCached);
   useEffect(() => watchLocalHistory(client, thread, reads.reload), [client, thread, reads.reload]);
+
+  useEffect(()=>{let active=true,stop:(()=>void)|undefined;
+    void client.subscribe(change=>{if(active&&(change.kind==="reset"||change.kind==="historyClear"&&change.accountId===thread.accountId&&change.chatId===thread.chatId)){
+      ++navigationEpoch.current;previewNav.invalidate();focusRow.current=null;scrollTarget.current={bottom:true};latestLimit.current=pageSize;
+      setPage(null);setCachedFocus(false);setFocusedHistoryKey(null);setAction(null);setProfile(null);setReplySource(null);setExtraSource(null);setPoll(null);setReaction(null);setMedia(null);setViewer(null);setSearchOpen(false);setSharedMediaOpen(false);setPinned(false);setNotice("");reads.reload();
+    }}).then(value=>{if(!active)value();else stop=value;},()=>{});
+    return()=>{active=false;stop?.();};
+  },[client,thread.accountId,thread.chatId,previewNav,reads.reload]);
 
   function submitAction(mutation: MessageAction) {
     reads.run(async active => {
@@ -403,6 +416,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
     || currentReaction.message.messageId.startsWith("local:") || ["sending", "failed"].includes(currentReaction.message.delivery ?? "")));
   const initials = title.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]).join("");
   return <section className={"thread-pane"+(cachedFocus?" thread-pane-cached-focus":"")} aria-label={t("Conversation")}>
+    {unknownClear&&<p role="status" className="thread-notice">{t("Cached messages may be stale after an unknown history clear.")}</p>}
     <header className={'thread-header' + (typeof client.openCachedMessage === "function" || requestsAccess.read || hasMembers || hasMediaSearch || plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" ? ' thread-header-with-pins' : '')}>
       <span className="thread-avatar" aria-hidden="true">{initials || "#"}</span>
       <div className="thread-heading"><h2 dir="auto">{title}</h2>

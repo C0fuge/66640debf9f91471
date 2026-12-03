@@ -19,12 +19,12 @@ impl<'de> Deserialize<'de> for SearchContext {
 }
 pub(super) struct SearchJob {thread:Thread,query:String,offset:u32,limit:u32,zone:i32,context:SearchContext}
 #[derive(Clone,PartialEq,Eq)]
-struct CachedTarget {chat:i64,birth:i64,kind:String,topic:Option<(i64,i64)>}
+struct CachedTarget {chat:i64,birth:i64,kind:String,topic:Option<(i64,i64)>,generation:ch_db::HistoryGeneration}
 impl CachedTarget {
     fn capture(db:&Db,thread:&Thread)->Result<Self> {
         let target=Target::capture(db,thread)?;
         if target.chat.kind.len()>128 {return Err(Failure::Internal);}
-        Ok(Self {chat:target.chat.id,birth:target.chat.created_at,kind:target.chat.kind,topic:target.topic.map(|topic|(topic.id,topic.created_at))})
+        Ok(Self {generation:target.generation,chat:target.chat.id,birth:target.chat.created_at,kind:target.chat.kind,topic:target.topic.map(|topic|(topic.id,topic.created_at))})
     }
     fn check(&self,db:&Db,thread:&Thread)->Result<()> {if *self!=Self::capture(db,thread)? {Err(Failure::Conflict)} else {Ok(())}}
 }
@@ -64,6 +64,7 @@ impl Context {
 pub(super) struct Sessions(BTreeMap<String,Context>);
 impl Sessions {
     pub(super) fn clear(&mut self) {self.0.clear();}
+    pub(super) fn invalidate_history(&mut self,account:&str,chat:&str) {self.0.retain(|_,context|context.thread().account_id!=account||context.thread().chat_id!=chat);}
     fn prune(&mut self) {let now=Instant::now();self.0.retain(|_,entry|entry.expires()>now&&!entry.owner().is_revoked()
         && !matches!(entry,Context::Preview(value) if value.run.is_cancelled()));}
     fn get(&mut self,token:&str,thread:&Thread)->Result<Context> {
@@ -173,10 +174,13 @@ impl Service {
             limit,offset,utc_offset_minutes:zone,..Default::default()};
         let core=self.core.clone();let stopped=self.stop.clone();let observed=owner.clone();
         #[cfg(test)] let checkpoint=self.checkpoint.clone();
-        let (mut value,target,issued)=self.read_with_enabled("cache_search_sql",life,binding,false,move|db| {
+        let lease=self.history.projection_lease(&owner).await?;
+        let (mut value,target,issued)=self.read_with_enabled("cache_search_sql",life.clone(),binding,false,move|db| {
             active(&core,&stopped,&observed)?;
             let target=CachedTarget::capture(db,&scope)?;if let Some(expected)=&expected {expected.check(db,&scope)?;}
             let page=ch_core::search::search(db.conn(),&request)?;
+            lease.check_generation(db.conn(),&target.generation)?;
+            for generation in &page.generations {lease.check_generation(db.conn(),generation)?;}
             let mut issued=BTreeMap::new();
             for hit in &page.hits {
                 let row=ch_db::get_message_by_id(db.conn(),hit.message_rowid)?.ok_or(Failure::Missing)?;
@@ -186,11 +190,14 @@ impl Service {
                     ||scope.topic_id.is_some()&&row.topic_id!=scope.topic_id {return Err(Failure::Conflict);}
                 issued.insert(row.message_id.clone(),Issued::from(&row));
             }
-            let value=projection::search(page);
+            let generations=page.generations.clone();
+            let mut value=projection::search(page);value["historyGeneration"]=json!(projection::generation(&target.generation));
             #[cfg(test)] {let hook=checkpoint.lock().unwrap_or_else(|e|e.into_inner()).clone();if let Some(hook)=hook {hook("cache_search_projected");}}
-            target.check(db,&scope)?;active(&core,&stopped,&observed)?;
+            target.check(db,&scope)?;lease.check_generation(db.conn(),&target.generation)?;
+            for generation in &generations {lease.check_generation(db.conn(),generation)?;}active(&core,&stopped,&observed)?;
             Ok((value,target,issued))
         }).await?;
+        self.validate_history_projection(&owner,vec![target.generation.clone()],life).await?;
         active(&self.core,&self.stop,&owner)?;
         if !matches!(&context,SearchContext::Legacy) {
             let expected_next=offset.checked_add(PAGE).ok_or(Failure::Conflict)?;
@@ -241,19 +248,24 @@ impl Service {
         if page.owner_observation()!=Some(&owner)||page.target.as_deref()!=Some(message_id.as_str()) {return Err(Failure::Conflict);}
         let matches=page.messages().filter(|row|row.message_id==message_id).collect::<Vec<_>>();
         if matches.len()!=1 {return Err(Failure::Missing);}issued.check(matches[0])?;
+        let page_generation=page.history_generation().cloned();
         let actual=(*matches[0]).clone();drop(matches);let lease=self.history.projection_lease(&owner).await?;
         let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;
         let scope=thread.clone();let core=self.core.clone();let stopped=self.stop.clone();let observed=owner.clone();
         #[cfg(test)] let checkpoint=self.checkpoint.clone();
-        let mut value=self.read_with_enabled("cache_open_projection",life,binding,false,move|db| {
-            active(&core,&stopped,&observed)?;lease.check(db.conn())?;target.check(db,&scope)?;
+        let adopted_generation=target.generation.clone();
+        let mut value=self.read_with_enabled("cache_open_projection",life.clone(),binding,false,move|db| {
+            active(&core,&stopped,&observed)?;lease.check_generation(db.conn(),&target.generation)?;
+            if let Some(generation)=&page_generation {lease.check_generation(db.conn(),generation)?;}target.check(db,&scope)?;
             check_preview_topic(db,target.chat,&preview_topic)?;
             let current=ch_db::get_message_by_id(db.conn(),issued.row)?.ok_or(Failure::Missing)?;issued.check(&current)?;
             if current!=actual {return Err(Failure::Conflict);}
             let value=crate::reactions::project_cached_history(db,page)?;
             #[cfg(test)] {let hook=checkpoint.lock().unwrap_or_else(|e|e.into_inner()).clone();if let Some(hook)=hook {hook("cache_open_projected");}}
-            target.check(db,&scope)?;check_preview_topic(db,target.chat,&preview_topic)?;lease.check(db.conn())?;active(&core,&stopped,&observed)?;Ok(value)
+            target.check(db,&scope)?;check_preview_topic(db,target.chat,&preview_topic)?;lease.check_generation(db.conn(),&target.generation)?;
+            if let Some(generation)=&page_generation {lease.check_generation(db.conn(),generation)?;}active(&core,&stopped,&observed)?;Ok(value)
         }).await?;
+        self.validate_history_projection(&owner,vec![adopted_generation],life).await?;
         active(&self.core,&self.stop,&owner)?;
         if let Some(token)=context {let context=self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner()).get(&token,&thread)?;self.check_context(&context)?;}
         let registered=self.replies.replies.register(owner.clone()).ok_or(Failure::Unavailable)?;

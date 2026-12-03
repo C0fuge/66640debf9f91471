@@ -31,6 +31,7 @@ fn token()->Option<String> {
     Some(bytes.iter().map(|byte|format!("{byte:02x}")).collect())
 }
 impl Contexts {
+    pub(crate) fn invalidate_account(&self,account:&str) {self.0.lock().unwrap_or_else(|e|e.into_inner()).entries.remove(account);}
     pub(crate) fn close(&self) {
         let mut store=self.0.lock().unwrap_or_else(|e|e.into_inner());
         store.closed=true;store.entries.clear();

@@ -81,6 +81,6 @@ test("owner/source/read changes invalidate original preview predicates without a
   session.choose("favorites");assert.equal(original(),false);assert.equal(calls,0);watch.dispose();assert.equal(original(),false);
 });
 test("exact new adapter operation is a read, including transport loss",async()=>{
-  const calls:unknown[]=[],native=createNativeClient(async(_,args)=>{calls.push(args.request);return {ok:true,value:null};});const request={accountId,stickerId:item.stickerId,previewContext:"original-preview-proof"};await native.openStickerThumbnail(request);
+  const calls:unknown[]=[],native=createNativeClient(async(_,args)=>{calls.push(JSON.parse(args.raw as string));return {ok:true,value:null};});const request={accountId,stickerId:item.stickerId,previewContext:"original-preview-proof"};await native.openStickerThumbnail(request);
   assert.deepEqual(calls,[{method:"openStickerThumbnail",params:request}]);const lost=createNativeClient(async()=>{throw Error("private");});await assert.rejects(lost.openStickerThumbnail(request),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);
 });

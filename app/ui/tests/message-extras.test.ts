@@ -98,7 +98,7 @@ test("malformed/read-error outputs never become empty success or reveal native e
     await session.read();assert.equal(session.snapshot().readers,null);assert.ok(session.snapshot().notice);assert.doesNotMatch(session.snapshot().notice,/private payload/);}
 });
 test("both App63 methods are read-only adapter calls with exact original selection and literal language",async()=>{
-  const calls:unknown[]=[],client=createNativeClient(async(_,args)=>{calls.push(args.request);return {ok:true,value:null};}),selection=target().selection;
+  const calls:unknown[]=[],client=createNativeClient(async(_,args)=>{calls.push(JSON.parse(args.raw as string));return {ok:true,value:null};}),selection=target().selection;
   await client.listMessageReaders({thread,selection});await client.translateMessage({thread,selection,toLanguage:"ru"});
   assert.deepEqual(calls,[{method:"listMessageReaders",params:{thread,selection}},{method:"translateMessage",params:{thread,selection,toLanguage:"ru"}}]);
   const lost=createNativeClient(async()=>{throw Error("private");});for(const read of [()=>lost.listMessageReaders({thread,selection}),()=>lost.translateMessage({thread,selection,toLanguage:"ru"})])await assert.rejects(read(),error=>(error as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);

@@ -1,23 +1,25 @@
 //! Typed queries, grouped by area. Every function takes a `&Connection` so it works on a [`crate::Db`]
 //! (`db.conn()`) or inside a [`crate::Transaction`] alike.
 
+pub mod history_clear;
+pub use history_clear::*;
 pub mod accounts;
 pub mod chats;
 pub mod identity;
-pub mod messages;
 pub mod managed;
+pub mod messages;
 pub mod search;
-pub mod sync;
 pub mod sticker_sends;
+pub mod sync;
 
 pub use accounts::*;
 pub use chats::*;
 pub use identity::*;
-pub use messages::*;
 pub use managed::*;
+pub use messages::*;
 pub use search::*;
-pub use sync::*;
 pub use sticker_sends::*;
+pub use sync::*;
 
 use rusqlite::Connection;
 

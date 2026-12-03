@@ -63,7 +63,7 @@ export function watchMedia(client: CoreClient, thread: ThreadKey, session: Retur
     try {
       const stop = await client.subscribe(change => {
         if (!disposed && (change.kind === "reset" || change.kind === "inventory" || change.kind === "storageUnavailable" || change.kind === "account" && change.accountId === thread.accountId
-          || change.kind === "topics" && change.accountId === thread.accountId && change.chatId === thread.chatId)) {
+          || (change.kind === "topics" || change.kind === "historyClear") && change.accountId === thread.accountId && change.chatId === thread.chatId)) {
           session.invalidate(); changed();
         }
       });

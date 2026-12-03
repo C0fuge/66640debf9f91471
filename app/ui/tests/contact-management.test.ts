@@ -97,7 +97,7 @@ test("contact unknown marker wins; malformed reply and lost waiters never produc
   current=false;assert.equal(ledger.writing(accountId),true);finish(null);assert.equal(await held,null);assert.equal(ledger.writing(accountId),false);
 });
 test("App57 adapter exposes exact params and only setContact is a physical mutation on transport loss",async()=>{
-  const calls:unknown[]=[],client=createNativeClient(async(_,args)=>{calls.push(args.request);return {ok:true,value:null};});
+  const calls:unknown[]=[],client=createNativeClient(async(_,args)=>{calls.push(JSON.parse(args.raw as string));return {ok:true,value:null};});
   await client.lookupUsername({accountId,username:"@alias"});await client.lookupPhone({accountId,phone:"+123"});await client.setContact(intent());
   assert.deepEqual(calls,[{method:"lookupUsername",params:{accountId,username:"@alias"}},{method:"lookupPhone",params:{accountId,phone:"+123"}},{method:"setContact",params:intent()}]);
   const lost=createNativeClient(async()=>{throw Error("private phone");});await assert.rejects(lost.setContact(intent()),error=>(error as {outcomeUnknown?:boolean}).outcomeUnknown===true);

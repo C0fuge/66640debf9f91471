@@ -81,6 +81,7 @@ pub(crate) enum Input {
     },
 }
 impl Input {
+    pub(crate) fn account(&self)->&str {match self {Self::Preview {producer,..}=>producer.account(),Self::Final {review,..}=>review.producer.account()}}
     pub(crate) fn plugin(&self) -> &str {
         match self {
             Self::Preview { producer, .. } => producer.plugin(),

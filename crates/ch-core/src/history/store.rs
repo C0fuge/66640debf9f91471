@@ -234,14 +234,18 @@ pub fn update_gap(
     Ok(())
 }
 
-/// Every open gap, least recently worked on first, with the chat it belongs to:
-/// `(gap_id, account_id, chat_id, topic_id)`.
-pub fn all_gaps(conn: &Connection) -> Result<Vec<(i64, String, String, String)>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT g.id, c.account_id, c.chat_id, g.topic_id FROM history_gap g
-         JOIN conversation c ON c.id = g.conversation_id ORDER BY g.updated_at, g.id",
-    )?;
-    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+/// A background candidate carries the generation of its original listing.
+pub struct GapCandidate {
+    pub gap_id:i64,pub account_id:String,pub chat_id:String,pub topic_id:String,
+    pub generation:ch_db::HistoryGeneration,
+}
+/// Every open gap, least recently worked on first, with original generation.
+pub fn all_gaps(conn:&Connection)->Result<Vec<GapCandidate>> {
+    let mut stmt=conn.prepare_cached("SELECT g.id,c.account_id,c.chat_id,g.topic_id,g.conversation_id,s.incarnation,s.generation,s.watermark
+        FROM history_gap g JOIN conversation c ON c.id=g.conversation_id
+        JOIN conversation_clear_state s ON s.conversation_id=c.id ORDER BY g.updated_at,g.id")?;
+    let rows=stmt.query_map([],|r|Ok(GapCandidate {gap_id:r.get(0)?,account_id:r.get(1)?,chat_id:r.get(2)?,topic_id:r.get(3)?,
+        generation:ch_db::HistoryGeneration {conversation_id:r.get(4)?,incarnation:r.get(5)?,generation:r.get(6)?,watermark:r.get(7)?}}))?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 

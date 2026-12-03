@@ -181,7 +181,7 @@ impl App {
         let stop = CancellationToken::new();
         let db = Arc::new(Mutex::new(db));
         let media = media::MediaJobs::new(core.clone(), db.clone(), changes.clone(), directory.clone())?;
-        let cached_media=cached_media::Service::new(core.clone(),db.clone(),directory.clone());
+        let cached_media=cached_media::Service::new(core.clone(),db.clone(),directory.clone(),history.clone());
         let reactions = Arc::new(reactions::Service::new()?);
         let ingress = ingress::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone()).await?;
         let chat_flags = Arc::new(chat_flags::Service::new()?);
@@ -244,6 +244,7 @@ impl App {
     }
 
     pub async fn request(&self, value: Value) -> Value {
+        if wire::clear_method(&value)||value.is_string() {if value.get("method").and_then(Value::as_str)!=Some("clearHistoryStatus") {self.chat_flags.invalidate_clear_account(None);}return Failure::Invalid.reply();}
         self.request_with_creation_liveness(value,CancellationToken::new()).await
     }
 
@@ -251,6 +252,9 @@ impl App {
     /// Not a wire parameter or authority: cancellation can only veto work/adoption.
     /// Underlying admitted Host/Native/DB jobs retain their existing drain owners.
     pub async fn request_with_creation_liveness(&self,value:Value,caller:CancellationToken)->Value {
+        if let Some(raw)=value.as_str() {return self.clear_history_request_with_liveness(raw,caller).await;}
+        if wire::clear_method(&value) {return Failure::Invalid.reply();}
+        if let Some(account)=wire::clear_sibling_scope(&value) {self.chat_flags.invalidate_clear_account(account.as_deref());}
         let group_account=wire::group_action_account(&value);
         let joining=matches!(value.get("method").and_then(Value::as_str),Some("reviewGroupJoin"|"joinGroupByLink"));
         let invalidate=|| {if let Some(account)=&group_account {
@@ -320,3 +324,46 @@ pub fn valid_group_create_transport_frame(raw:&str)->bool {wire::valid_group_cre
 
 /// Reject duplicate or nonclosed original join frames before generic Value decoding.
 pub fn valid_group_join_transport_frame(raw:&str)->bool {wire::valid_group_join_transport_frame(raw)}
+
+/// Dedicated Tauri seam receives raw JSON inside a string, before duplicate keys
+/// can collapse into the generic IPC Value. Only the three closed operations fit.
+impl App {
+    pub async fn clear_history_request(&self,raw:String)->Value {
+        self.clear_history_request_with_liveness(&raw,CancellationToken::new()).await
+    }
+    async fn clear_history_request_with_liveness(&self,raw:&str,caller:CancellationToken)->Value {
+        let request=match wire::parse_clear_history(raw) {Ok(v)=>v,Err(e)=>{
+            if !wire::raw_value(raw).ok().is_some_and(|v|v.get("method").and_then(Value::as_str)==Some("clearHistoryStatus")) {self.chat_flags.invalidate_clear_account(None);}return e.reply();
+        }};
+        let request=match request {
+            #[cfg(target_os="linux")] Request::ClearHistoryStatus {attempt}=>return match self.clear_history_status(attempt) {Ok(value)=>json!({"ok":true,"value":value}),Err(e)=>e.reply()},
+            request=>request,
+        };
+        if self.core.storage_failed() {return Failure::StorageUnavailable.reply();}
+        if self.stop.is_cancelled() {return Failure::Unavailable.reply();}
+        match self.dispatch(request,caller).await {Ok(v)=>json!({"ok":true,"value":v}),Err(e)=>e.reply()}
+    }
+}
+#[doc(hidden)]
+pub fn valid_clear_history_transport_frame(raw:&str)->bool {wire::valid_clear_history_transport_frame(raw)}
+
+impl App {
+    /// Synchronous raw socket admission, before frame/params validation or awaits.
+    /// Duplicate/alias/unresolved scopes conservatively revoke all App proofs.
+    pub fn admit_transport_frame(&self,raw:&str) {
+        match wire::raw_value(raw) {
+            Ok(value)=>self.admit_raw_value(&value["request"]),
+            Err(_)=>self.chat_flags.invalidate_clear_account(None),
+        }
+    }
+    fn admit_raw_value(&self,value:&Value) {
+        if value.get("method").and_then(Value::as_str)==Some("clearHistoryStatus") {return;}
+        if wire::clear_method(value)&&serde_json::from_value::<Request>(value.clone()).is_err() {self.chat_flags.invalidate_clear_account(None);return;}
+        if let Some(account)=wire::clear_sibling_scope(value) {self.chat_flags.invalidate_clear_account(account.as_deref());}
+    }
+    pub async fn request_raw(&self,raw:String)->Value {
+        let value=match wire::raw_value(&raw) {Ok(v)=>v,Err(e)=>{self.chat_flags.invalidate_clear_account(None);return e.reply();}};
+        self.admit_raw_value(&value);
+        self.request(value).await
+    }
+}

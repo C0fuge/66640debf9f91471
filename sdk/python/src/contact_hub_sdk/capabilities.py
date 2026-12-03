@@ -82,6 +82,7 @@ class ChatClearParams:
     """ChatClearParams (capabilities.json)."""
 
     revoke: bool | None = None
+    review_profile: int | None = None
 
 
 @dataclass(kw_only=True, slots=True)

@@ -1044,7 +1044,7 @@ async fn revoked_network_generation_cannot_join_or_write_into_equal_timestamp_re
     let cached = history.open(&chat(), 10).await.unwrap();
     let old_owner = cached.owner_observation().unwrap().clone();
     history.0.flood.lock().unwrap().insert((old_owner.clone(), "old.method".into()), Instant::now()+Duration::from_secs(600));
-    history.0.gap_errors.lock().unwrap().insert((old_owner.clone(), 7), (1, Instant::now()+Duration::from_secs(600)));
+    history.0.gap_errors.lock().unwrap().insert((old_owner.clone(), None, 7), (1, Instant::now()+Duration::from_secs(600)));
     let old_request = {
         let history=history.clone();
         tokio::spawn(async move { history.refresh(&chat(), 10).await })
@@ -1081,7 +1081,7 @@ async fn detached_actual_writer_retains_guard_and_drain_until_final_revoke_rolls
             let ctx=history.serial(&ctx, &chat()).await?;
             history.work(&ctx, move |_, ingest, owner, stop| {
                 ingest.apply_history_page_owned("fake", "acc", "c1", None,
-                    &[message("c1", 1)], Some(Some("pending-cursor")), owner, stop,
+                    &[message("c1", 1)], Some(Some("pending-cursor")), owner, stop, None,
                     move |conn, conv, now| {
                         ch_db::insert_history_gap(conn, &ch_db::types::HistoryGapRow {
                             conversation_id:conv, after_message_id:mid(1), created_at:now,
@@ -1128,7 +1128,7 @@ async fn final_history_close_veto_rolls_back_page_cursor_stub_and_gap_with_accou
     let ctx=history.ctx(&chat()).await.unwrap();
     let result=history.work(&ctx, |_,ingest,owner,stop| {
         ingest.apply_history_page_owned("fake","acc","c1",None,&[message("c1",1)],
-            Some(Some("cursor")),owner,stop,|conn,conv,now| {
+            Some(Some("cursor")),owner,stop,None,|conn,conv,now| {
                 ch_db::insert_history_gap(conn,&ch_db::types::HistoryGapRow {
                     conversation_id:conv,after_message_id:mid(1),created_at:now,..Default::default()
                 })?;
@@ -1160,7 +1160,7 @@ async fn actual_history_page_holds_reference_gate_after_its_caller_disappears() 
     let caller={let history=history.clone();tokio::spawn(async move {
         history.work(&ctx,move|_,ingest,owner,stop| {
             ingest.apply_history_page_owned("fake","acc","c1",None,&[message("c1",1)],
-                None,owner,stop,move|_,_,_| {
+                None,owner,stop,None,move|_,_,_| {
                     let _=entered_tx.send(());release_rx.recv().unwrap();Ok(())
                 })?;
             Ok::<_,HistoryError>(())
@@ -1495,4 +1495,94 @@ async fn exact_cache_read_rechecks_history_close_after_target_sql_without_publis
         assert!(ch_db::get_message(ingest.db().conn(), ch_db::conversation_rowid(ingest.db().conn(), "acc", "c1").unwrap().unwrap(), &mid(1)).unwrap().is_some());
     }
     fixture.core.shutdown().await;
+}
+
+fn numeric_message(id:usize)->Message {let mut m=message("c1",id);m.id=id.to_string();m}
+fn seed_numeric(fixture:&Fixture) {
+    let event=Event::from_params("messages.upsert",json!({"account_id":"acc","messages":[numeric_message(1),numeric_message(2),numeric_message(5)]})).unwrap().unwrap();
+    fixture.lock().unwrap().apply("fake",event).unwrap();
+}
+fn synthetic_clear(fixture:&Fixture,boundary:i32) {
+    let ingest=fixture.lock().unwrap();let conn=ingest.db().conn();let c=ch_db::conversation_rowid(conn,"acc","c1").unwrap().unwrap();
+    let original=ch_db::history_generation(conn,c).unwrap();let tx=ingest.db().transaction().unwrap();ch_db::clear_history_in_transaction(&tx,&original,boundary).unwrap();tx.commit().unwrap();
+}
+struct HeldClearPage {entered:tokio::sync::Notify,release:tokio::sync::Notify,calls:std::sync::atomic::AtomicUsize}
+#[async_trait]
+impl PluginApi for HeldClearPage {
+    fn capabilities(&self,_:&str)->Option<Arc<Capabilities>> {
+        let mut caps=Capabilities::new();caps.enable("history.fill_gap");caps.enable("history.jump_to_date");Some(Arc::new(caps))
+    }
+    async fn call(&self,_:&str,method:&str,_:Value)->Result<Value,HostError> {
+        if self.calls.fetch_add(1,std::sync::atomic::Ordering::SeqCst)==0 {self.entered.notify_one();self.release.notified().await;}
+        Ok(if method=="history.around" {json!({"messages":[numeric_message(1),numeric_message(9)],"older_cursor":"remote-older","newer_cursor":"remote-newer"})}
+            else {json!({"messages":[numeric_message(1),numeric_message(9)],"next_cursor":"remote-cursor"})})
+    }
+}
+
+#[tokio::test]
+async fn clear_generation_rejects_delayed_recent_around_and_gap_pages_in_actual_original_writer() {
+    for mode in ["recent","around","gap"] {
+        let fixture=shared_ingest().await;seed_numeric(&fixture);
+        let gap={let ingest=fixture.lock().unwrap();let c=ch_db::conversation_rowid(ingest.db().conn(),"acc","c1").unwrap().unwrap();
+            ch_db::insert_history_gap(ingest.db().conn(),&ch_db::HistoryGapRow {conversation_id:c,after_message_id:"2".into(),before_message_id:Some("5".into()),cursor:Some("fill:original-gap".into()),..Default::default()}).unwrap()};
+        let api=Arc::new(HeldClearPage {entered:Default::default(),release:Default::default(),calls:Default::default()});let history=History::new(&fixture.core,api.clone(),cfg(10));
+        let caller={let history=history.clone();tokio::spawn(async move {
+            match mode {
+                "recent"=>history.refresh(&chat(),10).await.map(|_|()),
+                "gap"=>history.fill_gap(&chat(),gap).await.map(|_|()),
+                _=>{let captured=history.ctx(&chat()).await?;let ctx=history.serial(&captured,&chat()).await?;
+                    history.around_inner(&ctx,&chat(),at(3),super::Hole::Bottom(None)).await},
+            }
+        })};
+        api.entered.notified().await;synthetic_clear(&fixture,2);api.release.notify_one();
+        assert!(caller.await.unwrap().is_err(),"{mode} adopted an older generation");
+        {let ingest=fixture.lock().unwrap();let c=ch_db::conversation_rowid(ingest.db().conn(),"acc","c1").unwrap().unwrap();
+            assert!(ch_db::get_message(ingest.db().conn(),c,"1").unwrap().is_none());assert!(ch_db::get_message(ingest.db().conn(),c,"9").unwrap().is_none());
+            assert!(ch_db::get_message(ingest.db().conn(),c,"5").unwrap().is_some());assert!(ch_db::get_history_state(ingest.db().conn(),c,"").unwrap().is_none());
+            assert!(ch_db::list_history_gaps(ingest.db().conn(),c,"").unwrap().is_empty());}
+        let current=history.open(&chat(),10).await.unwrap();assert_eq!(current.history_generation().unwrap().generation,1);assert_eq!(current.message_ids(),vec!["5"]);
+        let fresh=history.refresh(&chat(),10).await.unwrap();assert!(fresh.message_ids().contains(&"9"));assert!(!fresh.message_ids().contains(&"1"));
+    }
+}
+
+#[tokio::test]
+async fn stale_page_generation_vetoes_search_media_and_cached_projection_after_clear() {
+    let fixture=shared_ingest().await;seed_numeric(&fixture);let history=History::new(&fixture.core,Platform::new(0,&[]),cfg(10));
+    let old=history.open(&chat(),10).await.unwrap();let epoch=old.history_generation().unwrap().clone();let owner=old.owner_observation().unwrap().clone();
+    let search=crate::search::search(fixture.lock().unwrap().db().conn(),&crate::search::SearchRequest {query:"message".into(),..Default::default()}).unwrap();
+    assert!(search.generations.contains(&epoch));synthetic_clear(&fixture,2);
+    let lease=history.projection_lease(&owner).await.unwrap();
+    {let ingest=fixture.lock().unwrap();assert!(lease.check_generation(ingest.db().conn(),&epoch).is_err());
+        for original in &search.generations {assert!(ch_db::check_history_generation(ingest.db().conn(),original).is_err());}}
+    assert!(history.open_cached_message_owned(&chat(),"1",10,&owner).await.is_err());
+    let current=history.open_cached_message_owned(&chat(),"5",10,&owner).await.unwrap();assert_eq!(current.history_generation().unwrap().generation,1);
+}
+
+#[tokio::test]
+async fn dropped_original_history_caller_retains_actual_writer_and_serial_until_clear_can_linearize() {
+    let fixture=shared_ingest().await;seed_numeric(&fixture);let history=History::new(&fixture.core,Platform::new(0,&[]),cfg(10));
+    let captured=history.ctx(&chat()).await.unwrap();let check_ctx=captured.clone();let generation=captured.generation.clone();
+    let (entered_tx,entered_rx)=tokio::sync::oneshot::channel();let (release_tx,release_rx)=std::sync::mpsc::sync_channel(1);
+    let caller={let history=history.clone();tokio::spawn(async move {
+        let ctx=history.serial(&captured,&chat()).await?;
+        history.work(&ctx,move|_,ingest,owner,stop| {
+            ingest.apply_history_page_owned("fake","acc","c1",None,&[numeric_message(9)],Some(Some("owned-cursor")),owner,stop,generation.as_ref(),move|conn,conv,now| {
+                ch_db::insert_history_gap(conn,&ch_db::HistoryGapRow {conversation_id:conv,after_message_id:"5".into(),before_message_id:Some("9".into()),created_at:now,..Default::default()})?;
+                let _=entered_tx.send(());release_rx.recv().unwrap();Ok(())
+            })?;Ok::<_,HistoryError>(())
+        }).await
+    })};
+    entered_rx.await.unwrap();caller.abort();assert!(caller.await.unwrap_err().is_cancelled());
+    let clear={let sink=fixture.core.ingest().clone();tokio::spawn(async move {
+        sink.with_ingest(|ingest| {
+            let conn=ingest.db().conn();let c=ch_db::conversation_rowid(conn,"acc","c1").unwrap().unwrap();let epoch=ch_db::history_generation(conn,c).unwrap();
+            let tx=ingest.db().transaction().unwrap();ch_db::clear_history_in_transaction(&tx,&epoch,10).unwrap();tx.commit().unwrap();
+        }).await.unwrap();
+    })};
+    tokio::task::yield_now().await;assert!(!clear.is_finished());
+    assert!(history.chat_lock(&check_ctx,&chat()).try_lock().is_err());
+    release_tx.send(()).unwrap();clear.await.unwrap();history.drain().await;
+    {let ingest=fixture.lock().unwrap();let c=ch_db::conversation_rowid(ingest.db().conn(),"acc","c1").unwrap().unwrap();
+        assert_eq!(ch_db::history_generation(ingest.db().conn(),c).unwrap().generation,1);assert!(ch_db::get_message(ingest.db().conn(),c,"9").unwrap().is_none());
+        assert!(ch_db::get_history_state(ingest.db().conn(),c,"").unwrap().is_none());assert!(ch_db::list_history_gaps(ingest.db().conn(),c,"").unwrap().is_empty());}
 }

@@ -129,3 +129,18 @@ omission retains the protocol defaults rather than prior snapshot values. Existi
 No dynamic Telegram predicate, inferred chat counter/state, cleanup or new membership
 writer is implemented by this foundation. Upgrade/version advancement is one real
 SQLite transaction; failed ALTER or ingest leaves the earlier data/version intact.
+
+## Schema 16: acknowledged ordinary history boundary
+
+`conversation_clear_state` owns one nonreusable AUTOINCREMENT incarnation per
+conversation row, a monotone signed32 canonical ID watermark, and its local
+History generation. Conversation deletion cascades this state; an equal
+replacement receives a fresh incarnation and no watermark. A sealed original
+Host ACK is required by Core before calling the transaction-only storage helper.
+The helper hard-deletes covered ordinary rows through existing cascade/FTS and
+managed reference clocks, and clears all prior History cursors and gaps in the
+same transaction. Core derives its preview from survivors before committing.
+Scheduled/local records, retained send evidence, media files and downloaded bytes
+remain. Shared ingress suppresses covered observations before derived writes;
+SQL triggers also reject direct ordinary inserts/rekeys behind the watermark.
+Old History work compares its captured generation inside its actual writer.

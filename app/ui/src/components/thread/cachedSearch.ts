@@ -148,7 +148,7 @@ export function watchCachedSearch(client: CoreClient, scope: ThreadKey, session:
       const unsubscribe = await client.subscribe(change => {
         if (!disposed && (change.kind === "reset" || change.kind === "inventory" || change.kind === "storageUnavailable"
           || change.kind === "account" && change.accountId === scope.accountId
-          || change.kind === "topics" && change.accountId === scope.accountId && change.chatId === scope.chatId)) {
+          || (change.kind === "topics" || change.kind === "historyClear") && change.accountId === scope.accountId && change.chatId === scope.chatId)) {
           session.invalidate(); changed();
         }
       });

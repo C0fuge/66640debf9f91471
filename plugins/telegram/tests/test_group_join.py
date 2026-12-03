@@ -42,7 +42,7 @@ def test_original_peek_full_one_import_wrapped_rich_ack_and_new_confirmation(com
         h = await Harness.create()
         n = h.native
         n.combined = combined
-        assert h.plugin.manifest.api_version == h.plugin.api_version == "1.10.0"
+        assert h.plugin.manifest.api_version == h.plugin.api_version == "1.11.0"
         assert wire.pinned() and group_photo_upload.supported(h.plugin)
         params = {"account_id": h.account.id, "link": link}
         view = (await h.call(params=params))["result"]

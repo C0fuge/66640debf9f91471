@@ -28,7 +28,9 @@ async fn actual_pre_frame_sql_refusal_sends_no_frame_and_keeps_plugin_healthy() 
         if changed=="chat" {core.ingest().with_ingest(|ing|ing.db().conn().execute("UPDATE conversation SET created_at=created_at+1 WHERE chat_id='chat'",[])).await.unwrap().unwrap();}
         if changed=="expiry" {Arc::get_mut(&mut a).expect("only grant authority retained here").expires=Instant::now()-Duration::from_secs(1);}
         if changed=="run" {a.run.cancel();}
-        let binding=core.accounts().storage_binding_for_observation(&owner).await.unwrap();let published=Arc::new(AtomicBool::new(false));let permit=StickerFramePermit {core:core.clone(),authority:a,row,published:published.clone(),_binding:binding};
+        let binding=core.accounts().storage_binding_for_observation(&owner).await.unwrap();let published=Arc::new(AtomicBool::new(false));
+        let send=core.ingest().with_ingest(|i|i.ordinary_send_fence().send("owner","chat").unwrap()).await.unwrap();
+        let permit=StickerFramePermit {core:core.clone(),authority:a,row,published:published.clone(),_binding:binding,_send:Arc::new(send)};
         let result=core.host().call_sticker_once(permit,CancellationToken::new()).await;assert!(result.is_err());assert!(!published.load(Ordering::SeqCst));assert!(core.host().plugin_state("sticker_send_fixture").is_some_and(|s|s.is_running()));let value:Value=core.host().call("sticker_send_fixture","messages.fetch_recent",&json!({"account_id":"owner","chat_id":"probe","limit":1})).await.unwrap();assert_eq!(value,json!({"messages":[]}));assert!(!std::fs::read_to_string(temp.path().join("trace.jsonl")).unwrap_or_default().contains("stickers.send"));core.shutdown().await;
     }
 }

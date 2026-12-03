@@ -94,8 +94,11 @@ async fn expire_proofs(service:std::sync::Weak<Service>,core:Arc<Core>,mut chang
             let mut state=current.state();
             state.invite.retain(|_,proof|proof.retained()&&proof.original.live(&core).is_ok());
             state.join_reviews.retain(|_,proof|proof.live(&core));
-            if state.closed||(state.invite.is_empty()&&state.join_reviews.is_empty()) {state.invite_cleaner=false;return;}
-            let watches:Vec<_>=state.join_reviews.values().map(|proof|proof.cleanup_watch()).collect();
+            #[cfg(target_os="linux")] if core.storage_failed() {state.invalidate_clear(None);}
+            #[cfg(target_os="linux")] let clear=state.clear_cleanup();
+            #[cfg(not(target_os="linux"))] let clear:Vec<(Instant,Vec<CancellationToken>)>=Vec::new();
+            if state.closed||(state.invite.is_empty()&&state.join_reviews.is_empty()&&clear.is_empty()) {state.invite_cleaner=false;return;}
+            let watches:Vec<_>=state.join_reviews.values().map(|proof| {let (deadline,tokens)=proof.cleanup_watch();(deadline,tokens.to_vec())}).chain(clear).collect();
             let expires=state.invite.values().map(|proof|proof.expires).chain(watches.iter().map(|(expires,_)|*expires)).min().expect("nonempty secret proofs");
             let revocations:futures_util::stream::FuturesUnordered<_>=watches.into_iter().flat_map(|(_,tokens)|tokens).map(|token|token.cancelled_owned()).collect();
             (expires,revocations)

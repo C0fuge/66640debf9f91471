@@ -70,6 +70,6 @@ test("pack original clip predicate is revoked by query A→B→A and management 
 test("native adapter reuses raw binary media command after one narrow read; read transport loss has no outcomeUnknown",async()=>{
   const calls:unknown[]=[],native=createNativeClient(async(command,args)=>{calls.push({command,args});return command==="cached_media_bytes"?new Uint8Array(5):{ok:true,value:descriptor()};}),request={accountId,stickerId:row.stickerId,clipContext:"clip-only"};
   const result=await native.openStickerClip(request),owned=await native.cachedMediaSource(result);assert.equal(validMediaResource(owned,result),true);owned.dispose();
-  assert.deepEqual(calls,[{command:"core_request",args:{request:{method:"openStickerClip",params:request}}},{command:"cached_media_bytes",args:{sessionId:result.sessionId,expectedMime:"video/webm",expectedLength:"5"}}]);
+  assert.deepEqual(calls,[{command:"core_request",args:{raw:JSON.stringify({method:"openStickerClip",params:request})}},{command:"cached_media_bytes",args:{sessionId:result.sessionId,expectedMime:"video/webm",expectedLength:"5"}}]);
   const lost=createNativeClient(async()=>{throw Error("private");});await assert.rejects(lost.openStickerClip(request),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);
 });

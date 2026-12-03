@@ -75,6 +75,7 @@ impl Ingest {
         account_id: &str,
         echo: &LocalEcho,
     ) -> Result<(Applied, i64)> {
+        let _send=self.ordinary_send_fence().send(account_id,&echo.chat_id)?;
         let now = now_millis();
         let mut out = Applied::new(account_id, "local.echo");
         self.require_account(conn, account_id)?;
@@ -135,6 +136,13 @@ impl Ingest {
                     // Validate the actual observation before a requested local
                     // echo can be rekeyed/merged, or a foreign stub can be made.
                     return Err(ch_db::Error::Invalid("send result did not confirm the retained reply".into()).into());
+                }
+                if let Some(first)=messages.first()
+                    && let Some(conv)=ch_db::conversation_rowid(conn,account_id,&first.chat_id)?
+                    && ch_db::history_message_suppressed(conn,conv,&first.id,first.is_scheduled==Some(true))? {
+                    self.upsert_messages(conn,plugin_id,account_id,messages,now,out)?;
+                    out.ignore("sent observation precedes acknowledged history boundary");
+                    return Ok(());
                 }
                 if let (Some(cid), Some(first)) = (client_id, messages.first()) {
                     let (conv_id, _) =
@@ -488,7 +496,7 @@ impl Ingest {
         older_cursor: Option<Option<&str>>,
         finish: impl FnOnce(&Connection, i64, Millis) -> Result<T>,
     ) -> Result<(Applied, T)> {
-        self.apply_history_page_inner(plugin_id, account_id, chat_id, topic_id, messages, older_cursor, None, None, finish)
+        self.apply_history_page_inner(plugin_id, account_id, chat_id, topic_id, messages, older_cursor, None, None, None, finish)
     }
 
     /// History owns the exact fresh Accounts binding through this transaction.
@@ -499,10 +507,11 @@ impl Ingest {
         messages: &[Message], older_cursor: Option<Option<&str>>,
         owner: &crate::runtime::AccountStorageObservation,
         stop: &tokio_util::sync::CancellationToken,
+        generation: Option<&ch_db::HistoryGeneration>,
         finish: impl FnOnce(&Connection, i64, Millis) -> Result<T>,
     ) -> Result<(Applied, T)> {
         self.apply_history_page_inner(plugin_id, account_id, chat_id, topic_id, messages, older_cursor,
-            Some(owner), Some(stop), finish)
+            Some(owner), Some(stop), generation, finish)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -511,12 +520,20 @@ impl Ingest {
         messages: &[Message], older_cursor: Option<Option<&str>>,
         owner: Option<&crate::runtime::AccountStorageObservation>,
         stop: Option<&tokio_util::sync::CancellationToken>,
+        generation: Option<&ch_db::HistoryGeneration>,
         finish: impl FnOnce(&Connection, i64, Millis) -> Result<T>,
     ) -> Result<(Applied, T)> {
         self.local_tx(account_id, "local.history_page", |conn, out, now| {
             check_history_authority(conn, owner, stop)?;
+            if let Some(generation)=generation {ch_db::check_history_generation(conn,generation)?;}
             self.check_account(conn, plugin_id, account_id)?;
             let existing_conv = ch_db::conversation_rowid(conn, account_id, chat_id)?;
+            if let Some(conv)=existing_conv {
+                let state=ch_db::history_generation(conn,conv)?;
+                if generation.is_none() && state.generation>0 {
+                    return Err(ch_db::Error::Invalid("history page requires its original admitted generation".into()).into());
+                }
+            }
             // Validate the ENTIRE effective page before any write. Missing topic ids keep
             // known state; new/unknown ids may inherit the requested topic context.
             let mut validated = Vec::with_capacity(messages.len());
@@ -556,6 +573,7 @@ impl Ingest {
                 ..Default::default()
             });
             for m in messages {
+                if ch_db::history_message_suppressed(conn,conv_id,&m.id,m.is_scheduled==Some(true))? {continue;}
                 let at = ch_db::ts_to_millis(m.sent_at);
                 if h.oldest_sent_at.is_none_or(|o| at < o) {
                     h.oldest_sent_at = Some(at);
@@ -575,6 +593,7 @@ impl Ingest {
             ch_db::set_history_state(conn, &h)?;
             let value = finish(conn, conv_id, now)?;
             check_history_authority(conn, owner, stop)?;
+            if let Some(generation)=generation {ch_db::check_history_generation(conn,generation)?;}
             Ok(value)
         })
     }

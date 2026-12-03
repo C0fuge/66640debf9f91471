@@ -224,6 +224,7 @@ impl Outbox {
         let outbox = self.clone();
         let result = runtime.block_on(sources.proofs().with_transaction(move |full| {
             let tx = full.transaction();
+            let _send=full.ingest().ordinary_send_fence().send(&owner.account_id,request.chat_id())?;
             // ALL managed reads and returned receipts use this explicit FULL tx.
             // Original owner generation is identity, never a replaceable row timestamp;
             // fresh posting/run/bytes checks still follow the exact retained lookup.

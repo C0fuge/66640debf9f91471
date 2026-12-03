@@ -1,4 +1,4 @@
-//! Types generated once from `schemas/capabilities.json` (API v1.10.0). The schemas are the contract; the
+//! Types generated once from `schemas/capabilities.json` (API v1.11.0). The schemas are the contract; the
 //! tests in `tests/` keep these types in step with them. `str_enum!` enums keep unknown values
 //! as `Unknown(String)` (spec §18).
 #![allow(clippy::struct_excessive_bools, missing_docs, unused_imports)]
@@ -85,6 +85,9 @@ pub struct ChatClearParams {
     /// Whether clearing for everyone is possible. Default: false.
     #[serde(default)]
     pub revoke: bool,
+    /// Optional API1.11 reviewed profile. Absence preserves old advertisement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_profile: Option<i64>,
 }
 
 /// auto_delete / group.slow_mode: the values (seconds) the platform accepts; 0 = off.

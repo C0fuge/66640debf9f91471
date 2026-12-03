@@ -964,6 +964,7 @@ impl Outbox {
         request: &OutboxRequest,
         sender: Option<&EchoSender>,
     ) -> Result<(Option<Applied>, OutboxItem)> {
+        let _send=ingest.ordinary_send_fence().send(account_id,request.chat_id())?;
         self.insert_with_echo_in(tx, account_id, client_id, request, sender,
             |echo| Ok(ingest.apply_local_echo_in(tx, account_id, echo)?))
     }
@@ -1054,6 +1055,7 @@ impl Outbox {
     pub fn retry(&self, id: i64) -> Result<OutboxItem> {
         let g = self.inner.ingest();
         let row = Inner::row_in(&g, id)?;
+        let _send=g.ordinary_send_fence().send(&row.account_id,&row.chat_id)?;
         if managed_row(g.db().conn(), &row)? { return Err(OutboxError::ManagedUnavailable); }
         let state = OutboxState::parse(&row.state).unwrap_or(OutboxState::Failed);
         if state != OutboxState::Failed {

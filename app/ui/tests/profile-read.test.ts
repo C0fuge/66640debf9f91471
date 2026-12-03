@@ -51,7 +51,7 @@ test("sender selection retains original history authority and permits actual top
 });
 test("both native profile operations are typed reads with exact scope and opaque history selection",async()=>{
   const requests:unknown[]=[];
-  const client=createNativeClient(async(_,args)=>{requests.push(args.request);return {ok:true,value:view()};});
+  const client=createNativeClient(async(_,args)=>{requests.push(JSON.parse(args.raw as string));return {ok:true,value:view()};});
   await client.getOwnProfile({accountId:thread.accountId});
   const selection={messageId:"native",rowKey:"1",ownerContext:owner};
   await client.getSenderProfile({thread,selection});

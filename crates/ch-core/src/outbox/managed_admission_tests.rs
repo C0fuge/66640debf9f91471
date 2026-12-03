@@ -21,6 +21,9 @@ impl Fixture {
         Self::setup(start,mode,true).await
     }
     async fn setup(start:bool,mode:Option<&str>,publish:bool)->Self {
+        Self::setup_scoped(start,mode,publish,Some("topic")).await
+    }
+    async fn setup_scoped(start:bool,mode:Option<&str>,publish:bool,topic:Option<&str>)->Self {
         let temp = tempfile::tempdir().unwrap();
         let plugin = temp.path().join("plugins/fixture");
         std::fs::create_dir_all(&plugin).unwrap();
@@ -46,9 +49,9 @@ impl Fixture {
             account_id:"owner".into(), chat_id:"chat".into(),kind:"group".into(),can_post:Some(true),
             ..Default::default()
         }).unwrap();
-        ch_db::insert_topic(db.conn(), &ch_db::TopicRow {
-            conversation_id:conversation,topic_id:"topic".into(),title:"Topic".into(),..Default::default()
-        }).unwrap();
+        if let Some(topic)=topic {ch_db::insert_topic(db.conn(), &ch_db::TopicRow {
+            conversation_id:conversation,topic_id:topic.into(),title:"Topic".into(),..Default::default()
+        }).unwrap();}
         let client=if publish {
             // Create the account namespace through the real Host directory
             // service. The exclusive publisher must not invent a missing owner root.
@@ -57,7 +60,7 @@ impl Fixture {
             let binding=core.accounts().storage_binding_for("owner").await.unwrap();
             core.stage_publisher().copy(binding,crate::managed_stage::CopyDescription {
                 stage_id:STAGE.into(),scope:Scope {account:"owner".into(),plugin:"fixture".into(),
-                    account_created:owner.created_at,chat:"chat".into(),topic:Some("topic".into())},
+                    account_created:owner.created_at,chat:"chat".into(),topic:topic.map(str::to_owned)},
                 created:1,name:"original.bin".into(),size:15,limit:1024,
             },memory_copy(b"synthetic bytes"),|_|Ok(())).await.unwrap().client_id
         } else {String::new()};

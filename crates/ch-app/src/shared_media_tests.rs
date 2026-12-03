@@ -230,3 +230,10 @@ async fn shutdown_waits_for_native_media_reply_even_when_cancel_is_ignored() {
     assert!(!closing.is_finished());assert!(!request.is_finished());assert_eq!(app.pinned.slots.available_permits(),JOBS as usize-1);
     release(&app,&thread).await;assert_eq!(request.await.unwrap()["ok"],false);closing.await.unwrap();assert_eq!(app.pinned.slots.available_permits(),JOBS as usize);
 }
+
+#[tokio::test(flavor="multi_thread",worker_threads=4)]
+async fn held_shared_media_snapshot_is_rejected_after_clear_generation_before_preview_adoption() {
+    let (_root,app,thread)=fixture("good").await;let gate=checkpoint(&app,"media_projected");let request=pending(app.clone(),thread.clone());gate.reached().await;
+    let scope=thread.clone();app.core.ingest().with_ingest(move|ingest| {let chat=ch_db::get_conversation(ingest.db().conn(),&scope.account_id,&scope.chat_id).unwrap().unwrap();ingest.db().conn().execute("UPDATE conversation_clear_state SET generation=generation+1 WHERE conversation_id=?1",[chat.id]).unwrap();}).await.unwrap();
+    gate.release();assert_eq!(request.await.unwrap()["ok"],false);clear_checkpoint(&app);assert_eq!(list(&app,&thread).await["ok"],true);app.shutdown().await;
+}

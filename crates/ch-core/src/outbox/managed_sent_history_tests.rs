@@ -79,3 +79,28 @@ async fn actual_native_delivery_history_preserves_timestamps_when_wall_time_move
  f.core.open_db().unwrap().conn().execute("DELETE FROM outbox WHERE id=?1",[item.id]).unwrap();
  assert_eq!(f.outbox.get_by_client_id(&f.client).unwrap(),Some(sent));f.close().await;
 }
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn acknowledged_canonical_clear_retains_genuine_managed_delivery_history_and_blocks_late_echo_reconciliation() {
+    let f=Fixture::setup_scoped(true,Some("canonical-success"),true,None).await;
+    let item=f.outbox.enqueue_managed_file_checked(f.claim().await).await.unwrap();f.outbox.start().unwrap();
+    wait_native_state(&f,item.id,OutboxState::Sent).await;native_observation_tests::observed(&f).await;
+    f.outbox.shutdown().await;
+    let original=f.outbox.get_by_client_id(&f.client).unwrap().unwrap();assert_eq!(original.result_message_ids,Some(vec!["42".into()]));
+    let bytes=std::fs::read(f.stage().join("bytes")).unwrap();let wire=std::fs::read(f.temp.path().join("wire")).unwrap();
+    let client=f.client.clone();
+    f.core.ingest().with_ingest(move|ingest| {
+        let conn=ingest.db().conn();let c=ch_db::conversation_rowid(conn,"owner","chat").unwrap().unwrap();let generation=ch_db::history_generation(conn,c).unwrap();
+        let tx=ingest.db().transaction().unwrap();ch_db::clear_history_in_transaction(&tx,&generation,42).unwrap();tx.commit().unwrap();
+        let stale=serde_json::from_value::<ch_protocol::dto::Message>(serde_json::json!({"id":"42","chat_id":"chat","direction":"out","sent_at":"2023-11-14T22:13:20.000Z","text":"late managed delivery","ext":{"fixture":{"client_id":client}}})).unwrap();
+        ingest.apply_sent("fixture","owner",Some(&client),std::slice::from_ref(&stale)).unwrap();
+        let event=ch_protocol::Event::from_params("messages.upsert",serde_json::json!({"account_id":"owner","messages":[stale]})).unwrap().unwrap();ingest.apply("fixture",event).unwrap();
+        assert!(ch_db::get_message(conn,c,"42").unwrap().is_none());
+    }).await.unwrap();
+    assert_eq!(f.count("managed_sent_receipt"),1);assert_eq!(f.count("managed_source"),1);assert_eq!(f.count("managed_dispatch"),1);
+    // Active FK projection can be released; immutable delivery evidence remains.
+    f.core.open_db().unwrap().conn().execute("DELETE FROM outbox WHERE id=?1",[item.id]).unwrap();
+    assert_eq!(f.outbox.get_by_client_id(&f.client).unwrap(),Some(original));assert_eq!(f.count("message"),0);
+    assert_eq!(std::fs::read(f.stage().join("bytes")).unwrap(),bytes);assert_eq!(std::fs::read(f.temp.path().join("wire")).unwrap(),wire);
+    f.close().await;
+}

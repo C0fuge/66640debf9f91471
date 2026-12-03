@@ -45,11 +45,18 @@
         "account_id": { "$ref": "../common.json#/$defs/AccountId" },
         "chat_id": { "$ref": "../common.json#/$defs/Id" },
         "revoke": { "type": ["boolean", "null"] },
-        "topic_id": { "anyOf": [ { "$ref": "../common.json#/$defs/Id" }, { "type": "null" } ] }
+        "topic_id": { "anyOf": [ { "$ref": "../common.json#/$defs/Id" }, { "type": "null" } ] },
+        "review": { "anyOf": [ { "$ref": "../clear_history.json#/$defs/ClearHistoryReview" }, { "type": "null" } ] }
       },
       "additionalProperties": true
     },
-    "chats.clear_history.result": { "$ref": "../common.json#/$defs/Empty" },
+    "chats.clear_history.result": {
+      "type": "object",
+      "properties": {
+        "clear_history": { "anyOf": [ { "$ref": "../clear_history.json#/$defs/ClearHistoryAck" }, { "type": "null" } ] }
+      },
+      "additionalProperties": true
+    },
     "chats.leave.params": {
       "type": "object",
       "required": ["account_id", "chat_id"],

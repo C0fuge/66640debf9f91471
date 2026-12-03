@@ -114,7 +114,7 @@ export function watchFolders(client:CoreClient,accountId:string,session:ReturnTy
   const unwatch=folderWork(client).subscribe(id=>{if(!disposed&&id===accountId){changed();pump();}}),unstate=session.subscribe(()=>{if(!disposed){changed();pump();}});
   void(async()=>{try{const unsubscribe=await client.subscribe(change=>{
     if(disposed)return;if(change.kind==="folders"&&change.accountId===accountId)session.folderChanged();
-    else if(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===accountId)session.invalidate();
+    else if(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||(change.kind==="account"||change.kind==="historyClear")&&change.accountId===accountId)session.invalidate();
   });if(disposed){unsubscribe();return;}stop=unsubscribe;watching=true;changed();pump();}
   catch{if(!disposed){failed=true;watching=false;session.invalidate();changed();}}})();
   return {snapshot:()=>({watching,failed}),pump,

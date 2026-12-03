@@ -18,6 +18,10 @@ ERROR = re.compile(r"(?:^|\s)(?:error(?: TS\d+|\[E\d+\])?:|FAILED\s|E\s{3}|threa
 SUMMARY = re.compile(r"(?:test result:|^# (?:tests|pass|fail) |\d+ passed(?:,| in )|passed Chromium|passed$)")
 MAX_LOG = 16 * 1024 * 1024
 MAX_ARCHIVE = 256 * 1024 * 1024
+NATIVE_HOST_BOUNDARY_MARKER = (
+    "CH_NATIVE_HOST_BOUNDARY_V1: PASS test="
+    "native_sdk_unmarked_send_errors_feed_real_host_reader_and_block_core_until_owned_drain"
+    " passed=1 failed=0 ignored=0")
 
 
 def gh(*args: str, output=None):
@@ -35,6 +39,8 @@ def clean(text: str) -> str:
 def evidence(text: str) -> dict:
     lines = clean(text).splitlines()
     summaries = [line.strip()[:220] for line in lines if SUMMARY.search(line)]
+    if NATIVE_HOST_BOUNDARY_MARKER in lines:
+        summaries.insert(0, NATIVE_HOST_BOUNDARY_MARKER)
     # Node's object dumps contain ordinary `error: null` fields. Preserve the
     # assertion and callsite before those fields can consume the excerpt budget.
     assertions = [i for i, line in enumerate(lines) if line.startswith("AssertionError")]
@@ -98,6 +104,8 @@ def inspect_artifact(path: Path, kind: str) -> dict:
                 continue
             text = archive.read(item).decode("utf-8", errors="replace")
             result["logs"][name] = evidence(text)
+            if name == "rust.log" and clean(text).splitlines().count(NATIVE_HOST_BOUNDARY_MARKER) != 1:
+                result["errors"].append("Missing or ambiguous actual Native SDK -> Host boundary evidence")
             if name.endswith(".txt") and not text.strip().endswith(": success"):
                 result["errors"].append("Unsuccessful " + name)
         if kind == "rust":

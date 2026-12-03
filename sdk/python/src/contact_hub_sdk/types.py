@@ -67,6 +67,13 @@ __all__ = [
     'ChatsSetFlagsResult',
     'ChatsSyncParams',
     'ChatsSyncResult',
+    'ClearHistoryAck',
+    'ClearHistoryCapabilityParams',
+    'ClearHistoryMetadata',
+    'ClearHistoryProfileParams',
+    'ClearHistoryProfileResult',
+    'ClearHistoryReadParams',
+    'ClearHistoryReview',
     'Contact',
     'ContactCard',
     'ContactsCommonChatsParams',
@@ -696,6 +703,101 @@ class FileKind(StrEnum):
     PHOTO = 'photo'
     VIDEO = 'video'
     DOCUMENT = 'document'
+
+
+@dataclass(kw_only=True, slots=True)
+class ClearHistoryReview:
+    """ClearHistoryReview (clear_history.json)."""
+
+    __wire_strict__ = True
+
+    __wire_clear_history__ = True
+
+    proof_id: str
+    read_id: int
+    boundary_id: str
+
+
+@dataclass(kw_only=True, slots=True)
+class ClearHistoryAck:
+    """ClearHistoryAck (clear_history.json)."""
+
+    __wire_strict__ = True
+
+    __wire_clear_history__ = True
+
+    version: Literal[1]
+    proof_id: str
+    read_id: int
+    boundary_id: str
+
+
+@dataclass(kw_only=True, slots=True)
+class ClearHistoryProfileParams:
+    """ClearHistoryProfileParams (clear_history.json)."""
+
+    __wire_strict__ = True
+
+    __wire_clear_history__ = True
+
+    account_id: str
+    chat_id: str
+    revoke: Literal[False]
+    topic_id: Literal[None] | None = field(metadata={"wire_null": True})
+    review: ClearHistoryReview
+
+
+@dataclass(kw_only=True, slots=True)
+class ClearHistoryProfileResult:
+    """ClearHistoryProfileResult (clear_history.json)."""
+
+    __wire_strict__ = True
+
+    __wire_clear_history__ = True
+
+    clear_history: ClearHistoryAck
+
+
+@dataclass(kw_only=True, slots=True)
+class ClearHistoryReadParams:
+    """ClearHistoryReadParams (clear_history.json)."""
+
+    __wire_strict__ = True
+
+    __wire_clear_history__ = True
+
+    account_id: str
+    chat_id: str
+    topic_id: Literal[None] | None = field(metadata={"wire_null": True})
+
+
+@dataclass(kw_only=True, slots=True)
+class ClearHistoryMetadata:
+    """ClearHistoryMetadata (clear_history.json)."""
+
+    __wire_strict__ = True
+
+    __wire_clear_history__ = True
+
+    version: Literal[1]
+    can_clear: bool
+    kind: Literal['dm', 'basicGroup'] | None = field(metadata={"wire_null": True})
+    boundary_id: str | None = field(metadata={"wire_null": True})
+    peer_label: str | None = field(metadata={"wire_null": True})
+    proof_id: str | None = field(metadata={"wire_null": True})
+    read_id: int | None = field(metadata={"wire_null": True})
+
+
+@dataclass(kw_only=True, slots=True)
+class ClearHistoryCapabilityParams:
+    """ClearHistoryCapabilityParams (clear_history.json)."""
+
+    __wire_strict__ = True
+
+    __wire_clear_history__ = True
+
+    revoke: Literal[False]
+    review_profile: Literal[1]
 
 
 @dataclass(kw_only=True, slots=True)
@@ -1528,6 +1630,14 @@ class ChatsClearHistoryParams:
     chat_id: str
     revoke: bool | None = None
     topic_id: str | None = None
+    review: ClearHistoryReview | None = None
+
+
+@dataclass(kw_only=True, slots=True)
+class ChatsClearHistoryResult:
+    """chats.clear_history.result (methods/chats.json)."""
+
+    clear_history: ClearHistoryAck | None = None
 
 
 @dataclass(kw_only=True, slots=True)
@@ -3110,7 +3220,6 @@ AuthCancelResult = Empty
 ChatsGetParams = ChatParams
 ChatsSyncResult = Empty
 ChatsSetFlagsResult = Empty
-ChatsClearHistoryResult = Empty
 ChatsLeaveResult = Empty
 ChatsSetAutoDeleteResult = Empty
 ChatsReorderPinnedResult = Empty

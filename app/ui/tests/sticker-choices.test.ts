@@ -70,7 +70,7 @@ test("unknown dominates refusal and malformed write success cannot confirm; no e
     assert.equal(result?.kind,mode==="refused"?"refused":"unknown");assert.doesNotMatch(result!.notice,/private/);}
 });
 test("read adapter remains read-only and exact write transport preserves unknown and false intent",async()=>{
-  const calls:unknown[]=[],client=createNativeClient(async(_,args)=>{calls.push(args.request);return {ok:true,value:null};});await client.listStickerChoices({accountId:account,source:"favorites"});await client.setStickerFavorite(intent(false));
+  const calls:unknown[]=[],client=createNativeClient(async(_,args)=>{calls.push(JSON.parse(args.raw as string));return {ok:true,value:null};});await client.listStickerChoices({accountId:account,source:"favorites"});await client.setStickerFavorite(intent(false));
   assert.deepEqual(calls,[{method:"listStickerChoices",params:{accountId:account,source:"favorites"}},{method:"setStickerFavorite",params:intent(false)}]);
   const lost=createNativeClient(async()=>{throw Error("private");});await assert.rejects(lost.listStickerChoices({accountId:account,source:"recent"}),error=>(error as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);
   await assert.rejects(lost.setStickerFavorite(intent()),error=>(error as {outcomeUnknown?:boolean}).outcomeUnknown===true);

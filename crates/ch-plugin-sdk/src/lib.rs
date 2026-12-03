@@ -1,4 +1,4 @@
-//! Rust SDK for Contact Hub plugins (plugin API v1.10.0, `docs/plugin-api.md`).
+//! Rust SDK for Contact Hub plugins (plugin API v1.11.0, `docs/plugin-api.md`).
 //!
 //! A plugin is a child process speaking NDJSON JSON-RPC 2.0 on stdio. This crate does the
 //! protocol work so the author only writes platform code:
@@ -76,6 +76,17 @@
 //! Serializable DTOs grant no attempt ownership, Native proof, original response
 //! correlation or actual settlement authority. Registry arithmetic is 127 plugin
 //! plus 3 host contracts; cloud/runtime acceptance and consumer work remain pending.
+
+//! API1.11 adds pure `clear_history` syntax helpers and typed optional fields on
+//! existing clear-history params/results and capability parameters. Closed final
+//! profiles validate original proof/read/boundary scalar syntax and compare the
+//! returned tuple before broad result projection; bare Empty is never a profile ACK.
+//! The closed original getter helper and seven-field metadata preserve required nulls.
+//! Ordinary getters and old clear calls retain their broad meanings. Declaration
+//! checks require original major1/minor>=11 versions and the exact reviewed capability.
+//! No serializable DTO or helper grants private proof ownership, expiry, dispatch or
+//! settlement authority. No Native/Host/Core/App/UI activation or database migration
+//! is included.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

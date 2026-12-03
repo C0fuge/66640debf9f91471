@@ -200,11 +200,15 @@ pub struct Page {
     /// else the newest before it; `open_cached_message_owned` always names its exact target.
     pub target: Option<Id>,
     owner: Option<AccountStorageObservation>,
+    generation: Option<ch_db::HistoryGeneration>,
 }
 
 impl Page {
     /// The exact account generation of this snapshot; never a wire field.
     pub fn owner_observation(&self) -> Option<&AccountStorageObservation> { self.owner.as_ref() }
+    /// Original durable chat generation. Consumers discard a page on clear,
+    /// and recheck this token under their actual projection reader lease.
+    pub fn history_generation(&self)->Option<&ch_db::HistoryGeneration> {self.generation.as_ref()}
     /// The messages, oldest first.
     pub fn messages(&self) -> impl Iterator<Item = &MessageRow> {
         self.items.iter().filter_map(|i| match i {
@@ -284,7 +288,8 @@ enum Op {
 }
 
 type Scope = (AccountStorageObservation, ChatKey);
-type Inflight = HashMap<(Scope, Op), Arc<OnceCell<Result<Page>>>>;
+type Inflight = HashMap<(Scope, Option<ch_db::HistoryGeneration>, Op), Arc<OnceCell<Result<Page>>>>;
+type GapErrors=HashMap<(AccountStorageObservation, Option<ch_db::HistoryGeneration>, i64), (u32, Instant)>;
 const DB_JOBS: u32 = 64;
 
 struct Inner {
@@ -300,7 +305,7 @@ struct Inner {
     /// `(account_id, method)` → blocked until.
     flood: Mutex<HashMap<(AccountStorageObservation, String), Instant>>,
     /// gap id → (failures, retry not before).
-    gap_errors: Mutex<HashMap<(AccountStorageObservation, i64), (u32, Instant)>>,
+    gap_errors: Mutex<GapErrors>,
     wake: Notify,
     stop: CancellationToken,
     closed: Mutex<bool>,
@@ -326,6 +331,9 @@ impl std::fmt::Debug for History {
 #[derive(Clone)]
 struct Ctx {
     owner: AccountStorageObservation,
+    chat: ChatKey,
+    generation_captured: bool,
+    generation: Option<ch_db::HistoryGeneration>,
     plugin_id: String,
     caps: Option<Arc<Capabilities>>,
     // Actual blocking DB work retains serialization if its async caller disappears.
@@ -628,7 +636,7 @@ impl History {
         Fut: Future<Output = Result<Page>>,
     {
         self.active(ctx)?;
-        let key = ((ctx.owner.clone(), ck.clone()), op);
+        let key = ((ctx.owner.clone(), ck.clone()), ctx.generation.clone(), op);
         let cell = lock(&self.0.inflight)
             .entry(key.clone())
             .or_default()
@@ -767,6 +775,7 @@ impl History {
                 more_newer: before.is_some(),
                 target: None,
                 owner: None,
+                generation: Some(ch_db::history_generation(conn,conv)?),
             },
             full,
             reached_start,
@@ -811,6 +820,7 @@ impl History {
                 more_newer: has_more || blocking.is_some(),
                 target: None,
                 owner: None,
+                generation: Some(ch_db::history_generation(conn,conv)?),
             },
             full,
             reached_start: false,
@@ -834,6 +844,7 @@ impl History {
             .next()
             .or_else(|| lower.page.messages().last())
             .map(|m| m.message_id.clone());
+        let generation=lower.page.generation.clone().or(upper.page.generation.clone());
         let mut items = lower.page.items;
         items.extend(upper.page.items);
         Ok(Page {
@@ -842,6 +853,7 @@ impl History {
             more_newer: upper.page.more_newer,
             target,
             owner: None,
+            generation,
         })
     }
 
@@ -909,6 +921,7 @@ impl History {
         let fill_mode = ctx.fill_mode();
         let scope = ck.clone();
         let plugin = ctx.plugin_id.clone();
+        let generation=ctx.generation.clone();
         let recorded = self.work(ctx, move |this, ing, owner, stop| {
             let ck = &scope;
             let never_paged = state
@@ -926,7 +939,7 @@ impl History {
                 ck.topic(),
                 &res.messages,
                 older_arg,
-                owner, stop,
+                owner, stop, generation.as_ref(),
                 |conn, conv, now| {
                     let (Some((prior_key, prior_id)), Some(next)) = (&prior, &res.next_cursor)
                     else {
@@ -996,6 +1009,7 @@ impl History {
             .await?;
         let scope = ck.clone();
         let plugin = ctx.plugin_id.clone();
+        let generation=ctx.generation.clone();
         self.work(ctx, move |this, ing, owner, stop| {
             let ck = &scope;
             let (applied, ()) = ing.apply_history_page_owned(
@@ -1005,7 +1019,7 @@ impl History {
                 ck.topic(),
                 &res.messages,
                 Some(res.next_cursor.as_deref()),
-                owner, stop, |_, _, _| Ok(()),
+                owner, stop, generation.as_ref(), |_, _, _| Ok(()),
             )?;
             this.publish(applied);
             Ok(())
@@ -1068,6 +1082,7 @@ impl History {
         };
         let scope = ck.clone();
         let plugin = ctx.plugin_id.clone();
+        let generation=ctx.generation.clone();
         self.work(ctx, move |this, ing, owner, stop| {
             let ck = &scope;
             let (applied, closed) = ing.apply_history_page_owned(
@@ -1077,7 +1092,7 @@ impl History {
                 ck.topic(),
                 &res.messages,
                 None,
-                owner, stop,
+                owner, stop, generation.as_ref(),
                 |conn, conv, now| {
                     // The request awaited plugin I/O. Recheck ownership inside the write
                     // transaction so removal/replacement of a gap cannot target another row.
@@ -1175,6 +1190,7 @@ impl History {
         let fill_mode = ctx.fill_mode();
         let scope = ck.clone();
         let plugin = ctx.plugin_id.clone();
+        let generation=ctx.generation.clone();
         let recorded = self.work(ctx, move |this, ing, owner, stop| {
             let ck = &scope;
             let island_min = res.messages.iter().map(|m| m.sent_at.unix_millis()).min();
@@ -1198,7 +1214,7 @@ impl History {
                 ck.topic(),
                 &res.messages,
                 older_arg,
-                owner, stop,
+                owner, stop, generation.as_ref(),
                 |conn, conv, now| {
                     let current_gap = match &hole {
                         Hole::Gap(g) => Some(
@@ -1365,15 +1381,15 @@ impl History {
         let now = Instant::now();
         let mut earliest: Option<Instant> = None;
         let mut note = |t: Instant| earliest = Some(earliest.map_or(t, |e| e.min(t)));
-        for (gap_id, account_id, chat_id, topic) in gaps {
+        for store::GapCandidate {gap_id,account_id,chat_id,topic_id:topic,generation} in gaps {
             let ck = ChatKey {
                 account_id,
                 chat_id,
                 topic_id: (!topic.is_empty()).then_some(topic),
             };
             let Ok(mut ctx) = self.ctx(&ck).await else { continue };
-            if ctx.caps.is_none() { continue; }
-            let error_key = (ctx.owner.clone(), gap_id);
+            if ctx.caps.is_none() || ctx.generation.as_ref()!=Some(&generation) { continue; }
+            let error_key = (ctx.owner.clone(), ctx.generation.clone(), gap_id);
             if let Some(&(_, until)) = lock(&self.0.gap_errors).get(&error_key)
                 && until > now
             {

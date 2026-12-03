@@ -201,3 +201,10 @@ async fn shutdown_retains_the_actual_rpc_permit_when_the_native_peer_ignores_can
     assert_eq!(request.await.unwrap()["ok"],false);shutting.await.unwrap();
     assert_eq!(app.pinned.slots.available_permits(),JOBS as usize);
 }
+
+#[tokio::test(flavor="multi_thread",worker_threads=4)]
+async fn held_pin_projection_snapshot_cannot_adopt_after_committed_history_generation() {
+    let (_root,app,thread)=fixture("good").await;let gate=checkpoint(&app,"projected");let request=pending(app.clone(),thread.clone());gate.reached().await;
+    let scope=thread.clone();app.core.ingest().with_ingest(move|ingest| {let chat=ch_db::get_conversation(ingest.db().conn(),&scope.account_id,&scope.chat_id).unwrap().unwrap();ingest.db().conn().execute("UPDATE conversation_clear_state SET generation=generation+1 WHERE conversation_id=?1",[chat.id]).unwrap();}).await.unwrap();
+    gate.release();assert_eq!(request.await.unwrap()["ok"],false);clear_checkpoint(&app);assert_eq!(list(&app,&thread).await["ok"],true);app.shutdown().await;
+}

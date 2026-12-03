@@ -40,11 +40,15 @@ impl Service {
         let page:MediaSearchResult=serde_json::from_value(raw).map_err(|_|Failure::Internal)?;
         if page.messages.len()>limit as usize || page.next_cursor.as_ref().is_some_and(|value|value.is_empty() || value.len()>4096) {return Err(Failure::Internal);}
         let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;let scope=thread.clone();
-        let (value,capture)=self.read("media_projection",life,binding,move|db| {
-            target.check(db,&scope)?;let items=previews(&scope,page.messages)?;
+        let lease=self.history.projection_lease(&owner).await?;let generations=vec![target.generation.clone()];
+        let (value,capture)=self.read("media_projection",life.clone(),binding,move|db| {
+            lease.check_generation(db.conn(),&target.generation)?;target.check(db,&scope)?;
+            let items=previews(&scope,filter_cleared(db,target.chat.id,page.messages)?)?;
             let capture=cache_search::preview_rows(db,&scope,&items)?;
-            Ok((json!({"thread":scope,"kind":kind,"query":query,"items":items,"nextCursor":page.next_cursor}),capture))
+            lease.check_generation(db.conn(),&target.generation)?;
+            Ok((json!({"historyGeneration":projection::generation(&target.generation),"thread":scope,"kind":kind,"query":query,"items":items,"nextCursor":page.next_cursor}),capture))
         }).await?;
+        self.validate_history_projection(&owner,generations,life).await?;
         self.issue_preview_context(cache_search::PreviewOrigin {owner,run,caps,capability:"media.search"},&thread,value,capture)
     }
 }

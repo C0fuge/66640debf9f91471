@@ -10,8 +10,13 @@ mod save_dialog;
 mod cached_media;
 
 #[tauri::command]
-async fn core_request(request: Value, app: tauri::State<'_, Arc<App>>) -> Result<Value, ()> {
-    Ok(app.request(request).await)
+async fn core_request(raw:String, app: tauri::State<'_, Arc<App>>) -> Result<Value, ()> {
+    Ok(app.request_raw(raw).await)
+}
+
+#[tauri::command]
+async fn clear_history_request(raw:String,app:tauri::State<'_ ,Arc<App>>)->Result<Value,()> {
+    Ok(app.clear_history_request(raw).await)
 }
 
 fn main() {
@@ -28,9 +33,9 @@ fn main() {
     #[cfg(target_os = "linux")]
     let builder=cached_media::register(builder);
     #[cfg(target_os = "linux")]
-    let builder=builder.invoke_handler(tauri::generate_handler![core_request,cached_media::cached_media_bytes]);
+    let builder=builder.invoke_handler(tauri::generate_handler![core_request,clear_history_request,cached_media::cached_media_bytes]);
     #[cfg(not(target_os = "linux"))]
-    let builder=builder.invoke_handler(tauri::generate_handler![core_request]);
+    let builder=builder.invoke_handler(tauri::generate_handler![core_request,clear_history_request]);
     let app=builder
         .setup(move|tauri_app|{
             let plugins=tauri_app.path().resource_dir()?.join("plugins");

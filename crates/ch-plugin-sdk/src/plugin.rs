@@ -184,18 +184,62 @@ impl PluginBuilder {
         F: Fn(Call<P>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<R, PluginError>> + Send + 'static,
     {
+        let clear_final = name == "chats.clear_history";
+        let clear_read = name == "chats.get";
         let photo_preview = name == "group.preview_photo";
         let create_preview = name == "group.preview_create";
         let join_preview = name == "group.preview_join_by_link";
         let h: Handler = Arc::new(
             move |call: Call<Value>| -> BoxFuture<Result<Value, PluginError>> {
+                let original_review = if clear_final {
+                    call.params.get("review").cloned()
+                } else {
+                    None
+                };
+                let original_read_id = call.id.clone();
                 match call.try_map(|v| serde_json::from_value::<P>(v)) {
                     Err(e) => Box::pin(std::future::ready(Err(params_error(&e)))),
                     Ok(call) => {
                         let fut = f(call);
                         Box::pin(async move {
                             let result = fut.await?;
-                            if join_preview {
+                            if clear_read || clear_final {
+                                let raw = serde_json::to_string(&result)
+                                    .map_err(|_| error::internal("invalid clear result"))?;
+                                if raw == "null" && original_review.is_none() {
+                                    return result_object(result);
+                                }
+                                if let Some(review) = original_review {
+                                    let result =
+                                        ch_protocol::clear_history::decode_profile_result(&raw)
+                                            .map_err(|_| error::internal("invalid clear result"))?;
+                                    let ack = &result.clear_history;
+                                    let actual = serde_json::json!({"proof_id":ack.proof_id,"read_id":ack.read_id,"boundary_id":ack.boundary_id});
+                                    if actual != review {
+                                        return Err(error::internal(
+                                            "original clear tuple mismatch",
+                                        ));
+                                    }
+                                } else if clear_final {
+                                    ch_protocol::clear_history::validate_optional_result(&raw)
+                                        .map_err(|_| {
+                                            error::internal("invalid optional clear result")
+                                        })?;
+                                } else if let Some(metadata) =
+                                    ch_protocol::clear_history::decode_read_result_metadata(&raw)
+                                        .map_err(|_| error::internal("invalid clear metadata"))?
+                                {
+                                    if metadata.can_clear
+                                        && !matches!(original_read_id, ch_protocol::RequestId::Number(n) if Some(n) == metadata.read_id)
+                                    {
+                                        return Err(error::internal(
+                                            "clear metadata read ID mismatch",
+                                        ));
+                                    }
+                                }
+                                serde_json::from_str(&raw)
+                                    .map_err(|_| error::internal("invalid clear result"))
+                            } else if join_preview {
                                 let raw = serde_json::to_string(&result)
                                     .map_err(|_| error::internal("invalid join preview result"))?;
                                 ch_protocol::group_join::decode_preview_result(&raw)
@@ -484,6 +528,10 @@ impl Ctx {
         initialized: &mut bool,
         done: &mut Option<oneshot::Sender<()>>,
     ) {
+        if let Err(failure) = crate::transport::check_clear_profile_frame(frame) {
+            self.reply(failure.id, Err(failure.error));
+            return;
+        }
         if let Err(failure) = crate::transport::check_join_preview_frame(frame) {
             self.reply(failure.id, Err(failure.error));
             return;
@@ -1370,6 +1418,108 @@ mod join_wire_tests {
             };
             assert_eq!(
                 builder.handlers["group.preview_join_by_link"](call).await.is_ok(),
+                index == 0
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod clear_history_wire_tests {
+    use super::*;
+    use serde_json::json;
+    fn review() -> Value {
+        json!({"proof_id":"a".repeat(64),"read_id":41,"boundary_id":"7"})
+    }
+    fn params() -> Value {
+        json!({"account_id":"synthetic","chat_id":"42","revoke":false,"topic_id":null,"review":review()})
+    }
+    #[test]
+    fn actual_raw_admission_scans_all_original_params_before_generic_value() {
+        let raw = json!({"jsonrpc":"2.0","id":42,"method":"chats.clear_history","params":params()})
+            .to_string();
+        assert!(crate::transport::check_clear_profile_frame(raw.as_bytes()).is_ok());
+        for bad in [
+            raw.replace("\"id\":42", "\"id\":42,\"\\u0069d\":42"),
+            raw.replace("\"params\":", "\"params\":{},\"params\":"),
+            format!("{},\"params\":{{}}}}", &raw[..raw.len() - 1]),
+            raw.replace("\"review\":", "\"review\":null,\"review\":"),
+            raw.replace("\"read_id\":41", "\"read_id\":4.1e1"),
+        ] {
+            assert!(crate::transport::check_clear_profile_frame(bad.as_bytes()).is_err());
+        }
+        assert!(crate::transport::check_clear_profile_frame(br#"{"jsonrpc":"2.0","id":"old","method":"chats.clear_history","params":{"account_id":"a","chat_id":"local:old","revoke":null,"topic_id":null,"future":1,"future":2}}"#).is_ok());
+    }
+    #[tokio::test]
+    async fn actual_handler_result_validates_raw_before_value_or_empty_projection() {
+        let good=json!({"clear_history":{"version":1,"proof_id":"a".repeat(64),"read_id":41,"boundary_id":"7"}}).to_string();
+        for (index, body) in [
+            good.clone(),
+            "{}".into(),
+            good.replace("\"read_id\":41", "\"read_id\":42"),
+            good.replace("\"version\":1", "\"version\":true"),
+            good.replace(
+                "\"clear_history\":",
+                "\"clear_history\":{},\"clear_history\":",
+            ),
+            good.replace("\"read_id\":41", "\"read_id\":4.1e1"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let builder =
+                PluginBuilder::new().method("chats.clear_history", move |_: Call<Value>| {
+                    let raw = serde_json::value::RawValue::from_string(body.clone()).unwrap();
+                    async move { Ok(raw) }
+                });
+            let (tx, _rx) = mpsc::unbounded_channel();
+            let host = Host(Arc::new(Shared::new(tx, Default::default())));
+            let call = Call {
+                params: params(),
+                id: RequestId::Number(42),
+                method: "chats.clear_history".into(),
+                host,
+                account: None,
+                token: CancellationToken::new(),
+                reset: Arc::new(Notify::new()),
+            };
+            assert_eq!(
+                builder.handlers["chats.clear_history"](call).await.is_ok(),
+                index == 0
+            );
+        }
+    }
+    #[tokio::test]
+    async fn actual_read_result_rejects_bad_matrix_and_wrong_read_id_before_projection() {
+        let metadata = json!({"version":1,"can_clear":false,"kind":null,"boundary_id":null,"peer_label":null,"proof_id":null,"read_id":null});
+        let good =
+            json!({"conversation":{"ext":{"telegram":{"clear_history":metadata}}}}).to_string();
+        for (index, body) in [
+            good.clone(),
+            good.replace("\"read_id\":null", "\"read_id\":41"),
+            good.replace("\"version\":1", "\"version\":1.0"),
+            good.replace("\"proof_id\":null,", ""),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let builder = PluginBuilder::new().method("chats.get", move |_: Call<Value>| {
+                let raw = serde_json::value::RawValue::from_string(body.clone()).unwrap();
+                async move { Ok(raw) }
+            });
+            let (tx, _rx) = mpsc::unbounded_channel();
+            let host = Host(Arc::new(Shared::new(tx, Default::default())));
+            let call = Call {
+                params: json!({"account_id":"synthetic","chat_id":"42"}),
+                id: RequestId::Number(41),
+                method: "chats.get".into(),
+                host,
+                account: None,
+                token: CancellationToken::new(),
+                reset: Arc::new(Notify::new()),
+            };
+            assert_eq!(
+                builder.handlers["chats.get"](call).await.is_ok(),
                 index == 0
             );
         }

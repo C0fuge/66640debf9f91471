@@ -26,6 +26,9 @@ mod creation;
 #[cfg(target_os="linux")]
 #[path="join_handle.rs"]
 mod join;
+#[cfg(target_os="linux")]
+#[path="clear_history_handle.rs"]
+mod clear_history;
 
 /// Lifecycle methods only the host sends (§4); `call` refuses them.
 const LIFECYCLE: &[&str] = &[
@@ -37,6 +40,8 @@ const LIFECYCLE: &[&str] = &[
 ];
 
 struct Inner {
+    #[cfg(target_os="linux")]
+    ordinary_sends:OnceLock<crate::clear_history::SendFence>,
     #[cfg(target_os = "linux")]
     source_inputs: Option<(crate::managed_sources::OwnerBarriers,Arc<crate::managed_sources::OwnedJobs>)>,
     #[cfg(target_os = "linux")]
@@ -87,6 +92,7 @@ impl HostHandle {
     pub async fn capture_group_photo_origin(&self,storage:crate::runtime::AccountStorageObservation)
         ->Result<super::PhotoOrigin,HostError> {
         let owner=storage.owner();
+        self.0.registry.clear_admissions.invalidate(&owner.plugin_id,Some(&owner.account_id));
         let producer=self.source_producer(&owner.plugin_id,&owner.account_id).await?;
         let registry=self.0.registry.lock();
         let record=registry.get(&owner.plugin_id).and_then(|entry|entry.accounts.get(&owner.account_id));
@@ -148,6 +154,7 @@ impl HostHandle {
     #[cfg(target_os="linux")]
     pub(crate) async fn photo_call(&self,input:super::supervisor::photo::Input,cancel:CancellationToken,
         actual:super::PhotoWorkOwner)->Result<super::supervisor::photo::Output,HostError> {
+        self.0.registry.clear_admissions.invalidate(input.plugin(),Some(input.account()));
         let plugin=input.plugin().to_owned();
         let command=self.supervisor(&plugin)?.ok_or(HostError::ShuttingDown)?;
         // Loss of THIS waiter permanently vetoes callbacks, but the original
@@ -270,6 +277,8 @@ impl HostHandle {
         secrets: Arc<dyn SecretStore>,
     ) -> HostHandle {
         let handle = HostHandle(Arc::new(Inner {
+            #[cfg(target_os="linux")]
+            ordinary_sends:OnceLock::new(),
             #[cfg(target_os = "linux")]
             source_inputs: None,
             #[cfg(target_os = "linux")]
@@ -585,6 +594,8 @@ impl HostHandle {
         cancel: Option<CancellationToken>,
         request_id: Option<Arc<OnceLock<i64>>>,
     ) -> Result<Value, HostError> {
+        #[cfg(target_os="linux")]
+        self.revoke_clear_history(plugin_id,method,&params);
         let (cmd, state) = {
             let g = self.0.registry.lock();
             let e = g
@@ -651,6 +662,8 @@ impl HostHandle {
             ));
         }
         let _ = REQUIRED_METHODS; // documented in ch-protocol; every plugin has them
+        #[cfg(target_os="linux")]
+        let ordinary=self.ordinary_send_lease(plugin_id,method,&params)?;
         #[cfg(target_os = "linux")]
         let input = if let Some((barriers,jobs))=&self.0.source_inputs {
             // Capture BEFORE bounded filesystem work. An account/process restart
@@ -668,6 +681,8 @@ impl HostHandle {
         let (tx, rx) = oneshot::channel();
         cmd.send(Command::Call {
             sticker:None,
+            #[cfg(target_os="linux")]
+            ordinary,
             #[cfg(target_os = "linux")]
             input,
             method: method.to_owned(),
@@ -689,6 +704,8 @@ impl HostHandle {
         let cmd={let registry=self.0.registry.lock();registry.get(&plugin).and_then(|entry|entry.cmd.clone())}.ok_or(HostError::ShuttingDown)?;
         let (reply,receive)=oneshot::channel();
         cmd.send(Command::Call {sticker:Some(Box::new(permit)),
+            #[cfg(target_os="linux")]
+            ordinary:None,
             #[cfg(target_os="linux")] input:None,
             request_id:None,method:"stickers.send".into(),params,cancel:Some(cancel),reply,
         }).await.map_err(|_|HostError::ShuttingDown)?;
@@ -702,6 +719,8 @@ impl HostHandle {
         method: &str,
         params: &P,
     ) -> Result<R, HostError> {
+        #[cfg(target_os="linux")]
+        if Self::clear_history_sibling(method) {self.0.registry.clear_admissions.invalidate(plugin_id,None);}
         let v = self
             .call_raw(plugin_id, method, serde_json::to_value(params)?, None)
             .await?;
@@ -716,6 +735,8 @@ impl HostHandle {
         params: &P,
         cancel: CancellationToken,
     ) -> Result<R, HostError> {
+        #[cfg(target_os="linux")]
+        if Self::clear_history_sibling(method) {self.0.registry.clear_admissions.invalidate(plugin_id,None);}
         let v = self
             .call_raw(
                 plugin_id,

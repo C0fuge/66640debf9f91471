@@ -63,18 +63,19 @@ enum Job {
     SenderProfile {thread:Thread,selection:crate::replies::Selection,owner:Box<AccountStorageObservation>},
 }
 #[derive(Clone)]
-struct Target {chat:ConversationRow,topic:Option<TopicRow>}
+struct Target {chat:ConversationRow,topic:Option<TopicRow>,generation:ch_db::HistoryGeneration}
 impl Target {
     fn capture(db:&Db,thread:&Thread)->Result<Self> {
         let chat=ch_db::get_conversation(db.conn(),&thread.account_id,&thread.chat_id)?
             .filter(|row|!row.is_gone).ok_or(Failure::Missing)?;
         let topic=thread.topic_id.as_ref().map(|id|ch_db::get_topic(db.conn(),chat.id,id)).transpose()?.flatten();
         if thread.topic_id.is_some() && topic.as_ref().is_none_or(|row|row.is_gone) {return Err(Failure::Missing);}
-        Ok(Self {chat,topic})
+        let generation=ch_db::history_generation(db.conn(),chat.id)?;
+        Ok(Self {chat,topic,generation})
     }
     fn check(&self,db:&Db,thread:&Thread)->Result<()> {
         let current=Self::capture(db,thread)?;
-        if current.chat.id!=self.chat.id || current.chat.created_at!=self.chat.created_at || current.chat.kind!=self.chat.kind
+        if current.generation!=self.generation||current.chat.id!=self.chat.id || current.chat.created_at!=self.chat.created_at || current.chat.kind!=self.chat.kind
             || current.topic.as_ref().map(|row|(row.id,row.created_at))!=self.topic.as_ref().map(|row|(row.id,row.created_at)) {
             return Err(Failure::Conflict);
         }Ok(())
@@ -98,7 +99,14 @@ fn previews(scope:&Thread,messages:Vec<ch_protocol::dto::Message>)->Result<Vec<V
     }
     Ok(items)
 }
+fn filter_cleared(db:&Db,chat:i64,messages:Vec<ch_protocol::dto::Message>)->Result<Vec<ch_protocol::dto::Message>> {
+    messages.into_iter().filter_map(|m|match ch_db::history_message_suppressed(db.conn(),chat,&m.id,false) {Ok(true)=>None,Ok(false)=>Some(Ok(m)),Err(e)=>Some(Err(e.into()))}).collect()
+}
 impl Service {
+    pub(crate) fn invalidate_history(&self,account:&str,chat:&str) {
+        self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner()).invalidate_history(account,chat);
+        self.replies.replies.invalidate_account(account);
+    }
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,sticker_ready:bool)->Arc<Self> {
         Arc::new(Self {core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),folder_management:Arc::default(),topic_actions:Arc::default(),
             cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),sticker_favorites:Arc::default(),bot_reads:Arc::default(),scheduled:Arc::default(),history,replies,
@@ -189,6 +197,20 @@ impl Service {
         }
         receive.await.map_err(|_|Failure::Unavailable)?
     }
+    // A snapshot can remain coherent while clear commits on the real writer.
+    // Recheck its original generation on a fresh actual reader after snapshot
+    // completion, before publishing any cache/navigation/preview authority.
+    async fn validate_history_projection(&self,owner:&AccountStorageObservation,generations:Vec<ch_db::HistoryGeneration>,life:Arc<Life>)->Result<()> {
+        let lease=self.history.projection_lease(owner).await?;let db=self.db.clone();
+        #[cfg(test)] let checkpoint=self.checkpoint.clone();
+        projection::blocking(move|| {
+            let _life=life;
+            #[cfg(test)] {let hook=checkpoint.lock().unwrap_or_else(|e|e.into_inner()).clone();if let Some(hook)=hook {hook("history_adoption");}}
+            let db=db.lock().unwrap_or_else(|e|e.into_inner());
+            // No old transaction snapshot may hide a committed generation here.
+            for generation in &generations {lease.check_generation(db.conn(),generation)?;}Ok(())
+        }).await
+    }
     async fn read<T:Send+'static>(&self,_phase:&'static str,life:Arc<Life>,binding:AccountStorageBinding,
         f:impl FnOnce(&Db)->Result<T>+Send+'static)->Result<T> {
         self.read_with_enabled(_phase,life,binding,true,f).await
@@ -259,11 +281,15 @@ impl Service {
         let page:PinsListResult=serde_json::from_value(raw).map_err(|_|Failure::Internal)?;
         if page.messages.len()>limit as usize || page.next_cursor.as_ref().is_some_and(|value|value.is_empty() || value.len()>4096) {return Err(Failure::Internal);}
         let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;let scope=thread.clone();
-        let (value,capture)=self.read("projection",life,binding,move|db| {
-            target.check(db,&scope)?;let items=previews(&scope,page.messages)?;
+        let lease=self.history.projection_lease(&owner).await?;let generations=vec![target.generation.clone()];
+        let (value,capture)=self.read("projection",life.clone(),binding,move|db| {
+            lease.check_generation(db.conn(),&target.generation)?;target.check(db,&scope)?;
+            let messages=filter_cleared(db,target.chat.id,page.messages)?;let items=previews(&scope,messages)?;
             let capture=cache_search::preview_rows(db,&scope,&items)?;
-            Ok((json!({"thread":scope,"items":items,"nextCursor":page.next_cursor}),capture))
+            lease.check_generation(db.conn(),&target.generation)?;
+            Ok((json!({"historyGeneration":projection::generation(&target.generation),"thread":scope,"items":items,"nextCursor":page.next_cursor}),capture))
         }).await?;
+        self.validate_history_projection(&owner,generations,life).await?;
         self.issue_preview_context(cache_search::PreviewOrigin {owner,run,caps,capability:"pins.list"},&thread,value,capture)
     }
     #[cfg(test)]

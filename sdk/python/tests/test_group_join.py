@@ -1,5 +1,6 @@
 """Synthetic API1.10 source foundation boundaries; no Telegram or private authority."""
 import ast
+from clear_history_frozen import method_defs, class_view, rust_view
 import asyncio
 import copy
 import dataclasses
@@ -177,7 +178,7 @@ def test_raw_envelopes_strict_ids_body_bounds_and_foreign_methods():
 
 
 def test_api_arithmetic_literal_capability_and_old_declaration_preservation():
-    assert API_VERSION == "1.10.0" and len(METHODS) == 130
+    assert API_VERSION == "1.11.0" and len(METHODS) == 130
     assert sum(m.direction == "core_to_plugin" for m in METHODS.values()) == 127
     row = METHODS["group.preview_join_by_link"]
     assert (row.direction, row.capability, row.timeout_seconds, row.progress) == ("core_to_plugin", "group.join_by_link.preview", 60, False)
@@ -225,14 +226,14 @@ def test_frozen_sources_remain_unchanged():
     schemas = {}
     for file in sorted((root / "schemas/methods").glob("*.json")):
         if file.name == "registry.json": continue
-        schemas[file.name] = {key: value for key, value in json.loads(file.read_text())["$defs"].items() if not key.startswith("group.preview_join_by_link.")}
+        schemas[file.name] = {key: value for key, value in method_defs(json.loads(file.read_text())["$defs"]).items() if not key.startswith("group.preview_join_by_link.")}
     assert digest(schemas) == fixture["method_defs"]
     for name in ("types", "capabilities"):
         tree = ast.parse((root / f"sdk/python/src/contact_hub_sdk/{name}.py").read_text())
-        classes = [ast.dump(node, include_attributes=False) for node in tree.body if isinstance(node, ast.ClassDef) and node.name not in {"GroupPreviewJoinByLinkParams", "GroupPreviewJoinByLinkResult"}]
+        classes = [class_view(node) for node in tree.body if isinstance(node, ast.ClassDef) and class_view(node) is not None and node.name not in {"GroupPreviewJoinByLinkParams", "GroupPreviewJoinByLinkResult"}]
         assert digest(classes) == fixture[name + "_classes"]
     for name in ("methods", "dto", "common", "capabilities_gen"):
-        text = (root / f"crates/ch-protocol/src/{name}.rs").read_text()
+        text = rust_view((root / f"crates/ch-protocol/src/{name}.rs").read_text(), name)
         if name == "methods": text = text.split("\n// API1.10 additive closed preview;")[0]
         if name == "capabilities_gen": text = text.replace('        GroupJoinByLinkPreview = "group.join_by_link.preview",\n', '')
         text = text.replace("API v1.10.0", "API v1.9.0")

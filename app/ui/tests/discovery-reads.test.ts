@@ -78,7 +78,7 @@ test("actual held reply read survives A panel replacement without late adoption 
   finish(page());await tick();assert.equal(next.snapshot().loaded,false);assert.equal(next.snapshot().busy,false);assert.equal(calls,1);second.dispose();
 });
 test("both App61 operations are read-only transport failures and preserve the exact explicit source/nullable cursor",async()=>{
-  const calls:unknown[]=[],client=createNativeClient(async(_,args)=>{calls.push(args.request);return {ok:true,value:null};});await client.listBotCommands({source});await client.listMessageReplies({thread,selection,limit:32,cursor:null});
+  const calls:unknown[]=[],client=createNativeClient(async(_,args)=>{calls.push(JSON.parse(args.raw as string));return {ok:true,value:null};});await client.listBotCommands({source});await client.listMessageReplies({thread,selection,limit:32,cursor:null});
   assert.deepEqual(calls,[{method:"listBotCommands",params:{source}},{method:"listMessageReplies",params:{thread,selection,limit:32,cursor:null}}]);
   const lost=createNativeClient(async()=>{throw Error("private");});for(const operation of [()=>lost.listBotCommands({source}),()=>lost.listMessageReplies({thread,selection,limit:32,cursor:null})])await assert.rejects(operation(),error=>(error as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);
 });

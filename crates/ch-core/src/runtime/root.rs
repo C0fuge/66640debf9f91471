@@ -283,6 +283,14 @@ impl Core {
             &managed_sources);
         #[cfg(not(target_os = "linux"))]
         let host = HostHandle::new(host_config, sink.clone(), Arc::clone(&config.secrets));
+        // The SAME canonical domain covers raw/typed/tracked Host sends and
+        // Core admission/dispatch before any account or caller sees this Host.
+        #[cfg(target_os="linux")]
+        host.bind_ordinary_send_fence({
+            let shared=sink.shared_ingest();
+            let ingest=shared.lock().unwrap_or_else(PoisonError::into_inner);
+            ingest.ordinary_send_fence()
+        })?;
         #[cfg(target_os = "linux")]
         let host_rx = host.subscribe_owned();
         #[cfg(not(target_os = "linux"))]

@@ -30,7 +30,7 @@ const expected: CoreRequest[] = [
 test("native adapter carries all four exact typed actions with explicit false parameters", async () => {
   const requests: CoreRequest[] = [];
   const core = createNativeClient(async (command, args) => {
-    assert.equal(command, "core_request"); requests.push(args.request as CoreRequest);
+    assert.equal(command, "core_request"); requests.push(JSON.parse(args.raw as string) as CoreRequest);
     return { ok: true, value: null };
   });
   const session = actionSession(core, thread);

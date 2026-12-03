@@ -227,7 +227,8 @@
           "description": "Whether clearing for everyone is possible.",
           "type": "boolean",
           "default": false
-        }
+        },
+        "review_profile": { "type": "integer", "const": 1 }
       },
       "additionalProperties": true
     },

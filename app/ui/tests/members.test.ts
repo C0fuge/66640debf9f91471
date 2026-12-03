@@ -73,7 +73,7 @@ test("member watch activates before initial/manual reads and ignores disposed or
   await tick();await failed.read(true);assert.equal(failed.snapshot().failed,true);assert.equal(calls,1);failed.dispose();
 });
 test("native member adapter exposes only exact thread/filter/cursor read params",async()=>{
-  const requests:unknown[]=[];const client=createNativeClient(async(_,args)=>{requests.push(args.request);return {ok:true,value:page()};});
+  const requests:unknown[]=[];const client=createNativeClient(async(_,args)=>{requests.push(JSON.parse(args.raw as string));return {ok:true,value:page()};});
   const params={thread,filter:"banned" as const,limit:32,cursor:null};await client.listChatMembers(params);
   assert.deepEqual(requests,[{method:"listChatMembers",params}]);
   const lost=createNativeClient(async()=>{throw Error("lost read");});await assert.rejects(lost.listChatMembers(params),error=>{

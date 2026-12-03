@@ -329,7 +329,7 @@ fn only_exact_known_capability_object_grants_support_and_optional_error_is_narro
 
 #[test]
 fn additive_registry_keeps_removal_and_old_peer_compatibility() {
-    assert_eq!(API_VERSION, "1.10.0");
+    assert_eq!(API_VERSION, "1.11.0");
     assert_eq!(METHODS.len(), 130);
     assert_eq!(
         METHODS

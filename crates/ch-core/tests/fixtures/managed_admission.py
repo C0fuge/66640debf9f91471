@@ -39,6 +39,8 @@ def managed_file(frame):
                "direction": "out", "sent_at": "2023-11-14T22:13:20.000Z", "text": params.get("caption"),
                "media": {"kind": params.get("kind", "document"), "bytes": len(content),
                          "filename": params.get("filename")}}
+    if _source_mode == "canonical-success":
+        message["id"] = "42"
     if _source_mode == "cycles":
         message["id"] = "remote-" + exposure[4]
         message["media"]["path"] = params["path"]

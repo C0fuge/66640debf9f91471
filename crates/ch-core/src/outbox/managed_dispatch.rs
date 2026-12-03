@@ -29,6 +29,7 @@ struct Attempt {
     id:i64,nonce:String,source:i64,stage:String,fingerprint:String,row:OutboxRow,
     owner:AccountRow,producer_nonce:String,releases_source:bool,
     origin:LogicalOwnerObservation,
+    _send_lease:Arc<crate::clear_history::SendLease>,
 }
 #[derive(Clone)]
 struct Publisher { changes:broadcast::Sender<OutboxChange>,bus:Option<ChangeBus>,wake:Option<Arc<Notify>> }
@@ -244,6 +245,9 @@ fn settle(scope:&ManagedProofTransaction<'_,'_>,attempt:&Attempt,message:&ch_pro
         let original_echo=echo.clone();
         tx.execute_batch("SAVEPOINT managed_native_projection").map_err(ch_db::Error::from)?;
         let projected=(||->Result<Vec<OutboxChange>> {
+            if ch_db::history_message_suppressed(tx,conversation.id,&message.id,false)? {
+                return Err(OutboxError::AdmissionConflict);
+            }
             let mut projected=Vec::new();
             let mut applied=Applied {account_id:row.account_id.clone(),event:"local.send_file".into(),..Default::default()};
             if echo.message_id==format!("local:{}",row.client_id) {
@@ -417,6 +421,7 @@ pub(super) async fn dispatch(inner:Arc<Inner>,row:OutboxRow,input:SourceInput,
     let expected=row.clone();
     let attempt=context.sources.proofs().with_transaction(move|full|->Result<Attempt> {
         let tx=full.transaction();
+        let send_lease=Arc::new(full.ingest().ordinary_send_fence().send(&expected.account_id,&expected.chat_id)?);
         let current=ch_db::get_outbox(tx,expected.id)?.ok_or(OutboxError::AdmissionConflict)?;
         if current.client_id!=expected.client_id || current.params!=canonical || current.kind!="send_file"
             || current.method!="messages.send_file" || current.state!=outbox_state::QUEUED
@@ -477,7 +482,7 @@ pub(super) async fn dispatch(inner:Arc<Inner>,row:OutboxRow,input:SourceInput,
             && !ch_db::get_topic(tx,target.id,topic)?.is_some_and(|topic|!topic.closed && !topic.is_gone)
         {return Err(OutboxError::AdmissionConflict);}
         if stop.is_cancelled() || !native.live() {return Err(OutboxError::ManagedUnavailable);}
-        Ok(Attempt {id,nonce,source,stage:identity.manifest().stage_id.clone(),fingerprint,row:current,owner,producer_nonce:native.nonce().into(),
+        Ok(Attempt {_send_lease:send_lease,id,nonce,source,stage:identity.manifest().stage_id.clone(),fingerprint,row:current,owner,producer_nonce:native.nonce().into(),
             releases_source:native.releases_source(),origin:native.origin()})
     }).await.map_err(|_error| {
         #[cfg(any(test, feature = "test-diagnostics"))] diagnose_writer_failure(&_error);

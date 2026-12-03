@@ -138,6 +138,8 @@ export interface GroupCreateChoices {accountId:string;choiceContext:string|null;
 export interface GroupCreateReview {accountId:string;context:string|null;title:string;userId:string;userLabel:string|null;kind:"basicGroup"|null;autoDeleteSeconds:number|null;canCreate:boolean}
 export interface GroupPhotoUploadView {thread:ThreadKey;selection:string;context:string;title:string;kind:"supergroup";current:"present"|"absent";operation:"replace"|"set";name:string;size:number;width:number;height:number}
 export interface PhotoSelectionChunk {selection:string;offset:number;total:number;bytesBase64:string;eof:boolean}
+export interface ClearHistoryReview {thread:ThreadKey;accountLabel:string;peerLabel:string|null;kind:"dm"|"basicGroup"|null;boundaryId:string|null;context:string|null;canClear:boolean}
+export interface ClearHistoryReceipt {thread:ThreadKey;attempt:string;status:"pending"|"acknowledged"|"unknown"}
 export interface GroupPhotoView {thread:ThreadKey;context:string|null;title:string|null;kind:"supergroup"|null;state:"present"|"absent"|"unavailable";canRemove:boolean}
 export interface GroupSlowModeView {thread:ThreadKey;context:string|null;title:string|null;seconds:number|null;choices:number[];canSet:boolean}
 export interface GroupMetadataView {thread:ThreadKey;context:string|null;title:string|null;about:string|null;kind:"basicGroup"|"supergroup"|"broadcast"|null;canEditTitle:boolean;canEditAbout:boolean}
@@ -228,6 +230,7 @@ export type HistoryItem =
   | { kind: "gap"; gapId: string };
 
 export interface HistoryPage {
+  historyGeneration?:string|null;
   target?: string | null;
   ownerContext: ReplyOwnerContext | null;
   items: HistoryItem[];
@@ -248,7 +251,7 @@ export interface PinnedPreview {
   mediaKind: string | null; attachment: Attachment | null;
   cachedContext?: string | null;
 }
-export interface PinnedPage { thread: ThreadKey; items: PinnedPreview[]; nextCursor: string | null }
+export interface PinnedPage { historyGeneration?:string|null;thread: ThreadKey; items: PinnedPreview[]; nextCursor: string | null }
 
 export interface ProfileSummary {
   userId: string; displayName: string;
@@ -292,7 +295,7 @@ export interface SessionSummary {
   createdAt:string|null;activeAt:string|null;current:boolean;official:boolean|null;
 }
 export interface AccountSessionsView {accountId:string;items:SessionSummary[];sessionContext:string|null}
-export interface CachedMediaDescriptor {sessionId:string;kind:"image"|"audio"|"video";mime:string;byteLength:string}
+export interface CachedMediaDescriptor {historyGeneration?:string|null;sessionId:string;kind:"image"|"audio"|"video";mime:string;byteLength:string}
 export interface CachedMediaSource {readonly url:string;dispose():void}
 export interface CommonChatSummary {chatId:string;kind:"group"|"channel";title:string|null;username:string|null;isForum:boolean|null}
 export interface CommonChatsView {accountId:string;userId:string;items:CommonChatSummary[];coverage:"prefix";limit:number}
@@ -350,6 +353,7 @@ export interface SearchHit {
   snippetHighlights: Utf16Span[];
 }
 export interface SearchPage {
+  historyGeneration?:string|null;
   hits: SearchHit[];
   nextOffset: number | null;
   context?: string | null;
@@ -388,6 +392,7 @@ export type CoreChange =
   | { kind: "account"; accountId: string }
   | { kind: "topics"; accountId: string; chatId: string }
   | { kind: "folders"; accountId: string }
+  | { kind: "historyClear";accountId:string;chatId:string }
   | { kind: "preferences" };
 
 export interface CoreFailure {
@@ -428,6 +433,9 @@ export interface ChatFlagContext extends InThread {
 }
 
 export interface CoreOperations {
+  reviewClearHistory(params:InThread):Promise<ClearHistoryReview>;
+  clearHistory(params:InThread&{context:string}):Promise<ClearHistoryReceipt>;
+  clearHistoryStatus(params:{attempt:string}):Promise<ClearHistoryReceipt>;
   getAppPreferences(params: Record<string, never>): Promise<PreferencesView>;
   saveAppPreferences(params: { expectedRevision: string; preferences: AppPreferences }): Promise<PreferencesView>;
   readGroupInviteChoices(params:InThread):Promise<GroupInviteChoices>;

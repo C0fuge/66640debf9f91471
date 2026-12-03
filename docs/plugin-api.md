@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.10.0
+# Contact Hub plugin API, version 1.11.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -92,6 +92,24 @@ the globally open frozen `group.join_by_link`. Database-schema15 is unchanged.
 This source foundation activates no Native advertisement, Host settlement, App
 adoption or UI flow; coherent cloud/runtime acceptance remains pending.
 See [ADR0070](adr/0070-original-group-join-by-link.md).
+
+Version 1.11.0 adds optional typed review/acknowledgement fields to the existing
+open `chats.clear_history` contract and optional `chat.clear.review_profile`.
+The reviewed declaration is exactly `{revoke:false,review_profile:1}` with literal
+integer1, both actual API versions major1/minor>=11, literal `chat.get:true`, and
+both registered `chats.get`/`chats.clear_history` identities. Older declarations
+omit this profile. No RPC, capability key or inventory row is added.
+`schemas/clear_history.json` and both SDKs expose separate closed profile codecs:
+all five final params, three original review values, the exact typed ACK, and the
+seven-field `Conversation.ext.telegram.clear_history` matrix. Required semantic
+nulls survive serialization. Original getter authority additionally requires the
+closed raw `{account_id,chat_id,topic_id:null}` helper; ordinary getters stay open.
+Strict raw integer/duplicate validation runs before generic decoding. These pure
+validators establish syntax and scalar equality only; private original read/run
+correlation, proof issuance/consumption, deadlines and actual acknowledgement
+ownership remain the responsibility of runtime consumers. This foundation adds
+no Native/Host/Core/App/UI activation, deletion or database-schema16 migration.
+See [ADR0071](adr/0071-original-whole-chat-history-clear.md).
 
 ## 1. Model and vocabulary
 
@@ -245,7 +263,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.10.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.11.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |

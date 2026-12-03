@@ -1,3 +1,5 @@
+import { checkClearHistoryReset } from "./clearHistoryResetChecks.mjs";
+import { checkClearHistory } from "./clearHistoryChecks.mjs";
 import { checkGroupJoin } from "./groupJoinChecks.mjs";
 import { checkGroupCreate } from "./groupCreateChecks.mjs";
 import { checkGroupPhotoUpload } from "./groupPhotoUploadChecks.mjs";
@@ -773,6 +775,8 @@ try {
   await checkStickerChoices({page,screenshotDir,chooseTopic});
   await checkFolders({page,screenshotDir,chooseTopic});
   await checkGroupMetadata({page,screenshotDir,chooseTopic,showFiles});
+  await checkClearHistory({page,screenshotDir,chooseTopic});
+  await checkClearHistoryReset({page,chooseTopic});
   await checkGroupPhoto({page,screenshotDir,chooseTopic});
   await checkGroupPhotoUpload({page,screenshotDir,chooseTopic});
   await checkGroupSlowMode({page,screenshotDir,chooseTopic});

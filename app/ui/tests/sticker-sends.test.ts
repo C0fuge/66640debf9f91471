@@ -91,7 +91,7 @@ test("actual held receipt read blocks duplicate check until settlement and drops
   const record=(await ledger.submit(intent(),"Original",row,()=>true,()=>true,()=>{}))!,pending=ledger.check(record,()=>active);active=false;await ledger.check(record,()=>true);assert.equal(reads,1);assert.equal(ledger.snapshot(accountId).reading,true);finish(receipt("sent"));await pending;assert.equal(ledger.snapshot(accountId).reading,false);assert.equal(record.receipt?.status,"queued");
 });
 test("two adapter methods share the exact immutable identity; only enqueue loss is mutation-unknown",async()=>{
-  const calls:unknown[]=[],native=createNativeClient(async(_,args)=>{calls.push(args.request);return {ok:true,value:null};});await native.enqueueSticker(intent());await native.getStickerAdmission(intent());
+  const calls:unknown[]=[],native=createNativeClient(async(_,args)=>{calls.push(JSON.parse(args.raw as string));return {ok:true,value:null};});await native.enqueueSticker(intent());await native.getStickerAdmission(intent());
   assert.deepEqual(calls,[{method:"enqueueSticker",params:intent()},{method:"getStickerAdmission",params:intent()}]);const lost=createNativeClient(async()=>{throw Error("private");});
   await assert.rejects(lost.enqueueSticker(intent()),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===true);await assert.rejects(lost.getStickerAdmission(intent()),cause=>(cause as {outcomeUnknown?:boolean}).outcomeUnknown===undefined);await tick();
 });

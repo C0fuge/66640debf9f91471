@@ -211,3 +211,23 @@ async fn exact_addressed_target_requires_real_scope_but_keeps_local_echo_and_del
     let deleted=search(&app,&thread,"is:deleted",0,Value::Null).await;assert_eq!(deleted["value"]["hits"][0]["messageId"],"m3");
     assert_eq!(open(&app,&thread,"m3",deleted["value"]["context"].clone()).await["ok"],true);app.shutdown().await;
 }
+
+#[tokio::test(flavor="multi_thread",worker_threads=4)]
+async fn held_old_snapshot_search_and_navigation_are_rejected_after_clear_generation_commit() {
+    let (_root,app,thread)=fixture(6).await;
+    let first=search(&app,&thread,"needle",0,Value::Null).await;assert_eq!(first["ok"],true);let context=first["value"]["context"].clone();let old=first["value"]["historyGeneration"].clone();
+    let (gate,_release)=hold(&app,"cache_search_projected");let delayed=pending(app.clone(),thread.clone(),0,Value::Null);gate.reached(1).await;
+    // The real Core writer commits while the App reader holds its old WAL
+    // snapshot. A token attached to that snapshot alone cannot reject it.
+    let scope=thread.clone();app.core.ingest().with_ingest(move|ingest| {let chat=ch_db::get_conversation(ingest.db().conn(),&scope.account_id,&scope.chat_id).unwrap().unwrap();ingest.db().conn().execute("UPDATE conversation_clear_state SET generation=generation+1 WHERE conversation_id=?1",[chat.id]).unwrap();}).await.unwrap();
+    gate.release();assert_eq!(delayed.await.unwrap()["ok"],false,"fresh actual projection lease must reject held older generation");clear(&app);
+    assert_eq!(open(&app,&thread,"m0",context).await["ok"],false,"old navigation context cannot adopt a surviving equal row");
+    let current=search(&app,&thread,"needle",0,Value::Null).await;assert_eq!(current["ok"],true);assert_ne!(current["value"]["historyGeneration"],old);app.shutdown().await;
+}
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn held_history_page_is_checked_under_real_projection_lease_before_adoption() {
+    let (_root,app,thread)=fixture(6).await;let owner=app.core.accounts().storage_observation_for(&thread.account_id).await.unwrap();
+    let page=app.history.open_cached_message_owned(&thread.chat_key(),"m0",50,&owner).await.unwrap();assert!(page.history_generation().is_some());
+    let scope=thread.clone();app.core.ingest().with_ingest(move|ingest| {let chat=ch_db::get_conversation(ingest.db().conn(),&scope.account_id,&scope.chat_id).unwrap().unwrap();ingest.db().conn().execute("UPDATE conversation_clear_state SET generation=generation+1 WHERE conversation_id=?1",[chat.id]).unwrap();}).await.unwrap();
+    assert!(app.project_reaction_history(page).await.is_err(),"cached owner equality alone cannot adopt held old Page generation");app.shutdown().await;
+}

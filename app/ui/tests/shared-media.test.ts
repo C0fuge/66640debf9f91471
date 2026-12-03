@@ -70,7 +70,7 @@ test("real media watch gates explicit reads, does not auto-search and ignores di
   await failed.read(true);assert.equal(calls,1);failed.dispose();
 });
 test("native searchMedia adapter keeps opaque params and read failure classification",async()=>{
-  const requests:unknown[]=[];const client=createNativeClient(async(_,args)=>{requests.push(args.request);return {ok:true,value:page()};});
+  const requests:unknown[]=[];const client=createNativeClient(async(_,args)=>{requests.push(JSON.parse(args.raw as string));return {ok:true,value:page()};});
   const params={thread,kind:"photo" as const,query:null,limit:32,cursor:null};await client.searchMedia(params);
   assert.deepEqual(requests,[{method:"searchMedia",params}]);
   const lost=createNativeClient(async()=>{throw Error("lost");});await assert.rejects(lost.searchMedia(params),error=>{

@@ -1,0 +1,57 @@
+[
+  {
+    "name": "valid",
+    "raw": "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"chats.clear_history\",\"params\":{\"account_id\":\"synthetic\",\"chat_id\":\"42\",\"revoke\":false,\"topic_id\":null,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"boundary_id\":\"7\"}}}",
+    "valid": true
+  },
+  {
+    "name": "duplicate_last_params",
+    "raw": "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"chats.clear_history\",\"params\":{\"account_id\":\"synthetic\",\"chat_id\":\"42\",\"revoke\":false,\"topic_id\":null,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"boundary_id\":\"7\"}},\"params\":{}}",
+    "valid": false
+  },
+  {
+    "name": "duplicate_first_params",
+    "raw": "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"chats.clear_history\",\"params\":{},\"params\":{\"account_id\":\"synthetic\",\"chat_id\":\"42\",\"revoke\":false,\"topic_id\":null,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"boundary_id\":\"7\"}}}",
+    "valid": false
+  },
+  {
+    "name": "escaped_id_alias",
+    "raw": "{\"jsonrpc\":\"2.0\",\"id\":42,\"\\u0069d\":42,\"method\":\"chats.clear_history\",\"params\":{\"account_id\":\"synthetic\",\"chat_id\":\"42\",\"revoke\":false,\"topic_id\":null,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"boundary_id\":\"7\"}}}",
+    "valid": false
+  },
+  {
+    "name": "float_read_id",
+    "raw": "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"chats.clear_history\",\"params\":{\"account_id\":\"synthetic\",\"chat_id\":\"42\",\"revoke\":false,\"topic_id\":null,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41.0,\"boundary_id\":\"7\"}}}",
+    "valid": false
+  },
+  {
+    "name": "exponent_read_id",
+    "raw": "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"chats.clear_history\",\"params\":{\"account_id\":\"synthetic\",\"chat_id\":\"42\",\"revoke\":false,\"topic_id\":null,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":4.1e1,\"boundary_id\":\"7\"}}}",
+    "valid": false
+  },
+  {
+    "name": "bool_read_id",
+    "raw": "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"chats.clear_history\",\"params\":{\"account_id\":\"synthetic\",\"chat_id\":\"42\",\"revoke\":false,\"topic_id\":null,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":true,\"boundary_id\":\"7\"}}}",
+    "valid": false
+  },
+  {
+    "name": "duplicate_review",
+    "raw": "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"chats.clear_history\",\"params\":{\"account_id\":\"synthetic\",\"chat_id\":\"42\",\"revoke\":false,\"topic_id\":null,\"review\":null,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"boundary_id\":\"7\"}}}",
+    "valid": false
+  },
+  {
+    "name": "duplicate_proof",
+    "raw": "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"chats.clear_history\",\"params\":{\"account_id\":\"synthetic\",\"chat_id\":\"42\",\"revoke\":false,\"topic_id\":null,\"review\":{\"proof_id\":null,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"boundary_id\":\"7\"}}}",
+    "valid": false
+  },
+  {
+    "name": "leading_zero_boundary",
+    "raw": "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"chats.clear_history\",\"params\":{\"account_id\":\"synthetic\",\"chat_id\":\"42\",\"revoke\":false,\"topic_id\":null,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"boundary_id\":\"07\"}}}",
+    "valid": false
+  },
+  {
+    "name": "null_revoke",
+    "raw": "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"chats.clear_history\",\"params\":{\"account_id\":\"synthetic\",\"chat_id\":\"42\",\"revoke\":null,\"topic_id\":null,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"boundary_id\":\"7\"}}}",
+    "valid": false
+  }
+]

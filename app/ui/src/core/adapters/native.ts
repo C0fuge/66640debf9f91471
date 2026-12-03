@@ -1,13 +1,14 @@
+import { clearHistoryMethods,type ClearHistoryMethod } from "../clearHistory";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createClient, failure, isChange } from "./client";
 import type { CachedMediaDescriptor } from "../index";
 import { binaryMediaSource,nativeImageSource,validCachedMedia } from "../mediaSource";
 
-export function createNativeClient(invokeCore: (command: string, args: Record<string, unknown>) => Promise<unknown> = invoke) {
-  const client=createClient(request => invokeCore("core_request", { request }), async listener => {
+export function createNativeClient(invokeCore: (command: string, args: Record<string, unknown>) => Promise<unknown> = invoke, listenCore: typeof listen = listen) {
+  const client=createClient(request => clearHistoryMethods.includes(request.method as ClearHistoryMethod)?invokeCore("clear_history_request",{raw:JSON.stringify(request)}):invokeCore("core_request", {raw:JSON.stringify(request)}), async listener => {
     try {
-      const stop = await listen<unknown>("core-change", ({ payload }) => {
+      const stop = await listenCore<unknown>("core-change", ({ payload }) => {
         listener(isChange(payload) ? payload : { kind: "reset" });
       });
       let active = true;

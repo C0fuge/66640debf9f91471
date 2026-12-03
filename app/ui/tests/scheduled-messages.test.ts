@@ -90,7 +90,7 @@ test("queue actions preserve composer text, reply identity and unresolved intent
   assert.equal(draft.snapshot(), before); assert.equal(draft.snapshot().reply, before.reply);
 });
 test("all native transport adapters classify lost scheduled writes unknown once with exact parameters", async () => {
-  const calls: unknown[] = [], client = createNativeClient(async (_, args) => { calls.push(args.request); throw Error("lost"); }), selection = { scheduledId: "27", actionContext: "original-proof" };
+  const calls: unknown[] = [], client = createNativeClient(async (_, args) => { calls.push(JSON.parse(args.raw as string)); throw Error("lost"); }), selection = { scheduledId: "27", actionContext: "original-proof" };
   for (const call of [() => client.editScheduledMessage({ thread, selection, text: "Edited", scheduleAt: null }), () => client.deleteScheduledMessage({ thread, selection }), () => client.sendScheduledMessageNow({ thread, selection })])
     await assert.rejects(call(), cause => (cause as { outcomeUnknown?: boolean }).outcomeUnknown === true);
   assert.equal(calls.length, 3);

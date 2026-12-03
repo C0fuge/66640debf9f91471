@@ -52,6 +52,10 @@ impl App {
 
     pub(crate) async fn dispatch(&self, request: Request, caller:tokio_util::sync::CancellationToken) -> Result<Value> {
         match request {
+            #[cfg(target_os="linux")] Request::ReviewClearHistory {thread}=>self.review_clear_history(thread,caller).await,
+            #[cfg(target_os="linux")] Request::ClearHistory {thread,context}=>self.clear_history(thread,context,caller).await,
+            #[cfg(target_os="linux")] Request::ClearHistoryStatus {attempt}=>self.clear_history_status(attempt),
+            #[cfg(not(target_os="linux"))] Request::ReviewClearHistory {..}|Request::ClearHistory {..}|Request::ClearHistoryStatus {..}=>Err(Failure::Unsupported),
             Request::StartFileSelection {thread,session_id,request_key}=>self.ingress.start(thread,session_id,request_key).await,
             Request::ListFileStages {thread,request_key,cursor}=>self.ingress.list(thread,request_key,cursor).await,
             Request::CancelFileSelection {thread,session_id,stage_id}=>self.ingress.cancel(thread,session_id,stage_id).await,

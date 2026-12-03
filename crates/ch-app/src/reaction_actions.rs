@@ -71,9 +71,12 @@ impl App {
     pub(crate) async fn project_reaction_history(&self,page:ch_core::history::Page)->Result<Value>{
         let owner=page.owner_observation().cloned().ok_or(Failure::Unavailable)?;
         let lease=self.history.projection_lease(&owner).await?;
+        let generation=page.history_generation().cloned();
         let mut value=self.read(move|db|{
             lease.check(db.conn())?;
+            if let Some(g)=&generation {lease.check_generation(db.conn(),g)?;}
             let value=project_cached_history(db,page)?;
+            if let Some(g)=&generation {lease.check_generation(db.conn(),g)?;}
             lease.check(db.conn())?;
             Ok(value)
         }).await?;

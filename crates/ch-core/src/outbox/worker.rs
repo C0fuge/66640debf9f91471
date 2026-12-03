@@ -127,6 +127,10 @@ fn pass(
         if !lanes.insert(row.chat_id.clone()) || active.contains_key(&row.client_id) {
             continue;
         }
+        let Ok(send_lease)=g.ordinary_send_fence().send(account,&row.chat_id) else {
+            wake=Some(wake.map_or(inner.now()+250,|w|w.min(inner.now()+250)));
+            continue;
+        };
         // Only the actual live Core source and native producer can dispatch a
         // managed row. Missing live provenance or a plain Outbox::new transport
         // keeps the lane parked; generic send/reconciliation remains barred.
@@ -145,6 +149,7 @@ fn pass(
                 count+=1;
                 let slot=Slot(inner.clone(),row.client_id.clone());
                 tasks.spawn(async move {
+                    let _send_lease=send_lease;
                     let failed=row.clone();let source=input.id();let failure_ticket=ticket.clone();
                     if let Err(error)=super::managed_dispatch::dispatch(slot.0.clone(),row,input,ticket,cancel,request_id).await {
                         #[cfg(any(test, feature = "test-diagnostics"))] super::managed_dispatch::diagnose_local_failure("dispatch_return",&error);
@@ -213,6 +218,7 @@ fn pass(
         let slot = Slot(Arc::clone(inner), row.client_id.clone());
         let plugin = plugin.to_owned();
         tasks.spawn(async move {
+            let _send_lease=send_lease;
             let inner = &slot.0;
             if !matches!(owned_attempt(&inner.ingest(), &row, &plugin), Ok(Some(_))) {
                 return;
@@ -547,6 +553,9 @@ fn apply_success(
                 )?;
             } else {
                 echo.message_id.clone_from(&first.id);
+                if ch_db::history_message_suppressed(&tx,echo.conversation_id,&echo.message_id,echo.is_scheduled)? {
+                    return Err(OutboxError::AdmissionConflict);
+                }
                 ch_db::update_message(&tx, &echo)?;
             }
         }

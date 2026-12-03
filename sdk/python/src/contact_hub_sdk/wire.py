@@ -123,7 +123,7 @@ def _method_result_payload(value: Any, schema: type | None) -> Any:
 @cache
 def _required_preview_hints(cls: type) -> dict[str, Any]:
     # Avoid resolving arbitrary annotations on pre-existing DTOs/user dataclasses.
-    names = ("MembersPreviewAdminResult", "JoinRequestsPreviewAnswerResult", "SourcesGroupPhotoResult", "GroupPreviewCreateResult", "GroupPreviewJoinByLinkResult")
+    names = ("MembersPreviewAdminResult", "JoinRequestsPreviewAnswerResult", "SourcesGroupPhotoResult", "GroupPreviewCreateResult", "GroupPreviewJoinByLinkResult", "ClearHistoryMetadata", "ClearHistoryProfileParams", "ClearHistoryReadParams")
     fields = [f for f in dataclasses.fields(cls) if any(name in str(f.type) for name in names)]
     if not fields:
         return {}
@@ -138,7 +138,7 @@ def _required_preview_payload(value: Any, annotation: Any) -> Any:
     """
     from . import types as T
 
-    if annotation in (T.MembersPreviewAdminResult, T.JoinRequestsPreviewAnswerResult, T.SourcesGroupPhotoResult, T.GroupPreviewCreateResult, T.GroupPreviewJoinByLinkResult):
+    if annotation in (T.MembersPreviewAdminResult, T.JoinRequestsPreviewAnswerResult, T.SourcesGroupPhotoResult, T.GroupPreviewCreateResult, T.GroupPreviewJoinByLinkResult, T.ClearHistoryMetadata, T.ClearHistoryProfileParams, T.ClearHistoryReadParams):
         return from_wire(annotation, value) if isinstance(value, dict) else value
     origin = typing.get_origin(annotation)
     args = typing.get_args(annotation)
@@ -228,6 +228,9 @@ def from_wire(cls: type[T], value: Any, path: str = "") -> T:
         validate_wire(cls.__name__, value, path)
     if getattr(cls, "__wire_group_join__", False):
         from .group_join import validate_wire
+        validate_wire(cls.__name__, value, path)
+    if getattr(cls, "__wire_clear_history__", False):
+        from .clear_history import validate_wire
         validate_wire(cls.__name__, value, path)
     hints = _hints(cls)
     required = _required(cls)

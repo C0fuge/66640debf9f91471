@@ -72,7 +72,7 @@ test("effective topic cannot invent posting rights and complete-thread text/repl
 test("both adapters share strict topics-event validation and exact typed list/get calls",async()=>{
   const event={kind:"topics",accountId:thread.accountId,chatId:thread.chatId};assert.equal(isChange(event),true);
   for(const bad of [{...event,chatId:null},{kind:"topics",accountId:thread.accountId},{...event,accountId:""}])assert.equal(isChange(bad),false);
-  const requests:unknown[]=[];const client=createNativeClient(async(_,args)=>{requests.push(args.request);return {ok:true,value:args.request&&typeof args.request==="object"&&"method" in args.request&&args.request.method==="getChatTopic"?topic():page()};});
+  const requests:unknown[]=[];const client=createNativeClient(async(_,args)=>{const request=JSON.parse(args.raw as string);requests.push(request);return {ok:true,value:request.method==="getChatTopic"?topic():page()};});
   await client.listChatTopics({thread,source:"cache",limit:32,cursor:null});await client.getChatTopic({thread:topic().thread});
   assert.deepEqual(requests,[{method:"listChatTopics",params:{thread,source:"cache",limit:32,cursor:null}},{method:"getChatTopic",params:{thread:topic().thread}}]);
 });

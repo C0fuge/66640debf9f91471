@@ -4,7 +4,7 @@ import copy
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, bot_replies, chat_flags, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, group_join, group_join_boundary, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, bot_replies, chat_flags, clear_history, clear_history_boundary, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, group_join, group_join_boundary, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -12,7 +12,7 @@ from .session import disconnect, make_client, options, platform_errors, session_
 
 
 class TelegramPlugin(Plugin):
-    api_version = "1.10.0"
+    api_version = "1.11.0"
     capabilities = {
         "chat.get": True, "chat.flags": True, "chat.pin": True, "chat.mark_unread": True, "chat.archive": True,
         "chat.mute": True, "auto_delete": True,
@@ -52,6 +52,7 @@ class TelegramPlugin(Plugin):
     async def on_initialize(self, params):
         group_create.initialize(self, params)
         group_join.initialize(self, params)
+        clear_history.initialize(self, params)
         # Effective per-instance gates, not a presentation-only override. Older
         # actual cores cannot enter native matching handlers through dispatch.
         self.capabilities = {key: value for key, value in self.capabilities.items()
@@ -62,6 +63,11 @@ class TelegramPlugin(Plugin):
             self._create_boundary = group_create_wire.Boundary(self._conn, self)
         if self._conn is not None and not hasattr(self, "_group_join_boundary"):
             self._group_join_boundary = group_join_boundary.Boundary(self._conn, self)
+        if self._conn is not None and not hasattr(self, "_clear_boundary"):
+            self._clear_boundary = clear_history_boundary.Boundary(self._conn, self)
+        self.capabilities.pop("chat.clear", None)
+        if clear_history.supported(self, advertising=True):
+            self.capabilities["chat.clear"] = dict(clear_history.CAPABILITY)
         for key in ("group.join_by_link", "group.join_by_link.preview"):
             self.capabilities.pop(key, None)
         if group_join.supported(self, advertising=True):
@@ -95,6 +101,11 @@ class TelegramPlugin(Plugin):
             self.capabilities.update({"folders": True, "folders.matching": True, "folders.manage": True, "folders.edit": True})
 
     async def _on_request(self, ctx):
+        if ctx.method in chat_flags.AUTHORITY_METHODS or ctx.method == clear_history.METHOD:
+            token = getattr(ctx, "_native_clear_admission", None)
+            if token is None:
+                aid = ctx.raw_params.get("account_id") if type(ctx.raw_params) is dict else None
+                clear_history.revoke(self, aid if type(aid) is str and aid in self.accounts else None)
         if ctx.method in (group_join.PREVIEW, group_join.METHOD):
             try:
                 group_join_boundary.params(ctx.raw_params)
@@ -408,68 +419,89 @@ class TelegramPlugin(Plugin):
 
     @method("group.preview_join_by_link")
     async def preview_group_join(self, account, params):
+        clear_history.handler_admission(self, account, 'group.preview_join_by_link')
         return await chat_flags.invoke(self, account, self.ready(account), params, group_join.PREVIEW)
 
     @method("group.join_by_link")
     async def join_group_by_link(self, account, params):
+        clear_history.handler_admission(self, account, 'group.join_by_link')
         return await chat_flags.invoke(self, account, self.ready(account), params, group_join.METHOD)
 
     @method("group.preview_create")
     async def group_preview_create(self, account, params):
+        clear_history.handler_admission(self, account, 'group.preview_create')
         return await chat_flags.invoke(self, account, self.ready(account), params, group_create.PREVIEW)
 
     @method("group.create")
     async def group_create(self, account, params):
+        clear_history.handler_admission(self, account, 'group.create')
         return await chat_flags.invoke(self, account, self.ready(account), params, group_create.METHOD)
 
     @method("chats.get")
     async def chats_get(self, account, params):
+        clear_history.handler_admission(self, account, "chats.get")
         return await chat_flags.invoke(self, account, self.ready(account), params, "chats.get")
+
+    @method("chats.clear_history")
+    async def clear_chat_history(self, account, params):
+        clear_history.handler_admission(self, account, clear_history.METHOD)
+        return await clear_history.invoke(self, account, self.ready(account), params)
 
     @method("chats.set_flags")
     async def chats_set_flags(self, account, params):
+        clear_history.handler_admission(self, account, 'chats.set_flags')
         return await chat_flags.invoke(self, account, self.ready(account), params, "chats.set_flags")
 
     @method("chats.set_auto_delete")
     async def chats_set_auto_delete(self, account, params):
+        clear_history.handler_admission(self, account, 'chats.set_auto_delete')
         return await chat_flags.invoke(self, account, self.ready(account), params, "chats.set_auto_delete")
 
     @method("group.edit_title")
     async def group_edit_title(self, account, params):
+        clear_history.handler_admission(self, account, 'group.edit_title')
         return await chat_flags.invoke(self, account, self.ready(account), params, "group.edit_title")
 
     @method("group.edit_about")
     async def group_edit_about(self, account, params):
+        clear_history.handler_admission(self, account, 'group.edit_about')
         return await chat_flags.invoke(self, account, self.ready(account), params, "group.edit_about")
 
     @method("group.preview_photo")
     async def group_preview_photo(self, account, params):
+        clear_history.handler_admission(self, account, 'group.preview_photo')
         return await chat_flags.invoke(self, account, self.ready(account), params, group_photo_upload.PREVIEW)
 
     @method("group.edit_photo")
     async def group_edit_photo(self, account, params):
+        clear_history.handler_admission(self, account, 'group.edit_photo')
         return await chat_flags.invoke(self, account, self.ready(account), params, group_photo.METHOD)
 
     @method("group.set_slow_mode")
     async def group_set_slow_mode(self, account, params):
+        clear_history.handler_admission(self, account, 'group.set_slow_mode')
         return await chat_flags.invoke(self, account, self.ready(account), params, "group.set_slow_mode")
 
     @method("group.set_permissions")
     async def group_set_permissions(self, account, params):
+        clear_history.handler_admission(self, account, 'group.set_permissions')
         return await chat_flags.invoke(self, account, self.ready(account), params, "group.set_permissions")
 
     @method("group.invite_link")
     async def group_invite_link(self, account, params):
+        clear_history.handler_admission(self, account, 'group.invite_link')
         return await chat_flags.invoke(self, account, self.ready(account), params, "group.invite_link")
 
     @method("chats.sync")
     async def chats_sync(self, account, params):
+        clear_history.handler_admission(self, account, 'chats.sync')
         with platform_errors():
             async with account.data["sync_lock"]:
                 await sync.dialogs(account, self.ready(account), params.include_archived is not False)
 
     @method("contacts.list")
     async def contacts_list(self, account, params):
+        clear_history.handler_admission(self, account, 'contacts.list')
         return await chat_flags.invoke(self, account, self.ready(account), params, "contacts.list")
 
     @method("messages.fetch_recent")
@@ -637,38 +669,47 @@ class TelegramPlugin(Plugin):
 
     @method("join_requests.list")
     async def join_requests_list(self, account, params):
+        clear_history.handler_admission(self, account, 'join_requests.list')
         return await chat_flags.invoke(self, account, self.ready(account), params, join_requests.LIST)
 
     @method("join_requests.preview_answer")
     async def join_requests_preview_answer(self, account, params):
+        clear_history.handler_admission(self, account, 'join_requests.preview_answer')
         return await chat_flags.invoke(self, account, self.ready(account), params, join_requests.PREVIEW)
 
     @method("join_requests.answer")
     async def join_requests_answer(self, account, params):
+        clear_history.handler_admission(self, account, 'join_requests.answer')
         return await chat_flags.invoke(self, account, self.ready(account), params, join_requests.METHOD)
 
     @method("members.preview_admin")
     async def member_preview_admin(self, account, params):
+        clear_history.handler_admission(self, account, 'members.preview_admin')
         return await chat_flags.invoke(self, account, self.ready(account), params, "members.preview_admin")
 
     @method("members.set_admin")
     async def member_set_admin(self, account, params):
+        clear_history.handler_admission(self, account, 'members.set_admin')
         return await chat_flags.invoke(self, account, self.ready(account), params, "members.set_admin")
 
     @method("members.preview_ban")
     async def member_preview_ban(self, account, params):
+        clear_history.handler_admission(self, account, 'members.preview_ban')
         return await chat_flags.invoke(self, account, self.ready(account), params, "members.preview_ban")
 
     @method("members.ban")
     async def member_ban(self, account, params):
+        clear_history.handler_admission(self, account, 'members.ban')
         return await chat_flags.invoke(self, account, self.ready(account), params, "members.ban")
 
     @method("members.preview_invite")
     async def member_preview_invite(self, account, params):
+        clear_history.handler_admission(self, account, 'members.preview_invite')
         return await chat_flags.invoke(self, account, self.ready(account), params, "members.preview_invite")
 
     @method("members.invite")
     async def member_invite(self, account, params):
+        clear_history.handler_admission(self, account, 'members.invite')
         return await chat_flags.invoke(self, account, self.ready(account), params, "members.invite")
 
     @method("members.list")
@@ -764,3 +805,4 @@ class TelegramPlugin(Plugin):
 
 # Freeze the actual original implementations after class construction.
 group_join.bind_handlers(TelegramPlugin)
+clear_history.bind_handlers(TelegramPlugin)

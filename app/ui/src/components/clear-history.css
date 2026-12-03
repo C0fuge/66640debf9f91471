@@ -1,0 +1,17 @@
+.clear-history-panel { box-sizing:border-box; width:min(580px,calc(100vw - 24px)); max-width:calc(100vw - 24px); max-height:calc(100dvh - 24px); margin:auto; padding:18px; overflow:auto; overscroll-behavior:contain; border:1px solid var(--control-border); border-radius:10px; background:var(--surface); color:var(--text); font:inherit; font-size:14px; line-height:1.45; overflow-wrap:anywhere; }
+.clear-history-panel::backdrop { background:rgb(0 0 0 / .5); }
+.clear-history-panel header {display:flex;align-items:flex-start;justify-content:space-between;gap:12px;}
+.clear-history-panel h2,.clear-history-panel h3 {margin-top:0;font-size:18px;}
+.clear-history-panel button {min-height:44px;min-width:44px;max-width:100%;margin:4px 0;padding:9px 12px;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--control-border);border-radius:6px;background:var(--selected);color:var(--text);font:inherit;}
+.clear-history-panel button:disabled {opacity:.5;}
+.clear-history-panel :is(button,input):focus-visible {outline:2px solid var(--accent-text);outline-offset:2px;}
+.clear-history-panel label {display:flex;gap:10px;align-items:flex-start;min-height:44px;margin:12px 0;cursor:pointer;}
+.clear-history-panel input[type=checkbox] {flex:none;width:22px;height:22px;margin:2px 0;accent-color:var(--accent);}
+.clear-history-panel dl {margin:12px 0;}.clear-history-panel dt {font-weight:600;}.clear-history-panel dd {margin:0 0 10px;white-space:pre-wrap;}
+.clear-history-buttons {display:flex;flex-wrap:wrap;gap:10px;}.clear-history-panel .clear-history-destructive {font-weight:700;border-width:2px;}
+.clear-history-receipt {border-top:1px solid var(--control-border);margin-top:16px;padding-top:16px;}.clear-history-receipt p {white-space:pre-wrap;}
+@media(max-width:600px){.clear-history-panel {padding:14px;}.clear-history-buttons {display:grid;}.clear-history-buttons button {width:100%;}}
+
+.clear-history-review[open] {display:flex;flex-direction:column;overflow:hidden;}
+.clear-history-review h3,.clear-history-review .clear-history-buttons {flex:none;}
+.clear-history-review-body {min-height:0;overflow:auto;overscroll-behavior:contain;padding:2px;scroll-padding:8px;}

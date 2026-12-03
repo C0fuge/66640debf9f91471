@@ -141,6 +141,29 @@ class ReportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 report.inspect_artifact(path, "quick")
 
+    def test_rust_requires_one_actual_native_host_boundary_marker(self):
+        # A green Cargo zero-match summary or ordinary workspace summary is not
+        # evidence that the dependency-heavy ignored integration ran.
+        marker = report.NATIVE_HOST_BOUNDARY_MARKER
+        for log, valid in (("test result: ok. 0 passed; 0 failed; 0 ignored;\n", False),
+                           ("test result: ok. 20 passed; 0 failed; 1 ignored;\n", False),
+                           (marker.replace("passed=1", "passed=0") + "\n", False),
+                           (marker + "\n" + marker + "\n", False),
+                           (marker + "\n", True),
+                           ("test result: ok. 1 passed; 0 failed; 0 ignored;\n" * 120
+                            + marker + "\n", True)):
+            with self.subTest(log=log), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "result.zip"
+                with zipfile.ZipFile(path, "w") as z:
+                    z.writestr("rust.txt", "Rust and fake conformance verification: success\n")
+                    z.writestr("rust.log", log)
+                    z.writestr("native-media.log", "Native media passed\n")
+                    z.writestr("contact-hub-linux-x86_64.tar.gz", archive().getvalue())
+                data = report.inspect_artifact(path, "rust")
+                self.assertEqual(not data["errors"], valid)
+                if valid:
+                    self.assertIn(marker, data["logs"]["rust.log"]["summaries"])
+
 
 if __name__ == "__main__":
     unittest.main()

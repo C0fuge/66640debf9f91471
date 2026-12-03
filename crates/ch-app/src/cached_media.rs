@@ -71,13 +71,13 @@ struct Identity {
     parent:(i64,i64,String),topic:Option<(i64,i64)>,row:i64,birth:i64,conversation:i64,
     message:String,message_topic:Option<String>,sent:i64,direction:String,sender:Option<String>,
 }
-struct HistoryTarget {thread:Thread,id:String,row_key:i64,identity:Identity,media:Media,path:PathBuf}
+struct HistoryTarget {generation:ch_db::HistoryGeneration,lease:Arc<ch_core::history::HistoryReadLease>,thread:Thread,id:String,row_key:i64,identity:Identity,media:Media,path:PathBuf}
 fn owner_check(db:&Db,binding:&AccountStorageBinding)->Result<()> {
     let owner=binding.owner();
     if binding.is_revoked() || !ch_db::get_account(db.conn(),&owner.account_id)?.is_some_and(|current|current.plugin_id==owner.plugin_id&&current.created_at==owner.created_at) {return Err(Failure::Conflict);}Ok(())
 }
 impl HistoryTarget {
-    fn capture(db:&Db,binding:&AccountStorageBinding,thread:Thread,id:String,row_key:i64)->Result<Self> {
+    fn capture(db:&Db,binding:&AccountStorageBinding,thread:Thread,id:String,row_key:i64,lease:Arc<ch_core::history::HistoryReadLease>)->Result<Self> {
         owner_check(db,binding)?;
         let chat=ch_db::get_conversation(db.conn(),&thread.account_id,&thread.chat_id)?.filter(|row|!row.is_gone).ok_or(Failure::Missing)?;
         let row=ch_db::get_message(db.conn(),chat.id,&id)?.ok_or(Failure::Missing)?;
@@ -90,15 +90,17 @@ impl HistoryTarget {
         let path=media.path.take().filter(|path|!path.is_empty()&&path.len()<=8192).ok_or(Failure::Missing)?;
         media.thumb_path=None;
         let identity=Self::identity((chat.id,chat.created_at,chat.kind),topic.map(|row|(row.id,row.created_at)),&row);
-        Ok(Self {thread,id,row_key,identity,media,path:PathBuf::from(path)})
+        let generation=ch_db::history_generation(db.conn(),chat.id)?;lease.check_generation(db.conn(),&generation)?;
+        Ok(Self {generation,lease,thread,id,row_key,identity,media,path:PathBuf::from(path)})
     }
     fn identity(parent:(i64,i64,String),topic:Option<(i64,i64)>,row:&MessageRow)->Identity {
         Identity {parent,topic,row:row.id,birth:row.created_at,conversation:row.conversation_id,message:row.message_id.clone(),
             message_topic:row.topic_id.clone(),sent:row.sent_at,direction:row.direction.clone(),sender:row.sender_id.clone()}
     }
     fn check(&self,db:&Db,binding:&AccountStorageBinding)->Result<()> {
-        let current=Self::capture(db,binding,self.thread.clone(),self.id.clone(),self.row_key)?;
-        if current.identity!=self.identity || current.media!=self.media || current.path!=self.path {return Err(Failure::Conflict);}Ok(())
+        self.lease.check_generation(db.conn(),&self.generation)?;
+        let current=Self::capture(db,binding,self.thread.clone(),self.id.clone(),self.row_key,self.lease.clone())?;
+        if current.generation!=self.generation||current.identity!=self.identity || current.media!=self.media || current.path!=self.path {return Err(Failure::Conflict);}Ok(())
     }
 }
 /// Internal purpose target minted only by the original sticker-read proof.
@@ -164,7 +166,10 @@ impl Session {
         }
         Ok(())
     }
-    fn descriptor(&self,id:&str)->Value {json!({"sessionId":id,"kind":self.format.kind,"mime":self.format.mime,"byteLength":self.length.to_string()})}
+    fn descriptor(&self,id:&str)->Value {
+        let mut value=json!({"sessionId":id,"kind":self.format.kind,"mime":self.format.mime,"byteLength":self.length.to_string()});
+        if let Target::History(target)=&self.target {value["historyGeneration"]=json!(crate::projection::generation(&target.generation));}value
+    }
 }
 struct Life {_job:OwnedSemaphorePermit,_directory:DirectoryLifetime}
 #[cfg(test)]
@@ -172,20 +177,25 @@ type MediaCheckpoint=Arc<dyn Fn(&'static str)+Send+Sync>;
 #[derive(Default)]
 struct State {closed:bool,entries:BTreeMap<String,Arc<Session>>,tasks:Vec<JoinHandle<()>>}
 pub(crate) struct Service {
-    core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,stop:CancellationToken,
+    core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,stop:CancellationToken,
     jobs:Arc<Semaphore>,capacity:Arc<Semaphore>,state:Mutex<State>,
     #[cfg(test)] checkpoint:Mutex<Option<MediaCheckpoint>>,
 }
 impl Service {
-    pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime)->Arc<Self> {
+    pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History)->Arc<Self> {
         let mut changes=core.subscribe();
-        let service=Arc::new(Self {core,db,directory,stop:CancellationToken::new(),jobs:Arc::new(Semaphore::new(JOBS as usize)),capacity:Arc::new(Semaphore::new(SESSIONS)),state:Mutex::default(),#[cfg(test)] checkpoint:Mutex::default()});
+        let service=Arc::new(Self {core,db,directory,history,stop:CancellationToken::new(),jobs:Arc::new(Semaphore::new(JOBS as usize)),capacity:Arc::new(Semaphore::new(SESSIONS)),state:Mutex::default(),#[cfg(test)] checkpoint:Mutex::default()});
         let weak=Arc::downgrade(&service);let stop=service.stop.clone();
         lock(&service.state).tasks.push(tokio::spawn(async move {
             loop {tokio::select! {
                 _=stop.cancelled()=>break,
                 event=changes.recv()=>match event {
                     Ok(CoreChange::StorageUnavailable)=>{if let Some(service)=weak.upgrade() {service.close();}break;},
+                    Ok(CoreChange::Local {applied,..}) if applied.event=="local.history_clear"=>{if let Some(service)=weak.upgrade() {
+                        let mut state=lock(&service.state);state.entries.retain(|_,session| {
+                            if matches!(&session.target,Target::History(target) if target.thread.account_id==applied.account_id&&applied.changes.iter().any(|change|matches!(change,ch_core::ingest::Change::ConversationUpserted {chat_id,..} if chat_id==&target.thread.chat_id))) {session.cancel.cancel();false}else{true}
+                        });
+                    }},
                     Err(tokio::sync::broadcast::error::RecvError::Closed)=>break,
                     _=>{if let Some(service)=weak.upgrade() {
                         if service.core.storage_failed() {service.close();break;}
@@ -242,11 +252,12 @@ impl Service {
         self.control()?;
         let binding=Arc::new(self.core.accounts().storage_binding_for_observation(&owner).await?);
         self.control()?;if owner.is_revoked() {return Err(Failure::Conflict);}
+        let lease=Arc::new(self.history.projection_lease(&owner).await?);
         let row_key=selection.row_key.parse::<i64>().map_err(|_|Failure::Invalid)?;
         let service=self.clone();let actual=life.clone();let _life=life;let session=tokio::task::spawn_blocking(move|| {
             let _actual=actual;service.control()?;
             service.core.stage_mutations().check_binding(&binding).map_err(|_|Failure::Conflict)?;
-            let target=service.snapshot(&binding,|db|HistoryTarget::capture(db,&binding,thread,selection.message_id,row_key))?;
+            let target=service.snapshot(&binding,|db|HistoryTarget::capture(db,&binding,thread,selection.message_id,row_key,lease))?;
             let root=service.core.host().config().cache_dir(&binding.owner().account_id);
             let source=CacheRead::open(&service.core,service.directory.clone(),&root,&target.path).map_err(cache_error)?;
             let length=source.file.metadata().byte_len;
@@ -254,7 +265,7 @@ impl Service {
             let header=source.file.read_range(0,length.min(65536) as u32,||service.control().is_ok()&&!binding.is_revoked()).map_err(cache_error)?;
             let format=format::recognize(&header,length,&target.media)?;
             let now=Instant::now();let session=Arc::new(Session {source,binding,_capacity:capacity,target:Target::History(Box::new(target)),format,length,cancel:CancellationToken::new(),born:now,last:Mutex::new(now),wake:Arc::new(Notify::new()),_directory:service.directory.clone()});
-            service.snapshot(&session.binding,|db|session.target.check(db,&session.binding))?;
+            service.check_target(&session.binding,&session.target)?;
             session.source.file.check_unchanged().map_err(cache_error)?;session.io_control(&service)?;
             #[cfg(test)] service.at("opened");
             Ok::<_,Failure>(session)
@@ -294,7 +305,7 @@ impl Service {
         let session=tokio::task::spawn_blocking(move||->Result<Arc<Session>> {
             let _actual=actual;service.control()?;target.control()?;target.admission()?;
             service.core.stage_mutations().check_binding(&binding).map_err(|_|Failure::Conflict)?;
-            service.snapshot(&binding,|db|target.check(db,&binding))?;
+            service.check_target(&binding,&target)?;
             let root=service.core.host().config().cache_dir(&binding.owner().account_id);
             let source=CacheRead::open(&service.core,service.directory.clone(),&root,&path).map_err(cache_error)?;
             let length=source.file.metadata().byte_len;
@@ -306,12 +317,18 @@ impl Service {
             }).map_err(cache_error)?;
             let format=if clip {sticker_webm::recognize(&bytes)?}else{static_image::recognize(&bytes)?};
             let now=Instant::now();let session=Arc::new(Session {source,binding,_capacity:capacity,target,format,length,cancel:CancellationToken::new(),born:now,last:Mutex::new(now),wake:Arc::new(Notify::new()),_directory:service.directory.clone()});
-            service.snapshot(&session.binding,|db|session.target.check(db,&session.binding))?;
+            service.check_target(&session.binding,&session.target)?;
             session.source.file.check_unchanged().map_err(cache_error)?;session.io_control(&service)?;
             #[cfg(test)] service.at(if clip {"clip_opened"}else{"thumbnail_opened"});
             Ok(session)
         }).await.map_err(|_|Failure::Internal)??;
         self.control()?;session.control(self)?;session.target.admission()?;self.install(session)
+    }
+    fn check_target(&self,binding:&AccountStorageBinding,target:&Target)->Result<()> {
+        self.control()?;let db=lock(&self.db);owner_check(&db,binding)?;
+        // Fresh actual reads after the projection snapshot/file work, so a held
+        // old SQLite snapshot cannot conceal the committed clear generation.
+        target.check(&db,binding)?;owner_check(&db,binding)?;self.control()
     }
     fn snapshot<T>(&self,binding:&AccountStorageBinding,read:impl FnOnce(&Db)->Result<T>)->Result<T> {
         self.control()?;let db=lock(&self.db);let tx=db.conn().unchecked_transaction().map_err(ch_db::Error::from)?;
@@ -360,7 +377,7 @@ impl Service {
         session.control(self)?;let head=request.head;let service=self.clone();let held=session.clone();let actual=life.clone();let _life=life;
         let response=tokio::task::spawn_blocking(move|| -> Result<CachedMediaResponse> {
             let _actual=actual;held.io_control(&service)?;
-            service.snapshot(&held.binding,|db|held.target.check(db,&held.binding))?;
+            service.check_target(&held.binding,&held.target)?;
             let (code,offset,length,content_range)=if request.head {(200,0,held.length,None)} else {
                 match ranges::parse(request.range.as_deref(),held.length) {
                     Some(value)=>value,None=>{let mut response=CachedMediaResponse::error(416,false);response.content_range=Some(format!("bytes */{}",held.length));return Ok(response);},
@@ -372,7 +389,7 @@ impl Service {
                     held.io_control(&service).is_ok()
                 }).map_err(cache_error)?
             };
-            service.snapshot(&held.binding,|db|held.target.check(db,&held.binding))?;
+            service.check_target(&held.binding,&held.target)?;
             held.source.file.check_unchanged().map_err(cache_error)?;held.io_control(&service)?;
             #[cfg(test)] service.at("range_final");
             Ok(CachedMediaResponse {status:code,content_type:held.format.mime,content_length:length,content_range,body})

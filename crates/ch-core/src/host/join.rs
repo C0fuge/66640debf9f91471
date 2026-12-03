@@ -144,6 +144,7 @@ pub(crate) enum Input {
     Get(JoinAck),
 }
 impl Input {
+    pub(crate) fn account(&self)->&str {match self {Self::Capture {producer,..}=>producer.account(),Self::Preview {origin,..}=>origin.account_id(),Self::Join(v)=>v.origin.account_id(),Self::Get(v)=>v.origin.account_id()}}
     pub(crate) fn plugin(&self)->&str {
         match self {Self::Capture {producer,..}=>producer.plugin(),Self::Preview {origin,..}=>origin.producer.plugin(),Self::Join(v)=>v.origin.producer.plugin(),Self::Get(v)=>v.origin.producer.plugin()}
     }
@@ -300,7 +301,7 @@ pub(super) fn publish(supervisor:&Supervisor,conn:&Arc<Conn>,call:Call) {
     let prepared=(|| {
         let (origin,deadline,params)=request(&input)?;
         if actual.is_none() || cancel.is_cancelled() || Instant::now()>=deadline || !origin.current(conn)
-            || Support::capture(supervisor,conn).as_ref()!=Some(&origin.support) || conn.joins().len()+conn.creations().len()>=4 {return Err(unavailable());}
+            || Support::capture(supervisor,conn).as_ref()!=Some(&origin.support) || conn.joins().len()+conn.creations().len()+conn.clears().len()>=4 {return Err(unavailable());}
         let method=match &input {Input::Preview {..}=>METHODS[0],Input::Join(_)=>METHODS[1],Input::Get(_)=>METHODS[2],_=>return Err(unavailable())};
         let id=NEXT_REQUEST_ID.fetch_add(1,Ordering::Relaxed);
         if id<=0 {return Err(unavailable());}
@@ -346,11 +347,11 @@ pub(super) fn observe_initialize(conn:&Conn,raw:&[u8]) {
 /// opposite-direction requests are independent; mixed frames are completions.
 pub(super) fn observe_response(conn:&Arc<Conn>,raw:&[u8])->bool {
     let Some(fields)=photo_raw::members(raw) else {return false;};
-    if fields.iter().any(|(k,_)|k=="method") && !fields.iter().any(|(k,_)|k=="result"||k=="error") {return false;}
     let records:Vec<_>={let work=conn.joins();
         let mut ids=std::collections::BTreeSet::new();
         fields.iter().filter(|(k,_)|k=="id").filter_map(|(_,v)|photo_raw::id_candidate(v))
             .filter(|id|ids.insert(*id)).filter_map(|id|work.get(&id).cloned()).collect()};
+    if clear_history::independent_request(raw,&fields) {return false;}
     for record in &records {
         let valid=valid_response(raw,&fields,record);
         let mut pending=conn.pending();

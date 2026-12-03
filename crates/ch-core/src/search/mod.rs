@@ -138,6 +138,9 @@ pub struct SearchHit {
 /// A page of hits.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SearchPage {
+    /// Captured in the same SQLite snapshot as the hits. Discard these results
+    /// if any generation changes before their actual projection is adopted.
+    pub generations:Vec<ch_db::HistoryGeneration>,
     pub hits: Vec<SearchHit>,
     /// `offset` of the next page, if there is one.
     pub next_offset: Option<u32>,
@@ -363,6 +366,9 @@ fn search_snapshot(conn: &Connection, req: &SearchRequest) -> Result<SearchPage>
         let ranges = merge(ranges);
         hit.highlights = ranges.iter().map(|&(s, e)| span(&text, s, e)).collect();
         hit.snippet = snippet(&text, &ranges);
+        if !page.generations.iter().any(|g|g.conversation_id==hit.conversation_id) {
+            page.generations.push(ch_db::history_generation(conn,hit.conversation_id)?);
+        }
         page.hits.push(hit);
     }
     Ok(page)
