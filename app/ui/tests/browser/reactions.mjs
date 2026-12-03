@@ -110,9 +110,35 @@ try {
   assert.equal(await panel().locator("img").count(), 0, "reactor names remain literal text");
   await capture("reactions-reactor-limit.png");
   const beforeExpiry = (await requests()).length;
-  await page.evaluate(() => { window.reactionFixture.advance(); window.reactionFixture.reset(); });
-  await panel().getByText("This reaction view expired. Refresh explicitly.", { exact: true }).waitFor();
-  assert.equal((await requests()).length, beforeExpiry, "expiry/reset never refreshes automatically");
+  // Scoped expiry keeps the dialog for an explicit refresh, but revokes every
+  // old selection and reactor continuation. It is distinct from a hard reset.
+  await page.evaluate(() => window.reactionFixture.advance());
+  await panel().getByRole("status").filter({ hasText: /^This reaction view expired\. Refresh explicitly\.$/ }).waitFor();
+  assert.equal(await review().isDisabled(), true); assert.equal(await clear().isDisabled(), true);
+  assert.equal(await panel().getByRole("button", { name: "Load reactors", exact: true }).isDisabled(), true);
+  assert.equal((await requests()).length, beforeExpiry, "expiry never refreshes or writes automatically");
+
+  // A hard reset may hide a lost history-clear event. Discard the old panel and
+  // reject its held original result, including after an explicit new opening.
+  await page.evaluate(() => window.reactionFixture.delayNextRefresh()); await refresh();
+  await page.waitForFunction(() => window.reactionFixture.pendingRefreshes() === 1);
+  const beforeReset = await requests();
+  await page.evaluate(() => window.reactionFixture.reset());
+  await panel().waitFor({ state: "detached" });
+  await bubble("Alpha reaction caption").waitFor();
+  assert.equal(await panel().count(), 0, "reset disposes the selected reaction dialog");
+  assert.deepEqual(await requests(), beforeReset, "reset neither refreshes reactions nor repeats a write");
+  await open("Alpha reaction caption");
+  const freshOpening = () => panel().getByText("Refresh explicitly to obtain a scoped view before replacing choices or loading reactors.", { exact: true });
+  await freshOpening().waitFor();
+  await page.evaluate(() => window.reactionFixture.releaseDelayed());
+  await page.waitForFunction(() => window.reactionFixture.pendingRefreshes() === 0);
+  await freshOpening().waitFor();
+  assert.equal(await panel().getByText("Reported ordinary reactions", { exact: true }).count(), 0, "late old read cannot populate the new dialog");
+  assert.equal(await panel().locator(".reaction-confirmation").count(), 0);
+  assert.equal(await review().isDisabled(), true); assert.equal(await clear().isDisabled(), true);
+  assert.equal(await panel().getByRole("button", { name: "Load reactors", exact: true }).isDisabled(), true);
+  assert.deepEqual(await requests(), beforeReset, "explicit reopening and late read adoption cannot send a reaction RPC");
 
   await page.evaluate(() => window.reactionFixture.custom(true)); await refresh();
   await panel().getByRole("checkbox", { name: "❤️", exact: true }).check();

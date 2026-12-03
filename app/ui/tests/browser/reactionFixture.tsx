@@ -15,7 +15,7 @@ const plugin = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: 
 const accounts = ["Alpha", "Beta"].map(accountId => ({ accountId, pluginId: "fixture", label: accountId, enabled: true,
   phase: "running" as const, state: "connected", reconnecting: false }));
 const listeners = new Set<(change: CoreChange) => void>(), requests: CoreRequest[] = [];
-let clock = 1000, serial = 0, absentNext = false, loseWrite = false, delayNext = false;
+let clock = 1000, serial = 0, absentNext = false, loseWrite = false, delayNext = false, pendingRefreshes = 0;
 Date.now = () => clock; // Page-local test clock; never the host clock.
 const keyId = (key: OrdinaryReactionKey | null) => key === null ? "all" : JSON.stringify(key.kind === "emoji" ? [key.kind, key.emoji] : [key.kind, key.id]);
 const targetId = (thread: ThreadKey, messageId: string) => JSON.stringify([thread.accountId, thread.chatId, thread.topicId, messageId]);
@@ -145,7 +145,15 @@ const client: CoreClient = {
   refreshMessageReactions: async params => {
     requests.push(structuredClone({ method: "refreshMessageReactions", params }));
     const absent = absentNext; absentNext = false;
-    if (delayNext) { delayNext = false; return new Promise(resolve => { delayed = () => resolve(refresh(params.thread, params.messageId, absent)); }); }
+    if (delayNext) {
+      delayNext = false;
+      // Capture the original successful read before reset/navigation. Releasing
+      // it must not manufacture a fresh context or emit a new account change.
+      const original = refresh(params.thread, params.messageId, absent);
+      pendingRefreshes++;
+      try { return await new Promise<ReactionContext>(resolve => { delayed = () => resolve(original); }); }
+      finally { pendingRefreshes--; }
+    }
     return refresh(params.thread, params.messageId, absent);
   },
   setMessageReactions: async params => {
@@ -182,7 +190,7 @@ const client: CoreClient = {
 };
 const fixture = {
   requests: () => structuredClone(requests), absentNext() { absentNext = true; }, loseNextWrite() { loseWrite = true; },
-  delayNextRefresh() { delayNext = true; }, releaseDelayed() { delayed!(); delayed = null; },
+  delayNextRefresh() { delayNext = true; }, releaseDelayed() { delayed!(); delayed = null; }, pendingRefreshes: () => pendingRefreshes,
   advance() { clock += 61000; emit("Alpha"); },
   custom(value: boolean) { plugin.capabilities["reactions.custom"] = value; listeners.forEach(listener => listener({ kind: "inventory" })); },
   malformedMax(value: boolean) { plugin.capabilities["reactions.set"].max = value ? null : 16; listeners.forEach(listener => listener({ kind: "inventory" })); },

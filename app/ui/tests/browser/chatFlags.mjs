@@ -46,8 +46,13 @@ try {
   await menu().click(); await dialog.getByText("Pinned · Outcome unknown").waitFor();
   await page.evaluate(() => window.flagFixture.partial(true)); await refresh(); await control("Mark as unread").waitFor();
   await dialog.getByText("Pinned · Outcome unknown").waitFor(); await snap("chat-flags-unknown.png");
+  const beforeReset = await requests();
   await page.evaluate(() => { window.flagFixture.partial(false); window.flagFixture.reset(); });
-  await dialog.waitFor({ state: "hidden" }); await menu().click(); await dialog.getByText("Pinned · Outcome unknown").waitFor();
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await dialog.count(), 0, "hard reset discards the old chat preference dialog");
+  await menu().click(); await dialog.getByText("Pinned · Outcome unknown").waitFor();
+  assert.equal(await control("Unpin chat").count(), 0, "reopening does not restore the old flag proof");
+  assert.deepEqual(await requests(), beforeReset, "reset and explicit reopening do not refresh flags or replay the unknown write");
   await refresh(); await control("Unpin chat").waitFor();
   await page.evaluate(() => window.flagFixture.delay()); await refresh();
   const count = (await requests()).length;
