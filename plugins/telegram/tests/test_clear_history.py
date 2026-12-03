@@ -15,11 +15,8 @@ from clear_history_native import Harness, SELF, DIALOG, DELETE, NOTIFY, FULL
 from telegram_plugin import clear_history as clear, clear_history_boundary as boundary, chat_flags
 from telegram_plugin import group_member_invite as pairs, group_create as creation, group_join as joining
 from group_metadata_native import codec
+from native_case import run
 from stub import NOW
-
-
-def run(coro):
-    asyncio.run(asyncio.wait_for(coro, 12))
 
 
 def metadata(msg):

@@ -13,14 +13,15 @@ const preview:PinnedPreview={messageId:"123",topicId:null,direction:"in",sentAt:
 const pinned:PinnedPage={thread,items:[preview],nextCursor:"cursor-one"};
 const media:MediaSearchPage={...pinned,kind:"photo",query:null};
 const search:SearchPage={hits:[{thread,messageId:"123",sentAt:"0",snippet:"Synthetic cached snippet",snippetHighlights:[]}],nextOffset:32,context:"cached-context",invalidFilters:[]};
+function partialCoreClient(methods:Partial<CoreClient>):CoreClient{return Object.assign(createClient(async()=>{throw Error("Unexpected core request");},async()=>()=>{}),methods);}
 
 test("committed clear discards search/pin/media cursors and items while retaining actual pending requests",async()=>{
  const listeners=new Set<(change:CoreChange)=>void>();let hold=false,finishPins!:(p:PinnedPage)=>void,finishMedia!:(p:MediaSearchPage)=>void,finishSearch!:(p:SearchPage)=>void;
- const client={subscribe:async(listener:(change:CoreChange)=>void)=>{listeners.add(listener);return()=>{listeners.delete(listener);};},
+ const client=partialCoreClient({subscribe:async(listener:(change:CoreChange)=>void)=>{listeners.add(listener);return()=>{listeners.delete(listener);};},
   listPinnedMessages:async()=>hold?new Promise<PinnedPage>(resolve=>{finishPins=resolve;}):structuredClone(pinned),
   searchMedia:async()=>hold?new Promise<MediaSearchPage>(resolve=>{finishMedia=resolve;}):structuredClone(media),
   search:async()=>hold?new Promise<SearchPage>(resolve=>{finishSearch=resolve;}):structuredClone(search),
- } as CoreClient;
+ });
  const pins=pinnedPages(client,thread),gallery=sharedMedia(client,thread,"photo"),saved=cachedSearch(client,thread);saved.configure("Synthetic");
  const pw=watchPinned(client,thread,pins,()=>{},()=>true),mw=watchMedia(client,thread,gallery,()=>{},()=>true),sw=watchCachedSearch(client,thread,saved,()=>{});await tick();await mw.read(true);await sw.read(true);
  assert.equal(pins.snapshot().items.length,1);assert.equal(gallery.snapshot().items.length,1);assert.equal(saved.snapshot().items.length,1);
@@ -35,7 +36,7 @@ test("committed clear discards search/pin/media cursors and items while retainin
 });
 test("old navigation result cannot restore target, page gaps or focus after committed clear",async()=>{
  let listener!:(change:CoreChange)=>void,finish!:(page:HistoryPage)=>void,adoptions=0;
- const client={subscribe:async(callback:(change:CoreChange)=>void)=>{listener=callback;return()=>{};},openCachedMessage:()=>new Promise<HistoryPage>(resolve=>{finish=resolve;})} as CoreClient;
+ const client=partialCoreClient({subscribe:async(callback:(change:CoreChange)=>void)=>{listener=callback;return()=>{};},openCachedMessage:()=>new Promise<HistoryPage>(resolve=>{finish=resolve;})});
  const navigation=previewNavigation(client,thread);await client.subscribe(change=>{if(change.kind==="historyClear")navigation.invalidate();});
  const request=navigation.open("123","cached-context",()=>true,()=>{++adoptions;});assert.equal(navigation.busy(),true);listener({kind:"historyClear",accountId:"account",chatId:"42"});assert.equal(navigation.busy(),true);
  finish({target:"123",ownerContext:{accountId:"account",sessionId:"old",contextToken:"old"},items:[{kind:"gap",gapId:"old-gap"}],moreOlder:true,moreNewer:true});await request;assert.equal(adoptions,0);assert.equal(navigation.busy(),false);

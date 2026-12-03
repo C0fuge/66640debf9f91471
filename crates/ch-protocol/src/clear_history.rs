@@ -401,10 +401,10 @@ pub fn declarations_supported(
 
 /// Additive typed field on the broad open result; generic Empty is unchanged.
 pub fn validate_optional_result(raw: &str) -> Result<(), serde_json::Error> {
-    if let Some(value) = member(raw, "clear_history")? {
-        if value != "null" {
-            let _: ClearHistoryAck = decode(value, MAX_BYTES)?;
-        }
+    if let Some(value) = member(raw, "clear_history")?
+        && value != "null"
+    {
+        let _: ClearHistoryAck = decode(value, MAX_BYTES)?;
     }
     Ok(())
 }

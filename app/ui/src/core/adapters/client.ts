@@ -104,8 +104,9 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   const authorityAdmissions=new Set<keyof CoreOperations>(["getOwnProfile","getSenderProfile","lookupUsername","lookupPhone","setUserBlocked","setContact","listAccountSessions","terminateAccountSessions","refreshChatFolders","readFolderManagement","createChatFolder","renameChatFolder","deleteChatFolder","setChatFolderChats","startGroupPhotoSelection","getGroupPhotoSelection","cancelGroupPhotoSelection","discardGroupPhotoSelection","reviewClearHistory","clearHistory","refreshChatFlags","setChatFlag","setChatAutoDelete","readGroupMetadata","setGroupTitle","setGroupAbout","readGroupSlowMode","setGroupSlowMode","readGroupPhoto","removeGroupPhoto","previewGroupPhotoUpload","uploadGroupPhoto","readGroupPermissions","setGroupPermissions","readGroupInviteLink","useGroupInviteLink","readGroupInviteChoices","readGroupMemberInvite","inviteGroupMember","readGroupMemberBan","setGroupMemberBan","readGroupMemberAdmin","setGroupMemberAdmin","readGroupJoinRequests","checkGroupJoinRequest","answerGroupJoinRequest","readGroupCreateChoices","reviewGroupCreate","createGroup","reviewGroupJoin","joinGroupByLink"]);
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
-      if(authorityAdmissions.has(name)||name==="history"&&isObject(params)&&isObject(params.window)&&params.window.kind==="refresh"){
-        const account=isObject(params)?isObject(params.thread)?params.thread.accountId:params.accountId:null;
+      const authorityParams:unknown=params;
+      if(authorityAdmissions.has(name)||name==="history"&&isObject(authorityParams)&&isObject(authorityParams.window)&&authorityParams.window.kind==="refresh"){
+        const account=isObject(authorityParams)?isObject(authorityParams.thread)?authorityParams.thread.accountId:authorityParams.accountId:null;
         invalidateClearAuthority(clearOwner,typeof account==="string"?account:null);
       }
       if(clearHistoryMethods.includes(name as ClearHistoryMethod)){
@@ -164,10 +165,11 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       const photoUpload=photoUploadMethods.includes(name as PhotoUploadMethod);
       if(photoUpload&&!validPhotoUploadParams(name as PhotoUploadMethod,params))throw failure("invalid_request");
       if(photoUpload){params=structuredClone(params);Object.freeze((params as {thread:object}).thread);Object.freeze(params);}
-      const projectedAccount=(name==="listChats"||name==="listFolderChats")&&isObject(params)&&typeof params.accountId==="string"?params.accountId:null;
+      const projectionParams:unknown=params;
+      const projectedAccount=(name==="listChats"||name==="listFolderChats")&&isObject(projectionParams)&&typeof projectionParams.accountId==="string"?projectionParams.accountId:null;
       const admittedTransportEpoch=transportProjectionEpoch;
       const admittedAccountEpoch=projectedAccount===null?0:accountEpoch.get(projectedAccount)??0;
-      const projected=projectionMethods.has(name)&&isObject(params)&&isObject(params.thread)?params.thread as unknown as {accountId:string;chatId:string}:null;
+      const projected=projectionMethods.has(name)&&isObject(projectionParams)&&isObject(projectionParams.thread)?projectionParams.thread as unknown as {accountId:string;chatId:string}:null;
       const projection=projected?projectionKey(projected):null,admittedEpoch=projection===null?0:projectionEpoch.get(projection)??0;
       let reply: unknown;
       try {

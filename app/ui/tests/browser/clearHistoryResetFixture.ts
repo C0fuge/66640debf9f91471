@@ -1,4 +1,4 @@
-import type { ChatSummary,CoreChange,CoreClient,HistoryPage,Message,ThreadKey } from "../../src/core";
+import type { ChatSummary,CoreChange,CoreClient,HistoryPage,Message,PinnedPage,PinnedPreview,ThreadKey } from "../../src/core";
 import { binaryMediaSource } from "../../src/core/mediaSource";
 
 // Original successes are captured before reset and released afterwards. This
@@ -15,13 +15,14 @@ export function clearHistoryResetFixture(client:CoreClient,listeners:Set<(change
  function chat(accountId:string):ChatSummary{return {thread:{accountId,chatId:"chat",topicId:null},title:accountId+" chat",kind:"group",archived:false,pinned:false,muted:false,isForum:true,canPost:true,unreadCount:0,markedUnread:false,lastMessageAt:"0",lastMessagePreview:text(),lastMessageKind:null};}
  function history(thread:ThreadKey,target:string|null=null):HistoryPage{return {historyGeneration:`12:${generation}`,target,ownerContext:{accountId:thread.accountId,sessionId:"a".repeat(32),contextToken:"b".repeat(32)},
   items:[{kind:"message",message:message(thread)},{kind:"gap",gapId:"synthetic-old-gap"}],moreOlder:true,moreNewer:target!==null};}
+ function pinned(thread:ThreadKey):PinnedPage{const row=message(thread),preview:PinnedPreview={messageId:row.messageId,topicId:row.topicId,direction:row.direction,sentAt:row.sentAt,senderName:row.senderName,text:row.text,entities:row.entities,mediaKind:row.mediaKind,attachment:row.attachment??null,cachedContext:"synthetic-reset-preview"};return {historyGeneration:`12:${generation}`,thread,items:[preview],nextCursor:"synthetic-old-cursor"};}
  async function project<T>(name:string,value:T):Promise<T>{calls.push(name);if(failed)throw {code:"unavailable"};if(holds.delete(name))await new Promise<void>(finish=>pending.push({name,finish}));return value;}
  const wrapped:typeof original={
   history:params=>enabled?project("history",history(params.thread)):original.history(params),
   listChats:params=>enabled?project("listChats",[chat(params.accountId)]):original.listChats(params),
   listChatFolders:params=>enabled?project("listChatFolders",{accountId:params.accountId,context:"synthetic-reset-folders",status:"cached",items:[{folderId:"reset-folder",title:"Synthetic reset folder",emoticon:null,position:"1",kind:"custom",matching:"generic",isShared:false}]}):original.listChatFolders(params),
   listFolderChats:params=>enabled?project("listFolderChats",{...params,truncated:false,stats:{known:"1",unknown:"0",missingExplicit:"0"},items:[{chat:chat(params.accountId),folderPinned:false}]}):original.listFolderChats(params),
-  listPinnedMessages:params=>enabled?project("listPinnedMessages",{historyGeneration:`12:${generation}`,thread:params.thread,items:[{...message(params.thread),cachedContext:"synthetic-reset-preview"}],nextCursor:"synthetic-old-cursor"}):original.listPinnedMessages(params),
+  listPinnedMessages:params=>enabled?project("listPinnedMessages",pinned(params.thread)):original.listPinnedMessages(params),
   openCachedMessage:params=>enabled?project("openCachedMessage",history(params.thread,params.messageId)):original.openCachedMessage(params),
   openCachedMedia:params=>enabled?project("openCachedMedia",{historyGeneration:`12:${generation}`,sessionId:"d".repeat(32),kind:"image",mime:"image/png",byteLength:String(bytes.length)}):original.openCachedMedia(params),
   cachedMediaSource:async descriptor=>{if(!enabled){if(!original.cachedMediaSource)throw {code:"unsupported"};return original.cachedMediaSource(descriptor);}await project("cachedMediaSource",null);return binaryMediaSource(descriptor,bytes);},

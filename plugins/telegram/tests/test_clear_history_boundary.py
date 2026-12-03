@@ -14,6 +14,35 @@ from telegram_plugin import group_member_invite as pairs, group_create as creati
 from test_clear_history import run, metadata, unknown
 
 
+def test_initial_original_getter_survives_nested_collision_scans_before_retaining_its_id():
+    async def case():
+        h = await Harness.create()
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def hold(request):
+            if type(request) is SELF:
+                entered.set()
+                await release.wait()
+        h.native.before = hold
+        rid = await h.begin()
+        # Assert BEFORE waiting for native I/O: dropping the initial frame must
+        # report the admission failure, rather than waiting on an unset Event.
+        task, ctx = h.conn._inflight[rid]
+        saved = h.plugin._clear_boundary.reads[rid]
+        assert saved is h.account.data["clear_history_authority"]
+        assert saved["read_ctx"] is saved["parent"] is ctx
+        assert ctx._native_clear_admission is saved and saved["valid"]
+        assert saved["expires"] == saved["started"] + 60
+        await entered.wait()
+        assert not task.done() and not h.sent_states[-1].future.done()
+        assert h.account.data["sync_lock"].locked()
+        assert h.plugin._chat_settings_pool["accounts"] == {h.account.id}
+        release.set()
+        assert metadata(await h.wait(rid))["can_clear"] is True
+        assert not h.native.deletes
+        await h.close()
+    run(case())
+
+
 @pytest.mark.parametrize("variant", ["raw_equal_B", "raw_B2", "failed_validation", "failed_capability", "omitted_topic", "direct_handler", "direct_invoke", "sibling", "ambiguous_account", "duplicate_params"])
 def test_every_same_account_getter_admission_revokes_original_tuple_even_equal_B_and_failures(variant):
     async def case():
@@ -414,21 +443,7 @@ def test_cancelled_original_raw_completion_channel_and_bare_EOF_cannot_release_w
         assert h.conn._inflight[rid] is original and rid not in h.responses
         assert h.account.data["sync_lock"].locked() and h.plugin._chat_settings_pool["accounts"] == {h.account.id}
         assert next(iter(h.account.data["clear_history_receipts"].values()))["status"] == "pending"
-    import multiprocessing
-    def isolated():
-        loop = asyncio.new_event_loop()
-        loop.run_until_complete(case())
-        import os
-        os._exit(0)
-    process = multiprocessing.get_context("fork").Process(target=isolated)
-    process.start()
-    try:
-        process.join(8)
-        assert process.exitcode == 0
-    finally:
-        if process.is_alive():
-            process.terminate()
-            process.join(2)
+    run(case())
 
 
 def test_zero_offset_result_held_at_sdk_writer_cannot_renew_original_deadline_or_publish_success(monkeypatch):
@@ -611,18 +626,4 @@ def test_lost_auxiliary_completion_never_releases_original_owner_on_deadline_or_
             await asyncio.gather(original[0], return_exceptions=True)
             assert not h.plugin._chat_settings_pool["accounts"]
             assert not h.account.data["sync_lock"].locked()
-    import multiprocessing
-    def isolated():
-        loop = asyncio.new_event_loop()
-        loop.run_until_complete(case())
-        import os
-        os._exit(0)
-    process = multiprocessing.get_context("fork").Process(target=isolated)
-    process.start()
-    try:
-        process.join(8)
-        assert process.exitcode == 0
-    finally:
-        if process.is_alive():
-            process.terminate()
-            process.join(2)
+    run(case())

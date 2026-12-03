@@ -187,7 +187,6 @@ class Boundary:
                     admission = None
                 else:
                     admission.update(raw_params=msg["params"], read_id=msg["id"])
-                    self.reads[msg["id"]] = admission
         except (ValueError, UnicodeError, RecursionError, TypeError, KeyError, rpc.PluginError):
             if admission is not None:
                 clear.expire(admission)
@@ -209,6 +208,11 @@ class Boundary:
             if ctx.conn is self.conn and ctx.method == msg["method"] and ctx.raw_params == msg["params"]:
                 token["parent"] = ctx
                 if not final:
+                    # Inner admission wrappers scan the SAME original frame for
+                    # retained-ID collisions. Register only after it reaches the
+                    # SDK, beside its exact Context and before its task can run.
+                    # N0/timer/combined64 were already reserved at raw ingress.
+                    self.reads[msg["id"]] = token
                     token["read_ctx"] = ctx
                 ctx._native_clear_admission = token
                 if not final:

@@ -69,7 +69,7 @@ export function clearHistorySession(client:CoreClient,original:ThreadKey,access:
    const originalView=candidate.view;
    ledger.releaseProof(reservation);
    const receipt=ledger.admit({thread,field:"clearHistory",operation:"clearSelfHistory",accountLabel:originalView.accountLabel,targetLabel:originalView.peerLabel!,kind:originalView.kind!,boundaryId:originalView.boundaryId!,phase:"pending",notice:""});
-   if(!receipt){invalidate();return;}
+   if(!receipt||receipt.field!=="clearHistory"){invalidate();return;}
    const item:LiveAttempt={receipt,attempt:null,checking:false,lost:false};retained.set(receipt.id,item);
    // Consume before sibling invalidation; context is never put into retained receipts.
    const context=originalView.context!;invalidate();ledger.notify();

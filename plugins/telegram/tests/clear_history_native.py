@@ -6,6 +6,7 @@ real account, high-level destructive helper, own-update ingestion or cache write
 import asyncio
 import copy
 import struct
+import traceback
 from dataclasses import replace
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from telethon.tl.types import MsgsAck
 from group_create_native import Harness as CreationHarness, Native as CreationNative
 from group_metadata_native import codec
 from stub import NOW
+from native_case import register_diagnostics
 from telegram_plugin import clear_history as clear, clear_history_wire as wire
 
 SELF = functions.users.GetUsersRequest
@@ -118,9 +120,22 @@ class Native(CreationNative):
 
 
 class Harness(CreationHarness):
+    def spawn(self, coro):
+        if not hasattr(self, "native_failures"):
+            self.native_failures = []
+        task = super().spawn(coro)
+        def failed(task):
+            if not task.cancelled():
+                error = task.exception()
+                if error is not None and len(self.native_failures) < 4:
+                    self.native_failures.append("".join(traceback.format_exception(error)))
+        task.add_done_callback(failed)
+        return task
+
     @classmethod
     async def create(cls, kind="dm"):
         h = await super().create()
+        register_diagnostics(lambda: "Original native fixture errors:\n" + "\n".join(h.native_failures))
         h.native = Native(kind)
         h.client.side_effect = h.native.ordinary
         async def ordinary_self(**kwargs):

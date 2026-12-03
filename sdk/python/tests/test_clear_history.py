@@ -3,10 +3,11 @@ import asyncio
 import copy
 import dataclasses
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from contact_hub_sdk import API_VERSION, Connection, DecodeError, METHODS, Plugin, from_wire, to_wire, types as T
+from contact_hub_sdk import API_VERSION, Connection, DecodeError, METHODS, Plugin, from_wire, method, to_wire, types as T
 from contact_hub_sdk.capabilities import ChatClearParams
 from contact_hub_sdk.clear_history import (
     decode_json, decode_profile_request, decode_profile_result, decode_matching_profile_response,
@@ -21,6 +22,20 @@ PARAMS = {"account_id": "synthetic", "chat_id": "42", "revoke": False, "topic_id
 ACK = {"clear_history": {"version": 1, **REVIEW}}
 META = {"version": 1, "can_clear": True, "kind": "dm", "boundary_id": REVIEW["boundary_id"], "peer_label": "Synthetic peer", "proof_id": REVIEW["proof_id"], "read_id": 41}
 UNAVAILABLE = {"version": 1, "can_clear": False, **{k: None for k in ("kind", "boundary_id", "peer_label", "proof_id", "read_id")}}
+
+
+class ClearHistoryPlugin(Plugin):
+    """Minimal synthetic plugin satisfying the SDK's required handler contract."""
+
+    @method("messages.fetch_recent")
+    async def fetch(self, account, params: T.MessagesFetchRecentParams):
+        return T.PagedMessagesResult(messages=[])
+
+    @method("messages.send")
+    async def send(self, account, params: T.MessagesSendParams):
+        return T.MessageResult(message=T.Message(
+            id="synthetic-message", chat_id=params.chat_id, direction="out",
+            sent_at=datetime(2026, 12, 3, tzinfo=UTC), text=params.text))
 
 
 @pytest.mark.parametrize("cls,value", [(T.ClearHistoryReview, REVIEW), (T.ClearHistoryProfileParams, PARAMS), (T.ClearHistoryProfileResult, ACK), (T.ClearHistoryMetadata, META), (T.ClearHistoryMetadata, UNAVAILABLE), (T.ClearHistoryReadParams, {"account_id": "synthetic", "chat_id": "42", "topic_id": None}), (T.ClearHistoryCapabilityParams, {"revoke": False, "review_profile": 1})])
@@ -118,7 +133,7 @@ def test_actual_connection_admission_and_result_validation():
 
 def test_actual_plugin_projection_precedes_null_omission():
     async def run():
-        p = Plugin()
+        p = ClearHistoryPlugin()
         conn = Connection(asyncio.StreamReader(), lambda _: None, lambda _: None)
         ctx = RequestContext(conn, 41, "chats.get", {"account_id": "synthetic", "chat_id": "42", "topic_id": None})
         result = {"conversation": {"ext": {"telegram": {"clear_history": UNAVAILABLE}}}}
@@ -158,7 +173,7 @@ def test_actual_typed_getter_results_accept_encoded_metadata_and_reject_mutation
         async def connection_handler(ctx): return result
         async def plugin_handler(account, params): return result
         conn = Connection(asyncio.StreamReader(), write, connection_handler)
-        plugin = Plugin()
+        plugin = ClearHistoryPlugin()
         token = _current.set(RequestContext(conn, 41, "chats.get", params))
         try:
             if mutation is None:

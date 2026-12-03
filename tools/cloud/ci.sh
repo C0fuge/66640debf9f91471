@@ -21,7 +21,13 @@ case "${1:-}" in
     (cd app/ui && npm ci --no-audit --no-fund && npm test && npm run build) || result=1
     for package in sdk/python plugins/*; do
       [ -f "$package/pyproject.toml" ] || continue
-      (cd "$package" && uv sync --locked && uv run --no-sync pytest -q) || result=1
+      if [ "$package" = plugins/telegram ]; then
+        # Preserve the first failure traceback instead of losing it to a later
+        # held-transport fixture timeout. A green run still executes every test.
+        (cd "$package" && uv sync --locked && uv run --no-sync pytest -q --maxfail=1 --tb=short) || result=1
+      else
+        (cd "$package" && uv sync --locked && uv run --no-sync pytest -q) || result=1
+      fi
     done
     exit "$result"
     ;;

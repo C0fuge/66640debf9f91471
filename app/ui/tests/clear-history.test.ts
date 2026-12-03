@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { AccountSummary,ChatSummary,ClearHistoryReceipt,ClearHistoryReview,CoreChange,CoreClient,PluginSummary,ThreadKey } from "../src/core";
+import type { AccountSummary,ChatSummary,ClearHistoryReceipt,ClearHistoryReview,CoreChange,CoreClient,JsonObject,PluginSummary,ThreadKey } from "../src/core";
 import { createClient,isChange } from "../src/core/adapters/client";
 import { createBrowserClient } from "../src/core/adapters/browser";
 import { createNativeClient } from "../src/core/adapters/native";
@@ -62,7 +62,8 @@ test("gate requires live API1.11 exact self-only capability and whole ordinary c
  const plugin:PluginSummary={pluginId:"telegram",name:"Telegram",brandColor:null,phase:"running",authMethods:[],settingsSchema:null,negotiatedApi:{major:1,minor:11},capabilities:{"chat.get":true,"chat.clear":{revoke:false,review_profile:1}}};
  const row={thread,kind:"private",isForum:false} as ChatSummary,client=core({reviewClearHistory:async()=>review(),clearHistory:async()=>receipt(),clearHistoryStatus:async()=>receipt()});
  assert.equal(clearHistoryAccess(client,account,plugin,row).read,true);
- for(const cap of [true,{revoke:false},{revoke:false,review_profile:true},{revoke:true,review_profile:1},{revoke:false,review_profile:1,extra:true}])assert.equal(clearHistoryAccess(client,account,{...plugin,capabilities:{"chat.get":true,"chat.clear":cap}},row).read,false);
+ const invalidCapabilities:(boolean|JsonObject)[]=[true,{revoke:false},{revoke:false,review_profile:true},{revoke:true,review_profile:1},{revoke:false,review_profile:1,extra:true}];
+ for(const cap of invalidCapabilities)assert.equal(clearHistoryAccess(client,account,{...plugin,capabilities:{"chat.get":true,"chat.clear":cap}},row).read,false);
  for(const kind of ["channel","supergroup","secret","saved"])assert.equal(clearHistoryAccess(client,account,plugin,{...row,kind}).read,false);
  assert.equal(clearHistoryAccess(client,account,plugin,{...row,thread:{...thread,topicId:"topic"}}).read,false);
  assert.equal(clearHistoryAccess(client,{...account,reconnecting:true},plugin,row).read,false);
