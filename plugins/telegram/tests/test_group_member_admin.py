@@ -551,10 +551,10 @@ def test_every_shared_admission_invalidates_seventh_pair_proof(operation):
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-def test_nine_families_share_combined64_including_live_invite_choices_without_eviction():
+def test_twelve_families_share_combined64_including_live_invite_choices_without_eviction():
     async def run():
         plugin, account, _, native = fixture()
-        assert len(invite.FAMILIES) == 11 and "member_admin_view" in invite.FAMILIES and "invite_view" in invite.FAMILIES
+        assert len(invite.FAMILIES) == 12 and "clear_view" in invite.FAMILIES and "member_admin_view" in invite.FAMILIES and "invite_view" in invite.FAMILIES
         held = []
         for index in range(63):
             view = {"expires": monotonic() + 60}

@@ -441,14 +441,13 @@ impl Record {
                             }
                         }
                         original_admission.cancel();
-                        if let Some(conn) = weak.upgrade() {
-                            if let Some(read) = conn
+                        if let Some(conn) = weak.upgrade()
+                            && let Some(read) = conn
                                 .clear_reads()
                                 .remove(&read_id)
                                 .and_then(|r| r.upgrade())
-                            {
-                                read.collision.cancel();
-                            }
+                        {
+                            read.collision.cancel();
                         }
                     });
                     // Keep the original admission token in the lineage lifetime.

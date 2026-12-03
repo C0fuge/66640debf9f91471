@@ -524,10 +524,10 @@ def test_photo_admissions_invalidate_all_eight_siblings_and_invite_or_cursor_con
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-def test_same_ninth_family_combined64_retains_live_siblings_and_readonly_photo_at_capacity():
+def test_twelve_families_combined64_retain_live_siblings_and_readonly_photo_at_capacity():
     async def run():
         plugin, account, _, native = fixture()
-        assert len(pairs.FAMILIES) == 11 and photos.FAMILY in pairs.FAMILIES
+        assert len(pairs.FAMILIES) == 12 and "clear_view" in pairs.FAMILIES and photos.FAMILY in pairs.FAMILIES
         held = []
         for index in range(64):
             view = {"expires": monotonic() + 60}

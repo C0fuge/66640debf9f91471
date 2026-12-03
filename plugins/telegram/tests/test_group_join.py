@@ -213,12 +213,12 @@ def test_genuine_negotiation_and_identities_reject_replacement_and_consume_proof
     run(case())
 
 
-def test_eleven_families_one_combined64_receipts_tokens_and_reciprocal_admission():
+def test_twelve_families_one_combined64_receipts_tokens_and_reciprocal_admission():
     async def case():
         h = await Harness.create()
         await h.call()
         work = h.account.data["chat_settings_work"]
-        assert len(pairs.FAMILIES) == 11 and pairs.proof_count(h.plugin) == 1
+        assert len(pairs.FAMILIES) == 12 and "clear_view" in pairs.FAMILIES and pairs.proof_count(h.plugin) == 1
         # All sibling variants are revoked even by a failed new join preview.
         for family in pairs.FAMILIES:
             work[family] = {"expires": monotonic() + 60, "token": family}
@@ -297,7 +297,7 @@ def test_original_new_target_canonical_get_uses_native_private_read_reference_wi
         from group_photo_native import sizes
         from stub import NOW
         work = h.account.data["chat_settings_work"]
-        assert len(pairs.FAMILIES) == 11 and all(work.get(key) is None for key in pairs.FAMILIES)
+        assert len(pairs.FAMILIES) == 12 and "clear_view" in pairs.FAMILIES and all(work.get(key) is None for key in pairs.FAMILIES)
         issues, states = {}, []
         original_get = chat_flags.get
         async def observed_get(guard, chat_id):

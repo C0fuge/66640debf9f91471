@@ -658,10 +658,10 @@ def test_new_admissions_revoke_all_seven_siblings_and_invite_choices(operation):
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-def test_nine_families_combined64_includes_cursors_pairs_and_invite_choices_without_eviction():
+def test_twelve_families_combined64_includes_cursors_pairs_and_invite_choices_without_eviction():
     async def run():
         plugin, account, _, native = fixture()
-        assert len(pairs.FAMILIES) == 11 and requests.FAMILY in pairs.FAMILIES
+        assert len(pairs.FAMILIES) == 12 and "clear_view" in pairs.FAMILIES and requests.FAMILY in pairs.FAMILIES
         held = []
         for index in range(63):
             view = {"expires": monotonic() + 60}

@@ -400,7 +400,7 @@ def test_creation_admission_revokes_each_family_and_combined64_receipts_are_not_
         h.plugin.accounts["last"] = SimpleNamespace(id="last", data={"group_create_receipts": {"held": {"status": "pending", "expires": None}}})
         assert (await h.call())["result"]["can_create"] is False
         assert all(a.data["group_create_receipts"] for key, a in h.plugin.accounts.items() if key != h.account.id)
-        assert len(pairs.FAMILIES) == 11 and not h.native.creates
+        assert len(pairs.FAMILIES) == 12 and "clear_view" in pairs.FAMILIES and not h.native.creates
         await h.close()
     run(case())
 

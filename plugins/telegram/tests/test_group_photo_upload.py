@@ -565,7 +565,7 @@ def test_old_exact_two_key_removal_stays_separate_and_upload_review_never_author
 
 
 @pytest.mark.parametrize("family", pairs.FAMILIES)
-def test_upload_preview_and_every_other_ninth_family_share_combined64_and_invalidate_both_ways(family):
+def test_upload_preview_and_all_twelve_families_share_combined64_and_invalidate_both_ways(family):
     async def case():
         h = await Harness.create()
         held = []
@@ -583,7 +583,7 @@ def test_upload_preview_and_every_other_ninth_family_share_combined64_and_invali
         old = {key: work[key] for key in pairs.FAMILIES}
         work[family] = {"expires": 10**15}
         await h.call()
-        assert len(pairs.FAMILIES) == 11 and all(work[key] is None for key in pairs.FAMILIES if key != photo.FAMILY)
+        assert len(pairs.FAMILIES) == 12 and "clear_view" in pairs.FAMILIES and all(work[key] is None for key in pairs.FAMILIES if key != photo.FAMILY)
         assert work[photo.FAMILY] is not old[photo.FAMILY]
         # Existing public read admission consumes the upload variant as well.
         h.client.side_effect, h.client.get_me.side_effect = h.native.__call__, h.native.me
