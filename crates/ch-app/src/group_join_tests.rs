@@ -10,6 +10,7 @@ use std::{fs, sync::atomic::Ordering};
 
 struct Fixture {
     app: Arc<App>,
+    mode: String,
 }
 impl Fixture {
     async fn new(mode: &str) -> Self {
@@ -120,7 +121,10 @@ def conversation"#)
             }
         })
         .await;
-        Self { app }
+        Self {
+            app,
+            mode: mode.into(),
+        }
     }
     async fn call(&self, method: &str, params: Value) -> Value {
         self.app
@@ -128,13 +132,29 @@ def conversation"#)
             .await
     }
     async fn review(&self) -> Value {
-        let reply = self
-            .call(
-                "reviewGroupJoin",
-                json!({"accountId":"owner","link":"https://t.me/+SyntheticPrivateBearer"}),
-            )
-            .await;
-        assert_eq!(reply["ok"], true, "{reply}");
+        self.review_for("reviewGroupJoin").await
+    }
+    async fn review_for(&self, operation: &str) -> Value {
+        let before = self.count("group.preview_join_by_link");
+        let request = self.call(
+            "reviewGroupJoin",
+            json!({"accountId":"owner","link":"https://t.me/+SyntheticPrivateBearer"}),
+        );
+        let reply = if self.mode.starts_with("barrier_") {
+            let (reply, ()) = tokio::join!(request, async {
+                until(|| self.count("group.preview_join_by_link") == before + 1).await;
+                // The peer releases the held original only after this frame
+                // traverses the same writer, past the original positive write
+                // and flush. A peer read alone cannot prove Host publication.
+                self.barrier("valid").await;
+            });
+            reply
+        } else {
+            request.await
+        };
+        assert_eq!(reply["ok"], true, "mode={} before {operation}: {reply}; previews={} slots={} account_busy={}",
+            self.mode, self.count("group.preview_join_by_link"), self.app.chat_flags.slots.available_permits(),
+            self.app.chat_flags.state().accounts.contains("owner"));
         reply["value"].clone()
     }
     async fn join(&self, review: &Value) -> Value {
@@ -657,7 +677,7 @@ async fn held_db_worker_retains_real_settings_account_and_new_thread_guards_on_c
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn all_sibling_failed_admissions_and_expiry_revoke_reviews() {
-    let f = Fixture::new("valid").await;
+    let f = Fixture::new("barrier_valid").await;
     for method in [
         "refreshChatFlags",
         "setChatFlag",
@@ -689,7 +709,7 @@ async fn all_sibling_failed_admissions_and_expiry_revoke_reviews() {
         "reviewGroupCreate",
         "createGroup",
     ] {
-        let p = f.review().await;
+        let p = f.review_for(method).await;
         let _ = f
             .call(
                 method,

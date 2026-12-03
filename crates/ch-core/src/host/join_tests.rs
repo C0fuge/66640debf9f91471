@@ -5,7 +5,7 @@ use crate::{host::MemorySecretStore,runtime::{Core,CoreConfig,NewAccount},group_
 use serde_json::json;
 use std::{fs,sync::atomic::AtomicUsize};
 
-struct Fixture {dir:tempfile::TempDir,core:Arc<Core>}
+struct Fixture {dir:tempfile::TempDir,core:Arc<Core>,mode:String}
 impl Fixture {
     async fn new(mode:&str)->Self {
         let dir=tempfile::tempdir().unwrap();let plugin=dir.path().join("plugins/fixture");fs::create_dir_all(&plugin).unwrap();
@@ -20,12 +20,33 @@ impl Fixture {
             if storage.owner().me_user_id.as_deref()==Some("1") {break;}
             tokio::task::yield_now().await;
         }}).await.unwrap();
-        Self {dir,core}
+        Self {dir,core,mode:mode.into()}
     }
     async fn origin(&self)->JoinOrigin {self.core.host().capture_group_join_origin(self.core.accounts().storage_observation_for("owner").await.unwrap()).await.unwrap()}
-    async fn review(&self)->JoinReview {self.core.host().preview_group_join(&self.origin().await,intent(),CancellationToken::new(),Arc::new(()),deadline()).await.unwrap()}
+    async fn complete<T>(&self,method:&str,call:impl std::future::Future<Output=Result<T,HostError>>)->Result<T,HostError> {
+        if !self.mode.starts_with("barrier_") {return call.await;}
+        let before=self.count(method);
+        let (result,())=tokio::join!(call,async {
+            until(||self.count(method)==before+1).await;
+            // Same-writer ordering proves the original positive write/flush
+            // before the peer can emit the held original completion.
+            self.barrier("valid").await;
+        });
+        result
+    }
+    async fn review(&self)->JoinReview {
+        let origin=self.origin().await;
+        self.complete("group.preview_join_by_link",self.core.host().preview_group_join(&origin,intent(),CancellationToken::new(),Arc::new(()),deadline())).await
+            .unwrap_or_else(|error|panic!("mode={} preview: {error:?}; previews={}",self.mode,self.count("group.preview_join_by_link")))
+    }
     async fn ack(&self)->JoinAck {self.ack_with(Arc::new(())).await}
-    async fn ack_with(&self,actual:JoinWorkOwner)->JoinAck {match self.core.host().join_original_group(self.review().await,CancellationToken::new(),actual,deadline()).await.unwrap() {JoinOutcome::Acknowledged(v)=>v,_=>panic!("expected ACK")}}
+    async fn ack_with(&self,actual:JoinWorkOwner)->JoinAck {
+        let review=self.review().await;
+        match self.complete("group.join_by_link",self.core.host().join_original_group(review,CancellationToken::new(),actual,deadline())).await
+            .unwrap_or_else(|error|panic!("mode={} final: {error:?}; previews={} finals={}",self.mode,self.count("group.preview_join_by_link"),self.count("group.join_by_link"))) {
+            JoinOutcome::Acknowledged(v)=>v,_=>panic!("mode={} expected ACK",self.mode)
+        }
+    }
     async fn observed(&self)->JoinedGroupObservation {self.core.host().read_joined_group(self.ack().await,CancellationToken::new(),Arc::new(())).await.unwrap()}
     fn count(&self,method:&str)->usize {fs::read_to_string(self.dir.path().join("events.jsonl")).unwrap_or_default().lines().filter_map(|line|serde_json::from_str::<Value>(line).ok()).filter(|v|v["method"]==method).count()}
     async fn barrier(&self,action:&str) {self.core.host().call_raw("fixture","chats.get",json!({"account_id":"owner","chat_id":"-1000000000042","fixture_response":action}),None).await.unwrap();}
@@ -192,11 +213,12 @@ async fn lost_owned_writer_keeps_same_actual_thread_and_binding_through_worker_s
 
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn targeted_drift_and_writer_veto_cannot_ingest() {
-    for mode in ["wrong_title","wrong_kind","wrong_metadata"] {
+    for mode in ["barrier_wrong_title","barrier_wrong_kind","barrier_wrong_metadata"] {
         let f=Fixture::new(mode).await;assert!(f.core.host().read_joined_group(f.ack().await,CancellationToken::new(),Arc::new(())).await.is_err());
+        assert_eq!(f.count("group.preview_join_by_link"),1,"{mode}");assert_eq!(f.count("group.join_by_link"),1,"{mode}");
         assert!(f.core.ingest().with_ingest(|ing|ch_db::get_conversation(ing.db().conn(),"owner","-1000000000042").unwrap().is_none()).await.unwrap());f.core.shutdown().await;
     }
-    let f=Fixture::new("valid").await;assert!(f.core.ingest_joined_group(f.observed().await,Arc::new(||false)).await.is_err());f.no_messages().await;f.core.shutdown().await;
+    let f=Fixture::new("barrier_valid").await;assert!(f.core.ingest_joined_group(f.observed().await,Arc::new(||false)).await.is_err());f.no_messages().await;f.core.shutdown().await;
 }
 
 #[tokio::test(flavor="multi_thread",worker_threads=2)]

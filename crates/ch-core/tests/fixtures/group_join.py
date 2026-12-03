@@ -4,6 +4,10 @@ import os
 import sys
 
 MODE = os.environ.get("CH_TEST_JOIN_MODE", "valid")
+# Explicit test rendezvous: the following control frame must traverse the same
+# Host writer before this original response is released. No elapsed-time guess.
+BARRIER = MODE.startswith("barrier_")
+MODE = MODE.removeprefix("barrier_")
 LOG = os.environ["CH_TEST_JOIN_LOG"]
 CHAT = "-1000000000042"
 held = None
@@ -134,7 +138,7 @@ for line in sys.stdin:
         send(rid, {})
         print(json.dumps({"jsonrpc": "2.0", "method": "status", "params": {"account_id": "owner", "state": "connected", "me": {"id": "1", "display_name": "Synthetic Self"}}}), flush=True)
     elif method in ("group.preview_join_by_link", "group.join_by_link"):
-        if MODE in ("hold_preview", "hold_two_previews") and method == "group.preview_join_by_link" or method == "group.join_by_link" and (MODE == "hold" or MODE.startswith("malformed_")):
+        if BARRIER or MODE in ("hold_preview", "hold_two_previews") and method == "group.preview_join_by_link" or method == "group.join_by_link" and (MODE == "hold" or MODE.startswith("malformed_")):
             held = (rid, method)
             if MODE == "hold_two_previews":
                 held_many.append(held)
