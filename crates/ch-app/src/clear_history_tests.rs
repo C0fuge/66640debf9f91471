@@ -501,20 +501,23 @@ async fn lost_final_caller_and_held_original_db_worker_keep_charges_until_settle
     let f = Fixture::new("valid").await;
     let review = f.review().await;
     let caller = CancellationToken::new();
-    let pending=f.app.clear_history_request_with_liveness(&json!({"method":"clearHistory","params":{"thread":thread(),"context":review["context"]}}).to_string(),caller.clone()).await["value"].clone();
-    until(|| f.count("chats.clear_history") == 1).await;
     let gate = Arc::new(Gate::default());
     let _release = Release(gate.clone());
     let held = gate.clone();
-    let core = f.app.core.clone();
-    let writer = tokio::spawn(async move {
-        core.ingest()
-            .with_ingest(move |_| held.hold())
-            .await
-            .unwrap();
-    });
-    until(|| gate.entered.load(Ordering::SeqCst) == 1).await;
+    let checks = AtomicUsize::new(0);
+    *f.app.chat_flags.clear_adopt.lock().unwrap() = Some(Arc::new(move || {
+        // Core checks adoption once before binding, then inside the actual
+        // with_ingest worker before its transaction. Hold that SAME worker;
+        // cancelling immediately after remote release can precede its creation.
+        if checks.fetch_add(1, Ordering::SeqCst) == 1 {
+            held.hold();
+        }
+        true
+    }));
+    let pending=f.app.clear_history_request_with_liveness(&json!({"method":"clearHistory","params":{"thread":thread(),"context":review["context"]}}).to_string(),caller.clone()).await["value"].clone();
+    until(|| f.count("chats.clear_history") == 1).await;
     f.control("chats.clear_history", "release").await;
+    until(|| gate.entered.load(Ordering::SeqCst) == 1).await;
     caller.cancel();
     f.app.chat_flags.invite_wake.notify_one();
     assert_eq!(f.settled(&pending["attempt"]).await["status"], "unknown");
@@ -522,7 +525,6 @@ async fn lost_final_caller_and_held_original_db_worker_keep_charges_until_settle
     assert!(f.app.chat_flags.state().accounts.contains("owner"));
     assert!(f.app.action_lock(&thread()).await.is_err());
     gate.release();
-    writer.await.unwrap();
     until(|| f.app.chat_flags.slots.available_permits() == 4).await;
     assert_eq!(f.durable().await.0, 0);
     assert_eq!(f.count("chats.clear_history"), 1);

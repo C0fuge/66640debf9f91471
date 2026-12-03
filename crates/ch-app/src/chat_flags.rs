@@ -242,6 +242,8 @@ pub(crate) struct Service {
     creation_adopt: Mutex<Option<Arc<dyn Fn()->bool+Send+Sync>>>,
     #[cfg(test)]
     join_adopt: Mutex<Option<Arc<dyn Fn()->bool+Send+Sync>>>,
+    #[cfg(test)]
+    clear_adopt: Mutex<Option<Arc<dyn Fn()->bool+Send+Sync>>>,
 }
 
 struct AccountGuard {service:Arc<Service>,account:String}
@@ -267,6 +269,8 @@ impl Service {
             creation_adopt: Mutex::default(),
             #[cfg(test)]
             join_adopt: Mutex::default(),
+            #[cfg(test)]
+            clear_adopt: Mutex::default(),
         })
     }
     fn state(&self) -> std::sync::MutexGuard<'_, State> {

@@ -523,7 +523,13 @@ impl App {
                     let watch = proof.watch.clone();
                     let adoption_caller = worker_caller.clone();
                     let storage = proof.storage.clone();
+                    #[cfg(test)]
+                    let hook = service.clear_adopt.lock().unwrap().clone();
                     let adopt: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || {
+                        #[cfg(test)]
+                        if hook.as_ref().is_some_and(|h| !h()) {
+                            return false;
+                        }
                         watch.live() && !storage.is_revoked() && !adoption_caller.is_cancelled()
                     });
                     let ack = core

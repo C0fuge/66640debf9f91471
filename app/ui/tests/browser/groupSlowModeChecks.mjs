@@ -36,6 +36,9 @@ export async function checkGroupSlowMode({page,screenshotDir,chooseTopic}){
     warning:document.querySelector('.composer-warning')?.textContent??null,sends:window.actionFixture.sends().length,writes:window.actionFixture.calls().length,
     history:window.actionFixture.topicHistoryCalls().length,topic:window.actionFixture.getTopicCalls().length,media:window.actionFixture.mediaCalls().length,viewer:window.actionFixture.viewerCalls().length}));
   const preferences=await page.evaluate(()=>structuredClone(window.actionFixture.preferences().preferences)),scope={accountId:'Alpha',chatId:'chat',topicId:'forum-remote'};
+  // Photo-upload cleanup reselects this topic, remounting Files collapsed.
+  // Open the existing file draft before reading it, as after our own navigation.
+  await settled();await files();
   const originalDraft=await page.locator('.composer-form textarea').inputValue(),originalCaption=await page.locator('.composer-file-review textarea').inputValue();
   await page.evaluate(scope=>{window.actionFixture.groupSlowMode(true);window.actionFixture.crowdedComposer(scope,true);},scope);await settled();await files();
   await page.waitForFunction(()=>document.querySelectorAll('.composer-outbox-list > li').length===12);const original=await snapshot(),initial=await counts();
