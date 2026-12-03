@@ -217,17 +217,19 @@ async fn original_preview_nulls_then_final_exact_immutable_snapshot_and_retained
         review.manifest().photo_source().unwrap()
     );
     assert_eq!(review.expires_at(), deadline);
+    let (actual, settled) = settled_owner(Arc::new(()));
     let result = f
         .core
         .upload_group_photo(
             review,
             ATTEMPT.into(),
             CancellationToken::new(),
-            Arc::new(()),
+            actual,
         )
         .await
         .unwrap();
     assert_eq!(result, json!({}));
+    await_settled(settled).await;
     assert!(!f.held());
     let bytes = f
         .events()
@@ -341,23 +343,43 @@ impl Drop for Actual {
         self.0.fetch_add(1, Ordering::SeqCst);
     }
 }
+struct Settled(CancellationToken);
+impl Drop for Settled {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+fn settled_owner(actual: PhotoWorkOwner) -> (PhotoWorkOwner, CancellationToken) {
+    let settled = CancellationToken::new();
+    // Record::finish can deliver its reply before the permit's remaining fields
+    // drop. Its owner (including the original FD/flock) precedes _actual, and
+    // this tuple drops the consumer's actual owner before signaling settlement.
+    (Arc::new((actual, Settled(settled.clone()))), settled)
+}
+async fn await_settled(settled: CancellationToken) {
+    tokio::time::timeout(Duration::from_secs(8), settled.cancelled())
+        .await
+        .unwrap();
+}
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bounded_original_leading_value_whitespace_preserves_valid_photo_admission() {
     for mode in ["raw_callback_leading_valid", "raw_preview_leading_valid"] {
         let f = Fixture::new(mode).await;
         let review = f.review().await.unwrap();
+        let (actual, settled) = settled_owner(Arc::new(()));
         assert_eq!(
             f.core
                 .upload_group_photo(
                     review,
                     ATTEMPT.into(),
                     CancellationToken::new(),
-                    Arc::new(())
+                    actual,
                 )
                 .await
                 .unwrap(),
             json!({})
         );
+        await_settled(settled).await;
         assert!(!f.held());
         assert_eq!(f.count("managed_source"), 1);
         f.no_message_artifacts();
@@ -797,7 +819,9 @@ async fn sealed_human_review_releases_real_ready_flock_and_actual_owner_without_
     let origin=f.core.host().capture_group_photo_origin(original).await.unwrap();
     let deadline=Instant::now()+Duration::from_secs(30);
     let drops=Arc::new(AtomicUsize::new(0));
-    let review=f.core.host().preview_group_photo_until(&origin,f.ready().await,CancellationToken::new(),Arc::new(Actual(drops.clone())),deadline).await.unwrap();
+    let (actual,settled)=settled_owner(Arc::new(Actual(drops.clone())));
+    let review=f.core.host().preview_group_photo_until(&origin,f.ready().await,CancellationToken::new(),actual,deadline).await.unwrap();
+    await_settled(settled).await;
     assert_eq!(review.expires_at(),deadline);assert!(!f.held());assert_eq!(drops.load(Ordering::SeqCst),1);
     // A deliberate later preview borrows the SAME opaque original origin.
     let again=f.core.host().preview_group_photo_until(&origin,f.ready().await,CancellationToken::new(),Arc::new(()),deadline).await.unwrap();assert_eq!(again.expires_at(),deadline);drop((review,again));
