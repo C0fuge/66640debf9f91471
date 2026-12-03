@@ -327,6 +327,9 @@ fn string_for(shape: &Shape<'_>, name: &str, hints: &Hints) -> String {
     if pattern.starts_with("^(0|[1-9]") {
         return "1.0.0".to_owned();
     }
+    if pattern == r"^https://t\.me/(?:\+|joinchat/)[A-Za-z0-9_-]+$" {
+        return "https://t.me/+ch-conformance-missing".to_owned();
+    }
     if name == "path" || name.ends_with("_path") {
         return hints
             .file_path

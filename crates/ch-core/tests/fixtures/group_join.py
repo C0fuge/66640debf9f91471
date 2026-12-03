@@ -18,7 +18,7 @@ def preview():
     result = {"chat_id": CHAT, "title": "Synthetic", "about": "", "kind": "supergroup", "state": "eligible", "can_join": True}
     if MODE == "already":
         result.update(state="already_member", can_join=False)
-    elif MODE.startswith("unavailable"):
+    elif MODE.startswith("unavailable") and MODE != "unavailable_id":
         result.update(state="unavailable", can_join=False, chat_id=None, kind=None,
                       title=None if MODE.endswith("null") else "Synthetic", about=None if MODE.endswith("null") else "")
     elif MODE == "false_eligible":

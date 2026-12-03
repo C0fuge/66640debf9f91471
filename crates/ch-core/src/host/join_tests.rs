@@ -54,7 +54,7 @@ async fn original_preview_matrix_and_no_authority_for_already_or_unavailable() {
     }
     for mode in ["false_eligible","true_already","missing_about","unknown_state","partial","unavailable_id"] {
         let f=Fixture::new(mode).await;
-        assert!(f.core.host().preview_group_join(&f.origin().await,intent(),CancellationToken::new(),Arc::new(()),deadline()).await.is_err());
+        assert!(f.core.host().preview_group_join(&f.origin().await,intent(),CancellationToken::new(),Arc::new(()),deadline()).await.is_err(),"{mode}");
         assert_eq!(f.count("group.join_by_link"),0);f.core.shutdown().await;
     }
 }
@@ -390,7 +390,12 @@ async fn exact_unsent_success_or_refusal_cannot_mint_authority_or_release_actual
         f.unsent_completion(&original,phase=="final_refusal").await;
         assert!(original.lock().input.is_some());assert_eq!(blocked.drops.load(Ordering::SeqCst),0);
         f.core.host().restart_plugin("fixture").await.unwrap();
+        // Restart acknowledges the command before Process::finish settles its
+        // reader/writer. Wait for the original Record's genuine drain signal;
+        // the separate synthetic writer stays held until the explicit release.
+        tokio::time::timeout(Duration::from_secs(3),original.finished.cancelled()).await.unwrap();
         assert!(original.lock().input.is_none());assert!(!conn.joins().contains_key(&original.id));
+        assert!(!blocked.writer.is_finished());
         assert_eq!(blocked.drops.load(Ordering::SeqCst),0); // actual writer still held
         blocked.release.send(()).unwrap();assert!(blocked.writer.await.unwrap().is_none());
         assert!(blocked.bytes.lock().unwrap().is_empty());assert_eq!(blocked.polls.load(Ordering::SeqCst),1);
