@@ -61,7 +61,8 @@ fn literal_invites_and_exact_byte_bounds() {
     for link in ["https://t.me/+A", "https://t.me/joinchat/A_9-"] {
         assert!(invite_hash(link).is_ok());
     }
-    let max = format!("https://t.me/+{}", "x".repeat(2048 - 13));
+    let prefix = "https://t.me/+";
+    let max = format!("{prefix}{}", "x".repeat(2048 - prefix.len()));
     assert_eq!(max.len(), 2048);
     assert!(invite_hash(&max).is_ok());
     for link in [

@@ -552,11 +552,12 @@ fn capability_keys_match_schema() {
     assert_eq!(keys, CapabilityKey::KNOWN);
     let properties = caps["$defs"]["Capabilities"]["properties"].as_object().unwrap();
     // Explicit boolean-only properties are known flags, not parameter objects.
-    let boolean_only: Vec<&str> = properties
+    let mut boolean_only: Vec<&str> = properties
         .iter()
         .filter(|(_, definition)| definition["type"] == "boolean")
         .map(|(key, _)| key.as_str())
         .collect();
+    boolean_only.sort_unstable();
     assert_eq!(boolean_only, ["group.create.preview", "group.join_by_link.preview", "join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"]);
     let parameterised: Vec<&str> = properties
         .iter()
