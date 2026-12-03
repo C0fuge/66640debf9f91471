@@ -2,7 +2,7 @@
 //! spawned `examples/echo` process.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -15,6 +15,18 @@ use serde_json::{Value, json};
 struct Flags {
     download_cleaned_up: AtomicBool,
     spammer_stopped: AtomicBool,
+    spammer: Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl Flags {
+    async fn join_spammer(&self) {
+        let worker = self.spammer.lock().unwrap().take().expect("account worker");
+        tokio::time::timeout(Duration::from_secs(5), worker)
+            .await
+            .expect("account worker stopped")
+            .expect("account worker completed without panic");
+        assert!(self.spammer_stopped.load(Ordering::SeqCst));
+    }
 }
 
 fn ok_value(c: Call<Value>) -> impl Future<Output = HandlerResult<Empty>> {
@@ -49,7 +61,8 @@ fn test_plugin(flags: Arc<Flags>) -> PluginBuilder {
                 assert_eq!(acct.secret("session"), Some("s1"));
                 acct.set_data(String::from("client"));
                 let bg = acct.clone();
-                tokio::spawn(async move {
+                let bg_flags = flags.clone();
+                let worker = tokio::spawn(async move {
                     bg.emit_acked(Event::ContactsUpsert(ContactsUpsertEvent {
                         account_id: bg.id().clone(),
                         contacts: vec![],
@@ -73,8 +86,9 @@ fn test_plugin(flags: Arc<Flags>) -> PluginBuilder {
                         }
                         tokio::time::sleep(Duration::from_millis(20)).await;
                     }
-                    flags.spammer_stopped.store(true, Ordering::SeqCst);
+                    bg_flags.spammer_stopped.store(true, Ordering::SeqCst);
                 });
+                assert!(flags.spammer.lock().unwrap().replace(worker).is_none());
                 Ok(())
             }
         })
@@ -397,6 +411,7 @@ async fn handshake_start_call_errors_cancel_stop_shutdown() {
         panic!("frame after account.stop: {v}");
     }
     assert!(flags.spammer_stopped.load(Ordering::SeqCst));
+    flags.join_spammer().await;
     let e = core
         .call(
             "messages.fetch_recent",
@@ -407,9 +422,40 @@ async fn handshake_start_call_errors_cancel_stop_shutdown() {
     assert_eq!(e.code, -32008);
     assert_eq!(core.stop("acc").await.unwrap_err().code, -32008);
 
-    // Restart the account, then shutdown stops it and exits cleanly.
+    // Restart completes its bulk ACK exchange before shutdown. account.start's reply
+    // only accepts the account; it does not mean the background sync has finished.
+    flags.spammer_stopped.store(false, Ordering::SeqCst);
     core.start_with(start_params("acc")).await.unwrap();
-    core.shutdown().await;
+    assert_eq!(core.event("status").await["state"], "connecting");
+    let restarted_bulk = core.event_frame("contacts.upsert").await;
+    assert!(restarted_bulk.get("id").is_some());
+    assert_ne!(restarted_bulk["id"], bulk["id"]);
+    assert_eq!(restarted_bulk["params"]["account_id"], "acc");
+    // This status is emitted by the worker only after emit_acked has returned.
+    assert_eq!(core.event("status").await["state"], "connected");
+
+    // Shutdown puts disconnected immediately before its reply. No late bulk event
+    // remains for FakeCore to ACK on a closed pipe; join the test-owned worker too.
+    let id = core.request("shutdown", json!({})).await;
+    let mut disconnected = false;
+    loop {
+        let v = core
+            .next_frame(Duration::from_secs(5))
+            .await
+            .expect("shutdown response");
+        if v["id"] == id && v.get("method").is_none() {
+            assert_eq!(v["result"], json!({}));
+            break;
+        }
+        assert!(!disconnected, "frame after status(disconnected): {v}");
+        disconnected = v["method"] == "status" && v["params"]["state"] == "disconnected";
+    }
+    assert!(disconnected, "status(disconnected) right before shutdown reply");
+    flags.join_spammer().await;
+    if let Some(v) = core.next_frame(Duration::from_secs(5)).await {
+        panic!("frame after shutdown reply: {v}");
+    }
+    core.wait_exit().await.unwrap();
 }
 
 #[tokio::test]
