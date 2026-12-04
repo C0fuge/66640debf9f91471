@@ -1,8 +1,8 @@
 # Telegram plugin
 
-The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The source plugin uses API 1.10.0 and pinned Telethon 1.46.0/layer233. API1.9 peers retain creation but cannot join by link. API1.8 peers retain existing photo upload/removal and other features; creation is unavailable on those peers. Mixed API1.7 peers retain the verified removal subset. The bounded original photo upload/replacement subset passed the combined cloud gate below. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
+The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The source plugin uses API 1.11.0 and pinned Telethon 1.46.0/layer233. API1.10 peers retain joining but cannot use the reviewed self-only history-clear profile. API1.9 peers retain creation but cannot join by link. API1.8 peers retain existing photo upload/removal and other features; creation is unavailable on those peers. Mixed API1.7 peers retain the verified removal subset. The bounded original photo upload/replacement subset passed the combined cloud gate below. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
-Current verified baseline: native100/127 after full cloud run47039769266 (Telegram4137), paired with App123/API1.10, including original private-invite nonforum supergroup joining, original private basic group creation for self plus one chosen existing ordinary contact, bounded original static group photo set/replacement and existing removal, bounded aggregate join-request paging, original selected-pair preview and one approve/decline answer, selected-user administrator promotion/fixed-rights editing/rank-absent demotion and its API1.6 preview, original ordinary-member permanent ban/pure unban and its API1.5 preview, original one-contact group invitation and its API1.4 preview, three ordinary-member defaults plus eleven modern sending defaults, existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+Current verified baseline: native101/127 after full cloud run47190285632 (Telegram4343), paired with App126/API1.11/schema16, including reviewed original-account bounded self-only whole-chat history clearing, original private-invite nonforum supergroup joining, original private basic group creation for self plus one chosen existing ordinary contact, bounded original static group photo set/replacement and existing removal, bounded aggregate join-request paging, original selected-pair preview and one approve/decline answer, selected-user administrator promotion/fixed-rights editing/rank-absent demotion and its API1.6 preview, original ordinary-member permanent ban/pure unban and its API1.5 preview, original one-contact group invitation and its API1.4 preview, three ordinary-member defaults plus eleven modern sending defaults, existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
 
 ADR0069 creation passed full same-source [Verify46946082134](https://github.com/C0fuge/66640debf9f91471/actions/runs/46946082134),
 with App120/native98/API1.9, UI564 and SDK562 tests. Six first EN/RU desktop/375
@@ -405,14 +405,14 @@ actual deadline. Their dependency-backed cloud verification is pending.
 
 ## Remaining method groups
 
-The API1.10 registry contains130 methods:127 core-to-plugin methods and three host services. The verified baseline covers100/127 after full cloud run47039769266, paired with App123/API1.10. The27 methods below remain unimplemented. This includes only the bounded ADR0070 private-invite join and prior verified feature subsets; broader group types/photo formats remain unfinished. Counts and synthetic acceptance do not establish whole-app or real-account readiness. [Method registry](../../schemas/methods/registry.json)
+The API1.11 registry contains130 methods:127 core-to-plugin methods and three host services. The verified baseline covers101/127 after full cloud run47190285632, paired with App126/API1.11/schema16. The26 methods below remain unimplemented. This includes only bounded ADR0071 self-only whole-chat clearing, ADR0070 private-invite joining and prior verified feature subsets; broader group types/photo formats remain unfinished. Counts and synthetic acceptance do not establish whole-app or real-account readiness. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
 | Message extras | `messages.transcribe` |
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.press_button` |
-| Chat settings and folders | `chats.clear_history`, `chats.leave`, `chats.reorder_pinned`, `folders.set_rules` |
+| Chat settings and folders | `chats.leave`, `chats.reorder_pinned`, `folders.set_rules` |
 | Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
 | GIFs and emoji | `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 
@@ -1435,3 +1435,37 @@ secret-bearing reviews expire on the original deadline or lifecycle loss even
 while idle. Conditional absent-row adoption and pure original-row Open preserve
 unknown/acknowledged receipts without repair. There is no server CAS or
 sole-causation guarantee. Real-account acceptance remains follow-up.
+
+## Original bounded self-only history clear (ADR0071, verified native101/API1.11)
+
+The API1.11 opt-in `chat.clear:{revoke:false,review_profile:1}` profile uses an
+original strict `chats.get` observation and one-use native proof/read lineage for
+an ordinary human DM or active joined unmigrated basic group. The UI names the
+original account, peer, whole-chat scope and latest positive message boundary B;
+explicit unchecked consent precedes the destructive action. No channel, forum,
+topic, Saved Messages, bot/service or revoke-for-everyone clear is authorized.
+The frozen broad method remains unchanged; legacy peers cannot opt into this profile.
+
+One original finite raw DeleteHistory chain uses the same peer/B/flags, at most128
+requests and the original60-second deadline. Only genuine decreasing continuation
+acknowledgements may continue; uncertain work is never retried. The final zero-offset
+acknowledgement plus successful original canonical transaction advances the durable
+watermark/generation and deletes ordinary cached messages through B. Later messages,
+scheduled work, drafts, send receipts and downloaded/exported files remain. This is
+not secure erase, remote rollback or deletion of other participants' copies.
+
+Actual raw/supporting reads, sender/process workers, account lane, native4 slot,
+thread/send fences and DB owners survive caller cancellation or transport loss until
+actual settlement/drain. Unresolved ordinary/outbox/sticker/file sends veto clearing;
+unmarked send errors and malformed success objects cannot release the original send
+fence. Native/App twelve-family combined64 budgets retain pending/unknown receipts.
+Unknown outcomes cannot claim an empty chat or offer retry/repair. Reset after event
+loss discards old displayed projections and rejects their held results, without
+clear/review/status RPCs. Original review authority expires autonomously.
+
+Full [Verify47190285632](https://github.com/C0fuge/66640debf9f91471/actions/runs/47190285632)
+passed UI608, SDK671, fake9, MAX278, Telegram4343 and required Rust/Clippy/conformance/
+integration/browser/native WebKit/build gates, including the mandatory actual Native
+SDK/MTProtoSender/Host unmarked-send test. Both executable archives were checked.
+Six new EN/RU desktop/375 review/unknown surfaces were visually accepted once.
+These synthetic checks do not verify real-account effects or whole-app readiness.

@@ -183,7 +183,11 @@ class Received:
 
 def owner(guard):
     """Select a distinct original holder; feature authorities never substitute."""
-    keys = (["clear_owner"] if guard.state.get("clear_owner") is not None else
+    if guard.state.get("profile_photo_owner") is not None and any(guard.state.get(key) for key in
+            ("clear_owner", "joining", "canonical_join", "creation", "join_owner", "create_owner")):
+        raise rpc.Unavailable("The original photo transport holder is unavailable.")
+    keys = (["profile_photo_owner"] if guard.state.get("profile_photo_owner") is not None else
+            ["clear_owner"] if guard.state.get("clear_owner") is not None else
             ["join_owner"] if guard.state.get("joining") or guard.state.get("canonical_join") else
             ["create_owner"] if guard.state.get("creation") else [])
     if len(keys) != 1 or type(guard.state.get(keys[0])) is not dict:

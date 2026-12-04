@@ -95,7 +95,7 @@ const client: CoreClient = {
   createChatTopic: unused, editChatTopic: unused, pinChatTopic: unused,
   getAppPreferences: async()=>{ const view = defaultPreferencesView();
     if (new URLSearchParams(location.search).get("locale") === "ru") view.preferences.locale = "ru"; return view; }, saveAppPreferences: async()=>{throw {code:"unsupported"};},
-  getOwnProfile: unused, getSenderProfile: unused,
+  openProfilePhoto: unused, getOwnProfile: unused, getSenderProfile: unused,
   listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,
   searchMedia: unused,

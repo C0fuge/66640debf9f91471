@@ -1,3 +1,4 @@
+import { validProfilePhotoParams,validProfilePhoto,profilePhotoSession } from "../profilePhotos";
 import { newerHistoryGeneration,validHistoryGeneration,invalidateClearAuthority,clearHistoryMethods,validClearParams,validClearReceipt,validClearReview,type ClearHistoryMethod } from "../clearHistory";
 import { parseUniqueJson } from "./uniqueJson";
 import { groupJoinMethods,validGroupJoinParams,validGroupJoinReview,validJoinedGroup,groupJoinUnknown,decodeGroupJoinRefusal,isGroupJoinRefusal,type GroupJoinMethod } from "../groupJoin";
@@ -104,6 +105,21 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   const authorityAdmissions=new Set<keyof CoreOperations>(["getOwnProfile","getSenderProfile","lookupUsername","lookupPhone","setUserBlocked","setContact","listAccountSessions","terminateAccountSessions","refreshChatFolders","readFolderManagement","createChatFolder","renameChatFolder","deleteChatFolder","setChatFolderChats","startGroupPhotoSelection","getGroupPhotoSelection","cancelGroupPhotoSelection","discardGroupPhotoSelection","reviewClearHistory","clearHistory","refreshChatFlags","setChatFlag","setChatAutoDelete","readGroupMetadata","setGroupTitle","setGroupAbout","readGroupSlowMode","setGroupSlowMode","readGroupPhoto","removeGroupPhoto","previewGroupPhotoUpload","uploadGroupPhoto","readGroupPermissions","setGroupPermissions","readGroupInviteLink","useGroupInviteLink","readGroupInviteChoices","readGroupMemberInvite","inviteGroupMember","readGroupMemberBan","setGroupMemberBan","readGroupMemberAdmin","setGroupMemberAdmin","readGroupJoinRequests","checkGroupJoinRequest","answerGroupJoinRequest","readGroupCreateChoices","reviewGroupCreate","createGroup","reviewGroupJoin","joinGroupByLink"]);
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
+      if(name==="openProfilePhoto"){
+        if(!validProfilePhotoParams(params))throw failure("invalid_request");
+        invalidateClearAuthority(clearOwner,params.accountId);
+        const input=Object.freeze({...params});let reply:unknown;
+        try{reply=await send({method:name,params:input} as CoreRequest);
+          if(typeof reply==="string"){if(new TextEncoder().encode(reply).length>16384)throw Error();reply=parseUniqueJson(reply);}
+        }catch{throw failure("unavailable");}
+        const value=unpack(reply,false);
+        if(!closed(reply,["ok","value"])||!validProfilePhoto(value,input.accountId)){
+          const token=profilePhotoSession(value);
+          if(token)try{await send({method:"closeCachedMedia",params:{sessionId:token}});}catch{/* Native revocation still bounds the session. */}
+          throw failure("unavailable");
+        }
+        return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
+      }
       const authorityParams:unknown=params;
       if(authorityAdmissions.has(name)||name==="history"&&isObject(authorityParams)&&isObject(authorityParams.window)&&authorityParams.window.kind==="refresh"){
         const account=isObject(authorityParams)?isObject(authorityParams.thread)?authorityParams.thread.accountId:authorityParams.accountId:null;
@@ -209,6 +225,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   }
   const client:CoreClient={
     reviewClearHistory:method("reviewClearHistory"),clearHistory:method("clearHistory"),clearHistoryStatus:method("clearHistoryStatus"),
+    openProfilePhoto: method("openProfilePhoto"),
     getOwnProfile: method("getOwnProfile"),
     getSenderProfile: method("getSenderProfile"),
     listCommonChats: method("listCommonChats"),

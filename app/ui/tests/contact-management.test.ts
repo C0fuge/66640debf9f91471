@@ -5,7 +5,7 @@ import { contactChangeError,contactLookup,preserveFields,validLookup,validLookup
 import { userWork,type ContactIntent } from "../src/components/profiles/userControls";
 import { createNativeClient } from "../src/core/adapters/native";
 const accountId="owner",core=(value:Partial<CoreClient>)=>value as CoreClient;
-const view=():LookupView=>({accountId,contact:{userId:"17",displayName:"Literal <user>",firstName:"Native",lastName:"",username:"primary",phone:null,
+const view=():LookupView=>({photoContext:null,accountId,contact:{userId:"17",displayName:"Literal <user>",firstName:"Native",lastName:"",username:"primary",phone:null,
   isContact:false,isBot:null,isDeleted:false,isPremium:null,isVerified:null},conversation:null,contactContext:"proof"});
 const intent=():ContactIntent=>({accountId,userId:"17",contactContext:"proof",change:{kind:"add",fields:preserveFields()}});
 const tick=async()=>{for(let index=0;index<30;++index)await Promise.resolve();};
@@ -13,13 +13,13 @@ const tick=async()=>{for(let index=0;index<30;++index)await Promise.resolve();};
 test("lookup validates required unknown observations, honest unavailable and exactly one safe result branch",()=>{
   assert.equal(validLookup(view(),accountId,"username"),true);assert.equal(validLookup({...view(),contactContext:null},accountId,"phone"),true);
   const chat={chatId:"group",kind:"group",title:null,username:"primary",isForum:null};
-  assert.equal(validLookup({accountId,contact:null,conversation:chat,contactContext:null},accountId,"username"),true);
-  assert.equal(validLookup({accountId,contact:null,conversation:null,contactContext:null},accountId,"phone"),true);
+  assert.equal(validLookup({photoContext:null,accountId,contact:null,conversation:chat,contactContext:null},accountId,"username"),true);
+  assert.equal(validLookup({photoContext:null,accountId,contact:null,conversation:null,contactContext:null},accountId,"phone"),true);
   for(const value of [{...view(),accountId:"foreign"},{...view(),contact:{...view().contact,phone:undefined}},
     {...view(),contact:{...view().contact,isBot:undefined}},{...view(),contact:{...view().contact,isContact:null}},
     {...view(),contact:{...view().contact,isDeleted:true}},{...view(),conversation:chat},{...view(),contactContext:""},
     {...view(),contact:{...view().contact,displayName:"x".repeat(128*1024)}}])assert.equal(validLookup(value,accountId,"username"),false);
-  assert.equal(validLookup({accountId,contact:null,conversation:chat,contactContext:null},accountId,"phone"),false);
+  assert.equal(validLookup({photoContext:null,accountId,contact:null,conversation:chat,contactContext:null},accountId,"phone"),false);
 });
 test("literal input validation has no URL/number guessing or Unicode replacement",()=>{
   for(const value of ["alias","@alias","ё".repeat(128)])assert.equal(validLookupInput("username",value),true);

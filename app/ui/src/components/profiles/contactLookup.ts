@@ -1,3 +1,4 @@
+import { photoContext,photoUserId } from "../../core/profilePhotos";
 import type { ContactChange,ContactFields,CoreClient,LookupContact,LookupView } from "../../core";
 import { isObject } from "../../core/adapters/client";
 import { failureText } from "../thread/shared";
@@ -9,18 +10,19 @@ const id=(value:unknown):value is string=>typeof value==="string"&&!!value&&byte
 const text=(value:unknown)=>value===null||typeof value==="string"&&unicode(value);
 const flag=(value:unknown)=>value===null||typeof value==="boolean";
 export function validLookup(value:unknown,accountId:string,mode:"username"|"phone"):value is LookupView{
-  if(!isObject(value)||value.accountId!==accountId||!(value.contactContext===null||userProof(value.contactContext)))return false;
+  if(!isObject(value)||value.accountId!==accountId||!(value.photoContext===null||photoContext(value.photoContext))||!(value.contactContext===null||userProof(value.contactContext)))return false;
   if(!(value.botContext===undefined||value.botContext===null||userProof(value.botContext)))return false;
   if(userProof(value.botContext)&&(!isObject(value.contact)||value.contact.isBot!==true||value.contact.isDeleted===true))return false;
   try{if(bytes(JSON.stringify(value))>128*1024)return false;}catch{return false;}
-  if(value.contact===null&&value.conversation===null)return value.contactContext===null;
+  if(value.contact===null&&value.conversation===null)return value.contactContext===null&&value.photoContext===null;
   if(value.contact!==null){const p=value.contact;
     return value.conversation===null&&isObject(p)&&id(p.userId)
+      &&(value.photoContext===null||photoUserId(p.userId)&&p.isBot===false&&p.isDeleted===false)
       &&[p.displayName,p.firstName,p.lastName,p.username,p.phone].every(text)
       &&[p.isContact,p.isBot,p.isDeleted,p.isVerified,p.isPremium].every(flag)
       &&(value.contactContext===null||typeof p.isContact==="boolean"&&p.isDeleted!==true);
   }
-  const p=value.conversation;return mode==="username"&&value.contactContext===null&&isObject(p)&&id(p.chatId)
+  const p=value.conversation;return mode==="username"&&value.contactContext===null&&value.photoContext===null&&isObject(p)&&id(p.chatId)
     &&(p.kind==="group"||p.kind==="channel")&&text(p.title)&&text(p.username)&&flag(p.isForum);
 }
 export function validLookupInput(mode:"username"|"phone",value:string){
@@ -63,17 +65,17 @@ export function contactLookup(client:CoreClient,accountId:string){
     },
   };
 }
-export function watchLookup(client:CoreClient,accountId:string,session:ReturnType<typeof contactLookup>,changed:()=>void,available:(mode:"username"|"phone")=>boolean,invalidated:()=>void){
+export function watchLookup(client:CoreClient,accountId:string,session:ReturnType<typeof contactLookup>,changed:()=>void,available:(mode:"username"|"phone")=>boolean,invalidated:()=>void,photoInvalidated:()=>void=()=>{}){
   let disposed=false,watching=false,failed=false,stop:(()=>void)|undefined;
-  const ledger=userWork(client),unwatch=ledger.subscribe((id,write)=>{if(!disposed&&id===accountId){if(write)session.previous();changed();}});
+  const ledger=userWork(client),unwatch=ledger.subscribe((id,write)=>{if(!disposed&&id===accountId){if(write){photoInvalidated();session.previous();}changed();}});
   void(async()=>{try{const unsubscribe=await client.subscribe(change=>{
-    if(!disposed&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===accountId)){session.invalidate();invalidated();changed();}
+    if(!disposed&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===accountId)){photoInvalidated();session.invalidate();invalidated();changed();}
   });if(disposed){unsubscribe();return;}stop=unsubscribe;watching=true;changed();}
-  catch{if(!disposed){failed=true;session.invalidate();invalidated();changed();}}})();
+  catch{if(!disposed){failed=true;photoInvalidated();session.invalidate();invalidated();changed();}}})();
   return {snapshot:()=>({watching,failed}),
-    async read(mode:"username"|"phone",value:string){if(disposed||!watching||!available(mode))return false;const pending=session.read(mode,value);changed();const result=await pending;changed();return result;},
+    async read(mode:"username"|"phone",value:string){if(disposed||!watching||!available(mode))return false;photoInvalidated();const pending=session.read(mode,value);changed();const result=await pending;changed();return result;},
     current(){const current=session.current();return()=>!disposed&&watching&&current();},
     origin(){const current=session.origin();return()=>!disposed&&watching&&current();},
-    dispose(){disposed=true;watching=false;session.invalidate();stop?.();unwatch();},
+    dispose(){disposed=true;watching=false;photoInvalidated();session.invalidate();stop?.();unwatch();},
   };
 }

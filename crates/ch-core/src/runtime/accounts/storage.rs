@@ -77,6 +77,29 @@ type CaptureHook = dyn Fn() + Send + Sync;
 pub(super) struct Gate {
     pub(super) drain: Arc<RwLock<()>>,
     pub(super) token: CancellationToken,
+    // Actual profile read/writer work is not a DB lease. This root-owned count
+    // survives a refused removal's gate rearm, including old retained replies.
+    profile_photos: Arc<Mutex<usize>>,
+}
+impl Gate {
+    pub(super) fn profile_photo_in_use(&self) -> bool {
+        *self.profile_photos.lock().unwrap_or_else(PoisonError::into_inner) != 0
+    }
+}
+#[cfg(target_os = "linux")]
+struct ProfilePhotoActivity(Arc<Mutex<usize>>);
+#[cfg(target_os = "linux")]
+impl Drop for ProfilePhotoActivity {
+    fn drop(&mut self) {
+        let mut count = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *count -= 1;
+    }
+}
+#[cfg(target_os = "linux")]
+struct ProfilePhotoWork {
+    // Release the SAME consumer allocation before the root's removal veto.
+    _actual: Arc<dyn Send + Sync>,
+    _activity: ProfilePhotoActivity,
 }
 
 impl Gates {
@@ -84,7 +107,8 @@ impl Gates {
     fn replace_revoked(&self,root:&Path,old:&Arc<Gate>) -> Option<Arc<Gate>> {
         let mut gates=self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if !old.token.is_cancelled() || !gates.get(root).is_some_and(|g|Arc::ptr_eq(g,old)) { return None; }
-        let fresh=Arc::new(Gate::default());gates.insert(root.to_owned(),fresh.clone());Some(fresh)
+        let fresh=Arc::new(Gate {profile_photos:old.profile_photos.clone(),..Gate::default()});
+        gates.insert(root.to_owned(),fresh.clone());Some(fresh)
     }
     pub(super) fn get(&self, root: &Path) -> Arc<Gate> {
         self.0
@@ -106,7 +130,9 @@ impl Gates {
     }
     pub(super) fn retire(&self, root: &Path, old: &Arc<Gate>) {
         let mut gates = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if gates.get(root).is_some_and(|gate| Arc::ptr_eq(gate, old)) {
+        // Setup rollback can also retire a gate (including sanitized ID aliases).
+        // It cannot discard an older root's actual profile read/writer veto.
+        if gates.get(root).is_some_and(|gate| Arc::ptr_eq(gate, old)) && !old.profile_photo_in_use() {
             gates.remove(root);
         }
     }
@@ -241,6 +267,21 @@ impl Hash for AccountStorageObservation {
     }
 }
 impl AccountStorageObservation {
+    // Reserve BEFORE queuing Host work. Removal first cancels this original
+    // gate, then checks the SAME root count under this mutex. An admission which
+    // wins before cancellation is visible; one arriving afterward cannot queue.
+    // The returned allocation contains no file/DB binding or new read authority.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn retain_profile_photo_work(&self, actual: Arc<dyn Send + Sync>) -> Result<Arc<dyn Send + Sync>> {
+        let mut count = self.gate.profile_photos.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.is_revoked() { return Err(RuntimeError::SourceInUse); }
+        *count = count.checked_add(1).ok_or(RuntimeError::SourceInUse)?;
+        let activity = ProfilePhotoActivity(self.gate.profile_photos.clone());
+        drop(count);
+        Ok(Arc::new(ProfilePhotoWork {_actual:actual,_activity:activity}))
+    }
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn profile_photo_in_use(&self) -> bool { self.gate.profile_photo_in_use() }
     // Descriptive configured namespace key only; this is not a filesystem proof.
     #[cfg(target_os = "linux")]
     pub(crate) fn namespace(&self) -> &Path { &self.root }
@@ -478,7 +519,7 @@ impl Accounts {
         let sole=exclusive(&tx,self.0.host.config(),row,root)?;
         // Reserve the actual deleting writer before the LAST negative-source
         // check. Preflight alone cannot protect against a concurrent raw writer.
-        if managed_in_use(&tx,&row.account_id)? {
+        if managed_in_use(&tx,&row.account_id)? || gate.profile_photo_in_use() {
             self.rollback_delete(tx, db, row)?;
             return Ok(Err(RuntimeError::SourceInUse));
         }
@@ -546,6 +587,32 @@ mod capture_tests {
     use crate::{host::MemorySecretStore, runtime::{Core, CoreConfig, NewAccount}};
     use std::sync::Condvar;
     use tokio::sync::Notify;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn profile_read_root_survives_retirement_and_gate_rearm_until_actual_allocation_drops() {
+        let gates = Gates::default();
+        let root = PathBuf::from("/synthetic/profile-read-root");
+        let original = gates.get(&root);
+        let owner = AccountRow {account_id:"owner".into(),plugin_id:"fixture".into(),
+            label:None,position:0,enabled:true,settings:Default::default(),state:"connected".into(),
+            state_detail:None,reconnecting:false,state_at:None,me_user_id:Some("1".into()),created_at:1,updated_at:1};
+        let observed = AccountStorageObservation {owner,root:root.clone(),gate:original.clone()};
+        let work = observed.retain_profile_photo_work(Arc::new(())).unwrap();
+        original.token.cancel();
+        gates.retire(&root, &original);
+        assert!(Arc::ptr_eq(&gates.get(&root), &original));
+        let fresh = gates.replace_revoked(&root, &original).unwrap();
+        assert!(fresh.profile_photo_in_use());
+        assert!(observed.retain_profile_photo_work(Arc::new(())).is_err());
+        fresh.token.cancel();
+        gates.retire(&root, &fresh);
+        assert!(Arc::ptr_eq(&gates.get(&root), &fresh));
+        drop(work);
+        assert!(!fresh.profile_photo_in_use());
+        gates.retire(&root, &fresh);
+        assert!(!Arc::ptr_eq(&gates.get(&root), &fresh));
+    }
 
     #[test]
     fn unresolved_ready_journal_metadata_alone_vetoes_only_its_original_owner() {

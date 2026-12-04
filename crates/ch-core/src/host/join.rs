@@ -301,7 +301,7 @@ pub(super) fn publish(supervisor:&Supervisor,conn:&Arc<Conn>,call:Call) {
     let prepared=(|| {
         let (origin,deadline,params)=request(&input)?;
         if actual.is_none() || cancel.is_cancelled() || Instant::now()>=deadline || !origin.current(conn)
-            || Support::capture(supervisor,conn).as_ref()!=Some(&origin.support) || conn.joins().len()+conn.creations().len()+conn.clears().len()>=4 {return Err(unavailable());}
+            || Support::capture(supervisor,conn).as_ref()!=Some(&origin.support) || conn.profile_photos().len()+conn.joins().len()+conn.creations().len()+conn.clears().len()>=4 {return Err(unavailable());}
         let method=match &input {Input::Preview {..}=>METHODS[0],Input::Join(_)=>METHODS[1],Input::Get(_)=>METHODS[2],_=>return Err(unavailable())};
         let id=NEXT_REQUEST_ID.fetch_add(1,Ordering::Relaxed);
         if id<=0 {return Err(unavailable());}

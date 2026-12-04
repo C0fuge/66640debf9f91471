@@ -1,3 +1,4 @@
+import { checkProfilePhotos } from "./profilePhotoChecks.mjs";
 import { checkClearHistoryReset } from "./clearHistoryResetChecks.mjs";
 import { checkClearHistory } from "./clearHistoryChecks.mjs";
 import { checkGroupJoin } from "./groupJoinChecks.mjs";
@@ -793,6 +794,7 @@ try {
   await checkStickerPacks({page,screenshotDir,chooseTopic});
   await checkStickerPackManagement({page,screenshotDir,chooseTopic});
   await checkStickerPackSearch({page,screenshotDir,chooseTopic});
+  await checkProfilePhotos({page,screenshotDir,chooseTopic,showFiles});
   assert.deepEqual(errors, []);
   console.log("Message actions passed Chromium checks.");
 } catch (error) {

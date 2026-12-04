@@ -205,6 +205,7 @@ impl App {
             Request::ListBlockedUsers {account_id,limit,cursor}=>self.pinned.blocked_users(account_id,limit,cursor).await,
             Request::SetUserBlocked {account_id,user_id,user_context,blocked}=>self.pinned.set_user_blocked(account_id,user_id,user_context,blocked).await,
             Request::OpenStickerClip {account_id,sticker_id,clip_context}=>self.pinned.open_sticker_clip(account_id,sticker_id,clip_context,self.cached_media.clone()).await,
+            Request::OpenProfilePhoto {account_id,photo_context}=>self.pinned.open_profile_photo(account_id,photo_context,self.cached_media.clone(),caller).await,
             Request::OpenStickerThumbnail {account_id,sticker_id,preview_context}=>self.pinned.open_sticker_thumbnail(account_id,sticker_id,preview_context,self.cached_media.clone()).await,
             Request::ListStickerChoices {account_id,source,send_target}=>self.pinned.list_sticker_choices_target(account_id,source,send_target).await,
             Request::SearchStickerPacks {account_id,query}=>self.pinned.search_sticker_packs(account_id,query).await,

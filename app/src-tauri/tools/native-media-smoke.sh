@@ -34,4 +34,10 @@ cargo clippy --locked -p contact-hub --bin cached-media-native-smoke --features 
 cargo build --locked -p contact-hub --bin cached-media-native-smoke --features native-media-smoke
 binary="${CARGO_TARGET_DIR:-target}/debug/cached-media-native-smoke"
 if [[ "$binary" != /* ]]; then binary="$repo_root/$binary"; fi
-dbus-run-session -- bash "$repo_root/app/src-tauri/tools/native-media-smoke.sh" --run "$binary"
+dbus-run-session -- bash "$repo_root/app/src-tauri/tools/native-media-smoke.sh" --run "$binary" \
+  2>&1 | tee "$smoke_root/native-media.log"
+photo_marker='native-profile-photo-smoke: PASS genuine ProfilePhoto purpose descriptor/route/Close/old-token refusal'
+if [[ $(grep -Fxc -- "$photo_marker" "$smoke_root/native-media.log" || true) != 1 ]]; then
+  echo 'Missing or ambiguous genuine profile-photo native smoke evidence' >&2
+  exit 1
+fi

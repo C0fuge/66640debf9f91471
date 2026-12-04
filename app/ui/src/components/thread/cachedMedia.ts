@@ -1,3 +1,4 @@
+import { validProfilePhoto,profilePhotoSession,validProfilePhotoDescriptor } from "../../core/profilePhotos";
 import type { CachedMediaDescriptor,CachedMediaSource,CoreClient,Message,ReplyOwnerContext,ReplySelection,ThreadKey } from "../../core";
 import { isObject } from "../../core/adapters/client";
 import { failureCode } from "./shared";
@@ -6,6 +7,7 @@ export { cachedMediaToken,validCachedMedia } from "../../core/mediaSource";
 
 export interface CachedMediaTarget {thread:ThreadKey;selection:ReplySelection;fingerprint:string;name:string|null}
 export interface StickerThumbnailTarget {purpose:"stickerThumbnail";accountId:string;stickerId:string;previewContext:string}
+export interface ProfilePhotoTarget {purpose:"profilePhoto";accountId:string;userId:string;photoContext:string}
 export interface StickerClipTarget {purpose:"stickerClip";accountId:string;stickerId:string;clipContext:string}
 const id=(value:string)=>value.length>0&&new TextEncoder().encode(value).length<=256;
 export function cachedMediaFingerprint(message:Message){const a=message.attachment;return JSON.stringify([message.rowKey,message.messageId,message.topicId,message.direction,message.sentAt,
@@ -28,18 +30,24 @@ const lanes=new WeakMap<CoreClient,{busy:boolean;listeners:Set<()=>void>}>();
 export function cachedMediaWork(client:CoreClient){
   let lane=lanes.get(client);if(!lane){lane={busy:false,listeners:new Set()};lanes.set(client,lane);}const value=lane;
   return {busy:()=>value.busy,subscribe(listener:()=>void){value.listeners.add(listener);return()=>{value.listeners.delete(listener);};},
-    async open(target:CachedMediaTarget|StickerThumbnailTarget|StickerClipTarget,current:()=>boolean,onDescriptor:(close:()=>Promise<void>)=>void){
+    async open(target:CachedMediaTarget|StickerThumbnailTarget|StickerClipTarget|ProfilePhotoTarget,current:()=>boolean,onDescriptor:(close:()=>Promise<void>)=>void,onEmpty?:()=>void){
       if(value.busy)throw {code:"conflict"};value.busy=true;value.listeners.forEach(listener=>listener());
       let opened:unknown,resource:unknown,nativeId:string|null=null,closing:Promise<void>|null=null;
       const close=()=>closing??=(async()=>{if(nativeId!==null)try{await client.closeCachedMedia({sessionId:nativeId});}catch{/* Native ownership is still revoked/expired independently. */}})();
       try{
-        if("purpose" in target){
+        if("purpose" in target&&target.purpose==="profilePhoto"){
+          const result=await client.openProfilePhoto({accountId:target.accountId,photoContext:target.photoContext});
+          nativeId=profilePhotoSession(result);
+          if(!validProfilePhoto(result,target.accountId,target.userId))throw {code:"internal"};
+          if(result.descriptor===null){if(current())onEmpty?.();return null;}
+          opened=result.descriptor;
+        }else if("purpose" in target){
           opened=target.purpose==="stickerClip"
             ?await client.openStickerClip({accountId:target.accountId,stickerId:target.stickerId,clipContext:target.clipContext})
             :await client.openStickerThumbnail({accountId:target.accountId,stickerId:target.stickerId,previewContext:target.previewContext});
         }else opened=await client.openCachedMedia({thread:{...target.thread},selection:{...target.selection,ownerContext:{...target.selection.ownerContext}}});
         if(isObject(opened)&&cachedMediaToken(opened.sessionId))nativeId=opened.sessionId;
-        if(!validCachedMedia(opened)||"purpose" in target&&!(target.purpose==="stickerClip"?validStickerClip(opened):validStickerThumbnail(opened)))throw {code:"internal"};
+        if(!validCachedMedia(opened)||"purpose" in target&&!(target.purpose==="profilePhoto"?validProfilePhotoDescriptor(opened):target.purpose==="stickerClip"?validStickerClip(opened):validStickerThumbnail(opened)))throw {code:"internal"};
         const descriptor=Object.freeze({...opened});if(!current()){await close();return null;}onDescriptor(close);
         if(typeof client.cachedMediaSource!=="function")throw {code:"unsupported"};
         resource=await client.cachedMediaSource(descriptor);

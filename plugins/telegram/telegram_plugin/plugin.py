@@ -4,7 +4,7 @@ import copy
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method
 from contact_hub_sdk import types as dto
 
-from . import actions, activity, bot_replies, chat_flags, clear_history, clear_history_boundary, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, group_join, group_join_boundary, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, bot_replies, chat_flags, clear_history, clear_history_boundary, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, group_join, group_join_boundary, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, profile_photos, profile_photo_boundary, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -53,6 +53,7 @@ class TelegramPlugin(Plugin):
         group_create.initialize(self, params)
         group_join.initialize(self, params)
         clear_history.initialize(self, params)
+        profile_photos.initialize(self, params)
         # Effective per-instance gates, not a presentation-only override. Older
         # actual cores cannot enter native matching handlers through dispatch.
         self.capabilities = {key: value for key, value in self.capabilities.items()
@@ -63,8 +64,13 @@ class TelegramPlugin(Plugin):
             self._create_boundary = group_create_wire.Boundary(self._conn, self)
         if self._conn is not None and not hasattr(self, "_group_join_boundary"):
             self._group_join_boundary = group_join_boundary.Boundary(self._conn, self)
+        if self._conn is not None and not hasattr(self, "_profile_photo_boundary"):
+            self._profile_photo_boundary = profile_photo_boundary.Boundary(self._conn, self)
         if self._conn is not None and not hasattr(self, "_clear_boundary"):
             self._clear_boundary = clear_history_boundary.Boundary(self._conn, self)
+        self.capabilities.pop("profile.photos", None)
+        if profile_photos.supported(self, advertising=True):
+            self.capabilities["profile.photos"] = True
         self.capabilities.pop("chat.clear", None)
         if clear_history.supported(self, advertising=True):
             self.capabilities["chat.clear"] = dict(clear_history.CAPABILITY)
@@ -157,6 +163,7 @@ class TelegramPlugin(Plugin):
         sticker_favorites.invalidate(account)
         folders.invalidate(account)
         sticker_thumbs.invalidate(account)
+        profile_photos.invalidate(account)
         sticker_clips.invalidate(account)
         sticker_send.invalidate(account)
         sticker_packs.invalidate(account)
@@ -204,6 +211,7 @@ class TelegramPlugin(Plugin):
             sticker_favorites.invalidate(account)
             folders.invalidate(account)
             sticker_thumbs.invalidate(account)
+            profile_photos.invalidate(account)
             sticker_clips.invalidate(account)
             sticker_send.invalidate(account)
             sticker_packs.invalidate(account)
@@ -268,6 +276,7 @@ class TelegramPlugin(Plugin):
             sticker_favorites.invalidate(account)
             folders.invalidate(account)
             sticker_thumbs.invalidate(account)
+            profile_photos.invalidate(account)
             sticker_clips.invalidate(account)
             sticker_send.invalidate(account)
             sticker_packs.invalidate(account)
@@ -303,6 +312,7 @@ class TelegramPlugin(Plugin):
         sticker_favorites.invalidate(account)
         folders.invalidate(account)
         sticker_thumbs.invalidate(account)
+        profile_photos.invalidate(account)
         sticker_clips.invalidate(account)
         sticker_send.invalidate(account)
         sticker_packs.invalidate(account)
@@ -316,7 +326,7 @@ class TelegramPlugin(Plugin):
             try:
                 await disconnect(account.data["client"])
             finally:
-                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account), sticker_thumbs.drain(account), sticker_clips.drain(account), sticker_send.drain(account), sticker_packs.drain(account), sticker_manage.drain(account), scheduled.drain(account), chat_flags.drain(account))
+                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account), sticker_thumbs.drain(account), profile_photos.drain(account), sticker_clips.drain(account), sticker_send.drain(account), sticker_packs.drain(account), sticker_manage.drain(account), scheduled.drain(account), chat_flags.drain(account))
 
     async def on_auth_begin(self, account, method):
         if account.state == "connected":
@@ -408,6 +418,10 @@ class TelegramPlugin(Plugin):
     @method("stickers.send")
     async def sticker_send(self, account, params):
         return await sticker_send.invoke(self, account, self.ready(account), params)
+
+    @method("profile.photos")
+    async def profile_photos(self, account, params):
+        return await profile_photos.invoke(self, account, self.ready(account), params)
 
     @method("stickers.thumb")
     async def sticker_thumb(self, account, params):
@@ -806,3 +820,4 @@ class TelegramPlugin(Plugin):
 # Freeze the actual original implementations after class construction.
 group_join.bind_handlers(TelegramPlugin)
 clear_history.bind_handlers(TelegramPlugin)
+profile_photos.bind_handlers(TelegramPlugin)

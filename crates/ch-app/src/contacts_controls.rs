@@ -20,6 +20,7 @@ struct Scope {revoked:CancellationToken}
 #[derive(Clone)]
 pub(super) struct Original {owner:AccountStorageObservation,run:CancellationToken,caps:Arc<Capabilities>,self_id:Option<String>,scope:Arc<Scope>}
 impl Original {
+    pub(super) fn revocation(&self)->CancellationToken {self.scope.revoked.clone()}
     fn control(&self,core:&Core,stop:&CancellationToken)->Result<()> {
         if core.storage_failed() {return Err(Failure::StorageUnavailable);}
         if stop.is_cancelled() || self.owner.is_revoked() || self.run.is_cancelled() {return Err(Failure::Unavailable);}
@@ -36,9 +37,9 @@ impl Original {
     }
 }
 #[derive(Clone,PartialEq)]
-struct Identity {parent:(i64,i64,String),topic:Option<(i64,i64)>,row:i64,birth:i64,conversation:i64,message:String,message_topic:Option<String>,sent_at:i64,direction:String,sender:Option<String>}
+pub(super) struct Identity {parent:(i64,i64,String),topic:Option<(i64,i64)>,row:i64,birth:i64,conversation:i64,message:String,message_topic:Option<String>,sent_at:i64,direction:String,sender:Option<String>}
 impl Identity {
-    fn from(target:&profile_cards::SenderTarget,db:&Db)->Result<Self> {
+    pub(super) fn from(target:&profile_cards::SenderTarget,db:&Db)->Result<Self> {
         let row=&target.message;
         let topic=row.topic_id.as_deref().map(|id|ch_db::get_topic(db.conn(),target.scope.chat.id,id)).transpose()?.flatten();
         if row.topic_id.is_some() && topic.as_ref().is_none_or(|row|row.is_gone) {return Err(Failure::Missing);}

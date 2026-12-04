@@ -157,12 +157,32 @@ class ReportTests(unittest.TestCase):
                 with zipfile.ZipFile(path, "w") as z:
                     z.writestr("rust.txt", "Rust and fake conformance verification: success\n")
                     z.writestr("rust.log", log)
-                    z.writestr("native-media.log", "Native media passed\n")
+                    z.writestr("native-media.log", report.PROFILE_PHOTO_SMOKE_MARKER + "\n")
                     z.writestr("contact-hub-linux-x86_64.tar.gz", archive().getvalue())
                 data = report.inspect_artifact(path, "rust")
                 self.assertEqual(not data["errors"], valid)
                 if valid:
                     self.assertIn(marker, data["logs"]["rust.log"]["summaries"])
+
+    def test_native_media_requires_exactly_one_genuine_profile_photo_marker(self):
+        marker = report.PROFILE_PHOTO_SMOKE_MARKER
+        for log, valid in (("Native media passed\n", False),
+                           (marker.replace("PASS", "FAIL") + "\n", False),
+                           (marker + "\n" + marker + "\n", False),
+                           (marker + " suffix\n", False),
+                           (marker + "\n", True),
+                           ("test result: ok. 1 passed;\n" * 120 + marker + "\n", True)):
+            with self.subTest(log=log), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "result.zip"
+                with zipfile.ZipFile(path, "w") as z:
+                    z.writestr("rust.txt", "Rust and fake conformance verification: success\n")
+                    z.writestr("rust.log", report.NATIVE_HOST_BOUNDARY_MARKER + "\n")
+                    z.writestr("native-media.log", log)
+                    z.writestr("contact-hub-linux-x86_64.tar.gz", archive().getvalue())
+                data = report.inspect_artifact(path, "rust")
+                self.assertEqual(not data["errors"], valid)
+                if valid:
+                    self.assertIn(marker, data["logs"]["native-media.log"]["summaries"])
 
 
 if __name__ == "__main__":

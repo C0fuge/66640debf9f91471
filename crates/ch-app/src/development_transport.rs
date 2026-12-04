@@ -90,7 +90,7 @@ pub(crate) async fn dispatch_frames_admitted<F: Future<Output = Value> + Send + 
                         let nonretryable = matches!(frame.request["method"].as_str(), Some("setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
                         let joining=frame.request["method"]=="joinGroupByLink";
                         let creation=frame.request["method"]=="createGroup";
-                        let account_family=matches!(frame.request["method"].as_str(),Some("reviewClearHistory"|"clearHistory"|"clearHistoryStatus"|"readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"openCreatedGroup"|"reviewGroupJoin"|"joinGroupByLink"|"openJoinedGroup"));
+                        let account_family=matches!(frame.request["method"].as_str(),Some("openProfilePhoto"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus"|"readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"openCreatedGroup"|"reviewGroupJoin"|"joinGroupByLink"|"openJoinedGroup"));
                         let caller=if account_family {connection.0.child_token()}else{CancellationToken::new()};
                         // Destructive requests retain a raw-string seam; the generic
                         // Value App entry explicitly refuses these operations.

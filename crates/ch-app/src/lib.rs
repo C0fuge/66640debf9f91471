@@ -303,11 +303,16 @@ impl App {
                 ingress.drain().await;
                 text_admissions.drain().await;
                 cached_media.drain().await;
-                pinned.drain().await;
+                // Local metadata/FD workers settle before Core closes. A retained
+                // malformed profile supporting read may still own the SAME slot
+                // until Host process exit; do not wait for that before initiating
+                // Core's autostart-stop + actual Host process drain.
+                pinned.drain_jobs().await;
                 preferences.drain().await;
                 history.drain().await;
                 outbox.shutdown().await;
                 core.shutdown().await;
+                pinned.drain().await;
                 chat_flags.drain().await;
                 let _ = pump.await;
             }));

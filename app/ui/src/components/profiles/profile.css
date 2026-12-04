@@ -29,3 +29,10 @@
 .contact-submitted { padding: 10px; border: 1px solid var(--control-border); border-radius: 8px; }
 .lookup-result h3 { overflow-wrap: anywhere; }
 .contact-lookup-panel :is(button,input,select):focus-visible,.contact-actions :is(button,input,select):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+.profile-photo { display: grid; gap: 12px; margin: 16px 0; }
+.profile-photo > button,.profile-photo-view > button { justify-self: start; }
+.profile-photo-view { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.profile-photo-view img { display: block; max-width: 100%; max-height: 360px; width: auto; height: auto; object-fit: contain; justify-self: center; }
+.profile-photo-view p { margin: 0; }
+.profile-photo :is(button):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }

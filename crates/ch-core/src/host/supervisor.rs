@@ -59,6 +59,9 @@ pub(super) mod clear_history;
 #[cfg(target_os="linux")]
 #[path="ordinary_send.rs"]
 mod ordinary_send;
+#[cfg(target_os="linux")]
+#[path="profile_photos.rs"]
+pub(super) mod profile_photos;
 #[path="photo_raw.rs"]
 mod photo_raw;
 
@@ -119,6 +122,8 @@ pub(crate) struct PluginEntry {
 
 pub(crate) struct Registry {
     #[cfg(target_os="linux")]
+    pub(super) profile_photo_epochs:profile_photos::Epochs,
+    #[cfg(target_os="linux")]
     pub(super) clear_admissions: clear_history::Admissions,
     pub plugins: Mutex<BTreeMap<String, PluginEntry>>,
     pub changes: broadcast::Sender<StateChange>,
@@ -131,6 +136,8 @@ impl Registry {
         Self {
             #[cfg(target_os="linux")]
             clear_admissions: clear_history::Admissions::default(),
+            #[cfg(target_os="linux")]
+            profile_photo_epochs:profile_photos::Epochs::default(),
             plugins: Mutex::new(BTreeMap::new()),
             changes: broadcast::channel(1024).0,
             #[cfg(target_os = "linux")]
@@ -166,6 +173,8 @@ impl Registry {
             let Some(e) = g.get_mut(plugin_id) else {
                 return;
             };
+            #[cfg(target_os="linux")]
+            if !profile_photos::same_negotiation(&e.state,&state) {self.profile_photo_epochs.invalidate(plugin_id,None);}
             if e.state == state {
                 return;
             }
@@ -239,6 +248,8 @@ impl Registry {
             #[cfg(target_os = "linux")]
             { origin = rec.logical_origin().cloned(); }
             f(rec);
+            #[cfg(target_os="linux")]
+            if profile_photos::identity_changed(&before,&rec.info) {self.profile_photo_epochs.invalidate(plugin_id,Some(account_id));}
             if !rec.info.wanted || rec.info.phase != AccountPhase::Running {
                 rec.revoke_run();
             } else if e.state.is_running()
@@ -266,7 +277,11 @@ impl Registry {
             let running = entry.state.is_running(); let record = entry.accounts.get_mut(account)?;
             if origin.is_revoked() || origin.plugin_id() != plugin || origin.account_id() != account
                 || !record.logical_origin().is_some_and(|current| current.same(origin)) { return None; }
+            #[cfg(target_os="linux")]
+            let photo_before=record.info.clone();
             change(record);
+            #[cfg(target_os="linux")]
+            if profile_photos::identity_changed(&photo_before,&record.info) {self.profile_photo_epochs.invalidate(plugin,Some(account));}
             if !record.info.wanted || record.info.phase != AccountPhase::Running { record.revoke_run(); }
             else if running && record.run.is_none() { record.run = Some(CancellationToken::new()); }
             record.info.clone()
@@ -347,7 +362,11 @@ impl Registry {
             if !record.start.as_ref().is_some_and(|current| current.same(scope)) { return None; }
             let live = scope.metadata_live();
             if require_live && !scope.live() { return None; }
+            #[cfg(target_os="linux")]
+            let photo_before=record.info.clone();
             change(record);
+            #[cfg(target_os="linux")]
+            if profile_photos::identity_changed(&photo_before,&record.info) {self.profile_photo_epochs.invalidate(plugin,Some(account));}
             if !record.info.wanted || record.info.phase != AccountPhase::Running { record.revoke_run(); }
             else if running && record.run.is_none() { record.run = Some(CancellationToken::new()); }
             (record.info.clone(), live)
@@ -440,6 +459,8 @@ pub(crate) enum Command {
     Join(Box<join::Call>),
     #[cfg(target_os="linux")]
     ClearHistory(Box<clear_history::Call>),
+    #[cfg(target_os="linux")]
+    ProfilePhotos(Box<profile_photos::Call>),
     #[cfg(target_os = "linux")]
     SourceProducer { account:String, reply:oneshot::Sender<Result<super::NativeProducer,HostError>> },
     #[cfg(target_os="linux")]
@@ -493,6 +514,8 @@ enum PendingKind {
     #[cfg(target_os="linux")]
     ClearHistory(Arc<clear_history::Record>),
     #[cfg(target_os="linux")]
+    ProfilePhotos(Arc<profile_photos::Record>),
+    #[cfg(target_os="linux")]
     OrdinarySend(Arc<ordinary_send::Record>),
     #[cfg(target_os="linux")]
     ManagedFile(Box<crate::outbox::ManagedCompletion>),
@@ -543,6 +566,12 @@ static NEXT_REQUEST_ID: AtomicI64 = AtomicI64::new(1);
 
 struct Conn {
     #[cfg(target_os="linux")]
+    profile_photo_work:Mutex<HashMap<i64,Arc<profile_photos::Record>>>,
+    #[cfg(target_os="linux")]
+    profile_photo_reads:Mutex<HashMap<i64,std::sync::Weak<profile_photos::ReadLineage>>>,
+    #[cfg(target_os="linux")]
+    profile_photo_support_raw:AtomicBool,
+    #[cfg(target_os="linux")]
     ordinary_send_work:Mutex<HashMap<i64,Arc<ordinary_send::Record>>>,
     #[cfg(target_os="linux")]
     clear_work:Mutex<HashMap<i64,Arc<clear_history::Record>>>,
@@ -586,6 +615,10 @@ struct Conn {
 }
 
 impl Conn {
+    #[cfg(target_os="linux")]
+    fn profile_photos(&self)->std::sync::MutexGuard<'_,HashMap<i64,Arc<profile_photos::Record>>> {self.profile_photo_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
+    #[cfg(target_os="linux")]
+    fn profile_photo_reads(&self)->std::sync::MutexGuard<'_,HashMap<i64,std::sync::Weak<profile_photos::ReadLineage>>> {self.profile_photo_reads.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
     #[cfg(target_os="linux")]
     fn ordinary_sends(&self)->std::sync::MutexGuard<'_,HashMap<i64,Arc<ordinary_send::Record>>> {self.ordinary_send_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
     #[cfg(target_os="linux")]
@@ -779,6 +812,8 @@ impl Conn {
             if let PendingKind::Join(record)=&p.kind {record.retain();}
             #[cfg(target_os="linux")]
             if let PendingKind::ClearHistory(record)=&p.kind {record.retain();}
+            #[cfg(target_os="linux")]
+            if let PendingKind::ProfilePhotos(record)=&p.kind {record.retain();}
             #[cfg(target_os="linux")]
             if let PendingKind::OrdinarySend(record)=&p.kind {record.retain();}
             #[cfg(target_os="linux")]
@@ -1034,6 +1069,8 @@ impl Supervisor {
                             let _ = call.reply.send(Err(self.not_running()));
                         },
                         #[cfg(target_os = "linux")]
+                        Command::ProfilePhotos(call)=>{call.cancel.cancel();let _=call.reply.send(Err(self.not_running()));},
+                        #[cfg(target_os="linux")]
                         Command::Creation(call)=>{let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
                         Command::Join(call)=>{let _=call.reply.send(Err(self.not_running()));},
@@ -1167,6 +1204,12 @@ impl Supervisor {
         ));
         let conn = Arc::new(Conn {
             #[cfg(target_os="linux")]
+            profile_photo_work:Mutex::default(),
+            #[cfg(target_os="linux")]
+            profile_photo_reads:Mutex::default(),
+            #[cfg(target_os="linux")]
+            profile_photo_support_raw:AtomicBool::new(false),
+            #[cfg(target_os="linux")]
             ordinary_send_work:Mutex::default(),
             #[cfg(target_os="linux")]
             photo_work:Mutex::default(),
@@ -1291,6 +1334,8 @@ impl Supervisor {
                             let _ = call.reply.send(Err(self.not_running()));
                         },
                         #[cfg(target_os = "linux")]
+                        Some(Command::ProfilePhotos(call))=>{call.cancel.cancel();let _=call.reply.send(Err(self.not_running()));},
+                        #[cfg(target_os="linux")]
                         Some(Command::Creation(call))=>{let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
                         Some(Command::Join(call))=>{let _=call.reply.send(Err(self.not_running()));},
@@ -1413,6 +1458,8 @@ impl Supervisor {
                     Some(Command::Join(call))=>{join::publish(self,&conn,*call);},
                     #[cfg(target_os="linux")]
                     Some(Command::ClearHistory(call))=>{clear_history::publish(self,&conn,*call);},
+                    #[cfg(target_os="linux")]
+                    Some(Command::ProfilePhotos(call))=>{profile_photos::publish(self,&conn,*call);},
                     #[cfg(target_os="linux")]
                     Some(Command::SourceProducer {account,reply}) => {
                         let captured=(|| {
@@ -1550,6 +1597,8 @@ impl Supervisor {
                 PendingKind::OrdinarySend(record)=>{
                     record.retain();conn.send_cancel(id);let _=p.reply.send(Err(timeout_error(p.method)));
                 },
+                #[cfg(target_os="linux")]
+                PendingKind::ProfilePhotos(record)=>{record.retain();conn.send_cancel(id);let _=p.reply.send(Err(timeout_error(p.method)));},
                 #[cfg(target_os="linux")]
                 PendingKind::ClearHistory(record)=>{
                     record.retain();conn.send_cancel(id);
@@ -2093,6 +2142,8 @@ impl Process {
         #[cfg(target_os="linux")]
         if self.child.try_wait().ok().flatten().is_some() {
             self.conn.ordinary_sends().clear();
+            let photos:Vec<_>=self.conn.profile_photos().values().cloned().collect();
+            for record in photos {record.process_exited();}
             let clears:Vec<_>=self.conn.clears().values().cloned().collect();
             for record in clears {record.process_exited();}
             let records:Vec<_>=self.conn.joins().values().cloned().collect();
@@ -2218,6 +2269,9 @@ async fn reader_loop(
             creation::observe_initialize(&conn,raw);
             join::observe_initialize(&conn,raw);
             clear_history::observe_initialize(&conn,raw);
+            profile_photos::observe_initialize(&conn,raw);
+            let managed_collision=profile_photos::observe_managed_collisions(&conn,raw);
+            let profile_photo=profile_photos::observe_response(&conn,raw);
             let ordinary=ordinary_send::observe_response(&conn,raw);
             let cleared=clear_history::observe_response(&conn,raw);
             let joined=join::observe_response(&conn,raw);
@@ -2237,7 +2291,7 @@ async fn reader_loop(
                     }
                 }
             }
-            if joined || created || cleared || ordinary || photo_collision {
+            if managed_collision || profile_photo || joined || created || cleared || ordinary || photo_collision {
                 if let Some(Frame::Invalid {id:Some(RequestId::Number(id)),..})=photo {
                     conn.pending().remove(&id);
                     if let Some(record)=conn.photos().get(&id).cloned() {record.cancel();conn.send_cancel(id);}
@@ -2394,6 +2448,7 @@ fn resolve(
         PendingKind::Creation(record)=>record.cancel(),
         PendingKind::Join(record)=>record.retain(),
         PendingKind::ClearHistory(record)=>record.retain(),
+        PendingKind::ProfilePhotos(record)=>record.retain(),
         _=>{},
     }
     let _ = p.reply.send(result);
@@ -2549,7 +2604,7 @@ async fn handle_incoming(
                 {
                     // §4.6: each transfer.progress for a request resets its timeout.
                     #[cfg(target_os="linux")]
-                    if !matches!(p.kind,PendingKind::Photo(_)|PendingKind::Creation(_)|PendingKind::Join(_)|PendingKind::ClearHistory(_)) {p.deadline=Instant::now()+p.timeout;}
+                    if !matches!(p.kind,PendingKind::Photo(_)|PendingKind::Creation(_)|PendingKind::Join(_)|PendingKind::ClearHistory(_)|PendingKind::ProfilePhotos(_)) {p.deadline=Instant::now()+p.timeout;}
                     #[cfg(not(target_os="linux"))]
                     {p.deadline=Instant::now()+p.timeout;}
                 }

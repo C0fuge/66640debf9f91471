@@ -1,3 +1,4 @@
+import { ProfilePhotoSection,type ProfilePhotoHandle } from "./ProfilePhotoSection";
 import { useEffect,useId,useLayoutEffect,useMemo,useRef,useState } from "react";
 import type { AccountSummary,CoreClient,LookupContact,PluginSummary } from "../../core";
 import { useLocale } from "../../i18n";
@@ -22,7 +23,7 @@ function ContactFacts({contact}:{contact:LookupContact}){
 export function ContactLookupPanel({client,account,plugin,available,close}: {
   client:CoreClient;account:AccountSummary;plugin:PluginSummary;available:boolean;close:()=>void;
 }){
-  const {t,renderNotice}=useLocale(),heading=useId(),dialog=useRef<HTMLDialogElement>(null);
+  const {t,renderNotice}=useLocale(),heading=useId(),dialog=useRef<HTMLDialogElement>(null),photo=useRef<ProfilePhotoHandle>(null);
   const [mode,setMode]=useState<"username"|"phone">(plugin.capabilities?.["lookup.username"]===true?"username":"phone"),[query,setQuery]=useState("");
   const session=useMemo(()=>contactLookup(client,account.accountId),[client,account.accountId]),ledger=useMemo(()=>userWork(client),[client]);
   const allowed=useRef({account,plugin,available}),watch=useRef<{session:typeof session;controller:ReturnType<typeof watchLookup>}|null>(null),[,render]=useState(0);
@@ -31,11 +32,11 @@ export function ContactLookupPanel({client,account,plugin,available,close}: {
   useLayoutEffect(()=>{const element=dialog.current!;element.showModal();return()=>element.close();},[]);
   useEffect(()=>{const next=watchLookup(client,account.accountId,session,()=>render(value=>value+1),kind=>{
     const current=allowed.current;return current.available&&lookupAvailable(current.account,current.plugin,kind);
-  },()=>setQuery(""));watch.current={session,controller:next};return()=>{next.dispose();if(watch.current?.controller===next)watch.current=null;};},[session]);
+  },()=>setQuery(""),()=>photo.current?.invalidate());watch.current={session,controller:next};return()=>{next.dispose();if(watch.current?.controller===next)watch.current=null;};},[session]);
   const canRead=available&&lookupAvailable(account,plugin,mode)&&watching?.watching&&!state.busy&&!ledger.writing(account.accountId);
   function edit(value:string){setQuery(value);session.edit();render(current=>current+1);}
   function submit(){if(!canRead||!controller)return;const value=query;setQuery("");void controller.read(mode,value);}
-  return <dialog ref={dialog} className="account-dialog contact-lookup-panel" aria-labelledby={heading} onCancel={event=>{event.preventDefault();close();}}>
+  return <dialog ref={dialog} className="account-dialog contact-lookup-panel" aria-labelledby={heading} onCancel={event=>{event.preventDefault();if(!photo.current?.close())close();}}>
     <header><h2 id={heading}>{t("Find a user or chat")}</h2></header><div className="account-dialog-body">
       <p className="profile-context" dir="auto">{account.label||t("Selected account")} · {plugin.name||t("Messenger")}</p>
       {!watching?.watching&&!watching?.failed&&<p role="status">{t("Watching account changes…")}</p>}
@@ -53,7 +54,10 @@ export function ContactLookupPanel({client,account,plugin,available,close}: {
       {ledger.writing(account.accountId)&&<p role="status">{t("A user action is still pending for this account.")}</p>}
       {state.notice&&!watching?.failed&&<p role="status">{renderNotice(state.notice)}</p>}
       {state.value&&<section className="lookup-result" aria-label={t("Lookup result")}>
-        {state.value.contact&&<><ContactFacts contact={state.value.contact}/>{plugin.capabilities?.["contacts.edit"]===true&&<ContactActions client={client} accountId={account.accountId} user={state.value.contact}
+        {state.value.contact&&<><ContactFacts contact={state.value.contact}/>
+          <ProfilePhotoSection ref={photo} client={client} accountId={state.value.accountId} userId={state.value.contact.userId} accountLabel={account.label||t("Selected account")} userLabel={state.value.contact.displayName||t("Name unavailable")} context={state.value.photoContext}
+            fresh={!state.stale&&!!watching?.watching&&available&&lookupAvailable(account,plugin,mode)&&plugin?.capabilities?.["profile.photos"]===true}
+            current={controller?.current()??(()=>false)}/>{plugin.capabilities?.["contacts.edit"]===true&&<ContactActions client={client} accountId={account.accountId} user={state.value.contact}
           context={state.value.contactContext} fresh={!state.stale&&!!watching?.watching&&available&&lookupAvailable(account,plugin,mode)}
           proofCurrent={controller?.current()??(()=>false)} originCurrent={controller?.origin()??(()=>false)}/>}
           {state.value.contact.isBot===true&&discoveryProof(state.value.botContext)&&plugin.capabilities?.["bots.commands"]===true&&<BotCommandsBox client={client}

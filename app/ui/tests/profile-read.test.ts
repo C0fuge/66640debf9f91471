@@ -5,7 +5,7 @@ import { profileRead, senderSelection, validProfile, watchProfile } from "../src
 import { createNativeClient } from "../src/core/adapters/native";
 const thread: ThreadKey = {accountId:"fixture",chatId:"chat",topicId:null};
 const owner = {accountId:thread.accountId,sessionId:"a".repeat(32),contextToken:"b".repeat(32)};
-const view = (): ProfileView => ({accountId:thread.accountId,profile:{userId:"private-user",displayName:"",
+const view = (): ProfileView => ({photoContext:null,accountId:thread.accountId,profile:{userId:"private-user",displayName:"",
   firstName:null,lastName:null,username:null,phone:null,bio:"Literal <script> & 😀",birthday:"--02-29",
   isBlocked:false,isContact:null,isPremium:null,commonChatsCount:"18446744073709551615",
   status:{state:"future-native-state",lastSeenAt:"-9223372036854775808",until:"9223372036854775807"}}});

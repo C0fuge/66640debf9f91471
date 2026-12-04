@@ -261,14 +261,15 @@ export interface ProfileSummary {
   commonChatsCount: string | null;
   status: { state: string; lastSeenAt: Millis | null; until: Millis | null } | null;
 }
-export interface ProfileView { accountId: string; profile: ProfileSummary; userContext?: string | null; contactContext?: string | null }
+export interface ProfilePhotoView {accountId:string;userId:string;descriptor:CachedMediaDescriptor|null}
+export interface ProfileView { accountId: string; profile: ProfileSummary; photoContext: string | null; userContext?: string | null; contactContext?: string | null }
 
 export interface LookupContact {
   userId:string;displayName:string|null;firstName:string|null;lastName:string|null;username:string|null;phone:string|null;
   isContact:boolean|null;isBot:boolean|null;isDeleted:boolean|null;isVerified:boolean|null;isPremium:boolean|null;
 }
 export interface LookupConversation {chatId:string;kind:"group"|"channel";title:string|null;username:string|null;isForum:boolean|null}
-export interface LookupView {accountId:string;contact:LookupContact|null;conversation:LookupConversation|null;contactContext:string|null;botContext?:string|null}
+export interface LookupView {photoContext:string|null;accountId:string;contact:LookupContact|null;conversation:LookupConversation|null;contactContext:string|null;botContext?:string|null}
 export type BotCommandSource={kind:"sender";thread:ThreadKey;selection:ReplySelection;scope:"private"|"conversation"}|{kind:"lookup";accountId:string;botContext:string};
 export interface BotCommandsView {accountId:string;scope:"private"|"conversation";sourceChatId:string|null;commands:{command:string;description:string}[]}
 export type ReplyPreview=Omit<PinnedPreview,"cachedContext">;
@@ -476,6 +477,7 @@ export interface CoreOperations {
   refreshChatFlags(params: InThread): Promise<ChatFlagContext>;
   setChatFlag(params: SetChatFlagParams): Promise<null>;
   setChatAutoDelete(params: InThread & { sessionId: string; contextToken: string; seconds: number }): Promise<null>;
+  openProfilePhoto(params:Account & {photoContext:string}):Promise<ProfilePhotoView>;
   getOwnProfile(params: Account): Promise<ProfileView>;
   getSenderProfile(params: InThread & { selection: ReplySelection }): Promise<ProfileView>;
   listCommonChats(params: Account & {userContext:string;limit:number}):Promise<CommonChatsView>;

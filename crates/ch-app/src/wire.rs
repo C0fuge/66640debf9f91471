@@ -282,6 +282,7 @@ pub(crate) enum Request {
     ListBlockedUsers {account_id:String,limit:u32,#[serde(deserialize_with="Option::deserialize")] cursor:Option<String>},
     SetUserBlocked {account_id:String,user_id:String,user_context:String,blocked:bool},
     OpenStickerClip {account_id:String,sticker_id:String,clip_context:String},
+    OpenProfilePhoto {account_id:String,photo_context:String},
     OpenStickerThumbnail {account_id:String,sticker_id:String,preview_context:String},
     ListStickerChoices {account_id:String,source:crate::pinned::StickerSource,#[serde(default,deserialize_with="sticker_send_target")] send_target:Option<crate::pinned::StickerSendTarget>},
     ListInstalledStickerPacks {account_id:String},

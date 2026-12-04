@@ -4,7 +4,44 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `b42e7be`, public
+Latest verified production source: `20d45d5c022a3808496255ec02ad67948d11c5c5`, public
+`805bf2b1a5ec83c221f34b9985589d562bb71085`,
+[Verify47190285632](https://github.com/C0fuge/66640debf9f91471/actions/runs/47190285632).
+Both required jobs passed compact evidence checks, including regular mode755
+ELF64 binaries: contact-hub 122417376 bytes and ch 22350200 bytes. All1068
+committed build sources, modes and inventory matched staged merge tree
+`08f657b907b0bc6c16cda5d4b19c211b2bd0b8be` before status documentation updates.
+UI608 / SDK671 / fake9 / MAX278 / Telegram4343 and required Rust/Clippy/build/
+D-Bus/no-default/integration/browser/native WebKit gates passed. The dedicated
+actual Native SDK → MTProtoSender → Host unmarked-send boundary test passed;
+its exact single-test marker is required by the compact report. Six new EN/RU
+desktop/375 review/unknown surfaces were inspected once, with changed mobile
+unknown headers accepted after their targeted repair.
+
+App126/nativeTelegram101/127 (26 pending), API1.11/schema16 adds explicit bounded
+self-only whole-chat history clearing for an ordinary human DM or active joined
+unmigrated basic group on the original account. A fresh exact original read,
+latest positive message boundary B and immutable human Review authorize one
+finite clear attempt. Channel/supergroup/forum/topic, bot/service, Saved Messages,
+migrated and revoke-for-everyone scopes remain unavailable. A sole genuine final
+zero-offset acknowledgement followed by the original atomic local commit removes
+ordinary cached messages through B; later messages, scheduled work, drafts,
+retained send receipts, downloaded/exported files and backups are preserved.
+No secure erase, retry, repair or deletion of other participants' copies is claimed.
+
+Durable watermark/generation checks reject covered ingress and old projections.
+Native/Host/App retain actual shared4/account/thread/send/transport/DB ownership
+through original work settlement or owned process drain, including caller loss.
+Unresolved sends veto clear admission; unmarked errors or malformed send results
+cannot release their original fence. The twelve-family combined64 ledger retains
+pending/unknown receipts in the live client. Lost events recovered as reset discard
+old UI rows, navigation, viewers and previews and reject held pre-reset successes;
+unknown outcomes preserve cached-content uncertainty. Original authority deadlines
+expire independently without a final/status request. API1.11 is opt-in; the broad
+frozen legacy contract is unchanged. Real-account behavior remains unverified.
+This closes ADR0071, not whole-app readiness.
+
+Previously verified production source: `b42e7be`, public
 `ddf63921ce3722cdd737170b02e5a2170125eff6`,
 [Verify47039769266](https://github.com/C0fuge/66640debf9f91471/actions/runs/47039769266).
 Both required jobs passed compact evidence checks, including regular mode755
@@ -16,7 +53,7 @@ D-Bus/no-default/integration/browser/native WebKit gates passed. Six FIRST join
 EN/RU desktop/375 form/review captures were inspected once; changed RU375 reply
 preview focus was also inspected after its browser regression passed.
 
-App123/nativeTelegram100/127 (27 pending), API1.10/schema15 adds explicit original
+The previously verified App123/nativeTelegram100/127 (27 pending), API1.10/schema15 adds explicit original
 account joining by one literal private invite. Only a genuine expiring Peek for
 an ordinary private nonforum supergroup, matching Full facts and an immutable
 human Review can authorize one named Join. Already-member observations and

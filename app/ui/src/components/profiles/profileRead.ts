@@ -1,3 +1,4 @@
+import { photoContext,photoUserId } from "../../core/profilePhotos";
 import type { CoreClient, Message, ProfileView, ReplyOwnerContext, ReplySelection, ThreadKey } from "../../core";
 import { failureText } from "../thread/shared";
 import { userProof,userWork } from "./userControls";
@@ -15,10 +16,11 @@ function decimal(value: unknown, signed: boolean): value is string {
 }
 export function validProfile(value: unknown, accountId: string): value is ProfileView {
   if (!object(value) || value.accountId !== accountId || !object(value.profile)
+    || !(value.photoContext===null||photoContext(value.photoContext))
     || !(value.userContext===undefined||value.userContext===null||userProof(value.userContext))
     || !(value.contactContext===undefined||value.contactContext===null||userProof(value.contactContext))) return false;
   const p = value.profile;
-  return typeof p.userId === "string" && p.userId.length > 0 && new TextEncoder().encode(p.userId).length <= 256
+  return (value.photoContext===null||photoUserId(p.userId))&&typeof p.userId === "string" && p.userId.length > 0 && new TextEncoder().encode(p.userId).length <= 256
     && typeof p.displayName === "string"
     && [p.firstName, p.lastName, p.username, p.phone, p.bio, p.birthday].every(nullableText)
     && [p.isBlocked, p.isContact, p.isPremium].every(nullableBoolean)
@@ -65,21 +67,22 @@ export function profileRead(client: CoreClient, target: ProfileTarget) {
 // Reads become eligible only after the watch is active. A failed/delayed watch
 // must never leave Refresh able to issue an unobserved request.
 export function watchProfile(client: CoreClient, target: ProfileTarget, session: ReturnType<typeof profileRead>,
-  changed: () => void, available: () => boolean) {
+  changed: () => void, available: () => boolean,invalidated:()=>void=()=>{}) {
   let disposed = false, watching = false, failed = false;
-  const ledger=userWork(client),unwatch=ledger.subscribe((accountId,write)=>{if(!disposed&&write&&accountId===profileAccount(target)){session.previous();changed();}});
+  const ledger=userWork(client),unwatch=ledger.subscribe((accountId,write)=>{if(!disposed&&write&&accountId===profileAccount(target)){invalidated();session.previous();changed();}});
   let unsubscribe: (() => void) | undefined;
   async function read() {
     if (disposed || !watching || !available()||ledger.writing(profileAccount(target))) return;
-    const pending = session.read(); changed(); await pending;
+    invalidated();const pending = session.read(); changed(); await pending;
     changed();
   }
   void (async () => {
     try {
       const stop = await client.subscribe(change => {
         if (!disposed && (change.kind === "reset" || change.kind === "inventory" || change.kind === "storageUnavailable"
-          || change.kind === "account" && change.accountId === profileAccount(target))) {
-          session.invalidate(); changed();
+          || change.kind === "account" && change.accountId === profileAccount(target)
+          || target.kind==="sender"&&(change.kind==="historyClear"||change.kind==="topics")&&change.accountId===target.thread.accountId&&change.chatId===target.thread.chatId)) {
+          invalidated();session.invalidate(); changed();
         }
       });
       if (disposed) { stop(); return; }
@@ -87,13 +90,13 @@ export function watchProfile(client: CoreClient, target: ProfileTarget, session:
       await read();
     } catch {
       if (disposed) return;
-      watching = false; failed = true; session.invalidate(); changed();
+      watching = false; failed = true; invalidated();session.invalidate(); changed();
     }
   })();
   return {
     snapshot: () => ({ watching, failed }), read,
     origin(){const current=session.origin();return()=>!disposed&&watching&&available()&&current();},
     current(){const current=session.current();return()=>!disposed&&watching&&available()&&current();},
-    dispose() { disposed = true; watching = false; session.invalidate(); unsubscribe?.();unwatch(); },
+    dispose() { disposed = true; watching = false; invalidated();session.invalidate(); unsubscribe?.();unwatch(); },
   };
 }

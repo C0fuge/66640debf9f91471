@@ -21,7 +21,7 @@ test("command source selects exact private/conversation output without classifyi
 });
 test("lookup bot proof is independent of contact editing but only an actual observed bot can carry it",()=>{
   const contact={userId:"17",displayName:null,firstName:null,lastName:null,username:null,phone:null,isContact:null,isBot:true,isDeleted:false,isVerified:null,isPremium:null};
-  const value={accountId:"owner",contact,conversation:null,contactContext:null,botContext:"different-read-proof"};assert.equal(validLookup(value,"owner","username"),true);
+  const value={photoContext:null,accountId:"owner",contact,conversation:null,contactContext:null,botContext:"different-read-proof"};assert.equal(validLookup(value,"owner","username"),true);
   assert.equal(validLookup({...value,botContext:undefined},"owner","username"),true);
   for(const changed of [{...value,botContext:3},{...value,contact:{...contact,isBot:null}},{...value,contact:{...contact,isBot:false}},{...value,contact:{...contact,isDeleted:true}}])assert.equal(validLookup(changed,"owner","username"),false);
 });

@@ -82,6 +82,7 @@ pub(super) fn members(raw: &[u8]) -> Option<Vec<(String, &[u8])>> {
 /// decoding; strict envelopes still require a positive integer wire ID.
 pub(super) fn id_candidate(raw: &[u8]) -> Option<i64> {
     if let Ok(id)=serde_json::from_slice::<i64>(raw) {return Some(id);}
+    if let Ok(value)=serde_json::from_slice::<String>(raw) {return value.parse::<i64>().ok();}
     if let Ok(value)=serde_json::from_slice::<bool>(raw) {return Some(i64::from(value));}
     let value=serde_json::from_slice::<serde_json::Number>(raw).ok()?;
     let number=value.as_f64()?;

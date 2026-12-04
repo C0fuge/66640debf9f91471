@@ -22,6 +22,9 @@ NATIVE_HOST_BOUNDARY_MARKER = (
     "CH_NATIVE_HOST_BOUNDARY_V1: PASS test="
     "native_sdk_unmarked_send_errors_feed_real_host_reader_and_block_core_until_owned_drain"
     " passed=1 failed=0 ignored=0")
+PROFILE_PHOTO_SMOKE_MARKER = (
+    "native-profile-photo-smoke: PASS genuine ProfilePhoto purpose "
+    "descriptor/route/Close/old-token refusal")
 
 
 def gh(*args: str, output=None):
@@ -41,6 +44,8 @@ def evidence(text: str) -> dict:
     summaries = [line.strip()[:220] for line in lines if SUMMARY.search(line)]
     if NATIVE_HOST_BOUNDARY_MARKER in lines:
         summaries.insert(0, NATIVE_HOST_BOUNDARY_MARKER)
+    if PROFILE_PHOTO_SMOKE_MARKER in lines:
+        summaries.insert(0, PROFILE_PHOTO_SMOKE_MARKER)
     # Node's object dumps contain ordinary `error: null` fields. Preserve the
     # assertion and callsite before those fields can consume the excerpt budget.
     assertions = [i for i, line in enumerate(lines) if line.startswith("AssertionError")]
@@ -106,6 +111,8 @@ def inspect_artifact(path: Path, kind: str) -> dict:
             result["logs"][name] = evidence(text)
             if name == "rust.log" and clean(text).splitlines().count(NATIVE_HOST_BOUNDARY_MARKER) != 1:
                 result["errors"].append("Missing or ambiguous actual Native SDK -> Host boundary evidence")
+            if name == "native-media.log" and clean(text).splitlines().count(PROFILE_PHOTO_SMOKE_MARKER) != 1:
+                result["errors"].append("Missing or ambiguous genuine ProfilePhoto native smoke evidence")
             if name.endswith(".txt") and not text.strip().endswith(": success"):
                 result["errors"].append("Unsuccessful " + name)
         if kind == "rust":

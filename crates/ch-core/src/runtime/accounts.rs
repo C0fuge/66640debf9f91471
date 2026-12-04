@@ -505,7 +505,7 @@ impl Accounts {
         // First slice: every known source is retained; no settlement certificate
         // or inactive catalog snapshot is interpreted as whole-reader closure.
         let durable=self.owner_db(scope,|db|storage::managed_in_use(db.conn(),account_id))?;
-        if close.in_use() || durable {
+        if close.in_use() || durable || gate.profile_photo_in_use() {
             #[cfg(test)] self.at_owner_close("before-rearm");
             let _=self.rearm_refused(scope,&row,&root,&gate,anchor,&close);
             return Err(RuntimeError::SourceInUse);

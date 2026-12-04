@@ -17,6 +17,7 @@ struct Life {_slot:OwnedSemaphorePermit,_directory:DirectoryLifetime}
 #[derive(Default)]
 struct State {closed:bool,tasks:Vec<JoinHandle<()>>}
 pub(crate) struct Service {
+    photo_contexts:Mutex<profile_photos::Contexts>,
     sticker_packs:Mutex<sticker_packs::Contexts>,
     sticker_history:Mutex<sticker_history::Cursors>,
     sticker_ready:bool,sticker_sends:Arc<Mutex<sticker_sends::Controls>>,
@@ -35,6 +36,7 @@ pub(crate) struct Service {
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    ProfilePhoto(Box<profile_photos::PhotoJob>),
     FolderManagement(Box<folder_management::Job>),
     Scheduled(Box<scheduled::Job>),
     StickerPack(Box<sticker_packs::Job>),
@@ -108,12 +110,13 @@ impl Service {
         self.replies.replies.invalidate_account(account);
     }
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,sticker_ready:bool)->Arc<Self> {
-        Arc::new(Self {core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),folder_management:Arc::default(),topic_actions:Arc::default(),
+        Arc::new(Self {photo_contexts:Mutex::default(),core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),folder_management:Arc::default(),topic_actions:Arc::default(),
             cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),sticker_favorites:Arc::default(),bot_reads:Arc::default(),scheduled:Arc::default(),history,replies,
             #[cfg(test)] checkpoint:Arc::default()})
     }
     pub(crate) fn close(&self) {
         self.state.lock().unwrap_or_else(|e|e.into_inner()).closed=true;self.stop.cancel();
+        self.photo_contexts.lock().unwrap_or_else(|e|e.into_inner()).close();
         self.sticker_packs.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.sticker_history.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.folder_management.lock().unwrap_or_else(|e|e.into_inner()).close();
@@ -128,9 +131,12 @@ impl Service {
         self.bot_reads.lock().unwrap_or_else(|e|e.into_inner()).close();
         self.scheduled.lock().unwrap_or_else(|e|e.into_inner()).close();
     }
-    pub(crate) async fn drain(&self) {
+    pub(crate) async fn drain_jobs(&self) {
         self.close();let tasks=std::mem::take(&mut self.state.lock().unwrap_or_else(|e|e.into_inner()).tasks);
         for task in tasks {let _=task.await;}
+    }
+    pub(crate) async fn drain(&self) {
+        self.drain_jobs().await;
         let _actual=self.slots.clone().acquire_many_owned(JOBS).await;
     }
     pub(crate) async fn list(self:&Arc<Self>,thread:Thread,limit:u32,cursor:Option<String>)->Result<Value> {
@@ -161,9 +167,10 @@ impl Service {
             };
             let life=Arc::new(Life {_slot:slot,_directory:self.directory.clone()});let service=self.clone();
             state.tasks.retain(|task|!task.is_finished());
-            let orphan=match &job {Job::StickerThumbnail(job)=>Some(job.viewer()),Job::StickerClip(job)=>Some(job.viewer()),_=>None};
+            let orphan=match &job {Job::ProfilePhoto(job)=>Some(job.viewer()),Job::StickerThumbnail(job)=>Some(job.viewer()),Job::StickerClip(job)=>Some(job.viewer()),_=>None};
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
+                    Job::ProfilePhoto(job)=>service.profile_photo_work(*job,life).await,
                     Job::FolderManagement(job)=>service.folder_management_work(*job,life).await,
                     Job::Scheduled(job)=>service.scheduled_work(*job,life).await,
                     Job::StickerPack(job)=>service.sticker_pack_work(*job,life).await,
@@ -192,7 +199,7 @@ impl Service {
                     Job::SenderProfile {thread,selection,owner}=>service.sender_profile_work(thread,selection,*owner,life).await,
                 }};
                 let result=AssertUnwindSafe(work).catch_unwind().await.unwrap_or(Err(Failure::Internal));
-                if let Err(Ok(value))=send.send(result)&&let Some(viewer)=orphan&&let Some(id)=value["sessionId"].as_str() {let _=viewer.close_session(id);}
+                if let Err(Ok(value))=send.send(result)&&let Some(viewer)=orphan&&let Some(id)=value["sessionId"].as_str().or_else(||value["descriptor"]["sessionId"].as_str()) {let _=viewer.close_session(id);}
             }));
         }
         receive.await.map_err(|_|Failure::Unavailable)?
@@ -302,6 +309,9 @@ impl Service {
 #[cfg(test)]
 #[path="pinned_tests.rs"]
 mod tests;
+
+#[path="profile_photos.rs"]
+mod profile_photos;
 
 #[path="profile_cards.rs"]
 mod profile_cards;

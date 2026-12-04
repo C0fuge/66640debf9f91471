@@ -84,7 +84,7 @@ test("common reads retain only actual pending identity across disposal and do no
   assert.equal(await ledger.common(accountId,userId,"new-proof",()=>true),null);complete(common());assert.equal(await first,null);assert.equal(calls,1);assert.equal(ledger.readingCommon(accountId,userId),false);
 });
 test("write invalidation preserves prior observations and valid own receipt origin, never optimistic blocked flip",async()=>{
-  const view:ProfileView={accountId,userContext:"profile-proof",profile:{userId,displayName:"Literal",firstName:null,lastName:null,username:null,phone:null,bio:null,birthday:null,
+  const view:ProfileView={photoContext:null,accountId,userContext:"profile-proof",profile:{userId,displayName:"Literal",firstName:null,lastName:null,username:null,phone:null,bio:null,birthday:null,
     isBlocked:false,isContact:null,isPremium:null,commonChatsCount:null,status:null}};
   const client=core({subscribe:async()=>()=>{},getOwnProfile:async()=>view,setUserBlocked:async()=>null,listCommonChats:async()=>common()});
   const profile=profileRead(client,{kind:"own",accountId}),watch=watchProfile(client,{kind:"own",accountId},profile,()=>{},()=>true);await tick();

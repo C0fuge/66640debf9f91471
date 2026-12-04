@@ -203,6 +203,32 @@
     const staleThumbnail = document.createElement('img'); document.body.append(staleThumbnail);
     try { await mustRefuse(staleThumbnail, 'load', `ch-media://localhost/${closedThumbnail}`); }
     finally { staleThumbnail.removeAttribute('src'); staleThumbnail.remove(); }
+    kind = 'image'; mediaError = 0; coreError = 'none';
+    await at('profile_read');
+    const profileView = await request('getOwnProfile', { accountId: profilePhotoRecipe.accountId });
+    check(profileView.profile.userId === profilePhotoRecipe.userId && /^[a-f0-9]{32}$/.test(profileView.photoContext));
+    await at('profile_open');
+    const profileResult = await request('openProfilePhoto', {accountId: profilePhotoRecipe.accountId, photoContext: profileView.photoContext});
+    check(Object.keys(profileResult).length === 3 && profileResult.accountId === profilePhotoRecipe.accountId && profileResult.userId === profilePhotoRecipe.userId);
+    const profilePhoto = profileResult.descriptor;
+    check(Object.keys(profilePhoto).length === 4 && profilePhoto.kind === 'image' && profilePhoto.mime === 'image/png');
+    check(/^[a-f0-9]{32}$/.test(profilePhoto.sessionId) && /^[1-9][0-9]*$/.test(profilePhoto.byteLength) && BigInt(profilePhoto.byteLength) <= 2097152n);
+    active = profilePhoto.sessionId;
+    const profileImage = document.createElement('img'); document.body.append(profileImage);
+    try {
+      await at('profile_decode');
+      await event(profileImage, 'load', () => { profileImage.src = `ch-media://localhost/${active}`; });
+      check(profileImage.naturalWidth > 0 && profileImage.naturalHeight > 0);
+      check(await invoke('smoke_media_probe', {sessionId: active, assetIndex: 5, closed: false}) === null);
+      await mustRefuseBinary(binaryArgs(profilePhoto));
+    } finally { profileImage.removeAttribute('src'); profileImage.remove(); }
+    await at('profile_close'); check(await request('closeCachedMedia', {sessionId: active}) === null);
+    const closedProfile = active; active = null;
+    await at('profile_closed');
+    check(await invoke('smoke_media_probe', {sessionId: closedProfile, assetIndex: 5, closed: true}) === null);
+    const staleProfile = document.createElement('img'); document.body.append(staleProfile);
+    try { await mustRefuse(staleProfile, 'load', `ch-media://localhost/${closedProfile}`); }
+    finally { staleProfile.removeAttribute('src'); staleProfile.remove(); }
     kind = 'video'; mediaError = 0; coreError = 'none';
     await at('clip_list');
     const clips = await request('listStickerChoices', { accountId: clipRecipe.accountId, source: 'recent' });

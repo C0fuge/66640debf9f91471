@@ -54,15 +54,15 @@ impl Service {
             || thread.topic_id.as_deref().is_some_and(|id|!is_valid_id(id)) {return Err(Failure::Invalid);}
         self.admit(Job::SenderProfile {thread,selection,owner:Box::new(owner)}).await
     }
-    pub(super) async fn own_profile_work(&self,account_id:String,life:Arc<Life>)->Result<Value> {
+    pub(super) async fn own_profile_work(self:&Arc<Self>,account_id:String,life:Arc<Life>)->Result<Value> {
         // Capture the genuine Accounts generation before consulting any other metadata.
         let owner=self.core.accounts().storage_observation_for(&account_id).await?;
         self.profile_work(account_id,owner,None,life).await
     }
-    pub(super) async fn sender_profile_work(&self,thread:Thread,selection:Selection,owner:AccountStorageObservation,life:Arc<Life>)->Result<Value> {
+    pub(super) async fn sender_profile_work(self:&Arc<Self>,thread:Thread,selection:Selection,owner:AccountStorageObservation,life:Arc<Life>)->Result<Value> {
         self.profile_work(thread.account_id.clone(),owner,Some((thread,selection)),life).await
     }
-    async fn profile_work(&self,account_id:String,owner:AccountStorageObservation,sender:Option<(Thread,Selection)>,life:Arc<Life>)->Result<Value> {
+    async fn profile_work(self:&Arc<Self>,account_id:String,owner:AccountStorageObservation,sender:Option<(Thread,Selection)>,life:Arc<Life>)->Result<Value> {
         let capability=if sender.is_some() {"contacts.info"} else {"profile"};
         let method=if sender.is_some() {"contacts.info"} else {"profile.get"};
         let plugin=owner.owner().plugin_id.clone();
@@ -71,6 +71,8 @@ impl Service {
         let run=self.core.host().running_account_token(&plugin,&account_id).ok_or(Failure::Unavailable)?;
         self.live(&owner,&run,&caps,capability)?;
         let user_original=sender.as_ref().map(|_|self.user_original(owner.clone(),run.clone(),caps.clone())).transpose()?;
+        let photo=self.capture_photo(&owner,&run,&caps).await;
+        self.live(&owner,&run,&caps,capability)?;
         let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;
         let selected=sender.clone();
         let target=self.read("profile_capture",life.clone(),binding,move|db|selected.as_ref()
@@ -87,10 +89,12 @@ impl Service {
         if expected.as_ref().is_some_and(|id|*id!=result.profile.user_id) {return Err(Failure::Internal);}
         let binding=self.core.accounts().storage_binding_for_observation(&owner).await?;
         let registry=self.user_controls.clone();let core=self.core.clone();let stop=self.stop.clone();
-        let final_user_control=user_original.clone();
-        let mut value=self.read("profile_projection",life,binding,move|db| {
+        let final_user_control=user_original.clone();let final_photo=photo.clone();let service=self.clone();
+        let generations:Vec<_>=target.as_ref().map(|t|t.scope.generation.clone()).into_iter().collect();
+        let mut value=self.read("profile_projection",life.clone(),binding,move|db| {
             if let (Some(target),Some((thread,selection)))=(&target,&sender) {target.check(db,thread,selection)?;}
             let projected=summary(result.profile.clone())?;
+            let photo_context=photo.as_ref().filter(|_|serde_json::to_vec(&projected).is_ok_and(|v|v.len()<=128*1024)).and_then(|capture|capture.issue_profile(&service,db,&result.profile,match (&target,&sender) {(Some(t),Some((thread,selection)))=>Some((thread,selection,t)),_=>None}));
             let contact_context=match (&target,&sender,user_original.clone()) {
                 (Some(target),Some((thread,selection)),Some(original))=>contacts_controls::contact_management::issue_sender(&registry,original,&core,&stop,db,(thread,selection,target),&result.profile),
                 _=>None,
@@ -99,9 +103,11 @@ impl Service {
                 (Some(target),Some((thread,selection)),Some(original))=>contacts_controls::issue_sender(&registry,original,&core,&stop,db,(thread,selection,target),&result.profile),
                 _=>None,
             };
-            Ok(json!({"accountId":account_id,"profile":projected,"userContext":context,"contactContext":contact_context}))
+            Ok(json!({"accountId":account_id,"profile":projected,"userContext":context,"contactContext":contact_context,"photoContext":photo_context}))
         }).await?;
+        if !generations.is_empty() {self.validate_history_projection(&owner,generations,life).await?;}
         self.live(&owner,&run,&caps,capability)?;
+        if final_photo.as_ref().is_some_and(|capture|!capture.current(self)) {value["photoContext"]=Value::Null;}
         if final_user_control.as_ref().is_some_and(|original|original.current(&self.core,&self.stop).is_err()) {value["userContext"]=Value::Null;value["contactContext"]=Value::Null;}
         Ok(value)
     }

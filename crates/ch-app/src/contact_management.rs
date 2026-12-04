@@ -107,6 +107,8 @@ impl Service {
         let method=if by_phone {"lookup.phone"}else{"lookup.username"};
         let params=if by_phone {serde_json::to_value(LookupPhoneParams {account_id:account.into(),phone:value.into()})}else{serde_json::to_value(LookupUsernameParams {account_id:account.into(),username:value.into()})}.map_err(|_|Failure::Invalid)?;
         original.require(method,&params)?;
+        let photo=self.capture_photo(&original.owner,&original.run,&original.caps).await;
+        original.current(&self.core,&self.stop)?;
         let binding=self.core.accounts().storage_binding_for_observation(&original.owner).await?;let before=original.clone();let service=self.clone();
         self.read("contact_lookup_capture",life.clone(),binding,move|_|before.current(&service.core,&service.stop)).await?;original.current(&self.core,&self.stop)?;
         // Read the known optional branch even on phone, so a contradictory
@@ -118,16 +120,17 @@ impl Service {
             if !valid_user(&chat.id)||!matches!(chat.kind.as_str(),"group"|"channel") {return Err(Failure::Unsupported);}
             bounded(json!({"chatId":chat.id,"kind":chat.kind,"title":chat.title,"username":chat.username,"isForum":chat.is_forum}))
         }).transpose()?;
-        let account=account.to_owned();bounded(json!({"accountId":account,"contact":contact_value,"conversation":conversation,"contactContext":"0".repeat(32),"botContext":"0".repeat(32)}))?;
+        let account=account.to_owned();bounded(json!({"accountId":account,"contact":contact_value,"conversation":conversation,"contactContext":"0".repeat(32),"botContext":"0".repeat(32),"photoContext":"0".repeat(32)}))?;
         let binding=self.core.accounts().storage_binding_for_observation(&original.owner).await?;let expected=original.clone();let service=self.clone();let registry=self.user_controls.clone();
-        let answer=self.read("contact_lookup_projection",life,binding,move|_| {
+        let answer=self.read("contact_lookup_projection",life,binding,move|db| {
             expected.current(&service.core,&service.stop)?;
+            let photo_context=result.contact.as_ref().and_then(|contact|photo.as_ref().and_then(|capture|capture.issue_lookup(&service,db,contact)));
             let bot_context=result.contact.as_ref().and_then(|contact|bot_reads::issue_lookup(&service,&expected,contact));
             let context=result.contact.and_then(|contact| {
                 if !can_issue(&expected,&contact.id,contact.is_contact,contact.is_deleted,&service.core,&service.stop) {return None;}
                 lock(&registry).issue_contact(ContactProof {original:expected.clone(),user:contact.id,membership:contact.is_contact?,source:None,expires:Instant::now()+TTL})
             });
-            let value=bounded(json!({"accountId":account,"contact":contact_value,"conversation":conversation,"contactContext":context,"botContext":bot_context}))?;expected.current(&service.core,&service.stop)?;Ok(value)
+            let value=bounded(json!({"accountId":account,"contact":contact_value,"conversation":conversation,"contactContext":context,"botContext":bot_context,"photoContext":photo_context}))?;expected.current(&service.core,&service.stop)?;Ok(value)
         }).await?;original.current(&self.core,&self.stop)?;Ok(answer)
     }
 }

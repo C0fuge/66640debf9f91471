@@ -82,6 +82,11 @@ const mediaCalls: CoreRequest[] = [];
 let nextMedia: "normal" | "hold" | "error" | "foreign" | "empty" | "short" = "normal";
 let releaseMedia:(()=>void)|undefined;
 let mediaTextVariant: "plain" | "spoiler" | "entities" | "text" = "plain";
+let profilePhotosEnabled=false,profilePhotoLongLabel=false,photoProofSerial=0,originalProfilePhotoCapability:NonNullable<PluginSummary["capabilities"]>[string]|undefined;
+let nextProfilePhoto:"normal"|"empty"|"hold"|"unsupported"|"malformed"|"foreign"|"wrongUser"|"decode"="normal",releaseProfilePhoto:(()=>void)|undefined;
+const profilePhotoProofs=new Map<string,{accountId:string;userId:string}>(),profilePhotoCalls:CoreRequest[]=[];
+function issueProfilePhoto(accountId:string,userId:string){if(!profilePhotosEnabled||plugin.capabilities?.["profile.photos"]!==true)return null;
+  const context=(0x700000+(++photoProofSerial)).toString(16).padStart(32,"0");profilePhotoProofs.set(context,{accountId,userId});return context;}
 const profileCalls: CoreRequest[] = [];
 let userControlsEnabled=false,userContextCounter=0,controlsProfileMode:"normal"|"unknown"|"self"|"noIdentity"|"legacy"="normal";
 type ControlCapability=NonNullable<PluginSummary["capabilities"]>[string]|undefined;
@@ -225,7 +230,8 @@ async function lookupContact(accountId:string,byPhone:boolean):Promise<LookupVie
   // Deliberately do not retain the submitted phone/query even in the fixture log.
   lookupCalls.push({method:byPhone?"lookupPhone":"lookupUsername",accountId});const mode=nextLookup;nextLookup="normal";
   const user=observedContact(accountId);if(mode==="self")user.userId="owner-private-id";if(mode==="unknown")user.isContact=null;if(mode==="deleted")user.isDeleted=true;if(mode==="hidden")user.phone=null;
-  const value:LookupView={accountId,contact:user,conversation:null,contactContext:contactContext(accountId,user)};
+  if(profilePhotosEnabled){user.userId="102";user.isBot=false;if(profilePhotoLongLabel)user.displayName="Literal <person> & "+"длинное имя ".repeat(18);}
+  const value:LookupView={photoContext:null,accountId,contact:user,conversation:null,contactContext:contactContext(accountId,user)};
   if(discoveryEnabled){user.isContact=null;user.isBot=botLookupMode==="unknown"?null:botLookupMode!=="nonbot";user.isDeleted=botLookupMode==="deleted";value.contactContext=null;
     if(botLookupMode==="self")user.userId="owner-private-id";
     if(botLookupMode!=="legacy"){value.botContext=null;if(user.isBot===true&&!user.isDeleted&&botLookupMode!=="self"){
@@ -233,6 +239,7 @@ async function lookupContact(accountId:string,byPhone:boolean):Promise<LookupVie
   }
   if(mode==="empty")Object.assign(value,{contact:null,contactContext:null});
   if(mode==="group"||mode==="dual"){value.conversation={chatId:"uncached-native-group",kind:"group",title:"Literal <native group>",username:"group_primary",isForum:null};if(mode==="group"){value.contact=null;value.contactContext=null;}}
+  if(value.contact&&value.contact.isBot===false&&value.contact.isDeleted===false)value.photoContext=issueProfilePhoto(accountId,value.contact.userId);
   if(mode==="hold")await new Promise<void>(resolve=>{releaseLookup=resolve;});if(mode==="error")throw {code:"unsupported",message:"private query should not leak"};if(mode==="foreign")value.accountId="foreign";return value;
 }
 let nextProfile: "normal" | "hold" | "error" | "foreign" | "nullable" | "null" = "normal";
@@ -250,7 +257,8 @@ async function profileRead(request: CoreRequest, accountId: string, kind: "owner
   if (mode === "error") throw {code:"unsupported",message:"sensitive profile fixture"};
   if (mode === "null") return {accountId,profile:null} as unknown as ProfileView;
   if(contactManagementEnabled&&kind==="sender"){const contact=observedContact(accountId,profile.userId);Object.assign(profile,{displayName:contact.displayName??"",firstName:contact.firstName,lastName:contact.lastName,phone:contact.phone,isContact:contact.isContact});}
-  const result:ProfileView={accountId:mode === "foreign" ? "foreign" : accountId,profile};
+  if(profilePhotosEnabled){profile.userId=kind==="owner"?"100":"101";if(profilePhotoLongLabel)profile.displayName="Literal <person> & "+"длинное имя ".repeat(18);}
+  const result:ProfileView={photoContext:issueProfilePhoto(accountId,profile.userId),accountId:mode === "foreign" ? "foreign" : accountId,profile};
   if(contactManagementEnabled&&kind==="sender")result.contactContext=contactContext(accountId,observedContact(accountId,profile.userId));
   if(userControlsEnabled){
     profile.isBlocked=blockedState.get(userKey(accountId,profile.userId))??false;
@@ -416,6 +424,22 @@ const client: CoreClient = {
   ...photoUpload.methods,
   ...groupSlowMode.methods,
   ...manualFolders.methods,
+  openProfilePhoto:async params=>{
+    const proof=profilePhotoProofs.get(params.photoContext);
+    if(!profilePhotosEnabled||!viewerEnabled||!proof||proof.accountId!==params.accountId)throw {code:"conflict"};
+    profilePhotoCalls.push(structuredClone({method:"openProfilePhoto",params}));const mode=nextProfilePhoto;nextProfilePhoto="normal";
+    if(mode==="unsupported")throw {code:"unsupported",message:"private native payload"};
+    if(mode==="empty")return {accountId:params.accountId,userId:proof.userId,descriptor:null};
+    if(viewerSources.size>=2)throw {code:"conflict"};
+    const canvas=document.createElement("canvas");canvas.width=320;canvas.height=240;const ink=canvas.getContext("2d")!;
+    ink.fillStyle="#263f54";ink.fillRect(0,0,320,240);ink.fillStyle="#75bed5";ink.beginPath();ink.arc(160,88,45,0,2*Math.PI);ink.fill();ink.beginPath();ink.ellipse(160,225,95,75,0,0,2*Math.PI);ink.fill();
+    const blob=mode==="decode"?new Blob([new Uint8Array([137,80,78,71,13,10,26,10])],{type:"image/png"}):await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(Error("Synthetic photo failed")),"image/png"));
+    const sessionId=(++viewerSerial).toString(16).padStart(32,"0");viewerSources.set(sessionId,{blob,kind:"image"});
+    const descriptor:CachedMediaDescriptor={sessionId,kind:"image",mime:"image/png",byteLength:String(blob.size)};
+    const result={accountId:mode==="foreign"?"foreign":params.accountId,userId:mode==="wrongUser"?"999":proof.userId,descriptor};
+    if(mode==="malformed")descriptor.mime="image/svg+xml";
+    if(mode==="hold")await new Promise<void>(resolve=>{releaseProfilePhoto=resolve;});return result;
+  },
   openCachedMedia:async params=>{
     viewerCalls.push(structuredClone({method:"openCachedMedia",params}));const row=cachedRows(params.thread).find(item=>item.messageId===params.selection.messageId&&item.rowKey===params.selection.rowKey);
     if(!viewerEnabled||!row||row.deleted||row.messageId.startsWith("local:")||params.selection.ownerContext.accountId!==params.thread.accountId||params.selection.ownerContext.sessionId!=="a".repeat(32)
@@ -1215,6 +1239,13 @@ Object.assign(window, { actionFixture: {
   releaseMedia(){releaseMedia?.();releaseMedia=undefined;},
   mediaCaption(variant:typeof mediaTextVariant){mediaTextVariant=variant;},
   mediaCapability(value:boolean|{kinds?:(string|number|null)[]|null}){plugin.capabilities!["media.search"]=value;listeners.forEach(listener=>listener({kind:"inventory"}));},
+  profilePhotos(enabled:boolean){if(enabled&&!profilePhotosEnabled)originalProfilePhotoCapability=plugin.capabilities!["profile.photos"];profilePhotosEnabled=enabled;profilePhotoProofs.clear();
+    if(enabled)plugin.capabilities!["profile.photos"]=true;else if(originalProfilePhotoCapability===undefined)delete plugin.capabilities!["profile.photos"];else plugin.capabilities!["profile.photos"]=originalProfilePhotoCapability;
+    listeners.forEach(listener=>listener({kind:"inventory"}));},
+  profilePhotoLongLabel(value:boolean){profilePhotoLongLabel=value;},
+  profilePhotoHeld:()=>releaseProfilePhoto!==undefined,
+  profilePhotoCalls:()=>profilePhotoCalls,nextProfilePhoto(mode:typeof nextProfilePhoto){nextProfilePhoto=mode;},releaseProfilePhoto(){releaseProfilePhoto?.();releaseProfilePhoto=undefined;},
+  expireProfilePhotoProofs(){profilePhotoProofs.clear();},
   profileCalls:()=>profileCalls, nextProfile(mode:typeof nextProfile) {nextProfile=mode;},
   releaseProfile() {releaseProfile?.();releaseProfile=undefined;},
   invalidateSender(accountId:string) {

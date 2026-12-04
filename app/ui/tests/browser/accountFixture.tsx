@@ -87,7 +87,7 @@ const client: CoreClient = {
   setUserBlocked: async () => { throw Error("Unexpected blocked-user fixture write"); },
   createChatTopic: unused, editChatTopic: unused, pinChatTopic: unused,
   getAppPreferences: async()=>defaultPreferencesView(), saveAppPreferences: async()=>{throw {code:"unsupported"};},
-  getOwnProfile: unused, getSenderProfile: unused,
+  openProfilePhoto: unused, getOwnProfile: unused, getSenderProfile: unused,
   listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,
   searchMedia: unused,

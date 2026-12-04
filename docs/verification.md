@@ -42,6 +42,13 @@ requires that marker exactly once in `rust.log`; absent, skipped or duplicate
 evidence is incomplete. Older artifacts without this boundary marker cannot
 establish this required coverage. Normal workspace runs still ignore this test.
 
+The native WebKit smoke also requires exactly one
+`native-profile-photo-smoke: PASS genuine ProfilePhoto purpose descriptor/route/Close/old-token refusal`
+line in `native-media.log`. The real smoke emits it only after the actual
+ProfilePhoto descriptor, image decode, guarded byte range, explicit Close and
+old-token refusal pass alongside the existing media checks. Both the smoke
+entrypoint and compact collector reject missing, altered or duplicate markers.
+
 Fast isolated reporter checks (stdlib only, no app imports/dependencies/builds):
 
 ```bash
