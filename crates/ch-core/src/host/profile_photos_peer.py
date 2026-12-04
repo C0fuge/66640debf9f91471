@@ -67,12 +67,17 @@ for line in sys.stdin:
     elif method == "profile.photos":
         assert params == {"account_id": "owner", "user_id": params["user_id"], "limit": 1}
         held[rid] = request
-    elif method == "x-fixture.control":
+    elif (method == "chats.get"
+          and params.get("account_id") == "fixture-control"
+          and params.get("chat_id") == "-42"
+          and params.get("fixture_profile_photo_control") is True):
         action = params["action"]
         if action == "eof":
-            sys.stdout.close()
-            # Keep the actual process and stdin reader alive after stdout EOF.
-            sys.stdout = open(os.devnull, "w")
+            sys.stdout.flush()
+            # Replace the actual pipe descriptor, not merely its Python wrapper.
+            # The child and original stdin reader remain alive after real EOF.
+            with open(os.devnull, "w") as sink:
+                os.dup2(sink.fileno(), sys.stdout.fileno())
         elif action == "cross":
             emit('{"jsonrpc":"2.0","id":' + str(params["first"]) + ',"id":' + str(params["second"]) + 'e0,"method":"foreign","result":{}}')
         elif action == "old_alias":

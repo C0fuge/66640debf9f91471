@@ -106,15 +106,21 @@ impl Fixture {
             .as_i64()
             .unwrap()
     }
-    async fn control(&self, action: &str, extra: Value) {
-        let mut params = json!({"action":action});
+    fn control_params(action: &str, extra: Value) -> Value {
+        // Vendor methods are intentionally denied as unreviewed file inputs.
+        // Only this isolated peer interprets this exact known-read sentinel.
+        let mut params = json!({"account_id":"fixture-control","chat_id":"-42",
+            "fixture_profile_photo_control":true,"action":action});
         params
             .as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
+        params
+    }
+    async fn control(&self, action: &str, extra: Value) {
         self.core
             .host()
-            .call_raw("fixture", "x-fixture.control", params, None)
+            .call_raw("fixture", "chats.get", Self::control_params(action, extra), None)
             .await
             .unwrap();
     }
@@ -534,6 +540,11 @@ async fn missing_or_nonliteral_support_and_generic_raw_bypass_never_publish() {
             .is_err()
     );
     assert_eq!(f.count(METHOD), 0);
+    let vendor = f.core.host().call_raw(
+        "fixture", "x-fixture.control", json!({"action":"valid"}), None,
+    ).await.unwrap_err();
+    assert_eq!(vendor.error_code(), Some(ErrorCode::NotSupported));
+    assert_eq!(f.count("x-fixture.control"), 0);
     f.core.shutdown().await;
 }
 
@@ -631,8 +642,8 @@ async fn bare_eof_cannot_release_original_work_before_owned_process_and_task_dra
     let eof = tokio::spawn(async move {
         host.call_raw(
             "fixture",
-            "x-fixture.control",
-            json!({"action":"eof"}),
+            "chats.get",
+            Fixture::control_params("eof", json!({})),
             None,
         )
         .await

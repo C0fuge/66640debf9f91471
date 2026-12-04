@@ -256,9 +256,12 @@ async fn replacement_pending_cannot_certify_original_settlement_or_refusal() {
 
 #[test]
 fn raw_id_candidates_cover_aliases_without_accepting_wire_identity() {
-    for raw in ["7","7.0","7e0","70e-1"] {assert_eq!(photo_raw::id_candidate(raw.as_bytes()),Some(7));}
+    for raw in ["7","7.0","7e0","70e-1","\"7\""] {assert_eq!(photo_raw::id_candidate(raw.as_bytes()),Some(7));}
     assert_eq!(photo_raw::id_candidate(b"true"),Some(1));assert_eq!(photo_raw::id_candidate(b"false"),Some(0));
-    for raw in ["\"7\"","null","7.1","9223372036854775808","9223372036854775807.0"] {assert_eq!(photo_raw::id_candidate(raw.as_bytes()),None);}
+    for raw in ["null","7.1","9223372036854775808","9223372036854775807.0"] {assert_eq!(photo_raw::id_candidate(raw.as_bytes()),None);}
+    // Candidate scanning revokes possible owners; strict response identity still
+    // requires an original integer JSON value, never any of these aliases.
+    for raw in ["7.0","7e0","70e-1","\"7\"","true","false"] {assert!(serde_json::from_slice::<i64>(raw.as_bytes()).is_err());}
 }
 
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
