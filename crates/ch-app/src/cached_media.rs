@@ -122,13 +122,14 @@ pub(crate) struct StickerClipTarget {
     pub(crate) check:Arc<dyn Fn()->Result<()>+Send+Sync>,
     pub(crate) admission:Arc<dyn Fn()->Result<()>+Send+Sync>,
 }
+pub(crate) type ProfilePhotoDbCheck = dyn Fn(&Db)->Result<()>+Send+Sync;
 /// Genuine original profile read purpose; metadata only after installation.
 pub(crate) struct ProfilePhotoTarget {
     pub(crate) owner:AccountStorageObservation,
     pub(crate) run:CancellationToken,
     pub(crate) scope:CancellationToken,
     pub(crate) check:Arc<dyn Fn()->Result<()>+Send+Sync>,
-    pub(crate) db_check:Arc<dyn Fn(&Db)->Result<()>+Send+Sync>,
+    pub(crate) db_check:Arc<ProfilePhotoDbCheck>,
     pub(crate) admission:Arc<dyn Fn()->Result<()>+Send+Sync>,
 }
 enum Target {History(Box<HistoryTarget>),StickerThumbnail(Box<StickerThumbnailTarget>),StickerClip(Box<StickerClipTarget>),ProfilePhoto(Box<ProfilePhotoTarget>)}
