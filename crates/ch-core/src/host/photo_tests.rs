@@ -179,15 +179,23 @@ impl Fixture {
             .await
             .unwrap();
         let origin = self.core.host().capture_group_photo_origin(storage).await?;
-        self.core
+        let (actual, settled) = settled_owner(Arc::new(()));
+        let result = self.core
             .host()
             .preview_group_photo(
                 origin,
                 self.ready().await,
                 CancellationToken::new(),
-                Arc::new(()),
+                actual,
             )
-            .await
+            .await;
+        // A successful reply can wake us before the original permit's remaining
+        // fields drop. Human review is metadata-only only after that exact owner
+        // settles; failed/unknown calls retain their work until genuine drain.
+        if result.is_ok() {
+            await_settled(settled).await;
+        }
+        result
     }
     fn held(&self) -> bool {
         let directory = File::open(self.stage()).unwrap();

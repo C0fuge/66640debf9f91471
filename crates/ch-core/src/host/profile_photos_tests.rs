@@ -762,9 +762,16 @@ async fn actual_framed_reply_between_positive_bytes_and_publication_waits_for_or
     let (send, receive) = mpsc::channel(1);
     assert!(send.try_send(Out::OwnedFrame(frame, actual, record.clone())).is_ok());
     drop(send);
-    let writer = tokio::spawn(super::super::writer_loop(AfterBytes {
-        inner:host_write, entered:Some(entered), release:release.0.clone(),
-    }, receive));
+    let writer_runtime = tokio::runtime::Handle::current();
+    let writer_release = release.0.clone();
+    // This wrapper deliberately blocks inside poll_write after waking the real
+    // duplex peer. Do not trap that peer in a blocked runtime worker's local
+    // scheduling slot: keep the actual writer on a blocking thread instead.
+    let writer = tokio::task::spawn_blocking(move || {
+        writer_runtime.block_on(super::super::writer_loop(AfterBytes {
+            inner:host_write, entered:Some(entered), release:writer_release,
+        }, receive))
+    });
     tokio::time::timeout(Duration::from_secs(4), reached).await.unwrap().unwrap();
     assert!(!record.published.load(Ordering::Acquire));
     // This fails deterministically if writer_loop loses the gate: actual bytes
