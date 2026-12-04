@@ -291,6 +291,7 @@ pub(super) struct Record {
     deadline: Instant,
     finished: CancellationToken,
     published: AtomicBool,
+    publication: Mutex<()>,
     retained: AtomicBool,
     work: Mutex<Work>,
 }
@@ -369,6 +370,9 @@ impl Record {
     }
 }
 impl FramePublication for Record {
+    fn publication_gate(&self) -> Option<&Mutex<()>> {
+        Some(&self.publication)
+    }
     fn admit(&self) -> bool {
         let live = self.live();
         let mut pending = self.connection.pending();
@@ -550,6 +554,7 @@ pub(super) fn publish(supervisor: &Supervisor, conn: &Arc<Conn>, call: Call) {
         deadline,
         finished: CancellationToken::new(),
         published: AtomicBool::new(false),
+        publication: Mutex::new(()),
         retained: AtomicBool::new(false),
         work: Mutex::new(Work {
             input: Some(input),
@@ -652,6 +657,11 @@ pub(super) fn observe_response(conn: &Arc<Conn>, raw: &[u8]) -> bool {
     };
     for record in &records {
         let valid = decode_response(raw, record.id).is_some();
+        // Writer takes this gate before any work/pending locks and releases it
+        // at the end of one synchronous poll, including Pending/error. A real
+        // response cannot mistake visible bytes for an unpublished request.
+        let _publication = record.publication.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut pending = conn.pending();
         let same=pending.get(&record.id).is_some_and(|p|p.method==METHOD && matches!(&p.kind,PendingKind::ProfilePhotos(actual) if Arc::ptr_eq(actual,record)));
         let correlated = record.published.load(Ordering::Acquire)

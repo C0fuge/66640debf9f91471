@@ -660,6 +660,187 @@ async fn bare_eof_cannot_release_original_work_before_owned_process_and_task_dra
     until(|| drops.load(Ordering::SeqCst) == 1).await;
     f.core.shutdown().await;
 }
+// Synthetic transport only; the original Record, writer_loop and framed raw
+// response callback below are the production implementations.
+struct OriginalWrite {
+    record: Arc<Record>,
+    reply: oneshot::Receiver<Result<Output, HostError>>,
+    actual: ProfilePhotoWorkOwner,
+    drops: Arc<AtomicUsize>,
+    frame: Vec<u8>,
+}
+fn original_write(origin: &ProfilePhotoOrigin) -> OriginalWrite {
+    let conn = origin.connection.upgrade().unwrap();
+    let id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+    let expires = deadline();
+    let (actual, drops) = job();
+    let actual = origin.storage().retain_profile_photo_work(actual).unwrap();
+    let (reply, receive) = oneshot::channel();
+    let record = Arc::new(Record {
+        connection: conn.clone(), id, cancel: CancellationToken::new(), deadline: expires,
+        finished: CancellationToken::new(), published: AtomicBool::new(false),
+        publication: Mutex::new(()), retained: AtomicBool::new(false),
+        work: Mutex::new(Work {input: Some(Input::read(origin, "2".into(), expires)),
+            actual: Some(actual.clone()), reply: Some(reply)}),
+    });
+    let (pending_tx, _) = oneshot::channel();
+    conn.profile_photos().insert(id, record.clone());
+    conn.pending().insert(id, Pending {owner: PendingOwner::default(),
+        kind: PendingKind::ProfilePhotos(record.clone()), method: METHOD,
+        deadline: expires, timeout: Duration::from_secs(60), reply: pending_tx, _done: None});
+    let frame = encode(&Request::new(id, METHOD,
+        json!({"account_id":"owner","user_id":"2","limit":1}))).unwrap();
+    OriginalWrite {record, reply:receive, actual, drops, frame}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn actual_framed_reply_between_positive_bytes_and_publication_waits_for_original_writer() {
+    use std::{pin::Pin, sync::Condvar, task::{Context, Poll}};
+    use tokio::io::{AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+    // Dropping the test's release token also unblocks the synchronous writer on
+    // assertion failure, so this intentionally forced schedule cannot leak it.
+    struct Release(Arc<(Mutex<bool>, Condvar)>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            let (lock, wake) = &*self.0;
+            *lock.lock().unwrap() = true;
+            wake.notify_all();
+        }
+    }
+    struct AfterBytes<W> {
+        inner: W,
+        entered: Option<oneshot::Sender<()>>,
+        release: Arc<(Mutex<bool>, Condvar)>,
+    }
+    impl<W: AsyncWrite + Unpin> AsyncWrite for AfterBytes<W> {
+        fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, bytes: &[u8]) -> Poll<std::io::Result<usize>> {
+            let result = Pin::new(&mut self.inner).poll_write(cx, bytes);
+            if matches!(result, Poll::Ready(Ok(n)) if n > 0) && let Some(entered) = self.entered.take() {
+                let _ = entered.send(());
+                let (lock, wake) = &*self.release;
+                let mut released = lock.lock().unwrap();
+                while !*released {released = wake.wait(released).unwrap();}
+            }
+            result
+        }
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_flush(cx)
+        }
+        fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.inner).poll_shutdown(cx)
+        }
+    }
+    let f = Fixture::new("valid").await;
+    let origin = f.origin().await;
+    let OriginalWrite {record, reply, actual, drops, frame} = original_write(&origin);
+    let (host, peer) = tokio::io::duplex(8192);
+    let (host_read, host_write) = tokio::io::split(host);
+    let (peer_read, mut peer_write) = tokio::io::split(peer);
+    let id = record.id;
+    let peer = tokio::spawn(async move {
+        let mut line = String::new();
+        assert!(BufReader::new(peer_read).read_line(&mut line).await.unwrap() > 0);
+        let request: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["id"], id);
+        assert_eq!(request["method"], METHOD);
+        let response = format!("{}\n", json!({"jsonrpc":"2.0","id":id,"result":{"paths":[]}}));
+        peer_write.write_all(response.as_bytes()).await.unwrap();
+    });
+    let conn = record.connection.clone();
+    let (reader_entered, reader_arrived) = oneshot::channel();
+    let reader = tokio::spawn(async move {
+        let entered = Mutex::new(Some(reader_entered));
+        let mut frames = super::super::FrameReader::new(host_read);
+        frames.next_checked(|raw| {
+            if let Some(entered) = entered.lock().unwrap().take() {let _ = entered.send(());}
+            assert!(observe_response(&conn, raw));
+            Some(super::super::Frame::Invalid {id:None,reason:"original profile response handled".into()})
+        }).await.unwrap()
+    });
+    let (entered, reached) = oneshot::channel();
+    let release = Release(Arc::new((Mutex::new(false), Condvar::new())));
+    let (send, receive) = mpsc::channel(1);
+    assert!(send.try_send(Out::OwnedFrame(frame, actual, record.clone())).is_ok());
+    drop(send);
+    let writer = tokio::spawn(super::super::writer_loop(AfterBytes {
+        inner:host_write, entered:Some(entered), release:release.0.clone(),
+    }, receive));
+    tokio::time::timeout(Duration::from_secs(4), reached).await.unwrap().unwrap();
+    assert!(!record.published.load(Ordering::Acquire));
+    // This fails deterministically if writer_loop loses the gate: actual bytes
+    // have been accepted but published() cannot have run before release.
+    assert!(matches!(record.publication.try_lock(), Err(std::sync::TryLockError::WouldBlock)));
+    tokio::time::timeout(Duration::from_secs(4), reader_arrived).await.unwrap().unwrap();
+    assert_eq!(drops.load(Ordering::SeqCst), 0);
+    drop(release);
+    assert!(writer.await.unwrap().is_none());
+    peer.await.unwrap();
+    assert!(matches!(reader.await.unwrap(), Some(super::super::Frame::Invalid {..})));
+    let Output::Read(read) = reply.await.unwrap().unwrap() else {panic!("original read result")};
+    assert!(read.is_current());
+    assert!(read.path().is_none());
+    assert_eq!(drops.load(Ordering::SeqCst), 0);
+    drop(read);
+    until(|| drops.load(Ordering::SeqCst) == 1).await;
+    f.core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pending_zero_byte_poll_releases_publication_gate_and_cannot_accept_early_reply() {
+    use std::{future::Future, pin::Pin, task::{Context, Poll}};
+    struct PendingWrite {
+        entered: Option<oneshot::Sender<()>>,
+        release: oneshot::Receiver<()>,
+        bytes: Arc<AtomicUsize>,
+    }
+    impl tokio::io::AsyncWrite for PendingWrite {
+        fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, bytes: &[u8]) -> Poll<std::io::Result<usize>> {
+            match Pin::new(&mut self.release).poll(cx) {
+                Poll::Pending => {
+                    if let Some(entered) = self.entered.take() {let _ = entered.send(());}
+                    Poll::Pending
+                },
+                Poll::Ready(_) => {self.bytes.fetch_add(bytes.len(), Ordering::SeqCst); Poll::Ready(Ok(bytes.len()))},
+            }
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {Poll::Ready(Ok(()))}
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {Poll::Ready(Ok(()))}
+    }
+    for (malformed, caller_lost) in [(false,false),(true,false),(false,true)] {
+        let f = Fixture::new("valid").await;
+        let origin = f.origin().await;
+        let OriginalWrite {record, reply, actual, drops, frame} = original_write(&origin);
+        let mut reply = Some(reply);
+        let (entered, reached) = oneshot::channel();
+        let (release, release_rx) = oneshot::channel();
+        let bytes = Arc::new(AtomicUsize::new(0));
+        let (send, receive) = mpsc::channel(1);
+        assert!(send.try_send(Out::OwnedFrame(frame, actual, record.clone())).is_ok());
+        drop(send);
+        let writer = tokio::spawn(super::super::writer_loop(PendingWrite {
+            entered:Some(entered), release:release_rx, bytes:bytes.clone(),
+        }, receive));
+        tokio::time::timeout(Duration::from_secs(4), reached).await.unwrap().unwrap();
+        // Observe after the poll_fn has returned Pending and dropped its guard.
+        until(|| record.publication.try_lock().is_ok()).await;
+        assert!(!record.published.load(Ordering::Acquire));
+        assert_eq!(bytes.load(Ordering::SeqCst), 0);
+        if caller_lost {drop(reply.take());record.cancel.cancel();}
+        let raw = if malformed {
+            json!({"jsonrpc":"2.0","id":record.id,"result":{"paths":[],"extra":true}})
+        } else {json!({"jsonrpc":"2.0","id":record.id,"result":{"paths":[]}})};
+        assert!(observe_response(&record.connection, raw.to_string().as_bytes()));
+        if let Some(reply) = reply.take() {assert!(reply.await.unwrap().is_err());}
+        assert!(record.retained.load(Ordering::Acquire));
+        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        release.send(()).unwrap();
+        assert!(writer.await.unwrap().is_none());
+        assert_eq!(bytes.load(Ordering::SeqCst), 0, "canceled zero-byte poll must not write on wake");
+        until(|| drops.load(Ordering::SeqCst) == 1).await;
+        f.core.shutdown().await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn same_actual_writer_owner_survives_response_settlement_until_real_flush_finishes() {
     use std::{
@@ -670,6 +851,7 @@ async fn same_actual_writer_owner_survives_response_settlement_until_real_flush_
     struct HeldFlush {
         entered: Option<oneshot::Sender<()>>,
         release: oneshot::Receiver<()>,
+        writes: Arc<AtomicUsize>,
     }
     impl tokio::io::AsyncWrite for HeldFlush {
         fn poll_write(
@@ -677,7 +859,8 @@ async fn same_actual_writer_owner_survives_response_settlement_until_real_flush_
             _: &mut Context<'_>,
             bytes: &[u8],
         ) -> Poll<std::io::Result<usize>> {
-            Poll::Ready(Ok(bytes.len()))
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            Poll::Ready(Ok(bytes.len().min(7)))
         }
         fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
             if let Some(entered) = self.entered.take() {
@@ -707,6 +890,7 @@ async fn same_actual_writer_owner_survives_response_settlement_until_real_flush_
         deadline: expires,
         finished: CancellationToken::new(),
         published: AtomicBool::new(false),
+        publication: Mutex::new(()),
         retained: AtomicBool::new(false),
         work: Mutex::new(Work {
             input: Some(Input::read(&origin, "2".into(), expires)),
@@ -731,6 +915,7 @@ async fn same_actual_writer_owner_survives_response_settlement_until_real_flush_
     let (send, receive) = mpsc::channel(1);
     let (entered_tx, entered_rx) = oneshot::channel();
     let (release, release_rx) = oneshot::channel();
+    let writes = Arc::new(AtomicUsize::new(0));
     let frame = encode(&Request::new(
         id,
         METHOD,
@@ -746,10 +931,12 @@ async fn same_actual_writer_owner_survives_response_settlement_until_real_flush_
         HeldFlush {
             entered: Some(entered_tx),
             release: release_rx,
+            writes: writes.clone(),
         },
         receive,
     ));
     entered_rx.await.unwrap();
+    assert!(writes.load(Ordering::SeqCst) > 1, "actual writer must complete partial writes before flush");
     assert!(record.published.load(Ordering::Acquire));
     let raw = json!({"jsonrpc":"2.0","id":id,"result":{"paths":[]}}).to_string();
     assert!(observe_response(&conn, raw.as_bytes()));

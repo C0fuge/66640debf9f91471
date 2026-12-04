@@ -548,6 +548,9 @@ struct Pending {
 /// published nothing, so admission must be repeatable until a positive write.
 #[cfg(target_os="linux")]
 trait FramePublication: Send + Sync {
+    // Optional original-record gate: a peer may answer after poll_write exposes
+    // bytes but before its positive return is recorded. Never held over await.
+    fn publication_gate(&self)->Option<&Mutex<()>> {None}
     fn admit(&self)->bool;
     fn published(&self);
 }
@@ -2170,6 +2173,8 @@ async fn writer_loop<W:tokio::io::AsyncWrite+Unpin>(mut stdin: W, mut rx: mpsc::
             Out::OwnedFrame(frame,actual,publication)=>{
                 let first=std::future::poll_fn(|cx| {
                     use std::task::Poll;
+                    let _publication=publication.publication_gate().map(|gate|
+                        gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
                     if !publication.admit() {return Poll::Ready(Ok(None));}
                     match std::pin::Pin::new(&mut stdin).poll_write(cx,&frame) {
                         Poll::Ready(Ok(0))=>Poll::Ready(Err(std::io::Error::from(std::io::ErrorKind::WriteZero))),
