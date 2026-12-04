@@ -122,7 +122,7 @@ pub(crate) struct PluginEntry {
 
 pub(crate) struct Registry {
     #[cfg(target_os="linux")]
-    pub(super) profile_photo_epochs:profile_photos::Epochs,
+    profile_photo_epochs:profile_photos::Epochs,
     #[cfg(target_os="linux")]
     pub(super) clear_admissions: clear_history::Admissions,
     pub plugins: Mutex<BTreeMap<String, PluginEntry>>,

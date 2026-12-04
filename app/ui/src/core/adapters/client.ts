@@ -108,7 +108,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       if(name==="openProfilePhoto"){
         if(!validProfilePhotoParams(params))throw failure("invalid_request");
         invalidateClearAuthority(clearOwner,params.accountId);
-        const input=Object.freeze({...params});let reply:unknown;
+        const input=Object.freeze({accountId:params.accountId,photoContext:params.photoContext});let reply:unknown;
         try{reply=await send({method:name,params:input} as CoreRequest);
           if(typeof reply==="string"){if(new TextEncoder().encode(reply).length>16384)throw Error();reply=parseUniqueJson(reply);}
         }catch{throw failure("unavailable");}

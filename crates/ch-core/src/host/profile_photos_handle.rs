@@ -17,7 +17,10 @@ impl HostHandle {
             .await?;
         match self
             .profile_photo_call(
-                Input::Capture { producer, storage },
+                Input::Capture {
+                    producer,
+                    storage: Box::new(storage),
+                },
                 CancellationToken::new(),
                 None,
             )

@@ -246,10 +246,10 @@ impl Support {
 pub(crate) enum Input {
     Capture {
         producer: super::super::NativeProducer,
-        storage: AccountStorageObservation,
+        storage: Box<AccountStorageObservation>,
     },
     Read {
-        origin: ProfilePhotoOrigin,
+        origin: Box<ProfilePhotoOrigin>,
         user_id: String,
         deadline: Instant,
     },
@@ -263,7 +263,7 @@ impl Input {
     }
     pub(crate) fn read(origin: &ProfilePhotoOrigin, user_id: String, deadline: Instant) -> Self {
         Self::Read {
-            origin: origin.detached(),
+            origin: Box::new(origin.detached()),
             user_id,
             deadline,
         }
@@ -348,7 +348,7 @@ impl Record {
             reads.insert(self.id, Arc::downgrade(&lineage));
             drop(reads);
             let value = ProfilePhotoRead {
-                origin,
+                origin: *origin,
                 user_id,
                 path: path.map(Into::into),
                 deadline: self.deadline,
@@ -475,7 +475,7 @@ pub(super) fn publish(supervisor: &Supervisor, conn: &Arc<Conn>, call: Call) {
             let origin = ProfilePhotoOrigin {
                 connection: Arc::downgrade(conn),
                 producer,
-                storage,
+                storage: *storage,
                 self_id,
                 support,
                 epoch,

@@ -52,7 +52,7 @@ export async function checkProfilePhotos({page,screenshotDir,chooseTopic,showFil
     await photo().getByRole("button",{name:"Close photo",exact:true}).click();assert.equal(await photo().getByRole("button",{name:"View profile photo",exact:true}).isDisabled(),true);
     await page.evaluate(()=>window.actionFixture.releaseViewerSource());await page.waitForFunction(count=>{const state=window.actionFixture.viewerResourceStats();return state.created===count+1&&state.disposed===state.created;},sourceBefore.created);
     assert.equal(await view().count(),0);await open();await image();const beforeRefresh=await closes();await refresh();await page.waitForFunction(count=>window.actionFixture.viewerCloses().length===count+1,beforeRefresh);assert.equal(await view().count(),0);await closeCard();
-    await ready();await clickVisibleSenderProfile(page);await open();await image();
+    await ready();await clickVisibleSenderProfile(page);await open();await image();await reachable(photo().getByRole("button",{name:"Close photo",exact:true}));
     if(screenshotDir)await page.screenshot({path:join(screenshotDir,"profile-photo-sender-en-desktop.png"),fullPage:true});await closeCard();
     // Ordinary contact proof and literal long label remain visible, including RU375.
     await page.evaluate(()=>{window.actionFixture.contactManagement(true);window.actionFixture.profilePhotoLongLabel(true);});await button("Find a user or chat").click();
