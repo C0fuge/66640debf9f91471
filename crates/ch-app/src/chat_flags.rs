@@ -189,6 +189,10 @@ struct State {
     clear_receipts:BTreeMap<String,clear_history::Receipt>,
     #[cfg(target_os="linux")]
     clear_watches:BTreeMap<String,clear_history::Watch>,
+    #[cfg(target_os="linux")] leave_reviews:BTreeMap<String,chat_leave::Proof>,
+    #[cfg(target_os="linux")] leave_receipts:BTreeMap<String,chat_leave::Receipt>,
+    #[cfg(target_os="linux")] leave_watches:BTreeMap<String,chat_leave::Watch>,
+    #[cfg(target_os="linux")] leave_admission_reserved:Option<String>,
     invite_cleaner:bool,
     accounts:BTreeSet<String>,
     tasks: Vec<Task>,
@@ -204,11 +208,11 @@ impl State {
         #[cfg(not(target_os="linux"))] {let _=id;false}
     }
 
-    fn group_proof_count(&self)->usize {self.proofs.len()+self.clear_count()+self.join_reviews.len()+self.join_receipts.len()+self.creation_choices.len()+self.creation_reviews.len()+self.creation_receipts.len()+self.photo_extra_count()+self.metadata.len()+self.photo.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()+self.join_requests.len()}
-    fn group_token_exists(&self,id:&str)->bool {self.clear_token(id)||self.join_reviews.contains_key(id)||self.join_receipts.contains_key(id)||self.join_receipts.values().any(|r|r.open_context==id)||self.creation_choices.contains_key(id)||self.creation_reviews.contains_key(id)||self.creation_receipts.contains_key(id)||self.creation_receipts.values().any(|r|r.open_context==id)||self.photo_extra_token(id)||self.metadata.contains_key(id)||self.photo.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)||self.join_requests.contains_key(id)}
+    fn group_proof_count(&self)->usize {self.proofs.len()+self.leave_count()+self.clear_count()+self.join_reviews.len()+self.join_receipts.len()+self.creation_choices.len()+self.creation_reviews.len()+self.creation_receipts.len()+self.photo_extra_count()+self.metadata.len()+self.photo.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()+self.join_requests.len()}
+    fn group_token_exists(&self,id:&str)->bool {self.leave_token(id)||self.clear_token(id)||self.join_reviews.contains_key(id)||self.join_receipts.contains_key(id)||self.join_receipts.values().any(|r|r.open_context==id)||self.creation_choices.contains_key(id)||self.creation_reviews.contains_key(id)||self.creation_receipts.contains_key(id)||self.creation_receipts.values().any(|r|r.open_context==id)||self.photo_extra_token(id)||self.metadata.contains_key(id)||self.photo.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)||self.join_requests.contains_key(id)}
     fn prune_group_proofs(&mut self) {
         let now=Instant::now();self.proofs.retain(|_,p|p.expires>now&&!p.target.original.is_revoked()&&!p.target.run.is_cancelled());
-        #[cfg(target_os="linux")] self.prune_clear();
+        #[cfg(target_os="linux")] {self.prune_clear();self.prune_leave();}
         self.join_reviews.retain(|_,p|p.retained());
         self.join_receipts.retain(|_,r|r.retained());
         self.creation_choices.retain(|_,p|p.retained());
@@ -233,6 +237,7 @@ impl State {
 
 pub(crate) struct Service {
     session: String,
+    changes:tokio::sync::broadcast::Sender<crate::Invalidation>,
     state: Mutex<State>,
     slots: Arc<Semaphore>,
     invite_wake:Arc<tokio::sync::Notify>,
@@ -244,6 +249,7 @@ pub(crate) struct Service {
     join_adopt: Mutex<Option<Arc<dyn Fn()->bool+Send+Sync>>>,
     #[cfg(test)]
     clear_adopt: Mutex<Option<Arc<dyn Fn()->bool+Send+Sync>>>,
+    #[cfg(test)] leave_adopt: Mutex<Option<Arc<dyn Fn()->bool+Send+Sync>>>,
 }
 
 struct AccountGuard {service:Arc<Service>,account:String}
@@ -257,9 +263,10 @@ fn token() -> std::io::Result<String> {
 }
 
 impl Service {
-    pub(crate) fn new() -> std::io::Result<Self> {
+    pub(crate) fn new(changes:tokio::sync::broadcast::Sender<crate::Invalidation>) -> std::io::Result<Self> {
         Ok(Self {
             session: token()?,
+            changes,
             state: Mutex::default(),
             slots: Arc::new(Semaphore::new(4)),
             invite_wake:Arc::new(tokio::sync::Notify::new()),
@@ -271,6 +278,7 @@ impl Service {
             join_adopt: Mutex::default(),
             #[cfg(test)]
             clear_adopt: Mutex::default(),
+            #[cfg(test)] leave_adopt: Mutex::default(),
         })
     }
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -280,6 +288,7 @@ impl Service {
         let mut s = self.state();
         s.closed = true;
         s.invalidate_clear(None);
+        s.invalidate_leave(None,None);
         s.proofs.clear();
         s.metadata.clear();
         s.join_reviews.clear();
@@ -311,16 +320,16 @@ impl Service {
     fn admit_account<T>(self:&Arc<Self>,account:&str,admit:impl FnOnce(&mut State)->Result<T>)->Result<(Arc<AccountGuard>,T)> {
         let mut state=self.state();
         if state.closed {return Err(Failure::Unavailable);}
-        if state.accounts.contains(account) {state.invalidate_clear(Some(account));return Err(Failure::Conflict);}
+        if state.accounts.contains(account) {state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());return Err(Failure::Conflict);}
         let value=match admit(&mut state) {Ok(value)=>value,Err(error)=> {
-            state.invalidate_clear(Some(account));
+            state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
             state.join_reviews.retain(|_,p|p.account()!=account);
             state.creation_choices.retain(|_,p|p.account()!=account);
             state.creation_reviews.retain(|_,p|p.account()!=account);
             return Err(error);
         }};
-        state.invalidate_clear(Some(account));
-        #[cfg(target_os="linux")] {state.clear_admission_reserved=None;}
+        state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
+        #[cfg(target_os="linux")] {state.clear_admission_reserved=None;state.leave_admission_reserved=None;}
         state.join_reviews.retain(|_,p|p.account()!=account);
         state.creation_choices.retain(|_,p|p.account()!=account);
         state.creation_reviews.retain(|_,p|p.account()!=account);
@@ -341,14 +350,14 @@ impl Service {
     }
     pub(crate) fn invalidate_creation_account(&self,account:&str) {
         let mut state=self.state();
-        state.invalidate_clear(Some(account));
+        state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
         state.join_reviews.retain(|_,p|p.account()!=account);
         state.creation_choices.retain(|_,p|p.account()!=account);
         state.creation_reviews.retain(|_,p|p.account()!=account);
     }
     pub(crate) fn invalidate_group_account(&self,account:&str) {
         let mut state=self.state();
-        state.invalidate_clear(Some(account));
+        state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
         state.join_reviews.retain(|_,p|p.account()!=account);
         state.creation_choices.retain(|_,p|p.account()!=account);state.creation_reviews.retain(|_,p|p.account()!=account);
         state.proofs.retain(|_,p|p.target.thread.account_id!=account);
@@ -672,6 +681,10 @@ pub(crate) mod group_join;
 #[path="clear_history.rs"]
 pub(crate) mod clear_history;
 
+#[cfg(target_os="linux")]
+#[path="chat_leave.rs"]
+pub(crate) mod chat_leave;
+
 impl State {
     fn clear_count(&self)->usize {
         #[cfg(target_os="linux")] {self.clear_reviews.len()+self.clear_receipts.len()+self.clear_watches.len()}
@@ -686,5 +699,34 @@ impl State {
 impl Service {
     pub(crate) fn invalidate_clear_account(&self,account:Option<&str>) {
         self.state().invalidate_clear(account);self.invite_wake.notify_one();
+    }
+}
+
+impl State {
+    fn leave_count(&self)->usize {
+        #[cfg(target_os="linux")] {self.leave_reviews.len()+self.leave_receipts.len()+self.leave_watches.len()}
+        #[cfg(not(target_os="linux"))] {0}
+    }
+    fn leave_token(&self,id:&str)->bool {
+        #[cfg(target_os="linux")] {self.leave_reviews.contains_key(id)||self.leave_receipts.contains_key(id)||self.leave_watches.contains_key(id)}
+        #[cfg(not(target_os="linux"))] {let _=id;false}
+    }
+    fn leave_reserved(&self)->Option<String> {
+        #[cfg(target_os="linux")] {self.leave_admission_reserved.clone()}
+        #[cfg(not(target_os="linux"))] {None}
+    }
+    #[cfg(not(target_os="linux"))] fn invalidate_leave(&mut self,_account:Option<&str>,_keep:Option<&str>) {}
+}
+impl Service {
+    pub(crate) fn invalidate_leave_account(&self,account:Option<&str>,keep:Option<&str>,admission:&crate::RequestAdmission,extra:Option<&Thread>) {
+        let mut state=self.state();
+        #[cfg(target_os="linux")] {
+            for thread in state.leave_scopes(account,extra.is_some()) {admission.notify(&self.changes,&thread);}
+        }
+        if let Some(thread)=extra {admission.notify(&self.changes,thread);}
+        #[cfg(target_os="linux")] let keep=state.leave_keep(keep,extra);
+        #[cfg(not(target_os="linux"))] let keep=keep.map(str::to_owned);
+        state.invalidate_leave(account,keep.as_deref());
+        self.invite_wake.notify_one();
     }
 }

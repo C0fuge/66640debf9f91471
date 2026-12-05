@@ -1,3 +1,4 @@
+import { chatNoticeRead } from "../chatNoticeRead";
 import type { MouseEvent } from "react";
 import { useLayoutEffect,useMemo,useRef,useState } from "react";
 import type { AccountSummary,ChatSummary,CoreClient,MemberFilter,MemberPreview,PluginSummary } from "../../core";
@@ -11,9 +12,9 @@ export function useGroupMemberAdmin({client,row,account,plugin,items,filter,list
   const {t}=useLocale(),base=groupMemberAdminAccess(client,account,plugin,row),permission={...base,accountLabel:base.accountLabel==="Selected account"?t("Selected account"):base.accountLabel},access=useRef(permission),watching=useRef(false);access.current=permission;
   const session=useMemo(()=>groupMemberAdminSession(client,row.thread,()=>({...access.current,read:access.current.read&&watching.current})),[client,row.thread.accountId,row.thread.chatId,row.thread.topicId]);
   const [,render]=useState(0);
-  useLayoutEffect(()=>{let active=true,stop:(()=>void)|undefined;session.activate();const stopState=session.subscribe(()=>render(value=>value+1));
-    void client.subscribe(change=>{if(active&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===row.thread.accountId))session.invalidate(true);}).then(unsubscribe=>{if(!active){unsubscribe();return;}stop=unsubscribe;watching.current=true;render(value=>value+1);},()=>{if(active)session.invalidate(true);});
-    return()=>{active=false;watching.current=false;stop?.();stopState();session.dispose();};
+  useLayoutEffect(()=>{let active=true,stop:(()=>void)|undefined;session.activate();const noticeRead=chatNoticeRead(row.thread,()=>session.snapshot().reading,listener=>session.subscribe(listener));const stopState=session.subscribe(()=>render(value=>value+1));
+    void client.subscribe(change=>{if(active&&noticeRead.consume(change))return;if(active&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===row.thread.accountId||change.kind==="chatInvalidated"&&change.accountId===row.thread.accountId&&change.chatId===row.thread.chatId))session.invalidate(true);}).then(unsubscribe=>{if(!active){unsubscribe();return;}stop=unsubscribe;watching.current=true;render(value=>value+1);},()=>{if(active)session.invalidate(true);});
+    return()=>{active=false;watching.current=false;stop?.();stopState();noticeRead.dispose();session.dispose();};
   },[client,session,row.thread.accountId]);
   useLayoutEffect(()=>session.invalidate(true),[session,permission.read,permission.set,permission.scope,permission.accountLabel]);
   useLayoutEffect(()=>session.setRows(listReady?items:[],filter),[session,items,filter,listReady]);

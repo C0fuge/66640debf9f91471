@@ -124,7 +124,7 @@ fn required_edit_nulls_are_separate_from_frozen_profile_projection() {
 }
 #[test]
 fn capability_and_error_detail_never_supply_actual_owner_or_refusal() {
-    assert_eq!(API_VERSION, "1.12.0");
+    assert_eq!(API_VERSION, "1.13.0");
     assert_eq!(METHODS.len(), 130);
     let methods = ["profile.get", "profile.update"];
     let mut caps = Capabilities::new();

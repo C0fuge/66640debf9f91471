@@ -183,6 +183,11 @@ class Received:
 
 def owner(guard):
     """Select a distinct original holder; feature authorities never substitute."""
+    if guard.state.get("chat_leave_owner") is not None:
+        if any(guard.state.get(k) for k in ("own_profile_owner","profile_photo_owner","clear_owner","joining","canonical_join","creation","join_owner","create_owner")):
+            raise rpc.Unavailable("The original leave transport holder is unavailable.")
+        if type(guard.state["chat_leave_owner"]) is not dict:raise rpc.Unavailable()
+        return guard.state["chat_leave_owner"]
     if guard.state.get("own_profile_owner") is not None:
         if any(guard.state.get(k) for k in ("profile_photo_owner", "clear_owner", "joining", "canonical_join", "creation", "join_owner", "create_owner")):
             raise rpc.Unavailable("The original own profile transport holder is unavailable.")
@@ -246,7 +251,7 @@ async def raw(guard, request, *, mutation=False):
     try:
         future = sender.send(request)
     except Exception:
-        if guard.state.get("own_profile_owner") is not None:
+        if guard.state.get("own_profile_owner") is not None or guard.state.get("chat_leave_owner") is not None:
             await transport.drain(guard.state)
         raise
     try:
@@ -256,7 +261,9 @@ async def raw(guard, request, *, mutation=False):
             await transport.drain(guard.state)
         if mutation:
             # Classify the actual original raw result before any translation.
-            if guard.state.get("own_profile_owner") is not None:
+            if guard.state.get("chat_leave_owner") is not None:
+                pass  # Genuine error drains work, but never becomes a definite leave refusal.
+            elif guard.state.get("own_profile_owner") is not None:
                 guard.state["own_profile_received_error"] = received_error(request, exc)
             elif guard.state.get("clear_final"):
                 guard.state["clear_received_error"] = received_error(request, exc)

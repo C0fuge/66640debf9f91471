@@ -95,7 +95,7 @@ def test_original_read_metadata_identity_agreement_and_missing_authority():
 
 
 def test_exact_declarations_and_error_detail_keep_generic_fallback_unchanged():
-    assert API_VERSION == "1.12.0" and len(METHODS) == 130
+    assert API_VERSION == "1.13.0" and len(METHODS) == 130
     caps = {"profile": True, "profile.edit": {"review_profile": 1, "fields": ["first_name", "last_name", "bio"]}}
     methods = ["profile.get", "profile.update"]
     assert declarations_supported("1.12.0", "1.12.0", caps, methods)

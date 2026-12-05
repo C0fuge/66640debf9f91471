@@ -85,6 +85,7 @@ impl HostHandle {
         observation: ClearHistoryConversation,
     ) -> Result<ClearHistoryOrigin, HostError> {
         let owner = observation.storage().owner();
+        self.0.registry.leave_admissions.invalidate(&owner.plugin_id,Some(&owner.account_id));
         self.0
             .registry
             .clear_admissions
@@ -125,6 +126,7 @@ impl HostHandle {
         app_deadline: Instant,
     ) -> Result<ClearHistoryReview, HostError> {
         let deadline = app_deadline.min(Instant::now() + Duration::from_secs(60));
+        self.0.registry.leave_admissions.invalidate(origin.plugin(),Some(origin.account_id()));
         let admission = self
             .0
             .registry
@@ -154,6 +156,7 @@ impl HostHandle {
         thread: ClearHistoryWorkOwner,
         guard: ClearHistoryGuard,
     ) -> Result<ClearHistoryAck, HostError> {
+        self.0.registry.leave_admissions.invalidate(review.origin().plugin(),Some(review.origin().account_id()));
         let admission = self.0.registry.clear_admissions.consume(
             review.origin().plugin(),
             review.origin().account_id(),

@@ -52,6 +52,11 @@ impl HostHandle {
             "profile.get",
             &serde_json::json!({"account_id":origin.account_id()}),
         );
+        self.revoke_chat_leave(
+            origin.plugin(),
+            "profile.get",
+            &serde_json::json!({"account_id":origin.account_id()}),
+        );
         let admission = self
             .0
             .registry
@@ -97,6 +102,11 @@ impl HostHandle {
             "profile.update",
             &serde_json::json!({"account_id":review.origin().account_id()}),
         );
+        self.revoke_chat_leave(
+            review.origin().plugin(),
+            "profile.update",
+            &serde_json::json!({"account_id":review.origin().account_id()}),
+        );
         OwnProfileUpdate::prepare(review, patch)
     }
     /// Consume the exact immutable Review. Final has no patch/user/tuple input.
@@ -119,6 +129,11 @@ impl HostHandle {
             update.admission(),
         )?;
         self.revoke_clear_history(
+            update.origin().plugin(),
+            "profile.update",
+            &serde_json::json!({"account_id":update.origin().account_id()}),
+        );
+        self.revoke_chat_leave(
             update.origin().plugin(),
             "profile.update",
             &serde_json::json!({"account_id":update.origin().account_id()}),
@@ -156,6 +171,7 @@ impl HostHandle {
         if matches!(
             method,
             "profile.get"
+                | "chats.leave"
                 | "profile.update"
                 | "contacts.info"
                 | "contacts.set"

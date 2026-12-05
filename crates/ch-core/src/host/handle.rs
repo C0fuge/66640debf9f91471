@@ -36,6 +36,9 @@ mod profile_photos;
 #[cfg(target_os="linux")]
 #[path="own_profile_handle.rs"]
 mod own_profile;
+#[cfg(target_os="linux")]
+#[path="chat_leave_handle.rs"]
+mod chat_leave;
 
 /// Lifecycle methods only the host sends (§4); `call` refuses them.
 const LIFECYCLE: &[&str] = &[
@@ -100,6 +103,7 @@ impl HostHandle {
         ->Result<super::PhotoOrigin,HostError> {
         let owner=storage.owner();
         self.0.registry.clear_admissions.invalidate(&owner.plugin_id,Some(&owner.account_id));
+        self.0.registry.leave_admissions.invalidate(&owner.plugin_id,Some(&owner.account_id));
         let producer=self.source_producer(&owner.plugin_id,&owner.account_id).await?;
         let registry=self.0.registry.lock();
         let record=registry.get(&owner.plugin_id).and_then(|entry|entry.accounts.get(&owner.account_id));
@@ -162,6 +166,7 @@ impl HostHandle {
     pub(crate) async fn photo_call(&self,input:super::supervisor::photo::Input,cancel:CancellationToken,
         actual:super::PhotoWorkOwner)->Result<super::supervisor::photo::Output,HostError> {
         self.0.registry.clear_admissions.invalidate(input.plugin(),Some(input.account()));
+        self.0.registry.leave_admissions.invalidate(input.plugin(),Some(input.account()));
         let plugin=input.plugin().to_owned();
         let command=self.supervisor(&plugin)?.ok_or(HostError::ShuttingDown)?;
         // Loss of THIS waiter permanently vetoes callbacks, but the original
@@ -604,6 +609,8 @@ impl HostHandle {
         #[cfg(target_os="linux")]
         self.revoke_clear_history(plugin_id,method,&params);
         #[cfg(target_os="linux")]
+        self.revoke_chat_leave(plugin_id,method,&params);
+        #[cfg(target_os="linux")]
         self.revoke_own_profile(plugin_id,method,&params);
         if matches!(method,"profile.photos"|"profile.update") {
             return Err(HostError::code(ch_protocol::ErrorCode::NotSupported,
@@ -616,6 +623,10 @@ impl HostHandle {
                 .ok_or_else(|| HostError::UnknownPlugin(plugin_id.to_owned()))?;
             (e.cmd.clone(), e.state.clone())
         };
+        if method == "chats.leave" && matches!(&state,PluginState::Running {api_version,capabilities,..}
+            if ch_protocol::chat_leave::declarations_supported(ch_protocol::API_VERSION,api_version,capabilities,&["chats.get","chats.leave"])) {
+            return Err(HostError::code(ch_protocol::ErrorCode::NotSupported,"chat leave requires its original owned seam"));
+        }
         let PluginState::Running { capabilities, .. } = &state else {
             return Err(HostError::PluginNotRunning {
                 plugin_id: plugin_id.to_owned(),
@@ -733,7 +744,7 @@ impl HostHandle {
         params: &P,
     ) -> Result<R, HostError> {
         #[cfg(target_os="linux")]
-        if Self::clear_history_sibling(method) {self.0.registry.clear_admissions.invalidate(plugin_id,None);}
+        if Self::clear_history_sibling(method) {self.0.registry.clear_admissions.invalidate(plugin_id,None);self.0.registry.leave_admissions.invalidate(plugin_id,None);}
         let v = self
             .call_raw(plugin_id, method, serde_json::to_value(params)?, None)
             .await?;
@@ -749,7 +760,7 @@ impl HostHandle {
         cancel: CancellationToken,
     ) -> Result<R, HostError> {
         #[cfg(target_os="linux")]
-        if Self::clear_history_sibling(method) {self.0.registry.clear_admissions.invalidate(plugin_id,None);}
+        if Self::clear_history_sibling(method) {self.0.registry.clear_admissions.invalidate(plugin_id,None);self.0.registry.leave_admissions.invalidate(plugin_id,None);}
         let v = self
             .call_raw(
                 plugin_id,

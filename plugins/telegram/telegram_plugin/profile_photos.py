@@ -441,6 +441,8 @@ async def perform(guard, uid):
 
 
 async def invoke(plugin, account, client, p):
+    from .chat_leave import handler_admission
+    handler_admission(plugin,account,"profile.photos")
     ctx = current_request()
     state = getattr(ctx, "_native_profile_photo", None)
     if (type(state) is not dict or type(ctx) is not RequestContext or ctx.account is not account

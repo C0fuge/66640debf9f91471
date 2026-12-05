@@ -45,7 +45,8 @@ impl Drop for SendLease {
     }
 }
 impl SendFence {
-    fn idle(&self, account: &str, chat: &str) -> bool {
+    pub(crate) fn same(&self, other: &Self) -> bool { Arc::ptr_eq(&self.0, &other.0) }
+    pub(crate) fn idle(&self, account: &str, chat: &str) -> bool {
         let map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         map.get(&(account.into(), chat.into()))
             .is_none_or(|state| state.sends == 0 && !state.clear)
@@ -53,7 +54,7 @@ impl SendFence {
     pub(crate) fn send(&self, account: &str, chat: &str) -> ch_db::Result<SendLease> {
         self.acquire(account, chat, false)
     }
-    fn acquire(&self, account: &str, chat: &str, clear: bool) -> ch_db::Result<SendLease> {
+    pub(crate) fn acquire(&self, account: &str, chat: &str, clear: bool) -> ch_db::Result<SendLease> {
         let key = (account.to_owned(), chat.to_owned());
         let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let state = map.entry(key.clone()).or_default();

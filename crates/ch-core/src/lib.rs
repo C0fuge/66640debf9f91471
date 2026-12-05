@@ -2,6 +2,7 @@
 
 pub(crate) mod group_photo_image;
 pub mod clear_history;
+pub mod chat_leave;
 pub mod history;
 pub mod host;
 pub mod ingest;

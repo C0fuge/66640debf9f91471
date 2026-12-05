@@ -91,6 +91,8 @@ impl Proof {
         true
     }
     pub(super) fn account(&self)->&str {&self.original.target.thread.account_id}
+    #[cfg(target_os="linux")]
+    pub(super) fn thread(&self)->&Thread {&self.original.target.thread}
     pub(super) fn retained(&self)->bool {self.expires>Instant::now()&&!self.original.target.original.is_revoked()&&!self.original.target.run.is_cancelled()}
 }
 struct Job {original:Original,write:Option<Permissions>,expires:Instant,deadline:tokio::time::Instant}

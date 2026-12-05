@@ -1,4 +1,4 @@
-//! Rust SDK for Contact Hub plugins (plugin API v1.12.0, `docs/plugin-api.md`).
+//! Rust SDK for Contact Hub plugins (plugin API v1.13.0, `docs/plugin-api.md`).
 //!
 //! A plugin is a child process speaking NDJSON JSON-RPC 2.0 on stdio. This crate does the
 //! protocol work so the author only writes platform code:
@@ -94,6 +94,12 @@
 //! required metadata nulls remain separate from unchanged ordinary Profile nulls.
 //! These codecs create no original owner, proof, native ACK or settlement authority.
 //! No Native/Host/App/UI feature activation or inventory promotion is implied.
+
+//! API1.13 adds dedicated `ch_protocol::chat_leave` syntax for reviewed original
+//! self leave with explicit delete:false. Exact capability/read/review/ACK syntax
+//! validates before broad Conversation/Empty projection; all six metadata fields
+//! remain required. Generic omitted/null/false/true delete behavior stays frozen.
+//! These values grant no private original owner, human consent, ACK or settlement.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

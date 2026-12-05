@@ -23,6 +23,7 @@ pub enum Invalidation {
     Inventory,
     Preferences,
     ProfileInvalidated {account_id:String,user_id:String},
+    ChatInvalidated {account_id:String,chat_id:String},
     Folders {account_id:String},
     Account { account_id: String },
     Topics { account_id:String,chat_id:String },

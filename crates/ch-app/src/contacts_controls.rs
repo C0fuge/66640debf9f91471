@@ -246,3 +246,17 @@ pub(in crate::pinned) mod bot_reads;
 
 #[path="own_profile.rs"]
 pub(in crate::pinned) mod own_profile;
+
+impl Service {
+    /// Existing account-wide user/contact mutation lane, retained by the actual
+    /// leave worker rather than a UI waiter. This grants no native authority.
+    pub(crate) fn retain_chat_leave_account(self:&Arc<Self>,account:&str)->Result<Arc<dyn Send+Sync>> {
+        let mut registry=lock(&self.user_controls);
+        registry.prune();
+        if self.stop.is_cancelled()||registry.users.iter().any(|(_,id,_)|id==account) {return Err(Failure::Conflict);}
+        let key=(String::new(),account.to_owned(),"chat-leave".into());
+        registry.users.insert(key.clone());
+        registry.invalidate_account(account);
+        Ok(Arc::new(UserGuard {registry:self.user_controls.clone(),key}))
+    }
+}

@@ -62,6 +62,22 @@ use wire::{Failure, Request};
 #[doc(hidden)]
 pub fn valid_group_photo_transport_frame(raw:&str)->bool {wire::valid_group_photo_transport_frame(raw)}
 
+/// Original synchronous socket/direct admission. This is never serialized or
+/// accepted from a renderer; it carries only deduplicated observation notices.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct RequestAdmission {
+    notified:Arc<Mutex<std::collections::BTreeSet<(String,String)>>>,
+}
+impl RequestAdmission {
+    fn new()->Self {Self {notified:Arc::default()}}
+    fn notify(&self,changes:&broadcast::Sender<Invalidation>,thread:&wire::Thread) {
+        let mut sent=self.notified.lock().unwrap_or_else(|e|e.into_inner());
+        if sent.insert((thread.account_id.clone(),thread.chat_id.clone())) {
+            let _=changes.send(Invalidation::ChatInvalidated {account_id:thread.account_id.clone(),chat_id:thread.chat_id.clone()});
+        }
+    }
+}
 pub struct App {
     core: Arc<Core>,
     media: Arc<media::MediaJobs>,
@@ -184,7 +200,7 @@ impl App {
         let cached_media=cached_media::Service::new(core.clone(),db.clone(),directory.clone(),history.clone());
         let reactions = Arc::new(reactions::Service::new()?);
         let ingress = ingress::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone()).await?;
-        let chat_flags = Arc::new(chat_flags::Service::new()?);
+        let chat_flags = Arc::new(chat_flags::Service::new(changes.clone())?);
         let text_admissions = text_admission::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone(), directory.clone());
         let sticker_ready=ch_core::sticker_sends::recover(&core).await;
         let pinned=pinned::Service::new(core.clone(),db.clone(),directory.clone(),history.clone(),text_admissions.clone(),sticker_ready,(changes.clone(),cached_media.clone()));
@@ -244,7 +260,7 @@ impl App {
     }
 
     pub async fn request(&self, value: Value) -> Value {
-        if wire::clear_method(&value)||wire::own_profile_method(&value)||value.is_string() {if value.get("method").and_then(Value::as_str)!=Some("clearHistoryStatus") {self.chat_flags.invalidate_clear_account(None);}return Failure::Invalid.reply();}
+        if wire::clear_method(&value)||wire::own_profile_method(&value)||wire::leave_method(&value)||value.is_string() {if wire::leave_method(&value) {self.admit_leave_value(&value,&RequestAdmission::new());} else if value.get("method").and_then(Value::as_str)!=Some("clearHistoryStatus") {self.chat_flags.invalidate_clear_account(None);}return Failure::Invalid.reply();}
         self.request_with_creation_liveness(value,CancellationToken::new()).await
     }
 
@@ -252,11 +268,18 @@ impl App {
     /// Not a wire parameter or authority: cancellation can only veto work/adoption.
     /// Underlying admitted Host/Native/DB jobs retain their existing drain owners.
     pub async fn request_with_creation_liveness(&self,value:Value,caller:CancellationToken)->Value {
+        let admission=RequestAdmission::new();
+        if let Some(raw)=value.as_str() {self.admit_leave_raw(raw,&admission);} else {self.admit_leave_value(&value,&admission);}
+        self.request_with_admitted_liveness(value,caller,admission).await
+    }
+    #[doc(hidden)]
+    pub async fn request_with_admitted_liveness(&self,value:Value,caller:CancellationToken,admission:RequestAdmission)->Value {
         if let Some(raw)=value.as_str() {
+            if wire::raw_value(raw).ok().is_some_and(|value|wire::leave_method(&value)) {return self.chat_leave_request_with_liveness(raw,caller,admission).await;}
             if wire::raw_value(raw).ok().is_some_and(|value|wire::own_profile_method(&value)) {return self.own_profile_request_with_liveness(raw,caller).await;}
             return self.clear_history_request_with_liveness(raw,caller).await;
         }
-        if wire::clear_method(&value)||wire::own_profile_method(&value) {return Failure::Invalid.reply();}
+        if wire::clear_method(&value)||wire::own_profile_method(&value)||wire::leave_method(&value) {return Failure::Invalid.reply();}
         self.admit_own_external_value(&value);
         if let Some(account)=wire::clear_sibling_scope(&value) {self.chat_flags.invalidate_clear_account(account.as_deref());}
         let group_account=wire::group_action_account(&value);
@@ -338,6 +361,7 @@ pub fn valid_group_join_transport_frame(raw:&str)->bool {wire::valid_group_join_
 /// can collapse into the generic IPC Value. Only the three closed operations fit.
 impl App {
     pub async fn clear_history_request(&self,raw:String)->Value {
+        self.admit_leave_raw(&raw,&RequestAdmission::new());
         self.clear_history_request_with_liveness(&raw,CancellationToken::new()).await
     }
     async fn clear_history_request_with_liveness(&self,raw:&str,caller:CancellationToken)->Value {
@@ -359,11 +383,18 @@ pub fn valid_clear_history_transport_frame(raw:&str)->bool {wire::valid_clear_hi
 impl App {
     /// Synchronous raw socket admission, before frame/params validation or awaits.
     /// Duplicate/alias/unresolved scopes conservatively revoke all App proofs.
-    pub fn admit_transport_frame(&self,raw:&str) {
+    pub fn admit_transport_frame(&self,raw:&str)->RequestAdmission {
+        self.admit_transport_frame_reused(raw,None)
+    }
+    #[doc(hidden)]
+    pub fn admit_transport_frame_reused(&self,raw:&str,previous:Option<&RequestAdmission>)->RequestAdmission {
+        let admission=previous.cloned().unwrap_or_else(RequestAdmission::new);
+        self.admit_leave_raw(raw,&admission);
         match wire::raw_value(raw) {
             Ok(value)=>self.admit_raw_value(&value["request"]),
             Err(_)=>self.chat_flags.invalidate_clear_account(None),
         }
+        admission
     }
     fn admit_own_external_value(&self,value:&Value) {
         if matches!(value.get("method").and_then(Value::as_str),Some("getOwnProfile"|"getSenderProfile"|"lookupUsername"|"lookupPhone"|"listCommonChats"|"listBlockedUsers"|"setUserBlocked"|"setContact")) {
@@ -378,10 +409,13 @@ impl App {
         if let Some(account)=wire::clear_sibling_scope(value) {self.chat_flags.invalidate_clear_account(account.as_deref());}
     }
     pub async fn request_raw(&self,raw:String)->Value {
+        let admission=RequestAdmission::new();self.admit_leave_raw(&raw,&admission);
         let value=match wire::raw_value(&raw) {Ok(v)=>v,Err(e)=>{self.chat_flags.invalidate_clear_account(None);return e.reply();}};
+        if !value.is_object() {self.chat_flags.invalidate_leave_account(None,None,&admission,None);return Failure::Invalid.reply();}
         self.admit_raw_value(&value);
+        if wire::leave_method(&value) {return self.chat_leave_request_with_liveness(&raw,CancellationToken::new(),admission).await;}
         if wire::own_profile_method(&value) {return self.own_profile_request_with_liveness(&raw,CancellationToken::new()).await;}
-        self.request(value).await
+        self.request_with_admitted_liveness(value,CancellationToken::new(),admission).await
     }
 }
 
@@ -400,5 +434,58 @@ impl App {
         if !lookup_only&&self.core.storage_failed() {return fail(Failure::StorageUnavailable);}
         if !lookup_only&&self.stop.is_cancelled() {return fail(Failure::Unavailable);}
         match self.dispatch(request,caller).await {Ok(value)=>json!({"ok":true,"value":value}),Err(error)=>fail(error)}
+    }
+}
+
+#[doc(hidden)]
+pub fn valid_chat_leave_transport_frame(raw:&str)->bool {wire::valid_chat_leave_transport_frame(raw)}
+impl App {
+    fn admit_leave_raw(&self,raw:&str,admission:&RequestAdmission) {
+        if wire::leave_lookup_raw(raw) {return;}
+        match wire::raw_value(raw) {
+            Ok(value)=> {
+                let request=if value.get("request").is_some(){&value["request"]}else{&value};
+                if request.is_object() {self.admit_leave_value(request,admission);}else{self.chat_flags.invalidate_leave_account(None,None,admission,None);}
+            },
+            Err(_)=>self.chat_flags.invalidate_leave_account(None,None,admission,None),
+        }
+    }
+    fn admit_leave_value(&self,value:&Value,admission:&RequestAdmission) {
+        let Some(account)=wire::leave_sibling_scope(value) else {return;};
+        let mut candidates=std::collections::BTreeSet::new();let mut malformed=false;
+        for candidate in [value["params"].get("accountId"),value["params"]["thread"].get("accountId")].into_iter().flatten() {
+            match candidate.as_str().filter(|id|ch_protocol::common::is_valid_id(id)) {Some(id)=> {candidates.insert(id.to_owned());},None=>malformed=true}
+        }
+        let account=if malformed||candidates.len()!=1 {None}else{account.filter(|id|candidates.contains(id))};
+        let thread=serde_json::from_value::<wire::Thread>(value["params"]["thread"].clone()).ok()
+            .filter(|t|t.topic_id.is_none()&&ch_protocol::common::is_valid_id(&t.account_id)&&ch_protocol::common::is_valid_id(&t.chat_id));
+        let keep=if value["method"]=="leaveChat"&&serde_json::to_string(value).is_ok_and(|raw|wire::parse_chat_leave(&raw).is_ok()) {value["params"]["context"].as_str()}else{None};
+        self.chat_flags.invalidate_leave_account(account.as_deref(),keep,admission,thread.as_ref().filter(|_|wire::leave_method(value)));
+        if wire::leave_method(value) {
+            self.pinned.invalidate_own_profile_external(account.as_deref(),None);
+            self.chat_flags.invalidate_clear_account(account.as_deref());
+        }
+    }
+    pub async fn chat_leave_request(&self,raw:String)->Value {
+        let admission=RequestAdmission::new();self.admit_leave_raw(&raw,&admission);
+        self.chat_leave_request_with_liveness(&raw,CancellationToken::new(),admission).await
+    }
+    async fn chat_leave_request_with_liveness(&self,raw:&str,caller:CancellationToken,admission:RequestAdmission)->Value {
+        let request=match wire::parse_chat_leave(raw) {Ok(v)=>v,Err(error)=>return error.reply()};
+        let lookup=matches!(&request,Request::DiscardChatLeave {..}|Request::ChatLeaveStatus {..});
+        let final_write=matches!(&request,Request::LeaveChat {..});
+        let failure=|error:Failure| {let mut reply=error.reply();if final_write {reply["error"]["retrySafe"]=json!(false);}reply};
+        if !lookup&&self.core.storage_failed() {return failure(Failure::StorageUnavailable);}
+        if !lookup&&self.stop.is_cancelled() {return failure(Failure::Unavailable);}
+        #[cfg(target_os="linux")]
+        let result=match request {
+            Request::ReviewChatLeave {thread}=>self.review_chat_leave(thread,caller,admission).await,
+            Request::DiscardChatLeave {thread,context}=>self.discard_chat_leave(thread,context),
+            Request::LeaveChat {thread,context}=>self.leave_chat(thread,context,caller,admission).await,
+            Request::ChatLeaveStatus {attempt}=>self.chat_leave_status(attempt),
+            _=>Err(Failure::Invalid),
+        };
+        #[cfg(not(target_os="linux"))] let result={let _=(request,caller,admission);Err::<Value,_>(Failure::Unsupported)};
+        match result {Ok(value)=>json!({"ok":true,"value":value}),Err(error)=>failure(error)}
     }
 }

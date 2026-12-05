@@ -614,6 +614,11 @@ class Plugin:
             res = normalize_result(res, profile=ctx.method == "chats.clear_history" and "review" in ctx.raw_params,
                                    final=ctx.method == "chats.clear_history",
                                    read_id=ctx.id if ctx.method == "chats.get" else None)
+        if ctx is not None and ctx.method in {"chats.get", "chats.leave"}:
+            from .chat_leave import normalize_result
+            res = normalize_result(res, profile=ctx.method == "chats.leave" and "review" in ctx.raw_params,
+                                   final=ctx.method == "chats.leave", read_id=ctx.id if ctx.method == "chats.get" else None,
+                                   review=ctx.raw_params.get("review") if ctx.method == "chats.leave" else None)
         if ctx is not None and ctx.method in {"profile.get", "profile.update"}:
             from .profile_update import normalize_result
             res = normalize_result(res, profile=ctx.method == "profile.update" and "review" in ctx.raw_params,

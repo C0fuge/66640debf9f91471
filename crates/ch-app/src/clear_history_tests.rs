@@ -631,10 +631,10 @@ async fn socket_and_tauri_use_identical_closed_operations_and_status_is_retained
             ws,
             receiver,
             running,
-            move |raw| admission.admit_transport_frame(raw),
-            move |request, caller| {
+            move |raw,previous| admission.admit_transport_frame_reused(raw,previous),
+            move |request, caller, admission| {
                 let app = app.clone();
-                async move { app.request_with_creation_liveness(request, caller).await }
+                async move { app.request_with_admitted_liveness(request, caller, admission).await }
             },
         )
         .await
@@ -690,10 +690,10 @@ async fn separate_socket_raw_duplicate_getter_revokes_an_existing_tauri_review_b
             ws,
             receiver,
             Operations::new(),
-            move |raw| admission.admit_transport_frame(raw),
-            move |value, caller| {
+            move |raw,previous| admission.admit_transport_frame_reused(raw,previous),
+            move |value, caller, admission| {
                 let app = app.clone();
-                async move { app.request_with_creation_liveness(value, caller).await }
+                async move { app.request_with_admitted_liveness(value, caller, admission).await }
             },
         )
         .await

@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.12.0
+# Contact Hub plugin API, version 1.13.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -123,6 +123,18 @@ reviewed profile. Dedicated codecs in `schemas/profile_update.json`,
 before generic projection. This source foundation activates no Native/Host/App/UI
 feature, actual mutation, proof or verified support count. See
 [ADR0073](adr/0073-original-own-profile-update.md).
+
+Version 1.13.0 adds the optional **reviewed original chat leave** subset to
+`chats.get` and `chats.leave`. Registry arithmetic remains127 plugin +3 host.
+Actual original initialize/plugin versions major1/minor>=13, registered methods,
+`chat.get:true` and exactly
+`chat.leave:{review_profile:1,delete:false,kinds:["basicGroup","supergroup","broadcast"]}`
+are required. Boolean capabilities keep their broad meaning; they grant no reviewed
+leave. `schemas/chat_leave.json`, `ch_protocol::chat_leave` and Python `chat_leave`
+validate syntax and scalar correlation, never runtime original ownership or human
+consent. This typed foundation does not activate a Native/Host/App/UI feature,
+raise verified support counts, perform a mutation or migrate the database. See
+[ADR0074](adr/0074-original-chat-leave.md).
 
 ## 1. Model and vocabulary
 
@@ -276,7 +288,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.12.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.13.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -1394,6 +1406,42 @@ whose capability is missing ⇒ `NOT_SUPPORTED`, nothing changed.
 **`chats.leave`** (`chat.leave`) — params: `account_id`, `chat_id`, `delete?: bool`
 (also delete the conversation locally on the platform). result: `{}`.
 
+#### API1.13 reviewed original leave subset
+
+The broad optional/null `delete` parameter above is unchanged. This optional
+profile accepts only explicit false and only original human self leave from a
+supported ordinary joined basic group, supergroup or broadcast. No implicit
+DeleteHistory, peer deletion, kick, redirect, retry or rejoin is permitted.
+
+Original closed getter params are exactly `{account_id,chat_id}`. Optional
+`conversation.ext.telegram.chat_leave` has EXACTLY six required fields:
+`{version:1,can_leave:boolean,kind,peer_label,proof_id,read_id}`. With true, kind
+is basicGroup/supergroup/broadcast, peer_label is safe nonblank literal text<=32KiB
+matching the ordinary title, proof_id is opaque64 lowercase hex and read_id is
+the original positive signed64 JSON-RPC ID. With false, those four fields are
+explicit null. Absence means unsupported. Ordinary Conversation omission/null
+semantics remain unchanged. Marked group/channel syntax and ordinary kind/title
+agreement are checked; actual exact original peer/self/membership authority must
+be retained independently by runtime consumers.
+
+Reviewed final params are closed and required:
+`{account_id,chat_id,delete:false,review:{proof_id,read_id}}`.
+The only reviewed success is closed
+`{chat_leave:{version:1,proof_id,read_id}}` with the exact consumed tuple. Bare
+Empty, matching updates or a later membership read cannot provide this ACK.
+All raw duplicates (including escaped aliases), extras, missing fields, coercions
+and bool/float IDs are refused before generic DTO/Value projection. Reviewed
+bodies<=128KiB and frames<=132KiB; original whitespace counts toward the cap.
+There is no new error detail: possible-write error/loss remains unknown and
+nonretryable unless a runtime can establish no dispatch before publication.
+Only genuine original sender/result/drain evidence may release actual work.
+
+Serializing these types, matching tuple scalars or observing a current peer
+never supplies original read/run/handler authority, human consent, consumed proof,
+pinned transport correlation or completion. Explicit UI review, original owner
+retention, combined budgets and actual sender drain remain runtime requirements.
+This subset does not delete local history/files or optimistically remove a chat.
+
 **`chats.set_auto_delete`** (`auto_delete`) — params: `account_id`, `chat_id`,
 `seconds: integer` (0 = off). result: `{}`.
 
@@ -2175,7 +2223,7 @@ conformance suite calls each one.
 | `chat.flags` | `chats.set_flags` | |
 | `chat.pin`, `chat.mute`, `chat.archive`, `chat.mark_unread` | the matching flag | |
 | `chat.clear` | `chats.clear_history` | `{revoke: false}` |
-| `chat.leave` | `chats.leave` | |
+| `chat.leave` | `chats.leave` | Optional API1.13 reviewed object: review_profile1, delete:false, exact ordered basicGroup/supergroup/broadcast kinds; literal true grants no reviewed subset. |
 | `auto_delete` | `chats.set_auto_delete` | `{choices: [0, 86400, 604800, 2678400]}` |
 | `chat.reorder_pinned` | `chats.reorder_pinned` | |
 | `folders` | `folders.list`, `folders.synced` | |

@@ -63,11 +63,12 @@
       "properties": {
         "account_id": { "$ref": "../common.json#/$defs/AccountId" },
         "chat_id": { "$ref": "../common.json#/$defs/Id" },
-        "delete": { "type": ["boolean", "null"] }
+        "delete": { "type": ["boolean", "null"] },
+        "review": { "anyOf": [{ "$ref": "../chat_leave.json#/$defs/ChatLeaveReview" }, { "type": "null" }] }
       },
       "additionalProperties": true
     },
-    "chats.leave.result": { "$ref": "../common.json#/$defs/Empty" },
+    "chats.leave.result": { "type": "object", "properties": { "chat_leave": { "anyOf": [{ "$ref": "../chat_leave.json#/$defs/ChatLeaveAck" }, { "type": "null" }] } }, "additionalProperties": true },
     "chats.set_auto_delete.params": {
       "type": "object",
       "required": ["account_id", "chat_id", "seconds"],

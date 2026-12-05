@@ -1,0 +1,111 @@
+"""Finite layer233 leave pins; only original raw receive bytes grant settlement."""
+import hashlib
+import inspect
+from datetime import datetime, timedelta
+from contact_hub_sdk import errors as rpc
+from telethon import functions, types as tl
+from telethon.tl.alltlobjects import tlobjects
+from . import raw_transport, group_create_wire as base, group_join_wire as joining
+from . import clear_history_wire as clear, own_profile_update_wire as own, profile_photo_wire as photo
+
+_EXTRA = {
+    tl.UpdateReadHistoryOutbox: ('peer', 'max_id', 'pts', 'pts_count'),
+    tl.UpdateReadHistoryInbox: ('peer', 'max_id', 'still_unread_count', 'pts', 'pts_count', 'folder_id', 'top_msg_id'),
+    tl.UpdateChannel: ('channel_id',),
+    tl.ChatBannedRights: ('until_date', 'view_messages', 'send_messages', 'send_media', 'send_stickers', 'send_gifs', 'send_games', 'send_inline', 'embed_links', 'send_polls', 'change_info', 'invite_users', 'pin_messages', 'manage_topics', 'send_photos', 'send_videos', 'send_roundvideos', 'send_audios', 'send_voices', 'send_docs', 'send_plain', 'edit_rank', 'send_reactions', 'manage_linked_peers'),
+    tl.ChatAdminRights: ('change_info', 'post_messages', 'edit_messages', 'delete_messages', 'ban_users', 'invite_users', 'pin_messages', 'add_admins', 'anonymous', 'manage_call', 'other', 'manage_topics', 'post_stories', 'edit_stories', 'delete_stories', 'manage_direct_messages', 'manage_ranks', 'manage_linked_peers', 'manage_welcome_messages'),
+    functions.messages.DeleteChatUserRequest: ('chat_id', 'user_id', 'revoke_history'),
+    functions.channels.LeaveChannelRequest: ('channel',),
+    tl.ChatParticipantAdmin: ('user_id', 'inviter_id', 'date', 'rank'),
+    tl.ChannelParticipantAdmin: ('user_id', 'promoted_by', 'date', 'admin_rights', 'can_edit', 'is_self', 'inviter_id', 'rank'),
+    tl.MessageActionChatDeleteUser: ('user_id',),
+}
+_PINS = (
+    (tl.UpdateReadHistoryOutbox, 0x2f2f21bf, 'from_reader', '07f8cbd652724a430dbda45524df68569574928c3d3d7b9d00680b7e87aa2b89'),
+    (tl.UpdateReadHistoryOutbox, 0x2f2f21bf, '_bytes', '7e6a3802db21eed1567e28170d4b9f8851c7359b16f048d265e9824a76129b34'),
+    (tl.UpdateReadHistoryInbox, 0x9e84bc99, 'from_reader', 'e6f45e7246b46573ea790872595db6b2927faa2669cde9cb86c4330e723dec2d'),
+    (tl.UpdateReadHistoryInbox, 0x9e84bc99, '_bytes', 'fbbd62653a29eb0095be53cfa249d2ec2b89fdd6ec8210949d85726ff3f210f0'),
+    (tl.UpdateChannel, 0x635b4c09, 'from_reader', 'ec8d1f2510980bc2e92a29e624ef34209837341aa8c7cd748f26d2d51757692e'),
+    (tl.UpdateChannel, 0x635b4c09, '_bytes', '361ef0151ff741a379f649e30e64e40e517278928e9b09c7218086f7eaefb401'),
+    (tl.ChatBannedRights, 0x9f120418, 'from_reader', 'e2bb4c98b68dbb47d23b270c0cdcd3cef39a475fd5be64fb2194905a998ed58e'),
+    (tl.ChatBannedRights, 0x9f120418, '_bytes', '9464eb5ee90d4211d07b9cff903e310e5e069afec6677a2d1548a5b6db0010d5'),
+    (tl.ChatAdminRights, 0x5fb224d5, 'from_reader', 'b89ed0afc8b581909a0adcd904e0f18df2acdd931da975d8980d6a54abd204d4'),
+    (tl.ChatAdminRights, 0x5fb224d5, '_bytes', '7a2d682e059406812971f87b1a9352ac4b74e52c0f7813de968b3c857fd93633'),
+    (functions.messages.DeleteChatUserRequest, 0xa2185cab, '_bytes', '35aa5843c32515486b1df8b1524e9b623d2629b316111673f5bf02b2769bce32'),
+    (functions.messages.DeleteChatUserRequest, 0xa2185cab, 'from_reader', '4481d1d46c2c8c3ae2926544580434f86bbd554da02e3dff4d43093562b7c4c4'),
+    (functions.channels.LeaveChannelRequest, 0xf836aa95, '_bytes', '6ad84a1225bcf414e6b9e4dc1b9e3a7db63dbd1b82884d1dc74856dad325e3a0'),
+    (functions.channels.LeaveChannelRequest, 0xf836aa95, 'from_reader', 'dbd3808b65bdae6817e04eb06d04a3714547f6aedc59f64e053e3ea7d750991c'),
+    (tl.ChatParticipantAdmin, 0x360d5d2, '_bytes', '0df9f58fbf27dee2b6f585d3d70367e0fb27592a93b43d59aa594ab57dd6ca0a'),
+    (tl.ChatParticipantAdmin, 0x360d5d2, 'from_reader', 'a28a8f7cb45c649e049e2122b3324be2139d0642d96c34e6c12231e1c71708e7'),
+    (tl.ChannelParticipantAdmin, 0x34c3bb53, '_bytes', 'a60c1b84fe52e2e6c6d9f9a3c530ff8e2b92ecc3bcdd09e3f13859700208dcbb'),
+    (tl.ChannelParticipantAdmin, 0x34c3bb53, 'from_reader', '416afcab4b7d836ccf88a5ee7e44df342f649cf3b262ef74ba4b9ddc74827693'),
+    (tl.MessageActionChatDeleteUser, 0xa43f30cc, '_bytes', 'e3c1f68d078698b9e543752200f31c6d1a4ade57929ef8fd3b56497db8155a1f'),
+    (tl.MessageActionChatDeleteUser, 0xa43f30cc, 'from_reader', 'dce59b00d229b922a80d8f592c998ea15ce3b864908a0ea8d980bdc641c6f4a7'),
+)
+_ALIASES = (
+    (tl, 'UpdateReadHistoryOutbox', tl.UpdateReadHistoryOutbox),
+    (tl, 'UpdateReadHistoryInbox', tl.UpdateReadHistoryInbox),
+    (tl, 'UpdateChannel', tl.UpdateChannel),
+    (tl, 'ChatBannedRights', tl.ChatBannedRights),
+    (tl, 'ChatAdminRights', tl.ChatAdminRights),
+    (functions.messages, 'DeleteChatUserRequest', functions.messages.DeleteChatUserRequest),
+    (functions.channels, 'LeaveChannelRequest', functions.channels.LeaveChannelRequest),
+    (tl, 'ChatParticipantAdmin', tl.ChatParticipantAdmin),
+    (tl, 'ChannelParticipantAdmin', tl.ChannelParticipantAdmin),
+    (tl, 'MessageActionChatDeleteUser', tl.MessageActionChatDeleteUser),
+)
+_FLAGS = {
+    tl.UpdateReadHistoryOutbox: (),
+    tl.UpdateReadHistoryInbox: (),
+    tl.UpdateChannel: (),
+    tl.ChatBannedRights: (),
+    tl.ChatAdminRights: (),
+    functions.messages.DeleteChatUserRequest: (),
+    functions.channels.LeaveChannelRequest: (),
+    tl.ChatParticipantAdmin: (),
+    tl.ChannelParticipantAdmin: (),
+    tl.MessageActionChatDeleteUser: (),
+}
+def _fn(value): return getattr(value,"__func__",value)
+_IMPLEMENTATIONS = tuple((cls,cid,name,_fn(getattr(cls,name)),_fn(getattr(cls,name)).__code__) for cls,cid,name,_ in _PINS)
+try:
+    _SOURCES_VALID = all(hashlib.sha256(inspect.getsource(getattr(cls,name)).encode()).hexdigest()==sha for cls,cid,name,sha in _PINS)
+except (OSError,TypeError,AttributeError):
+    _SOURCES_VALID = False
+
+def pinned():
+    return (base.pinned() and joining.pinned() and clear.pinned() and own.pinned() and _SOURCES_VALID
+        and all(getattr(ns,name,None) is cls for ns,name,cls in _ALIASES)
+        and all(cls.CONSTRUCTOR_ID==cid and tlobjects.get(cid) is cls and _fn(getattr(cls,name)) is fn and fn.__code__ is code
+            for cls,cid,name,fn,code in _IMPLEMENTATIONS))
+
+def fail(): return rpc.Unavailable("The original leave response is unsupported.")
+
+def validate(value):
+    shapes={**base._SHAPES,**joining._SHAPES,**clear._SHAPES,
+        **{c:tuple(k for k,_ in v) for c,v in photo._FIELDS.items()},**own._EXTRA,**_EXTRA}
+    todo=[(value,0)]; nodes=0
+    while todo:
+        item,depth=todo.pop();nodes+=1
+        if nodes>16384 or depth>16:raise fail()
+        if item is None or type(item) is bool:continue
+        if type(item) is int:
+            if not -(2**63)<=item<2**63:raise fail()
+        elif type(item) is str:
+            if len(item.encode("utf-8"))>32768 or "\0" in item:raise fail()
+        elif type(item) is bytes:
+            if len(item)>512*1024:raise fail()
+        elif type(item) is datetime:
+            if item.utcoffset()!=timedelta(0) or item.microsecond or not -(2**31)<=item.timestamp()<2**31:raise fail()
+        elif type(item) is list:
+            if len(item)>256:raise fail()
+            todo.extend((v,depth+1) for v in item)
+        else:
+            cls=type(item);fields=shapes.get(cls)
+            if fields is None or set(vars(item))!=set(fields) or tlobjects.get(getattr(cls,"CONSTRUCTOR_ID",None)) is not cls:raise fail()
+            for k in {**joining._FLAGS,**own._BOOLS,**_FLAGS}.get(cls,()):
+                flag=getattr(item,k)
+                if type(flag) is not bool and not (cls is tl.PeerNotifySettings and flag is None):raise fail()
+            if cls is tl.User:photo.validate(item)
+            todo.extend((getattr(item,k),depth+1) for k in fields)
+    return value

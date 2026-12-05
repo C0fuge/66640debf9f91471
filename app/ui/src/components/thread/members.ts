@@ -59,15 +59,17 @@ export function memberPages(client: CoreClient, thread: ThreadKey) {
 }
 export function watchMembers(client: CoreClient, thread: ThreadKey, session: ReturnType<typeof memberPages>,
   changed:()=>void, available:()=>boolean) {
-  let disposed=false,watching=false,failed=false,unsubscribe:(()=>void)|undefined;
+  let ownNotice=0,disposed=false,watching=false,failed=false,unsubscribe:(()=>void)|undefined;
   async function read(reset:boolean){
-    if(disposed||!watching||!available())return;
-    const pending=session.read(reset);changed();await pending;if(!disposed)changed();
+    if(disposed||!watching||!available()||session.snapshot().busy)return;
+    ownNotice=1;const pending=session.read(reset);changed();try{await pending;}finally{ownNotice=0;if(!disposed)changed();}
   }
   void(async()=>{
     try {
       const stop=await client.subscribe(change=>{
-        if(!disposed&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="account"&&change.accountId===thread.accountId)){
+        const exact=change.kind==="chatInvalidated"&&change.accountId===thread.accountId&&change.chatId===thread.chatId;
+        if(!disposed&&exact&&session.snapshot().busy&&ownNotice>0){--ownNotice;return;}
+        if(!disposed&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="account"&&change.accountId===thread.accountId||exact)){
           session.invalidate();changed();
         }
       });

@@ -184,6 +184,7 @@ impl PluginBuilder {
         F: Fn(Call<P>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<R, PluginError>> + Send + 'static,
     {
+        let leave_final = name == "chats.leave";
         let own_final = name == "profile.update";
         let own_read = name == "profile.get";
         let clear_final = name == "chats.clear_history";
@@ -199,6 +200,10 @@ impl PluginBuilder {
                     None
                 };
                 let own_review = if own_final {call.params.get("review").cloned()} else {None};
+                let leave_review = if leave_final {call.params.get("review").cloned()} else {None};
+                if leave_review.is_some() && let Err(e) = ch_protocol::chat_leave::decode_profile_params(&call.params.to_string()) {
+                    return Box::pin(std::future::ready(Err(params_error(&e))));
+                }
                 let original_read_id = call.id.clone();
                 match call.try_map(|v| serde_json::from_value::<P>(v)) {
                     Err(e) => Box::pin(std::future::ready(Err(params_error(&e)))),
@@ -227,11 +232,24 @@ impl PluginBuilder {
                                         return Err(error::internal("own profile metadata read ID mismatch"));
                                 }
                                 serde_json::from_str(&raw).map_err(|_| error::internal("invalid own profile result"))
+                            } else if leave_final {
+                                let raw=serde_json::to_string(&result).map_err(|_|error::internal("invalid leave result"))?;
+                                if raw=="null" && leave_review.is_none() {return result_object(result);}
+                                if let Some(review)=leave_review {
+                                    let value=ch_protocol::chat_leave::decode_profile_result(&raw).map_err(|_|error::internal("invalid reviewed leave result"))?;
+                                    let ack=value.chat_leave;
+                                    if serde_json::json!({"proof_id":ack.proof_id,"read_id":ack.read_id})!=review {return Err(error::internal("original leave tuple mismatch"));}
+                                } else {ch_protocol::chat_leave::validate_optional_result(&raw).map_err(|_|error::internal("invalid optional leave ACK"))?;}
+                                serde_json::from_str(&raw).map_err(|_|error::internal("invalid leave result"))
                             } else if clear_read || clear_final {
                                 let raw = serde_json::to_string(&result)
                                     .map_err(|_| error::internal("invalid clear result"))?;
                                 if raw == "null" && original_review.is_none() {
                                     return result_object(result);
+                                }
+                                if clear_read && let Some(metadata)=ch_protocol::chat_leave::decode_read_result_metadata(&raw).map_err(|_|error::internal("invalid leave metadata"))?
+                                    && metadata.can_leave && !matches!(&original_read_id,ch_protocol::RequestId::Number(n) if Some(*n)==metadata.read_id) {
+                                    return Err(error::internal("leave metadata read ID mismatch"));
                                 }
                                 if let Some(review) = original_review {
                                     let result =
@@ -550,6 +568,10 @@ impl Ctx {
         initialized: &mut bool,
         done: &mut Option<oneshot::Sender<()>>,
     ) {
+        if let Err(failure) = crate::transport::check_chat_leave_frame(frame) {
+            self.reply(failure.id, Err(failure.error));
+            return;
+        }
         if let Err(failure) = crate::transport::check_profile_update_frame(frame) {
             self.reply(failure.id, Err(failure.error));
             return;
@@ -1584,6 +1606,83 @@ mod profile_update_wire_tests {
             let (tx,_rx)=mpsc::unbounded_channel();let host=Host(Arc::new(Shared::new(tx,Default::default())));
             let call=Call {params:json!({"account_id":"synthetic"}),id:RequestId::Number(41),method:"profile.get".into(),host,account:None,token:CancellationToken::new(),reset:Arc::new(Notify::new())};
             assert_eq!(builder.handlers["profile.get"](call).await.is_ok(),index==0,"metadata fixture {index}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod chat_leave_wire_tests {
+    use super::*;
+    use serde_json::json;
+    fn params()->Value {json!({"account_id":"synthetic","chat_id":"-7","delete":false,"review":{"proof_id":"a".repeat(64),"read_id":41}})}
+    #[test]
+    fn reviewed_leave_admission_precedes_generic_collapse_and_preserves_legacy() {
+        let raw=json!({"jsonrpc":"2.0","id":42,"method":"chats.leave","params":params()}).to_string();
+        assert!(crate::transport::check_chat_leave_frame(raw.as_bytes()).is_ok());
+        for bad in [raw.replace("\"params\":","\"params\":{},\"params\":"),raw.replace("\"review\":","\"review\":null,\"review\":"),raw.replace("\"read_id\":41","\"read_id\":4.1e1"),raw.replace("\"delete\":false","\"delete\":true")] {
+            assert_ne!(bad,raw);assert!(crate::transport::check_chat_leave_frame(bad.as_bytes()).is_err());
+        }
+        assert!(crate::transport::check_chat_leave_frame(br#"{"jsonrpc":"2.0","id":"legacy","method":"chats.leave","params":{"account_id":"a","chat_id":"-7","delete":null,"future":1,"future":2}}"#).is_ok());
+    }
+    #[tokio::test]
+    async fn actual_leave_handler_validates_original_ack_before_value_and_generic_empty() {
+        let ack=json!({"chat_leave":{"version":1,"proof_id":"a".repeat(64),"read_id":41}}).to_string();
+        for (index,body) in [ack.clone(),"{}".into(),json!({"chat_leave":null}).to_string(),ack.replace("\"read_id\":41","\"read_id\":42"),ack.replace("\"chat_leave\":","\"chat_leave\":null,\"chat_leave\":")].into_iter().enumerate() {
+            if index!=0 {assert_ne!(body,ack,"invalid ACK fixture {index} must differ");}
+            let builder=PluginBuilder::new().method("chats.leave",move|_:Call<Value>|{let raw=serde_json::value::RawValue::from_string(body.clone()).unwrap();async move {Ok(raw)}});
+            let (tx,_rx)=mpsc::unbounded_channel();let host=Host(Arc::new(Shared::new(tx,Default::default())));
+            let call=Call {params:params(),id:RequestId::Number(42),method:"chats.leave".into(),host,account:None,token:CancellationToken::new(),reset:Arc::new(Notify::new())};
+            assert_eq!(builder.handlers["chats.leave"](call).await.is_ok(),index==0,"ACK fixture {index}");
+        }
+    }
+    #[tokio::test]
+    async fn actual_unreviewed_handler_preserves_typed_empty_and_raw_null_for_all_delete_forms() {
+        fn call(params:Value)->Call<Value> {
+            let (tx,_rx)=mpsc::unbounded_channel();
+            let host=Host(Arc::new(Shared::new(tx,Default::default())));
+            Call {params,id:RequestId::Number(42),method:"chats.leave".into(),host,account:None,
+                token:CancellationToken::new(),reset:Arc::new(Notify::new())}
+        }
+        for delete in [None,Some(Value::Null),Some(json!(false)),Some(json!(true))] {
+            let mut params=json!({"account_id":"synthetic","chat_id":"-7"});
+            if let Some(value)=delete {params["delete"]=value;}
+            let typed=PluginBuilder::new().method("chats.leave",|_:Call<Value>|async {
+                Ok(ch_protocol::methods::ChatsLeaveResult::default())
+            });
+            assert_eq!(typed.handlers["chats.leave"](call(params.clone())).await.unwrap(),json!({}));
+            for (body,expected) in [
+                ("{}",Some(json!({}))),
+                (r#"{"chat_leave":null}"#,Some(json!({"chat_leave":null}))),
+                (r#"{"chat_leave":{}}"#,None),
+                (r#"{"chat_leave":null,"chat_leave":null}"#,None),
+                (r#"{"chat_leave":null,"chat_\u006ceave":null}"#,None),
+            ] {
+                let raw=PluginBuilder::new().method("chats.leave",move|_:Call<Value>| {
+                    let value=serde_json::value::RawValue::from_string(body.into()).unwrap();
+                    async move {Ok(value)}
+                });
+                let result=raw.handlers["chats.leave"](call(params.clone())).await;
+                if let Some(expected)=expected {assert_eq!(result.unwrap(),expected,"{body}");}
+                else {assert!(result.is_err(),"nonnull malformed or duplicate optional ACK: {body}");}
+            }
+        }
+    }
+    #[tokio::test]
+    async fn actual_read_handler_validates_required_nulls_title_kind_and_original_read_id() {
+        let off=json!({"version":1,"can_leave":false,"kind":null,"peer_label":null,"proof_id":null,"read_id":null});
+        let on=json!({"version":1,"can_leave":true,"kind":"basicGroup","peer_label":"Synthetic","proof_id":"a".repeat(64),"read_id":41});
+        let body=|meta:Value|json!({"conversation":{"id":"-7","kind":"group","title":"Synthetic","ext":{"telegram":{"chat_leave":meta}}}});
+        let good=body(off.clone());let active=body(on.clone());
+        let mut missing=good.clone();assert!(missing["conversation"]["ext"]["telegram"]["chat_leave"].as_object_mut().unwrap().remove("kind").is_some());
+        let mut wrong_id=on;wrong_id["read_id"]=json!(42);
+        let mut wrong_title=active.clone();wrong_title["conversation"]["title"]=json!("Other");
+        let mut wrong_kind=active.clone();wrong_kind["conversation"]["kind"]=json!("channel");
+        for (index,body) in [good.to_string(),active.to_string(),missing.to_string(),body(wrong_id).to_string(),wrong_title.to_string(),wrong_kind.to_string(),good.to_string().replace("\"chat_leave\":","\"chat_leave\":null,\"chat_leave\":")].into_iter().enumerate() {
+            if index>=2 {assert_ne!(body,good.to_string(),"invalid read fixture {index} must differ");assert_ne!(body,active.to_string());}
+            let builder=PluginBuilder::new().method("chats.get",move|_:Call<Value>|{let raw=serde_json::value::RawValue::from_string(body.clone()).unwrap();async move {Ok(raw)}});
+            let (tx,_rx)=mpsc::unbounded_channel();let host=Host(Arc::new(Shared::new(tx,Default::default())));
+            let call=Call {params:json!({"account_id":"synthetic","chat_id":"-7"}),id:RequestId::Number(41),method:"chats.get".into(),host,account:None,token:CancellationToken::new(),reset:Arc::new(Notify::new())};
+            assert_eq!(builder.handlers["chats.get"](call).await.is_ok(),index<2,"read fixture {index}");
         }
     }
 }

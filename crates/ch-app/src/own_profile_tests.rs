@@ -874,10 +874,10 @@ async fn production_socket_all_five_closed_ops_and_tauri_raw_seam_keep_lost_fina
             ws,
             events,
             running,
-            move |raw| admission.admit_transport_frame(raw),
-            move |request, caller| {
+            move |raw,previous| admission.admit_transport_frame_reused(raw,previous),
+            move |request, caller, admission| {
                 let app = original.clone();
-                async move { app.request_with_creation_liveness(request, caller).await }
+                async move { app.request_with_admitted_liveness(request, caller, admission).await }
             },
         )
         .await

@@ -44,6 +44,7 @@ impl HostHandle {
         app_deadline: Instant,
     ) -> Result<ProfilePhotoRead, HostError> {
         let deadline = app_deadline.min(Instant::now() + Duration::from_secs(60));
+        self.invalidate_chat_leave_authority(&origin.storage().owner().plugin_id, origin.account_id());
         // This wraps, rather than replaces, the SAME actual consumer guard.
         // Command, retained record, real writer and returned read share it, so
         // account removal cannot use logical account.stop as reader closure.

@@ -65,6 +65,9 @@ pub(super) mod profile_photos;
 #[cfg(target_os="linux")]
 #[path="own_profile.rs"]
 pub(super) mod own_profile;
+#[cfg(target_os="linux")]
+#[path="chat_leave.rs"]
+pub(super) mod chat_leave;
 #[path="photo_raw.rs"]
 mod photo_raw;
 
@@ -132,6 +135,10 @@ pub(crate) struct Registry {
     pub(super) own_profile_admissions:clear_history::Admissions,
     #[cfg(target_os="linux")]
     pub(super) clear_admissions: clear_history::Admissions,
+    #[cfg(target_os="linux")]
+    pub(super) leave_admissions: clear_history::Admissions,
+    #[cfg(target_os="linux")]
+    leave_epochs: profile_photos::Epochs,
     pub plugins: Mutex<BTreeMap<String, PluginEntry>>,
     pub changes: broadcast::Sender<StateChange>,
     #[cfg(target_os = "linux")]
@@ -143,6 +150,10 @@ impl Registry {
         Self {
             #[cfg(target_os="linux")]
             clear_admissions: clear_history::Admissions::default(),
+            #[cfg(target_os="linux")]
+            leave_admissions: clear_history::Admissions::default(),
+            #[cfg(target_os="linux")]
+            leave_epochs: profile_photos::Epochs::default(),
             #[cfg(target_os="linux")]
             profile_photo_epochs:profile_photos::Epochs::default(),
             #[cfg(target_os="linux")]
@@ -185,7 +196,7 @@ impl Registry {
                 return;
             };
             #[cfg(target_os="linux")]
-            if !profile_photos::same_negotiation(&e.state,&state) {self.profile_photo_epochs.invalidate(plugin_id,None);self.own_profile_epochs.invalidate(plugin_id,None);self.own_profile_admissions.invalidate(plugin_id,None);}
+            if !profile_photos::same_negotiation(&e.state,&state) {self.profile_photo_epochs.invalidate(plugin_id,None);self.own_profile_epochs.invalidate(plugin_id,None);self.own_profile_admissions.invalidate(plugin_id,None);self.leave_admissions.invalidate(plugin_id,None);self.leave_epochs.invalidate(plugin_id,None);}
             if e.state == state {
                 return;
             }
@@ -260,7 +271,7 @@ impl Registry {
             { origin = rec.logical_origin().cloned(); }
             f(rec);
             #[cfg(target_os="linux")]
-            if profile_photos::identity_changed(&before,&rec.info) {self.profile_photo_epochs.invalidate(plugin_id,Some(account_id));self.own_profile_epochs.invalidate(plugin_id,Some(account_id));self.own_profile_admissions.invalidate(plugin_id,Some(account_id));}
+            if profile_photos::identity_changed(&before,&rec.info) {self.profile_photo_epochs.invalidate(plugin_id,Some(account_id));self.own_profile_epochs.invalidate(plugin_id,Some(account_id));self.own_profile_admissions.invalidate(plugin_id,Some(account_id));self.leave_admissions.invalidate(plugin_id,Some(account_id));self.leave_epochs.invalidate(plugin_id,Some(account_id));}
             if !rec.info.wanted || rec.info.phase != AccountPhase::Running {
                 rec.revoke_run();
             } else if e.state.is_running()
@@ -292,7 +303,7 @@ impl Registry {
             let photo_before=record.info.clone();
             change(record);
             #[cfg(target_os="linux")]
-            if profile_photos::identity_changed(&photo_before,&record.info) {self.profile_photo_epochs.invalidate(plugin,Some(account));self.own_profile_epochs.invalidate(plugin,Some(account));self.own_profile_admissions.invalidate(plugin,Some(account));}
+            if profile_photos::identity_changed(&photo_before,&record.info) {self.profile_photo_epochs.invalidate(plugin,Some(account));self.own_profile_epochs.invalidate(plugin,Some(account));self.own_profile_admissions.invalidate(plugin,Some(account));self.leave_admissions.invalidate(plugin,Some(account));self.leave_epochs.invalidate(plugin,Some(account));}
             if !record.info.wanted || record.info.phase != AccountPhase::Running { record.revoke_run(); }
             else if running && record.run.is_none() { record.run = Some(CancellationToken::new()); }
             record.info.clone()
@@ -377,7 +388,7 @@ impl Registry {
             let photo_before=record.info.clone();
             change(record);
             #[cfg(target_os="linux")]
-            if profile_photos::identity_changed(&photo_before,&record.info) {self.profile_photo_epochs.invalidate(plugin,Some(account));self.own_profile_epochs.invalidate(plugin,Some(account));self.own_profile_admissions.invalidate(plugin,Some(account));}
+            if profile_photos::identity_changed(&photo_before,&record.info) {self.profile_photo_epochs.invalidate(plugin,Some(account));self.own_profile_epochs.invalidate(plugin,Some(account));self.own_profile_admissions.invalidate(plugin,Some(account));self.leave_admissions.invalidate(plugin,Some(account));self.leave_epochs.invalidate(plugin,Some(account));}
             if !record.info.wanted || record.info.phase != AccountPhase::Running { record.revoke_run(); }
             else if running && record.run.is_none() { record.run = Some(CancellationToken::new()); }
             (record.info.clone(), live)
@@ -474,6 +485,8 @@ pub(crate) enum Command {
     ProfilePhotos(Box<profile_photos::Call>),
     #[cfg(target_os="linux")]
     OwnProfile(Box<own_profile::Call>),
+    #[cfg(target_os="linux")]
+    ChatLeave(Box<chat_leave::Call>),
     #[cfg(target_os = "linux")]
     SourceProducer { account:String, reply:oneshot::Sender<Result<super::NativeProducer,HostError>> },
     #[cfg(target_os="linux")]
@@ -531,6 +544,8 @@ enum PendingKind {
     #[cfg(target_os="linux")]
     OwnProfile(Arc<own_profile::Record>),
     #[cfg(target_os="linux")]
+    ChatLeave(Arc<chat_leave::Record>),
+    #[cfg(target_os="linux")]
     OrdinarySend(Arc<ordinary_send::Record>),
     #[cfg(target_os="linux")]
     ManagedFile(Box<crate::outbox::ManagedCompletion>),
@@ -583,6 +598,12 @@ enum Out {
 static NEXT_REQUEST_ID: AtomicI64 = AtomicI64::new(1);
 
 struct Conn {
+    #[cfg(target_os="linux")]
+    leave_work:Mutex<HashMap<i64,Arc<chat_leave::Record>>>,
+    #[cfg(target_os="linux")]
+    leave_read_ids:Mutex<HashMap<i64,std::sync::Weak<chat_leave::ReadLineage>>>,
+    #[cfg(target_os="linux")]
+    leave_support_raw:AtomicBool,
     #[cfg(target_os="linux")]
     own_profile_work:Mutex<HashMap<i64,Arc<own_profile::Record>>>,
     #[cfg(target_os="linux")]
@@ -639,6 +660,10 @@ struct Conn {
 }
 
 impl Conn {
+    #[cfg(target_os="linux")]
+    fn leaves(&self)->std::sync::MutexGuard<'_,HashMap<i64,Arc<chat_leave::Record>>> {self.leave_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
+    #[cfg(target_os="linux")]
+    fn leave_reads(&self)->std::sync::MutexGuard<'_,HashMap<i64,std::sync::Weak<chat_leave::ReadLineage>>> {self.leave_read_ids.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
     #[cfg(target_os="linux")]
     fn own_profiles(&self)->std::sync::MutexGuard<'_,HashMap<i64,Arc<own_profile::Record>>> {self.own_profile_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
     #[cfg(target_os="linux")]
@@ -844,6 +869,8 @@ impl Conn {
             if let PendingKind::ProfilePhotos(record)=&p.kind {record.retain();}
             #[cfg(target_os="linux")]
             if let PendingKind::OwnProfile(record)=&p.kind {record.retain();}
+            #[cfg(target_os="linux")]
+            if let PendingKind::ChatLeave(record)=&p.kind {record.retain();}
             #[cfg(target_os="linux")]
             if let PendingKind::OrdinarySend(record)=&p.kind {record.retain();}
             #[cfg(target_os="linux")]
@@ -1103,6 +1130,8 @@ impl Supervisor {
                         #[cfg(target_os="linux")]
                         Command::OwnProfile(call)=>{call.cancel.cancel();let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
+                        Command::ChatLeave(call)=>{call.cancel.cancel();let _=call.reply.send(Err(self.not_running()));},
+                        #[cfg(target_os="linux")]
                         Command::Creation(call)=>{let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
                         Command::Join(call)=>{let _=call.reply.send(Err(self.not_running()));},
@@ -1235,6 +1264,12 @@ impl Supervisor {
             self.config.stderr_lines_per_sec,
         ));
         let conn = Arc::new(Conn {
+            #[cfg(target_os="linux")]
+            leave_work:Mutex::default(),
+            #[cfg(target_os="linux")]
+            leave_read_ids:Mutex::default(),
+            #[cfg(target_os="linux")]
+            leave_support_raw:AtomicBool::new(false),
             #[cfg(target_os="linux")]
             own_profile_work:Mutex::default(),
             #[cfg(target_os="linux")]
@@ -1376,6 +1411,8 @@ impl Supervisor {
                         #[cfg(target_os="linux")]
                         Some(Command::OwnProfile(call))=>{call.cancel.cancel();let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
+                        Some(Command::ChatLeave(call))=>{call.cancel.cancel();let _=call.reply.send(Err(self.not_running()));},
+                        #[cfg(target_os="linux")]
                         Some(Command::Creation(call))=>{let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
                         Some(Command::Join(call))=>{let _=call.reply.send(Err(self.not_running()));},
@@ -1503,6 +1540,8 @@ impl Supervisor {
                     #[cfg(target_os="linux")]
                     Some(Command::OwnProfile(call))=>{own_profile::publish(self,&conn,*call);},
                     #[cfg(target_os="linux")]
+                    Some(Command::ChatLeave(call))=>{chat_leave::publish(self,&conn,*call);},
+                    #[cfg(target_os="linux")]
                     Some(Command::SourceProducer {account,reply}) => {
                         let captured=(|| {
                             let origin=conn.origins.as_ref()?.freeze(&account)?;
@@ -1628,7 +1667,15 @@ impl Supervisor {
                 .map(|(id, _)| *id)
                 .collect();
             ids.into_iter()
-                .filter_map(|id| g.remove(&id).map(|p| (id, p)))
+                .filter_map(|id| {
+                    // A leave response may reach the reader immediately after
+                    // removal. Mark original retention while Pending still pins
+                    // this exact record, so genuine late drain cannot fall into
+                    // an unowned gap between removal and timeout dispatch.
+                    #[cfg(target_os="linux")]
+                    if let Some(Pending {kind:PendingKind::ChatLeave(record),..})=g.get(&id) {record.retain();}
+                    g.remove(&id).map(|p| (id, p))
+                })
                 .collect()
         };
         let mut fatal = None;
@@ -1643,6 +1690,8 @@ impl Supervisor {
                 PendingKind::ProfilePhotos(record)=>{record.retain();conn.send_cancel(id);let _=p.reply.send(Err(timeout_error(p.method)));},
                 #[cfg(target_os="linux")]
                 PendingKind::OwnProfile(record)=>{record.retain();conn.send_cancel(id);let _=p.reply.send(Err(timeout_error(p.method)));},
+                #[cfg(target_os="linux")]
+                PendingKind::ChatLeave(record)=>{record.cancel_if_active();let _=p.reply.send(Err(timeout_error(p.method)));},
                 #[cfg(target_os="linux")]
                 PendingKind::ClearHistory(record)=>{
                     record.retain();conn.send_cancel(id);
@@ -2186,6 +2235,8 @@ impl Process {
         #[cfg(target_os="linux")]
         if self.child.try_wait().ok().flatten().is_some() {
             self.conn.ordinary_sends().clear();
+            let leaves:Vec<_>=self.conn.leaves().values().cloned().collect();
+            for record in leaves {record.process_exited();}
             let own:Vec<_>=self.conn.own_profiles().values().cloned().collect();
             for record in own {record.process_exited();}
             let photos:Vec<_>=self.conn.profile_photos().values().cloned().collect();
@@ -2319,7 +2370,9 @@ async fn reader_loop(
             clear_history::observe_initialize(&conn,raw);
             profile_photos::observe_initialize(&conn,raw);
             own_profile::observe_initialize(&conn,raw);
+            chat_leave::observe_initialize(&conn,raw);
             let managed_collision=profile_photos::observe_managed_collisions(&conn,raw);
+            let left=chat_leave::observe_response(&conn,raw);
             let own_profile=own_profile::observe_response(&conn,raw);
             let profile_photo=profile_photos::observe_response(&conn,raw);
             let ordinary=ordinary_send::observe_response(&conn,raw);
@@ -2341,7 +2394,7 @@ async fn reader_loop(
                     }
                 }
             }
-            if managed_collision || own_profile || profile_photo || joined || created || cleared || ordinary || photo_collision {
+            if left || managed_collision || own_profile || profile_photo || joined || created || cleared || ordinary || photo_collision {
                 if let Some(Frame::Invalid {id:Some(RequestId::Number(id)),..})=photo {
                     conn.pending().remove(&id);
                     if let Some(record)=conn.photos().get(&id).cloned() {record.cancel();conn.send_cancel(id);}
@@ -2372,7 +2425,7 @@ async fn reader_loop(
             }
             Frame::Envelope(Envelope::Success(s)) => {
                 #[cfg(target_os="linux")]
-                let s={let mut s=s;clear_history::strip_metadata(&mut s.result);own_profile::strip_metadata(&mut s.result);s};
+                let s={let mut s=s;chat_leave::strip_metadata(&mut s.result);clear_history::strip_metadata(&mut s.result);own_profile::strip_metadata(&mut s.result);s};
                 let id = s.id.clone();
                 resolve(&conn, &registry, id, Ok(s.result));
             }
@@ -2387,7 +2440,7 @@ async fn reader_loop(
                 let n = {
                     let mut n = n;
                     if let Some(params) = n.params.as_mut() {
-                        clear_history::strip_metadata(params);own_profile::strip_metadata(params);
+                        chat_leave::strip_metadata(params);clear_history::strip_metadata(params);own_profile::strip_metadata(params);
                     }
                     n
                 };
@@ -2401,7 +2454,7 @@ async fn reader_loop(
                 let r = {
                     let mut r = r;
                     if let Some(params) = r.params.as_mut() {
-                        clear_history::strip_metadata(params);own_profile::strip_metadata(params);
+                        chat_leave::strip_metadata(params);clear_history::strip_metadata(params);own_profile::strip_metadata(params);
                     }
                     r
                 };
@@ -2500,6 +2553,7 @@ fn resolve(
         PendingKind::ClearHistory(record)=>record.retain(),
         PendingKind::ProfilePhotos(record)=>record.retain(),
         PendingKind::OwnProfile(record)=>record.retain(),
+        PendingKind::ChatLeave(record)=>record.retain(),
         _=>{},
     }
     let _ = p.reply.send(result);
@@ -2655,7 +2709,7 @@ async fn handle_incoming(
                 {
                     // §4.6: each transfer.progress for a request resets its timeout.
                     #[cfg(target_os="linux")]
-                    if !matches!(p.kind,PendingKind::Photo(_)|PendingKind::Creation(_)|PendingKind::Join(_)|PendingKind::ClearHistory(_)|PendingKind::ProfilePhotos(_)|PendingKind::OwnProfile(_)) {p.deadline=Instant::now()+p.timeout;}
+                    if !matches!(p.kind,PendingKind::Photo(_)|PendingKind::Creation(_)|PendingKind::Join(_)|PendingKind::ClearHistory(_)|PendingKind::ProfilePhotos(_)|PendingKind::OwnProfile(_)|PendingKind::ChatLeave(_)) {p.deadline=Instant::now()+p.timeout;}
                     #[cfg(not(target_os="linux"))]
                     {p.deadline=Instant::now()+p.timeout;}
                 }

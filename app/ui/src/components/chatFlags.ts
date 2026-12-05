@@ -1,3 +1,4 @@
+import { groupActionLedger } from "./groups/groupActionLedger";
 import { chatSettingsWork } from "./chatSettingsWork";
 import type { AccountSummary, ChatFlag, ChatFlagContext, CoreClient, PluginSummary, ThreadKey } from "../core";
 
@@ -46,7 +47,7 @@ const ledgers = new WeakMap<CoreClient, Ledger>();
 export function flagSession(client: CoreClient, pluginId: string, thread: ThreadKey, permissions: () => ReturnType<typeof flagPermissions>) {
   const shared = ledgers.get(client) ?? { attempts: new Map<string, Attempt>(), listeners: new Set<() => void>() };
   ledgers.set(client, shared);
-  const work=chatSettingsWork(client);
+  const work=chatSettingsWork(client),groups=groupActionLedger(client);
   const ledger = shared.attempts;
   const notify = () => shared.listeners.forEach(listener => listener());
   const key = (flag: Setting) => JSON.stringify([pluginId, thread.accountId, thread.chatId, flag]);
@@ -55,7 +56,7 @@ export function flagSession(client: CoreClient, pluginId: string, thread: Thread
   let context: ChatFlagContext | null = null;
   let reading = false;
   let message = "";
-  const busy = () => reading || pending() || work.busy(thread.accountId);
+  const busy = () => reading || pending() || work.busy(thread.accountId) || groups.receipts.some(receipt=>receipt.field==="chatLeave"&&receipt.thread.accountId===thread.accountId&&receipt.phase==="pending");
   const observed = (field: Setting, result: ChatFlagContext) => field === "muted" ? result.muteState !== "unknown" : result[field] !== null;
   async function submit(field: Setting, send: (proof: { sessionId: string; contextToken: string }) => Promise<null>) {
     if (busy() || !permissions()[field] || !context?.contextToken || !observed(field, context) ||
@@ -85,8 +86,8 @@ export function flagSession(client: CoreClient, pluginId: string, thread: Thread
     } finally { notify(); }
   }
   return {
-    subscribe(listener: () => void) { shared.listeners.add(listener); const stop=work.subscribe(id=>{if(id===thread.accountId)listener();}); return () => { shared.listeners.delete(listener);stop(); }; },
-    state: () => ({ context, busy: busy(), message, capacityBlocked: ledger.size >= maxAttempts }),
+    subscribe(listener: () => void) { shared.listeners.add(listener);groups.listeners.add(listener); const stop=work.subscribe(id=>{if(id===thread.accountId)listener();}); return () => { shared.listeners.delete(listener);groups.listeners.delete(listener);stop(); }; },
+    state: () => ({ context, reading, busy: busy(), message, capacityBlocked: ledger.size >= maxAttempts }),
     attempt: (flag: Setting) => ledger.get(key(flag))?.state,
     invalidate() { generation++; context = null; reading = false; message = ""; },
     async refresh() {

@@ -55,6 +55,8 @@ pub use supervisor::profile_photos::{ProfilePhotoOrigin,ProfilePhotoRead,Profile
 #[cfg(target_os="linux")]
 pub use supervisor::photo::{PhotoOrigin,PhotoReview,PhotoWorkOwner};
 #[cfg(target_os="linux")]
+pub use supervisor::chat_leave::{ChatLeaveOrigin,ChatLeaveReview,ChatLeaveAck,ChatLeaveWorkOwner};
+#[cfg(target_os="linux")]
 pub use supervisor::clear_history::{ClearHistoryOrigin,ClearHistoryReview,ClearHistoryAck,ClearHistoryWorkOwner};
 #[cfg(target_os="linux")]
 pub use supervisor::join::{JoinOrigin,JoinReview,JoinOutcome,JoinAck,SettledJoinRefusal,JoinWorkOwner,JoinedGroupObservation};

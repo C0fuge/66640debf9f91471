@@ -323,7 +323,7 @@ fn original_envelope_ids_nested_duplicates_and_body_bounds() {
 }
 #[test]
 fn api110_arithmetic_and_literal_bool_without_changing_old_flags() {
-    assert_eq!(API_VERSION, "1.12.0");
+    assert_eq!(API_VERSION, "1.13.0");
     assert_eq!(METHODS.len(), 130);
     assert_eq!(
         METHODS

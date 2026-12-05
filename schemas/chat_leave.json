@@ -1,0 +1,285 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contacthub.dev/schemas/v1/chat_leave.json",
+  "title": "API1.13 reviewed original chat leave syntax; serializable values grant no authority",
+  "$defs": {
+    "ChatLeaveReview": {
+      "type": "object",
+      "required": [
+        "proof_id",
+        "read_id"
+      ],
+      "properties": {
+        "proof_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "read_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        }
+      },
+      "additionalProperties": false,
+      "x-chat-leave-validation": true
+    },
+    "ChatLeaveAck": {
+      "type": "object",
+      "required": [
+        "version",
+        "proof_id",
+        "read_id"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "proof_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "read_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        }
+      },
+      "additionalProperties": false,
+      "x-chat-leave-validation": true
+    },
+    "ChatLeaveReadParams": {
+      "type": "object",
+      "required": [
+        "account_id",
+        "chat_id"
+      ],
+      "properties": {
+        "account_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "chat_id": {
+          "type": "string",
+          "pattern": "^-[1-9][0-9]*$",
+          "maxLength": 20
+        }
+      },
+      "additionalProperties": false,
+      "x-chat-leave-validation": true
+    },
+    "ChatLeaveProfileParams": {
+      "type": "object",
+      "required": [
+        "account_id",
+        "chat_id",
+        "delete",
+        "review"
+      ],
+      "properties": {
+        "account_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "chat_id": {
+          "type": "string",
+          "pattern": "^-[1-9][0-9]*$",
+          "maxLength": 20
+        },
+        "delete": {
+          "type": "boolean",
+          "const": false
+        },
+        "review": {
+          "$ref": "#/$defs/ChatLeaveReview"
+        }
+      },
+      "additionalProperties": false,
+      "x-chat-leave-validation": true
+    },
+    "ChatLeaveMetadata": {
+      "type": "object",
+      "required": [
+        "version",
+        "can_leave",
+        "kind",
+        "peer_label",
+        "proof_id",
+        "read_id"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "can_leave": {
+          "type": "boolean"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "basicGroup",
+                "supergroup",
+                "broadcast"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-wire-preserve-null": true
+        },
+        "peer_label": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32768
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-wire-preserve-null": true
+        },
+        "proof_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-wire-preserve-null": true
+        },
+        "read_id": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-wire-preserve-null": true
+        }
+      },
+      "additionalProperties": false,
+      "x-chat-leave-validation": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "can_leave": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "basicGroup",
+                  "supergroup",
+                  "broadcast"
+                ]
+              },
+              "peer_label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32768
+              },
+              "proof_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "read_id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "kind": {
+                "type": "null"
+              },
+              "peer_label": {
+                "type": "null"
+              },
+              "proof_id": {
+                "type": "null"
+              },
+              "read_id": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ChatLeaveProfileResult": {
+      "type": "object",
+      "required": [
+        "chat_leave"
+      ],
+      "properties": {
+        "chat_leave": {
+          "$ref": "#/$defs/ChatLeaveAck"
+        }
+      },
+      "additionalProperties": false,
+      "x-chat-leave-validation": true
+    },
+    "ChatLeaveCapabilityParams": {
+      "type": "object",
+      "required": [
+        "review_profile",
+        "delete",
+        "kinds"
+      ],
+      "properties": {
+        "review_profile": {
+          "type": "integer",
+          "const": 1
+        },
+        "delete": {
+          "type": "boolean",
+          "const": false
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "prefixItems": [
+            {
+              "const": "basicGroup"
+            },
+            {
+              "const": "supergroup"
+            },
+            {
+              "const": "broadcast"
+            }
+          ],
+          "minItems": 3,
+          "maxItems": 3,
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false,
+      "x-chat-leave-validation": true
+    }
+  }
+}

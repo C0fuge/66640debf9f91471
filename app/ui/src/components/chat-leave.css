@@ -1,0 +1,4 @@
+.chat-leave-panel[open] {display:flex;flex-direction:column;overflow:hidden;}
+.chat-leave-panel header,.chat-leave-panel > .clear-history-buttons {flex:none;}
+.chat-leave-body {min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding:8px;padding:2px;}
+.chat-leave-review dd,.chat-leave-receipt p {white-space:pre-wrap;overflow-wrap:anywhere;}

@@ -1,3 +1,4 @@
+import { chatLeaveFixture } from "./chatLeaveFixture";
 import { ownProfileFixture } from "./ownProfileFixture";
 import { clearHistoryResetFixture } from "./clearHistoryResetFixture";
 import { clearHistoryFixture } from "./clearHistoryFixture";
@@ -47,6 +48,7 @@ const groupInviteLink = groupInviteLinkFixture(plugin,listeners);
 const creation=groupCreateFixture(plugin,listeners);
 const joining=groupJoinFixture(plugin,listeners);
 const historyClear=clearHistoryFixture(plugin,listeners);
+const leaving=chatLeaveFixture(plugin,listeners);
 const groupPhoto=groupPhotoFixture(plugin,listeners);
 const photoUpload=groupPhotoUploadFixture(plugin,listeners);
 const groupSlowMode = groupSlowModeFixture(plugin,listeners);
@@ -79,6 +81,7 @@ let nextMembers:"normal"|"hold"|"error"|"foreign"|"empty"|"short"|"many"="normal
 let releaseMembers:(()=>void)|undefined;
 let clearOriginalScope:{kind:string;topicId:string|null}|undefined,clearOriginalForum=false;
 const chatScopes=new Map<string,{kind:string;topicId:string|null}>();
+let leaveOriginalScope:{kind:string;topicId:string|null}|undefined,leaveOriginalForum=false,leaveTargetEnabled=false;
 const mediaCalls: CoreRequest[] = [];
 let nextMedia: "normal" | "hold" | "error" | "foreign" | "empty" | "short" = "normal";
 let releaseMedia:(()=>void)|undefined;
@@ -428,6 +431,7 @@ const client: CoreClient = {
   ...photoUpload.methods,
   ...groupSlowMode.methods,
   ...manualFolders.methods,
+  ...leaving.methods,
   readOwnProfileEdit:ownProfile.read,reviewOwnProfileUpdate:ownProfile.review,updateOwnProfile:ownProfile.update,ownProfileUpdateStatus:ownProfile.status,discardOwnProfileUpdate:ownProfile.discard,
   openProfilePhoto:async params=>{
     const proof=profilePhotoProofs.get(params.photoContext);
@@ -1244,6 +1248,8 @@ Object.assign(window, { actionFixture: {
   releaseMedia(){releaseMedia?.();releaseMedia=undefined;},
   mediaCaption(variant:typeof mediaTextVariant){mediaTextVariant=variant;},
   mediaCapability(value:boolean|{kinds?:(string|number|null)[]|null}){plugin.capabilities!["media.search"]=value;listeners.forEach(listener=>listener({kind:"inventory"}));},
+  ...leaving.controls,
+  chatLeaveTarget(enabled:boolean){if(enabled&&!leaveTargetEnabled){leaveOriginalScope=chatScopes.get("Alpha");leaveOriginalForum=forums.has("Alpha");chatScopes.set("Alpha",{kind:"group",topicId:null});forums.delete("Alpha");}else if(!enabled&&leaveTargetEnabled){if(leaveOriginalScope)chatScopes.set("Alpha",leaveOriginalScope);else chatScopes.delete("Alpha");if(leaveOriginalForum)forums.add("Alpha");}leaveTargetEnabled=enabled;publish("Alpha");},
   ownProfileEnabled(enabled:boolean){ownProfileEnabled=enabled;ownProfile.enable(enabled);},
   ownProfileCalls:ownProfile.calls,ownProfileDiscarded:ownProfile.discarded,ownProfileHeld:ownProfile.held,nextOwnProfile:ownProfile.next,releaseOwnProfile:ownProfile.release,invalidateOwnProfile:ownProfile.invalidate,
   profilePhotos(enabled:boolean){if(enabled&&!profilePhotosEnabled)originalProfilePhotoCapability=plugin.capabilities!["profile.photos"];profilePhotosEnabled=enabled;profilePhotoProofs.clear();

@@ -10,22 +10,24 @@ from contact_hub_sdk.registry import METHODS
 from telethon import errors as tg, functions, types as tl, utils
 
 from .mapping import archive_state, identifier, peer_id, resolve_chat
+from . import chat_leave
 from . import group_metadata, group_slow_mode, group_invite_link, group_permissions, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_join, raw_transport, clear_history
 from .session import translated
 
 _UPDATES = (tl.Updates, tl.UpdatesCombined, tl.UpdatesTooLong, tl.UpdateShort,
             tl.UpdateShortMessage, tl.UpdateShortChatMessage, tl.UpdateShortSentMessage)
-_CAPS = ("chat.clear", "chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.photo", "group.photo.upload", *group_create.CAPS, *group_join.CAPS, "group.slow_mode", "group.invite_link", "group.permissions", *group_member_invite.CAPS, *group_member_ban.CAPS, *group_member_admin.CAPS, *join_requests.CAPS)
+_CAPS = ("chat.leave", "chat.clear", "chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.photo", "group.photo.upload", *group_create.CAPS, *group_join.CAPS, "group.slow_mode", "group.invite_link", "group.permissions", *group_member_invite.CAPS, *group_member_ban.CAPS, *group_member_admin.CAPS, *join_requests.CAPS)
 
 
 AUTHORITY_METHODS = frozenset(("contacts.list", "chats.get", "chats.set_flags", "chats.set_auto_delete",
-    "chats.clear_history", "chats.sync", group_join.PREVIEW, group_join.METHOD, *group_metadata.METHODS, group_slow_mode.METHOD, group_invite_link.METHOD, group_permissions.METHOD,
+    "chats.clear_history", "chats.leave", "chats.sync", group_join.PREVIEW, group_join.METHOD, *group_metadata.METHODS, group_slow_mode.METHOD, group_invite_link.METHOD, group_permissions.METHOD,
     group_member_invite.PREVIEW, group_member_invite.METHOD, group_member_ban.PREVIEW, group_member_ban.METHOD,
     group_member_admin.PREVIEW, group_member_admin.METHOD, *join_requests.OPERATIONS,
     group_photo.METHOD, group_photo_upload.PREVIEW, group_create.PREVIEW, group_create.METHOD))
 
 
 def invalidate(account):
+    chat_leave.invalidate(account)
     clear_history.invalidate(account)
     work = account.data.pop("chat_settings_work", None)
     group_member_invite.revoke_proofs(work)
@@ -109,6 +111,7 @@ class Guard:
         return getattr(self.client, key)
 
     def check(self):
+        if self.state.get("leave_guard") is not None:self.state["leave_guard"].check()
         if (self.plugin.accounts.get(self.account.id) is not self.account or not self.account.running
                 or self.account.state != "connected" or self.account.data.get("client") is not self.client
                 or self.account.data.get("chat_settings_work") is not self.work
@@ -187,6 +190,8 @@ class Guard:
             self.check()
 
     async def __call__(self, request):
+        if self.state.get("leave_guard") is not None:
+            return await raw_transport.raw(self.state["leave_guard"],request)
         if self.state.get("clear_read") is not None:
             # Every supporting read (notify/full-peer/participant too) belongs
             # to this same original getter, not just its Dialog observation.
@@ -198,6 +203,10 @@ class Guard:
         return await self.call(self.client, request)
 
     async def get_input_entity(self, peer):
+        if self.state.get("leave_guard") is not None:
+            # Preserve ordinary getter resolution, but only through this actual
+            # raw owner. Its fallback observations cannot mint leave proof.
+            return await clear_history.resolve_peer(self.state["leave_guard"],peer)
         if self.state.get("clear_read") is not None:
             return await clear_history.resolve_peer(self, peer)
         if self.state.get("canonical_join"):
@@ -230,6 +239,8 @@ class Guard:
         return await self.call(self.client.get_input_entity, peer)
 
     async def get_me(self, **kwargs):
+        if self.state.get("leave_guard") is not None:
+            return await chat_leave.fresh_self_user(self.state["leave_guard"])
         if self.state.get("clear_read") is not None:
             return await clear_history.identity(self)
         if self.state.get("photo_upload") or self.state.get("canonical_join"):
@@ -300,7 +311,7 @@ async def perform(guard, pool, p, method):
                 result = await get(guard, p.chat_id)
                 await guard.identity()
                 guard.check()
-                return result
+                return await chat_leave.publish(guard,result)
         if guard.state.get("joining"):
             async with guard.state["join_owner"]["lock"]:
                 guard.check()
@@ -334,7 +345,7 @@ async def perform(guard, pool, p, method):
                 result = await get(guard, p.chat_id)
                 await guard.identity()
                 guard.check()
-                return clear_history.publish(guard, publish_views(guard, result))
+                return await chat_leave.publish(guard,clear_history.publish(guard,publish_views(guard,result)))
         async with asyncio.timeout(max(0, guard.state["deadline"] - monotonic())):
             async with guard.account.data["sync_lock"]:
                 await guard.identity()
@@ -379,6 +390,7 @@ async def perform(guard, pool, p, method):
                 if method == "chats.get":
                     result = publish_views(guard, result)
                     result = clear_history.publish(guard, result)
+                    result = await chat_leave.publish(guard,result)
                 elif method in (join_requests.LIST, join_requests.PREVIEW):
                     result = join_requests.publish(guard, result)
                 elif method == group_member_admin.PREVIEW:
@@ -478,6 +490,7 @@ def original_work(plugin, account, client):
 
 
 async def invoke(plugin, account, client, p, method):
+    chat_leave.handler_admission(plugin,account,method)
     # Direct/internal invocations are also admissions, but cannot mint a raw proof.
     clear_admission = clear_history.handler_admission(plugin, account, method)
     if method != "chats.get":
@@ -607,6 +620,7 @@ async def invoke(plugin, account, client, p, method):
         state["clear_owner"] = clear_history.capture(plugin, account, client, work, method)
         clear_admission["working"] = True
     guard = Guard(plugin, account, client, work, state, required)
+    if method=="chats.get":chat_leave.attach_job(guard)
     if state.get("clear_read") is not None:
         clear_admission["read_guard"] = guard
     guard.check()
@@ -679,6 +693,9 @@ async def invoke(plugin, account, client, p, method):
         plugin._photo_boundary.parents[parent.id] = state
     try:
         task = asyncio.create_task(perform(guard, pool, p, method))
+        if state.get("leave_guard") is not None:
+            leave=state["leave_guard"].state
+            leave["task"]=task;leave["admission"]["working"]=True
     except BaseException:
         if joining:
             group_join.finish_receipt(guard, error=rpc.Unavailable())
@@ -691,6 +708,9 @@ async def invoke(plugin, account, client, p, method):
     pool["tasks"].add(task)
     owned.add(task)
     def completed(task):
+        if state.get("leave_guard") is not None:
+            leave=state["leave_guard"].state;leave["admission"]["working"]=False
+            if leave["admission"]["valid"] is not True:chat_leave.expire(leave["admission"])
         if state.get("clear_read") is not None:
             state["clear_read"]["working"] = False
             if state["clear_read"]["valid"] is not True:

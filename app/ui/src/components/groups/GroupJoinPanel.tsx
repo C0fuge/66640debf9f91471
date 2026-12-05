@@ -13,7 +13,7 @@ export function GroupJoinPanel({client,account,plugin,close,prepareOpenThread}:{
  const [,render]=useState(0),[review,setReview]=useState<JoinAction|null>(null),[watchFailed,setWatchFailed]=useState(false),[opening,setOpening]=useState(false);
  useLayoutEffect(()=>{const dialog=root.current!;dialog.showModal();closeButton.current?.focus();return()=>dialog.close();},[]);
  useLayoutEffect(()=>{let active=true,stop:(()=>void)|undefined;session.activate();const stopState=session.subscribe(()=>render(value=>value+1));
-  void client.subscribe(change=>{if(active&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===account.accountId))session.invalidate(true);}).then(unsubscribe=>{if(!active){unsubscribe();return;}stop=unsubscribe;watching.current=true;render(value=>value+1);},()=>{if(active){setWatchFailed(true);session.invalidate(true);}});
+  void client.subscribe(change=>{if(active&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===account.accountId||change.kind==="chatInvalidated"&&change.accountId===account.accountId&&session.snapshot().view?.chatId===change.chatId))session.invalidate(true);}).then(unsubscribe=>{if(!active){unsubscribe();return;}stop=unsubscribe;watching.current=true;render(value=>value+1);},()=>{if(active){setWatchFailed(true);session.invalidate(true);}});
   return()=>{active=false;watching.current=false;stop?.();stopState();session.dispose();};
  },[client,account.accountId,session]);
  useLayoutEffect(()=>{session.invalidate(true);},[session,permission.read,permission.scope]);

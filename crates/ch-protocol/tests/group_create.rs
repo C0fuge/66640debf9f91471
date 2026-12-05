@@ -259,7 +259,7 @@ fn original_whitespace_caps_raw_presence_and_preview_envelope() {
 
 #[test]
 fn api19_boolean_capability_and_registry_are_additive_declarations_only() {
-    assert_eq!(API_VERSION, "1.12.0");
+    assert_eq!(API_VERSION, "1.13.0");
     assert_eq!(METHODS.len(), 130);
     assert_eq!(
         METHODS

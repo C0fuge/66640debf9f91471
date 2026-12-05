@@ -52,6 +52,8 @@ fn action_result(raw:Value)->Result<Value> {
 pub(super) struct Proof {original:Original,observed:Observation,expires:Instant}
 impl Proof {
     pub(super) fn account(&self)->&str {&self.original.target.thread.account_id}
+    #[cfg(target_os="linux")]
+    pub(super) fn thread(&self)->&Thread {&self.original.target.thread}
     pub(super) fn retained(&self)->bool {self.expires>Instant::now()&&!self.original.target.original.is_revoked()&&!self.original.target.run.is_cancelled()}
 }
 struct Job {original:Original,write:Option<bool>,expires:Instant,deadline:tokio::time::Instant}
@@ -94,8 +96,8 @@ async fn expire_proofs(service:std::sync::Weak<Service>,core:Arc<Core>,mut chang
             let mut state=current.state();
             state.invite.retain(|_,proof|proof.retained()&&proof.original.live(&core).is_ok());
             state.join_reviews.retain(|_,proof|proof.live(&core));
-            #[cfg(target_os="linux")] if core.storage_failed() {state.invalidate_clear(None);}
-            #[cfg(target_os="linux")] let clear=state.clear_cleanup();
+            #[cfg(target_os="linux")] if core.storage_failed() {state.invalidate_clear(None);state.invalidate_leave(None,None);}
+            #[cfg(target_os="linux")] let clear=state.clear_cleanup().into_iter().chain(state.leave_cleanup()).collect::<Vec<_>>();
             #[cfg(not(target_os="linux"))] let clear:Vec<(Instant,Vec<CancellationToken>)>=Vec::new();
             if state.closed||(state.invite.is_empty()&&state.join_reviews.is_empty()&&clear.is_empty()) {state.invite_cleaner=false;return;}
             let watches:Vec<_>=state.join_reviews.values().map(|proof| {let (deadline,tokens)=proof.cleanup_watch();(deadline,tokens.to_vec())}).chain(clear).collect();

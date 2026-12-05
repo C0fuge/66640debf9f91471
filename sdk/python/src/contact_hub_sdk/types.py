@@ -46,6 +46,13 @@ __all__ = [
     'BotsPressButtonParams',
     'BotsPressButtonResult',
     'CancelParams',
+    'ChatLeaveAck',
+    'ChatLeaveCapabilityParams',
+    'ChatLeaveMetadata',
+    'ChatLeaveProfileParams',
+    'ChatLeaveProfileResult',
+    'ChatLeaveReadParams',
+    'ChatLeaveReview',
     'ChatMessageParams',
     'ChatMessagesParams',
     'ChatParams',
@@ -712,6 +719,97 @@ class FileKind(StrEnum):
     PHOTO = 'photo'
     VIDEO = 'video'
     DOCUMENT = 'document'
+
+
+@dataclass(kw_only=True, slots=True)
+class ChatLeaveReview:
+    """ChatLeaveReview (chat_leave.json)."""
+
+    __wire_strict__ = True
+
+    __wire_chat_leave__ = True
+
+    proof_id: str
+    read_id: int
+
+
+@dataclass(kw_only=True, slots=True)
+class ChatLeaveAck:
+    """ChatLeaveAck (chat_leave.json)."""
+
+    __wire_strict__ = True
+
+    __wire_chat_leave__ = True
+
+    version: Literal[1]
+    proof_id: str
+    read_id: int
+
+
+@dataclass(kw_only=True, slots=True)
+class ChatLeaveReadParams:
+    """ChatLeaveReadParams (chat_leave.json)."""
+
+    __wire_strict__ = True
+
+    __wire_chat_leave__ = True
+
+    account_id: str
+    chat_id: str
+
+
+@dataclass(kw_only=True, slots=True)
+class ChatLeaveProfileParams:
+    """ChatLeaveProfileParams (chat_leave.json)."""
+
+    __wire_strict__ = True
+
+    __wire_chat_leave__ = True
+
+    account_id: str
+    chat_id: str
+    delete: Literal[False]
+    review: ChatLeaveReview
+
+
+@dataclass(kw_only=True, slots=True)
+class ChatLeaveMetadata:
+    """ChatLeaveMetadata (chat_leave.json)."""
+
+    __wire_strict__ = True
+
+    __wire_chat_leave__ = True
+
+    version: Literal[1]
+    can_leave: bool
+    kind: Literal['basicGroup', 'supergroup', 'broadcast'] | None = field(metadata={"wire_null": True})
+    peer_label: str | None = field(metadata={"wire_null": True})
+    proof_id: str | None = field(metadata={"wire_null": True})
+    read_id: int | None = field(metadata={"wire_null": True})
+
+
+@dataclass(kw_only=True, slots=True)
+class ChatLeaveProfileResult:
+    """ChatLeaveProfileResult (chat_leave.json)."""
+
+    __wire_strict__ = True
+
+    __wire_chat_leave__ = True
+
+    chat_leave: ChatLeaveAck
+
+
+@dataclass(kw_only=True, slots=True)
+class ChatLeaveCapabilityParams:
+    """ChatLeaveCapabilityParams (chat_leave.json)."""
+
+    __wire_strict__ = True
+
+    __wire_chat_leave__ = True
+
+    review_profile: Literal[1]
+    delete: Literal[False]
+    kinds: list[str]
 
 
 @dataclass(kw_only=True, slots=True)
@@ -1656,6 +1754,14 @@ class ChatsLeaveParams:
     account_id: str
     chat_id: str
     delete: bool | None = None
+    review: ChatLeaveReview | None = None
+
+
+@dataclass(kw_only=True, slots=True)
+class ChatsLeaveResult:
+    """chats.leave.result (methods/chats.json)."""
+
+    chat_leave: ChatLeaveAck | None = None
 
 
 @dataclass(kw_only=True, slots=True)
@@ -3347,7 +3453,6 @@ AuthCancelResult = Empty
 ChatsGetParams = ChatParams
 ChatsSyncResult = Empty
 ChatsSetFlagsResult = Empty
-ChatsLeaveResult = Empty
 ChatsSetAutoDeleteResult = Empty
 ChatsReorderPinnedResult = Empty
 FoldersListParams = AccountParams

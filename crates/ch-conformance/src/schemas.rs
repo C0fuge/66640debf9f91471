@@ -20,6 +20,7 @@ macro_rules! embed {
 
 embed!(
     "capabilities.json",
+    "chat_leave.json",
     "clear_history.json",
     "common.json",
     "dto/auth.json",

@@ -216,6 +216,12 @@ class Connection:
             return
         try:
             text = line.decode("utf-8")
+            from .chat_leave import profile_request_admission as leave_admission
+            leave = leave_admission(text)
+            if leave is not None and not leave[1]:
+                await self._respond(leave[0] if _valid_id(leave[0]) else None,
+                                    error=PluginError("invalid reviewed leave params", code="INVALID_PARAMS"))
+                return
             from .profile_update import profile_request_admission as own_profile_admission
             own_profile = own_profile_admission(text)
             if own_profile is not None and not own_profile[1]:
@@ -349,15 +355,27 @@ class Connection:
                 ctx._timeout = tm
                 ctx.extend_deadline()
                 result = await self._on_request(ctx)
+            clear_read_normalized = False
             if ctx.method in {"chats.get", "chats.clear_history"}:
                 from .clear_history import normalize_result
                 from .wire import to_wire
                 profile = ctx.method == "chats.clear_history" and "review" in ctx.raw_params
                 normalized = normalize_result(result, profile=profile, final=ctx.method == "chats.clear_history", read_id=ctx.id if ctx.method == "chats.get" else None)
                 if normalized is not result:
-                    result = to_wire(normalized)
+                    # Delay getter encoding until both declared metadata
+                    # families have restored their required semantic nulls.
+                    clear_read_normalized = ctx.method == "chats.get"
+                    result = normalized if clear_read_normalized else to_wire(normalized)
                 if profile and any(result["clear_history"][k] != v for k, v in ctx.raw_params["review"].items()):
                     raise DecodeError("clear_history", "original tuple mismatch")
+            if ctx.method in {"chats.get", "chats.leave"}:
+                from .chat_leave import normalize_result
+                from .wire import to_wire
+                normalized = normalize_result(result, profile=ctx.method == "chats.leave" and "review" in ctx.raw_params,
+                                              final=ctx.method == "chats.leave", read_id=ctx.id if ctx.method == "chats.get" else None,
+                                              review=ctx.raw_params.get("review") if ctx.method == "chats.leave" else None)
+                if normalized is not result or clear_read_normalized:
+                    result = to_wire(normalized)
             if ctx.method in {"profile.get", "profile.update"}:
                 from .profile_update import normalize_result
                 from .wire import to_wire

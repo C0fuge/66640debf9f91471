@@ -1,3 +1,4 @@
+import { checkChatLeave } from "./chatLeaveChecks.mjs";
 import { checkOwnProfile } from "./ownProfileChecks.mjs";
 import { checkProfilePhotos } from "./profilePhotoChecks.mjs";
 import { checkClearHistoryReset } from "./clearHistoryResetChecks.mjs";
@@ -797,6 +798,7 @@ try {
   await checkStickerPackSearch({page,screenshotDir,chooseTopic});
   await checkProfilePhotos({page,screenshotDir,chooseTopic,showFiles});
   await checkOwnProfile({page,screenshotDir,chooseTopic,showFiles});
+  await checkChatLeave({page,screenshotDir,chooseTopic});
   assert.deepEqual(errors, []);
   console.log("Message actions passed Chromium checks.");
 } catch (error) {

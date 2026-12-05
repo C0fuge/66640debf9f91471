@@ -93,7 +93,7 @@ impl MethodInfo {
     }
 }
 
-/// Every method of API v1.12.0, in spec order.
+/// Every method of API v1.13.0, in spec order.
 pub const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "group.preview_join_by_link", direction: CallDirection::CoreToPlugin, schema: "groups.json", capability: Some("group.join_by_link.preview"), timeout_seconds: 60, progress: false, gated_params: &[] },
     MethodInfo { name: "group.preview_create", direction: CallDirection::CoreToPlugin, schema: "groups.json", capability: Some("group.create.preview"), timeout_seconds: 60, progress: false, gated_params: &[] },

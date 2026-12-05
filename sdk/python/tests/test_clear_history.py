@@ -92,7 +92,7 @@ def test_original_read_metadata_and_missing_metadata():
 
 
 def test_declarations_old_caps_and_registry():
-    assert API_VERSION == "1.12.0" and len(METHODS) == 130
+    assert API_VERSION == "1.13.0" and len(METHODS) == 130
     caps = {"chat.get": True, "chat.clear": {"revoke": False, "review_profile": 1}}
     methods = ["chats.get", "chats.clear_history"]
     assert declarations_supported("1.11.0", "1.12.0", caps, methods)

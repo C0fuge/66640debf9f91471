@@ -278,6 +278,7 @@
         "reactions.set": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/ReactionsSetParams" }] },
         "polls.create": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/PollsCreateParams" }] },
         "typing": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/TypingParams" }] },
+        "chat.leave": { "oneOf": [{ "type": "boolean" }, { "$ref": "chat_leave.json#/$defs/ChatLeaveCapabilityParams" }] },
         "chat.clear": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/ChatClearParams" }] },
         "auto_delete": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/ChoicesParams" }] },
         "group.slow_mode": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/ChoicesParams" }] },

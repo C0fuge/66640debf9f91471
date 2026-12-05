@@ -1,3 +1,4 @@
+import { chatNoticeRead } from "../chatNoticeRead";
 import { useLayoutEffect,useMemo,useRef,useState } from "react";
 import { createPortal } from "react-dom";
 import type { AccountSummary,ChatSummary,CoreClient,PluginSummary } from "../../core";
@@ -16,10 +17,10 @@ export function GroupPhotoPanel({client,row,account,plugin,close}:{client:CoreCl
   const [,render]=useState(0),[watchFailed,setWatchFailed]=useState(false),[review,setReview]=useState<PhotoAction|null>(null);
   useLayoutEffect(()=>{const dialog=root.current!;dialog.showModal();return()=>dialog.close();},[]);
   useLayoutEffect(()=>{
-    let active=true;session.activate();const stopState=session.subscribe(()=>render(value=>value+1)),stopUpload=upload.subscribe(()=>render(value=>value+1));closeButton.current?.focus();let stop:(()=>void)|undefined;
-    void client.subscribe(change=>{if(active&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===row.thread.accountId||change.kind==="topics"&&change.accountId===row.thread.accountId&&change.chatId===row.thread.chatId)){session.invalidate(true);upload.invalidate(true);}})
+    let active=true;session.activate();const noticeRead=chatNoticeRead(row.thread,()=>session.snapshot().reading||upload.snapshot().reading,listener=>{const a=session.subscribe(listener),b=upload.subscribe(listener);return()=>{a();b();};});const stopState=session.subscribe(()=>render(value=>value+1)),stopUpload=upload.subscribe(()=>render(value=>value+1));closeButton.current?.focus();let stop:(()=>void)|undefined;
+    void client.subscribe(change=>{if(active&&noticeRead.consume(change))return;if(active&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===row.thread.accountId||change.kind==="chatInvalidated"&&change.accountId===row.thread.accountId&&change.chatId===row.thread.chatId||change.kind==="topics"&&change.accountId===row.thread.accountId&&change.chatId===row.thread.chatId)){session.invalidate(true);upload.invalidate(true);}})
       .then(unsubscribe=>{if(!active){unsubscribe();return;}stop=unsubscribe;watching.current=true;upload.activate();render(value=>value+1);},()=>{if(active){setWatchFailed(true);session.invalidate(true);upload.invalidate(true);}});
-    return()=>{active=false;watching.current=false;stop?.();stopState();stopUpload();session.dispose();upload.dispose();};
+    return()=>{active=false;watching.current=false;stop?.();stopState();noticeRead.dispose();stopUpload();session.dispose();upload.dispose();};
   },[client,row.thread.accountId,row.thread.chatId,session,upload]);
   useLayoutEffect(()=>{session.invalidate(true);upload.invalidate(true);setReview(null);setUploadReview(null);},[session,upload,permission.read,permission.set,permission.upload,permission.scope]);
   const state=session.snapshot(),uploadState=upload.snapshot();

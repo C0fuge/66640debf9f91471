@@ -7,6 +7,7 @@ use std::panic::AssertUnwindSafe;
 #[derive(Clone)]
 pub(super) struct Watch {
     pub(super) account: String,
+    pub(super) thread: Thread,
     pub(super) expires: Instant,
     pub(super) caller: CancellationToken,
     pub(super) cancel: CancellationToken,
@@ -29,6 +30,7 @@ pub(super) struct Proof {
     watch: Watch,
 }
 impl Proof {
+    pub(super) fn thread(&self)->&Thread {&self.thread}
     pub(super) fn live(&self) -> bool {
         self.watch.live() && !self.storage.is_revoked() && self.review.can_clear()
     }
@@ -212,6 +214,7 @@ impl App {
         }
         let watch = Watch {
             account: thread.account_id.clone(),
+            thread: thread.clone(),
             expires,
             caller: caller.clone(),
             cancel: CancellationToken::new(),

@@ -358,13 +358,13 @@ def test_stop_right_after_start_flushes_the_start_events_first(core):
 
 
 @pytest.mark.parametrize("core", [["legacy"], ["minor"], ["source"]], indirect=True)
-@pytest.mark.parametrize("core_version", ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0"])
+@pytest.mark.parametrize("core_version", ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0"])
 def test_mixed_minor_source_promise_keeps_common_operations_compatible(core, core_version, tmp_path):
     from contact_hub_sdk import file_source_released_on_success
     result = core.initialize(api_version=core_version)
-    assert result["api_version"] in ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0")
+    assert result["api_version"] in ("1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0")
     promised = file_source_released_on_success(result["capabilities"])
-    assert promised is (result["api_version"] in ("1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0"))
+    assert promised is (result["api_version"] in ("1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0"))
     start(core)
     assert core.call("messages.fetch_recent", {**ACC, "chat_id":"c", "limit":1})["messages"][0]["id"] == "0"
     if promised:

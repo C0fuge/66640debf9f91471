@@ -380,6 +380,8 @@ async def perform(guard):
 
 
 async def invoke(plugin, account, client, params, *, final=False):
+    from .chat_leave import handler_admission
+    handler_admission(plugin,account,METHOD if final else READ)
     ctx = current_request(); saved = getattr(ctx,"_native_own_profile",None)
     if (not supported(plugin) or type(ctx) is not RequestContext or type(saved) is not dict
             or saved.get("parent") is not ctx or saved["account"] is not account

@@ -1,3 +1,6 @@
+import { chatNoticeRead } from "./chatNoticeRead";
+import { ChatLeavePanel } from "./ChatLeavePanel";
+import { chatLeaveAccess,hasChatLeaveAttempts } from "./chatLeave";
 import { ClearHistoryPanel } from "./ClearHistoryPanel";
 import { clearHistoryAccess } from "./clearHistory";
 import { GroupPhotoPanel } from "./groups/GroupPhotoPanel";
@@ -22,6 +25,7 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
   const { t, renderNotice, formatDate, formatNumber } = useLocale();
   const { accountId, chatId, topicId } = row.thread;
   const fieldId = useId();
+  const [leaveOpen,setLeaveOpen]=useState(false),leaveOpener=useRef<HTMLButtonElement|null>(null);
   const [clearOpen,setClearOpen]=useState(false),clearOpener=useRef<HTMLButtonElement|null>(null);
   const [photoOpen,setPhotoOpen]=useState(false),photoOpener=useRef<HTMLButtonElement|null>(null);
   const [permissionsOpen,setPermissionsOpen]=useState(false),permissionsOpener=useRef<HTMLButtonElement|null>(null);
@@ -47,6 +51,7 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
   const restoreReviewFocus = useRef(false);
   useLayoutEffect(() => { closeButton.current?.focus(); }, []);
   useLayoutEffect(() => session.subscribe(render), [session]);
+  useLayoutEffect(()=>{let active=true,stop:(()=>void)|undefined;const noticeRead=chatNoticeRead(row.thread,()=>session.state().reading,listener=>session.subscribe(listener));void client.subscribe(change=>{if(active&&noticeRead.consume(change))return;if(active&&change.kind==="chatInvalidated"&&change.accountId===accountId&&change.chatId===chatId){session.invalidate();setReview(null);render();}}).then(value=>{if(active)stop=value;else value();},()=>{if(active){session.invalidate();setReview(null);render();}});return()=>{active=false;stop?.();noticeRead.dispose();};},[client,session,accountId,chatId]);
   useLayoutEffect(() => { session.invalidate(); setReview(null); render(); return () => session.invalidate(); },
     [session, allowed.refresh, allowed.pinned, allowed.markedUnread, allowed.archived, allowed.muted, allowed.autoDeleteSeconds]);
   useLayoutEffect(() => { if (review) confirmButton.current?.focus(); else if (restoreReviewFocus.current) {
@@ -77,6 +82,7 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
     {groupPhotoAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{photoOpener.current=event.currentTarget;setPhotoOpen(true);}}>{t("Group photo")}</button>}
     {groupPermissionsAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{permissionsOpener.current=event.currentTarget;setPermissionsOpen(true);}}>{t("Group permissions")}</button>}
     {groupSlowModeAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{slowModeOpener.current=event.currentTarget;setSlowModeOpen(true);}}>{t("Group slow mode")}</button>}
+    {(chatLeaveAccess(client,account,plugin,row).read||hasChatLeaveAttempts(client,row.thread))&&<button type="button" aria-haspopup="dialog" onClick={event=>{leaveOpener.current=event.currentTarget;setLeaveOpen(true);}}>{t("Leave group or channel")}</button>}
     {clearHistoryAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{clearOpener.current=event.currentTarget;setClearOpen(true);}}>{t("Clear chat history")}</button>}
     <button type="button" disabled={!allowed.refresh || busy} onClick={() => { setReview(null); run(session.refresh()); }}>{t("Refresh flags")}</button>
     {chatFlags.map(flag => {
@@ -133,5 +139,5 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
       <button type="button" onClick={cancelReview}>{t("Cancel")}</button>
     </div>}
     {(message || capacityBlocked) && <p role="status">{message ? renderNotice(message) : t("Refresh unresolved flags before changing another chat.")}</p>}
-  </section>{clearOpen&&<ClearHistoryPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setClearOpen(false);clearOpener.current?.focus();}}/>}{photoOpen&&<GroupPhotoPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setPhotoOpen(false);photoOpener.current?.focus();}}/>}{permissionsOpen&&<GroupPermissionsPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setPermissionsOpen(false);permissionsOpener.current?.focus();}}/>}{inviteOpen&&<GroupInviteLinkPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setInviteOpen(false);inviteOpener.current?.focus();}}/>}{slowModeOpen&&<GroupSlowModePanel client={client} row={row} account={account} plugin={plugin} close={()=>{setSlowModeOpen(false);slowModeOpener.current?.focus();}}/>}{metadataOpen&&<GroupMetadataPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setMetadataOpen(false);metadataOpener.current?.focus();}}/>}</>;
+  </section>{leaveOpen&&<ChatLeavePanel client={client} row={row} account={account} plugin={plugin} close={()=>{setLeaveOpen(false);leaveOpener.current?.focus();}}/>}{clearOpen&&<ClearHistoryPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setClearOpen(false);clearOpener.current?.focus();}}/>}{photoOpen&&<GroupPhotoPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setPhotoOpen(false);photoOpener.current?.focus();}}/>}{permissionsOpen&&<GroupPermissionsPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setPermissionsOpen(false);permissionsOpener.current?.focus();}}/>}{inviteOpen&&<GroupInviteLinkPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setInviteOpen(false);inviteOpener.current?.focus();}}/>}{slowModeOpen&&<GroupSlowModePanel client={client} row={row} account={account} plugin={plugin} close={()=>{setSlowModeOpen(false);slowModeOpener.current?.focus();}}/>}{metadataOpen&&<GroupMetadataPanel client={client} row={row} account={account} plugin={plugin} close={()=>{setMetadataOpen(false);metadataOpener.current?.focus();}}/>}</>;
 }

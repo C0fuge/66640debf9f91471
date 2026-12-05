@@ -223,6 +223,10 @@ impl From<Entity> for Span {
     deny_unknown_fields
 )]
 pub(crate) enum Request {
+    ReviewChatLeave {thread:Thread},
+    DiscardChatLeave {thread:Thread,context:String},
+    LeaveChat {thread:Thread,context:String},
+    ChatLeaveStatus {attempt:String},
     ReadOwnProfileEdit {account_id:String},
     ReviewOwnProfileUpdate {account_id:String,context:String,change:crate::pinned::OwnProfileChange},
     UpdateOwnProfile {account_id:String,context:String},
@@ -644,4 +648,43 @@ pub(crate) fn valid_own_profile_transport_frame(raw:&str)->bool {
     value.as_object().is_some_and(|object|object.len()==2&&object.contains_key("id")&&object.contains_key("request"))
         &&value["id"].as_str().is_some_and(|id|!id.is_empty()&&id.len()<=128)
         &&serde_json::to_string(&value["request"]).is_ok_and(|request|parse_own_profile(&request).is_ok())
+}
+
+fn leave_name(name:&str)->bool {matches!(name,"reviewChatLeave"|"discardChatLeave"|"leaveChat"|"chatLeaveStatus")}
+pub(crate) fn leave_method(value:&Value)->bool {value.get("method").and_then(Value::as_str).is_some_and(leave_name)}
+pub(crate) fn leave_lookup(value:&Value)->bool {matches!(value.get("method").and_then(Value::as_str),Some("discardChatLeave"|"chatLeaveStatus"))}
+pub(crate) fn leave_lookup_raw(raw:&str)->bool {
+    fn methods(raw:&str,found:&mut Vec<String>)->bool {
+        let Ok(fields)=serde_json::from_str::<ch_protocol::group_create::RawMembers<'_>>(raw) else {return false;};
+        for (key,value) in fields.0 {
+            if key=="method" {let Ok(name)=serde_json::from_str::<String>(value.get()) else {return false;};found.push(name);}
+            if key=="request"&&!methods(value.get(),found) {return false;}
+        }true
+    }
+    let mut names=Vec::new();methods(raw,&mut names)&&!names.is_empty()&&names.iter().all(|name|matches!(name.as_str(),"discardChatLeave"|"chatLeaveStatus"))
+}
+pub(crate) fn parse_chat_leave(raw:&str)->Result<Request> {
+    if raw.len()>128*1024 {return Err(Failure::Invalid);}
+    let value=raw_value(raw)?;
+    if !leave_method(&value) {return Err(Failure::Invalid);}
+    let request=serde_json::from_value(value).map_err(|_|Failure::Invalid)?;
+    if matches!(&request,Request::ReviewChatLeave {thread}|Request::DiscardChatLeave {thread,..}|Request::LeaveChat {thread,..} if thread.topic_id.is_some()) {return Err(Failure::Invalid);}
+    Ok(request)
+}
+pub(crate) fn valid_chat_leave_transport_frame(raw:&str)->bool {
+    let Ok(value)=raw_value(raw) else {return false;};
+    if !value["request"].is_object() {return false;}
+    if !leave_method(&value["request"]) {return true;}
+    raw.len()<=128*1024&&value.as_object().is_some_and(|o|o.len()==2&&o.contains_key("id")&&o.contains_key("request"))
+        &&value["id"].as_str().is_some_and(|id|!id.is_empty()&&id.len()<=128)
+        &&serde_json::to_string(&value["request"]).is_ok_and(|raw|parse_chat_leave(&raw).is_ok())
+}
+pub(crate) fn leave_sibling_scope(value:&Value)->Option<Option<String>> {
+    // Established retained lookup and exact-token cleanup do not produce
+    // profile authority, despite matching the broad sibling "Profile" name.
+    if leave_lookup(value)||matches!(value.get("method").and_then(Value::as_str),Some("ownProfileUpdateStatus"|"discardOwnProfileUpdate")) {return None;}
+    if leave_method(value) {
+        return Some(value["params"]["thread"]["accountId"].as_str().map(str::to_owned));
+    }
+    clear_sibling_scope(value)
 }

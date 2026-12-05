@@ -4,6 +4,7 @@ import copy
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method, current_request
 from contact_hub_sdk import types as dto
 
+from . import chat_leave, chat_leave_boundary
 from . import actions, activity, bot_replies, chat_flags, clear_history, clear_history_boundary, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, group_join, group_join_boundary, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, profile_photos, profile_photo_boundary, own_profile_update, own_profile_update_boundary, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
@@ -55,6 +56,7 @@ class TelegramPlugin(Plugin):
         clear_history.initialize(self, params)
         profile_photos.initialize(self, params)
         own_profile_update.initialize(self, params)
+        chat_leave.initialize(self, params)
         # Effective per-instance gates, not a presentation-only override. Older
         # actual cores cannot enter native matching handlers through dispatch.
         self.capabilities = {key: value for key, value in self.capabilities.items()
@@ -69,8 +71,13 @@ class TelegramPlugin(Plugin):
             self._own_profile_boundary = own_profile_update_boundary.Boundary(self._conn, self)
         if self._conn is not None and not hasattr(self, "_profile_photo_boundary"):
             self._profile_photo_boundary = profile_photo_boundary.Boundary(self._conn, self)
+        if self._conn is not None and not hasattr(self, "_chat_leave_boundary"):
+            self._chat_leave_boundary = chat_leave_boundary.Boundary(self._conn,self)
         if self._conn is not None and not hasattr(self, "_clear_boundary"):
             self._clear_boundary = clear_history_boundary.Boundary(self._conn, self)
+        self.capabilities.pop("chat.leave",None)
+        if chat_leave.supported(self,advertising=True):
+            self.capabilities["chat.leave"]=copy.deepcopy(chat_leave.CAPABILITY)
         self.capabilities.pop("profile.edit", None)
         if own_profile_update.supported(self, advertising=True):
             self.capabilities["profile.edit"] = copy.deepcopy(own_profile_update.CAPABILITY)
@@ -174,6 +181,7 @@ class TelegramPlugin(Plugin):
         sticker_thumbs.invalidate(account)
         profile_photos.invalidate(account)
         own_profile_update.invalidate(account)
+        chat_leave.invalidate(account)
         sticker_clips.invalidate(account)
         sticker_send.invalidate(account)
         sticker_packs.invalidate(account)
@@ -223,6 +231,7 @@ class TelegramPlugin(Plugin):
             sticker_thumbs.invalidate(account)
             profile_photos.invalidate(account)
             own_profile_update.invalidate(account)
+            chat_leave.invalidate(account)
             sticker_clips.invalidate(account)
             sticker_send.invalidate(account)
             sticker_packs.invalidate(account)
@@ -289,6 +298,7 @@ class TelegramPlugin(Plugin):
             sticker_thumbs.invalidate(account)
             profile_photos.invalidate(account)
             own_profile_update.invalidate(account)
+            chat_leave.invalidate(account)
             sticker_clips.invalidate(account)
             sticker_send.invalidate(account)
             sticker_packs.invalidate(account)
@@ -326,6 +336,7 @@ class TelegramPlugin(Plugin):
         sticker_thumbs.invalidate(account)
         profile_photos.invalidate(account)
         own_profile_update.invalidate(account)
+        chat_leave.invalidate(account)
         sticker_clips.invalidate(account)
         sticker_send.invalidate(account)
         sticker_packs.invalidate(account)
@@ -339,7 +350,7 @@ class TelegramPlugin(Plugin):
             try:
                 await disconnect(account.data["client"])
             finally:
-                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account), sticker_thumbs.drain(account), profile_photos.drain(account), own_profile_update.drain(account), sticker_clips.drain(account), sticker_send.drain(account), sticker_packs.drain(account), sticker_manage.drain(account), scheduled.drain(account), chat_flags.drain(account))
+                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account), sticker_thumbs.drain(account), profile_photos.drain(account), own_profile_update.drain(account), chat_leave.drain(account), sticker_clips.drain(account), sticker_send.drain(account), sticker_packs.drain(account), sticker_manage.drain(account), scheduled.drain(account), chat_flags.drain(account))
 
     async def on_auth_begin(self, account, method):
         if account.state == "connected":
@@ -400,12 +411,14 @@ class TelegramPlugin(Plugin):
 
     @method("contacts.info")
     async def contact_info(self, account, params):
+        chat_leave.handler_admission(self,account,'contacts.info')
         with platform_errors():
             async with asyncio.timeout(METHODS["contacts.info"].timeout_seconds):
                 return await profiles.info(account, self.ready(account), params)
 
     @method("profile.get")
     async def own_profile(self, account, params):
+        chat_leave.handler_admission(self,account,'profile.get')
         if getattr(current_request(), "_native_own_profile", None) is not None:
             return await own_profile_update.invoke(self, account, self.ready(account), params)
         with platform_errors():
@@ -414,6 +427,7 @@ class TelegramPlugin(Plugin):
 
     @method("profile.update")
     async def update_own_profile(self, account, params):
+        chat_leave.handler_admission(self,account,'profile.update')
         return await own_profile_update.invoke(self, account, self.ready(account), params, final=True)
 
     @method("stickers.packs")
@@ -440,6 +454,7 @@ class TelegramPlugin(Plugin):
 
     @method("profile.photos")
     async def profile_photos(self, account, params):
+        chat_leave.handler_admission(self,account,'profile.photos')
         return await profile_photos.invoke(self, account, self.ready(account), params)
 
     @method("stickers.thumb")
@@ -452,81 +467,102 @@ class TelegramPlugin(Plugin):
 
     @method("group.preview_join_by_link")
     async def preview_group_join(self, account, params):
+        chat_leave.handler_admission(self,account,'group.preview_join_by_link')
         clear_history.handler_admission(self, account, 'group.preview_join_by_link')
         return await chat_flags.invoke(self, account, self.ready(account), params, group_join.PREVIEW)
 
     @method("group.join_by_link")
     async def join_group_by_link(self, account, params):
+        chat_leave.handler_admission(self,account,'group.join_by_link')
         clear_history.handler_admission(self, account, 'group.join_by_link')
         return await chat_flags.invoke(self, account, self.ready(account), params, group_join.METHOD)
 
     @method("group.preview_create")
     async def group_preview_create(self, account, params):
+        chat_leave.handler_admission(self,account,'group.preview_create')
         clear_history.handler_admission(self, account, 'group.preview_create')
         return await chat_flags.invoke(self, account, self.ready(account), params, group_create.PREVIEW)
 
     @method("group.create")
     async def group_create(self, account, params):
+        chat_leave.handler_admission(self,account,'group.create')
         clear_history.handler_admission(self, account, 'group.create')
         return await chat_flags.invoke(self, account, self.ready(account), params, group_create.METHOD)
 
+    @method("chats.leave")
+    async def leave_chat(self,account,params):
+        chat_leave.handler_admission(self,account,'chats.leave')
+        return await chat_leave.invoke(self,account,self.ready(account),params)
+
     @method("chats.get")
     async def chats_get(self, account, params):
+        chat_leave.handler_admission(self,account,'chats.get')
         clear_history.handler_admission(self, account, "chats.get")
         return await chat_flags.invoke(self, account, self.ready(account), params, "chats.get")
 
     @method("chats.clear_history")
     async def clear_chat_history(self, account, params):
+        chat_leave.handler_admission(self,account,'chats.clear_history')
         clear_history.handler_admission(self, account, clear_history.METHOD)
         return await clear_history.invoke(self, account, self.ready(account), params)
 
     @method("chats.set_flags")
     async def chats_set_flags(self, account, params):
+        chat_leave.handler_admission(self,account,'chats.set_flags')
         clear_history.handler_admission(self, account, 'chats.set_flags')
         return await chat_flags.invoke(self, account, self.ready(account), params, "chats.set_flags")
 
     @method("chats.set_auto_delete")
     async def chats_set_auto_delete(self, account, params):
+        chat_leave.handler_admission(self,account,'chats.set_auto_delete')
         clear_history.handler_admission(self, account, 'chats.set_auto_delete')
         return await chat_flags.invoke(self, account, self.ready(account), params, "chats.set_auto_delete")
 
     @method("group.edit_title")
     async def group_edit_title(self, account, params):
+        chat_leave.handler_admission(self,account,'group.edit_title')
         clear_history.handler_admission(self, account, 'group.edit_title')
         return await chat_flags.invoke(self, account, self.ready(account), params, "group.edit_title")
 
     @method("group.edit_about")
     async def group_edit_about(self, account, params):
+        chat_leave.handler_admission(self,account,'group.edit_about')
         clear_history.handler_admission(self, account, 'group.edit_about')
         return await chat_flags.invoke(self, account, self.ready(account), params, "group.edit_about")
 
     @method("group.preview_photo")
     async def group_preview_photo(self, account, params):
+        chat_leave.handler_admission(self,account,'group.preview_photo')
         clear_history.handler_admission(self, account, 'group.preview_photo')
         return await chat_flags.invoke(self, account, self.ready(account), params, group_photo_upload.PREVIEW)
 
     @method("group.edit_photo")
     async def group_edit_photo(self, account, params):
+        chat_leave.handler_admission(self,account,'group.edit_photo')
         clear_history.handler_admission(self, account, 'group.edit_photo')
         return await chat_flags.invoke(self, account, self.ready(account), params, group_photo.METHOD)
 
     @method("group.set_slow_mode")
     async def group_set_slow_mode(self, account, params):
+        chat_leave.handler_admission(self,account,'group.set_slow_mode')
         clear_history.handler_admission(self, account, 'group.set_slow_mode')
         return await chat_flags.invoke(self, account, self.ready(account), params, "group.set_slow_mode")
 
     @method("group.set_permissions")
     async def group_set_permissions(self, account, params):
+        chat_leave.handler_admission(self,account,'group.set_permissions')
         clear_history.handler_admission(self, account, 'group.set_permissions')
         return await chat_flags.invoke(self, account, self.ready(account), params, "group.set_permissions")
 
     @method("group.invite_link")
     async def group_invite_link(self, account, params):
+        chat_leave.handler_admission(self,account,'group.invite_link')
         clear_history.handler_admission(self, account, 'group.invite_link')
         return await chat_flags.invoke(self, account, self.ready(account), params, "group.invite_link")
 
     @method("chats.sync")
     async def chats_sync(self, account, params):
+        chat_leave.handler_admission(self,account,'chats.sync')
         clear_history.handler_admission(self, account, 'chats.sync')
         with platform_errors():
             async with account.data["sync_lock"]:
@@ -534,6 +570,7 @@ class TelegramPlugin(Plugin):
 
     @method("contacts.list")
     async def contacts_list(self, account, params):
+        chat_leave.handler_admission(self,account,'contacts.list')
         clear_history.handler_admission(self, account, 'contacts.list')
         return await chat_flags.invoke(self, account, self.ready(account), params, "contacts.list")
 
@@ -717,36 +754,43 @@ class TelegramPlugin(Plugin):
 
     @method("members.preview_admin")
     async def member_preview_admin(self, account, params):
+        chat_leave.handler_admission(self,account,'members.preview_admin')
         clear_history.handler_admission(self, account, 'members.preview_admin')
         return await chat_flags.invoke(self, account, self.ready(account), params, "members.preview_admin")
 
     @method("members.set_admin")
     async def member_set_admin(self, account, params):
+        chat_leave.handler_admission(self,account,'members.set_admin')
         clear_history.handler_admission(self, account, 'members.set_admin')
         return await chat_flags.invoke(self, account, self.ready(account), params, "members.set_admin")
 
     @method("members.preview_ban")
     async def member_preview_ban(self, account, params):
+        chat_leave.handler_admission(self,account,'members.preview_ban')
         clear_history.handler_admission(self, account, 'members.preview_ban')
         return await chat_flags.invoke(self, account, self.ready(account), params, "members.preview_ban")
 
     @method("members.ban")
     async def member_ban(self, account, params):
+        chat_leave.handler_admission(self,account,'members.ban')
         clear_history.handler_admission(self, account, 'members.ban')
         return await chat_flags.invoke(self, account, self.ready(account), params, "members.ban")
 
     @method("members.preview_invite")
     async def member_preview_invite(self, account, params):
+        chat_leave.handler_admission(self,account,'members.preview_invite')
         clear_history.handler_admission(self, account, 'members.preview_invite')
         return await chat_flags.invoke(self, account, self.ready(account), params, "members.preview_invite")
 
     @method("members.invite")
     async def member_invite(self, account, params):
+        chat_leave.handler_admission(self,account,'members.invite')
         clear_history.handler_admission(self, account, 'members.invite')
         return await chat_flags.invoke(self, account, self.ready(account), params, "members.invite")
 
     @method("members.list")
     async def member_list(self, account, params):
+        chat_leave.handler_admission(self,account,'members.list')
         with platform_errors():
             async with asyncio.timeout(METHODS["members.list"].timeout_seconds):
                 return await members.list_members(account, self.ready(account), params)
@@ -763,26 +807,32 @@ class TelegramPlugin(Plugin):
 
     @method("contacts.common_chats")
     async def common_chats(self, account, params):
+        chat_leave.handler_admission(self,account,'contacts.common_chats')
         return await user_lists.invoke(self, account, self.ready(account), params, "contacts.common_chats")
 
     @method("lookup.username")
     async def lookup_username(self, account, params):
+        chat_leave.handler_admission(self,account,'lookup.username')
         return await contact_edit.invoke(self, account, self.ready(account), params, "lookup.username")
 
     @method("lookup.phone")
     async def lookup_phone(self, account, params):
+        chat_leave.handler_admission(self,account,'lookup.phone')
         return await contact_edit.invoke(self, account, self.ready(account), params, "lookup.phone")
 
     @method("contacts.set")
     async def set_contact(self, account, params):
+        chat_leave.handler_admission(self,account,'contacts.set')
         await contact_edit.invoke(self, account, self.ready(account), params, "contacts.set")
 
     @method("blocked.list")
     async def blocked_users(self, account, params):
+        chat_leave.handler_admission(self,account,'blocked.list')
         return await user_lists.invoke(self, account, self.ready(account), params, "blocked.list")
 
     @method("blocked.set")
     async def set_user_blocked(self, account, params):
+        chat_leave.handler_admission(self,account,'blocked.set')
         await user_lists.invoke(self, account, self.ready(account), params, "blocked.set")
 
     @method("topics.edit")
@@ -842,3 +892,5 @@ clear_history.bind_handlers(TelegramPlugin)
 profile_photos.bind_handlers(TelegramPlugin)
 
 own_profile_update.bind_handlers(TelegramPlugin)
+
+chat_leave.bind_handlers(TelegramPlugin)

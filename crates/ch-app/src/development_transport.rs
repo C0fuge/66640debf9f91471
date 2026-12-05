@@ -1,6 +1,6 @@
 //! Same production socket dispatch source used by the dev binary and isolated
 //! App regression tests. Cancellation vetoes creation/join adoption, never actual work.
-use super::{valid_own_profile_transport_frame, Invalidation, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
+use super::{valid_chat_leave_transport_frame, valid_own_profile_transport_frame, Invalidation, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
 use futures_util::{SinkExt, StreamExt, stream::FuturesUnordered};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -51,12 +51,12 @@ impl Operations {
     }
 }
 
-pub(crate) async fn dispatch_frames_admitted<F: Future<Output = Value> + Send + 'static>(
+pub(crate) async fn dispatch_frames_admitted<A: Clone, F: Future<Output = Value> + Send + 'static>(
     mut ws: WebSocketStream<TcpStream>,
     mut events: tokio::sync::broadcast::Receiver<Invalidation>,
     operations: Operations,
-    admit:impl Fn(&str),
-    dispatch: impl Fn(Value, CancellationToken) -> F,
+    admit:impl Fn(&str,Option<&A>)->A,
+    dispatch: impl Fn(Value, CancellationToken, A) -> F,
 ) -> Result<()> {
     // Every return, ? error, malformed frame, send failure and dropped dispatcher
     // loses adoption authority. This never aborts an Operations/Host/DB task.
@@ -79,24 +79,27 @@ pub(crate) async fn dispatch_frames_admitted<F: Future<Output = Value> + Send + 
             next=ws.next()=>{
                 match next {
                     Some(Ok(Message::Text(data)))=>{
-                        admit(&data);
+                        let admission=admit(&data,None);
+                        if !valid_chat_leave_transport_frame(&data) {return Err(io::Error::other("Invalid chat leave request").into());}
                         if !valid_clear_history_transport_frame(&data) {return Err(io::Error::other("Invalid history clear request").into());}
                         if !valid_group_create_transport_frame(&data) {return Err(io::Error::other("Invalid group creation request").into());}
                         if !valid_group_join_transport_frame(&data) {return Err(io::Error::other("Invalid group join request").into());}
                         if !valid_own_profile_transport_frame(&data) {return Err(io::Error::other("Invalid own profile request").into());}
                         let frame:Envelope=serde_json::from_str(&data)?;
+                        if !frame.request.is_object() {admit("",Some(&admission));return Err(io::Error::other("Invalid request object").into());}
                         if matches!(frame.request["method"].as_str(),Some("startGroupPhotoSelection"|"getGroupPhotoSelection"|"cancelGroupPhotoSelection"|"discardGroupPhotoSelection"|"readGroupPhotoSelection"|"previewGroupPhotoUpload"|"uploadGroupPhoto")) && !valid_group_photo_transport_frame(&data) {return Err(io::Error::other("Invalid group photo request").into());}
-                        if frame.id.is_empty() || frame.id.len()>128 || active.len()>=16 || !active.insert(frame.id.clone()){admit("");break;}
-                        let mutation = matches!(frame.request["method"].as_str(), Some("updateOwnProfile" | "enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
-                        let nonretryable = matches!(frame.request["method"].as_str(), Some("updateOwnProfile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
+                        if frame.id.is_empty() || frame.id.len()>128 || active.len()>=16 || !active.insert(frame.id.clone()){admit("",Some(&admission));break;}
+                        let mutation = matches!(frame.request["method"].as_str(), Some("leaveChat" | "updateOwnProfile" | "enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
+                        let nonretryable = matches!(frame.request["method"].as_str(), Some("leaveChat" | "updateOwnProfile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
                         let joining=frame.request["method"]=="joinGroupByLink";
                         let creation=frame.request["method"]=="createGroup";
-                        let account_family=matches!(frame.request["method"].as_str(),Some("readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"openProfilePhoto"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus"|"readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"openCreatedGroup"|"reviewGroupJoin"|"joinGroupByLink"|"openJoinedGroup"));
+                        let account_family=matches!(frame.request["method"].as_str(),Some("reviewChatLeave"|"leaveChat"|"readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"openProfilePhoto"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus"|"readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"openCreatedGroup"|"reviewGroupJoin"|"joinGroupByLink"|"openJoinedGroup"));
                         let caller=if account_family {connection.0.child_token()}else{CancellationToken::new()};
                         // Destructive requests retain a raw-string seam; the generic
                         // Value App entry explicitly refuses these operations.
-                        let request=if matches!(frame.request["method"].as_str(),Some("readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus")) {Value::String(serde_json::to_string(&frame.request)?)}else{frame.request};
-                        if let Some(task)=operations.start(dispatch(request,caller)){
+                        let request=if matches!(frame.request["method"].as_str(),Some("reviewChatLeave"|"discardChatLeave"|"leaveChat"|"chatLeaveStatus"|"readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus")) {Value::String(serde_json::to_string(&frame.request)?)}else{frame.request};
+                        let rejected=admission.clone();
+                        if let Some(task)=operations.start(dispatch(request,caller,admission)){
                             pending.push(async move {
                                 let reply=task.await.unwrap_or_else(|_| {
                                     if joining {return json!({"ok":false,"error":{"code":"unavailable","message":"Joining may have occurred or a request may have been sent. This action is not retried.","outcomeUnknown":true,"retrySafe":false}});}
@@ -111,7 +114,7 @@ pub(crate) async fn dispatch_frames_admitted<F: Future<Output = Value> + Send + 
                             continue;
                         }
                         active.remove(&frame.id);
-                        admit("");
+                        admit("",Some(&rejected));
                         let mut reply = json!({"ok":false,"error":{"code":"unavailable","message":"The service is busy."}});
                         if nonretryable { reply["error"]["retrySafe"] = json!(false); }
                         json!({"id":frame.id,"reply":reply})
@@ -139,4 +142,4 @@ pub(crate) async fn dispatch_frames_admitted<F: Future<Output = Value> + Send + 
 pub(crate) async fn dispatch_frames<F:Future<Output=Value>+Send+'static>(
     ws:WebSocketStream<TcpStream>,events:tokio::sync::broadcast::Receiver<Invalidation>,operations:Operations,
     dispatch:impl Fn(Value,CancellationToken)->F,
-)->Result<()> {dispatch_frames_admitted(ws,events,operations,|_|{},dispatch).await}
+)->Result<()> {dispatch_frames_admitted(ws,events,operations,|_,_|{},move |value,caller,()|dispatch(value,caller)).await}

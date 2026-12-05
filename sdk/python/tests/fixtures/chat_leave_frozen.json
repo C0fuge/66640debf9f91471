@@ -1,0 +1,7 @@
+{
+  "baseline": "b1b1a27 / verified ADR0073 API1.12",
+  "method_defs": "fa61099850021d19499272b68e2c00531ac35958512806f7dbe5df902ac5f956",
+  "sdk_classes": "ad4a0842fe838edf0339e6691acf727146ba853fc3776812c3bc8d0ed7345c05",
+  "rust_methods": "bb6dd41a2ccd56443d6c14751eedb08a28fd465455ed54cf07b1d6a61427832f",
+  "rust_capabilities_gen": "e3fd3a5d365e32f2718b5c6c2962f4466c082766f45a8fd5f11b7bf1002902f4"
+}

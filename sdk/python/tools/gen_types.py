@@ -188,6 +188,9 @@ class Gen:
         if s.get("x-clear-history-validation"):
             lines.append("    __wire_clear_history__ = True")
             lines.append("")
+        if s.get("x-chat-leave-validation"):
+            lines.append("    __wire_chat_leave__ = True")
+            lines.append("")
         if s.get("x-profile-update-validation"):
             lines.append("    __wire_profile_update__ = True")
             lines.append("")
@@ -199,7 +202,7 @@ class Gen:
             assert attr == pname, f"keyword field {pname} in {cls}"
             # Closed new shapes use literal enums; existing open enums keep their policy.
             if s.get("additionalProperties") is False:
-                if "const" in ps and (s.get("x-group-photo-validation") or s.get("x-clear-history-validation") or s.get("x-profile-update-validation") or name == "GroupPhotoUploadParams"):
+                if "const" in ps and (s.get("x-group-photo-validation") or s.get("x-clear-history-validation") or s.get("x-profile-update-validation") or s.get("x-chat-leave-validation") or name == "GroupPhotoUploadParams"):
                     t, nullable = f"Literal[{ps['const']!r}]", ps["const"] is None
                 literal = ps.get("enum")
                 if "anyOf" in ps:
@@ -211,7 +214,7 @@ class Gen:
                     assert nullable and t == "bool" and ps.get("default") is False and not all_optional
                     lines.append(f'    {pname}: bool | None = field(default=False, metadata={{"wire_null": True}})')
                 else:
-                    assert file in {"clear_history.json", "profile_update.json"} or (file == "methods/groups.json" and name == "sources.group_photo.result") or (file == "methods/groups.json" and name in {"members.preview_invite.result", "members.preview_ban.result", "members.preview_admin.result", "join_requests.preview_answer.result", "group.preview_create.result", "group.preview_join_by_link.result"})
+                    assert file in {"clear_history.json", "profile_update.json", "chat_leave.json"} or (file == "methods/groups.json" and name == "sources.group_photo.result") or (file == "methods/groups.json" and name in {"members.preview_invite.result", "members.preview_ban.result", "members.preview_admin.result", "join_requests.preview_answer.result", "group.preview_create.result", "group.preview_join_by_link.result"})
                     allowed = {"title", "user_label", "kind"}
                     if name == "members.preview_admin.result":
                         allowed |= {"rights", "grantable", "rank"}
@@ -225,6 +228,8 @@ class Gen:
                         allowed = {"review_context", "bytes_base64"}
                     if file == "clear_history.json":
                         allowed = {"kind", "boundary_id", "peer_label", "proof_id", "read_id", "topic_id"}
+                    if file == "chat_leave.json":
+                        allowed = {"kind", "peer_label", "proof_id", "read_id"}
                     if file == "profile_update.json":
                         allowed = {"proof_id", "read_id", "fields"}
                     assert pname in allowed and nullable and pname in req and not all_optional

@@ -1,3 +1,4 @@
+import { chatNoticeRead } from "./chatNoticeRead";
 import type { KeyboardEvent } from "react";
 import { useLayoutEffect,useMemo,useRef,useState } from "react";
 import { createPortal } from "react-dom";
@@ -12,10 +13,10 @@ export function ClearHistoryPanel({client,row,account,plugin,close}:{client:Core
  const [,render]=useState(0),[review,setReview]=useState<ClearAction|null>(null),[ack,setAck]=useState(false),[overlap,setOverlap]=useState(false),[watchFailed,setWatchFailed]=useState(false);
  const state=session.snapshot(),unknown=state.receipts.some(r=>r.phase==="unknown");
  useLayoutEffect(()=>{const dialog=root.current!;dialog.showModal();closeButton.current?.focus();return()=>dialog.close();},[]);
- useLayoutEffect(()=>{let active=true,stop:(()=>void)|undefined;session.activate();const stopState=session.subscribe(()=>render(v=>v+1));
-  void client.subscribe(change=>{if(active&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===row.thread.accountId||(change.kind==="topics"||change.kind==="historyClear")&&change.accountId===row.thread.accountId&&change.chatId===row.thread.chatId))session.invalidate();})
+ useLayoutEffect(()=>{let active=true,stop:(()=>void)|undefined;session.activate();const noticeRead=chatNoticeRead(row.thread,()=>session.snapshot().reading,listener=>session.subscribe(listener));const stopState=session.subscribe(()=>render(v=>v+1));
+  void client.subscribe(change=>{if(active&&noticeRead.consume(change))return;if(active&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===row.thread.accountId||change.kind==="chatInvalidated"&&change.accountId===row.thread.accountId&&change.chatId===row.thread.chatId||(change.kind==="topics"||change.kind==="historyClear")&&change.accountId===row.thread.accountId&&change.chatId===row.thread.chatId))session.invalidate();})
    .then(value=>{if(!active){value();return;}stop=value;watching.current=true;render(v=>v+1);},()=>{if(active){setWatchFailed(true);session.invalidate();}});
-  return()=>{active=false;watching.current=false;stop?.();stopState();session.dispose();};
+  return()=>{active=false;watching.current=false;stop?.();stopState();noticeRead.dispose();session.dispose();};
  },[client,session,row.thread.accountId,row.thread.chatId]);
  useLayoutEffect(()=>{session.invalidate();setReview(null);setAck(false);setOverlap(false);},[session,allowed.read,allowed.scope]);
  useLayoutEffect(()=>{if(review&&!session.canSubmit(review)){setReview(null);setAck(false);setOverlap(false);closeButton.current?.focus();}},[review,state.stale,state.busy,state.capacityBlocked,session,allowed.scope]);

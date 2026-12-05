@@ -514,7 +514,7 @@ pub(super) fn publish(supervisor: &Supervisor, conn: &Arc<Conn>, call: Call) {
             || !positive(user_id)
             || !origin.current(conn)
             || Support::capture(supervisor, conn).as_ref() != Some(&origin.support)
-            || conn.own_profiles().len() + conn.profile_photos().len()
+            || conn.leaves().len() + conn.own_profiles().len() + conn.profile_photos().len()
                 + conn.clears().len()
                 + conn.joins().len()
                 + conn.creations().len()

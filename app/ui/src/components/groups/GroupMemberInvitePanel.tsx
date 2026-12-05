@@ -1,3 +1,4 @@
+import { chatNoticeRead } from "../chatNoticeRead";
 import { useId,useLayoutEffect,useMemo,useRef,useState } from "react";
 import type { AccountSummary,ChatSummary,CoreClient,PluginSummary } from "../../core";
 import { useLocale } from "../../i18n";
@@ -10,10 +11,10 @@ export function GroupMemberInvitePanel({client,row,account,plugin}:{client:CoreC
   const session=useMemo(()=>groupMemberInviteSession(client,row.thread,()=>({...access.current,read:access.current.read&&watching.current})),[client,row.thread.accountId,row.thread.chatId,row.thread.topicId]);
   const [,render]=useState(0),[filter,setFilter]=useState(""),[review,setReview]=useState<MemberInviteAction|null>(null),[watchFailed,setWatchFailed]=useState(false);
   const chooseButton=useRef<HTMLButtonElement>(null),confirm=useRef<HTMLButtonElement>(null),newIntent=useRef<HTMLInputElement>(null),opener=useRef<HTMLButtonElement|null>(null),restore=useRef(false),name=useId(),filterId=useId();
-  useLayoutEffect(()=>{let active=true,stop:(()=>void)|undefined;session.activate();const stopState=session.subscribe(()=>render(value=>value+1));
-    void client.subscribe(change=>{if(active&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===row.thread.accountId))session.invalidate(true);})
+  useLayoutEffect(()=>{let active=true,stop:(()=>void)|undefined;session.activate();const noticeRead=chatNoticeRead(row.thread,()=>session.snapshot().reading,listener=>session.subscribe(listener));const stopState=session.subscribe(()=>render(value=>value+1));
+    void client.subscribe(change=>{if(active&&noticeRead.consume(change))return;if(active&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===row.thread.accountId||change.kind==="chatInvalidated"&&change.accountId===row.thread.accountId&&change.chatId===row.thread.chatId))session.invalidate(true);})
       .then(unsubscribe=>{if(!active){unsubscribe();return;}stop=unsubscribe;watching.current=true;render(value=>value+1);},()=>{if(active){setWatchFailed(true);session.invalidate(true);}});
-    return()=>{active=false;watching.current=false;stop?.();stopState();session.dispose();};
+    return()=>{active=false;watching.current=false;stop?.();stopState();noticeRead.dispose();session.dispose();};
   },[client,session,row.thread.accountId]);
   useLayoutEffect(()=>{session.invalidate(true);setReview(null);},[session,permission.read,permission.invite,permission.scope,permission.accountLabel]);
   const state=session.snapshot();

@@ -1,3 +1,4 @@
+import { chatNoticeRead } from "../chatNoticeRead";
 import { useId,useLayoutEffect,useMemo,useRef,useState } from "react";
 import type { AccountSummary,ChatSummary,CoreClient,PluginSummary } from "../../core";
 import { useLocale } from "../../i18n";
@@ -10,10 +11,10 @@ export function GroupMetadataPanel({client,row,account,plugin,close}:{client:Cor
   const session=useMemo(()=>groupMetadataSession(client,{...row.thread},targetLabel,()=>({...access.current,read:access.current.read&&watching.current})),[client,row.thread.accountId,row.thread.chatId,row.thread.topicId]);
   const [,render]=useState(0),[watchFailed,setWatchFailed]=useState(false),[review,setReview]=useState<MetadataAction|null>(null),reviewOpener=useRef<HTMLButtonElement|null>(null),restoreReview=useRef(false);
   useLayoutEffect(()=>{
-    let active=true;session.activate();const stopState=session.subscribe(()=>render(value=>value+1));closeButton.current?.focus();let stop:(()=>void)|undefined;
-    void client.subscribe(change=>{if(active&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===row.thread.accountId))session.invalidate(true);})
+    let active=true;session.activate();const noticeRead=chatNoticeRead(row.thread,()=>session.snapshot().reading,listener=>session.subscribe(listener));const stopState=session.subscribe(()=>render(value=>value+1));closeButton.current?.focus();let stop:(()=>void)|undefined;
+    void client.subscribe(change=>{if(active&&noticeRead.consume(change))return;if(active&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===row.thread.accountId||change.kind==="chatInvalidated"&&change.accountId===row.thread.accountId&&change.chatId===row.thread.chatId))session.invalidate(true);})
       .then(unsubscribe=>{if(!active){unsubscribe();return;}stop=unsubscribe;watching.current=true;render(value=>value+1);},()=>{if(active){setWatchFailed(true);session.invalidate(true);}});
-    return()=>{active=false;watching.current=false;stop?.();stopState();session.dispose();};
+    return()=>{active=false;watching.current=false;stop?.();stopState();noticeRead.dispose();session.dispose();};
   },[client,row.thread.accountId,session]);
   useLayoutEffect(()=>{session.invalidate(true);setReview(null);},[session,permission.read,permission.title,permission.about]);
   const state=session.snapshot(),fresh=!state.stale&&!!state.view?.context&&permission.read&&watching.current&&!state.busy;

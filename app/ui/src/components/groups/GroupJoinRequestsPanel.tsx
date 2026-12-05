@@ -1,3 +1,4 @@
+import { chatNoticeRead } from "../chatNoticeRead";
 import { useId,useLayoutEffect,useMemo,useRef,useState } from "react";
 import type { AccountSummary,ChatSummary,CoreClient,PluginSummary } from "../../core";
 import { inviteHumanLabel } from "../../core/groupMemberInvite";
@@ -12,9 +13,9 @@ export function GroupJoinRequestsPanel({client,row,account,plugin,close}:{client
  const [watchFailed,setWatchFailed]=useState(false),[,render]=useState(0),[review,setReview]=useState<JoinRequestAction|null>(null),heading=useId(),choices=useId();
  const dialog=useRef<HTMLDialogElement>(null),refresh=useRef<HTMLButtonElement>(null),approve=useRef<HTMLButtonElement>(null),decline=useRef<HTMLButtonElement>(null),confirm=useRef<HTMLButtonElement>(null),newIntent=useRef<HTMLInputElement>(null),opener=useRef<JoinRequestAction|null>(null),restore=useRef(false);
  useLayoutEffect(()=>{const element=dialog.current!;element.showModal();return()=>element.close();},[]);
- useLayoutEffect(()=>{let active=true,stop:(()=>void)|undefined;setWatchFailed(false);session.activate();const stopState=session.subscribe(()=>render(value=>value+1));
- void client.subscribe(change=>{if(active&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===row.thread.accountId||change.kind==="topics"&&change.accountId===row.thread.accountId&&change.chatId===row.thread.chatId))session.invalidate(true);}).then(unsubscribe=>{if(!active){unsubscribe();return;}stop=unsubscribe;watching.current=true;render(value=>value+1);},()=>{if(active){setWatchFailed(true);session.invalidate(true);}});
- return()=>{active=false;watching.current=false;stop?.();stopState();session.dispose();};
+ useLayoutEffect(()=>{let active=true,stop:(()=>void)|undefined;setWatchFailed(false);session.activate();const noticeRead=chatNoticeRead(row.thread,()=>session.snapshot().reading,listener=>session.subscribe(listener));const stopState=session.subscribe(()=>render(value=>value+1));
+ void client.subscribe(change=>{if(active&&noticeRead.consume(change))return;if(active&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===row.thread.accountId||change.kind==="chatInvalidated"&&change.accountId===row.thread.accountId&&change.chatId===row.thread.chatId||change.kind==="topics"&&change.accountId===row.thread.accountId&&change.chatId===row.thread.chatId))session.invalidate(true);}).then(unsubscribe=>{if(!active){unsubscribe();return;}stop=unsubscribe;watching.current=true;render(value=>value+1);},()=>{if(active){setWatchFailed(true);session.invalidate(true);}});
+ return()=>{active=false;watching.current=false;stop?.();stopState();noticeRead.dispose();session.dispose();};
  },[client,session,row.thread.accountId,row.thread.chatId]);
  useLayoutEffect(()=>session.invalidate(true),[session,permission.read,permission.set,permission.scope,permission.accountLabel]);
  const state=session.snapshot();

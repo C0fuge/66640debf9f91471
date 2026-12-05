@@ -138,6 +138,8 @@ export interface GroupCreateChoices {accountId:string;choiceContext:string|null;
 export interface GroupCreateReview {accountId:string;context:string|null;title:string;userId:string;userLabel:string|null;kind:"basicGroup"|null;autoDeleteSeconds:number|null;canCreate:boolean}
 export interface GroupPhotoUploadView {thread:ThreadKey;selection:string;context:string;title:string;kind:"supergroup";current:"present"|"absent";operation:"replace"|"set";name:string;size:number;width:number;height:number}
 export interface PhotoSelectionChunk {selection:string;offset:number;total:number;bytesBase64:string;eof:boolean}
+export interface ChatLeaveReview {thread:ThreadKey;accountLabel:string;peerLabel:string|null;kind:"basicGroup"|"supergroup"|"broadcast"|null;context:string|null;canLeave:boolean}
+export interface ChatLeaveReceipt {thread:ThreadKey;attempt:string;status:"pending"|"acknowledged"|"unknown"}
 export interface ClearHistoryReview {thread:ThreadKey;accountLabel:string;peerLabel:string|null;kind:"dm"|"basicGroup"|null;boundaryId:string|null;context:string|null;canClear:boolean}
 export interface ClearHistoryReceipt {thread:ThreadKey;attempt:string;status:"pending"|"acknowledged"|"unknown"}
 export interface GroupPhotoView {thread:ThreadKey;context:string|null;title:string|null;kind:"supergroup"|null;state:"present"|"absent"|"unavailable";canRemove:boolean}
@@ -403,6 +405,7 @@ export type CoreChange =
   | { kind: "topics"; accountId: string; chatId: string }
   | { kind: "folders"; accountId: string }
   | { kind: "historyClear";accountId:string;chatId:string }
+  | { kind: "chatInvalidated";accountId:string;chatId:string }
   | { kind: "profileInvalidated";accountId:string;userId:string }
   | { kind: "preferences" };
 
@@ -449,6 +452,10 @@ export interface CoreOperations {
   updateOwnProfile(params:{accountId:string;context:string}):Promise<OwnProfileReceipt>;
   ownProfileUpdateStatus(params:{attempt:string}):Promise<OwnProfileReceipt>;
   discardOwnProfileUpdate(params:{accountId:string;context:string}):Promise<null>;
+  reviewChatLeave(params:InThread):Promise<ChatLeaveReview>;
+  discardChatLeave(params:InThread&{context:string}):Promise<null>;
+  leaveChat(params:InThread&{context:string}):Promise<ChatLeaveReceipt>;
+  chatLeaveStatus(params:{attempt:string}):Promise<ChatLeaveReceipt>;
   reviewClearHistory(params:InThread):Promise<ClearHistoryReview>;
   clearHistory(params:InThread&{context:string}):Promise<ClearHistoryReceipt>;
   clearHistoryStatus(params:{attempt:string}):Promise<ClearHistoryReceipt>;

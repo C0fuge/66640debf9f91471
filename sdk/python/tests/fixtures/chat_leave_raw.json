@@ -1,0 +1,650 @@
+[
+  {
+    "name": "ChatLeaveReview valid",
+    "type": "ChatLeaveReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": true
+  },
+  {
+    "name": "ChatLeaveReview missing proof_id",
+    "type": "ChatLeaveReview",
+    "raw": "{\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReview null proof_id",
+    "type": "ChatLeaveReview",
+    "raw": "{\"proof_id\":null,\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReview missing read_id",
+    "type": "ChatLeaveReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReview null read_id",
+    "type": "ChatLeaveReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":null}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReview extra",
+    "type": "ChatLeaveReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"extra\":true}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReview duplicate",
+    "type": "ChatLeaveReview",
+    "raw": "{\"proof_id\":null,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveAck valid",
+    "type": "ChatLeaveAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": true
+  },
+  {
+    "name": "ChatLeaveAck missing version",
+    "type": "ChatLeaveAck",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveAck null version",
+    "type": "ChatLeaveAck",
+    "raw": "{\"version\":null,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveAck missing proof_id",
+    "type": "ChatLeaveAck",
+    "raw": "{\"version\":1,\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveAck null proof_id",
+    "type": "ChatLeaveAck",
+    "raw": "{\"version\":1,\"proof_id\":null,\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveAck missing read_id",
+    "type": "ChatLeaveAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveAck null read_id",
+    "type": "ChatLeaveAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":null}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveAck extra",
+    "type": "ChatLeaveAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"extra\":true}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveAck duplicate",
+    "type": "ChatLeaveAck",
+    "raw": "{\"version\":null,\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReadParams valid",
+    "type": "ChatLeaveReadParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"-7\"}",
+    "valid": true
+  },
+  {
+    "name": "ChatLeaveReadParams missing account_id",
+    "type": "ChatLeaveReadParams",
+    "raw": "{\"chat_id\":\"-7\"}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReadParams null account_id",
+    "type": "ChatLeaveReadParams",
+    "raw": "{\"account_id\":null,\"chat_id\":\"-7\"}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReadParams missing chat_id",
+    "type": "ChatLeaveReadParams",
+    "raw": "{\"account_id\":\"synthetic\"}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReadParams null chat_id",
+    "type": "ChatLeaveReadParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":null}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReadParams extra",
+    "type": "ChatLeaveReadParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"-7\",\"extra\":true}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReadParams duplicate",
+    "type": "ChatLeaveReadParams",
+    "raw": "{\"account_id\":null,\"account_id\":\"synthetic\",\"chat_id\":\"-7\"}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveProfileParams valid",
+    "type": "ChatLeaveProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"-7\",\"delete\":false,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": true
+  },
+  {
+    "name": "ChatLeaveProfileParams missing account_id",
+    "type": "ChatLeaveProfileParams",
+    "raw": "{\"chat_id\":\"-7\",\"delete\":false,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveProfileParams null account_id",
+    "type": "ChatLeaveProfileParams",
+    "raw": "{\"account_id\":null,\"chat_id\":\"-7\",\"delete\":false,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveProfileParams missing chat_id",
+    "type": "ChatLeaveProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"delete\":false,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveProfileParams null chat_id",
+    "type": "ChatLeaveProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":null,\"delete\":false,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveProfileParams missing delete",
+    "type": "ChatLeaveProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"-7\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveProfileParams null delete",
+    "type": "ChatLeaveProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"-7\",\"delete\":null,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveProfileParams missing review",
+    "type": "ChatLeaveProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"-7\",\"delete\":false}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveProfileParams null review",
+    "type": "ChatLeaveProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"-7\",\"delete\":false,\"review\":null}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveProfileParams extra",
+    "type": "ChatLeaveProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"-7\",\"delete\":false,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"extra\":true}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveProfileParams duplicate",
+    "type": "ChatLeaveProfileParams",
+    "raw": "{\"account_id\":null,\"account_id\":\"synthetic\",\"chat_id\":\"-7\",\"delete\":false,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveMetadata valid",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": true
+  },
+  {
+    "name": "ChatLeaveMetadata missing version",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveMetadata null version",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":null,\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveMetadata missing can_leave",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveMetadata null can_leave",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":null,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveMetadata missing kind",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveMetadata null kind",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":null,\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveMetadata missing peer_label",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":\"basicGroup\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveMetadata null peer_label",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":null,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveMetadata missing proof_id",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveMetadata null proof_id",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":null,\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveMetadata missing read_id",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveMetadata null read_id",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":null}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveMetadata extra",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"extra\":true}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveMetadata duplicate",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":null,\"version\":1,\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveProfileResult valid",
+    "type": "ChatLeaveProfileResult",
+    "raw": "{\"chat_leave\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": true
+  },
+  {
+    "name": "ChatLeaveProfileResult missing chat_leave",
+    "type": "ChatLeaveProfileResult",
+    "raw": "{}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveProfileResult null chat_leave",
+    "type": "ChatLeaveProfileResult",
+    "raw": "{\"chat_leave\":null}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveProfileResult extra",
+    "type": "ChatLeaveProfileResult",
+    "raw": "{\"chat_leave\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"extra\":true}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveProfileResult duplicate",
+    "type": "ChatLeaveProfileResult",
+    "raw": "{\"chat_leave\":null,\"chat_leave\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveCapabilityParams valid",
+    "type": "ChatLeaveCapabilityParams",
+    "raw": "{\"review_profile\":1,\"delete\":false,\"kinds\":[\"basicGroup\",\"supergroup\",\"broadcast\"]}",
+    "valid": true
+  },
+  {
+    "name": "ChatLeaveCapabilityParams missing review_profile",
+    "type": "ChatLeaveCapabilityParams",
+    "raw": "{\"delete\":false,\"kinds\":[\"basicGroup\",\"supergroup\",\"broadcast\"]}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveCapabilityParams null review_profile",
+    "type": "ChatLeaveCapabilityParams",
+    "raw": "{\"review_profile\":null,\"delete\":false,\"kinds\":[\"basicGroup\",\"supergroup\",\"broadcast\"]}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveCapabilityParams missing delete",
+    "type": "ChatLeaveCapabilityParams",
+    "raw": "{\"review_profile\":1,\"kinds\":[\"basicGroup\",\"supergroup\",\"broadcast\"]}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveCapabilityParams null delete",
+    "type": "ChatLeaveCapabilityParams",
+    "raw": "{\"review_profile\":1,\"delete\":null,\"kinds\":[\"basicGroup\",\"supergroup\",\"broadcast\"]}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveCapabilityParams missing kinds",
+    "type": "ChatLeaveCapabilityParams",
+    "raw": "{\"review_profile\":1,\"delete\":false}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveCapabilityParams null kinds",
+    "type": "ChatLeaveCapabilityParams",
+    "raw": "{\"review_profile\":1,\"delete\":false,\"kinds\":null}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveCapabilityParams extra",
+    "type": "ChatLeaveCapabilityParams",
+    "raw": "{\"review_profile\":1,\"delete\":false,\"kinds\":[\"basicGroup\",\"supergroup\",\"broadcast\"],\"extra\":true}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveCapabilityParams duplicate",
+    "type": "ChatLeaveCapabilityParams",
+    "raw": "{\"review_profile\":null,\"review_profile\":1,\"delete\":false,\"kinds\":[\"basicGroup\",\"supergroup\",\"broadcast\"]}",
+    "valid": false
+  },
+  {
+    "name": "metadata unavailable",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":false,\"kind\":null,\"peer_label\":null,\"proof_id\":null,\"read_id\":null}",
+    "valid": true
+  },
+  {
+    "name": "ChatLeaveReview readid True",
+    "type": "ChatLeaveReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":true}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReview readid False",
+    "type": "ChatLeaveReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":false}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReview readid 0",
+    "type": "ChatLeaveReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":0}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReview readid -1",
+    "type": "ChatLeaveReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":-1}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReview readid 41.0",
+    "type": "ChatLeaveReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41.0}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReview readid 41",
+    "type": "ChatLeaveReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":\"41\"}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveReview readid 9223372036854775808",
+    "type": "ChatLeaveReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":9223372036854775808}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveAck readid True",
+    "type": "ChatLeaveAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":true}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveAck readid False",
+    "type": "ChatLeaveAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":false}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveAck readid 0",
+    "type": "ChatLeaveAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":0}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveAck readid -1",
+    "type": "ChatLeaveAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":-1}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveAck readid 41.0",
+    "type": "ChatLeaveAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41.0}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveAck readid 41",
+    "type": "ChatLeaveAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":\"41\"}",
+    "valid": false
+  },
+  {
+    "name": "ChatLeaveAck readid 9223372036854775808",
+    "type": "ChatLeaveAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":9223372036854775808}",
+    "valid": false
+  },
+  {
+    "name": "metadata bad versionTrue",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":true,\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "metadata bad version1.0",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1.0,\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "metadata bad can_leave1",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":1,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "metadata bad kind'group'",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":\"group\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "metadata bad peer_label' '",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":\" \",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "metadata bad peer_label'bad\\u202e'",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":\"bad\\u202e\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "metadata bad proof_id'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "metadata bad read_idTrue",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":\"basicGroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":true}",
+    "valid": false
+  },
+  {
+    "name": "unavailable has kind",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":false,\"kind\":\"basicGroup\",\"peer_label\":null,\"proof_id\":null,\"read_id\":null}",
+    "valid": false
+  },
+  {
+    "name": "unavailable has peer_label",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":false,\"kind\":null,\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":null,\"read_id\":null}",
+    "valid": false
+  },
+  {
+    "name": "unavailable has proof_id",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":false,\"kind\":null,\"peer_label\":null,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":null}",
+    "valid": false
+  },
+  {
+    "name": "unavailable has read_id",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":false,\"kind\":null,\"peer_label\":null,\"proof_id\":null,\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "reviewed delete True",
+    "type": "ChatLeaveProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"-7\",\"delete\":true,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "reviewed delete None",
+    "type": "ChatLeaveProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"-7\",\"delete\":null,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "reviewed delete 0",
+    "type": "ChatLeaveProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"-7\",\"delete\":0,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "reviewed delete 'false'",
+    "type": "ChatLeaveProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"-7\",\"delete\":\"false\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "target 7",
+    "type": "ChatLeaveReadParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"7\"}",
+    "valid": false
+  },
+  {
+    "name": "target -0",
+    "type": "ChatLeaveReadParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"-0\"}",
+    "valid": false
+  },
+  {
+    "name": "target -07",
+    "type": "ChatLeaveReadParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"-07\"}",
+    "valid": false
+  },
+  {
+    "name": "target --7",
+    "type": "ChatLeaveReadParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"--7\"}",
+    "valid": false
+  },
+  {
+    "name": "target -9223372036854775809",
+    "type": "ChatLeaveReadParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"-9223372036854775809\"}",
+    "valid": false
+  },
+  {
+    "name": "target @name",
+    "type": "ChatLeaveReadParams",
+    "raw": "{\"account_id\":\"synthetic\",\"chat_id\":\"@name\"}",
+    "valid": false
+  },
+  {
+    "name": "cap bad review_profileTrue",
+    "type": "ChatLeaveCapabilityParams",
+    "raw": "{\"review_profile\":true,\"delete\":false,\"kinds\":[\"basicGroup\",\"supergroup\",\"broadcast\"]}",
+    "valid": false
+  },
+  {
+    "name": "cap bad review_profile1.0",
+    "type": "ChatLeaveCapabilityParams",
+    "raw": "{\"review_profile\":1.0,\"delete\":false,\"kinds\":[\"basicGroup\",\"supergroup\",\"broadcast\"]}",
+    "valid": false
+  },
+  {
+    "name": "cap bad deleteTrue",
+    "type": "ChatLeaveCapabilityParams",
+    "raw": "{\"review_profile\":1,\"delete\":true,\"kinds\":[\"basicGroup\",\"supergroup\",\"broadcast\"]}",
+    "valid": false
+  },
+  {
+    "name": "cap bad delete0",
+    "type": "ChatLeaveCapabilityParams",
+    "raw": "{\"review_profile\":1,\"delete\":0,\"kinds\":[\"basicGroup\",\"supergroup\",\"broadcast\"]}",
+    "valid": false
+  },
+  {
+    "name": "cap bad kinds['broadcast', 'supergroup', 'basicGroup']",
+    "type": "ChatLeaveCapabilityParams",
+    "raw": "{\"review_profile\":1,\"delete\":false,\"kinds\":[\"broadcast\",\"supergroup\",\"basicGroup\"]}",
+    "valid": false
+  },
+  {
+    "name": "cap bad kinds['basicGroup', 'supergroup', 'broadcast', 'broadcast']",
+    "type": "ChatLeaveCapabilityParams",
+    "raw": "{\"review_profile\":1,\"delete\":false,\"kinds\":[\"basicGroup\",\"supergroup\",\"broadcast\",\"broadcast\"]}",
+    "valid": false
+  },
+  {
+    "name": "metadata supergroup valid",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":\"supergroup\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": true
+  },
+  {
+    "name": "metadata broadcast valid",
+    "type": "ChatLeaveMetadata",
+    "raw": "{\"version\":1,\"can_leave\":true,\"kind\":\"broadcast\",\"peer_label\":\"Group <literal> & \\ud83d\\ude00\",\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": true
+  }
+]

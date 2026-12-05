@@ -25,6 +25,8 @@ def live(account, client, work):
 
 @contextmanager
 def admission(account, client):
+    from .chat_leave import handler_admission
+    handler_admission(getattr(account,"plugin",None),account,"profile.get")
     work = account.data.get("profile_work")
     if work is None or work["client"] is not client:
         work = {"client": client, "active": 0}
