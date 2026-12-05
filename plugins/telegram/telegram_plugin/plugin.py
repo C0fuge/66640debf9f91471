@@ -69,10 +69,12 @@ class TelegramPlugin(Plugin):
             self._group_join_boundary = group_join_boundary.Boundary(self._conn, self)
         if self._conn is not None and not hasattr(self, "_own_profile_boundary"):
             self._own_profile_boundary = own_profile_update_boundary.Boundary(self._conn, self)
-        if self._conn is not None and not hasattr(self, "_profile_photo_boundary"):
-            self._profile_photo_boundary = profile_photo_boundary.Boundary(self._conn, self)
+        # Keep the existing exact clear -> profile-photo writer bridge. Leave
+        # accepts that composed outer chain without replacing either purpose.
         if self._conn is not None and not hasattr(self, "_chat_leave_boundary"):
             self._chat_leave_boundary = chat_leave_boundary.Boundary(self._conn,self)
+        if self._conn is not None and not hasattr(self, "_profile_photo_boundary"):
+            self._profile_photo_boundary = profile_photo_boundary.Boundary(self._conn, self)
         if self._conn is not None and not hasattr(self, "_clear_boundary"):
             self._clear_boundary = clear_history_boundary.Boundary(self._conn, self)
         self.capabilities.pop("chat.leave",None)

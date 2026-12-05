@@ -12,6 +12,7 @@ from clear_history_native import SELF,DIALOG,FULL,CHANNEL_FULL,PARTICIPANT
 from group_metadata_native import codec
 from stub import NOW
 from telegram_plugin import chat_leave as leave,chat_leave_wire as wire
+from chat_leave_support import diagnostics,observe_advertisement
 
 BASIC=functions.messages.DeleteChatUserRequest
 CHANNEL=functions.channels.LeaveChannelRequest
@@ -75,11 +76,14 @@ class Harness(ClearHarness):
         h.plugin.init_params=replace(h.plugin.init_params,api_version='1.13.0',plugin_dir=str(Path(__file__).resolve().parents[1]))
         h.plugin.core_api_version=(1,13,0);h.plugin._initialized=False
         h.waiters[6]=asyncio.Event()
-        await h.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':6,'method':'initialize','params':to_wire(h.plugin.init_params)}))
-        initialized=await h.wait(6)
+        with observe_advertisement(h.plugin) as advertisement:
+            await h.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':6,'method':'initialize','params':to_wire(h.plugin.init_params)}))
+            initialized=await h.wait(6)
         assert initialized['result']['api_version']=='1.13.0'
-        assert initialized['result']['capabilities']['chat.leave']==leave.CAPABILITY
-        assert leave.supported(h.plugin) and wire.pinned()
+        capability=initialized['result']['capabilities'].get('chat.leave')
+        assert capability==leave.CAPABILITY,{'advertisement':advertisement,'current':diagnostics(h.plugin)}
+        assert leave.supported(h.plugin) and wire.pinned(),diagnostics(h.plugin)
+        assert h.plugin._profile_photo_boundary.live(),diagnostics(h.plugin)
         return h
 
     def intent(self,method=leave.READ):

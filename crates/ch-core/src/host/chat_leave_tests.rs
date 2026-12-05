@@ -140,42 +140,6 @@ impl Fixture {
         .await
         .unwrap()
     }
-    fn begin_send(
-        &self,
-        typed: bool,
-        method: &str,
-    ) -> tokio::task::JoinHandle<Result<Value, HostError>> {
-        let core = self.core.clone();
-        let method = method.to_owned();
-        tokio::spawn(async move {
-            let params = if method == "messages.forward" {
-                json!({"account_id":"owner","from_chat_id":"-43","to_chat_id":"-42","message_ids":["1"]})
-            } else if method == "scheduled.send_now" {
-                json!({"account_id":"owner","chat_id":"-42","message_ids":["1"]})
-            } else {
-                json!({"account_id":"owner","chat_id":"-42","text":"synthetic"})
-            };
-            if typed {
-                let result: ch_protocol::methods::MessagesSendResult =
-                    core.host().call("fixture", &method, &params).await?;
-                Ok(serde_json::to_value(result).unwrap())
-            } else {
-                core.host().call_raw("fixture", &method, params, None).await
-            }
-        })
-    }
-    async fn assert_send_blocks_clear(&self, original: &crate::chat_leave::ChatLeaveConversation) {
-        assert!(!self.core.chat_leave_is_ready(original).await.unwrap());
-        assert!(self.core.admit_chat_leave(original).await.is_err());
-        // A fresh review cannot evade the old raw send: no durable outbox row
-        // exists in this fixture, so this veto comes from the actual shared fence.
-        assert!(
-            self.core
-                .capture_chat_leave_conversation(original.storage(), "-42")
-                .await
-                .is_err()
-        );
-    }
     async fn guard(&self, review: &ChatLeaveReview) -> ChatLeaveGuard {
         self.core
             .admit_chat_leave(&review.origin.observation)
