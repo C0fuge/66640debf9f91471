@@ -13,7 +13,7 @@ from .session import disconnect, make_client, options, platform_errors, session_
 
 
 class TelegramPlugin(Plugin):
-    api_version = "1.12.0"
+    api_version = "1.13.0"
     capabilities = {
         "chat.get": True, "chat.flags": True, "chat.pin": True, "chat.mark_unread": True, "chat.archive": True,
         "chat.mute": True, "auto_delete": True,

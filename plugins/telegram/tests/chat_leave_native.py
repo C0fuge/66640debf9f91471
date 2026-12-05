@@ -65,6 +65,10 @@ class Harness(ClearHarness):
     @classmethod
     async def create(cls,kind='basicGroup'):
         h=await super().create(kind)
+        # The inherited genuine initialize requested API1.11. A newer plugin
+        # result/manifest cannot enable leave until an original API1.13 request.
+        assert h.plugin.init_params.api_version=='1.11.0' and h.plugin.core_api_version==(1,11,0)
+        assert 'chat.leave' not in h.plugin.capabilities and not leave.supported(h.plugin)
         h.native=Native(kind);h.review_tuple=None
         h.client.side_effect=h.native.ordinary
         h.client._mb_entity_cache.extend([h.native.user],[h.native.entity()])

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { AccountSummary,ChatLeaveReceipt,ChatLeaveReview,ChatSummary,CoreChange,CoreClient,CoreRequest,PluginSummary,ThreadKey } from "../src/core";
+import type { AccountSummary,ChatLeaveReceipt,ChatLeaveReview,ChatSummary,CoreChange,CoreClient,CoreRequest,JsonObject,PluginSummary,ThreadKey } from "../src/core";
 import { createClient,isChange } from "../src/core/adapters/client";
 import { createNativeClient } from "../src/core/adapters/native";
 import { createBrowserClient } from "../src/core/adapters/browser";
@@ -49,7 +49,8 @@ test("leave requires exact closed fields, required nullable review matrix and or
 test("live exact API1.13 capability gates whole ordinary groups and channels",()=>{
  const f=fixture();try{
   assert.equal(chatLeaveAccess(f.client,account,plugin,row).read,true);
-  for(const cap of [true,{review_profile:1,delete:false},{review_profile:true,delete:false,kinds:["basicGroup","supergroup","broadcast"]},{review_profile:1,delete:true,kinds:["basicGroup","supergroup","broadcast"]},{review_profile:1,delete:false,kinds:["broadcast","supergroup","basicGroup"]},{review_profile:1,delete:false,kinds:["basicGroup","supergroup","broadcast"],extra:true}])assert.equal(chatLeaveAccess(f.client,account,{...plugin,capabilities:{...plugin.capabilities,"chat.leave":cap}},row).read,false);
+  const invalidCapabilities:(boolean|JsonObject)[]=[true,{review_profile:1,delete:false},{review_profile:true,delete:false,kinds:["basicGroup","supergroup","broadcast"]},{review_profile:1,delete:true,kinds:["basicGroup","supergroup","broadcast"]},{review_profile:1,delete:false,kinds:["broadcast","supergroup","basicGroup"]},{review_profile:1,delete:false,kinds:["basicGroup","supergroup","broadcast"],extra:true}];
+  for(const cap of invalidCapabilities)assert.equal(chatLeaveAccess(f.client,account,{...plugin,capabilities:{...plugin.capabilities,"chat.leave":cap}},row).read,false);
   for(const invalid of [{...plugin,negotiatedApi:{major:1,minor:12}},{...plugin,capabilities:{...plugin.capabilities,"chat.get":false}}])assert.equal(chatLeaveAccess(f.client,account,invalid,row).read,false);
   assert.equal(chatLeaveAccess(f.client,account,plugin,{...row,thread:{...thread,topicId:"topic"}}).read,false);
   assert.equal(chatLeaveAccess(f.client,{...account,reconnecting:true},plugin,row).read,false);

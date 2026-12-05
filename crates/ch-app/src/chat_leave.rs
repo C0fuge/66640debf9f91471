@@ -491,10 +491,9 @@ impl App {
             .leave_reviews
             .get(&context)
             .is_some_and(|p| p.thread == thread)
+            && let Some(proof) = state.leave_reviews.remove(&context)
         {
-            if let Some(proof) = state.leave_reviews.remove(&context) {
-                proof.watch.cancel.cancel();
-            }
+            proof.watch.cancel.cancel();
         }
         self.chat_flags.invite_wake.notify_one();
         Ok(Value::Null)

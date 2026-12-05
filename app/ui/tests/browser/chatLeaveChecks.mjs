@@ -12,8 +12,8 @@ export async function checkChatLeave({page,screenshotDir,chooseTopic}){
  async function languageTo(locale,width){language=locale;await page.evaluate(locale=>window.actionFixture.externalPreferences({locale}),locale);await page.setViewportSize({width,height:width===375?667:900});}
  async function capture(stage){for(const locale of ['en','ru']){
   await languageTo(locale,locale==='en'?1280:375);
-  const safe=stage==='review'?button(n().cancel):button(n().close);
-  if(stage==='review')await panel().getByRole('checkbox').scrollIntoViewIfNeeded();else await panel().locator('.chat-leave-receipt').last().scrollIntoViewIfNeeded();
+  const isReview=stage==='review'||stage==='channel-review',safe=isReview?button(n().cancel):button(n().close);
+  if(isReview)await panel().getByRole('checkbox').scrollIntoViewIfNeeded();else await panel().locator('.chat-leave-receipt').last().scrollIntoViewIfNeeded();
   await safe.focus();assert.equal(await safe.evaluate(element=>{const box=element.getBoundingClientRect();return box.width>=44&&box.height>=32&&box.x>=0&&box.right<=innerWidth&&box.y>=0&&box.bottom<=innerHeight;}),true);
   assert.equal(await panel().evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);
   if(screenshotDir)await page.screenshot({path:join(screenshotDir,`chat-leave-${stage}-${locale==='en'?'en-desktop':'ru-375'}.png`),fullPage:true});
@@ -34,7 +34,7 @@ export async function checkChatLeave({page,screenshotDir,chooseTopic}){
   await button(n().status).click();assert.equal((await calls()).filter(method=>method==='leaveChat').length,1);
   // New explicit human review is independent of the retained unknown attempt.
   await page.evaluate(()=>{window.actionFixture.chatLeaveKind('broadcast');window.actionFixture.chatScope('Alpha','channel',null);});
-  await read();assert.equal(await button(n().channel).isDisabled(),true);await panel().getByRole('checkbox').check();await button(n().channel).click();await panel().getByText(n().done,{exact:true}).waitFor();await capture('ack');
+  await read();assert.equal(await button(n().channel).isDisabled(),true);await capture('channel-review');await panel().getByRole('checkbox').check();await button(n().channel).click();await panel().getByText(n().done,{exact:true}).waitFor();await capture('ack');
   assert.equal((await calls()).filter(method=>method==='leaveChat').length,2);assert.equal(await page.evaluate(()=>window.actionFixture.sends().length),originalSends);assert.equal(await page.evaluate(()=>window.actionFixture.calls().length),originalMutations);
   // A real second event fences a held original read; late context is discarded.
   await page.evaluate(()=>window.actionFixture.nextChatLeave('holdRead'));await button(n().read).click();await page.evaluate(()=>{window.actionFixture.invalidateChatLeave({accountId:'Alpha',chatId:'chat',topicId:null});window.actionFixture.releaseChatLeave();});await page.waitForFunction(()=>![...document.querySelectorAll('dialog.chat-leave-panel')].some(element=>element.getAttribute('aria-busy')==='true'));

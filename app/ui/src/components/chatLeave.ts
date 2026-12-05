@@ -51,9 +51,10 @@ export function chatLeaveSession(client:CoreClient,original:ThreadKey,access:()=
   cancelReview:invalidate,
   async read(){if(!canRead())return;invalidate();if(!ledger.reserveProof(reservation))return;const originalScope=access().scope,A0=now(),originalEpoch=epoch;reading=true;ownNotice=0;notice="";changed();
    try{invoking=true;let pending:Promise<ChatLeaveReview>;try{pending=work.run(thread.accountId,()=>{ownNotice=1;return methods.review.call(client,{thread});},reservation);}finally{invoking=false;}
-    const response=await pending;
-    if(!mounted||originalEpoch!==epoch||!sameMethods()||!access().read||originalScope!==access().scope||now()>=A0+60_000){discard(response.context);return;}
-    if(!validLeaveReview(response,thread)){discard(response.context);throw {code:"unavailable"};}
+    const response:unknown=await pending;
+    const context=typeof response==="object"&&response!==null&&!Array.isArray(response)&&"context" in response?response.context:undefined;
+    if(!mounted||originalEpoch!==epoch||!sameMethods()||!access().read||originalScope!==access().scope||now()>=A0+60_000){discard(context);return;}
+    if(!validLeaveReview(response,thread)){discard(context);throw {code:"unavailable"};}
     const detached=structuredClone(response);Object.freeze(detached.thread);view=Object.freeze(detached);
     if(view.canLeave){scope=originalScope;deadline=A0+60_000;timer=setTimeout(invalidate,Math.max(0,deadline-now()));}
     else ledger.releaseProof(reservation);
