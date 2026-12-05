@@ -844,7 +844,6 @@ async fn socket_call(socket: &mut Socket, id: &str, method: &str, params: Value)
 async fn production_socket_all_five_closed_ops_and_tauri_raw_seam_keep_lost_final_receipt_unknown()
 {
     use crate::development_transport::{Operations, dispatch_frames_admitted};
-    use futures_util::SinkExt;
     let (_root, app) = fixture("hold-final", &["owner"]).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
