@@ -238,6 +238,11 @@ async fn original_preview_nulls_then_final_exact_immutable_snapshot_and_retained
         .unwrap();
     assert_eq!(result, json!({}));
     await_settled(settled).await;
+    // The consumer allocation's Drop notification can wake this task while
+    // Record::finish is still dropping the final retained source. Observe the
+    // actual kernel flock release too; neither the RPC nor accounting is an FD
+    // closure certificate.
+    until(|| !f.held()).await;
     assert!(!f.held());
     let bytes = f
         .events()

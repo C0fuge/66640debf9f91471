@@ -645,16 +645,30 @@ async fn bytes(app: &App, id: &str) -> crate::CachedMediaResponse {
     })
     .await
 }
+fn no_extra_profile_notice(events: &mut tokio::sync::broadcast::Receiver<crate::Invalidation>) {
+    loop {
+        match events.try_recv() {
+            // The fixture observes committed startup on a separate Core receiver.
+            // App's independent relay may publish its owner lifecycle notice later.
+            Ok(crate::Invalidation::Account {account_id}) if account_id=="owner"=>{},
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)=>return,
+            other=>panic!("one admission must not enqueue a duplicate self invalidation or unrelated event: {other:?}"),
+        }
+    }
+}
 async fn one_profile_notice(events: &mut tokio::sync::broadcast::Receiver<crate::Invalidation>) {
-    let event = bounded(events.recv()).await.unwrap();
+    let event = bounded(async {
+        loop {
+            let event=events.recv().await.unwrap();
+            if matches!(&event,crate::Invalidation::Account {account_id} if account_id=="owner") {continue;}
+            break event;
+        }
+    }).await;
     assert_eq!(
         serde_json::to_value(event).unwrap(),
         json!({"kind":"profileInvalidated","accountId":"owner","userId":"1"})
     );
-    assert!(matches!(
-        events.try_recv(),
-        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-    ), "one admission must not enqueue a duplicate self invalidation");
+    no_extra_profile_notice(events);
 }
 async fn own_jobs_settled(app: &App) {
     wait(|| app.pinned.slots.available_permits() == 4
@@ -758,9 +772,7 @@ async fn another_external_admission_still_notifies_and_fences_a_held_original_re
     gate.0.release();
     assert_eq!(bounded(reading).await.unwrap()["ok"], false,
         "a genuine second operation still revokes the held original projection");
-    for events in [&mut first, &mut second] {
-        assert!(matches!(events.try_recv(), Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
-    }
+    for events in [&mut first, &mut second] { no_extra_profile_notice(events); }
     wait(|| app.pinned.slots.available_permits() == 4).await;
     assert_eq!(count(&app, "profile.get"), 2, "invalidation must not refresh");
     app.shutdown().await;

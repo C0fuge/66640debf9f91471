@@ -1,6 +1,7 @@
 """Synthetic original SDK/MTProtoSender leave; no real sessions or network."""
 import asyncio
 import copy
+import json
 from dataclasses import replace
 from pathlib import Path
 from contact_hub_sdk.transport import encode_frame
@@ -12,7 +13,8 @@ from clear_history_native import SELF,DIALOG,FULL,CHANNEL_FULL,PARTICIPANT
 from group_metadata_native import codec
 from stub import NOW
 from telegram_plugin import chat_leave as leave,chat_leave_wire as wire
-from chat_leave_support import diagnostics,observe_advertisement
+from chat_leave_support import diagnostics,observe_advertisement,observe_read
+from native_case import register_diagnostics
 
 BASIC=functions.messages.DeleteChatUserRequest
 CHANNEL=functions.channels.LeaveChannelRequest
@@ -84,6 +86,8 @@ class Harness(ClearHarness):
         assert capability==leave.CAPABILITY,{'advertisement':advertisement,'current':diagnostics(h.plugin)}
         assert leave.supported(h.plugin) and wire.pinned(),diagnostics(h.plugin)
         assert h.plugin._profile_photo_boundary.live(),diagnostics(h.plugin)
+        h.read_evidence=[]
+        register_diagnostics(lambda:'Original leave read stages: '+json.dumps(h.read_evidence[-4:]))
         return h
 
     def intent(self,method=leave.READ):
@@ -92,7 +96,11 @@ class Harness(ClearHarness):
         return value
 
     async def call(self,method=leave.READ,params=None):
-        result=await self.wait(await self.begin(method,params))
+        if method==leave.READ:
+            with observe_read() as evidence:
+                result=await self.wait(await self.begin(method,params))
+            self.read_evidence.append(evidence)
+        else:result=await self.wait(await self.begin(method,params))
         if method==leave.READ and 'result' in result:
             metadata=result['result']['conversation'].get('ext',{}).get('telegram',{}).get('chat_leave')
             if metadata and metadata['can_leave']:self.review_tuple={k:metadata[k] for k in ('proof_id','read_id')}

@@ -5,6 +5,9 @@ from datetime import datetime, timedelta
 from contact_hub_sdk import errors as rpc
 from telethon import functions, types as tl
 from telethon.tl.alltlobjects import tlobjects
+from telethon.tl.custom.message import Message as CustomMessage
+from telethon.tl.custom.chatgetter import ChatGetter
+from telethon.tl.custom.sendergetter import SenderGetter
 from . import permissions_wire
 from . import raw_transport, group_create_wire as base, group_join_wire as joining
 from . import clear_history_wire as clear, own_profile_update_wire as own, profile_photo_wire as photo
@@ -101,21 +104,59 @@ def _source_implementation(cls, name):
     return getattr(cls, name)
 
 _IMPLEMENTATIONS = tuple((cls,cid,name,_fn(getattr(cls,name)),_fn(getattr(cls,name)).__code__) for cls,cid,name,_ in _PINS)
+_MESSAGE_CONSTRUCTORS = tuple((cls, cls.__init__, cls.__init__.__code__, sha) for cls, sha in (
+    (CustomMessage, '0fe02b8cc01358427db53a8218065d9f26e73352847f55379f73280c81e562d5'),
+    (ChatGetter, 'ac4c6e1e393d8be264b3ad8da111e6657f7ce69786acb70954eadc191e8e7907'),
+    (SenderGetter, 'ed70487889615b5f493e53eab9c9e8a3cbc28b7561c9b083912fec3c7810c524'),
+))
+_MESSAGE_PUBLIC = frozenset(clear._SHAPES[tl.Message]) | frozenset(base._SHAPES[tl.MessageService])
+_MESSAGE_NULL = frozenset(('_client', '_text', '_file', '_reply_message', '_buttons', '_buttons_flat',
+    '_buttons_count', '_via_bot', '_via_input_bot', '_action_entities', '_linked_chat', '_forward',
+    '_reply_to_chat', '_reply_to_sender', '_input_chat', '_chat', '_sender', '_input_sender'))
+_MESSAGE_PRIVATE = _MESSAGE_NULL | {'_chat_peer', '_broadcast', '_sender_id'}
+
+def _message_pinned():
+    return (tl.Message.__init__ is _MESSAGE_CONSTRUCTORS[0][1]
+        and tl.MessageService.__init__ is _MESSAGE_CONSTRUCTORS[0][1]
+        and _MESSAGE_CONSTRUCTORS[0][1].__globals__.get('ChatGetter') is ChatGetter
+        and _MESSAGE_CONSTRUCTORS[0][1].__globals__.get('SenderGetter') is SenderGetter
+        and all(cls.__init__ is fn and fn.__code__ is code for cls, fn, code, _ in _MESSAGE_CONSTRUCTORS))
+
 try:
     _SOURCES_VALID = (_rights_pinned()
         and all(hashlib.sha256(inspect.getsource(getattr(permissions_wire, attr)).encode()).hexdigest() == sha
             for _, attr, sha in _RIGHTS_HOOKS)
-        and all(hashlib.sha256(inspect.getsource(_source_implementation(cls,name)).encode()).hexdigest()==sha for cls,cid,name,sha in _PINS))
+        and all(hashlib.sha256(inspect.getsource(_source_implementation(cls,name)).encode()).hexdigest()==sha for cls,cid,name,sha in _PINS)
+        and _message_pinned()
+        and all(hashlib.sha256(inspect.getsource(fn).encode()).hexdigest()==sha for _,fn,_,sha in _MESSAGE_CONSTRUCTORS))
 except (OSError,TypeError,AttributeError):
     _SOURCES_VALID = False
 
 def pinned():
-    return (base.pinned() and joining.pinned() and clear.pinned() and own.pinned() and _SOURCES_VALID and _rights_pinned()
+    return (base.pinned() and joining.pinned() and clear.pinned() and own.pinned() and _SOURCES_VALID and _rights_pinned() and _message_pinned()
         and all(getattr(ns,name,None) is cls for ns,name,cls in _ALIASES)
         and all(cls.CONSTRUCTOR_ID==cid and tlobjects.get(cid) is cls and _fn(getattr(cls,name)) is fn and fn.__code__ is code
             for cls,cid,name,fn,code in _IMPLEMENTATIONS))
 
 def fail(): return rpc.Unavailable("The original leave response is unsupported.")
+
+def _message_shape(item, fields):
+    # The pinned custom constructor initializes both wire variants' public slots
+    # and detached ChatGetter/SenderGetter bookkeeping. None of the latter may
+    # carry a client, entity, cache, parsed text or other adopted state.
+    if not _message_pinned() or set(vars(item)) != _MESSAGE_PUBLIC | _MESSAGE_PRIVATE:raise fail()
+    if any(getattr(item,k) is not None for k in _MESSAGE_PUBLIC-set(fields)):raise fail()
+    if any(getattr(item,k) is not None for k in _MESSAGE_NULL):raise fail()
+    if item._chat_peer is not item.peer_id or item._broadcast is not item.post:raise fail()
+    peer=item.from_id
+    if peer is None and (item.post or (not item.out and type(item.peer_id) is tl.PeerUser)):
+        peer=item.peer_id
+    if peer is None:sender=None
+    elif type(peer) is tl.PeerUser:sender=peer.user_id
+    elif type(peer) is tl.PeerChat:sender=-peer.chat_id
+    elif type(peer) is tl.PeerChannel:sender=-(1000000000000+peer.channel_id)
+    else:raise fail()
+    if type(item._sender_id) is not type(sender) or item._sender_id != sender:raise fail()
 
 def validate(value):
     shapes={**base._SHAPES,**joining._SHAPES,**clear._SHAPES,
@@ -146,7 +187,8 @@ def validate(value):
             elif cls is tl.ChatBannedRights:
                 if permissions_wire.evidence(item) is None:raise fail()
                 expected.add('_ch_permissions_wire')
-            if set(vars(item))!=expected:raise fail()
+            if cls in (tl.Message,tl.MessageService):_message_shape(item,fields)
+            elif set(vars(item))!=expected:raise fail()
             for k in {**joining._FLAGS,**own._BOOLS,**_FLAGS}.get(cls,()):
                 flag=getattr(item,k)
                 if type(flag) is not bool and not (cls is tl.PeerNotifySettings and flag is None):raise fail()

@@ -12,6 +12,15 @@ from chat_leave_native import Harness,BASIC,CHANNEL,SELF,FULL,CHANNEL_FULL,PARTI
 from telegram_plugin import chat_leave as leave,chat_leave_wire as wire,group_member_invite as proofs
 
 
+async def read_authority(h):
+    view=await h.call();m=metadata(view)
+    assert m['can_leave'] is True and m['kind']==h.native.kind
+    assert type(m['read_id']) is int and m['read_id']==view['id']
+    assert type(m['proof_id']) is str and len(m['proof_id'])==64
+    assert h.review_tuple=={k:m[k] for k in ('proof_id','read_id')}
+    return view
+
+
 @pytest.mark.parametrize('cls',[tl.ChatAdminRights,tl.ChatBannedRights])
 @pytest.mark.parametrize('defect',['constructor','registry','hook','hook_code','original_code','original_closure'])
 def test_original_rights_decoder_hook_and_generated_implementation_remain_pinned(cls,defect):
@@ -23,7 +32,7 @@ def test_original_rights_decoder_hook_and_generated_implementation_remain_pinned
         assert wire._rights_pinned() and wire.pinned()
         assert wire._fn(cls.from_reader) is hook and original.__self__ is cls
         assert wire._source_implementation(cls,'from_reader') is original
-        await h.call();before=len(h.native.calls)
+        await read_authority(h);before=len(h.native.calls)
         if defect=='constructor':cls.CONSTRUCTOR_ID^=1
         elif defect=='registry':wire.tlobjects[cls.CONSTRUCTOR_ID]=object()
         elif defect=='hook':
@@ -43,6 +52,44 @@ def test_original_rights_decoder_hook_and_generated_implementation_remain_pinned
         assert 'error' in result and len(h.native.calls)==before and not h.native.leaves
         await h.close()
     run(case())
+
+
+@pytest.mark.parametrize('index',[0,1,2])
+@pytest.mark.parametrize('defect',['function','code'])
+def test_original_custom_message_constructors_cannot_be_substituted_after_review(index,defect):
+    async def case():
+        h=await Harness.create();await read_authority(h);before=len(h.native.calls)
+        cls,fn,_,_=wire._MESSAGE_CONSTRUCTORS[index]
+        def changed(self,*args,**kwargs):pass
+        if defect=='function':cls.__init__=changed
+        else:fn.__code__=changed.__code__
+        assert not wire.pinned()
+        result=await h.call(leave.METHOD)
+        assert 'error' in result and len(h.native.calls)==before and not h.native.leaves
+        await h.close()
+    run(case())
+
+
+@pytest.mark.parametrize('service',[False,True])
+@pytest.mark.parametrize('defect',['none','extra','private_state','unused_public','peer','sender','broadcast'])
+def test_original_received_message_and_service_require_exact_detached_constructor_state(service,defect):
+    from telethon.extensions import BinaryReader
+    from stub import NOW
+    cls=tl.MessageService if service else tl.Message
+    args={'id':7,'peer_id':tl.PeerChat(81),'date':NOW,'from_id':tl.PeerUser(17)}
+    if service:args['action']=tl.MessageActionChatDeleteUser(100)
+    else:args['message']='Synthetic only'
+    raw=bytes(cls(**args));value=BinaryReader(raw).tgread_object()
+    assert type(value) is cls and wire.pinned()
+    if defect=='extra':value.unexpected=None
+    elif defect=='private_state':value._client=object()
+    elif defect=='unused_public':setattr(value,'message' if service else 'action','detached extra')
+    elif defect=='peer':value._chat_peer=tl.PeerChat(81)
+    elif defect=='sender':value._sender_id=18
+    elif defect=='broadcast':value._broadcast=True
+    if defect=='none':assert wire.validate(value) is value and bytes(value)==raw
+    else:
+        with pytest.raises(rpc.Unavailable):wire.validate(value)
 
 
 @pytest.mark.parametrize('kind',['admin','banned'])
@@ -117,7 +164,7 @@ def test_original_self_membership_and_single_corresponding_mutation(kind,role,co
 @pytest.mark.parametrize('change',['title','self','role','peer'])
 def test_fresh_original_preflight_changes_cannot_dispatch(kind,change):
     async def case():
-        h=await Harness.create(kind);await h.call()
+        h=await Harness.create(kind);await read_authority(h)
         if change=='title':h.native.title='Other original'
         elif change=='self':h.native.own.access_hash=2
         elif change=='role':h.native.role='admin'
@@ -132,7 +179,7 @@ def test_fresh_original_preflight_changes_cannot_dispatch(kind,change):
 @pytest.mark.parametrize('value',[None,True,0,1,'false',{},[]])
 def test_delete_must_be_original_explicit_false_before_any_mutation(value):
     async def case():
-        h=await Harness.create();await h.call();before=len(h.native.calls)
+        h=await Harness.create();await read_authority(h);before=len(h.native.calls)
         p=h.intent(leave.METHOD);p['delete']=value
         result=await h.call(leave.METHOD,p)
         assert 'error' in result and len(h.native.calls)==before and not h.native.leaves
@@ -143,7 +190,7 @@ def test_delete_must_be_original_explicit_false_before_any_mutation(value):
 @pytest.mark.parametrize('variant',['missing_delete','extra','topic','duplicate_delete','escaped_review','duplicate_params','foreign_tuple'])
 def test_closed_original_final_and_duplicate_fields_never_reach_sender(variant):
     async def case():
-        h=await Harness.create();await h.call();p=h.intent(leave.METHOD);before=len(h.native.calls)
+        h=await Harness.create();await read_authority(h);p=h.intent(leave.METHOD);before=len(h.native.calls)
         if variant=='missing_delete':p.pop('delete')
         elif variant=='extra':p['force']=True
         elif variant=='topic':p['topic_id']=None
@@ -183,7 +230,7 @@ def test_unsupported_peer_never_issues_leave_authority(kind,field,value):
 @pytest.mark.parametrize('variant',['raw_invalid','raw_scope','direct','new_read','retained_id'])
 def test_all_original_admissions_invalidate_old_tuple_without_adopting_equal_observation(variant):
     async def case():
-        h=await Harness.create();view=await h.call();old=copy.deepcopy(h.review_tuple)
+        h=await Harness.create();view=await read_authority(h);old=copy.deepcopy(h.review_tuple)
         saved=h.plugin._chat_leave_boundary.reads[view['id']]
         if variant=='raw_invalid':await h.call('contacts.info',{'account_id':h.account.id,'user_id':None})
         elif variant=='raw_scope':
@@ -206,7 +253,7 @@ def test_all_original_admissions_invalidate_old_tuple_without_adopting_equal_obs
 @pytest.mark.parametrize('variant',['short','too_long','trailing','wrong_type','rpc_error'])
 def test_only_genuine_bounded_original_updates_acknowledges_no_other_frame_or_error(variant):
     async def case():
-        h=await Harness.create();await h.call()
+        h=await Harness.create();await read_authority(h)
         if variant=='rpc_error':h.native.reject=(400,'USER_NOT_PARTICIPANT')
         elif variant=='too_long':h.native.ack_hook=lambda value:tl.UpdatesTooLong()
         elif variant=='short':h.native.ack_hook=lambda value:tl.UpdateShort(tl.UpdateChannel(81),value.date)
@@ -223,7 +270,7 @@ def test_only_genuine_bounded_original_updates_acknowledges_no_other_frame_or_er
 
 def test_actual_caller_loss_holds_original_sender_lane_and_lock_until_its_real_result():
     async def case():
-        h=await Harness.create();await h.call()
+        h=await Harness.create();await read_authority(h)
         entered,release=asyncio.Event(),asyncio.Event()
         async def hold(request):
             if type(request) is BASIC:entered.set();await release.wait()
@@ -244,7 +291,7 @@ def test_actual_caller_loss_holds_original_sender_lane_and_lock_until_its_real_r
 
 def test_combined_settings_capacity_false_metadata_and_metadata_only_review_wait():
     async def case():
-        h=await Harness.create();view=await h.call();m=metadata(view)
+        h=await Harness.create();view=await read_authority(h);m=metadata(view)
         saved=h.plugin._chat_leave_boundary.reads[view['id']]
         assert saved['expires']==saved['started']+60
         assert 'job' not in saved and 'identities' in saved['owner']
@@ -277,7 +324,7 @@ def test_foreign_rpc_result_with_equal_updates_cannot_settle_held_original_leave
         from types import SimpleNamespace
         from telethon.extensions import BinaryReader
         from stub import NOW
-        h=await Harness.create();await h.call();entered,release=asyncio.Event(),asyncio.Event()
+        h=await Harness.create();await read_authority(h);entered,release=asyncio.Event(),asyncio.Event()
         async def hold(request):
             if type(request) is BASIC:entered.set();await release.wait()
         h.native.before=hold;rid=await h.begin(leave.METHOD);await entered.wait()
@@ -341,7 +388,7 @@ def test_four_actual_getter_jobs_share_existing_pool_and_caller_loss_does_not_re
 def test_unmarked_sdk_completion_retains_original_transport_workers_until_actual_join(completion):
     async def case():
         from telegram_plugin import raw_transport
-        h=await Harness.create();await h.call();entered,release=asyncio.Event(),asyncio.Event()
+        h=await Harness.create();await read_authority(h);entered,release=asyncio.Event(),asyncio.Event()
         async def hold(request):
             if type(request) is BASIC:entered.set();await release.wait()
         h.native.before=hold;rid=await h.begin(leave.METHOD);await entered.wait()
@@ -363,7 +410,7 @@ def test_unmarked_sdk_completion_retains_original_transport_workers_until_actual
 @pytest.mark.parametrize('variant',['older','truthy_get','boolean_leave','bad_kind_order','fresh_equal_caps','handler','boundary'])
 def test_original_version_declarations_and_installed_handler_identity_cannot_be_substituted(variant):
     async def case():
-        h=await Harness.create();await h.call();before=len(h.native.calls)
+        h=await Harness.create();await read_authority(h);before=len(h.native.calls)
         if variant=='older':h.plugin.core_api_version=(1,12,0)
         elif variant=='truthy_get':h.plugin.capabilities['chat.get']=1
         elif variant=='boolean_leave':h.plugin.capabilities['chat.leave']=True

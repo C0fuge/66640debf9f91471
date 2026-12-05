@@ -3,6 +3,7 @@ import ast
 import copy
 import hashlib
 import inspect
+import sys
 import textwrap
 from contextlib import contextmanager
 from telegram_plugin import chat_leave as leave,chat_leave_wire as wire
@@ -38,6 +39,7 @@ def diagnostics(plugin,original_supported=None):
     out['implementations']=all(cls.CONSTRUCTOR_ID==cid and wire.tlobjects.get(cid) is cls
         and wire._fn(getattr(cls,name)) is fn and fn.__code__ is code for cls,cid,name,fn,code in wire._IMPLEMENTATIONS)
     out['rights_readers']=wire._rights_pinned()
+    out['message_constructors']=wire._message_pinned()
     out['implementation_mismatch']=[]
     for cls,cid,name,fn,code in wire._IMPLEMENTATIONS:
         components={'constructor':cls.CONSTRUCTOR_ID==cid,'registry':wire.tlobjects.get(cid) is cls,
@@ -66,3 +68,27 @@ def observe_advertisement(plugin):
     leave.supported=probe
     try:yield observed
     finally:leave.supported=original
+
+
+@contextmanager
+def observe_read():
+    # Test-only exception observer. Original callables, results and exceptions
+    # stay untouched; emit only static stage/class names and source line numbers.
+    original=sys.gettrace();observed=[]
+    codes={fn.__code__:fn.__name__ for fn in (leave.Guard.check,leave.self_user,
+        leave.auxiliaries,leave.input_peer,leave.entity_facts,leave.membership,
+        leave.observation,leave.issue,wire.validate,wire._message_shape,wire.raw_transport.raw)}
+    classes=set(wire.base._SHAPES)|set(wire.joining._SHAPES)|set(wire.clear._SHAPES)|set(wire.photo._FIELDS)|set(wire._EXTRA)
+    def trace(frame,event,arg):
+        if event=='exception' and frame.f_code in codes and len(observed)<24:
+            kind=arg[0]
+            if kind not in (StopIteration,StopAsyncIteration,GeneratorExit):
+                value={'stage':codes[frame.f_code],'line':frame.f_lineno,'exception':kind.__name__}
+                if frame.f_code is wire.validate.__code__:
+                    cls=type(frame.f_locals.get('item'))
+                    value['constructor']=cls.__name__ if cls in classes else 'outside_finite_classes'
+                observed.append(value)
+        return trace
+    sys.settrace(trace)
+    try:yield observed
+    finally:sys.settrace(original)
