@@ -119,17 +119,21 @@ def test_actual_connection_admission_and_original_result_validation():
         async def write(frame): replies.append(json.loads(frame))
         async def handler(ctx): calls.append(ctx.method); return result
         conn = Connection(asyncio.StreamReader(), write, handler)
-        raw = json.dumps({"jsonrpc": "2.0", "id": 42, "method": "profile.update", "params": PARAMS})
-        await conn._dispatch((raw[:-1] + ',"params":{}}').encode())
-        assert not calls and "error" in replies[-1]
-        for value, valid in [(ACK, True), ({"profile": PROFILE}, False), ({**ACK, "profile_update": {"version": 1, **REVIEW, "read_id": 42}}, False), ({**ACK, "extra": None}, False)]:
-            result = value
-            await conn._dispatch(raw.encode()); await conn.finish_inflight(1)
-            assert ("result" in replies[-1]) is valid
-        for meta in [META, OFF]:
-            result = {"profile": {**PROFILE, "ext": {"telegram": {"profile_update": meta}}}}
-            await conn._dispatch(json.dumps({"jsonrpc": "2.0", "id": 41, "method": "profile.get", "params": {"account_id": "synthetic"}}).encode())
+        try:
+            raw = json.dumps({"jsonrpc": "2.0", "id": 42, "method": "profile.update", "params": PARAMS})
+            await conn._dispatch((raw[:-1] + ',"params":{}}').encode())
+            assert not calls and "error" in replies[-1]
+            for value, valid in [(ACK, True), ({"profile": PROFILE}, False), ({**ACK, "profile_update": {"version": 1, **REVIEW, "read_id": 42}}, False), ({**ACK, "extra": None}, False)]:
+                result = value
+                await conn._dispatch(raw.encode()); await conn.finish_inflight(1)
+                assert ("result" in replies[-1]) is valid
+            for meta in [META, OFF]:
+                result = {"profile": {**PROFILE, "ext": {"telegram": {"profile_update": meta}}}}
+                await conn._dispatch(json.dumps({"jsonrpc": "2.0", "id": 41, "method": "profile.get", "params": {"account_id": "synthetic"}}).encode())
+                await conn.finish_inflight(1)
+                assert replies[-1]["result"]["profile"]["ext"]["telegram"]["profile_update"] == meta
+        finally:
             await conn.finish_inflight(1)
-            assert replies[-1]["result"]["profile"]["ext"]["telegram"]["profile_update"] == meta
-        await conn.close()
+            conn.closed = True
+            assert not conn._inflight
     asyncio.run(run())

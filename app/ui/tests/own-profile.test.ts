@@ -24,7 +24,7 @@ function fixture(){const events=new Set<(change:CoreChange)=>void>(),calls:strin
   return {client,calls,discarded,events,emit:(change:CoreChange)=>events.forEach(listener=>listener(change)),setSource:(value:OwnProfileEditView)=>{source=value;}};
 }
 test("own profile exact capability, closed five operations and unknown fields never imply clear",()=>{
-  const plugin={phase:"running",negotiatedApi:{major:1,minor:12},capabilities:{profile:true,"profile.edit":{review_profile:1,fields:["first_name","last_name","bio"]}}} as PluginSummary;
+  const plugin:PluginSummary={pluginId:"synthetic",name:"Synthetic",brandColor:null,phase:"running",negotiatedApi:{major:1,minor:12},capabilities:{profile:true,"profile.edit":{review_profile:1,fields:["first_name","last_name","bio"]}},authMethods:[],settingsSchema:null};
   assert.equal(ownProfileSupported(plugin),true);
   for(const candidate of [{...plugin,negotiatedApi:{major:1,minor:11}},{...plugin,capabilities:{profile:true,"profile.edit":true}},{...plugin,capabilities:{...plugin.capabilities,"profile.edit":{review_profile:1,fields:["bio","first_name","last_name"]}}}])assert.equal(ownProfileSupported(candidate as PluginSummary),false);
   assert.equal(validOwnProfileParams("discardOwnProfileUpdate",{accountId,context}),true);
@@ -69,7 +69,7 @@ test("watch admission is explicit, immutable review consumes read, Cancel/dispos
   const f=fixture(),session=ownProfileEditor(f.client,accountId,userId);session.start();
   let ready!:(stop:()=>void)=>void;f.client.subscribe=async()=>await new Promise(resolve=>{ready=resolve;});
   const watcher=watchOwnProfileEditor(f.client,accountId,userId,session,()=>{},()=>true);
-  await watcher.read();assert.deepEqual(f.calls,[]);ready(()=>{});await tick();assert.deepEqual(f.calls,[]);
+  await watcher.read();assert.equal(f.calls.length,0);ready(()=>{});await tick();assert.equal(f.calls.length,0);
   await watcher.read();const change=patch();session.edit(change);change.bio={kind:"clear"};await watcher.confirm();
   assert.deepEqual(session.snapshot().review?.after,review().after);assert.equal(session.snapshot().view?.context,null);
   session.edit({...preserveOwnProfile(),firstName:{kind:"set",value:"Cannot alter review"}});assert.deepEqual(session.snapshot().review?.after,review().after);

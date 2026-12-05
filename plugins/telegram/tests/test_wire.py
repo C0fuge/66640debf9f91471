@@ -634,8 +634,12 @@ def test_archive_false_requires_the_same_capability_and_preflights_mixed_changes
 
 
 def test_profile_reads_use_exact_user_and_self_identity_without_paths_events_or_receipts(core):
-    caps = core.initialize()["capabilities"]
+    # This high-level Stub exercises ordinary Profile DTO projection; it owns no
+    # MTProtoSender receive interval. Negotiate the last API before reviewed
+    # profile edits; own_profile_update_native covers the genuine API1.12 path.
+    caps = core.initialize(api_version="1.11.0")["capabilities"]
     assert caps["contacts.info"] is True and caps["profile"] is True
+    assert "profile.edit" not in caps
     start(core, name="a")
     start(core, mode=13, name="b")
     before = len(core.all_events)
@@ -648,7 +652,8 @@ def test_profile_reads_use_exact_user_and_self_identity_without_paths_events_or_
         assert "avatar_path" not in card and "ext" not in card and "access_hash" not in str(card)
         own = core.call("profile.get", {"account_id": account})["profile"]
         assert own["user_id"] == "100" and own["display_name"] == "Owner" and own["is_contact"] is False
-        assert "phone" not in own and "avatar_path" not in own
+        assert own["first_name"] == "Owner" and own["bio"] == f"Literal <profile> 😀 · fixture {mode}"
+        assert {"last_name", "username", "phone", "avatar_path", "ext"}.isdisjoint(own)
     large = core.call("contacts.info", {"account_id": "a", "user_id": str(2**40)})["profile"]
     assert large["user_id"] == str(2**40)
     assert core.error("contacts.info", {"account_id": "a", "user_id": "-1000000000008"})["data"]["code"] == "INVALID_PARAMS"

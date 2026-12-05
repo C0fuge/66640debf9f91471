@@ -171,7 +171,9 @@ impl Service {
                 other=>other,
             };
             let early=match &job {Job::OwnProfileEdit(job)=>job.pending(self),_=>None};
-            let mut send=Some(send);if let Some(value)=early {if send.take().unwrap().send(Ok(value)).is_err() {if let Job::OwnProfileEdit(job)=&job {job.caller_lost();}}}
+            let mut send=Some(send);
+            if let Some(value)=early && send.take().unwrap().send(Ok(value)).is_err()
+                && let Job::OwnProfileEdit(job)=&job {job.caller_lost();}
             let life=Arc::new(Life {_slot:slot,_directory:self.directory.clone()});let service=self.clone();
             state.tasks.retain(|task|!task.is_finished());
             let orphan=match &job {Job::ProfilePhoto(job)=>Some(job.viewer()),Job::StickerThumbnail(job)=>Some(job.viewer()),Job::StickerClip(job)=>Some(job.viewer()),_=>None};
@@ -207,7 +209,8 @@ impl Service {
                     Job::SenderProfile {thread,selection,owner}=>service.sender_profile_work(thread,selection,*owner,life).await,
                 }};
                 let result=AssertUnwindSafe(work).catch_unwind().await.unwrap_or(Err(Failure::Internal));
-                if let Some(send)=send {if let Err(Ok(value))=send.send(result)&&let Some(viewer)=orphan&&let Some(id)=value["sessionId"].as_str().or_else(||value["descriptor"]["sessionId"].as_str()) {let _=viewer.close_session(id);}}
+                if let Some(send)=send && let Err(Ok(value))=send.send(result)
+                    && let Some(viewer)=orphan && let Some(id)=value["sessionId"].as_str().or_else(||value["descriptor"]["sessionId"].as_str()) {let _=viewer.close_session(id);}
             }));
         }
         receive.await.map_err(|_|Failure::Unavailable)?
