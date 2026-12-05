@@ -251,6 +251,7 @@ pub const PARAMETERISED: &[(&str, &str)] = &[
     ("chat.clear", "ChatClearParams"),
     ("auto_delete", "ChoicesParams"),
     ("group.slow_mode", "ChoicesParams"),
+    ("profile.edit", "ProfileUpdateCapabilityParams"),
     ("group.create", "GroupCreateParams"),
     ("group.permissions", "KeysParams"),
     ("privacy", "KeysParams"),

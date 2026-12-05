@@ -333,6 +333,12 @@ fn assert_input_barrier(error: HostError) {
     assert!(error.message.starts_with("generic file inputs are unavailable"), "{error:?}");
 }
 
+fn assert_profile_barrier(error: HostError) {
+    let HostError::Rpc(error) = error else { panic!("expected original own-profile refusal"); };
+    assert_eq!(error.code(), ch_protocol::ErrorCode::NotSupported);
+    assert_eq!(error.message, "profile photo/update calls require their original owned seam");
+}
+
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn admitted_source_blocks_all_generic_file_routes_and_aliases_without_harming_text_calls() {
     let f=Fixture::new(true).await;
@@ -354,7 +360,8 @@ async fn admitted_source_blocks_all_generic_file_routes_and_aliases_without_harm
             ("profile.update",serde_json::json!({"account_id":"owner","photo_path":path})),
             ("x-fixture.upload",serde_json::json!({"nested":[{"arbitrary":path}]})),
         ] {
-            assert_input_barrier(f.core.host().call_raw("fixture",method,params,None).await.unwrap_err());
+            let error=f.core.host().call_raw("fixture",method,params,None).await.unwrap_err();
+            if method=="profile.update" {assert_profile_barrier(error);} else {assert_input_barrier(error);}
             f.assert_no_wire();
         }
     }
@@ -365,7 +372,9 @@ async fn admitted_source_blocks_all_generic_file_routes_and_aliases_without_harm
         ("messages.edit",serde_json::json!({"path":{}})),
         ("profile.update",serde_json::json!({"photo_path":false})),
     ] {
-        assert_input_barrier(f.core.host().call_raw("fixture",method,params,None).await.unwrap_err());
+        let error=f.core.host().call_raw("fixture",method,params,None).await.unwrap_err();
+        if method=="profile.update" {assert_profile_barrier(error);} else {assert_input_barrier(error);}
+        f.assert_no_wire();
     }
     let params=serde_json::json!({"account_id":"owner","chat_id":"chat","path":f.stage().join("bytes")});
     let error=f.core.host().call::<_,serde_json::Value>("fixture","messages.send_file",&params).await.unwrap_err();
@@ -373,14 +382,20 @@ async fn admitted_source_blocks_all_generic_file_routes_and_aliases_without_harm
     let id=Arc::new(std::sync::OnceLock::new());
     assert_input_barrier(f.core.host().call_raw_tracked("fixture","messages.send_file",params,None,Some(id)).await.unwrap_err());
     f.assert_no_wire();
-    // Frozen protocol text/null-photo operations still reach the same healthy
-    // peer. Its METHOD_NOT_FOUND marker is a positive actual-wire control.
+    // Ordinary text/null-photo operations still reach the same healthy peer.
+    // Own-profile mutation now always requires its original owned seam, even
+    // for a null photo, before generic managed-input inspection.
     for (method,params) in [
         ("messages.edit",serde_json::json!({"account_id":"owner","text":"/a/path/in/text"})),
         ("group.edit_photo",serde_json::json!({"account_id":"owner","path":null})),
         ("profile.update",serde_json::json!({"account_id":"owner","about":"/path","photo_path":null})),
     ] {
         let error=f.core.host().call_raw("fixture",method,params,None).await.unwrap_err();
+        if method=="profile.update" {
+            assert_profile_barrier(error);
+            f.assert_no_wire();
+            continue;
+        }
         assert_eq!(error.error_code(),Some(ch_protocol::ErrorCode::MethodNotFound));
         assert_eq!(std::fs::read_to_string(f.temp.path().join("wire")).unwrap(),method);
         std::fs::remove_file(f.temp.path().join("wire")).unwrap();
@@ -434,6 +449,11 @@ async fn complete_catalog_allows_independent_external_files_and_aliases_with_a_r
             ("profile.update",serde_json::json!({"account_id":"owner","photo_path":path})),
         ] {
             let error=f.core.host().call_raw("fixture",method,params,None).await.unwrap_err();
+            if method=="profile.update" {
+                assert_profile_barrier(error);
+                f.assert_no_wire();
+                continue;
+            }
             assert_eq!(error.error_code(),Some(ch_protocol::ErrorCode::MethodNotFound),"{error:?}");
             assert_eq!(std::fs::read_to_string(f.temp.path().join("wire")).unwrap(),method);
             std::fs::remove_file(f.temp.path().join("wire")).unwrap();

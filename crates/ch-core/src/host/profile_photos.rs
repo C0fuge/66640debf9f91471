@@ -302,9 +302,16 @@ impl Record {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     pub(super) fn retain(&self) {
+        // Extraction under the same Work lock transfers cancellation into the
+        // genuine read/authority. A stale deadline branch must not revoke that
+        // settled result after finish has already claimed input.
+        let mut work = self.lock();
+        if work.input.is_none() {
+            return;
+        }
         self.retained.store(true, Ordering::Release);
         self.cancel.cancel();
-        if let Some(reply) = self.lock().reply.take() {
+        if let Some(reply) = work.reply.take() {
             let _ = reply.send(Err(unavailable()));
         }
     }

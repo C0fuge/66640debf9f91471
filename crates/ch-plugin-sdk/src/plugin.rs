@@ -1573,12 +1573,17 @@ mod profile_update_wire_tests {
             let call=Call {params:params(),id:RequestId::Number(42),method:"profile.update".into(),host,account:None,token:CancellationToken::new(),reset:Arc::new(Notify::new())};
             assert_eq!(builder.handlers["profile.update"](call).await.is_ok(),index==0);
         }
-        let good=json!({"profile":{"user_id":"7","display_name":"Synthetic","ext":{"telegram":{"profile_update":{"version":1,"can_edit":false,"proof_id":null,"read_id":null,"fields":null}}}}}).to_string();
-        for (index,body) in [good.clone(),good.replace("\"read_id\":null","\"read_id\":41"),good.replace("\"fields\":null,","")].into_iter().enumerate() {
+        let good=json!({"profile":{"user_id":"7","display_name":"Synthetic","ext":{"telegram":{"profile_update":{"version":1,"can_edit":false,"proof_id":null,"read_id":null,"fields":null}}}}});
+        let mut missing_fields = good.clone();
+        assert!(missing_fields["profile"]["ext"]["telegram"]["profile_update"]
+            .as_object_mut().unwrap().remove("fields").is_some());
+        let good = good.to_string();
+        for (index,body) in [good.clone(),good.replace("\"read_id\":null","\"read_id\":41"),missing_fields.to_string()].into_iter().enumerate() {
+            if index != 0 { assert_ne!(body, good, "malformed metadata fixture {index} must differ"); }
             let builder=PluginBuilder::new().method("profile.get",move|_:Call<Value>|{let raw=serde_json::value::RawValue::from_string(body.clone()).unwrap();async move {Ok(raw)}});
             let (tx,_rx)=mpsc::unbounded_channel();let host=Host(Arc::new(Shared::new(tx,Default::default())));
             let call=Call {params:json!({"account_id":"synthetic"}),id:RequestId::Number(41),method:"profile.get".into(),host,account:None,token:CancellationToken::new(),reset:Arc::new(Notify::new())};
-            assert_eq!(builder.handlers["profile.get"](call).await.is_ok(),index==0);
+            assert_eq!(builder.handlers["profile.get"](call).await.is_ok(),index==0,"metadata fixture {index}");
         }
     }
 }

@@ -1103,8 +1103,18 @@ async fn same_actual_writer_owner_survives_response_settlement_until_real_flush_
     assert!(record.published.load(Ordering::Acquire));
     let raw = read_frame(id).to_string();
     assert!(observe_response(&conn, raw.as_bytes()));
-    let result = receive_reply.await.unwrap().unwrap();
-    drop(result);
+    let Output::Read(read) = receive_reply.await.unwrap().unwrap() else {
+        panic!("original read result")
+    };
+    assert!(read.can_edit());
+    // Force the stale watchdog branch after settlement has claimed input. A
+    // selected tick must not revoke the read's original cancellation token.
+    // The real partial writer still holds exactly the original owner at flush.
+    record.retain();
+    assert!(!record.cancel.is_cancelled());
+    assert!(read.is_current());
+    assert!(read.can_edit());
+    drop(read);
     assert!(conn.own_profiles().is_empty());
     assert_eq!(drops.load(Ordering::SeqCst), 0);
     // The response record is gone, but the ACTUAL original writer still owns

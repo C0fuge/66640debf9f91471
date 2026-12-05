@@ -947,10 +947,23 @@ async fn same_actual_writer_owner_survives_response_settlement_until_real_flush_
     assert!(record.published.load(Ordering::Acquire));
     let raw = json!({"jsonrpc":"2.0","id":id,"result":{"paths":[]}}).to_string();
     assert!(observe_response(&conn, raw.as_bytes()));
-    let result = receive_reply.await.unwrap().unwrap();
-    drop(result);
+    let Output::Read(read) = receive_reply.await.unwrap().unwrap() else {
+        panic!("original photo read result")
+    };
+    let authority = read.authority();
+    assert!(read.is_current());
+    assert!(authority.is_current());
+    // Force the stale deadline branch after genuine response extraction. It
+    // cannot revoke either the active read or installed metadata authority.
+    // The real partial writer still holds the original owner through flush.
+    record.retain();
+    assert!(!record.cancel.is_cancelled());
+    assert!(read.is_current());
+    assert!(authority.is_current());
+    drop(read);
     assert!(conn.profile_photos().is_empty());
     assert_eq!(drops.load(Ordering::SeqCst), 0);
+    assert!(authority.is_current());
     // The response record is gone, but the ACTUAL original writer still owns
     // the same allocation through flush. Logical stop cannot authorize deletion.
     assert!(matches!(

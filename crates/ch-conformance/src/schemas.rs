@@ -21,7 +21,6 @@ macro_rules! embed {
 embed!(
     "capabilities.json",
     "clear_history.json",
-    "profile_update.json",
     "common.json",
     "dto/auth.json",
     "dto/contact.json",
@@ -59,6 +58,7 @@ embed!(
     "methods/registry.json",
     "methods/stickers.json",
     "methods/threads.json",
+    "profile_update.json",
 );
 
 /// The schema set: documents keyed by `$id`, with a validator cache.

@@ -373,9 +373,16 @@ impl Record {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     pub(super) fn retain(&self) {
+        // finish owns a settled result as soon as it takes input under this
+        // same lock. A watchdog tick already selected before finished is
+        // signalled must not cancel the original token inside that result.
+        let mut work = self.lock();
+        if work.input.is_none() {
+            return;
+        }
         self.retained.store(true, Ordering::Release);
         self.cancel.cancel();
-        if let Some(reply) = self.lock().reply.take() {
+        if let Some(reply) = work.reply.take() {
             let _ = reply.send(Err(unavailable()));
         }
     }

@@ -270,11 +270,14 @@ fn exact_photo_wire_has_only_two_required_nonnullable_fields_and_canonical_numer
 async fn genuine_own_sender_lookup_issue_independent_proofs_and_actual_private_descriptor_bytes() {
     let (_root, app, thread, selection) = fixture("good").await;
     let before = footprint(&app).await;
-    for view in [
-        own(&app).await,
-        sender(&app, &thread, &selection).await,
-        lookup(&app).await,
-    ] {
+    for source in ["own", "sender", "lookup"] {
+        // Each admission can revoke an earlier self photo. Open the exact
+        // observation before admitting the next independent profile read.
+        let view = match source {
+            "own" => own(&app).await,
+            "sender" => sender(&app, &thread, &selection).await,
+            _ => lookup(&app).await,
+        };
         assert_eq!(view["ok"], true, "{view}");
         assert!(view["value"]["photoContext"].is_string());
         let result = open(&app, &view).await;
@@ -407,14 +410,16 @@ async fn purpose_foreign_expired_and_raw_duplicate_requests_refuse_before_native
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn registry_has_fixed_128_lifetime_no_live_eviction_and_installed_view_ignores_admission_expiry()
  {
-    let (_root, app, _, _) = fixture("good").await;
-    let first = own(&app).await;
+    let (_root, app, thread, selection) = fixture("good").await;
+    // Own-profile admission intentionally replaces self-photo authority. Fill
+    // the same photo registry with independent non-self sender observations.
+    let first = sender(&app, &thread, &selection).await;
     let key = first["value"]["photoContext"].as_str().unwrap();
     let expires = lock(&app.pinned.photo_contexts).entries[key].expires;
     for _ in 1..128 {
-        assert!(own(&app).await["value"]["photoContext"].is_string());
+        assert!(sender(&app, &thread, &selection).await["value"]["photoContext"].is_string());
     }
-    assert!(own(&app).await["value"]["photoContext"].is_null());
+    assert!(sender(&app, &thread, &selection).await["value"]["photoContext"].is_null());
     assert_eq!(lock(&app.pinned.photo_contexts).entries.len(), 128);
     assert_eq!(
         lock(&app.pinned.photo_contexts).entries[key].expires,

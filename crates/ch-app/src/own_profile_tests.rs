@@ -776,6 +776,8 @@ async fn actual_self_fd_read_and_late_install_remain_owned_but_cannot_resurrect_
         } else {
             None
         };
+        let old_context = own["value"]["photoContext"].clone();
+        let old_session = id.clone();
         let gate = checkpoint(&app, phase, true);
         let original = app.clone();
         let task = tokio::spawn(async move {
@@ -788,6 +790,13 @@ async fn actual_self_fd_read_and_late_install_remain_owned_but_cannot_resurrect_
         gate.0.reached().await;
         let observed = read(&app, "owner").await;
         assert_eq!(observed["canEdit"], true);
+        assert_eq!(call(&app, "openProfilePhoto",
+            json!({"accountId":"owner","photoContext":old_context})).await["ok"], false);
+        if let Some(id) = old_session {
+            assert_eq!(bytes(&app, &id).await.status, 404);
+        } else {
+            assert_eq!(app.pinned.slots.available_permits(), 3);
+        }
         task.abort();
         let _ = task.await;
         let owner = app
@@ -798,17 +807,23 @@ async fn actual_self_fd_read_and_late_install_remain_owned_but_cannot_resurrect_
             .unwrap();
         let original = app.clone();
         let removing = tokio::spawn(async move { original.core.accounts().remove("owner").await });
+        // Both actual file workers retain the original storage binding. Removal
+        // revokes it, then must wait for that binding before checking root work.
+        // Awaiting removal before releasing thumbnail_chunk deadlocks this test.
+        bounded(owner.revocation().cancelled()).await;
+        assert!(!removing.is_finished());
+        gate.0.release();
+        let removed = bounded(removing).await.unwrap();
         if phase == "range_chunk" {
-            bounded(owner.revocation().cancelled()).await;
-            assert!(!removing.is_finished());
-            gate.0.release();
-            bounded(removing).await.unwrap().unwrap();
-        } else {
-            assert!(bounded(removing).await.unwrap().is_err());
-            assert_eq!(app.pinned.slots.available_permits(), 3);
-            gate.0.release();
-            wait(|| app.pinned.slots.available_permits() == 4).await;
+            removed.unwrap();
+        } else if let Err(error) = removed {
+            // After FD release, the original App/Host work may still veto this
+            // removal until its own return. Neither order may install a photo.
+            assert!(matches!(error, ch_core::runtime::RuntimeError::SourceInUse), "{error}");
         }
+        wait(|| app.pinned.slots.available_permits() == 4).await;
+        assert_eq!(call(&app, "openProfilePhoto",
+            json!({"accountId":"owner","photoContext":old_context})).await["ok"], false);
         app.cached_media.test_checkpoint(None);
         app.shutdown().await;
     }

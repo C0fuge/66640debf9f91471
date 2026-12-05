@@ -29,4 +29,5 @@ def rust_view(text, name):
         text = text.replace('#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]\npub struct ChatsClearHistoryResult {\n    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub clear_history: Option<crate::clear_history::ClearHistoryAck>,\n}', 'pub type ChatsClearHistoryResult = Empty;')
     if name == "capabilities_gen":
         text = text.replace('    /// Optional API1.11 reviewed profile. Absence preserves old advertisement.\n    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub review_profile: Option<i64>,\n', '')
+        text = text.replace('    ("profile.edit", "ProfileUpdateCapabilityParams"),\n', '')
     return text.replace("API v1.11.0", "API v1.10.0").replace("API v1.12.0", "API v1.10.0")
