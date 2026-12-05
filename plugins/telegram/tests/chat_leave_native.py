@@ -23,6 +23,7 @@ class Native(ClearNative):
     def __init__(self,kind='basicGroup'):
         super().__init__(kind)
         self.leaves=[];self.leave_bytes=[];self.entity_hook=self.full_hook=self.participant_hook=self.ack_hook=None
+        self.photo_role_reads=[];self.leave_role_reads=[]
         self.role='member';self.combined=False;self.after_leave=None
 
     def entity(self):
@@ -42,13 +43,25 @@ class Native(ClearNative):
         self.calls.append(request);self.raw_requests.append(bytes(original))
         if self.before:await self.before(request)
         if type(request) in (FULL,CHANNEL_FULL):
+            if type(request) is FULL:assert request.chat_id==81
+            else:assert type(request.channel) is tl.InputChannel and request.channel==tl.InputChannel(81,77)
             full=(tl.ChatFull(81,'',self.roster(),tl.PeerNotifySettings()) if type(request) is FULL else
                 tl.ChannelFull(81,'',0,0,0,tl.PhotoEmpty(1),tl.PeerNotifySettings(),[],0))
             value=tl.messages.ChatFull(full,[self.entity()],[copy.deepcopy(self.own)])
             if self.full_hook:value=self.full_hook(value)
             return value if type(value) is bytes else bytes(value)
         if type(request) is PARTICIPANT:
-            assert request.channel==tl.InputChannel(81,77) and type(request.participant) is tl.InputPeerSelf
+            assert type(request.channel) is tl.InputChannel and request.channel==tl.InputChannel(81,77)
+            if type(request.participant) is tl.InputPeerUser:
+                # The ordinary getter first makes its independent optional
+                # group-photo role read with the original explicit self peer.
+                # Preserve ClearNative's actual raw refusal for that purpose;
+                # it cannot establish any leave membership or photo authority.
+                assert request.participant==tl.InputPeerUser(self.own.id,self.own.access_hash)
+                self.photo_role_reads.append(request)
+                return bytes(tl.RpcError(400,'USER_NOT_PARTICIPANT'))
+            assert type(request.participant) is tl.InputPeerSelf
+            self.leave_role_reads.append(request)
             row=(tl.ChannelParticipantAdmin(100,17,NOW,tl.ChatAdminRights(other=True),is_self=True) if self.role=='admin' else
                 tl.ChannelParticipantSelf(100,17,NOW))
             value=tl.channels.ChannelParticipant(row,[],[copy.deepcopy(self.own)])
@@ -57,7 +70,7 @@ class Native(ClearNative):
         self.leaves.append(request);self.leave_bytes.append(bytes(original))
         if type(request) is BASIC:
             assert request.chat_id==81 and type(request.user_id) is tl.InputUserSelf and request.revoke_history is False
-        else:assert request.channel==tl.InputChannel(81,77)
+        else:assert type(request.channel) is tl.InputChannel and request.channel==tl.InputChannel(81,77)
         if self.reject:return bytes(tl.RpcError(*self.reject))
         value=(tl.UpdatesCombined([],[],[],NOW,1,1) if self.combined else tl.Updates([],[],[],NOW,1))
         if self.ack_hook:value=self.ack_hook(value)

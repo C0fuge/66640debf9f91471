@@ -147,6 +147,16 @@ def test_original_self_membership_and_single_corresponding_mutation(kind,role,co
             assert req.revoke_history is False and type(req.user_id) is tl.InputUserSelf
             # Constructor + flags. No revoke_history flag was serialized.
             assert int.from_bytes(h.native.leave_bytes[0][4:8],'little')==0
+            assert not h.native.photo_role_reads and not h.native.leave_role_reads
+        else:
+            assert type(req.channel) is tl.InputChannel and req.channel==tl.InputChannel(81,77)
+            assert len(h.native.leave_role_reads)==2
+            assert all(type(r.channel) is tl.InputChannel and r.channel==req.channel
+                and type(r.participant) is tl.InputPeerSelf for r in h.native.leave_role_reads)
+            assert len(h.native.photo_role_reads)==(1 if kind=='supergroup' else 0)
+            assert all(type(r.participant) is tl.InputPeerUser
+                and r.participant==tl.InputPeerUser(h.native.own.id,h.native.own.access_hash) for r in h.native.photo_role_reads)
+            assert 'group_photo' not in view['result']['conversation']['ext']['telegram']
         assert sum(type(r) in (BASIC,CHANNEL) for r in h.native.calls[before:])==1
         assert not any(type(r) in (functions.messages.DeleteHistoryRequest,functions.channels.DeleteHistoryRequest,
             functions.messages.DeleteChatRequest,functions.channels.DeleteChannelRequest,functions.channels.EditBannedRequest) for r in h.native.calls)
