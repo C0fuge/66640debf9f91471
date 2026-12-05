@@ -12,6 +12,64 @@ from chat_leave_native import Harness,BASIC,CHANNEL,SELF,FULL,CHANNEL_FULL,PARTI
 from telegram_plugin import chat_leave as leave,chat_leave_wire as wire,group_member_invite as proofs
 
 
+@pytest.mark.parametrize('cls',[tl.ChatAdminRights,tl.ChatBannedRights])
+@pytest.mark.parametrize('defect',['constructor','registry','hook','hook_code','original_code','original_closure'])
+def test_original_rights_decoder_hook_and_generated_implementation_remain_pinned(cls,defect):
+    async def case():
+        # Isolated child: every mutation below is confined to this native case.
+        h=await Harness.create()
+        record=next(row for row in wire._RIGHTS_READERS if row[0] is cls)
+        _,attr,hook,code,cells,original,original_code=record
+        assert wire._rights_pinned() and wire.pinned()
+        assert wire._fn(cls.from_reader) is hook and original.__self__ is cls
+        assert wire._source_implementation(cls,'from_reader') is original
+        await h.call();before=len(h.native.calls)
+        if defect=='constructor':cls.CONSTRUCTOR_ID^=1
+        elif defect=='registry':wire.tlobjects[cls.CONSTRUCTOR_ID]=object()
+        elif defect=='hook':
+            cls.from_reader=classmethod(lambda cls,reader:None)
+        elif defect=='hook_code':
+            # Keep the original free-variable signature while replacing code.
+            def replacement(original):
+                def changed(cls,reader):return original(reader)
+                return changed
+            hook.__code__=replacement(original).__code__
+        elif defect=='original_code':
+            def changed(cls,reader):return None
+            wire._fn(original).__code__=changed.__code__
+        else:cells[0].cell_contents=None
+        assert not wire.pinned()
+        result=await h.call(leave.METHOD)
+        assert 'error' in result and len(h.native.calls)==before and not h.native.leaves
+        await h.close()
+    run(case())
+
+
+@pytest.mark.parametrize('kind',['admin','banned'])
+@pytest.mark.parametrize('defect',['none','constructed','stolen','extra','mutated','nonbool','unknown_bit'])
+def test_original_rights_bytes_accept_only_exact_received_provenance(kind,defect):
+    import struct
+    from telethon.extensions import BinaryReader
+    from telegram_plugin import permissions_wire
+    cls=tl.ChatAdminRights if kind=='admin' else tl.ChatBannedRights
+    marker='_ch_admin_permissions_wire' if kind=='admin' else '_ch_permissions_wire'
+    mask=1<<31 if defect=='unknown_bit' else 1<<5
+    raw=struct.pack('<II',cls.CONSTRUCTOR_ID,mask)+(struct.pack('<i',0) if kind=='banned' else b'')
+    value=BinaryReader(raw).tgread_object()
+    assert wire._rights_pinned()
+    if defect=='constructed':value=cls() if kind=='admin' else cls(0)
+    elif defect=='stolen':
+        other=BinaryReader(raw).tgread_object();setattr(other,marker,getattr(value,marker));value=other
+    elif defect=='extra':value.unexpected=False
+    elif defect=='mutated':setattr(value,'invite_users' if kind=='admin' else 'send_games',False)
+    elif defect=='nonbool':setattr(value,'invite_users' if kind=='admin' else 'send_games',1)
+    if defect=='none':
+        evidence=permissions_wire.admin_evidence(value) if kind=='admin' else permissions_wire.evidence(value)
+        assert evidence is not None and wire.validate(value) is value and bytes(value)==raw
+    else:
+        with pytest.raises(rpc.Unavailable):wire.validate(value)
+
+
 def metadata(result):
     assert 'result' in result,result
     return result['result']['conversation']['ext']['telegram']['chat_leave']

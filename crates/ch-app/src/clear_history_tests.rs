@@ -549,6 +549,7 @@ async fn shared_combined64_receipts_and_actual4_lanes_never_evict_live_uncertain
                     },
                     watch: Watch {
                         account: "owner".into(),
+                        thread: thread(),
                         expires: Instant::now() + TTL,
                         caller: CancellationToken::new(),
                         cancel: CancellationToken::new(),

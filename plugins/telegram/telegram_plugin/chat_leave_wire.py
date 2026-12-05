@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from contact_hub_sdk import errors as rpc
 from telethon import functions, types as tl
 from telethon.tl.alltlobjects import tlobjects
+from . import permissions_wire
 from . import raw_transport, group_create_wire as base, group_join_wire as joining
 from . import clear_history_wire as clear, own_profile_update_wire as own, profile_photo_wire as photo
 
@@ -58,8 +59,8 @@ _FLAGS = {
     tl.UpdateReadHistoryOutbox: (),
     tl.UpdateReadHistoryInbox: (),
     tl.UpdateChannel: (),
-    tl.ChatBannedRights: (),
-    tl.ChatAdminRights: (),
+    tl.ChatBannedRights: tuple(permissions_wire.FIELDS),
+    tl.ChatAdminRights: tuple(permissions_wire.ADMIN_FIELDS),
     functions.messages.DeleteChatUserRequest: (),
     functions.channels.LeaveChannelRequest: (),
     tl.ChatParticipantAdmin: (),
@@ -67,14 +68,49 @@ _FLAGS = {
     tl.MessageActionChatDeleteUser: (),
 }
 def _fn(value): return getattr(value,"__func__",value)
+# These two generated readers have existing bounded receive-provenance hooks.
+# Initialize those hooks before capturing implementation identities, then pin
+# both the hook and its exact original decoder rather than accepting a swap.
+_RIGHTS_HOOKS = (
+    (tl.ChatBannedRights, '_INSTALLED', '11cf8cd1cd1d58efa5771884a7a0ecbc05531e78602a2a270e54459a63c47b85'),
+    (tl.ChatAdminRights, '_ADMIN_INSTALLED', '40fc48f197fda039f48ec3df017eaf864aec33559c73c086d269fd73451dd411'),
+)
+try:
+    _RIGHTS_READERS = tuple((cls, attr, hook, hook.__code__, hook.__closure__,
+        hook.__closure__[0].cell_contents, _fn(hook.__closure__[0].cell_contents).__code__)
+        for cls, attr, _ in _RIGHTS_HOOKS for hook in (getattr(permissions_wire, attr),))
+except (AttributeError, TypeError, IndexError, ValueError):
+    _RIGHTS_READERS = ()
+
+def _rights_pinned():
+    try:
+        return (len(_RIGHTS_READERS) == 2 and all(
+            getattr(permissions_wire, attr, None) is hook and _fn(cls.from_reader) is hook
+            and hook.__code__ is code and hook.__closure__ is cells and len(cells) == 1
+            and cells[0].cell_contents is original and original.__self__ is cls
+            and _fn(original).__code__ is original_code
+            for cls, attr, hook, code, cells, original, original_code in _RIGHTS_READERS))
+    except (AttributeError, TypeError, IndexError, ValueError):
+        return False
+
+def _source_implementation(cls, name):
+    if name == 'from_reader':
+        for rights, _, _, _, _, original, _ in _RIGHTS_READERS:
+            if cls is rights:
+                return original
+    return getattr(cls, name)
+
 _IMPLEMENTATIONS = tuple((cls,cid,name,_fn(getattr(cls,name)),_fn(getattr(cls,name)).__code__) for cls,cid,name,_ in _PINS)
 try:
-    _SOURCES_VALID = all(hashlib.sha256(inspect.getsource(getattr(cls,name)).encode()).hexdigest()==sha for cls,cid,name,sha in _PINS)
+    _SOURCES_VALID = (_rights_pinned()
+        and all(hashlib.sha256(inspect.getsource(getattr(permissions_wire, attr)).encode()).hexdigest() == sha
+            for _, attr, sha in _RIGHTS_HOOKS)
+        and all(hashlib.sha256(inspect.getsource(_source_implementation(cls,name)).encode()).hexdigest()==sha for cls,cid,name,sha in _PINS))
 except (OSError,TypeError,AttributeError):
     _SOURCES_VALID = False
 
 def pinned():
-    return (base.pinned() and joining.pinned() and clear.pinned() and own.pinned() and _SOURCES_VALID
+    return (base.pinned() and joining.pinned() and clear.pinned() and own.pinned() and _SOURCES_VALID and _rights_pinned()
         and all(getattr(ns,name,None) is cls for ns,name,cls in _ALIASES)
         and all(cls.CONSTRUCTOR_ID==cid and tlobjects.get(cid) is cls and _fn(getattr(cls,name)) is fn and fn.__code__ is code
             for cls,cid,name,fn,code in _IMPLEMENTATIONS))
@@ -102,7 +138,15 @@ def validate(value):
             todo.extend((v,depth+1) for v in item)
         else:
             cls=type(item);fields=shapes.get(cls)
-            if fields is None or set(vars(item))!=set(fields) or tlobjects.get(getattr(cls,"CONSTRUCTOR_ID",None)) is not cls:raise fail()
+            if fields is None or tlobjects.get(getattr(cls,"CONSTRUCTOR_ID",None)) is not cls:raise fail()
+            expected=set(fields)
+            if cls is tl.ChatAdminRights:
+                if permissions_wire.admin_evidence(item) is None:raise fail()
+                expected.add('_ch_admin_permissions_wire')
+            elif cls is tl.ChatBannedRights:
+                if permissions_wire.evidence(item) is None:raise fail()
+                expected.add('_ch_permissions_wire')
+            if set(vars(item))!=expected:raise fail()
             for k in {**joining._FLAGS,**own._BOOLS,**_FLAGS}.get(cls,()):
                 flag=getattr(item,k)
                 if type(flag) is not bool and not (cls is tl.PeerNotifySettings and flag is None):raise fail()

@@ -31,12 +31,19 @@ def diagnostics(plugin,original_supported=None):
     if not wire._SOURCES_VALID:
         out['source_mismatch']=[]
         for cls,cid,name,sha in wire._PINS:
-            try:matches=hashlib.sha256(inspect.getsource(getattr(cls,name)).encode()).hexdigest()==sha
+            try:matches=hashlib.sha256(inspect.getsource(wire._source_implementation(cls,name)).encode()).hexdigest()==sha
             except (OSError,TypeError,AttributeError):matches=False
             if not matches and len(out['source_mismatch'])<4:out['source_mismatch'].append(cls.__name__+'.'+name)
     out['aliases']=all(getattr(ns,name,None) is cls for ns,name,cls in wire._ALIASES)
     out['implementations']=all(cls.CONSTRUCTOR_ID==cid and wire.tlobjects.get(cid) is cls
         and wire._fn(getattr(cls,name)) is fn and fn.__code__ is code for cls,cid,name,fn,code in wire._IMPLEMENTATIONS)
+    out['rights_readers']=wire._rights_pinned()
+    out['implementation_mismatch']=[]
+    for cls,cid,name,fn,code in wire._IMPLEMENTATIONS:
+        components={'constructor':cls.CONSTRUCTOR_ID==cid,'registry':wire.tlobjects.get(cid) is cls,
+            'function':wire._fn(getattr(cls,name)) is fn,'code':fn.__code__ is code}
+        if not all(components.values()) and len(out['implementation_mismatch'])<4:
+            out['implementation_mismatch'].append({'member':cls.__name__+'.'+name,**components})
     out['handler_mismatch']=[name for name,attr,fn,code in leave._HANDLERS or ()
         if plugin._handlers.get(name)!=attr or getattr(getattr(plugin,attr,None),'__func__',None) is not fn or fn.__code__ is not code][:8]
     out['bridges']={name:bool(boundary is not None and boundary.live()) for name,boundary in (
