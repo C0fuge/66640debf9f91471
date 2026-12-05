@@ -4,7 +4,7 @@ import copy
 import json
 from dataclasses import replace
 import pytest
-from contact_hub_sdk import errors as rpc, types as dto
+from contact_hub_sdk import current_request, errors as rpc, types as dto
 from contact_hub_sdk.transport import encode_frame
 from telethon import functions, types as tl
 from native_case import run
@@ -271,8 +271,13 @@ def test_all_original_admissions_invalidate_old_tuple_without_adopting_equal_obs
         elif variant=='retained_id':
             await h.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':view['id'],'method':'ping','params':{}}))
         else:
-            with pytest.raises(rpc.PluginError):
-                await leave.invoke(h.plugin,h.account,h.client,dto.ChatsLeaveParams(h.account.id,h.native.chat_id,delete=False))
+            intent=dto.ChatsLeaveParams(account_id=h.account.id,chat_id=h.native.chat_id,delete=False)
+            assert current_request() is None and intent.review is None and saved['valid'] is True
+            generation=h.account.data['chat_leave_generation'];before=len(h.native.calls)
+            with pytest.raises(rpc.Unavailable,match='Review the original joined peer again'):
+                await h.plugin.leave_chat(h.account,intent)
+            assert h.account.data['chat_leave_generation']>generation
+            assert len(h.native.calls)==before and not h.native.leaves
         assert saved['valid'] is False
         result=await h.call(leave.METHOD,{'account_id':h.account.id,'chat_id':h.native.chat_id,'delete':False,'review':old})
         assert 'error' in result and not h.native.leaves
