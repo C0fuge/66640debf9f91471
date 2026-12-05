@@ -35,6 +35,10 @@ class Native(ClearNative):
         member=(tl.ChatParticipantAdmin(100,17,NOW) if self.role=='admin' else tl.ChatParticipant(100,17,NOW))
         return tl.ChatParticipants(81,[member,tl.ChatParticipant(17,100,NOW)],1)
 
+    def membership_row(self):
+        return (tl.ChannelParticipantAdmin(100,17,NOW,tl.ChatAdminRights(other=True),is_self=True,inviter_id=17)
+            if self.role=='admin' else tl.ChannelParticipantSelf(100,17,NOW))
+
     async def body(self,original):
         if type(original) is MsgsAck:return None
         request=codec(original)
@@ -62,8 +66,7 @@ class Native(ClearNative):
                 return bytes(tl.RpcError(400,'USER_NOT_PARTICIPANT'))
             assert type(request.participant) is tl.InputPeerSelf
             self.leave_role_reads.append(request)
-            row=(tl.ChannelParticipantAdmin(100,17,NOW,tl.ChatAdminRights(other=True),is_self=True) if self.role=='admin' else
-                tl.ChannelParticipantSelf(100,17,NOW))
+            row=self.membership_row()
             value=tl.channels.ChannelParticipant(row,[],[copy.deepcopy(self.own)])
             if self.participant_hook:value=self.participant_hook(value)
             return value if type(value) is bytes else bytes(value)

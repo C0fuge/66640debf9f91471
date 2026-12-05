@@ -8,7 +8,7 @@ from contact_hub_sdk import errors as rpc, types as dto
 from contact_hub_sdk.transport import encode_frame
 from telethon import functions, types as tl
 from native_case import run
-from chat_leave_native import Harness,BASIC,CHANNEL,SELF,FULL,CHANNEL_FULL,PARTICIPANT
+from chat_leave_native import Harness,Native,BASIC,CHANNEL,SELF,FULL,CHANNEL_FULL,PARTICIPANT
 from telegram_plugin import chat_leave as leave,chat_leave_wire as wire,group_member_invite as proofs
 
 
@@ -19,6 +19,25 @@ async def read_authority(h):
     assert type(m['proof_id']) is str and len(m['proof_id'])==64
     assert h.review_tuple=={k:m[k] for k in ('proof_id','read_id')}
     return view
+
+
+@pytest.mark.parametrize('defect',['none','missing_inviter','missing_self'])
+def test_original_synthetic_self_admin_shared_flag_pair_roundtrips_or_rejects(defect):
+    from telethon.extensions import BinaryReader
+    native=Native('supergroup');native.role='admin';row=native.membership_row()
+    assert row.user_id==native.own.id and row.promoted_by==row.inviter_id==17 and row.is_self is True
+    if defect=='missing_inviter':row.inviter_id=None
+    elif defect=='missing_self':row.is_self=None
+    if defect!='none':
+        with pytest.raises(AssertionError,match='is_self, inviter_id'):bytes(row)
+    else:
+        raw=bytes(row)
+        assert int.from_bytes(raw[4:8],'little')==2
+        decoded=BinaryReader(raw).tgread_object()
+        assert type(decoded) is tl.ChannelParticipantAdmin and decoded.is_self is True
+        assert decoded.user_id==native.own.id and decoded.inviter_id==decoded.promoted_by==17
+        assert decoded.can_edit is False and decoded.rank is None and decoded.admin_rights.other is True
+        assert wire.validate(decoded) is decoded and bytes(decoded)==raw
 
 
 @pytest.mark.parametrize('cls',[tl.ChatAdminRights,tl.ChatBannedRights])
@@ -137,6 +156,7 @@ def test_original_self_membership_and_single_corresponding_mutation(kind,role,co
         assert set(m)=={'version','can_leave','kind','peer_label','proof_id','read_id'}
         assert m['can_leave'] is True and m['kind']==kind and m['peer_label']==h.native.title
         assert m['read_id']==view['id'] and len(m['proof_id'])==64
+        assert h.plugin._chat_leave_boundary.reads[view['id']]['snapshot'].role==role
         old=copy.deepcopy(h.review_tuple);before=len(h.native.calls)
         result=await h.call(leave.METHOD)
         assert result['result']=={'chat_leave':{'version':1,**old}}
