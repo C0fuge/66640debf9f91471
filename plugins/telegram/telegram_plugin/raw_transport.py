@@ -183,6 +183,12 @@ class Received:
 
 def owner(guard):
     """Select a distinct original holder; feature authorities never substitute."""
+    if guard.state.get("own_profile_owner") is not None:
+        if any(guard.state.get(k) for k in ("profile_photo_owner", "clear_owner", "joining", "canonical_join", "creation", "join_owner", "create_owner")):
+            raise rpc.Unavailable("The original own profile transport holder is unavailable.")
+        if type(guard.state["own_profile_owner"]) is not dict:
+            raise rpc.Unavailable()
+        return guard.state["own_profile_owner"]
     if guard.state.get("profile_photo_owner") is not None and any(guard.state.get(key) for key in
             ("clear_owner", "joining", "canonical_join", "creation", "join_owner", "create_owner")):
         raise rpc.Unavailable("The original photo transport holder is unavailable.")
@@ -237,7 +243,12 @@ async def raw(guard, request, *, mutation=False):
         # guessed to mean that publication did not happen.
         guard.state["dispatched"] = True
     transport = TransportTasks(sender, guard.client)
-    future = sender.send(request)
+    try:
+        future = sender.send(request)
+    except Exception:
+        if guard.state.get("own_profile_owner") is not None:
+            await transport.drain(guard.state)
+        raise
     try:
         result = await settle(future, guard.state)
     except Exception as exc:
@@ -245,7 +256,9 @@ async def raw(guard, request, *, mutation=False):
             await transport.drain(guard.state)
         if mutation:
             # Classify the actual original raw result before any translation.
-            if guard.state.get("clear_final"):
+            if guard.state.get("own_profile_owner") is not None:
+                guard.state["own_profile_received_error"] = received_error(request, exc)
+            elif guard.state.get("clear_final"):
                 guard.state["clear_received_error"] = received_error(request, exc)
             elif guard.state.get("joining"):
                 from .group_join import raw_denial

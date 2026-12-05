@@ -13,7 +13,7 @@ const METHOD: &str = "profile.photos";
 #[derive(Default)]
 pub(super) struct Epochs(Mutex<HashMap<(String, String), CancellationToken>>);
 impl Epochs {
-    fn capture(&self, plugin: &str, account: &str) -> CancellationToken {
+    pub(super) fn capture(&self, plugin: &str, account: &str) -> CancellationToken {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -507,7 +507,7 @@ pub(super) fn publish(supervisor: &Supervisor, conn: &Arc<Conn>, call: Call) {
             || !positive(user_id)
             || !origin.current(conn)
             || Support::capture(supervisor, conn).as_ref() != Some(&origin.support)
-            || conn.profile_photos().len()
+            || conn.own_profiles().len() + conn.profile_photos().len()
                 + conn.clears().len()
                 + conn.joins().len()
                 + conn.creations().len()

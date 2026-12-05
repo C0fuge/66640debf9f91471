@@ -326,7 +326,7 @@ def test_original_timer_cleanup_needs_no_next_request_and_never_evicts_unknown_r
 def test_shared64_twelfth_family_and_native4_account_lane_are_real_shared_resources():
     async def case():
         h = await Harness.create()
-        assert len(pairs.FAMILIES) == 12 and pairs.FAMILIES[-1] == clear.FAMILY
+        assert len(pairs.FAMILIES) == 13 and clear.FAMILY in pairs.FAMILIES and pairs.FAMILIES[-1] == "profile_update_view"
         held = {str(i): {"status": "unknown", "expires": None} for i in range(64)}
         h.account.data["group_join_receipts"] = held
         result = await h.call()

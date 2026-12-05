@@ -1,0 +1,458 @@
+[
+  {
+    "name": "ProfileUpdateFields valid",
+    "type": "ProfileUpdateFields",
+    "raw": "{\"first_name\":\"First\",\"last_name\":\"\",\"bio\":\"\"}",
+    "valid": true
+  },
+  {
+    "name": "ProfileUpdateFields missing first_name",
+    "type": "ProfileUpdateFields",
+    "raw": "{\"last_name\":\"\",\"bio\":\"\"}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateFields missing last_name",
+    "type": "ProfileUpdateFields",
+    "raw": "{\"first_name\":\"First\",\"bio\":\"\"}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateFields missing bio",
+    "type": "ProfileUpdateFields",
+    "raw": "{\"first_name\":\"First\",\"last_name\":\"\"}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateFields extra",
+    "type": "ProfileUpdateFields",
+    "raw": "{\"first_name\":\"First\",\"last_name\":\"\",\"bio\":\"\",\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateFields duplicate alias",
+    "type": "ProfileUpdateFields",
+    "raw": "{\"first_name\":null,\"first_name\":\"First\",\"last_name\":\"\",\"bio\":\"\"}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateReview valid",
+    "type": "ProfileUpdateReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": true
+  },
+  {
+    "name": "ProfileUpdateReview missing proof_id",
+    "type": "ProfileUpdateReview",
+    "raw": "{\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateReview missing read_id",
+    "type": "ProfileUpdateReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateReview extra",
+    "type": "ProfileUpdateReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateReview duplicate alias",
+    "type": "ProfileUpdateReview",
+    "raw": "{\"proof_id\":null,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateAck valid",
+    "type": "ProfileUpdateAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": true
+  },
+  {
+    "name": "ProfileUpdateAck missing version",
+    "type": "ProfileUpdateAck",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateAck missing proof_id",
+    "type": "ProfileUpdateAck",
+    "raw": "{\"version\":1,\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateAck missing read_id",
+    "type": "ProfileUpdateAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateAck extra",
+    "type": "ProfileUpdateAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateAck duplicate alias",
+    "type": "ProfileUpdateAck",
+    "raw": "{\"version\":null,\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateReadParams valid",
+    "type": "ProfileUpdateReadParams",
+    "raw": "{\"account_id\":\"synthetic\"}",
+    "valid": true
+  },
+  {
+    "name": "ProfileUpdateReadParams missing account_id",
+    "type": "ProfileUpdateReadParams",
+    "raw": "{}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateReadParams extra",
+    "type": "ProfileUpdateReadParams",
+    "raw": "{\"account_id\":\"synthetic\",\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateReadParams duplicate alias",
+    "type": "ProfileUpdateReadParams",
+    "raw": "{\"account_id\":null,\"account_id\":\"synthetic\"}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateProfileParams valid",
+    "type": "ProfileUpdateProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"last_name\":\"\",\"bio\":\"\"}",
+    "valid": true
+  },
+  {
+    "name": "ProfileUpdateProfileParams missing account_id",
+    "type": "ProfileUpdateProfileParams",
+    "raw": "{\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"last_name\":\"\",\"bio\":\"\"}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateProfileParams missing review",
+    "type": "ProfileUpdateProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"last_name\":\"\",\"bio\":\"\"}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateProfileParams extra",
+    "type": "ProfileUpdateProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"last_name\":\"\",\"bio\":\"\",\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateProfileParams duplicate alias",
+    "type": "ProfileUpdateProfileParams",
+    "raw": "{\"account_id\":null,\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"last_name\":\"\",\"bio\":\"\"}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateMetadata valid",
+    "type": "ProfileUpdateMetadata",
+    "raw": "{\"version\":1,\"can_edit\":true,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"fields\":{\"first_name\":\"First\",\"last_name\":\"\",\"bio\":\"\"}}",
+    "valid": true
+  },
+  {
+    "name": "ProfileUpdateMetadata missing version",
+    "type": "ProfileUpdateMetadata",
+    "raw": "{\"can_edit\":true,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"fields\":{\"first_name\":\"First\",\"last_name\":\"\",\"bio\":\"\"}}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateMetadata missing can_edit",
+    "type": "ProfileUpdateMetadata",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"fields\":{\"first_name\":\"First\",\"last_name\":\"\",\"bio\":\"\"}}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateMetadata missing proof_id",
+    "type": "ProfileUpdateMetadata",
+    "raw": "{\"version\":1,\"can_edit\":true,\"read_id\":41,\"fields\":{\"first_name\":\"First\",\"last_name\":\"\",\"bio\":\"\"}}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateMetadata missing read_id",
+    "type": "ProfileUpdateMetadata",
+    "raw": "{\"version\":1,\"can_edit\":true,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"fields\":{\"first_name\":\"First\",\"last_name\":\"\",\"bio\":\"\"}}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateMetadata missing fields",
+    "type": "ProfileUpdateMetadata",
+    "raw": "{\"version\":1,\"can_edit\":true,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateMetadata extra",
+    "type": "ProfileUpdateMetadata",
+    "raw": "{\"version\":1,\"can_edit\":true,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"fields\":{\"first_name\":\"First\",\"last_name\":\"\",\"bio\":\"\"},\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateMetadata duplicate alias",
+    "type": "ProfileUpdateMetadata",
+    "raw": "{\"version\":null,\"version\":1,\"can_edit\":true,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"fields\":{\"first_name\":\"First\",\"last_name\":\"\",\"bio\":\"\"}}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateProfileResult valid",
+    "type": "ProfileUpdateProfileResult",
+    "raw": "{\"profile\":{\"user_id\":\"7\",\"display_name\":\"First\",\"first_name\":\"First\"},\"profile_update\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": true
+  },
+  {
+    "name": "ProfileUpdateProfileResult missing profile",
+    "type": "ProfileUpdateProfileResult",
+    "raw": "{\"profile_update\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateProfileResult missing profile_update",
+    "type": "ProfileUpdateProfileResult",
+    "raw": "{\"profile\":{\"user_id\":\"7\",\"display_name\":\"First\",\"first_name\":\"First\"}}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateProfileResult extra",
+    "type": "ProfileUpdateProfileResult",
+    "raw": "{\"profile\":{\"user_id\":\"7\",\"display_name\":\"First\",\"first_name\":\"First\"},\"profile_update\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateProfileResult duplicate alias",
+    "type": "ProfileUpdateProfileResult",
+    "raw": "{\"profile\":null,\"profile\":{\"user_id\":\"7\",\"display_name\":\"First\",\"first_name\":\"First\"},\"profile_update\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateCapabilityParams valid",
+    "type": "ProfileUpdateCapabilityParams",
+    "raw": "{\"review_profile\":1,\"fields\":[\"first_name\",\"last_name\",\"bio\"]}",
+    "valid": true
+  },
+  {
+    "name": "ProfileUpdateCapabilityParams missing review_profile",
+    "type": "ProfileUpdateCapabilityParams",
+    "raw": "{\"fields\":[\"first_name\",\"last_name\",\"bio\"]}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateCapabilityParams missing fields",
+    "type": "ProfileUpdateCapabilityParams",
+    "raw": "{\"review_profile\":1}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateCapabilityParams extra",
+    "type": "ProfileUpdateCapabilityParams",
+    "raw": "{\"review_profile\":1,\"fields\":[\"first_name\",\"last_name\",\"bio\"],\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateCapabilityParams duplicate alias",
+    "type": "ProfileUpdateCapabilityParams",
+    "raw": "{\"review_profile\":null,\"review_profile\":1,\"fields\":[\"first_name\",\"last_name\",\"bio\"]}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateDetail valid",
+    "type": "ProfileUpdateDetail",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"phase\":\"before_remote\",\"retry_safe\":false}",
+    "valid": true
+  },
+  {
+    "name": "ProfileUpdateDetail missing version",
+    "type": "ProfileUpdateDetail",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"phase\":\"before_remote\",\"retry_safe\":false}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateDetail missing proof_id",
+    "type": "ProfileUpdateDetail",
+    "raw": "{\"version\":1,\"read_id\":41,\"phase\":\"before_remote\",\"retry_safe\":false}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateDetail missing read_id",
+    "type": "ProfileUpdateDetail",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"phase\":\"before_remote\",\"retry_safe\":false}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateDetail missing phase",
+    "type": "ProfileUpdateDetail",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"retry_safe\":false}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateDetail missing retry_safe",
+    "type": "ProfileUpdateDetail",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"phase\":\"before_remote\"}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateDetail extra",
+    "type": "ProfileUpdateDetail",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"phase\":\"before_remote\",\"retry_safe\":false,\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "ProfileUpdateDetail duplicate alias",
+    "type": "ProfileUpdateDetail",
+    "raw": "{\"version\":null,\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"phase\":\"before_remote\",\"retry_safe\":false}",
+    "valid": false
+  },
+  {
+    "name": "unavailable null matrix",
+    "type": "ProfileUpdateMetadata",
+    "raw": "{\"version\":1,\"can_edit\":false,\"proof_id\":null,\"read_id\":null,\"fields\":null}",
+    "valid": true
+  },
+  {
+    "name": "unavailable partial proof_id",
+    "type": "ProfileUpdateMetadata",
+    "raw": "{\"version\":1,\"can_edit\":false,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":null,\"fields\":null}",
+    "valid": false
+  },
+  {
+    "name": "unavailable partial read_id",
+    "type": "ProfileUpdateMetadata",
+    "raw": "{\"version\":1,\"can_edit\":false,\"proof_id\":null,\"read_id\":41,\"fields\":null}",
+    "valid": false
+  },
+  {
+    "name": "unavailable partial fields",
+    "type": "ProfileUpdateMetadata",
+    "raw": "{\"version\":1,\"can_edit\":false,\"proof_id\":null,\"read_id\":null,\"fields\":{\"first_name\":\"First\",\"last_name\":\"\",\"bio\":\"\"}}",
+    "valid": false
+  },
+  {
+    "name": "strict read id True",
+    "type": "ProfileUpdateReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":true}",
+    "valid": false
+  },
+  {
+    "name": "strict read id 41.0",
+    "type": "ProfileUpdateReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41.0}",
+    "valid": false
+  },
+  {
+    "name": "strict read id '41'",
+    "type": "ProfileUpdateReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":\"41\"}",
+    "valid": false
+  },
+  {
+    "name": "strict read id 0",
+    "type": "ProfileUpdateReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":0}",
+    "valid": false
+  },
+  {
+    "name": "strict read id -1",
+    "type": "ProfileUpdateReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":-1}",
+    "valid": false
+  },
+  {
+    "name": "strict read id 9223372036854775808",
+    "type": "ProfileUpdateReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":9223372036854775808}",
+    "valid": false
+  },
+  {
+    "name": "present null/unsupported first_name",
+    "type": "ProfileUpdateProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"last_name\":\"\",\"bio\":\"\",\"first_name\":null}",
+    "valid": false
+  },
+  {
+    "name": "present null/unsupported last_name",
+    "type": "ProfileUpdateProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"last_name\":null,\"bio\":\"\"}",
+    "valid": false
+  },
+  {
+    "name": "present null/unsupported bio",
+    "type": "ProfileUpdateProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"last_name\":\"\",\"bio\":null}",
+    "valid": false
+  },
+  {
+    "name": "present null/unsupported username",
+    "type": "ProfileUpdateProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"last_name\":\"\",\"bio\":\"\",\"username\":null}",
+    "valid": false
+  },
+  {
+    "name": "present null/unsupported photo_path",
+    "type": "ProfileUpdateProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"last_name\":\"\",\"bio\":\"\",\"photo_path\":null}",
+    "valid": false
+  },
+  {
+    "name": "present null/unsupported remove_photo",
+    "type": "ProfileUpdateProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"last_name\":\"\",\"bio\":\"\",\"remove_photo\":null}",
+    "valid": false
+  },
+  {
+    "name": "no delta",
+    "type": "ProfileUpdateProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "UTF16 first limit",
+    "type": "ProfileUpdateProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"first_name\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"}",
+    "valid": false
+  },
+  {
+    "name": "NUL bio",
+    "type": "ProfileUpdateProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"bio\":\"a\\u0000b\"}",
+    "valid": false
+  },
+  {
+    "name": "preserved long first fields",
+    "type": "ProfileUpdateFields",
+    "raw": "{\"first_name\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"last_name\":\"\",\"bio\":\"\"}",
+    "valid": true
+  },
+  {
+    "name": "strict version float",
+    "type": "ProfileUpdateAck",
+    "raw": "{\"version\":1.0,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "strict version bool",
+    "type": "ProfileUpdateMetadata",
+    "raw": "{\"version\":true,\"can_edit\":true,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"fields\":{\"first_name\":\"First\",\"last_name\":\"\",\"bio\":\"\"}}",
+    "valid": false
+  },
+  {
+    "name": "final cannot mint edit",
+    "type": "ProfileUpdateProfileResult",
+    "raw": "{\"profile\":{\"user_id\":\"7\",\"display_name\":\"First\",\"ext\":{\"telegram\":{\"profile_update\":{\"version\":1,\"can_edit\":false,\"proof_id\":null,\"read_id\":null,\"fields\":null}}}},\"profile_update\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "unknown Profile field cannot hide unpaired Unicode scalar",
+    "type": "ProfileUpdateProfileResult",
+    "raw": "{\"profile\":{\"user_id\":\"7\",\"display_name\":\"First\",\"future\":\"\\ud800\"},\"profile_update\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  }
+]

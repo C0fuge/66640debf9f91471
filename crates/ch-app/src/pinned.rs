@@ -17,6 +17,8 @@ struct Life {_slot:OwnedSemaphorePermit,_directory:DirectoryLifetime}
 #[derive(Default)]
 struct State {closed:bool,tasks:Vec<JoinHandle<()>>}
 pub(crate) struct Service {
+    changes:tokio::sync::broadcast::Sender<crate::Invalidation>,
+    viewer:Arc<crate::cached_media::Service>,
     photo_contexts:Mutex<profile_photos::Contexts>,
     sticker_packs:Mutex<sticker_packs::Contexts>,
     sticker_history:Mutex<sticker_history::Cursors>,
@@ -36,6 +38,7 @@ pub(crate) struct Service {
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    OwnProfileEdit(Box<contacts_controls::own_profile::Job>),
     ProfilePhoto(Box<profile_photos::PhotoJob>),
     FolderManagement(Box<folder_management::Job>),
     Scheduled(Box<scheduled::Job>),
@@ -109,8 +112,9 @@ impl Service {
         self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner()).invalidate_history(account,chat);
         self.replies.replies.invalidate_account(account);
     }
-    pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,sticker_ready:bool)->Arc<Self> {
-        Arc::new(Self {photo_contexts:Mutex::default(),core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),folder_management:Arc::default(),topic_actions:Arc::default(),
+    pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,sticker_ready:bool,profile_consumer:(tokio::sync::broadcast::Sender<crate::Invalidation>,Arc<crate::cached_media::Service>))->Arc<Self> {
+        let (changes,viewer)=profile_consumer;
+        Arc::new(Self {changes,viewer,photo_contexts:Mutex::default(),core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),folder_management:Arc::default(),topic_actions:Arc::default(),
             cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),sticker_favorites:Arc::default(),bot_reads:Arc::default(),scheduled:Arc::default(),history,replies,
             #[cfg(test)] checkpoint:Arc::default()})
     }
@@ -154,6 +158,7 @@ impl Service {
             // Both actual admissions precede one-use proof consumption. Failed
             // global/forum admission leaves the page's proof untouched.
             let job=match job {
+                Job::OwnProfileEdit(job)=>Job::OwnProfileEdit(Box::new(job.admit(self)?)),
                 Job::FolderManagement(job)=>Job::FolderManagement(Box::new(job.admit(self)?)),
                 Job::Folders(job)=>Job::Folders(Box::new(job.admit(self)?)),
                 Job::Scheduled(job)=>Job::Scheduled(Box::new(job.admit(self)?)),
@@ -165,11 +170,14 @@ impl Service {
                 Job::TopicAction(action)=>Job::TopicAction(Box::new(action.admit(self.topic_actions.clone())?)),
                 other=>other,
             };
+            let early=match &job {Job::OwnProfileEdit(job)=>job.pending(self),_=>None};
+            let mut send=Some(send);if let Some(value)=early {if send.take().unwrap().send(Ok(value)).is_err() {if let Job::OwnProfileEdit(job)=&job {job.caller_lost();}}}
             let life=Arc::new(Life {_slot:slot,_directory:self.directory.clone()});let service=self.clone();
             state.tasks.retain(|task|!task.is_finished());
             let orphan=match &job {Job::ProfilePhoto(job)=>Some(job.viewer()),Job::StickerThumbnail(job)=>Some(job.viewer()),Job::StickerClip(job)=>Some(job.viewer()),_=>None};
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
+                    Job::OwnProfileEdit(job)=>service.own_profile_edit_work(*job,life).await,
                     Job::ProfilePhoto(job)=>service.profile_photo_work(*job,life).await,
                     Job::FolderManagement(job)=>service.folder_management_work(*job,life).await,
                     Job::Scheduled(job)=>service.scheduled_work(*job,life).await,
@@ -199,7 +207,7 @@ impl Service {
                     Job::SenderProfile {thread,selection,owner}=>service.sender_profile_work(thread,selection,*owner,life).await,
                 }};
                 let result=AssertUnwindSafe(work).catch_unwind().await.unwrap_or(Err(Failure::Internal));
-                if let Err(Ok(value))=send.send(result)&&let Some(viewer)=orphan&&let Some(id)=value["sessionId"].as_str().or_else(||value["descriptor"]["sessionId"].as_str()) {let _=viewer.close_session(id);}
+                if let Some(send)=send {if let Err(Ok(value))=send.send(result)&&let Some(viewer)=orphan&&let Some(id)=value["sessionId"].as_str().or_else(||value["descriptor"]["sessionId"].as_str()) {let _=viewer.close_session(id);}}
             }));
         }
         receive.await.map_err(|_|Failure::Unavailable)?
@@ -354,6 +362,7 @@ pub(crate) mod reaction_actions;
 mod contacts_controls;
 
 pub(crate) use contacts_controls::contact_management::Change as ContactChange;
+pub(crate) use contacts_controls::own_profile::Change as OwnProfileChange;
 
 #[path="account_sessions.rs"]
 mod account_sessions;

@@ -287,8 +287,17 @@ __all__ = [
     'ProfilePhotosParams',
     'ProfilePhotosResult',
     'ProfileResult',
+    'ProfileUpdateAck',
+    'ProfileUpdateCapabilityParams',
+    'ProfileUpdateDetail',
+    'ProfileUpdateFields',
+    'ProfileUpdateMetadata',
     'ProfileUpdateParams',
+    'ProfileUpdateProfileParams',
+    'ProfileUpdateProfileResult',
+    'ProfileUpdateReadParams',
     'ProfileUpdateResult',
+    'ProfileUpdateReview',
     'Reaction',
     'ReactionChangedEvent',
     'ReactionKey',
@@ -3204,6 +3213,124 @@ class TopicsPinParams:
     chat_id: str
     topic_id: str
     pinned: bool
+
+
+@dataclass(kw_only=True, slots=True)
+class ProfileUpdateFields:
+    """ProfileUpdateFields (profile_update.json)."""
+
+    __wire_strict__ = True
+
+    __wire_profile_update__ = True
+
+    first_name: str
+    last_name: str
+    bio: str
+
+
+@dataclass(kw_only=True, slots=True)
+class ProfileUpdateReview:
+    """ProfileUpdateReview (profile_update.json)."""
+
+    __wire_strict__ = True
+
+    __wire_profile_update__ = True
+
+    proof_id: str
+    read_id: int
+
+
+@dataclass(kw_only=True, slots=True)
+class ProfileUpdateAck:
+    """ProfileUpdateAck (profile_update.json)."""
+
+    __wire_strict__ = True
+
+    __wire_profile_update__ = True
+
+    version: Literal[1]
+    proof_id: str
+    read_id: int
+
+
+@dataclass(kw_only=True, slots=True)
+class ProfileUpdateReadParams:
+    """ProfileUpdateReadParams (profile_update.json)."""
+
+    __wire_strict__ = True
+
+    __wire_profile_update__ = True
+
+    account_id: str
+
+
+@dataclass(kw_only=True, slots=True)
+class ProfileUpdateProfileParams:
+    """ProfileUpdateProfileParams (profile_update.json)."""
+
+    __wire_strict__ = True
+
+    __wire_profile_update__ = True
+
+    account_id: str
+    review: ProfileUpdateReview
+    first_name: str | None = None
+    last_name: str | None = None
+    bio: str | None = None
+
+
+@dataclass(kw_only=True, slots=True)
+class ProfileUpdateMetadata:
+    """ProfileUpdateMetadata (profile_update.json)."""
+
+    __wire_strict__ = True
+
+    __wire_profile_update__ = True
+
+    version: Literal[1]
+    can_edit: bool
+    proof_id: str | None = field(metadata={"wire_null": True})
+    read_id: int | None = field(metadata={"wire_null": True})
+    fields: ProfileUpdateFields | None = field(metadata={"wire_null": True})
+
+
+@dataclass(kw_only=True, slots=True)
+class ProfileUpdateProfileResult:
+    """ProfileUpdateProfileResult (profile_update.json)."""
+
+    __wire_strict__ = True
+
+    __wire_profile_update__ = True
+
+    profile: Profile
+    profile_update: ProfileUpdateAck
+
+
+@dataclass(kw_only=True, slots=True)
+class ProfileUpdateCapabilityParams:
+    """ProfileUpdateCapabilityParams (profile_update.json)."""
+
+    __wire_strict__ = True
+
+    __wire_profile_update__ = True
+
+    review_profile: Literal[1]
+    fields: list[str]
+
+
+@dataclass(kw_only=True, slots=True)
+class ProfileUpdateDetail:
+    """ProfileUpdateDetail (profile_update.json)."""
+
+    __wire_strict__ = True
+
+    __wire_profile_update__ = True
+
+    version: Literal[1]
+    proof_id: str
+    read_id: int
+    phase: Literal['before_remote', 'server_refused']
+    retry_safe: Literal[False]
 
 
 @dataclass(kw_only=True, slots=True)

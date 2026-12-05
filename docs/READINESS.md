@@ -4,7 +4,40 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `20d45d5c022a3808496255ec02ad67948d11c5c5`, public
+Latest verified production source: `47d43b26526ee77839e4dceaa32537a4caaee238`, public
+`9b0be5374bc2347dd9a5242ee86ac0cc409c36de`,
+[Verify47410604416](https://github.com/C0fuge/66640debf9f91471/actions/runs/47410604416).
+Both required jobs passed compact evidence checks, including regular mode755
+ELF64 binaries: contact-hub 123163728 bytes and ch 22350200 bytes. All1086
+committed build sources, modes and inventory matched staged merge tree
+`ef0d008dce0165183345f6c96cc9ceca2ba6b02a` before status documentation updates;
+four cloud gate/collector files also matched. UI622 / SDK671 / fake9 / MAX278 /
+Telegram4513 and required Rust/Clippy/build/D-Bus/no-default/integration/browser/
+native WebKit gates passed. Both actual Native SDK → MTProtoSender → Host and
+genuine ProfilePhoto descriptor/route/Close/old-token markers are mandatory.
+Four changed own/sender/contact/empty EN/RU desktop/375 surfaces were inspected.
+
+App127/nativeTelegram102/127 (25 pending), API1.11/schema16 adds explicit viewing
+of one returned static profile photo from an original own/sender/ordinary-human
+lookup observation. No automatic fetch, gallery, history total, current-avatar,
+original-resolution, save/export or photo mutation claim. A successful empty
+request means only that no photo was returned for that request. The bounded
+Telegram subset requires original authenticated human identity, original numeric
+session peer, one listed photo and same original sender DC; unsupported peers,
+video photos, cross-DC files and redirects refuse without fallback/retry.
+
+Purpose-specific five-minute metadata proofs never carry file/DB leases through
+human waiting. Actual four-job Host/App/network/writer/file work survives caller
+loss until settlement or owned process drain; account-root removal protection
+survives refused-removal rearm. First-write publication and original response
+correlation are synchronized. Genuine anchored private cache readers validate
+full static containers and recheck original source/row on byte reads; existing
+two-session/four-reader limits and guarded image transport remain. UI uses one
+client-wide open/source lane and disposes exact old/late sessions. MAX remains
+unsupported for this method. Real-account behavior remains unverified.
+This closes ADR0072, not whole-app readiness.
+
+Previously verified production source: `20d45d5c022a3808496255ec02ad67948d11c5c5`, public
 `805bf2b1a5ec83c221f34b9985589d562bb71085`,
 [Verify47190285632](https://github.com/C0fuge/66640debf9f91471/actions/runs/47190285632).
 Both required jobs passed compact evidence checks, including regular mode755

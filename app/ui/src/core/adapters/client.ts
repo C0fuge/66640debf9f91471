@@ -1,3 +1,4 @@
+import { ownProfileMethods,validOwnProfileParams,validOwnProfileEdit,validOwnProfileReview,validOwnProfileReceipt,ownProfileUnknown,ownProfileUser,ownProfileToken,type OwnProfileMethod } from "../ownProfile";
 import { validProfilePhotoParams,validProfilePhoto,profilePhotoSession } from "../profilePhotos";
 import { newerHistoryGeneration,validHistoryGeneration,invalidateClearAuthority,clearHistoryMethods,validClearParams,validClearReceipt,validClearReview,type ClearHistoryMethod } from "../clearHistory";
 import { parseUniqueJson } from "./uniqueJson";
@@ -30,6 +31,7 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 export function isChange(value: unknown): value is CoreChange {
+  if(isObject(value)&&value.kind==="profileInvalidated")return closed(value,["kind","accountId","userId"])&&typeof value.accountId==="string"&&value.accountId.length>0&&new TextEncoder().encode(value.accountId).length<=256&&ownProfileUser(value.userId);
   return isObject(value) && (value.kind === "preferences" || value.kind === "storageUnavailable" || value.kind === "reset" || value.kind === "inventory" ||
     (value.kind === "account" && typeof value.accountId === "string") ||
     (value.kind === "folders" && typeof value.accountId === "string" && value.accountId.length > 0 && new TextEncoder().encode(value.accountId).length <= 256) ||
@@ -105,6 +107,29 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   const authorityAdmissions=new Set<keyof CoreOperations>(["getOwnProfile","getSenderProfile","lookupUsername","lookupPhone","setUserBlocked","setContact","listAccountSessions","terminateAccountSessions","refreshChatFolders","readFolderManagement","createChatFolder","renameChatFolder","deleteChatFolder","setChatFolderChats","startGroupPhotoSelection","getGroupPhotoSelection","cancelGroupPhotoSelection","discardGroupPhotoSelection","reviewClearHistory","clearHistory","refreshChatFlags","setChatFlag","setChatAutoDelete","readGroupMetadata","setGroupTitle","setGroupAbout","readGroupSlowMode","setGroupSlowMode","readGroupPhoto","removeGroupPhoto","previewGroupPhotoUpload","uploadGroupPhoto","readGroupPermissions","setGroupPermissions","readGroupInviteLink","useGroupInviteLink","readGroupInviteChoices","readGroupMemberInvite","inviteGroupMember","readGroupMemberBan","setGroupMemberBan","readGroupMemberAdmin","setGroupMemberAdmin","readGroupJoinRequests","checkGroupJoinRequest","answerGroupJoinRequest","readGroupCreateChoices","reviewGroupCreate","createGroup","reviewGroupJoin","joinGroupByLink"]);
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
+      if(ownProfileMethods.includes(name)){
+        const ownName=name as OwnProfileMethod,mutation=ownName==="updateOwnProfile";
+        if(!validOwnProfileParams(ownName,params))throw {...failure("invalid_request"),retrySafe:false};
+        const input=structuredClone(params) as {accountId?:string;attempt?:string;context?:string};let reply:unknown;
+        try{reply=await send({method:name,params:input} as CoreRequest);
+          if(typeof reply==="string"){if(new TextEncoder().encode(reply).length>131072)throw Error();reply=parseUniqueJson(reply);}
+        }catch{throw mutation?ownProfileUnknown():failure("unavailable");}
+        if(closed(reply,["ok","error"])&&reply.ok===false&&isObject(reply.error)&&typeof reply.error.code==="string"&&Object.hasOwn(reasons,reply.error.code)){
+          const code=reply.error.code as CoreFailure["code"];
+          if(mutation&&(reply.error.outcomeUnknown===true||!["invalid_request","conflict","unsupported","not_found"].includes(code)))throw ownProfileUnknown();
+          throw {...failure(code),retrySafe:false};
+        }
+        if(!closed(reply,["ok","value"])||reply.ok!==true)throw mutation?ownProfileUnknown():failure("unavailable");
+        const value=reply.value;
+        const valid=ownName==="readOwnProfileEdit"?validOwnProfileEdit(value,input.accountId!)
+          :ownName==="reviewOwnProfileUpdate"?validOwnProfileReview(value,input.accountId!)
+          :ownName==="discardOwnProfileUpdate"?value===null:validOwnProfileReceipt(value,input.accountId,undefined,input.attempt);
+        if(!valid){
+          if((ownName==="readOwnProfileEdit"||ownName==="reviewOwnProfileUpdate")&&isObject(value)&&ownProfileToken(value.context))try{await send({method:"discardOwnProfileUpdate",params:{accountId:input.accountId!,context:value.context}});}catch{/* Only the issued opaque context can be discarded. */}
+          throw mutation?ownProfileUnknown():failure("unavailable");
+        }
+        return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
+      }
       if(name==="openProfilePhoto"){
         if(!validProfilePhotoParams(params))throw failure("invalid_request");
         invalidateClearAuthority(clearOwner,params.accountId);
@@ -225,6 +250,11 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   }
   const client:CoreClient={
     reviewClearHistory:method("reviewClearHistory"),clearHistory:method("clearHistory"),clearHistoryStatus:method("clearHistoryStatus"),
+    readOwnProfileEdit: method("readOwnProfileEdit"),
+    reviewOwnProfileUpdate: method("reviewOwnProfileUpdate"),
+    updateOwnProfile: method("updateOwnProfile"),
+    ownProfileUpdateStatus: method("ownProfileUpdateStatus"),
+    discardOwnProfileUpdate: method("discardOwnProfileUpdate"),
     openProfilePhoto: method("openProfilePhoto"),
     getOwnProfile: method("getOwnProfile"),
     getSenderProfile: method("getSenderProfile"),

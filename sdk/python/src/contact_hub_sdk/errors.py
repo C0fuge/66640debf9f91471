@@ -8,12 +8,14 @@ from typing import Any, Literal
 
 from .group_create import GroupCreateDetail
 from .group_join import GroupJoinDetail
+from .types import ProfileUpdateDetail
 
 __all__ = [
     "NUMERIC_CODES",
     "GroupPhotoUploadDetail",
     "GroupCreateDetail",
     "GroupJoinDetail",
+    "ProfileUpdateDetail",
     "AuthRequired",
     "Cancelled",
     "FloodWait",
@@ -118,6 +120,14 @@ class PluginError(Exception):
         try:
             return from_wire(GroupCreateDetail, self.data.get("group_create"))
         except DecodeError:
+            return None
+
+    def profile_update_detail(self) -> ProfileUpdateDetail | None:
+        """Optional strict syntax only; never original settled refusal evidence."""
+        from .wire import DecodeError, from_wire
+        try:
+            return from_wire(ProfileUpdateDetail, self.data.get("profile_update"))
+        except (DecodeError, TypeError, ValueError):
             return None
 
     @property

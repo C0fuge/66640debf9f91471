@@ -2,7 +2,22 @@
 
 The Contact Hub Python SDK runs one process for Telegram. Each started account owns its Telethon client, its event handlers, its login flow and a SQLite session. The source plugin uses API 1.11.0 and pinned Telethon 1.46.0/layer233. API1.10 peers retain joining but cannot use the reviewed self-only history-clear profile. API1.9 peers retain creation but cannot join by link. API1.8 peers retain existing photo upload/removal and other features; creation is unavailable on those peers. Mixed API1.7 peers retain the verified removal subset. The bounded original photo upload/replacement subset passed the combined cloud gate below. The dependency lock pins the client, proxy support and transitive dependencies. [Telethon release](https://pypi.org/project/Telethon/1.46.0/) · [Upstream MIT license](TELETHON-LICENSE)
 
-Current verified baseline: native101/127 after full cloud run47190285632 (Telegram4343), paired with App126/API1.11/schema16, including reviewed original-account bounded self-only whole-chat history clearing, original private-invite nonforum supergroup joining, original private basic group creation for self plus one chosen existing ordinary contact, bounded original static group photo set/replacement and existing removal, bounded aggregate join-request paging, original selected-pair preview and one approve/decline answer, selected-user administrator promotion/fixed-rights editing/rank-absent demotion and its API1.6 preview, original ordinary-member permanent ban/pure unban and its API1.5 preview, original one-contact group invitation and its API1.4 preview, three ordinary-member defaults plus eleven modern sending defaults, existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+Current verified baseline: native102/127 after full cloud run47410604416 (Telegram4513), paired with App127/API1.11/schema16, including explicit bounded original-account static profile photo viewing, reviewed original-account bounded self-only whole-chat history clearing, original private-invite nonforum supergroup joining, original private basic group creation for self plus one chosen existing ordinary contact, bounded original static group photo set/replacement and existing removal, bounded aggregate join-request paging, original selected-pair preview and one approve/decline answer, selected-user administrator promotion/fixed-rights editing/rank-absent demotion and its API1.6 preview, original ordinary-member permanent ban/pure unban and its API1.5 preview, original one-contact group invitation and its API1.4 preview, three ordinary-member defaults plus eleven modern sending defaults, existing self-owned permanent invite link reuse/rotation, supergroup slow mode, group title/description, manual folder create/rename/delete/membership deltas, finite timed mute/unmute, conservative auto-delete and the four scheduled queue methods. Paired App78 VIDEO playback passed real VP9 alpha pixels/play/seek/loop/Close in native WebKit. TGS GUI animation remains unfinished.
+
+ADR0072 profile-photo viewing passed full same-source
+[Verify47410604416](https://github.com/C0fuge/66640debf9f91471/actions/runs/47410604416),
+including the real ProfilePhoto purpose/native WebKit decode/route/Close/old-token
+refusal gate and required actual SDK/Host boundary. Four first EN/RU desktop/375
+surfaces were inspected. `profile.photos` keeps its frozen actual-path contract;
+App always requests limit1 and privately adopts only a genuinely guarded cache
+file. Native accepts omitted/null/1 limit; other valid positive limits refuse.
+One original human self/target, one listed full static photo, same original DC,
+<=2MiB and genuine bounded chunk/EOF checks are required. No cross-DC sender,
+redirect/reference refresh, alternate photo/size retry, gallery or completeness
+claim. Empty means only no photo returned for this request. Actual raw/executor/
+Host writer/read work drains before release; cancellation cannot release its
+original account-root deletion veto. Paths never reach UI. Real-account acceptance
+remains pending; MAX support and photo mutation are outside this checkpoint.
 
 ADR0069 creation passed full same-source [Verify46946082134](https://github.com/C0fuge/66640debf9f91471/actions/runs/46946082134),
 with App120/native98/API1.9, UI564 and SDK562 tests. Six first EN/RU desktop/375
@@ -95,6 +110,7 @@ Verify46623577423, with new EN/RU desktop/mobile capture inspection.
 | `bots.commands`, `replies.list` | `bots.commands`, `replies.list` | Native-only candidate: personal full-info command contexts and exact native reply-root pages, including verified broadcast discussion routing; no button writes or App/UI yet. |
 | `seen_by`, `translate` | `messages.seen_by`, `messages.translate` | Native-only candidate: original-run own-message reader observations and exact addressed ordinary text/caption translation; bounded native results, private read-date privacy retained and exact lowercase two-letter languages. No App/UI or read receipts. |
 | `auth.interactive` | `auth.begin`, `auth.submit`, `auth.cancel` | Phone/code and QR login, including rejected input, expiring QR tokens, and Telegram's optional two-step password challenge. |
+| `profile.photos` | `profile.photos` | Verified native102/App127: explicit original human profile observation, one bounded static photo on original sender DC, actual private cache path and genuine guarded image session; no gallery, save, fallback or completeness claim. |
 | `contacts.info`, `profile` | `contacts.info`, `profile.get` | Exact full-user and authenticated own-profile metadata. Bounded original-run reads, no photo download; verified in combined cloud run46316723398. |
 | `common_chats`, `blocked` | `contacts.common_chats`, `blocked.list`, `blocked.set` | Candidate bounded native common-chat prefix and anchored main user-blocklist pages; block/unblock requires actual BoolTrue and exact full-profile post-read, with no automatic retry. Awaiting combined cloud verification. |
 | `lookup.username`, `lookup.phone`, `contacts.edit` | `lookup.username`, `lookup.phone`, `contacts.set` | Candidate read-only peer resolution and bounded confirmed add/remove/contact-field updates; privacy-safe phone lookup has a persistent three-second attempt limit. Unknown omitted existing fields/clear gaps refuse before mutation. Awaiting combined cloud verification. |
@@ -413,7 +429,7 @@ The API1.11 registry contains130 methods:127 core-to-plugin methods and three ho
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.press_button` |
 | Chat settings and folders | `chats.leave`, `chats.reorder_pinned`, `folders.set_rules` |
-| Contacts, profile, privacy and sessions | `profile.update`, `profile.photos`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
+| Contacts, profile, privacy and sessions | `profile.update`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
 | GIFs and emoji | `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
 
 ## Verification boundary

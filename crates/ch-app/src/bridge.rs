@@ -52,6 +52,11 @@ impl App {
 
     pub(crate) async fn dispatch(&self, request: Request, caller:tokio_util::sync::CancellationToken) -> Result<Value> {
         match request {
+            Request::ReadOwnProfileEdit {account_id}=>self.pinned.read_own_profile_edit(account_id,caller).await,
+            Request::ReviewOwnProfileUpdate {account_id,context,change}=>self.pinned.review_own_profile_update(account_id,context,change,caller),
+            Request::UpdateOwnProfile {account_id,context}=>self.pinned.update_own_profile(account_id,context,caller).await,
+            Request::OwnProfileUpdateStatus {attempt}=>self.pinned.own_profile_update_status(attempt),
+            Request::DiscardOwnProfileUpdate {account_id,context}=>self.pinned.discard_own_profile_update(account_id,context),
             #[cfg(target_os="linux")] Request::ReviewClearHistory {thread}=>self.review_clear_history(thread,caller).await,
             #[cfg(target_os="linux")] Request::ClearHistory {thread,context}=>self.clear_history(thread,context,caller).await,
             #[cfg(target_os="linux")] Request::ClearHistoryStatus {attempt}=>self.clear_history_status(attempt),

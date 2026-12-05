@@ -1,3 +1,4 @@
+import { ownProfileFixture } from "./ownProfileFixture";
 import { clearHistoryResetFixture } from "./clearHistoryResetFixture";
 import { clearHistoryFixture } from "./clearHistoryFixture";
 import { groupJoinFixture } from "./groupJoinFixture";
@@ -82,9 +83,11 @@ const mediaCalls: CoreRequest[] = [];
 let nextMedia: "normal" | "hold" | "error" | "foreign" | "empty" | "short" = "normal";
 let releaseMedia:(()=>void)|undefined;
 let mediaTextVariant: "plain" | "spoiler" | "entities" | "text" = "plain";
+let ownProfileEnabled=false;
 let profilePhotosEnabled=false,profilePhotoLongLabel=false,photoProofSerial=0,originalProfilePhotoCapability:NonNullable<PluginSummary["capabilities"]>[string]|undefined;
 let nextProfilePhoto:"normal"|"empty"|"hold"|"unsupported"|"malformed"|"foreign"|"wrongUser"|"decode"="normal",releaseProfilePhoto:(()=>void)|undefined;
 const profilePhotoProofs=new Map<string,{accountId:string;userId:string}>(),profilePhotoCalls:CoreRequest[]=[];
+const ownProfile=ownProfileFixture(plugin,listeners,(accountId,userId)=>{for(const [token,source] of profilePhotoProofs)if(source.accountId===accountId&&source.userId===userId)profilePhotoProofs.delete(token);});
 function issueProfilePhoto(accountId:string,userId:string){if(!profilePhotosEnabled||plugin.capabilities?.["profile.photos"]!==true)return null;
   const context=(0x700000+(++photoProofSerial)).toString(16).padStart(32,"0");profilePhotoProofs.set(context,{accountId,userId});return context;}
 const profileCalls: CoreRequest[] = [];
@@ -257,6 +260,7 @@ async function profileRead(request: CoreRequest, accountId: string, kind: "owner
   if (mode === "error") throw {code:"unsupported",message:"sensitive profile fixture"};
   if (mode === "null") return {accountId,profile:null} as unknown as ProfileView;
   if(contactManagementEnabled&&kind==="sender"){const contact=observedContact(accountId,profile.userId);Object.assign(profile,{displayName:contact.displayName??"",firstName:contact.firstName,lastName:contact.lastName,phone:contact.phone,isContact:contact.isContact});}
+  if(ownProfileEnabled&&kind==="owner")profile.userId="100";
   if(profilePhotosEnabled){profile.userId=kind==="owner"?"100":"101";if(profilePhotoLongLabel)profile.displayName="Literal <person> & "+"длинное имя ".repeat(18);}
   const result:ProfileView={photoContext:issueProfilePhoto(accountId,profile.userId),accountId:mode === "foreign" ? "foreign" : accountId,profile};
   if(contactManagementEnabled&&kind==="sender")result.contactContext=contactContext(accountId,observedContact(accountId,profile.userId));
@@ -424,6 +428,7 @@ const client: CoreClient = {
   ...photoUpload.methods,
   ...groupSlowMode.methods,
   ...manualFolders.methods,
+  readOwnProfileEdit:ownProfile.read,reviewOwnProfileUpdate:ownProfile.review,updateOwnProfile:ownProfile.update,ownProfileUpdateStatus:ownProfile.status,discardOwnProfileUpdate:ownProfile.discard,
   openProfilePhoto:async params=>{
     const proof=profilePhotoProofs.get(params.photoContext);
     if(!profilePhotosEnabled||!viewerEnabled||!proof||proof.accountId!==params.accountId)throw {code:"conflict"};
@@ -1239,6 +1244,8 @@ Object.assign(window, { actionFixture: {
   releaseMedia(){releaseMedia?.();releaseMedia=undefined;},
   mediaCaption(variant:typeof mediaTextVariant){mediaTextVariant=variant;},
   mediaCapability(value:boolean|{kinds?:(string|number|null)[]|null}){plugin.capabilities!["media.search"]=value;listeners.forEach(listener=>listener({kind:"inventory"}));},
+  ownProfileEnabled(enabled:boolean){ownProfileEnabled=enabled;ownProfile.enable(enabled);},
+  ownProfileCalls:ownProfile.calls,ownProfileDiscarded:ownProfile.discarded,ownProfileHeld:ownProfile.held,nextOwnProfile:ownProfile.next,releaseOwnProfile:ownProfile.release,invalidateOwnProfile:ownProfile.invalidate,
   profilePhotos(enabled:boolean){if(enabled&&!profilePhotosEnabled)originalProfilePhotoCapability=plugin.capabilities!["profile.photos"];profilePhotosEnabled=enabled;profilePhotoProofs.clear();
     if(enabled)plugin.capabilities!["profile.photos"]=true;else if(originalProfilePhotoCapability===undefined)delete plugin.capabilities!["profile.photos"];else plugin.capabilities!["profile.photos"]=originalProfilePhotoCapability;
     listeners.forEach(listener=>listener({kind:"inventory"}));},

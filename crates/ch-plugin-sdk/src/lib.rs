@@ -1,4 +1,4 @@
-//! Rust SDK for Contact Hub plugins (plugin API v1.11.0, `docs/plugin-api.md`).
+//! Rust SDK for Contact Hub plugins (plugin API v1.12.0, `docs/plugin-api.md`).
 //!
 //! A plugin is a child process speaking NDJSON JSON-RPC 2.0 on stdio. This crate does the
 //! protocol work so the author only writes platform code:
@@ -87,6 +87,13 @@
 //! No serializable DTO or helper grants private proof ownership, expiry, dispatch or
 //! settlement authority. No Native/Host/Core/App/UI activation or database migration
 //! is included.
+
+//! API1.12 adds dedicated `ch_protocol::profile_update` syntax for reviewed own
+//! name/bio updates, exact capability and optional refusal detail. Raw reviewed
+//! params and original read/result tuples validate before broad projection;
+//! required metadata nulls remain separate from unchanged ordinary Profile nulls.
+//! These codecs create no original owner, proof, native ACK or settlement authority.
+//! No Native/Host/App/UI feature activation or inventory promotion is implied.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

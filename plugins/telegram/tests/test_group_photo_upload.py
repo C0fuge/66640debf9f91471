@@ -583,7 +583,7 @@ def test_upload_preview_and_all_twelve_families_share_combined64_and_invalidate_
         old = {key: work[key] for key in pairs.FAMILIES}
         work[family] = {"expires": 10**15}
         await h.call()
-        assert len(pairs.FAMILIES) == 12 and "clear_view" in pairs.FAMILIES and all(work[key] is None for key in pairs.FAMILIES if key != photo.FAMILY)
+        assert len(pairs.FAMILIES) == 13 and "clear_view" in pairs.FAMILIES and all(work[key] is None for key in pairs.FAMILIES if key != photo.FAMILY)
         assert work[photo.FAMILY] is not old[photo.FAMILY]
         # Existing public read admission consumes the upload variant as well.
         h.client.side_effect, h.client.get_me.side_effect = h.native.__call__, h.native.me

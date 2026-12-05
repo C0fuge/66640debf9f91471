@@ -1,3 +1,5 @@
+import { OwnProfileEditorSection,type OwnProfileEditorHandle } from "./OwnProfileEditorSection";
+import { ownProfileSupported,ownProfileUser } from "../../core/ownProfile";
 import { ProfilePhotoSection,type ProfilePhotoHandle } from "./ProfilePhotoSection";
 import { useLocale } from "../../i18n";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -43,11 +45,12 @@ export function ProfileCard({ client, target, account, plugin, available, close 
   const { t, renderNotice } = useLocale();
   const targetKey = JSON.stringify(target);
   const session = useMemo(() => profileRead(client, target), [client, targetKey]);
-  const dialog = useRef<HTMLDialogElement>(null),photo=useRef<ProfilePhotoHandle>(null);
+  const dialog = useRef<HTMLDialogElement>(null),photo=useRef<ProfilePhotoHandle>(null),editor=useRef<OwnProfileEditorHandle>(null),ownSubject=useMemo<{userId:string|null}>(()=>({userId:null}),[client,targetKey]);
   const watch = useRef<{ session: typeof session; controller: ReturnType<typeof watchProfile> } | null>(null);
   const availableRef = useRef(available);
   const [, render] = useState(0), heading = useId();
   const state = session.snapshot();
+  if(target.kind==="own"&&state.value&&ownProfileUser(state.value.profile.userId))ownSubject.userId=state.value.profile.userId;
   const currentWatch = watch.current?.session === session ? watch.current.controller : null;
   const watching = currentWatch?.snapshot();
   const invalidate = () => { session.invalidate(); render(value => value + 1); };
@@ -59,7 +62,7 @@ export function ProfileCard({ client, target, account, plugin, available, close 
     return () => { controller.dispose(); if (watch.current?.controller === controller) watch.current = null; };
   }, [session]);
   return <dialog ref={dialog} className="account-dialog profile-card" aria-labelledby={heading}
-    onCancel={event => { event.preventDefault(); if(!photo.current?.close())close(); }}>
+    onCancel={event => { event.preventDefault(); if(!photo.current?.close()&&!editor.current?.close())close(); }}>
     <header><h2 id={heading}>{target.kind === "own" ? t("My profile") : t("User profile")}</h2></header>
     <div className="account-dialog-body">
       <p className="profile-context" dir="auto">{account?.label || t("Selected account")} · {plugin?.name || t("Messenger")}</p>
@@ -78,6 +81,8 @@ export function ProfileCard({ client, target, account, plugin, available, close 
           proofCurrent={currentWatch.current()} originCurrent={currentWatch.origin()}/>}
         {target.kind==="sender"&&plugin?.capabilities?.["bots.commands"]===true&&<BotCommandsBox client={client}
           source={{kind:"sender",thread:target.thread,selection:target.selection,scope:"private"}} available={available} fresh={!state.proofStale&&!state.busy}/>}</>}
+      {target.kind==="own"&&ownSubject.userId&&(ownProfileSupported(plugin)||userWork(client).ownProfileEditorKnown(target.accountId,ownSubject.userId))&&typeof client.readOwnProfileEdit==="function"&&typeof client.reviewOwnProfileUpdate==="function"&&typeof client.updateOwnProfile==="function"&&typeof client.ownProfileUpdateStatus==="function"&&typeof client.discardOwnProfileUpdate==="function"&&<OwnProfileEditorSection ref={editor} client={client} accountId={target.accountId} userId={ownSubject.userId}
+        available={available&&!!watching?.watching&&!!ownProfileSupported(plugin)} fresh={!!ownProfileSupported(plugin)&&!!state.value&&!state.proofStale&&!state.busy} current={currentWatch?.origin()??(()=>false)}/>}
     </div>
     <footer><button type="button" onClick={close}>{t("Close profile")}</button>
       <button type="button" disabled={!available || !watching?.watching || state.busy||userWork(client).writing(account?.accountId??"")} onClick={() => void currentWatch?.read()}>{t("Refresh profile")}</button></footer>

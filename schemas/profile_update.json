@@ -1,0 +1,339 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contacthub.dev/schemas/v1/profile_update.json",
+  "title": "API1.12 reviewed own profile update syntax only; no original authority",
+  "$defs": {
+    "ProfileUpdateFields": {
+      "type": "object",
+      "required": [
+        "first_name",
+        "last_name",
+        "bio"
+      ],
+      "properties": {
+        "first_name": {
+          "type": "string",
+          "maxLength": 32768,
+          "description": "At most32768 UTF-8 bytes; Unicode/NUL and purpose-specific bounds checked by strict codecs.",
+          "minLength": 1
+        },
+        "last_name": {
+          "type": "string",
+          "maxLength": 32768,
+          "description": "At most32768 UTF-8 bytes; Unicode/NUL and purpose-specific bounds checked by strict codecs."
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 32768,
+          "description": "At most32768 UTF-8 bytes; Unicode/NUL and purpose-specific bounds checked by strict codecs."
+        }
+      },
+      "additionalProperties": false,
+      "x-profile-update-validation": true
+    },
+    "ProfileUpdateReview": {
+      "type": "object",
+      "required": [
+        "proof_id",
+        "read_id"
+      ],
+      "properties": {
+        "proof_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "read_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        }
+      },
+      "additionalProperties": false,
+      "x-profile-update-validation": true
+    },
+    "ProfileUpdateAck": {
+      "type": "object",
+      "required": [
+        "version",
+        "proof_id",
+        "read_id"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "proof_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "read_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        }
+      },
+      "additionalProperties": false,
+      "x-profile-update-validation": true
+    },
+    "ProfileUpdateReadParams": {
+      "type": "object",
+      "required": [
+        "account_id"
+      ],
+      "properties": {
+        "account_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "additionalProperties": false,
+      "x-profile-update-validation": true
+    },
+    "ProfileUpdateProfileParams": {
+      "type": "object",
+      "required": [
+        "account_id",
+        "review"
+      ],
+      "properties": {
+        "account_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "review": {
+          "$ref": "#/$defs/ProfileUpdateReview"
+        },
+        "first_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Nonblank, no NUL; at most64 UTF-16 units (strict codecs)."
+        },
+        "last_name": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "No NUL; at most64 UTF-16 units. Empty explicitly clears."
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 70,
+          "description": "No NUL; at most70 UTF-16 units. Empty explicitly clears."
+        }
+      },
+      "additionalProperties": false,
+      "x-profile-update-validation": true,
+      "anyOf": [
+        {
+          "required": [
+            "first_name"
+          ]
+        },
+        {
+          "required": [
+            "last_name"
+          ]
+        },
+        {
+          "required": [
+            "bio"
+          ]
+        }
+      ]
+    },
+    "ProfileUpdateMetadata": {
+      "type": "object",
+      "required": [
+        "version",
+        "can_edit",
+        "proof_id",
+        "read_id",
+        "fields"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "can_edit": {
+          "type": "boolean"
+        },
+        "proof_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-wire-preserve-null": true
+        },
+        "read_id": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-wire-preserve-null": true
+        },
+        "fields": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProfileUpdateFields"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-wire-preserve-null": true
+        }
+      },
+      "additionalProperties": false,
+      "x-profile-update-validation": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "can_edit": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "proof_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "read_id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "fields": {
+                "$ref": "#/$defs/ProfileUpdateFields"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "proof_id": {
+                "type": "null"
+              },
+              "read_id": {
+                "type": "null"
+              },
+              "fields": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ProfileUpdateProfileResult": {
+      "type": "object",
+      "required": [
+        "profile",
+        "profile_update"
+      ],
+      "properties": {
+        "profile": {
+          "$ref": "dto/profile.json#/$defs/Profile"
+        },
+        "profile_update": {
+          "$ref": "#/$defs/ProfileUpdateAck"
+        }
+      },
+      "additionalProperties": false,
+      "x-profile-update-validation": true
+    },
+    "ProfileUpdateCapabilityParams": {
+      "type": "object",
+      "required": [
+        "review_profile",
+        "fields"
+      ],
+      "properties": {
+        "review_profile": {
+          "type": "integer",
+          "const": 1
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "first_name",
+              "last_name",
+              "bio"
+            ]
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "prefixItems": [
+            {
+              "const": "first_name"
+            },
+            {
+              "const": "last_name"
+            },
+            {
+              "const": "bio"
+            }
+          ],
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false,
+      "x-profile-update-validation": true
+    },
+    "ProfileUpdateDetail": {
+      "type": "object",
+      "required": [
+        "version",
+        "proof_id",
+        "read_id",
+        "phase",
+        "retry_safe"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "proof_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "read_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "before_remote",
+            "server_refused"
+          ]
+        },
+        "retry_safe": {
+          "type": "boolean",
+          "const": false
+        }
+      },
+      "additionalProperties": false,
+      "x-profile-update-validation": true
+    }
+  }
+}

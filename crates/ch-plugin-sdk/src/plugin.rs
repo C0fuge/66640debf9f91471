@@ -184,6 +184,8 @@ impl PluginBuilder {
         F: Fn(Call<P>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<R, PluginError>> + Send + 'static,
     {
+        let own_final = name == "profile.update";
+        let own_read = name == "profile.get";
         let clear_final = name == "chats.clear_history";
         let clear_read = name == "chats.get";
         let photo_preview = name == "group.preview_photo";
@@ -196,6 +198,7 @@ impl PluginBuilder {
                 } else {
                     None
                 };
+                let own_review = if own_final {call.params.get("review").cloned()} else {None};
                 let original_read_id = call.id.clone();
                 match call.try_map(|v| serde_json::from_value::<P>(v)) {
                     Err(e) => Box::pin(std::future::ready(Err(params_error(&e)))),
@@ -203,7 +206,28 @@ impl PluginBuilder {
                         let fut = f(call);
                         Box::pin(async move {
                             let result = fut.await?;
-                            if clear_read || clear_final {
+                            if own_read || own_final {
+                                let raw = serde_json::to_string(&result)
+                                    .map_err(|_| error::internal("invalid own profile result"))?;
+                                if raw == "null" && own_review.is_none() {return result_object(result);}
+                                if let Some(review) = own_review {
+                                    let value = ch_protocol::profile_update::decode_profile_result(&raw)
+                                        .map_err(|_| error::internal("invalid reviewed profile result"))?;
+                                    let ack = value.profile_update;
+                                    if serde_json::json!({"proof_id":ack.proof_id,"read_id":ack.read_id}) != review {
+                                        return Err(error::internal("original own profile tuple mismatch"));
+                                    }
+                                } else if own_final {
+                                    ch_protocol::profile_update::validate_optional_result(&raw)
+                                        .map_err(|_| error::internal("invalid optional own profile ACK"))?;
+                                } else if let Some(metadata) = ch_protocol::profile_update::decode_read_result_metadata(&raw)
+                                    .map_err(|_| error::internal("invalid own profile metadata"))?
+                                    && metadata.can_edit
+                                    && !matches!(original_read_id,ch_protocol::RequestId::Number(n) if Some(n) == metadata.read_id) {
+                                        return Err(error::internal("own profile metadata read ID mismatch"));
+                                }
+                                serde_json::from_str(&raw).map_err(|_| error::internal("invalid own profile result"))
+                            } else if clear_read || clear_final {
                                 let raw = serde_json::to_string(&result)
                                     .map_err(|_| error::internal("invalid clear result"))?;
                                 if raw == "null" && original_review.is_none() {
@@ -526,6 +550,10 @@ impl Ctx {
         initialized: &mut bool,
         done: &mut Option<oneshot::Sender<()>>,
     ) {
+        if let Err(failure) = crate::transport::check_profile_update_frame(frame) {
+            self.reply(failure.id, Err(failure.error));
+            return;
+        }
         if let Err(failure) = crate::transport::check_clear_profile_frame(frame) {
             self.reply(failure.id, Err(failure.error));
             return;
@@ -1520,6 +1548,37 @@ mod clear_history_wire_tests {
                 builder.handlers["chats.get"](call).await.is_ok(),
                 index == 0
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod profile_update_wire_tests {
+    use super::*;
+    use serde_json::json;
+    fn params()->Value {json!({"account_id":"synthetic","review":{"proof_id":"a".repeat(64),"read_id":41},"bio":""})}
+    #[test]
+    fn original_reviewed_admission_precedes_generic_collapse() {
+        let raw=json!({"jsonrpc":"2.0","id":42,"method":"profile.update","params":params()}).to_string();
+        assert!(crate::transport::check_profile_update_frame(raw.as_bytes()).is_ok());
+        for bad in [raw.replace("\"params\":","\"params\":{},\"params\":"),raw.replace("\"review\":","\"review\":null,\"review\":"),raw.replace("\"read_id\":41","\"read_id\":4.1e1")] {assert!(crate::transport::check_profile_update_frame(bad.as_bytes()).is_err());}
+        assert!(crate::transport::check_profile_update_frame(br#"{"jsonrpc":"2.0","id":"legacy","method":"profile.update","params":{"account_id":"a","username":null,"future":1,"future":2}}"#).is_ok());
+    }
+    #[tokio::test]
+    async fn actual_handler_validates_reviewed_ack_and_raw_read_metadata_before_value() {
+        let ack=json!({"profile":{"user_id":"7","display_name":"Synthetic"},"profile_update":{"version":1,"proof_id":"a".repeat(64),"read_id":41}}).to_string();
+        for (index,body) in [ack.clone(),"{}".into(),ack.replace("\"read_id\":41","\"read_id\":42"),ack.replace("\"profile_update\":","\"profile_update\":null,\"profile_update\":")].into_iter().enumerate() {
+            let builder=PluginBuilder::new().method("profile.update",move|_:Call<Value>|{let raw=serde_json::value::RawValue::from_string(body.clone()).unwrap();async move {Ok(raw)}});
+            let (tx,_rx)=mpsc::unbounded_channel();let host=Host(Arc::new(Shared::new(tx,Default::default())));
+            let call=Call {params:params(),id:RequestId::Number(42),method:"profile.update".into(),host,account:None,token:CancellationToken::new(),reset:Arc::new(Notify::new())};
+            assert_eq!(builder.handlers["profile.update"](call).await.is_ok(),index==0);
+        }
+        let good=json!({"profile":{"user_id":"7","display_name":"Synthetic","ext":{"telegram":{"profile_update":{"version":1,"can_edit":false,"proof_id":null,"read_id":null,"fields":null}}}}}).to_string();
+        for (index,body) in [good.clone(),good.replace("\"read_id\":null","\"read_id\":41"),good.replace("\"fields\":null,","")].into_iter().enumerate() {
+            let builder=PluginBuilder::new().method("profile.get",move|_:Call<Value>|{let raw=serde_json::value::RawValue::from_string(body.clone()).unwrap();async move {Ok(raw)}});
+            let (tx,_rx)=mpsc::unbounded_channel();let host=Host(Arc::new(Shared::new(tx,Default::default())));
+            let call=Call {params:json!({"account_id":"synthetic"}),id:RequestId::Number(41),method:"profile.get".into(),host,account:None,token:CancellationToken::new(),reset:Arc::new(Notify::new())};
+            assert_eq!(builder.handlers["profile.get"](call).await.is_ok(),index==0);
         }
     }
 }

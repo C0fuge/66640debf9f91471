@@ -36,3 +36,14 @@
 .profile-photo-view img { display: block; max-width: 100%; max-height: 360px; width: auto; height: auto; object-fit: contain; justify-self: center; }
 .profile-photo-view p { margin: 0; }
 .profile-photo :is(button):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.own-profile-editor { display: grid; gap: 12px; margin-top: 16px; border-top: 1px solid var(--border); padding-top: 12px; min-width: 0; overflow-wrap: anywhere; }
+.own-profile-editor > button { justify-self: start; }
+.own-profile-fields,.own-profile-field,.own-profile-review,.own-profile-receipts,.own-profile-receipt { display: grid; gap: 10px; min-width: 0; }
+.own-profile-field { padding: 8px 0; }
+.own-profile-field :is(input,textarea,select) { width: 100%; min-width: 0; box-sizing: border-box; }
+.own-profile-field textarea { min-height: 90px; resize: vertical; }
+.own-profile-review,.own-profile-receipt { border: 1px solid var(--control-border); padding: 12px; border-radius: 8px; }
+.own-profile-review table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.own-profile-review :is(th,td) { text-align: start; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; padding: 7px 4px; border-bottom: 1px solid var(--border); }
+.own-profile-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.own-profile-editor :is(button,input,textarea,select):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }

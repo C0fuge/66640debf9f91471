@@ -674,7 +674,7 @@ fn original_write(origin: &ProfilePhotoOrigin) -> OriginalWrite {
     let id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
     let expires = deadline();
     let (actual, drops) = job();
-    let actual = origin.storage().retain_profile_photo_work(actual).unwrap();
+    let actual = origin.storage().retain_original_work(actual).unwrap();
     let (reply, receive) = oneshot::channel();
     let record = Arc::new(Record {
         connection: conn.clone(), id, cancel: CancellationToken::new(), deadline: expires,
@@ -888,7 +888,7 @@ async fn same_actual_writer_owner_survives_response_settlement_until_real_flush_
     let id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
     let expires = deadline();
     let (actual, drops) = job();
-    let actual = origin.storage().retain_profile_photo_work(actual).unwrap();
+    let actual = origin.storage().retain_original_work(actual).unwrap();
     let (reply, receive_reply) = oneshot::channel();
     let record = Arc::new(Record {
         connection: conn.clone(),
@@ -1044,7 +1044,7 @@ async fn malformed_original_read_veto_survives_rearm_and_lost_removal_waiter_unt
     assert_eq!(f.count("account.stop"), 1);
     assert_eq!(drops.load(Ordering::SeqCst), 0);
     f.control("empty", json!({})).await;
-    until(|| !original.profile_photo_in_use()).await;
+    until(|| !original.original_work_in_use()).await;
     assert_eq!(drops.load(Ordering::SeqCst), 1);
     f.core.accounts().remove("owner").await.unwrap();
     assert!(f.core.accounts().get("owner").await.unwrap().is_none());
@@ -1101,7 +1101,7 @@ async fn queued_original_read_owns_root_veto_before_supervisor_dispatch_and_afte
         Err(mpsc::error::TryRecvError::Empty)
     ));
     drop(command); // It never reached Native; dropping the actual command settles it.
-    until(|| !stale.storage().profile_photo_in_use()).await;
+    until(|| !stale.storage().original_work_in_use()).await;
     assert_eq!(drops.load(Ordering::SeqCst), 1);
     registry.lock().get_mut("fixture").unwrap().cmd = original;
     f.core.accounts().remove("owner").await.unwrap();
@@ -1138,7 +1138,7 @@ async fn retained_original_root_veto_releases_only_after_owned_process_shutdown_
     let _ = shutdown.await;
     // The queued shutdown owns its actual process/writer/reader drain even
     // after its external waiter disappears. No original late read frame exists.
-    until(|| !original.profile_photo_in_use()).await;
+    until(|| !original.original_work_in_use()).await;
     assert_eq!(drops.load(Ordering::SeqCst), 1);
     until(|| {
         registry

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub use crate::group_photo::GroupPhotoUploadDetail;
 pub use crate::group_create::GroupCreateDetail;
 pub use crate::group_join::GroupJoinDetail;
+pub use crate::profile_update::ProfileUpdateDetail;
 
 str_enum! {
     /// The string error code in `error.data.code`. It is authoritative for behaviour; the
@@ -133,6 +134,11 @@ impl ErrorData {
     /// Optional pure detail syntax; this grants no original request or settled refusal evidence.
     pub fn group_join_detail(&self) -> Option<GroupJoinDetail> {
         serde_json::from_value(self.extra.get("group_join")?.clone()).ok()
+    }
+
+    /// Optional API1.12 syntax only; never original settled refusal evidence.
+    pub fn profile_update_detail(&self) -> Option<ProfileUpdateDetail> {
+        serde_json::from_value(self.extra.get("profile_update")?.clone()).ok()
     }
 
     /// Data with just a code.

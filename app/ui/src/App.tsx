@@ -25,7 +25,7 @@ import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
 type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "stickers" | "packs" | "stickerHistory"; id: string };
-const anyChange = (change: CoreChange) => change.kind !== "preferences";
+const anyChange = (change: CoreChange) => change.kind !== "preferences" && change.kind !== "profileInvalidated";
 
 function accountStatus(account: AccountSummary) {
   if (!account.enabled) return "Disabled";

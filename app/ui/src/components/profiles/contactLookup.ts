@@ -47,28 +47,30 @@ export function contactChangeError(change:ContactChange,user:ContactObservation)
   return null;
 }
 export function contactLookup(client:CoreClient,accountId:string){
-  const ledger=userWork(client);let epoch=0,origin=0,value:LookupView|null=null,notice="",stale=false;
+  const ledger=userWork(client);let invalidationSerial=0;const invalidatedUsers=new Map<string,number>();let epoch=0,origin=0,value:LookupView|null=null,notice="",stale=false;
   const hard=()=>{++epoch;++origin;value=null;stale=true;notice="The account changed. Submit a new lookup.";};
   return {
     snapshot:()=>({value,notice,stale,busy:ledger.readingLookup(accountId)}),invalidate:hard,
     edit(){++epoch;++origin;value=null;stale=false;notice="";},
+    profileInvalidated(userId:string){invalidatedUsers.set(userId,++invalidationSerial);if(value?.contact?.userId!==userId)return false;++epoch;stale=true;notice="Previous profile observations. Refresh explicitly for current fields.";return true;},
     previous(){++epoch;stale=true;notice="Previous contact observations. Read again before another action.";},
     origin(){const captured=origin;return()=>captured===origin;},
     current(){const captured=epoch;return()=>captured===epoch&&!stale&&value!==null&&!ledger.readingLookup(accountId);},
     async read(mode:"username"|"phone",query:string){
       if(ledger.readingLookup(accountId)||ledger.writing(accountId))return false;
       if(!validLookupInput(mode,query)){notice="Enter a valid username or international phone number.";return false;}
-      const captured=++epoch;++origin;value=null;notice="";stale=false;
+      const captured=++epoch,readInvalidation=invalidationSerial;++origin;value=null;notice="";stale=false;
       try{const result=await ledger.lookup(accountId,mode,query,()=>captured===epoch);if(captured!==epoch||result===null)return true;
-        if(!validLookup(result,accountId,mode))throw {code:"internal"};value=result;
+        if(!validLookup(result,accountId,mode))throw {code:"internal"};if(result.contact&&(invalidatedUsers.get(result.contact.userId)??0)>readInvalidation)throw {code:"conflict"};value=result;
       }catch(cause){if(captured===epoch)notice=failureText(cause);}return true;
     },
   };
 }
 export function watchLookup(client:CoreClient,accountId:string,session:ReturnType<typeof contactLookup>,changed:()=>void,available:(mode:"username"|"phone")=>boolean,invalidated:()=>void,photoInvalidated:()=>void=()=>{}){
   let disposed=false,watching=false,failed=false,stop:(()=>void)|undefined;
-  const ledger=userWork(client),unwatch=ledger.subscribe((id,write)=>{if(!disposed&&id===accountId){if(write){photoInvalidated();session.previous();}changed();}});
+  const ledger=userWork(client),unwatch=ledger.subscribe((id,write,source,userId)=>{if(!disposed&&id===accountId){if(write){if(source==="ownProfile"&&userId){if(session.profileInvalidated(userId))photoInvalidated();}else{photoInvalidated();session.previous();}}changed();}});
   void(async()=>{try{const unsubscribe=await client.subscribe(change=>{
+    if(!disposed&&change.kind==="profileInvalidated"&&change.accountId===accountId){if(session.profileInvalidated(change.userId)){photoInvalidated();changed();}return;}
     if(!disposed&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===accountId)){photoInvalidated();session.invalidate();invalidated();changed();}
   });if(disposed){unsubscribe();return;}stop=unsubscribe;watching=true;changed();}
   catch{if(!disposed){failed=true;photoInvalidated();session.invalidate();invalidated();changed();}}})();

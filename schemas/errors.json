@@ -114,6 +114,7 @@
       "required": ["code"],
       "properties": {
         "code": { "$ref": "#/$defs/ErrorCode" },
+        "profile_update": { "$ref": "profile_update.json#/$defs/ProfileUpdateDetail" },
         "group_join": { "$ref": "#/$defs/GroupJoinDetail" },
         "group_create": { "$ref": "#/$defs/GroupCreateDetail" },
         "group_photo_upload": { "$ref": "#/$defs/GroupPhotoUploadDetail" },

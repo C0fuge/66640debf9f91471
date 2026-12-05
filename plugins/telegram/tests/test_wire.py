@@ -554,7 +554,7 @@ def test_dialog_flags_partial_refusal_and_lost_ack(core):
 @pytest.mark.parametrize("core", ["default", "empty-object"], indirect=True)
 def test_chat_get_observes_the_selected_account_without_events(core):
     result = core.initialize()
-    assert result["api_version"] == "1.11.0" and result["capabilities"]["chat.get"] in (True, {})
+    assert result["api_version"] == "1.12.0" and result["capabilities"]["chat.get"] in (True, {})
     start(core, name="a")
     start(core, name="b")
     core.call("chats.set_flags", {"account_id": "a", "chat_id": "17", "marked_unread": True})

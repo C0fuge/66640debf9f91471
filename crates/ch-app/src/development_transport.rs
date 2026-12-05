@@ -1,6 +1,6 @@
 //! Same production socket dispatch source used by the dev binary and isolated
 //! App regression tests. Cancellation vetoes creation/join adoption, never actual work.
-use super::{Invalidation, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
+use super::{valid_own_profile_transport_frame, Invalidation, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
 use futures_util::{SinkExt, StreamExt, stream::FuturesUnordered};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -83,18 +83,19 @@ pub(crate) async fn dispatch_frames_admitted<F: Future<Output = Value> + Send + 
                         if !valid_clear_history_transport_frame(&data) {return Err(io::Error::other("Invalid history clear request").into());}
                         if !valid_group_create_transport_frame(&data) {return Err(io::Error::other("Invalid group creation request").into());}
                         if !valid_group_join_transport_frame(&data) {return Err(io::Error::other("Invalid group join request").into());}
+                        if !valid_own_profile_transport_frame(&data) {return Err(io::Error::other("Invalid own profile request").into());}
                         let frame:Envelope=serde_json::from_str(&data)?;
                         if matches!(frame.request["method"].as_str(),Some("startGroupPhotoSelection"|"getGroupPhotoSelection"|"cancelGroupPhotoSelection"|"discardGroupPhotoSelection"|"readGroupPhotoSelection"|"previewGroupPhotoUpload"|"uploadGroupPhoto")) && !valid_group_photo_transport_frame(&data) {return Err(io::Error::other("Invalid group photo request").into());}
                         if frame.id.is_empty() || frame.id.len()>128 || active.len()>=16 || !active.insert(frame.id.clone()){admit("");break;}
-                        let mutation = matches!(frame.request["method"].as_str(), Some("enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
-                        let nonretryable = matches!(frame.request["method"].as_str(), Some("setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
+                        let mutation = matches!(frame.request["method"].as_str(), Some("updateOwnProfile" | "enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
+                        let nonretryable = matches!(frame.request["method"].as_str(), Some("updateOwnProfile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
                         let joining=frame.request["method"]=="joinGroupByLink";
                         let creation=frame.request["method"]=="createGroup";
-                        let account_family=matches!(frame.request["method"].as_str(),Some("openProfilePhoto"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus"|"readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"openCreatedGroup"|"reviewGroupJoin"|"joinGroupByLink"|"openJoinedGroup"));
+                        let account_family=matches!(frame.request["method"].as_str(),Some("readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"openProfilePhoto"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus"|"readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"openCreatedGroup"|"reviewGroupJoin"|"joinGroupByLink"|"openJoinedGroup"));
                         let caller=if account_family {connection.0.child_token()}else{CancellationToken::new()};
                         // Destructive requests retain a raw-string seam; the generic
                         // Value App entry explicitly refuses these operations.
-                        let request=if matches!(frame.request["method"].as_str(),Some("reviewClearHistory"|"clearHistory"|"clearHistoryStatus")) {Value::String(serde_json::to_string(&frame.request)?)}else{frame.request};
+                        let request=if matches!(frame.request["method"].as_str(),Some("readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus")) {Value::String(serde_json::to_string(&frame.request)?)}else{frame.request};
                         if let Some(task)=operations.start(dispatch(request,caller)){
                             pending.push(async move {
                                 let reply=task.await.unwrap_or_else(|_| {

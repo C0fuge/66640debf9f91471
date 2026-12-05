@@ -454,6 +454,29 @@ def publish_views(guard, result):
     return dto.ChatsGetResult(conversation=replace(conversation, ext=ext))
 
 
+def original_work(plugin, account, client):
+    values = tuple(copy.deepcopy(plugin.capabilities.get(k)) for k in _CAPS)
+    work = account.data.get("chat_settings_work")
+    if (work is None or work["client"] is not client or work["caps"] is not plugin.capabilities
+            or work["cap_values"] != values or work["version"] != plugin.core_api_version
+            or work["init"] is not plugin.init_params
+            or work["init_api"] != getattr(plugin.init_params, "api_version", None)):
+        group_member_invite.revoke_proofs(work)
+        work = {"client": client, "caps": plugin.capabilities, "cap_values": values, "me": None, "self_key": None,
+                "version": copy.deepcopy(plugin.core_api_version), "init": plugin.init_params,
+                "host_self_key": copy.deepcopy(account.data.get("chat_settings_self_key")),
+                "admin_methods": group_member_admin.methods(plugin),
+                "admin_handshake": group_member_admin.handshake(plugin),
+                "join_methods": join_requests.methods(plugin), "join_handshake": group_member_admin.handshake(plugin),
+                "photo_methods": group_photo.methods(plugin), "photo_handshake": group_member_admin.handshake(plugin),
+                "upload_methods": group_photo_upload.methods(plugin),
+                "upload_sender": getattr(client, "_sender", None),
+                "init_api": getattr(plugin.init_params, "api_version", None), "group_view": None, "slow_view": None,
+                clear_history.FAMILY: None, "profile_update_view": None, "invite_view": None, "permissions_view": None, "member_invite_view": None, "member_ban_view": None, "member_admin_view": None, "join_requests_view": None, group_photo.FAMILY: None, group_create.FAMILY: None, group_join.FAMILY: None}
+        account.data["chat_settings_work"] = work
+    return work
+
+
 async def invoke(plugin, account, client, p, method):
     # Direct/internal invocations are also admissions, but cannot mint a raw proof.
     clear_admission = clear_history.handler_admission(plugin, account, method)
@@ -556,25 +579,7 @@ async def invoke(plugin, account, client, p, method):
         plugin._chat_settings_pool = pool
     if account.id in pool["accounts"] or len(pool["accounts"]) >= 4:
         raise rpc.Unavailable("Chat settings are already busy.")
-    values = tuple(copy.deepcopy(plugin.capabilities.get(k)) for k in _CAPS)
-    work = account.data.get("chat_settings_work")
-    if (work is None or work["client"] is not client or work["caps"] is not plugin.capabilities
-            or work["cap_values"] != values or work["version"] != plugin.core_api_version
-            or work["init"] is not plugin.init_params
-            or work["init_api"] != getattr(plugin.init_params, "api_version", None)):
-        group_member_invite.revoke_proofs(work)
-        work = {"client": client, "caps": plugin.capabilities, "cap_values": values, "me": None, "self_key": None,
-                "version": copy.deepcopy(plugin.core_api_version), "init": plugin.init_params,
-                "host_self_key": copy.deepcopy(account.data.get("chat_settings_self_key")),
-                "admin_methods": group_member_admin.methods(plugin),
-                "admin_handshake": group_member_admin.handshake(plugin),
-                "join_methods": join_requests.methods(plugin), "join_handshake": group_member_admin.handshake(plugin),
-                "photo_methods": group_photo.methods(plugin), "photo_handshake": group_member_admin.handshake(plugin),
-                "upload_methods": group_photo_upload.methods(plugin),
-                "upload_sender": getattr(client, "_sender", None),
-                "init_api": getattr(plugin.init_params, "api_version", None), "group_view": None, "slow_view": None,
-                clear_history.FAMILY: None, "invite_view": None, "permissions_view": None, "member_invite_view": None, "member_ban_view": None, "member_admin_view": None, "join_requests_view": None, group_photo.FAMILY: None, group_create.FAMILY: None, group_join.FAMILY: None}
-        account.data["chat_settings_work"] = work
+    work = original_work(plugin, account, client)
     started = admitted
     state = {"cancelled": False, "dispatched": False, "acknowledged": False, "rejected": False,
              "deadline": started + METHODS[method].timeout_seconds, "started": started, "group_view": None,

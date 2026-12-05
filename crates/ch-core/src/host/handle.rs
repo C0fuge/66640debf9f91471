@@ -33,6 +33,9 @@ mod clear_history;
 #[cfg(target_os="linux")]
 #[path="profile_photos_handle.rs"]
 mod profile_photos;
+#[cfg(target_os="linux")]
+#[path="own_profile_handle.rs"]
+mod own_profile;
 
 /// Lifecycle methods only the host sends (§4); `call` refuses them.
 const LIFECYCLE: &[&str] = &[
@@ -600,9 +603,11 @@ impl HostHandle {
     ) -> Result<Value, HostError> {
         #[cfg(target_os="linux")]
         self.revoke_clear_history(plugin_id,method,&params);
-        if method == "profile.photos" {
+        #[cfg(target_os="linux")]
+        self.revoke_own_profile(plugin_id,method,&params);
+        if matches!(method,"profile.photos"|"profile.update") {
             return Err(HostError::code(ch_protocol::ErrorCode::NotSupported,
-                "profile photo reads require the original owned read seam"));
+                "profile photo/update calls require their original owned seam"));
         }
         let (cmd, state) = {
             let g = self.0.registry.lock();

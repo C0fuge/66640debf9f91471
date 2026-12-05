@@ -264,6 +264,15 @@ export interface ProfileSummary {
 export interface ProfilePhotoView {accountId:string;userId:string;descriptor:CachedMediaDescriptor|null}
 export interface ProfileView { accountId: string; profile: ProfileSummary; photoContext: string | null; userContext?: string | null; contactContext?: string | null }
 
+export interface OwnProfileFields {firstName:string;lastName:string;bio:string}
+export type OwnProfileField="firstName"|"lastName"|"bio";
+export type OwnProfileIntent={kind:"preserve"}|{kind:"set";value:string};
+export type OwnProfileClearIntent=OwnProfileIntent|{kind:"clear"};
+export interface OwnProfileChange {firstName:OwnProfileIntent;lastName:OwnProfileClearIntent;bio:OwnProfileClearIntent}
+export interface OwnProfileEditView {accountId:string;userId:string|null;accountLabel:string;profile:OwnProfileFields|null;context:string|null;canEdit:boolean}
+export interface OwnProfileReview {accountId:string;userId:string;accountLabel:string;before:OwnProfileFields;after:OwnProfileFields;changedFields:OwnProfileField[];context:string}
+export interface OwnProfileReceipt {attempt:string;accountId:string;userId:string;status:"pending"|"acknowledged"|"refused"|"unknown"}
+
 export interface LookupContact {
   userId:string;displayName:string|null;firstName:string|null;lastName:string|null;username:string|null;phone:string|null;
   isContact:boolean|null;isBot:boolean|null;isDeleted:boolean|null;isVerified:boolean|null;isPremium:boolean|null;
@@ -394,6 +403,7 @@ export type CoreChange =
   | { kind: "topics"; accountId: string; chatId: string }
   | { kind: "folders"; accountId: string }
   | { kind: "historyClear";accountId:string;chatId:string }
+  | { kind: "profileInvalidated";accountId:string;userId:string }
   | { kind: "preferences" };
 
 export interface CoreFailure {
@@ -434,6 +444,11 @@ export interface ChatFlagContext extends InThread {
 }
 
 export interface CoreOperations {
+  readOwnProfileEdit(params:{accountId:string}):Promise<OwnProfileEditView>;
+  reviewOwnProfileUpdate(params:{accountId:string;context:string;change:OwnProfileChange}):Promise<OwnProfileReview>;
+  updateOwnProfile(params:{accountId:string;context:string}):Promise<OwnProfileReceipt>;
+  ownProfileUpdateStatus(params:{attempt:string}):Promise<OwnProfileReceipt>;
+  discardOwnProfileUpdate(params:{accountId:string;context:string}):Promise<null>;
   reviewClearHistory(params:InThread):Promise<ClearHistoryReview>;
   clearHistory(params:InThread&{context:string}):Promise<ClearHistoryReceipt>;
   clearHistoryStatus(params:{attempt:string}):Promise<ClearHistoryReceipt>;

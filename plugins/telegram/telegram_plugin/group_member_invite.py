@@ -17,7 +17,7 @@ from .mapping import identifier, peer_id, resolve_chat
 PREVIEW = "members.preview_invite"
 METHOD = "members.invite"
 CAPS = ("contacts.list", "members", "members.invite", "members.invite.preview")
-FAMILIES = ("group_view", "slow_view", "invite_view", "permissions_view", "member_invite_view", "member_ban_view", "member_admin_view", "join_requests_view", "photo_view", "create_view", "join_view", "clear_view")
+FAMILIES = ("group_view", "slow_view", "invite_view", "permissions_view", "member_invite_view", "member_ban_view", "member_admin_view", "join_requests_view", "photo_view", "create_view", "join_view", "clear_view", "profile_update_view")
 
 
 def revoke_proofs(work):
@@ -27,6 +27,10 @@ def revoke_proofs(work):
     provisional authority revocation remain owned by clear_history.revoke.
     """
     if work is not None:
+        own = work.get("profile_update_view")
+        if type(own) is dict and "boundary" in own and "account" in own:
+            from .own_profile_update import expire
+            expire(own)
         for family in FAMILIES:
             work[family] = None
         for key in ("invite_timer", "join_requests_timer", "photo_timer", "create_timer", "group_join_timer"):
@@ -365,10 +369,12 @@ def proof_count(plugin):
     prune_join_receipts(plugin)
     from .clear_history import prune_receipts as prune_clear_receipts
     prune_clear_receipts(plugin)
+    from .own_profile_update import prune_receipts as prune_own_receipts
+    prune_own_receipts(plugin)
     now = monotonic()
     provisional = sum(view is not None and view["expires"] > now
         and view.get("valid") is True and not view.get("proof_id")
-        for account in plugin.accounts.values() for view in [account.data.get("clear_history_authority")])
+        for account in plugin.accounts.values() for view in (account.data.get("clear_history_authority"), account.data.get("own_profile_authority")))
     proofs = sum(view is not None and view["expires"] > now
                for account in plugin.accounts.values()
                for work in [account.data.get("chat_settings_work", {})]
@@ -376,11 +382,12 @@ def proof_count(plugin):
     receipts = sum(len(account.data.get("group_create_receipts", {})) for account in plugin.accounts.values())
     receipts += sum(len(account.data.get("group_join_receipts", {})) for account in plugin.accounts.values())
     receipts += len(getattr(plugin, "_clear_receipts", {}))
+    receipts += len(getattr(plugin, "_own_profile_receipts", {}))
     return proofs + receipts + provisional
 
 
 def token_live(plugin, token):
-    if token in getattr(plugin, "_clear_receipts", {}):
+    if token in getattr(plugin, "_clear_receipts", {}) or token in getattr(plugin, "_own_profile_receipts", {}):
         return True
     for account in plugin.accounts.values():
         if token in account.data.get("clear_history_receipts", {}):

@@ -41,22 +41,25 @@ export function senderSelection(thread: ThreadKey, message: Message, context: Re
 }
 
 export function profileRead(client: CoreClient, target: ProfileTarget) {
+  let invalidationSerial=0;const invalidatedUsers=new Map<string,number>();
   let epoch = 0, origin=0,busy = false, value: ProfileView | null = null, notice = "",proofStale=false;
   return {
     snapshot: () => ({ busy, value, notice,proofStale }),
     origin(){const current=origin;return()=>current===origin;},
     current(){const current=epoch;return()=>current===epoch&&!proofStale&&value!==null&&!busy;},
+    profileInvalidated(userId:string){invalidatedUsers.set(userId,++invalidationSerial);if(value?.profile.userId!==userId)return false;++epoch;proofStale=true;notice="Previous profile observations. Refresh explicitly for current fields.";return true;},
     previous(){++epoch;proofStale=true;notice="Previous blocking observations. Refresh before another action.";},
     invalidate() { ++origin;++epoch; value = null;proofStale=true;notice = "The account or message changed. Refresh the profile."; },
     async read() {
       if (busy) return;
-      const original = ++epoch;++origin;
+      const original = ++epoch,readInvalidation=invalidationSerial;++origin;
       busy = true; value = null; notice = "";
       try {
         const result = target.kind === "own" ? await client.getOwnProfile({ accountId: target.accountId })
           : await client.getSenderProfile({ thread: target.thread, selection: target.selection });
         if (original !== epoch) return;
         if (!validProfile(result, profileAccount(target))) throw { code: "internal" };
+        if((invalidatedUsers.get(result.profile.userId)??0)>readInvalidation)throw {code:"conflict"};
         value = result;proofStale=false;
       } catch (cause) { if (original === epoch) notice = failureText(cause); }
       finally { busy = false; }
@@ -69,7 +72,7 @@ export function profileRead(client: CoreClient, target: ProfileTarget) {
 export function watchProfile(client: CoreClient, target: ProfileTarget, session: ReturnType<typeof profileRead>,
   changed: () => void, available: () => boolean,invalidated:()=>void=()=>{}) {
   let disposed = false, watching = false, failed = false;
-  const ledger=userWork(client),unwatch=ledger.subscribe((accountId,write)=>{if(!disposed&&write&&accountId===profileAccount(target)){invalidated();session.previous();changed();}});
+  const ledger=userWork(client),unwatch=ledger.subscribe((accountId,write,source,userId)=>{if(!disposed&&write&&accountId===profileAccount(target)){if(source==="ownProfile"&&userId){if(session.profileInvalidated(userId))invalidated();}else{invalidated();session.previous();}changed();}});
   let unsubscribe: (() => void) | undefined;
   async function read() {
     if (disposed || !watching || !available()||ledger.writing(profileAccount(target))) return;
@@ -79,6 +82,7 @@ export function watchProfile(client: CoreClient, target: ProfileTarget, session:
   void (async () => {
     try {
       const stop = await client.subscribe(change => {
+        if(!disposed&&change.kind==="profileInvalidated"&&change.accountId===profileAccount(target)){if(session.profileInvalidated(change.userId)){invalidated();changed();}return;}
         if (!disposed && (change.kind === "reset" || change.kind === "inventory" || change.kind === "storageUnavailable"
           || change.kind === "account" && change.accountId === profileAccount(target)
           || target.kind==="sender"&&(change.kind==="historyClear"||change.kind==="topics")&&change.accountId===target.thread.accountId&&change.chatId===target.thread.chatId)) {

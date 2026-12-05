@@ -49,7 +49,7 @@ impl HostHandle {
         // account removal cannot use logical account.stop as reader closure.
         let actual = origin
             .storage()
-            .retain_profile_photo_work(actual)
+            .retain_original_work(actual)
             .map_err(|_| HostError::ShuttingDown)?;
         match self
             .profile_photo_call(Input::read(origin, user_id, deadline), cancel, Some(actual))

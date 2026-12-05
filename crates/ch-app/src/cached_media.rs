@@ -125,6 +125,7 @@ pub(crate) struct StickerClipTarget {
 pub(crate) type ProfilePhotoDbCheck = dyn Fn(&Db)->Result<()>+Send+Sync;
 /// Genuine original profile read purpose; metadata only after installation.
 pub(crate) struct ProfilePhotoTarget {
+    pub(crate) user_id:String,
     pub(crate) owner:AccountStorageObservation,
     pub(crate) run:CancellationToken,
     pub(crate) scope:CancellationToken,
@@ -243,6 +244,11 @@ impl Service {
     pub(crate) async fn drain(&self) {
         self.close();let tasks=std::mem::take(&mut lock(&self.state).tasks);for task in tasks {let _=task.await;}
         let _settled=self.jobs.clone().acquire_many_owned(JOBS).await;
+    }
+    pub(crate) fn invalidate_profile_photo(&self,account:&str,user:&str) {
+        lock(&self.state).entries.retain(|_,session| {
+            if matches!(&session.target,Target::ProfilePhoto(target) if target.owner.owner().account_id==account&&target.user_id==user) {session.cancel.cancel();false} else {true}
+        });
     }
     pub(crate) fn close_session(&self,id:&str)->Result<Value> {
         if !valid_token(id) {return Err(Failure::Invalid);}

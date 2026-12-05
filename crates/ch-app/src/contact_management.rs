@@ -32,7 +32,7 @@ pub(super) struct ContactProof {original:Original,user:String,membership:bool,so
 impl Registry {
     pub(super) fn prune_contacts(&mut self,now:Instant) {self.contact_entries.retain(|_,proof|proof.expires>now&&!proof.original.owner.is_revoked()&&!proof.original.run.is_cancelled()&&!proof.original.scope.revoked.is_cancelled());}
     pub(super) fn invalidate_contacts(&mut self,account:&str) {self.contact_entries.retain(|_,proof|proof.original.owner.owner().account_id!=account);}
-    fn issue_contact(&mut self,proof:ContactProof)->Option<String> {self.prune();if self.contact_entries.len()>=CONTEXTS {return None;}let token=token()?;if self.contact_entries.contains_key(&token)||self.entries.contains_key(&token) {return None;}self.contact_entries.insert(token.clone(),proof);Some(token)}
+    fn issue_contact(&mut self,proof:ContactProof)->Option<String> {self.prune();if self.context_count()>=CONTEXTS {return None;}let token=token()?;if self.context_token_used(&token) {return None;}self.contact_entries.insert(token.clone(),proof);Some(token)}
 }
 fn can_issue(original:&Original,user:&str,membership:Option<bool>,deleted:Option<bool>,core:&Core,stop:&CancellationToken)->bool {
     original.current(core,stop).is_ok()&&valid_user(user)&&membership.is_some()&&deleted!=Some(true)
@@ -60,7 +60,7 @@ impl Job {
             proof.original.current(&service.core,&service.stop)?;
             if !can_issue(&proof.original,user,Some(proof.membership),None,&service.core,&service.stop) {return Err(Failure::Unsupported);}
             let params=change.params(account,user,proof.membership)?;proof.original.require("contacts.set",&params)?;
-            let key=(proof.original.owner.owner().plugin_id.clone(),account.clone(),user.clone());if !registry.users.insert(key.clone()) {return Err(Failure::Conflict);}
+            let key=(proof.original.owner.owner().plugin_id.clone(),account.clone(),user.clone());if registry.users.iter().any(|(_,id,_)|id==account)||!registry.users.insert(key.clone()) {return Err(Failure::Conflict);}
             self.guard=Some(Arc::new(UserGuard {registry:service.user_controls.clone(),key}));registry.invalidate_account(account);self.proof=Some(proof);
         }
         Ok(self)

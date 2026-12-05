@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 #[path = "capabilities_gen.rs"]
 mod generated;
 pub use generated::*;
+/// Exact reviewed own-profile declaration; a literal true grants no reviewed support.
+pub use crate::profile_update::ProfileUpdateCapabilityParams;
 
 /// One capability value: `true`/`false`, or a parameter object.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

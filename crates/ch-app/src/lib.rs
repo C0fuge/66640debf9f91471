@@ -187,7 +187,7 @@ impl App {
         let chat_flags = Arc::new(chat_flags::Service::new()?);
         let text_admissions = text_admission::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone(), directory.clone());
         let sticker_ready=ch_core::sticker_sends::recover(&core).await;
-        let pinned=pinned::Service::new(core.clone(),db.clone(),directory.clone(),history.clone(),text_admissions.clone(),sticker_ready);
+        let pinned=pinned::Service::new(core.clone(),db.clone(),directory.clone(),history.clone(),text_admissions.clone(),sticker_ready,(changes.clone(),cached_media.clone()));
         let preferences=preferences::Service::new(core.clone(),db.clone(),directory.clone(),changes.clone());
         // Corrupt/future appearance data must not prevent opening the application.
         // The authoritative UI read still fails; native titles retain safe EN defaults.
@@ -244,7 +244,7 @@ impl App {
     }
 
     pub async fn request(&self, value: Value) -> Value {
-        if wire::clear_method(&value)||value.is_string() {if value.get("method").and_then(Value::as_str)!=Some("clearHistoryStatus") {self.chat_flags.invalidate_clear_account(None);}return Failure::Invalid.reply();}
+        if wire::clear_method(&value)||wire::own_profile_method(&value)||value.is_string() {if value.get("method").and_then(Value::as_str)!=Some("clearHistoryStatus") {self.chat_flags.invalidate_clear_account(None);}return Failure::Invalid.reply();}
         self.request_with_creation_liveness(value,CancellationToken::new()).await
     }
 
@@ -252,8 +252,12 @@ impl App {
     /// Not a wire parameter or authority: cancellation can only veto work/adoption.
     /// Underlying admitted Host/Native/DB jobs retain their existing drain owners.
     pub async fn request_with_creation_liveness(&self,value:Value,caller:CancellationToken)->Value {
-        if let Some(raw)=value.as_str() {return self.clear_history_request_with_liveness(raw,caller).await;}
-        if wire::clear_method(&value) {return Failure::Invalid.reply();}
+        if let Some(raw)=value.as_str() {
+            if wire::raw_value(raw).ok().is_some_and(|value|wire::own_profile_method(&value)) {return self.own_profile_request_with_liveness(raw,caller).await;}
+            return self.clear_history_request_with_liveness(raw,caller).await;
+        }
+        if wire::clear_method(&value)||wire::own_profile_method(&value) {return Failure::Invalid.reply();}
+        self.admit_own_external_value(&value);
         if let Some(account)=wire::clear_sibling_scope(&value) {self.chat_flags.invalidate_clear_account(account.as_deref());}
         let group_account=wire::group_action_account(&value);
         let joining=matches!(value.get("method").and_then(Value::as_str),Some("reviewGroupJoin"|"joinGroupByLink"));
@@ -361,14 +365,40 @@ impl App {
             Err(_)=>self.chat_flags.invalidate_clear_account(None),
         }
     }
+    fn admit_own_external_value(&self,value:&Value) {
+        if matches!(value.get("method").and_then(Value::as_str),Some("getOwnProfile"|"getSenderProfile"|"lookupUsername"|"lookupPhone"|"listCommonChats"|"listBlockedUsers"|"setUserBlocked"|"setContact")) {
+            let account=value["params"]["accountId"].as_str().or_else(||value["params"]["thread"]["accountId"].as_str());
+            self.pinned.invalidate_own_profile_external(account,value["params"]["userId"].as_str());
+        }
+    }
     fn admit_raw_value(&self,value:&Value) {
-        if value.get("method").and_then(Value::as_str)==Some("clearHistoryStatus") {return;}
+        self.admit_own_external_value(value);
+        if matches!(value.get("method").and_then(Value::as_str),Some("clearHistoryStatus"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate")) {return;}
         if wire::clear_method(value)&&serde_json::from_value::<Request>(value.clone()).is_err() {self.chat_flags.invalidate_clear_account(None);return;}
         if let Some(account)=wire::clear_sibling_scope(value) {self.chat_flags.invalidate_clear_account(account.as_deref());}
     }
     pub async fn request_raw(&self,raw:String)->Value {
         let value=match wire::raw_value(&raw) {Ok(v)=>v,Err(e)=>{self.chat_flags.invalidate_clear_account(None);return e.reply();}};
         self.admit_raw_value(&value);
+        if wire::own_profile_method(&value) {return self.own_profile_request_with_liveness(&raw,CancellationToken::new()).await;}
         self.request(value).await
+    }
+}
+
+
+#[doc(hidden)]
+pub fn valid_own_profile_transport_frame(raw:&str)->bool {wire::valid_own_profile_transport_frame(raw)}
+impl App {
+    async fn own_profile_request_with_liveness(&self,raw:&str,caller:CancellationToken)->Value {
+        let request=match wire::parse_own_profile(raw) {Ok(request)=>request,Err(error)=>{
+            if let Ok(value)=wire::raw_value(raw)&&!matches!(value.get("method").and_then(Value::as_str),Some("ownProfileUpdateStatus"|"discardOwnProfileUpdate")) {self.pinned.invalidate_own_profile_external(value["params"]["accountId"].as_str(),None);}
+            return error.reply();
+        }};
+        let final_update=matches!(&request,Request::UpdateOwnProfile {..});
+        let lookup_only=matches!(&request,Request::OwnProfileUpdateStatus {..}|Request::DiscardOwnProfileUpdate {..});
+        let fail=|error:Failure| {let mut reply=error.reply();if final_update {reply["error"]["retrySafe"]=json!(false);}reply};
+        if !lookup_only&&self.core.storage_failed() {return fail(Failure::StorageUnavailable);}
+        if !lookup_only&&self.stop.is_cancelled() {return fail(Failure::Unavailable);}
+        match self.dispatch(request,caller).await {Ok(value)=>json!({"ok":true,"value":value}),Err(error)=>fail(error)}
     }
 }

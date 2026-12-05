@@ -21,6 +21,7 @@ macro_rules! embed {
 embed!(
     "capabilities.json",
     "clear_history.json",
+    "profile_update.json",
     "common.json",
     "dto/auth.json",
     "dto/contact.json",

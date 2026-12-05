@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.11.0
+# Contact Hub plugin API, version 1.12.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -110,6 +110,19 @@ correlation, proof issuance/consumption, deadlines and actual acknowledgement
 ownership remain the responsibility of runtime consumers. This foundation adds
 no Native/Host/Core/App/UI activation, deletion or database-schema16 migration.
 See [ADR0071](adr/0071-original-whole-chat-history-clear.md).
+
+Version 1.12.0 adds the optional **reviewed own name/bio** profile on existing
+`profile.get` and `profile.update`, without another method/capability key or DB
+migration. The registry remains **127 plugin + 3 host = 130 contracts**. Activate
+only with actual initialize/plugin API major1/minor>=12, both registered handlers,
+`profile:true` and exactly
+`profile.edit:{review_profile:1,fields:["first_name","last_name","bio"]}`.
+A legacy literal `profile.edit:true` retains its broad meaning and grants no
+reviewed profile. Dedicated codecs in `schemas/profile_update.json`,
+`ch_protocol::profile_update` and Python `profile_update` validate original bytes
+before generic projection. This source foundation activates no Native/Host/App/UI
+feature, actual mutation, proof or verified support count. See
+[ADR0073](adr/0073-original-own-profile-update.md).
 
 ## 1. Model and vocabulary
 
@@ -263,7 +276,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.11.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.12.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -1733,6 +1746,51 @@ result: `{}`.
 `last_name?`, `bio?`, `username?`, `photo_path?: string`, `remove_photo?: bool`.
 result: `profile: Profile`.
 
+#### API1.12 reviewed own name/bio subset
+
+The broad optional/null meanings above remain frozen. An original duplicate-free
+`profile.get({account_id})` may additionally return
+`profile.ext.telegram.profile_update` with EXACT required keys
+`{version:1,can_edit,proof_id,read_id,fields}`. `can_edit:true` requires a native
+64-character lowercase-hex proof, its actual positive signed64 integer read ID,
+and complete known `{first_name,last_name,bio}` strings. First name is nonblank;
+known absent last name/about maps to empty only in this separate edit projection.
+Ordinary `Profile` nullable fields and serialization remain unchanged. Nonnull
+ordinary values must agree with the corresponding edit value. False requires
+proof_id/read_id/fields all explicitly null. Missing metadata means unsupported.
+No arbitrary DTO null or equal-ID later read creates edit authority.
+
+Reviewed `profile.update` params are closed: `account_id`, required closed
+`review:{proof_id,read_id}`, and at least one of first_name/last_name/bio. Preserve
+means absence; present null is unsupported. Empty last name/bio explicitly clears,
+while first name must be nonblank. The supported local write bounds are64 UTF-16
+units for names and70 for bio, valid Unicode/no NUL; preserve longer known values
+without resending them. Present username/photo_path/remove_photo (even null/false)
+and any extra fields are unsupported. No-op detection/consumption is runtime-owned.
+The original read fixes a60-second deadline that no progress/final/status renews;
+the broad method's600-second registry timeout and progress flag stay unchanged.
+
+Reviewed success is EXACT `{profile:Profile,profile_update:{version:1,proof_id,read_id}}`.
+The result tuple must match the consumed original read, profile must match the
+original human self, and actual raw User ACK plus complete full-self readback must
+confirm every changed field and untouched original name/bio facts. No new edit
+proof is issued in final success. A bare ProfileResult is never reviewed ACK.
+All shape/tuple codecs prove syntax only; future Host must correlate its actual
+published original request and preserve actual Native/Host/writer/App ownership.
+
+Optional `error.data.profile_update` is closed
+`{version:1,proof_id,read_id,phase:"before_remote"|"server_refused",retry_safe:false}`.
+Numeric codes and ordinary error fallback are unchanged. Strict raw matching
+requires a known numeric/data.code pair, exact original tuple and error/frame
+budgets4096/8192 bytes. `server_refused` uses INVALID_PARAMS only and additionally
+requires future Native pinned request-local400 FIRSTNAME_INVALID/ABOUT_TOO_LONG
+identity plus actual settlement. `before_remote` requires no mutation bytes and
+drained original work. No serialized detail, fallback exception or returned field
+alone proves refusal; unmarked possible-write loss remains unknown/nonretryable.
+Reads/results<=128KiB, frames<=132KiB; duplicate/escaped-alias members and nonliteral
+integer IDs are rejected before Value/DTO collapse. Existing publication/root
+removal protection is reused by future runtime consumers, not granted by types.
+
 **`profile.photos`** (`profile.photos`) — params: `account_id`, `user_id`,
 `limit?`. result: `paths: [string]` (newest first).
 
@@ -2158,7 +2216,7 @@ conformance suite calls each one.
 | `common_chats` | `contacts.common_chats` | |
 | `blocked` | `blocked.list`, `blocked.set` | |
 | `profile` | `profile.get` | |
-| `profile.edit` | `profile.update` | |
+| `profile.edit` | `profile.update` | Optional API1.12 reviewed object: exact review_profile1 and ordered first_name/last_name/bio fields; literal true grants no reviewed subset. |
 | `profile.photos` | `profile.photos` | |
 | `stories` | `stories.list` | |
 | `privacy` | `privacy.get`, `privacy.set` | `{keys: []}` |

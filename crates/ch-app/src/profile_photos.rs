@@ -45,6 +45,7 @@ pub(super) struct Capture {
     events: Arc<Mutex<Receiver<CoreChange>>>,
     run: CancellationToken,
     scope: CancellationToken,
+    self_epoch: Arc<CancellationToken>,
 }
 #[derive(Clone)]
 struct SenderSource {
@@ -158,7 +159,8 @@ impl Proof {
         if !drained {
             self.epoch.revoked.cancel();
         }
-        if self.epoch.revoked.is_cancelled() {
+        if self.epoch.revoked.is_cancelled()
+            || self.user==self.capture.host.self_id()&&self.capture.self_epoch.is_cancelled() {
             return Err(Failure::Conflict);
         }
         Ok(())
@@ -185,6 +187,8 @@ impl Proof {
 #[derive(Default)]
 pub(super) struct Contexts {
     entries: BTreeMap<String, Proof>,
+    // Weak metadata only: at most issued photos plus the four actual captures.
+    self_epochs:BTreeMap<(String,String),std::sync::Weak<CancellationToken>>,
 }
 impl Contexts {
     fn prune(&mut self) {
@@ -197,10 +201,27 @@ impl Contexts {
         });
     }
     pub(super) fn close(&mut self) {
+        for epoch in self.self_epochs.values().filter_map(std::sync::Weak::upgrade) {epoch.cancel();}
+        self.self_epochs.clear();
         for proof in self.entries.values() {
             proof.epoch.revoked.cancel();
         }
         self.entries.clear();
+    }
+    fn self_epoch(&mut self,account:&str,user:&str)->Arc<CancellationToken> {
+        self.self_epochs.retain(|_,epoch|epoch.strong_count()>0);
+        let key=(account.into(),user.into());
+        if let Some(epoch)=self.self_epochs.get(&key).and_then(std::sync::Weak::upgrade) {return epoch;}
+        let epoch=Arc::new(CancellationToken::new());
+        self.self_epochs.insert(key,Arc::downgrade(&epoch));epoch
+    }
+    pub(super) fn invalidate_user(&mut self,account:&str,user:&str) {
+        if let Some(epoch)=self.self_epochs.remove(&(account.into(),user.into())).and_then(|epoch|epoch.upgrade()) {epoch.cancel();}
+        self.entries.retain(|_,proof| {if proof.account()==account&&proof.user==user {proof.epoch.revoked.cancel();false}else{true}});
+    }
+    pub(super) fn self_targets(&self,account:Option<&str>)->Vec<(String,String)> {
+        self.entries.values().filter(|proof|account.is_none_or(|id|proof.account()==id)).map(|proof|(proof.account().to_owned(),proof.capture.host.self_id().to_owned()))
+            .chain(self.self_epochs.iter().filter(|((id,_),epoch)|account.is_none_or(|account|account==id)&&epoch.strong_count()>0).map(|(key,_)|key.clone())).collect::<BTreeSet<_>>().into_iter().collect()
     }
     fn issue(&mut self, proof: Proof) -> Option<String> {
         self.prune();
@@ -330,9 +351,10 @@ impl Service {
         }
         let events = Arc::new(Mutex::new(self.core.subscribe()));
         let original = self
-            .user_original(owner.clone(), run.clone(), caps.clone())
+            .photo_original(owner.clone(), run.clone(), caps.clone())
             .ok()?;
         original.current(&self.core, &self.stop).ok()?;
+        let self_epoch=lock(&self.photo_contexts).self_epoch(&owner.owner().account_id,original.known_self()?);
         let host = Arc::new(
             self.core
                 .host()
@@ -350,6 +372,7 @@ impl Service {
             original,
             events,
             run: run.clone(),
+            self_epoch,
         })
     }
     pub(crate) async fn open_profile_photo(
@@ -471,6 +494,7 @@ impl Service {
         let deadline = job.deadline;
         let caller = job.caller.clone();
         let target = ProfilePhotoTarget {
+            user_id:proof.user.clone(),
             owner: proof.capture.host.storage().clone(),
             run: proof.capture.run.clone(),
             scope: proof.epoch.revoked.clone(),

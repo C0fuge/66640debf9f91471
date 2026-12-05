@@ -79,7 +79,7 @@ fn preview_rejects_extras_wrong_scalars_unknown_literals_and_non_timestamps() {
 
 #[test]
 fn additive_optional_entry_keeps_major_compatibility_and_frozen_list_answer() {
-    assert_eq!(API_VERSION, "1.11.0");
+    assert_eq!(API_VERSION, "1.12.0");
     for old in ["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0"] {
         assert!(versions_compatible(API_VERSION, old));
         assert!(versions_compatible(old, API_VERSION));

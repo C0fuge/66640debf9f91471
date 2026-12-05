@@ -281,6 +281,7 @@
         "chat.clear": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/ChatClearParams" }] },
         "auto_delete": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/ChoicesParams" }] },
         "group.slow_mode": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/ChoicesParams" }] },
+        "profile.edit": { "oneOf": [{ "type": "boolean" }, { "$ref": "profile_update.json#/$defs/ProfileUpdateCapabilityParams" }] },
         "group.create": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/GroupCreateParams" }] },
         "group.permissions": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/KeysParams" }] },
         "privacy": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/KeysParams" }] }

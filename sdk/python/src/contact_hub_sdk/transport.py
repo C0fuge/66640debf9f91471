@@ -216,6 +216,12 @@ class Connection:
             return
         try:
             text = line.decode("utf-8")
+            from .profile_update import profile_request_admission as own_profile_admission
+            own_profile = own_profile_admission(text)
+            if own_profile is not None and not own_profile[1]:
+                await self._respond(own_profile[0] if _valid_id(own_profile[0]) else None,
+                                    error=PluginError("invalid reviewed profile params", code="INVALID_PARAMS"))
+                return
             from .clear_history import profile_request_admission
             clear = profile_request_admission(text)
             if clear is not None and not clear[1]:
@@ -352,6 +358,14 @@ class Connection:
                     result = to_wire(normalized)
                 if profile and any(result["clear_history"][k] != v for k, v in ctx.raw_params["review"].items()):
                     raise DecodeError("clear_history", "original tuple mismatch")
+            if ctx.method in {"profile.get", "profile.update"}:
+                from .profile_update import normalize_result
+                from .wire import to_wire
+                normalized = normalize_result(result, profile=ctx.method == "profile.update" and "review" in ctx.raw_params,
+                                              final=ctx.method == "profile.update", read_id=ctx.id if ctx.method == "profile.get" else None,
+                                              review=ctx.raw_params.get("review") if ctx.method == "profile.update" else None)
+                if normalized is not result:
+                    result = to_wire(normalized)
             if ctx.method == "group.preview_join_by_link":
                 from .group_join import decode_json
                 from .types import GroupPreviewJoinByLinkResult

@@ -223,6 +223,11 @@ impl From<Entity> for Span {
     deny_unknown_fields
 )]
 pub(crate) enum Request {
+    ReadOwnProfileEdit {account_id:String},
+    ReviewOwnProfileUpdate {account_id:String,context:String,change:crate::pinned::OwnProfileChange},
+    UpdateOwnProfile {account_id:String,context:String},
+    OwnProfileUpdateStatus {attempt:String},
+    DiscardOwnProfileUpdate {account_id:String,context:String},
     ReviewClearHistory {thread:Thread},
     ClearHistory {thread:Thread,context:String},
     ClearHistoryStatus {attempt:String},
@@ -618,4 +623,25 @@ pub(crate) fn clear_sibling_scope(value:&Value)->Option<Option<String>> {
     if !sibling {return None;}
     let params=&value["params"];
     Some(params.get("accountId").or_else(||params.get("thread")?.get("accountId")).and_then(Value::as_str).map(str::to_owned))
+}
+
+
+pub(crate) fn own_profile_method(value:&Value)->bool {value.get("method").and_then(Value::as_str).is_some_and(own_profile_name)}
+fn own_profile_name(name:&str)->bool {matches!(name,"readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate")}
+fn own_profile_raw_present(raw:&str)->bool {
+    let Ok(fields)=serde_json::from_str::<ch_protocol::group_create::RawMembers<'_>>(raw) else {return false;};
+    fields.0.iter().any(|(key,value)|key=="method"&&serde_json::from_str::<String>(value.get()).is_ok_and(|name|own_profile_name(&name))||key=="request"&&own_profile_raw_present(value.get()))
+}
+pub(crate) fn parse_own_profile(raw:&str)->Result<Request> {
+    let value=raw_value(raw)?;
+    if raw.len()>128*1024||!own_profile_method(&value) {return Err(Failure::Invalid);}
+    serde_json::from_value(value).map_err(|_|Failure::Invalid)
+}
+pub(crate) fn valid_own_profile_transport_frame(raw:&str)->bool {
+    if !own_profile_raw_present(raw) {return true;}
+    if raw.len()>128*1024 {return false;}
+    let Ok(value)=raw_value(raw) else {return false;};
+    value.as_object().is_some_and(|object|object.len()==2&&object.contains_key("id")&&object.contains_key("request"))
+        &&value["id"].as_str().is_some_and(|id|!id.is_empty()&&id.len()<=128)
+        &&serde_json::to_string(&value["request"]).is_ok_and(|request|parse_own_profile(&request).is_ok())
 }

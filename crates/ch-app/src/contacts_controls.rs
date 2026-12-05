@@ -20,6 +20,7 @@ struct Scope {revoked:CancellationToken}
 #[derive(Clone)]
 pub(super) struct Original {owner:AccountStorageObservation,run:CancellationToken,caps:Arc<Capabilities>,self_id:Option<String>,scope:Arc<Scope>}
 impl Original {
+    pub(super) fn known_self(&self)->Option<&str> {self.self_id.as_deref()}
     pub(super) fn revocation(&self)->CancellationToken {self.scope.revoked.clone()}
     fn control(&self,core:&Core,stop:&CancellationToken)->Result<()> {
         if core.storage_failed() {return Err(Failure::StorageUnavailable);}
@@ -67,13 +68,14 @@ type UserKey=(String,String,String);
 /// Only bounded lease-free observations survive a request. Active guards are
 /// released by the actual job/callback, never by invalidation or a dropped caller.
 #[derive(Default)]
-pub(super) struct Registry {entries:BTreeMap<String,Proof>,scopes:BTreeMap<(String,String),Arc<Scope>>,users:BTreeSet<UserKey>,contact_entries:BTreeMap<String,contact_management::ContactProof>}
+pub(super) struct Registry {entries:BTreeMap<String,Proof>,scopes:BTreeMap<(String,String),Arc<Scope>>,users:BTreeSet<UserKey>,contact_entries:BTreeMap<String,contact_management::ContactProof>,own_contexts:BTreeMap<String,own_profile::Context>,own_scopes:BTreeMap<String,Arc<Scope>>,own_receipts:BTreeMap<String,own_profile::Receipt>}
 impl Registry {
-    pub(super) fn close(&mut self) {for scope in self.scopes.values() {scope.revoked.cancel();}self.entries.clear();self.contact_entries.clear();self.scopes.clear();}
-    fn prune(&mut self) {let now=Instant::now();self.prune_contacts(now);self.entries.retain(|_,proof|proof.expires>now&&!proof.original.owner.is_revoked()&&!proof.original.run.is_cancelled()&&!proof.original.scope.revoked.is_cancelled());self.scopes.retain(|_,scope|Arc::strong_count(scope)>1);}
+    pub(super) fn close(&mut self) {for scope in self.scopes.values() {scope.revoked.cancel();}self.entries.clear();self.contact_entries.clear();self.scopes.clear();self.close_own();}
+    fn prune(&mut self) {let now=Instant::now();self.prune_own();self.prune_contacts(now);self.entries.retain(|_,proof|proof.expires>now&&!proof.original.owner.is_revoked()&&!proof.original.run.is_cancelled()&&!proof.original.scope.revoked.is_cancelled());self.scopes.retain(|_,scope|Arc::strong_count(scope)>1);}
     fn scope(&mut self,owner:&AccountStorageObservation)->Arc<Scope> {self.prune();self.scopes.entry((owner.owner().plugin_id.clone(),owner.owner().account_id.clone())).or_insert_with(||Arc::new(Scope {revoked:CancellationToken::new()})).clone()}
-    fn issue(&mut self,proof:Proof)->Option<String> {self.prune();if self.entries.len()>=CONTEXTS {return None;}let token=token()?;if self.entries.contains_key(&token)||self.contact_entries.contains_key(&token) {return None;}self.entries.insert(token.clone(),proof);Some(token)}
+    fn issue(&mut self,proof:Proof)->Option<String> {self.prune();if self.context_count()>=CONTEXTS {return None;}let token=token()?;if self.context_token_used(&token) {return None;}self.entries.insert(token.clone(),proof);Some(token)}
     fn invalidate_account(&mut self,account:&str) {
+        self.invalidate_own(account);
         self.invalidate_contacts(account);
         for ((_,id),scope) in &self.scopes {if id==account {scope.revoked.cancel();}}
         self.entries.retain(|_,proof|proof.original.owner.owner().account_id!=account);self.scopes.retain(|(_,id),_|id!=account);
@@ -116,7 +118,7 @@ impl Job {
                 if proof.original.self_id.as_ref().is_none_or(|id|id==user) {return Err(Failure::Unsupported);}
                 if proof.blocked(user).is_none_or(|old|old==*blocked) {return Err(Failure::Conflict);}
                 let params=serde_json::to_value(BlockedSetParams {account_id:account.clone(),user_id:user.clone(),blocked:*blocked}).map_err(|_|Failure::Invalid)?;proof.original.require("blocked.set",&params)?;
-                let key=(proof.original.owner.owner().plugin_id.clone(),account.clone(),user.clone());if !registry.users.insert(key.clone()) {return Err(Failure::Conflict);}
+                let key=(proof.original.owner.owner().plugin_id.clone(),account.clone(),user.clone());if registry.users.iter().any(|(_,id,_)|id==account)||!registry.users.insert(key.clone()) {return Err(Failure::Conflict);}
                 self.guard=Some(Arc::new(UserGuard {registry:service.user_controls.clone(),key}));
                 // The admitted worker uses original controls, not the revoked
                 // issued epoch. All old reads/proofs in this account are dead.
@@ -241,3 +243,6 @@ pub(in crate::pinned) mod contact_management;
 
 #[path="bot_reads.rs"]
 pub(in crate::pinned) mod bot_reads;
+
+#[path="own_profile.rs"]
+pub(in crate::pinned) mod own_profile;
