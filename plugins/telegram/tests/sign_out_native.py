@@ -82,13 +82,20 @@ class Harness(ClearHarness):
             client.connect=AsyncMock(return_value=True)  # No external socket.
             h.client=client
             return client
-        h.plugin.factory=factory
-        h.plugin.accounts.clear()
-        h.plugin.init_params=replace(h.plugin.init_params,api_version='1.16.0',plugin_dir=str(Path(__file__).resolve().parents[1]))
-        h.plugin.core_api_version=(1,16,0);h.plugin._initialized=False
+        init=replace(h.plugin.init_params,api_version='1.16.0',plugin_dir=str(Path(__file__).resolve().parents[1]))
+        # The inherited purpose fixtures dispatch directly on a hand-built
+        # Connection. Startup also emits acked sync events, so it must run the
+        # original SDK serve setup: its bounded ack window, original connection,
+        # and initialization-installed boundary composition all belong together.
+        h.plugin=type(h.plugin)(factory=factory)
+        h.reader=asyncio.StreamReader()
         h.waiters[6]=asyncio.Event()
-        await h.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':6,'method':'initialize','params':to_wire(h.plugin.init_params)}))
+        h.serve_task=h.spawn(h.plugin.serve(h.reader,h.write))
+        h.reader.feed_data(encode_frame({'jsonrpc':'2.0','id':6,'method':'initialize','params':to_wire(init)}))
         initialized=await h.wait(6)
+        h.conn=h.plugin._conn
+        assert h.conn is not None and h.plugin._ack_sem is not None and not h.serve_task.done()
+        assert h.plugin._sign_out_boundary.conn is h.conn and h.plugin._sign_out_boundary.live()
         assert initialized['result']['api_version']=='1.16.0',initialized
         assert initialized['result']['capabilities']['sign_out']==own.CAPABILITY,initialized
         h.waiters[8]=asyncio.Event();h.startup_exceptions=[]
@@ -113,7 +120,7 @@ class Harness(ClearHarness):
             return startup_trace
         previous_trace=sys.gettrace();sys.settrace(startup_trace)
         try:
-            await h.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':8,'method':'account.start','params':{
+            h.reader.feed_data(encode_frame({'jsonrpc':'2.0','id':8,'method':'account.start','params':{
                 'account_id':'a','settings':h.settings,'secrets':h.runtime,'state_dir':str(h.state),
                 'cache_dir':str(Path(h.temporary.name)/'cache'),'ghost':False,
                 'auto_download':{'photos':False,'videos_max_bytes':0,'files_max_bytes':0,'voice':False}}}))
@@ -128,6 +135,12 @@ class Harness(ClearHarness):
             sys.settrace(previous_trace)
         assert h.account.data['sign_out_session_owner'] is not None
         assert h.account.data['sign_out_supervisor_waiting'] is True
+        synced=[frame for frame in h.frames if frame.get('method')=='conversations.synced']
+        assert len(synced)==1 and set(synced[0])=={'jsonrpc','id','method','params'}
+        assert synced[0]['params']=={'account_id':'a','chat_ids':[]}
+        assert type(synced[0]['id']) is str and synced[0]['id'].startswith('p-')
+        assert synced[0]['id'] not in h.conn._pending
+        assert h.plugin._loop is asyncio.get_running_loop() and not h.serve_task.done()
         h.native.calls.clear();h.native.raw_requests.clear();h.review_tuple=None
         return h
     async def write(self,data):
@@ -142,10 +155,10 @@ class Harness(ClearHarness):
                 assert not (self.state/'telegram.session').exists()
                 if self.callback_gate is not None:await self.callback_gate.wait()
                 if self.callback_error is not None:
-                    await self.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32009,'message':'Synthetic cleanup refusal','data':{'code':'UNAVAILABLE'}}}));return
+                    self.reader.feed_data(encode_frame({'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32009,'message':'Synthetic cleanup refusal','data':{'code':'UNAVAILABLE'}}}));return
                 del self.secrets[params['key']]
             if 'id' in msg:
-                await self.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':msg['id'],'result':{}}))
+                self.reader.feed_data(encode_frame({'jsonrpc':'2.0','id':msg['id'],'result':{}}))
             return
         rid=msg.get('id')
         if rid==getattr(self,'final_id',None):
@@ -173,5 +186,8 @@ class Harness(ClearHarness):
             for task in tuple(self.account._tasks):
                 if not task.done():task.cancel()
             await asyncio.gather(*self.account._tasks,return_exceptions=True)
+        self.reader.feed_eof()
+        await self.serve_task
+        assert self.conn.closed and not self.plugin.accounts
         await super().close()
         self.temporary.cleanup()

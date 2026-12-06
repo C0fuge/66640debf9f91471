@@ -46,6 +46,28 @@ fn suspension_error(_stage: &'static str, error: RuntimeError) -> RuntimeError {
 fn suspension_refusal(stage: &'static str) -> RuntimeError {
     suspension_error(stage, unavailable())
 }
+#[cfg(any(test, feature = "test-diagnostics"))]
+fn diagnose_owner_row(stage: &'static str, current: &AccountRow, expected: &AccountRow) {
+    // Field names only: never format the row, settings, labels or user/account IDs.
+    let fields = [
+        ("account_id", current.account_id != expected.account_id),
+        ("plugin_id", current.plugin_id != expected.plugin_id),
+        ("label", current.label != expected.label),
+        ("position", current.position != expected.position),
+        ("enabled", current.enabled != expected.enabled),
+        ("settings", current.settings != expected.settings),
+        ("state", current.state != expected.state),
+        ("state_detail", current.state_detail != expected.state_detail),
+        ("reconnecting", current.reconnecting != expected.reconnecting),
+        ("state_at", current.state_at != expected.state_at),
+        ("me_user_id", current.me_user_id != expected.me_user_id),
+        ("created_at", current.created_at != expected.created_at),
+        ("updated_at", current.updated_at != expected.updated_at),
+    ];
+    let changed = fields.into_iter().filter_map(|(name, differs)| differs.then_some(name))
+        .collect::<Vec<_>>();
+    eprintln!("original sign-out owner row differs: stage={stage} fields={changed:?}");
+}
 impl AccountSignOutContinuation {
     /// Whether this original retiring interval still owns the same namespace.
     /// Deliberate durable false/auth_required transitions do not revoke themselves.
@@ -195,11 +217,15 @@ impl Accounts {
             let row = ch_db::get_account(db.conn(), &observed.owner.account_id)
                 .map_err(|error| suspension_error("owner_row_read", error.into()))?
                 .ok_or_else(|| suspension_refusal("owner_row_missing"))?;
-            if row != observed.owner
-                || !storage::exclusive(db.conn(), self.0.host.config(), &row, &observed.root)
+            if row != observed.owner {
+                #[cfg(any(test, feature = "test-diagnostics"))]
+                diagnose_owner_row("owner_row", &row, &observed.owner);
+                return Err(suspension_refusal("owner_row"));
+            }
+            if !storage::exclusive(db.conn(), self.0.host.config(), &row, &observed.root)
                     .map_err(|error| suspension_error("storage_exclusive", error))?
             {
-                return Err(suspension_refusal("owner_row_or_exclusive"));
+                return Err(suspension_refusal("namespace_exclusive"));
             }
             self.0
                 .logical_owners
@@ -269,6 +295,8 @@ impl Accounts {
                 .map_err(|error| suspension_error("worker_row_read", error.into()))?
                 .ok_or_else(|| suspension_refusal("worker_row_missing"))?;
             if row != original.observed.owner || !row.enabled {
+                #[cfg(any(test, feature = "test-diagnostics"))]
+                diagnose_owner_row("worker_row_current", &row, &original.observed.owner);
                 return Err(suspension_refusal("worker_row_current"));
             }
             original.observed.check(&tx).map_err(|error| suspension_error("worker_storage_observation", error))?;

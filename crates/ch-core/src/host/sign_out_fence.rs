@@ -145,9 +145,27 @@ impl Lanes {
                         .is_some_and(|v| v.strong_count() != 0)
             })
         {
+            #[cfg(any(test, feature = "test-diagnostics"))]
+            {
+                // Fixed reasons only; no plugin/account names or owner contents.
+                let reason = if state.stopped {
+                    "stopped"
+                } else if state.entries.get(&(plugin.to_owned(), String::new()))
+                    .is_some_and(|entry| entry.active != 0)
+                {
+                    "unresolved_work"
+                } else if state.entries.get(&key).is_some_and(|entry| entry.active != 0) {
+                    "account_work"
+                } else {
+                    "account_retirement"
+                };
+                eprintln!("original sign-out retirement refused: reason={reason}");
+            }
             return Err(unavailable());
         }
         if state.entries.len() >= 4096 && !state.entries.contains_key(&key) {
+            #[cfg(any(test, feature = "test-diagnostics"))]
+            eprintln!("original sign-out retirement refused: reason=capacity");
             return Err(unavailable());
         }
         let original = Arc::new(RetirementInner {
