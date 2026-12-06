@@ -2,6 +2,8 @@
 mod bridge;
 #[cfg(test)]
 mod development_transport;
+#[cfg(test)]
+mod pinned_admission_assertions;
 mod startup;
 mod actions;
 mod polls;

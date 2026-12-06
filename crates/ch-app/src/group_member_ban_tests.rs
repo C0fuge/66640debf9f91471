@@ -1,6 +1,5 @@
 //! Actual synthetic process/Host requests in isolated storage; run in cloud only.
-#[path = "pinned_admission_assertions.rs"]
-mod admission_notices;
+use crate::pinned_admission_assertions as admission_notices;
 use super::*;
 use crate::wire::Request;
 use ch_core::{
