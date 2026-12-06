@@ -169,8 +169,8 @@ impl Fixture {
                 let receipt = self.status(&pending["attempt"]).await;
                 assert_eq!(
                     receipt["status"], "pending",
-                    "{stage}: receipt settled before original final publication: {receipt}; finals={}; slots={}",
-                    self.count("account.sign_out"), self.app.chat_flags.slots.available_permits()
+                    "{stage}: receipt settled before original final publication: {receipt}; {}",
+                    self.final_diagnostic(pending).await
                 );
                 tokio::task::yield_now().await;
             }
@@ -178,9 +178,32 @@ impl Fixture {
         .await;
         assert!(
             observed.is_ok(),
-            "{stage}: original final publication checkpoint; expected={expected}; finals={}; slots={}",
-            self.count("account.sign_out"), self.app.chat_flags.slots.available_permits()
+            "{stage}: original final publication checkpoint; expected={expected}; {}",
+            self.final_diagnostic(pending).await
         );
+    }
+    async fn final_diagnostic(&self, pending: &Value) -> String {
+        // Read-only isolated evidence, never sent through a renderer response.
+        let private = {
+            let state = self.app.chat_flags.state();
+            state.account_sign_out_receipts.get(pending["attempt"].as_str().unwrap())
+                .map(|r| (r.diagnostic.clone(), r.watch.diagnostic()))
+        };
+        let account = pending["accountId"].as_str().unwrap();
+        let row = self.app.core.accounts().get(account).await.unwrap();
+        let host = self.app.core.host().account("fixture", account);
+        let run = self.app.core.host().running_account_token("fixture", account);
+        format!(
+            "phase/watch={private:?}; finals={}; slots={}; row_present={} row_enabled={:?} row_connected={} row_original_self={}; host_present={} host_running={} host_connected={} host_original_self={}; run_present={} run_cancelled={:?}",
+            self.count("account.sign_out"), self.app.chat_flags.slots.available_permits(),
+            row.is_some(), row.as_ref().map(|r| r.enabled),
+            row.as_ref().is_some_and(|r| r.state == "connected"),
+            row.as_ref().is_some_and(|r| r.me_user_id.as_deref() == Some("1")),
+            host.is_some(), host.as_ref().is_some_and(|h| matches!(h.phase, ch_core::host::AccountPhase::Running)),
+            host.as_ref().is_some_and(|h| matches!(h.state, ch_protocol::events::AccountState::Connected)),
+            host.as_ref().is_some_and(|h| h.me.as_ref().is_some_and(|u| u.id == "1")),
+            run.is_some(), run.as_ref().map(CancellationToken::is_cancelled)
+        )
     }
     fn trace(&self) -> Vec<Value> {
         fs::read_to_string(self.app.core.data_dir().join("events.jsonl"))
@@ -310,7 +333,7 @@ async fn original_sign_out_baseline_requires_durable_suspend_callbacks_authentic
     assert_eq!(view["userLabel"], "Synthetic self");
     assert!(opaque(view["context"].as_str().unwrap()));
     let pending = f.final_for(&view).await;
-    until(|| f.count("account.sign_out") == 1).await;
+    f.final_published(&pending, 1, "baseline original final").await;
     assert!(
         !f.app
             .core
@@ -323,7 +346,7 @@ async fn original_sign_out_baseline_requires_durable_suspend_callbacks_authentic
     );
     assert_eq!(f.status(&pending["attempt"]).await["status"], "pending");
     f.control("account.sign_out", "complete").await;
-    until(|| f.count("account.stop") == 1).await;
+    until_stage("baseline controlled stop publication", || f.count("account.stop") == 1).await;
     assert_eq!(
         f.status(&pending["attempt"]).await["status"],
         "pending",
@@ -359,7 +382,7 @@ async fn original_sign_out_baseline_requires_durable_suspend_callbacks_authentic
         f.settled(&pending["attempt"]).await["status"],
         "acknowledged"
     );
-    until(|| f.app.chat_flags.slots.available_permits() == 4).await;
+    until_stage("baseline final allocation release", || f.app.chat_flags.slots.available_permits() == 4).await;
     assert_eq!(f.count("account.sign_out"), 1);
     assert_eq!(f.count("account.preview_sign_out"), 1);
     assert_eq!(f.count("account.stop"), 1);
@@ -383,7 +406,7 @@ async fn empty_and_known_runtime_subsets_use_only_original_actual_callbacks() {
         let f = Fixture::keys("valid", &keys).await;
         let view = f.review().await;
         let pending = f.final_for(&view).await;
-        until(|| f.count("account.sign_out") == 1).await;
+        f.final_published(&pending, 1, &format!("runtime subset {keys:?}")).await;
         f.control("account.sign_out", "complete").await;
         assert_eq!(
             f.settled(&pending["attempt"]).await["status"],
@@ -1151,7 +1174,7 @@ async fn socket_caller_loss_keeps_original_actual_until_native_drain_and_never_a
     )
     .await;
     assert_eq!(read["value"]["canSignOut"], true);
-    until(|| f.app.chat_flags.slots.available_permits() == 4).await;
+    until_stage("socket caller-loss allocation release", || f.app.chat_flags.slots.available_permits() == 4).await;
     let pending = socket_call(
         &mut ws,
         "final",
@@ -1160,7 +1183,7 @@ async fn socket_caller_loss_keeps_original_actual_until_native_drain_and_never_a
     )
     .await;
     assert_eq!(pending["value"]["status"], "pending");
-    until(|| f.count("account.sign_out") == 1).await;
+    f.final_published(&pending["value"], 1, "socket caller-loss original final").await;
     ws.close(None).await.unwrap();
     server.await.unwrap();
     operations.drain().await;
@@ -1174,7 +1197,7 @@ async fn socket_caller_loss_keeps_original_actual_until_native_drain_and_never_a
         "cancelled caller cannot release original actual work"
     );
     f.control("account.sign_out", "complete").await;
-    until(|| f.app.chat_flags.slots.available_permits() == 4).await;
+    until_stage("socket caller-loss allocation release", || f.app.chat_flags.slots.available_permits() == 4).await;
     assert_eq!(
         f.status(&pending["value"]["attempt"]).await["status"],
         "unknown"
@@ -1275,7 +1298,7 @@ async fn expired_pending_receipt_never_extends_or_adopts_late_combined_ack_but_o
     let f = Fixture::new("valid").await;
     let view = f.review().await;
     let pending = f.final_for(&view).await;
-    until(|| f.count("account.sign_out") == 1).await;
+    f.final_published(&pending, 1, "expiring receipt original final").await;
     {
         let mut s = f.app.chat_flags.state();
         s.account_sign_out_receipts
@@ -1288,7 +1311,7 @@ async fn expired_pending_receipt_never_extends_or_adopts_late_combined_ack_but_o
     assert_eq!(f.settled(&pending["attempt"]).await["status"], "unknown");
     assert_eq!(f.app.chat_flags.slots.available_permits(), 3);
     f.control("account.sign_out", "complete").await;
-    until(|| f.app.chat_flags.slots.available_permits() == 4).await;
+    until_stage("expired receipt final allocation release", || f.app.chat_flags.slots.available_permits() == 4).await;
     assert_eq!(f.status(&pending["attempt"]).await["status"], "unknown");
     assert_eq!(f.count("account.sign_out"), 1);
     f.app.shutdown().await;
@@ -1461,7 +1484,7 @@ async fn direct_pure_old_profile_cleanup_and_status_keep_original_new_review_and
             .contains_key(view["context"].as_str().unwrap())
     );
     let pending = f.final_for(&view).await;
-    until(|| f.count("account.sign_out") == 1).await;
+    f.final_published(&pending, 1, "pure profile control original final").await;
     one_final_admission(&mut events, "owner");
     let before = f.trace().len();
     let _ = f.app.pinned.own_profile_update_status("d".repeat(32));

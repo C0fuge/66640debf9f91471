@@ -40,6 +40,10 @@ def test_original_start_self_logout_close_exact_cleanup_and_auth_required_before
         assert len(h.native.logouts)==1 and bytes(h.native.logouts[0])==bytes.fromhex('19ba723e')
         assert not main.exists() and not h.secrets and h.settings==before
         assert h.client.session._conn is None and h.sender._user_connected is False
+        assert h.sender._disconnected is h.original_disconnected
+        assert h.original_disconnected.done() and not h.original_disconnected.cancelled()
+        assert h.original_disconnected.result() is None
+        assert all(task.done() for task in h.transport_tasks)
         assert [p['key'] for p in h.callbacks]==['api_hash']
         status=[i for i,f in enumerate(h.frames) if f.get('method')=='status' and f.get('params',{}).get('state')=='auth_required']
         final=[i for i,f in enumerate(h.frames) if f.get('id')==h.final_id and 'result' in f]

@@ -52,7 +52,11 @@ class Harness(ClearHarness):
         # Original sender loops/queue/receive path stay real; only the network
         # endpoint is the inherited synthetic queue connection.
         h.sender._reconnect_task=None
-        h.sender._disconnected=asyncio.get_running_loop().create_future()
+        # CreationHarness already owns the pending Telethon disconnect future.
+        # Its getter-only property must keep that same future and callback.
+        h.original_disconnected=h.sender._disconnected
+        assert h.original_disconnected.get_loop() is asyncio.get_running_loop()
+        assert not h.original_disconnected.done()
         for name in ('info','error','exception','warning'):
             setattr(h.sender._log,name,lambda *args,**kwargs:None)
         def factory(path,*config):

@@ -23,6 +23,17 @@ impl Watch {
             && !self.cancel.is_cancelled()
             && self.extra.iter().all(|token| !token.is_cancelled())
     }
+    #[cfg(test)]
+    fn diagnostic(&self) -> String {
+        format!(
+            "unexpired={} caller_cancelled={} admission_cancelled={} extra_cancelled={}/{}",
+            Instant::now() < self.expires,
+            self.caller.is_cancelled(),
+            self.cancel.is_cancelled(),
+            self.extra.iter().filter(|token| token.is_cancelled()).count(),
+            self.extra.len()
+        )
+    }
 }
 pub(super) struct Proof {
     storage: AccountStorageObservation,
@@ -48,6 +59,21 @@ pub(super) struct Receipt {
     status: Status,
     _label: String,
     _user: ch_protocol::sign_out::SignOutSelf,
+    // Isolated Actions evidence only; never included in the renderer receipt.
+    #[cfg(test)]
+    diagnostic: String,
+}
+#[cfg(test)]
+impl Receipt {
+    fn diagnose(&mut self, phase: &'static str, detail: &str) {
+        self.diagnostic = format!("{phase}: {}", detail.chars().take(2048).collect::<String>());
+    }
+}
+#[cfg(test)]
+fn diagnose(service: &Service, attempt: &str, phase: &'static str, detail: &str) {
+    if let Some(receipt) = service.state().account_sign_out_receipts.get_mut(attempt) {
+        receipt.diagnose(phase, detail);
+    }
 }
 struct Actual {
     _account: Arc<AccountGuard>,
@@ -163,6 +189,8 @@ impl State {
         for (id, r) in &mut self.account_sign_out_receipts {
             if Some(id.as_str()) != keep && matches(&r.watch.account) && r.status == Status::Pending
             {
+                #[cfg(test)]
+                r.diagnose("external_app_admission", &r.watch.diagnostic());
                 r.watch.cancel.cancel();
                 r.status = Status::Unknown;
             }
@@ -185,6 +213,8 @@ impl State {
         });
         for r in self.account_sign_out_receipts.values_mut() {
             if r.status == Status::Pending && !r.watch.live() {
+                #[cfg(test)]
+                r.diagnose("pending_watch_expired_or_revoked", &r.watch.diagnostic());
                 r.watch.cancel.cancel();
                 r.status = Status::Unknown;
             }
@@ -579,6 +609,8 @@ impl App {
                 status: Status::Pending,
                 _label: proof.label.clone(),
                 _user: proof.user.clone(),
+                #[cfg(test)]
+                diagnostic: "reserved".into(),
             };
             // The consumed final retires this exact run itself. Read-only run
             // revocation tokens cannot veto that planned own transition. The
@@ -609,9 +641,13 @@ impl App {
             .review_original_account_sign_out(proof.review)
         {
             Ok(update) => update,
-            Err(_) => {
+            Err(error) => {
+                #[cfg(not(test))]
+                let _ = error;
                 let mut state = svc.state();
                 if let Some(r) = state.account_sign_out_receipts.get_mut(&attempt) {
+                    #[cfg(test)]
+                    r.diagnose("review_consume", &format!("{error:?}"));
                     r.status = Status::Unknown;
                     r.watch.cancel.cancel();
                 }
@@ -628,6 +664,8 @@ impl App {
             svc.start_invite_cleaner(&mut state, &self.core);
             if state.closed {
                 if let Some(r) = state.account_sign_out_receipts.get_mut(&attempt) {
+                    #[cfg(test)]
+                    r.diagnose("service_closed_before_spawn", "closed=true");
                     r.status = Status::Unknown;
                     r.watch.cancel.cancel();
                 }
@@ -636,6 +674,10 @@ impl App {
             let handle = tokio::spawn(async move {
                 let result = AssertUnwindSafe(async {
                     if !work_watch.live() || !update.is_current() {
+                        #[cfg(test)]
+                        diagnose(&service, &work_id, "worker_original_precheck", &format!(
+                            "{} update_current={}", work_watch.diagnostic(), update.is_current()
+                        ));
                         return Err(Failure::Conflict);
                     }
                     // Accounts owns the exclusive original storage/lifecycle
@@ -653,7 +695,13 @@ impl App {
                         .accounts()
                         .suspend_original_sign_out(&update, actual.clone())
                         .await
-                        .map_err(|_| Failure::OutcomeUnknown)?;
+                        .map_err(|error| {
+                            #[cfg(test)]
+                            diagnose(&service, &work_id, "suspend_original_sign_out", &format!("{error:?}; {}", work_watch.diagnostic()));
+                            #[cfg(not(test))]
+                            let _ = error;
+                            Failure::OutcomeUnknown
+                        })?;
                     let ack = core
                         .host()
                         .sign_out_original_account(
@@ -663,8 +711,16 @@ impl App {
                             actual.clone(),
                         )
                         .await
-                        .map_err(|_| Failure::OutcomeUnknown)?;
+                        .map_err(|error| {
+                            #[cfg(test)]
+                            diagnose(&service, &work_id, "host_original_final", &format!("{error:?}; {}", work_watch.diagnostic()));
+                            #[cfg(not(test))]
+                            let _ = error;
+                            Failure::OutcomeUnknown
+                        })?;
                     if !work_watch.live() || !ack.is_current() {
+                        #[cfg(test)]
+                        diagnose(&service, &work_id, "received_ack_not_adoptable", &format!("{} ack_current={}", work_watch.diagnostic(), ack.is_current()));
                         return Err(Failure::OutcomeUnknown);
                     }
                     // Retain original actual allocation until final original ACK
@@ -685,7 +741,11 @@ impl App {
                 })
                 .catch_unwind()
                 .await
-                .unwrap_or(Err(Failure::Internal));
+                .unwrap_or_else(|_| {
+                    #[cfg(test)]
+                    diagnose(&service, &work_id, "worker_panicked", "no panic payload retained");
+                    Err(Failure::Internal)
+                });
                 let mut state = service.state();
                 if result.is_err()
                     && let Some(r) = state.account_sign_out_receipts.get_mut(&work_id)

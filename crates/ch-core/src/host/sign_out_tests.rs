@@ -243,7 +243,7 @@ async fn original_durable_suspend_runtime_subset_source_auth_and_stop_are_all_re
         );
         assert!(matches!(
             f.core.accounts().remove("owner").await,
-            Err(RuntimeError::Host(_))
+            Err(RuntimeError::SourceInUse)
         ));
         // A genuine external remove vetoes the original retirement. It cannot
         // delete the row/root or turn this receipt into success on later stop.
@@ -1146,7 +1146,7 @@ async fn controlled_stop_writer_retains_original_retirement_after_ack_or_result_
         );
         assert!(matches!(
             f.core.accounts().remove("owner").await,
-            Err(RuntimeError::Host(_))
+            Err(RuntimeError::SourceInUse)
         ));
         assert!(f.core.accounts().get("owner").await.unwrap().is_some());
         assert_eq!(f.count("account.stop"), 1);

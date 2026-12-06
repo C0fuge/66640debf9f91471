@@ -36,6 +36,16 @@ impl Drop for Original {
 fn unavailable() -> RuntimeError {
     RuntimeError::SourceInUse
 }
+// Fixed stage names only, through the existing downstream test diagnostic feature.
+// Never include account IDs, paths, request tuples, payloads or error Display/Debug.
+fn suspension_error(_stage: &'static str, error: RuntimeError) -> RuntimeError {
+    #[cfg(any(test, feature = "test-diagnostics"))]
+    eprintln!("original sign-out suspension refused: stage={_stage}");
+    error
+}
+fn suspension_refusal(stage: &'static str) -> RuntimeError {
+    suspension_error(stage, unavailable())
+}
 impl AccountSignOutContinuation {
     /// Whether this original retiring interval still owns the same namespace.
     /// Deliberate durable false/auth_required transitions do not revoke themselves.
@@ -163,42 +173,44 @@ impl Accounts {
         actual: Arc<dyn Send + Sync>,
     ) -> Result<AccountSignOutContinuation> {
         if !update.is_current() {
-            return Err(unavailable());
+            return Err(suspension_refusal("update_current"));
         }
         let suspension_check = update.suspension_check();
         let observed = update.origin().storage().clone();
         if !self.owns_storage_observation(&observed) || !observed.owner.enabled {
-            return Err(unavailable());
+            return Err(suspension_refusal("storage_owner"));
         }
         let lifecycle = self
             .lock_for(&observed.owner.account_id)
             .try_lock_owned()
-            .map_err(|_| unavailable())?;
+            .map_err(|_| suspension_refusal("lifecycle_lock"))?;
         let retiring = self
             .0
             .host
             .retire_original_account(&observed.owner.plugin_id, &observed.owner.account_id)
-            .map_err(|_| unavailable())?;
+            .map_err(|_| suspension_refusal("host_retirement"))?;
         let logical = {
             let db = self.0.db.lock().unwrap_or_else(PoisonError::into_inner);
-            observed.check(db.conn())?;
-            let row = ch_db::get_account(db.conn(), &observed.owner.account_id)?
-                .ok_or_else(unavailable)?;
+            observed.check(db.conn()).map_err(|error| suspension_error("storage_observation", error))?;
+            let row = ch_db::get_account(db.conn(), &observed.owner.account_id)
+                .map_err(|error| suspension_error("owner_row_read", error.into()))?
+                .ok_or_else(|| suspension_refusal("owner_row_missing"))?;
             if row != observed.owner
-                || !storage::exclusive(db.conn(), self.0.host.config(), &row, &observed.root)?
+                || !storage::exclusive(db.conn(), self.0.host.config(), &row, &observed.root)
+                    .map_err(|error| suspension_error("storage_exclusive", error))?
             {
-                return Err(unavailable());
+                return Err(suspension_refusal("owner_row_or_exclusive"));
             }
             self.0
                 .logical_owners
                 .capture(&row)
-                .ok_or_else(unavailable)?
+                .ok_or_else(|| suspension_refusal("logical_owner_capture"))?
         };
         let metadata = self
             .0
             .logical_owners
             .retire_metadata(&logical)
-            .map_err(|_| unavailable())?;
+            .map_err(|_| suspension_refusal("metadata_retirement"))?;
         {
             let count = observed
                 .gate
@@ -206,14 +218,14 @@ impl Accounts {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             if *count != 0 || observed.gate.retiring.swap(true, Ordering::AcqRel) {
-                return Err(unavailable());
+                return Err(suspension_refusal("original_work_or_storage_retiring"));
             }
         }
         let storage = match observed.gate.drain.clone().try_write_owned() {
             Ok(guard) => guard,
             Err(_) => {
                 observed.gate.retiring.store(false, Ordering::Release);
-                return Err(unavailable());
+                return Err(suspension_refusal("storage_writer"));
             }
         };
         let reservation = retiring.retain_owned();
@@ -234,7 +246,7 @@ impl Accounts {
             }),
         };
         let original = continuation.inner.clone();
-        let jobs = self.0.owner_jobs.clone().ok_or_else(unavailable)?;
+        let jobs = self.0.owner_jobs.clone().ok_or_else(|| suspension_refusal("owner_job_domain"))?;
         let stopped = CancellationToken::new();
         jobs.run_wait_until(&stopped, move || {
             if !suspension_check()
@@ -244,7 +256,7 @@ impl Accounts {
                     .accounts
                     .owns_storage_observation(&original.observed)
             {
-                return Err(unavailable());
+                return Err(suspension_refusal("worker_original_current"));
             }
             let db = original
                 .accounts
@@ -252,22 +264,23 @@ impl Accounts {
                 .db
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            let tx = db.transaction()?;
-            let row =
-                ch_db::get_account(&tx, original.logical.account_id())?.ok_or_else(unavailable)?;
+            let tx = db.transaction().map_err(|error| suspension_error("worker_transaction", error.into()))?;
+            let row = ch_db::get_account(&tx, original.logical.account_id())
+                .map_err(|error| suspension_error("worker_row_read", error.into()))?
+                .ok_or_else(|| suspension_refusal("worker_row_missing"))?;
             if row != original.observed.owner || !row.enabled {
-                return Err(unavailable());
+                return Err(suspension_refusal("worker_row_current"));
             }
-            original.observed.check(&tx)?;
+            original.observed.check(&tx).map_err(|error| suspension_error("worker_storage_observation", error))?;
             ch_db::update_account_meta(
                 &tx,
                 &row.account_id,
                 row.label.as_deref(),
                 row.position,
                 false,
-            )?;
+            ).map_err(|error| suspension_error("worker_disable_row", error.into()))?;
             if !suspension_check() || !original.retiring.current() || !original.metadata.current() {
-                return Err(unavailable());
+                return Err(suspension_refusal("worker_before_publication"));
             }
             // Clear only the replay wish before an uncertain commit can escape.
             // This preserves the same original run and does not send account.stop.
@@ -275,8 +288,10 @@ impl Accounts {
                 .accounts
                 .0
                 .host
-                .suspend_original_run(&original.observed)?;
-            tx.commit().map_err(ch_db::Error::from)?;
+                .suspend_original_run(&original.observed)
+                .map_err(|error| suspension_error("host_suspend_run", error.into()))?;
+            tx.commit().map_err(ch_db::Error::from)
+                .map_err(|error| suspension_error("worker_commit", error.into()))?;
             original.durable.store(true, Ordering::Release);
             original
                 .accounts
@@ -289,9 +304,9 @@ impl Accounts {
             Ok(())
         })
         .await
-        .map_err(|_| unavailable())??;
+        .map_err(|_| suspension_refusal("worker_join"))??;
         if !continuation.current() {
-            return Err(unavailable());
+            return Err(suspension_refusal("continuation_current"));
         }
         Ok(continuation)
     }
