@@ -236,7 +236,7 @@ async fn actual_outgoing_cleanup_uses_original_syntax_support_and_single_snapsho
             shared.init.set(init(api)).unwrap();
         }
         let result = Host(shared)
-            .request::<_, ch_protocol::methods::Empty>("secrets.delete", &payload)
+            .request::<_, ch_protocol::Empty>("secrets.delete", &payload)
             .await;
         assert!(result.is_err());
         assert!(rx.try_recv().is_err());
@@ -266,7 +266,7 @@ async fn actual_outgoing_cleanup_uses_original_syntax_support_and_single_snapsho
     };
     let host = Host(shared.clone());
     let pending = tokio::spawn(async move {
-        host.request::<_, ch_protocol::methods::Empty>("secrets.delete", &original)
+        host.request::<_, ch_protocol::Empty>("secrets.delete", &original)
             .await
     });
     let sent = frame(&mut rx).await;
@@ -290,7 +290,7 @@ async fn outgoing_invalid_cleanup_refuses_without_rpc_and_legacy_callback_stays_
         json!({"account_id":"a","key":"foreign","sign_out":{"proof_id":"a".repeat(64),"read_id":41,"final_id":42}}),
     ] {
         assert!(
-            host.request::<_, ch_protocol::methods::Empty>("secrets.delete", &bad)
+            host.request::<_, ch_protocol::Empty>("secrets.delete", &bad)
                 .await
                 .is_err()
         );
@@ -299,7 +299,7 @@ async fn outgoing_invalid_cleanup_refuses_without_rpc_and_legacy_callback_stays_
     let mut invalid:ch_protocol::sign_out::SignOutSecretsDeleteParams=serde_json::from_value(json!({"account_id":"a","key":"api_hash","sign_out":{"proof_id":"a".repeat(64),"read_id":41,"final_id":42}})).unwrap();
     invalid.sign_out.final_id = 0;
     assert!(
-        host.request::<_, ch_protocol::methods::Empty>("secrets.delete", &invalid)
+        host.request::<_, ch_protocol::Empty>("secrets.delete", &invalid)
             .await
             .is_err()
     );
@@ -307,7 +307,7 @@ async fn outgoing_invalid_cleanup_refuses_without_rpc_and_legacy_callback_stays_
     let legacy = Host(shared.clone());
     let pending = tokio::spawn(async move {
         legacy
-            .request::<_, ch_protocol::methods::Empty>(
+            .request::<_, ch_protocol::Empty>(
                 "secrets.delete",
                 &json!({"account_id":"a","key":"future-key","extra":true}),
             )

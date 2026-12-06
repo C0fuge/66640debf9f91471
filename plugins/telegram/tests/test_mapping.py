@@ -1,7 +1,7 @@
 import asyncio
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from contact_hub_sdk import errors as rpc
@@ -62,6 +62,7 @@ def test_threads_entities_and_sparse_updates():
 def test_live_updates_and_partial_payloads():
     async def exercise():
         account = AsyncMock()
+        account.data = {}
         attached = []
         client = SimpleNamespace(add_event_handler=lambda handler, event: attached.append((handler, type(event))))
         bind_updates(account, client)
@@ -82,6 +83,39 @@ def test_live_updates_and_partial_payloads():
         assert account.draft_changed.await_args.args[1].text == ""
         await raw_update(account, tl.UpdateDraftMessage(tl.PeerChannel(8), tl.DraftMessage("ok", NOW), top_msg_id=18))
         assert account.draft_changed.await_args.kwargs == {"topic_id": "18"}
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("event_type", [events.NewMessage, events.MessageEdited])
+@pytest.mark.parametrize("retiring", [False, True])
+def test_bound_message_updates_ingest_only_while_account_active(event_type, retiring):
+    async def exercise():
+        account = AsyncMock()
+        marker = object()
+        account.data = {"sign_out_retiring": marker} if retiring else {}
+        attached = []
+        client = Mock()
+        client.add_event_handler.side_effect = lambda handler, event: attached.append((handler, type(event)))
+        bind_updates(account, client)
+        handlers = {event: handler for handler, event in attached}
+        assert set(handlers) == {events.NewMessage, events.MessageEdited, events.Raw}
+        assert client.add_event_handler.call_count == 3
+        client.reset_mock()  # Observe fanout separately from the required handler registration.
+        event = SimpleNamespace(message=row(1, edit_date=NOW if event_type is events.MessageEdited else None))
+        await handlers[event_type](event)
+        if retiring:
+            assert account.data["sign_out_retiring"] is marker
+            assert not account.mock_calls
+        elif event_type is events.NewMessage:
+            account.messages_upsert.assert_awaited_once()
+            assert account.messages_upsert.await_args.args[0][0].id == "1"
+            assert len(account.mock_calls) == 1
+        else:
+            account.message_edited.assert_awaited_once()
+            assert account.message_edited.await_args.args[0].id == "1"
+            assert account.message_edited.await_args.args[0].edited is True
+            assert len(account.mock_calls) == 1
+        assert not client.mock_calls
     asyncio.run(exercise())
 
 
