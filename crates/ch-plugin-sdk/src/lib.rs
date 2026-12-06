@@ -1,4 +1,4 @@
-//! Rust SDK for Contact Hub plugins (plugin API v1.13.0, `docs/plugin-api.md`).
+//! Rust SDK for Contact Hub plugins (plugin API v1.14.0, `docs/plugin-api.md`).
 //!
 //! A plugin is a child process speaking NDJSON JSON-RPC 2.0 on stdio. This crate does the
 //! protocol work so the author only writes platform code:
@@ -100,6 +100,13 @@
 //! validates before broad Conversation/Empty projection; all six metadata fields
 //! remain required. Generic omitted/null/false/true delete behavior stays frozen.
 //! These values grant no private original owner, human consent, ACK or settlement.
+
+//! API1.14 registers read-only `chats.preview_pinned_order` and adds pure
+//! `ch_protocol::pinned_order` syntax/correlation. Original preview/review bytes
+//! are checked before generic Value decoding; exact result tuples and complete
+//! preview syntax are checked before Empty projection. Broad unreviewed setter
+//! params and optional-null/default empty ACKs retain their meaning. These DTOs
+//! never grant original account, roster, writer, receive or settlement authority.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

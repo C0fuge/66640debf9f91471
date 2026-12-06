@@ -81,6 +81,13 @@ class Boundary:
         return collided
 
     async def publish_frame(self, frame):
+        pinned = getattr(self.plugin, '_pinned_order_boundary', None)
+        rid = json.loads(frame).get('id')
+        if pinned is not None and type(rid) is int and rid in pinned.parents:
+            return await pinned.publish_frame(frame, self.publish_unpinned)
+        return await self.publish_unpinned(frame)
+
+    async def publish_unpinned(self, frame):
         # Connection.send has already serialized and acquired its actual writer
         # lock. Recheck at publication, after any held result/lock wait.
         msg = json.loads(frame)

@@ -1,4 +1,4 @@
-//! Types generated once from `schemas/capabilities.json` (API v1.13.0). The schemas are the contract; the
+//! Types generated once from `schemas/capabilities.json` (API v1.14.0). The schemas are the contract; the
 //! tests in `tests/` keep these types in step with them. `str_enum!` enums keep unknown values
 //! as `Unknown(String)` (spec §18).
 #![allow(clippy::struct_excessive_bools, missing_docs, unused_imports)]
@@ -180,6 +180,7 @@ str_enum! {
         ChatLeave = "chat.leave",
         AutoDelete = "auto_delete",
         ChatReorderPinned = "chat.reorder_pinned",
+        ChatReorderPinnedPreview = "chat.reorder_pinned.preview",
         Folders = "folders",
         FoldersMatching = "folders.matching",
         FoldersManage = "folders.manage",
@@ -248,6 +249,7 @@ pub const PARAMETERISED: &[(&str, &str)] = &[
     ("reactions.set", "ReactionsSetParams"),
     ("polls.create", "PollsCreateParams"),
     ("typing", "TypingParams"),
+    ("chat.reorder_pinned", "PinnedOrderCapabilityParams"),
     ("chat.leave", "ChatLeaveCapabilityParams"),
     ("chat.clear", "ChatClearParams"),
     ("auto_delete", "ChoicesParams"),

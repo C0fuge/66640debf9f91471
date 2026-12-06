@@ -1,3 +1,4 @@
+import { noPinnedOrder } from "./noPinnedOrder";
 import { noGroupCreate } from "./noGroupCreate";
 import { noPhotoUpload } from "./noPhotoUpload";
 import { StrictMode } from "react";
@@ -28,6 +29,7 @@ function step(accountId: string, kind: string, stepId: string) {
 }
 const unused = async () => { throw new Error("Unexpected thread operation"); };
 const client: CoreClient = {
+  ...noPinnedOrder,
   ...noGroupCreate,
   ...noPhotoUpload,
   readGroupPhoto: async () => { throw Error("Unexpected photo read"); },

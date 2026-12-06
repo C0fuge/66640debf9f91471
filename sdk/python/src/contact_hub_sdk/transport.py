@@ -216,6 +216,12 @@ class Connection:
             return
         try:
             text = line.decode("utf-8")
+            from .pinned_order import request_admission as pinned_admission
+            pinned = pinned_admission(text)
+            if pinned is not None and not pinned[1]:
+                await self._respond(pinned[0] if _valid_id(pinned[0]) else None,
+                                    error=PluginError("invalid original pinned order params", code="INVALID_PARAMS"))
+                return
             from .chat_leave import profile_request_admission as leave_admission
             leave = leave_admission(text)
             if leave is not None and not leave[1]:
@@ -355,6 +361,14 @@ class Connection:
                 ctx._timeout = tm
                 ctx.extend_deadline()
                 result = await self._on_request(ctx)
+            if ctx.method in {"chats.preview_pinned_order", "chats.reorder_pinned"}:
+                from .pinned_order import normalize_result
+                from .wire import to_wire
+                normalized = normalize_result(result, preview=ctx.method == "chats.preview_pinned_order",
+                                              profile=ctx.method == "chats.reorder_pinned" and "review" in ctx.raw_params,
+                                              read_id=ctx.id, review=ctx.raw_params.get("review"))
+                if normalized is not result:
+                    result = to_wire(normalized)
             clear_read_normalized = False
             if ctx.method in {"chats.get", "chats.clear_history"}:
                 from .clear_history import normalize_result

@@ -399,3 +399,15 @@ pub(crate) fn check_chat_leave_frame(frame:&[u8])->Result<(),JoinPreviewFailure>
     let id=fields.0.iter().filter(|(k,_)|k=="id").filter_map(|(_,v)|serde_json::from_str::<ch_protocol::RequestId>(v.get()).ok()).next_back();
     if decode_profile_request(raw).is_ok() {Ok(())} else {Err(JoinPreviewFailure {id,error:crate::error::invalid_params("params","invalid raw reviewed leave")})}
 }
+
+/// API1.14 preview/review syntax is checked before any original map collapse.
+pub(crate) fn check_pinned_order_frame(frame: &[u8]) -> Result<(), JoinPreviewFailure> {
+    use ch_protocol::pinned_order::{read_request_present, profile_request_present, decode_read_request, decode_profile_request};
+    let Ok(raw)=std::str::from_utf8(frame) else {return Ok(());};
+    let read=read_request_present(raw);
+    if !read && !profile_request_present(raw) {return Ok(());}
+    let fields:ch_protocol::group_create::RawMembers<'_>=serde_json::from_str(raw).expect("presence parsed members");
+    let id=fields.0.iter().filter(|(k,_)|k=="id").filter_map(|(_,v)|serde_json::from_str::<ch_protocol::RequestId>(v.get()).ok()).next_back();
+    let valid=if read {decode_read_request(raw)} else {decode_profile_request(raw)};
+    if valid.is_ok() {Ok(())} else {Err(JoinPreviewFailure {id,error:crate::error::invalid_params("params","invalid original pinned order params")})}
+}

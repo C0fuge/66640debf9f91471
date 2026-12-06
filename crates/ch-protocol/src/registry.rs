@@ -93,7 +93,7 @@ impl MethodInfo {
     }
 }
 
-/// Every method of API v1.13.0, in spec order.
+/// Every method of API v1.14.0, in spec order.
 pub const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "group.preview_join_by_link", direction: CallDirection::CoreToPlugin, schema: "groups.json", capability: Some("group.join_by_link.preview"), timeout_seconds: 60, progress: false, gated_params: &[] },
     MethodInfo { name: "group.preview_create", direction: CallDirection::CoreToPlugin, schema: "groups.json", capability: Some("group.create.preview"), timeout_seconds: 60, progress: false, gated_params: &[] },
@@ -702,6 +702,15 @@ pub const METHODS: &[MethodInfo] = &[
         direction: CallDirection::CoreToPlugin,
         schema: "chats.json",
         capability: Some("auto_delete"),
+        timeout_seconds: 60,
+        progress: false,
+        gated_params: &[],
+    },
+    MethodInfo {
+        name: "chats.preview_pinned_order",
+        direction: CallDirection::CoreToPlugin,
+        schema: "chats.json",
+        capability: Some("chat.reorder_pinned.preview"),
         timeout_seconds: 60,
         progress: false,
         gated_params: &[],

@@ -11,6 +11,7 @@ impl HostHandle {
         observation: ChatLeaveConversation,
     ) -> Result<ChatLeaveOrigin, HostError> {
         let owner = observation.storage().owner();
+        self.invalidate_pinned_order_authority(&owner.plugin_id,&owner.account_id);
         self.invalidate_own_profile_authority(&owner.plugin_id, &owner.account_id);
         self.revoke_clear_history(
             &owner.plugin_id,
@@ -57,6 +58,7 @@ impl HostHandle {
         app_deadline: Instant,
     ) -> Result<ChatLeaveReview, HostError> {
         let deadline = app_deadline.min(Instant::now() + Duration::from_secs(60));
+        self.invalidate_pinned_order_authority(&origin.storage().owner().plugin_id,origin.account_id());
         let admission = self
             .0
             .registry
@@ -96,6 +98,7 @@ impl HostHandle {
         thread: ChatLeaveWorkOwner,
         guard: ChatLeaveGuard,
     ) -> Result<ChatLeaveAck, HostError> {
+        self.invalidate_pinned_order_authority(review.origin().plugin(),review.origin().account_id());
         let admission = self.0.registry.leave_admissions.consume(
             review.origin().plugin(),
             review.origin().account_id(),

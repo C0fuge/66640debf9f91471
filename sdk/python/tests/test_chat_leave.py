@@ -16,6 +16,7 @@ from contact_hub_sdk.chat_leave import (
     declarations_supported, profile_request_admission, normalize_result,
 )
 from conftest import validate
+from pinned_order_frozen import method_defs as pinned_defs, class_node as pinned_class, rust_view as pinned_rust
 
 REVIEW = {"proof_id": "a" * 64, "read_id": 41}
 PARAMS = {"account_id": "synthetic", "chat_id": "-7", "delete": False, "review": REVIEW}
@@ -107,7 +108,7 @@ def test_original_metadata_agrees_with_title_kind_and_request_id():
 
 
 def test_exact_declaration_and_unchanged_method_inventory():
-    assert API_VERSION == "1.13.0" and len(METHODS) == 130
+    assert API_VERSION == "1.14.0" and len(METHODS) == 131
     caps = {"chat.get": True, "chat.leave": CAP}
     methods = ["chats.get", "chats.leave"]
     assert declarations_supported("1.13.0", "1.13.0", caps, methods)
@@ -171,7 +172,7 @@ def test_older_verified_method_types_and_schema_snapshots_are_unchanged():
     def digest(value): return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(",",":")).encode()).hexdigest()
     schemas = {}
     for path in sorted((root / "schemas/methods").glob("*.json")):
-        defs = copy.deepcopy(json.loads(path.read_text())["$defs"])
+        defs = pinned_defs(json.loads(path.read_text())["$defs"])
         if path.name == "chats.json":
             defs["chats.leave.params"]["properties"].pop("review")
             defs["chats.leave.result"] = {"$ref":"../common.json#/$defs/Empty"}
@@ -179,13 +180,15 @@ def test_older_verified_method_types_and_schema_snapshots_are_unchanged():
     assert digest(schemas) == frozen["method_defs"]
     classes = {}
     for node in ast.parse((root / "sdk/python/src/contact_hub_sdk/types.py").read_text()).body:
-        if not isinstance(node,ast.ClassDef) or node.name.startswith("ChatLeave") or node.name == "ChatsLeaveResult": continue
+        if not isinstance(node,ast.ClassDef): continue
+        node = pinned_class(node)
+        if node is None or node.name.startswith("ChatLeave") or node.name == "ChatsLeaveResult": continue
         if node.name == "ChatsLeaveParams":
             node.body = [n for n in node.body if not (isinstance(n,ast.AnnAssign) and isinstance(n.target,ast.Name) and n.target.id == "review")]
         classes[node.name] = ast.dump(node,include_attributes=False)
     assert digest(classes) == frozen["sdk_classes"]
     for name in ["methods","capabilities_gen"]:
-        text = (root / f"crates/ch-protocol/src/{name}.rs").read_text().replace("API v1.13.0","API v1.12.0")
+        text = pinned_rust((root / f"crates/ch-protocol/src/{name}.rs").read_text(), name).replace("API v1.13.0","API v1.12.0")
         if name == "methods":
             text = text.replace('    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub review: Option<crate::chat_leave::ChatLeaveReview>,\n','')
             text = text.replace('#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]\npub struct ChatsLeaveResult {\n    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub chat_leave: Option<crate::chat_leave::ChatLeaveAck>,\n}','pub type ChatsLeaveResult = Empty;')

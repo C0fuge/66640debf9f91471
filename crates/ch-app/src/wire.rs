@@ -223,6 +223,10 @@ impl From<Entity> for Span {
     deny_unknown_fields
 )]
 pub(crate) enum Request {
+    ReviewPinnedOrder {account_id:String},
+    DiscardPinnedOrder {account_id:String,context:String},
+    ReorderPinnedChats {account_id:String,context:String,item_ids:Vec<String>},
+    PinnedOrderStatus {attempt:String},
     ReviewChatLeave {thread:Thread},
     DiscardChatLeave {thread:Thread,context:String},
     LeaveChat {thread:Thread,context:String},
@@ -620,8 +624,8 @@ pub(crate) fn valid_clear_history_transport_frame(raw:&str)->bool {
 pub(crate) fn raw_value(raw:&str)->Result<Value> {serde_json::from_str::<Unique>(raw).map(|v|v.0).map_err(|_|Failure::Invalid)}
 pub(crate) fn clear_sibling_scope(value:&Value)->Option<Option<String>> {
     let method=value.get("method").and_then(Value::as_str)?;
-    if matches!(method,"clearHistory"|"clearHistoryStatus") {return None;}
-    let sibling=method=="reviewClearHistory"||group_action_account(value).is_some()
+    if pure_authority_name(method)||method=="clearHistory" {return None;}
+    let sibling=matches!(method,"reviewClearHistory"|"reviewPinnedOrder"|"reorderPinnedChats")||group_action_account(value).is_some()
         ||["Group","Contact","Blocked","Profile","ChatMembers","CommonChats","AccountSessions","Username","Phone","Privacy","Ghost","TwoFactor","Settings","Auth","ChatFolder"].iter().any(|name|method.contains(name))
         ||matches!(method,"refresh"|"setAccountEnabled"|"removeAccount"|"signOut");
     if !sibling {return None;}
@@ -653,7 +657,13 @@ pub(crate) fn valid_own_profile_transport_frame(raw:&str)->bool {
 fn leave_name(name:&str)->bool {matches!(name,"reviewChatLeave"|"discardChatLeave"|"leaveChat"|"chatLeaveStatus")}
 pub(crate) fn leave_method(value:&Value)->bool {value.get("method").and_then(Value::as_str).is_some_and(leave_name)}
 pub(crate) fn leave_lookup(value:&Value)->bool {matches!(value.get("method").and_then(Value::as_str),Some("discardChatLeave"|"chatLeaveStatus"))}
-pub(crate) fn leave_lookup_raw(raw:&str)->bool {
+pub(crate) fn leave_lookup_raw(raw:&str)->bool {raw_methods_all(raw,pure_authority_name)}
+/// Only established retained lookups/exact unused-token cleanup are globally
+/// side-effect free on rejection. Managed file-selection cleanup is not one.
+pub(crate) fn retained_lookup_raw(raw:&str)->bool {
+    raw_methods_all(raw,|name|matches!(name,"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"))
+}
+fn raw_methods_all(raw:&str,predicate:impl Fn(&str)->bool)->bool {
     fn methods(raw:&str,found:&mut Vec<String>)->bool {
         let Ok(fields)=serde_json::from_str::<ch_protocol::group_create::RawMembers<'_>>(raw) else {return false;};
         for (key,value) in fields.0 {
@@ -661,7 +671,7 @@ pub(crate) fn leave_lookup_raw(raw:&str)->bool {
             if key=="request"&&!methods(value.get(),found) {return false;}
         }true
     }
-    let mut names=Vec::new();methods(raw,&mut names)&&!names.is_empty()&&names.iter().all(|name|matches!(name.as_str(),"discardChatLeave"|"chatLeaveStatus"))
+    let mut names=Vec::new();methods(raw,&mut names)&&!names.is_empty()&&names.iter().all(|name|predicate(name))
 }
 pub(crate) fn parse_chat_leave(raw:&str)->Result<Request> {
     if raw.len()>128*1024 {return Err(Failure::Invalid);}
@@ -682,9 +692,63 @@ pub(crate) fn valid_chat_leave_transport_frame(raw:&str)->bool {
 pub(crate) fn leave_sibling_scope(value:&Value)->Option<Option<String>> {
     // Established retained lookup and exact-token cleanup do not produce
     // profile authority, despite matching the broad sibling "Profile" name.
-    if leave_lookup(value)||matches!(value.get("method").and_then(Value::as_str),Some("ownProfileUpdateStatus"|"discardOwnProfileUpdate")) {return None;}
+    if value.get("method").and_then(Value::as_str).is_some_and(pure_authority_name) {return None;}
     if leave_method(value) {
         return Some(value["params"]["thread"]["accountId"].as_str().map(str::to_owned));
     }
     clear_sibling_scope(value)
+}
+
+// Closed original-raw ADR0075 requests; no Value projection can mint authority.
+pub(crate) fn pinned_order_method(value: &Value) -> bool {
+    value["method"].as_str().is_some_and(|name| matches!(name,
+        "reviewPinnedOrder"|"discardPinnedOrder"|"reorderPinnedChats"|"pinnedOrderStatus"))
+}
+pub(crate) fn pure_authority_name(name: &str) -> bool {
+    matches!(name,"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|
+        "ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|
+        "discardGroupPhotoSelection"|"listStickerSendReceipts")
+}
+pub(crate) fn parse_pinned_order(raw: &str) -> Result<Request> {
+    if raw.len()>132*1024 {return Err(Failure::Invalid);}
+    let value=raw_value(raw)?;
+    if !pinned_order_method(&value) {return Err(Failure::Invalid);}
+    serde_json::from_value(value).map_err(|_|Failure::Invalid)
+}
+pub(crate) fn valid_pinned_order_transport_frame(raw: &str) -> bool {
+    let Ok(value)=raw_value(raw) else {return false;};
+    if !pinned_order_method(&value["request"]) {return true;}
+    raw.len()<=132*1024&&value.as_object().is_some_and(|o|o.len()==2&&o.contains_key("id")&&o.contains_key("request"))
+        &&value["id"].as_str().is_some_and(|id|!id.is_empty()&&id.len()<=128)
+        &&serde_json::to_string(&value["request"]).is_ok_and(|raw|parse_pinned_order(&raw).is_ok())
+}
+/// Scan every original method ancestor and account candidate, including escaped
+/// aliases and duplicates, before ordinary map decoding or request validation.
+/// None = unrelated/pure; Some(None) = unresolved account, conservatively all.
+pub(crate) fn pinned_order_raw_scope(raw: &str) -> Option<Option<String>> {
+    #[derive(Default)] struct Scan {methods:Vec<String>,accounts:Vec<String>,bad:bool}
+    fn walk(raw:&str,scan:&mut Scan,depth:usize) {
+        if depth>16 {scan.bad=true;return;}
+        let Ok(fields)=serde_json::from_str::<ch_protocol::group_create::RawMembers<'_>>(raw) else {scan.bad=true;return;};
+        for (key,value) in fields.0 {
+            match key.as_str() {
+                "method"=>match serde_json::from_str::<String>(value.get()) {Ok(name)=>scan.methods.push(name),Err(_)=>scan.bad=true},
+                "accountId"=>match serde_json::from_str::<String>(value.get()) {Ok(id) if ch_protocol::common::is_valid_id(&id)=>scan.accounts.push(id),_=>scan.bad=true},
+                "request"|"params"|"thread"=>walk(value.get(),scan,depth+1),
+                _=>{},
+            }
+        }
+    }
+    let mut scan=Scan::default();walk(raw,&mut scan,0);
+    if serde_json::from_str::<Value>(raw).is_ok()&&!scan.methods.is_empty()&&scan.methods.iter().all(|name|pure_authority_name(name)) {return None;}
+    let authority=scan.methods.iter().any(|name| {
+        if pure_authority_name(name) {return false;}
+        let probe=json!({"method":name,"params":{"accountId":"probe"}});
+        matches!(name.as_str(),"reviewPinnedOrder"|"reorderPinnedChats"|"leaveChat"|"reviewChatLeave"|"clearHistory")
+            ||clear_sibling_scope(&probe).is_some()
+    });
+    if !authority&&!scan.bad&&!scan.methods.is_empty() {return None;}
+    let accounts:std::collections::BTreeSet<_>=scan.accounts.iter().cloned().collect();
+    // Duplicate account members are ambiguous even when their values are equal.
+    Some((!scan.bad&&scan.accounts.len()==1&&accounts.len()==1).then(||accounts.into_iter().next().unwrap()))
 }

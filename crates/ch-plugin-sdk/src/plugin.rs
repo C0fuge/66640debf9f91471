@@ -184,6 +184,8 @@ impl PluginBuilder {
         F: Fn(Call<P>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<R, PluginError>> + Send + 'static,
     {
+        let pinned_final = name == "chats.reorder_pinned";
+        let pinned_preview = name == "chats.preview_pinned_order";
         let leave_final = name == "chats.leave";
         let own_final = name == "profile.update";
         let own_read = name == "profile.get";
@@ -204,6 +206,16 @@ impl PluginBuilder {
                 if leave_review.is_some() && let Err(e) = ch_protocol::chat_leave::decode_profile_params(&call.params.to_string()) {
                     return Box::pin(std::future::ready(Err(params_error(&e))));
                 }
+                let pinned_review = if pinned_final {call.params.get("review").cloned()} else {None};
+                if pinned_preview || pinned_review.is_some() {
+                    let raw = call.params.to_string();
+                    let valid = if pinned_preview {ch_protocol::pinned_order::decode_read_params(&raw).map(|_|())}
+                        else {ch_protocol::pinned_order::decode_profile_params(&raw).map(|_|())};
+                    if let Err(e) = valid {return Box::pin(std::future::ready(Err(params_error(&e))));}
+                }
+                if (pinned_preview || pinned_review.is_some()) && !matches!(&call.id, RequestId::Number(n) if *n > 0) {
+                    return Box::pin(std::future::ready(Err(error::invalid_params("id", "positive original pinned order RPC ID required"))));
+                }
                 let original_read_id = call.id.clone();
                 match call.try_map(|v| serde_json::from_value::<P>(v)) {
                     Err(e) => Box::pin(std::future::ready(Err(params_error(&e)))),
@@ -211,7 +223,21 @@ impl PluginBuilder {
                         let fut = f(call);
                         Box::pin(async move {
                             let result = fut.await?;
-                            if own_read || own_final {
+                            if pinned_preview || pinned_final {
+                                let raw=serde_json::to_string(&result).map_err(|_|error::internal("invalid pinned order result"))?;
+                                if raw=="null" && pinned_review.is_none() && !pinned_preview {return result_object(result);}
+                                if pinned_preview {
+                                    let value=ch_protocol::pinned_order::decode_preview_result(&raw).map_err(|_|error::internal("invalid original pinned roster"))?;
+                                    if value.can_reorder && !matches!(original_read_id,RequestId::Number(n) if Some(n)==value.read_id) {
+                                        return Err(error::internal("original pinned roster read ID mismatch"));
+                                    }
+                                } else if let Some(review)=pinned_review {
+                                    let value=ch_protocol::pinned_order::decode_profile_result(&raw).map_err(|_|error::internal("invalid reviewed pinned order ACK"))?;
+                                    let ack=value.pinned_order;
+                                    if serde_json::json!({"proof_id":ack.proof_id,"read_id":ack.read_id})!=review {return Err(error::internal("original pinned order tuple mismatch"));}
+                                } else {ch_protocol::pinned_order::validate_optional_result(&raw).map_err(|_|error::internal("invalid optional pinned order ACK"))?;}
+                                serde_json::from_str(&raw).map_err(|_|error::internal("invalid pinned order result"))
+                            } else if own_read || own_final {
                                 let raw = serde_json::to_string(&result)
                                     .map_err(|_| error::internal("invalid own profile result"))?;
                                 if raw == "null" && own_review.is_none() {return result_object(result);}
@@ -568,6 +594,10 @@ impl Ctx {
         initialized: &mut bool,
         done: &mut Option<oneshot::Sender<()>>,
     ) {
+        if let Err(failure) = crate::transport::check_pinned_order_frame(frame) {
+            self.reply(failure.id, Err(failure.error));
+            return;
+        }
         if let Err(failure) = crate::transport::check_chat_leave_frame(frame) {
             self.reply(failure.id, Err(failure.error));
             return;
@@ -1683,6 +1713,74 @@ mod chat_leave_wire_tests {
             let (tx,_rx)=mpsc::unbounded_channel();let host=Host(Arc::new(Shared::new(tx,Default::default())));
             let call=Call {params:json!({"account_id":"synthetic","chat_id":"-7"}),id:RequestId::Number(41),method:"chats.get".into(),host,account:None,token:CancellationToken::new(),reset:Arc::new(Notify::new())};
             assert_eq!(builder.handlers["chats.get"](call).await.is_ok(),index<2,"read fixture {index}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod pinned_order_wire_tests {
+    use super::*;
+    use serde_json::json;
+    fn params()->Value {json!({"account_id":"synthetic","folder_id":null,"chat_ids":["8","-7"],"review":{"proof_id":"a".repeat(64),"read_id":41}})}
+    fn call(method:&str,params:Value,id:i64)->Call<Value> {
+        let (tx,_rx)=mpsc::unbounded_channel();
+        let host=Host(Arc::new(Shared::new(tx,Default::default())));
+        Call {params,id:RequestId::Number(id),method:method.into(),host,account:None,token:CancellationToken::new(),reset:Arc::new(Notify::new())}
+    }
+    #[test]
+    fn original_raw_admission_selects_all_ancestors_before_collapse() {
+        let raw=json!({"jsonrpc":"2.0","id":42,"method":"chats.reorder_pinned","params":params()}).to_string();
+        assert!(crate::transport::check_pinned_order_frame(raw.as_bytes()).is_ok());
+        for bad in [raw.replace("\"params\":","\"params\":{},\"params\":"),raw.replace("\"review\":","\"review\":null,\"review\":"),raw.replace("\"read_id\":41","\"read_id\":4.1e1"),raw.replace("\"method\":","\"method\":\"ping\",\"method\":"),raw.replace("\"folder_id\":null","\"folder_id\":0")] {
+            assert_ne!(bad,raw);assert!(crate::transport::check_pinned_order_frame(bad.as_bytes()).is_err());
+        }
+        let preview=json!({"jsonrpc":"2.0","id":41,"method":"chats.preview_pinned_order","params":{"account_id":"synthetic","folder_id":null}}).to_string();
+        for bad in [preview.replace("\"params\":","\"params\":{},\"params\":"),preview.replace("\"folder_id\":null","\"folder_id\":\"0\""),preview.replace("\"id\":41","\"id\":true")] {
+            assert_ne!(bad,preview);assert!(crate::transport::check_pinned_order_frame(bad.as_bytes()).is_err());
+        }
+        assert!(crate::transport::check_pinned_order_frame(br#"{"jsonrpc":"2.0","id":"legacy","method":"chats.reorder_pinned","params":{"account_id":"a","chat_ids":[],"folder_id":"custom","future":1,"future":2}}"#).is_ok());
+    }
+    #[tokio::test]
+    async fn actual_reviewed_handler_requires_exact_nonnull_original_ack_before_value() {
+        let ack=json!({"pinned_order":{"version":1,"proof_id":"a".repeat(64),"read_id":41}}).to_string();
+        for (index,body) in [ack.clone(),"{}".into(),"null".into(),r#"{"pinned_order":null}"#.into(),ack.replace("\"read_id\":41","\"read_id\":42"),ack.replace("\"pinned_order\":","\"pinned_order\":null,\"pinned_order\":"),ack.replace("\"read_id\":41","\"read_id\":41,\"read_\\u0069d\":41")].into_iter().enumerate() {
+            if index>0 {assert_ne!(body,ack);}
+            let builder=PluginBuilder::new().method("chats.reorder_pinned",move|_:Call<Value>| {
+                let raw=serde_json::value::RawValue::from_string(body.clone()).unwrap();async move {Ok(raw)}
+            });
+            assert_eq!(builder.handlers["chats.reorder_pinned"](call("chats.reorder_pinned",params(),42)).await.is_ok(),index==0,"ACK {index}");
+        }
+        let typed=PluginBuilder::new().method("chats.reorder_pinned",|_:Call<Value>|async {Ok(ch_protocol::methods::ChatsReorderPinnedResult::default())});
+        assert!(typed.handlers["chats.reorder_pinned"](call("chats.reorder_pinned",params(),42)).await.is_err());
+    }
+    #[tokio::test]
+    async fn actual_broad_handler_preserves_folders_typed_default_and_raw_nullable_empty() {
+        for folder in [None,Some(Value::Null),Some(json!("custom"))] {
+            let mut params=json!({"account_id":"synthetic","chat_ids":[],"future":true});
+            if let Some(value)=folder {params["folder_id"]=value;}
+            let typed=PluginBuilder::new().method("chats.reorder_pinned",|_:Call<ch_protocol::methods::ChatsReorderPinnedParams>|async {Ok(ch_protocol::methods::ChatsReorderPinnedResult::default())});
+            assert_eq!(typed.handlers["chats.reorder_pinned"](call("chats.reorder_pinned",params.clone(),42)).await.unwrap(),json!({}));
+            for (body,expected) in [("null",Some(json!({}))),("{}",Some(json!({}))),(r#"{"pinned_order":null}"#,Some(json!({"pinned_order":null}))),(r#"{"pinned_order":{}}"#,None),(r#"{"pinned_order":null,"pinned_\u006frder":null}"#,None)] {
+                let builder=PluginBuilder::new().method("chats.reorder_pinned",move|_:Call<Value>| {
+                    let raw=serde_json::value::RawValue::from_string(body.into()).unwrap();async move {Ok(raw)}
+                });
+                let actual=builder.handlers["chats.reorder_pinned"](call("chats.reorder_pinned",params.clone(),42)).await;
+                if let Some(expected)=expected {assert_eq!(actual.unwrap(),expected);} else {assert!(actual.is_err(),"{body}");}
+            }
+        }
+    }
+    #[tokio::test]
+    async fn actual_preview_handler_checks_complete_roster_required_nulls_and_original_id() {
+        let off=json!({"version":1,"can_reorder":false,"items":[],"proof_id":null,"read_id":null});
+        let on=json!({"version":1,"can_reorder":true,"items":[{"chat_id":"-7","label":"Group","kind":"basicGroup"},{"chat_id":"8","label":"Human","kind":"user"}],"proof_id":"a".repeat(64),"read_id":41});
+        let mut missing=off.clone();missing.as_object_mut().unwrap().remove("proof_id");
+        let mut wrong=on.clone();wrong["read_id"]=json!(42);
+        let mut duplicate=on.clone();duplicate["items"][1]=duplicate["items"][0].clone();
+        for (body,valid) in [(off.to_string(),true),(on.to_string(),true),(missing.to_string(),false),(wrong.to_string(),false),(duplicate.to_string(),false),(off.to_string().replace("\"proof_id\":null","\"proof_id\":null,\"proof_\\u0069d\":null"),false)] {
+            let builder=PluginBuilder::new().method("chats.preview_pinned_order",move|_:Call<ch_protocol::methods::ChatsPreviewPinnedOrderParams>| {
+                let raw=serde_json::value::RawValue::from_string(body.clone()).unwrap();async move {Ok(raw)}
+            });
+            assert_eq!(builder.handlers["chats.preview_pinned_order"](call("chats.preview_pinned_order",json!({"account_id":"synthetic","folder_id":null}),41)).await.is_ok(),valid);
         }
     }
 }

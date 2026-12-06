@@ -86,11 +86,14 @@
       "properties": {
         "account_id": { "$ref": "../common.json#/$defs/AccountId" },
         "chat_ids": { "description": "Top first.", "$ref": "../common.json#/$defs/IdList" },
-        "folder_id": { "anyOf": [ { "$ref": "../common.json#/$defs/Id" }, { "type": "null" } ] }
+        "folder_id": { "anyOf": [ { "$ref": "../common.json#/$defs/Id" }, { "type": "null" } ] },
+        "review": { "anyOf": [{ "$ref": "../pinned_order.json#/$defs/PinnedOrderReview" }, { "type": "null" }] }
       },
       "additionalProperties": true
     },
-    "chats.reorder_pinned.result": { "$ref": "../common.json#/$defs/Empty" },
+    "chats.reorder_pinned.result": { "type": "object", "properties": { "pinned_order": { "anyOf": [{ "$ref": "../pinned_order.json#/$defs/PinnedOrderAck" }, { "type": "null" }] } }, "additionalProperties": true },
+    "chats.preview_pinned_order.params": { "$ref": "../pinned_order.json#/$defs/PinnedOrderReadParams" },
+    "chats.preview_pinned_order.result": { "$ref": "../pinned_order.json#/$defs/PinnedOrderPreviewResult" },
 
     "folders.list.params": { "$ref": "common.json#/$defs/AccountParams" },
     "folders.list.result": {

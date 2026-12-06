@@ -1,10 +1,11 @@
 """Remove only explicitly additive API1.11/1.12/1.13 shapes for older frozen snapshots."""
 import ast
 import copy
+from pinned_order_frozen import method_defs as pinned_defs, class_node as pinned_class, rust_view as pinned_rust
 
 
 def method_defs(defs):
-    defs = copy.deepcopy(defs)
+    defs = pinned_defs(defs)
     if "chats.clear_history.params" in defs:
         defs["chats.clear_history.params"]["properties"].pop("review", None)
         defs["chats.clear_history.result"] = {"$ref": "../common.json#/$defs/Empty"}
@@ -15,6 +16,8 @@ def method_defs(defs):
 
 
 def class_view(node):
+    node = pinned_class(node)
+    if node is None: return None
     if node.name in {"ProfileUpdateFields", "ProfileUpdateReview", "ProfileUpdateAck", "ProfileUpdateReadParams", "ProfileUpdateProfileParams", "ProfileUpdateMetadata", "ProfileUpdateProfileResult", "ProfileUpdateCapabilityParams", "ProfileUpdateDetail"}:
         return None
     if node.name.startswith("ChatLeave") or node.name == "ChatsLeaveResult":
@@ -29,6 +32,7 @@ def class_view(node):
 
 
 def rust_view(text, name):
+    text = pinned_rust(text, name)
     if name == "methods":
         text = text.replace('    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub review: Option<crate::clear_history::ClearHistoryReview>,\n', '')
         text = text.replace('#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]\npub struct ChatsClearHistoryResult {\n    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub clear_history: Option<crate::clear_history::ClearHistoryAck>,\n}', 'pub type ChatsClearHistoryResult = Empty;')

@@ -278,3 +278,17 @@ checks require original major1/minor>=11 versions and the exact reviewed capabil
 No serializable DTO or helper grants private proof ownership, expiry, dispatch or
 settlement authority. No Native/Host/Core/App/UI activation or database migration
 is included.
+
+
+API1.14 adds `chats.preview_pinned_order` as a registered read-only method with
+closed `PinnedOrderReadParams` / `PinnedOrderPreviewResult`, and pure
+`pinned_order` syntax/response-correlation helpers. The existing broad setter
+keeps open params, optional omitted/null/string folders and default empty/null
+optional ACK compatibility. Reviewed requests require explicit folder null,
+unique2..64 canonical peer IDs, an original proof/read tuple and the exact
+non-null `pinned_order` ACK; raw validation runs before generic projection.
+Required nullable preview fields survive typed wrappers and repeated encoding.
+The exact capability object and both original registered methods must be present
+before reviewed support can be advertised; helpers never issue authority.
+Registry arithmetic is128 plugin +3 host =131 contracts; verified feature counts
+and database-schema16 are unchanged. See [ADR0075](../../docs/adr/0075-original-pinned-order.md).

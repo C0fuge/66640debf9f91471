@@ -52,6 +52,7 @@ impl App {
 
     pub(crate) async fn dispatch(&self, request: Request, caller:tokio_util::sync::CancellationToken) -> Result<Value> {
         match request {
+            Request::ReviewPinnedOrder {..}|Request::DiscardPinnedOrder {..}|Request::ReorderPinnedChats {..}|Request::PinnedOrderStatus {..}=>Err(Failure::Invalid),
             Request::ReviewChatLeave {..}|Request::DiscardChatLeave {..}|Request::LeaveChat {..}|Request::ChatLeaveStatus {..}=>Err(Failure::Invalid),
             Request::ReadOwnProfileEdit {account_id}=>self.pinned.read_own_profile_edit(account_id,caller).await,
             Request::ReviewOwnProfileUpdate {account_id,context,change}=>self.pinned.review_own_profile_update(account_id,context,change,caller),

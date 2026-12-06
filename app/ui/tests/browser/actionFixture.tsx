@@ -1,3 +1,4 @@
+import { pinnedOrderFixture } from "./pinnedOrderFixture";
 import { chatLeaveFixture } from "./chatLeaveFixture";
 import { ownProfileFixture } from "./ownProfileFixture";
 import { clearHistoryResetFixture } from "./clearHistoryResetFixture";
@@ -36,6 +37,7 @@ const accounts: AccountSummary[] = ["Alpha", "Beta"].map(accountId => ({ account
 const listeners = new Set<(event: CoreChange) => void>();
 let subscriptionMode: "normal" | "hold" | "error" = "normal";
 const heldSubscriptions: {resolve:()=>void;reject:(cause:unknown)=>void}[] = [];
+const pinnedOrder=pinnedOrderFixture(plugin,listeners);
 const scheduled = scheduledFixture(plugin, listeners);
 const manualFolders = manualFolderFixture(plugin,listeners);
 const groupMetadata = groupMetadataFixture(plugin,listeners);
@@ -52,6 +54,7 @@ const leaving=chatLeaveFixture(plugin,listeners);
 const groupPhoto=groupPhotoFixture(plugin,listeners);
 const photoUpload=groupPhotoUploadFixture(plugin,listeners);
 const groupSlowMode = groupSlowModeFixture(plugin,listeners);
+let pinnedIsolationInventoryReads=0,pinnedIsolationChatReads=0;
 const calls: CoreRequest[] = [];
 const sends: CoreRequest[] = [];
 const pinnedCalls: CoreRequest[] = [];
@@ -417,6 +420,7 @@ async function topicMutation(request:CoreRequest,effect:()=>TopicSummary):Promis
   }finally{topicMutationBusy.delete(key);}
 }
 const client: CoreClient = {
+  reviewPinnedOrder:pinnedOrder.read,discardPinnedOrder:pinnedOrder.discard,reorderPinnedChats:pinnedOrder.apply,pinnedOrderStatus:pinnedOrder.status,
   ...historyClear.methods,
   ...groupMetadata.methods,
   ...groupMemberBan.methods,
@@ -886,8 +890,8 @@ const client: CoreClient = {
     if(mode === "error") throw Error("sensitive subscription fixture");
     listeners.add(listener); return () => { listeners.delete(listener); };
   },
-  inventory: async () => {const value=structuredClone({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts:accountsVisible?accounts:[] });if(stickerPreviewsEnabled)thumbnailInventories.add(value.plugins[0]);return value;},
-  listChats: async ({ accountId }) => joining.listRows(accountId,await creation.listRows(accountId,foldersEnabled?folderRows(accountId):[chat(accountId)])),
+  inventory: async () => {++pinnedIsolationInventoryReads;const value=structuredClone({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts:accountsVisible?accounts:[] });if(stickerPreviewsEnabled)thumbnailInventories.add(value.plugins[0]);return value;},
+  listChats: async ({ accountId }) => {++pinnedIsolationChatReads;return joining.listRows(accountId,await creation.listRows(accountId,foldersEnabled?folderRows(accountId):[chat(accountId)]));},
   history: async params => {
     const {thread}=params;
     if(cachedSearchEnabled)cachedHistoryCalls.push(structuredClone({method:"history",params}));
@@ -1250,6 +1254,8 @@ Object.assign(window, { actionFixture: {
   mediaCapability(value:boolean|{kinds?:(string|number|null)[]|null}){plugin.capabilities!["media.search"]=value;listeners.forEach(listener=>listener({kind:"inventory"}));},
   ...leaving.controls,
   chatLeaveTarget(enabled:boolean){if(enabled&&!leaveTargetEnabled){leaveOriginalScope=chatScopes.get("Alpha");leaveOriginalForum=forums.has("Alpha");chatScopes.set("Alpha",{kind:"group",topicId:null});forums.delete("Alpha");}else if(!enabled&&leaveTargetEnabled){if(leaveOriginalScope)chatScopes.set("Alpha",leaveOriginalScope);else chatScopes.delete("Alpha");if(leaveOriginalForum)forums.add("Alpha");}leaveTargetEnabled=enabled;publish("Alpha");},
+  pinnedOrderIsolationReads:()=>({inventory:pinnedIsolationInventoryReads,chats:pinnedIsolationChatReads}),
+  pinnedOrderEnabled:pinnedOrder.enable,pinnedOrderCalls:pinnedOrder.calls,nextPinnedOrder:pinnedOrder.next,releasePinnedOrder:pinnedOrder.release,pinnedOrderLateNotice:pinnedOrder.late,invalidatePinnedOrder:pinnedOrder.invalidate,
   ownProfileEnabled(enabled:boolean){ownProfileEnabled=enabled;ownProfile.enable(enabled);},
   ownProfileCalls:ownProfile.calls,ownProfileDiscarded:ownProfile.discarded,ownProfileHeld:ownProfile.held,nextOwnProfile:ownProfile.next,releaseOwnProfile:ownProfile.release,invalidateOwnProfile:ownProfile.invalidate,
   profilePhotos(enabled:boolean){if(enabled&&!profilePhotosEnabled)originalProfilePhotoCapability=plugin.capabilities!["profile.photos"];profilePhotosEnabled=enabled;profilePhotoProofs.clear();

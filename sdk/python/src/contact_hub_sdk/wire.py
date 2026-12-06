@@ -123,7 +123,7 @@ def _method_result_payload(value: Any, schema: type | None) -> Any:
 @cache
 def _required_preview_hints(cls: type) -> dict[str, Any]:
     # Avoid resolving arbitrary annotations on pre-existing DTOs/user dataclasses.
-    names = ("MembersPreviewAdminResult", "JoinRequestsPreviewAnswerResult", "SourcesGroupPhotoResult", "GroupPreviewCreateResult", "GroupPreviewJoinByLinkResult", "ClearHistoryMetadata", "ClearHistoryProfileParams", "ClearHistoryReadParams", "ProfileUpdateFields", "ProfileUpdateReview", "ProfileUpdateAck", "ProfileUpdateReadParams", "ProfileUpdateProfileParams", "ProfileUpdateMetadata", "ProfileUpdateProfileResult", "ProfileUpdateCapabilityParams", "ProfileUpdateDetail", "ChatLeaveReview", "ChatLeaveAck", "ChatLeaveReadParams", "ChatLeaveProfileParams", "ChatLeaveMetadata", "ChatLeaveProfileResult", "ChatLeaveCapabilityParams")
+    names = ("MembersPreviewAdminResult", "JoinRequestsPreviewAnswerResult", "SourcesGroupPhotoResult", "GroupPreviewCreateResult", "GroupPreviewJoinByLinkResult", "ClearHistoryMetadata", "ClearHistoryProfileParams", "ClearHistoryReadParams", "ProfileUpdateFields", "ProfileUpdateReview", "ProfileUpdateAck", "ProfileUpdateReadParams", "ProfileUpdateProfileParams", "ProfileUpdateMetadata", "ProfileUpdateProfileResult", "ProfileUpdateCapabilityParams", "ProfileUpdateDetail", "ChatLeaveReview", "ChatLeaveAck", "ChatLeaveReadParams", "ChatLeaveProfileParams", "ChatLeaveMetadata", "ChatLeaveProfileResult", "ChatLeaveCapabilityParams", "ChatsPreviewPinnedOrderParams", "ChatsPreviewPinnedOrderResult", "PinnedOrderReview", "PinnedOrderAck", "PinnedOrderReadParams", "PinnedOrderProfileParams", "PinnedItem", "PinnedOrderPreviewResult", "PinnedOrderCapabilityParams", "PinnedOrderProfileResult")
     fields = [f for f in dataclasses.fields(cls) if any(name in str(f.type) for name in names)]
     if not fields:
         return {}
@@ -138,7 +138,7 @@ def _required_preview_payload(value: Any, annotation: Any) -> Any:
     """
     from . import types as T
 
-    if annotation in (T.MembersPreviewAdminResult, T.JoinRequestsPreviewAnswerResult, T.SourcesGroupPhotoResult, T.GroupPreviewCreateResult, T.GroupPreviewJoinByLinkResult, T.ClearHistoryMetadata, T.ClearHistoryProfileParams, T.ClearHistoryReadParams, T.ProfileUpdateFields, T.ProfileUpdateReview, T.ProfileUpdateAck, T.ProfileUpdateReadParams, T.ProfileUpdateProfileParams, T.ProfileUpdateMetadata, T.ProfileUpdateProfileResult, T.ProfileUpdateCapabilityParams, T.ProfileUpdateDetail, T.ChatLeaveReview, T.ChatLeaveAck, T.ChatLeaveReadParams, T.ChatLeaveProfileParams, T.ChatLeaveMetadata, T.ChatLeaveProfileResult, T.ChatLeaveCapabilityParams):
+    if annotation in (T.MembersPreviewAdminResult, T.JoinRequestsPreviewAnswerResult, T.SourcesGroupPhotoResult, T.GroupPreviewCreateResult, T.GroupPreviewJoinByLinkResult, T.ClearHistoryMetadata, T.ClearHistoryProfileParams, T.ClearHistoryReadParams, T.ProfileUpdateFields, T.ProfileUpdateReview, T.ProfileUpdateAck, T.ProfileUpdateReadParams, T.ProfileUpdateProfileParams, T.ProfileUpdateMetadata, T.ProfileUpdateProfileResult, T.ProfileUpdateCapabilityParams, T.ProfileUpdateDetail, T.ChatLeaveReview, T.ChatLeaveAck, T.ChatLeaveReadParams, T.ChatLeaveProfileParams, T.ChatLeaveMetadata, T.ChatLeaveProfileResult, T.ChatLeaveCapabilityParams, T.PinnedOrderReview, T.PinnedOrderAck, T.PinnedOrderReadParams, T.PinnedOrderProfileParams, T.PinnedItem, T.PinnedOrderPreviewResult, T.PinnedOrderCapabilityParams, T.PinnedOrderProfileResult):
         return from_wire(annotation, value) if isinstance(value, dict) else value
     origin = typing.get_origin(annotation)
     args = typing.get_args(annotation)
@@ -231,6 +231,9 @@ def from_wire(cls: type[T], value: Any, path: str = "") -> T:
         validate_wire(cls.__name__, value, path)
     if getattr(cls, "__wire_clear_history__", False):
         from .clear_history import validate_wire
+        validate_wire(cls.__name__, value, path)
+    if getattr(cls, "__wire_pinned_order__", False):
+        from .pinned_order import validate_wire
         validate_wire(cls.__name__, value, path)
     if getattr(cls, "__wire_chat_leave__", False):
         from .chat_leave import validate_wire

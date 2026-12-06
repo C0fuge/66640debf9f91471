@@ -25,7 +25,7 @@
     }
   },
   "properties": {
-    "api_version": { "const": "1.13.0" },
+    "api_version": { "const": "1.14.0" },
     "methods": {
       "type": "array",
       "items": {
@@ -57,7 +57,7 @@
     "events": { "type": "array", "items": { "$ref": "../events.json#/$defs/EventName" } },
     "cancel": { "const": "$/cancelRequest" }
   },
-  "api_version": "1.13.0",
+  "api_version": "1.14.0",
   "default_timeout_seconds": 60,
   "cancel": "$/cancelRequest",
   "events": [
@@ -202,6 +202,7 @@
     { "name": "chats.clear_history", "direction": "core_to_plugin", "schema": "chats.json", "capability": "chat.clear" },
     { "name": "chats.leave", "direction": "core_to_plugin", "schema": "chats.json", "capability": "chat.leave" },
     { "name": "chats.set_auto_delete", "direction": "core_to_plugin", "schema": "chats.json", "capability": "auto_delete" },
+    { "name": "chats.preview_pinned_order", "direction": "core_to_plugin", "schema": "chats.json", "capability": "chat.reorder_pinned.preview" },
     { "name": "chats.reorder_pinned", "direction": "core_to_plugin", "schema": "chats.json", "capability": "chat.reorder_pinned" },
     { "name": "folders.list", "direction": "core_to_plugin", "schema": "chats.json", "capability": "folders" },
     { "name": "folders.create", "direction": "core_to_plugin", "schema": "chats.json", "capability": "folders.manage" },

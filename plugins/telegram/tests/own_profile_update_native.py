@@ -64,7 +64,7 @@ class Harness(CreationHarness):
         h.waiters[8]=asyncio.Event()
         await h.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':8,'method':'initialize','params':to_wire(h.plugin.init_params)}))
         result=await h.wait(8)
-        assert result['result']['api_version']=='1.13.0'
+        assert result['result']['api_version']=='1.14.0'
         assert result['result']['capabilities']['profile.edit']==own.CAPABILITY
         assert own.supported(h.plugin) and wire.pinned()
         return h

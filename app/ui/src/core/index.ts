@@ -266,6 +266,10 @@ export interface ProfileSummary {
 export interface ProfilePhotoView {accountId:string;userId:string;descriptor:CachedMediaDescriptor|null}
 export interface ProfileView { accountId: string; profile: ProfileSummary; photoContext: string | null; userContext?: string | null; contactContext?: string | null }
 
+export type PinnedOrderKind="user"|"bot"|"savedMessages"|"basicGroup"|"supergroup"|"broadcast";
+export interface PinnedOrderItem {itemId:string;label:string;kind:PinnedOrderKind}
+export interface PinnedOrderView {accountId:string;accountLabel:string;folder:"inbox";items:PinnedOrderItem[];context:string|null;canReorder:boolean}
+export interface PinnedOrderReceipt {accountId:string;attempt:string;status:"pending"|"acknowledged"|"unknown"}
 export interface OwnProfileFields {firstName:string;lastName:string;bio:string}
 export type OwnProfileField="firstName"|"lastName"|"bio";
 export type OwnProfileIntent={kind:"preserve"}|{kind:"set";value:string};
@@ -406,6 +410,7 @@ export type CoreChange =
   | { kind: "folders"; accountId: string }
   | { kind: "historyClear";accountId:string;chatId:string }
   | { kind: "chatInvalidated";accountId:string;chatId:string }
+  | {kind:"pinnedOrderInvalidated";accountId:string}
   | { kind: "profileInvalidated";accountId:string;userId:string }
   | { kind: "preferences" };
 
@@ -447,6 +452,10 @@ export interface ChatFlagContext extends InThread {
 }
 
 export interface CoreOperations {
+  reviewPinnedOrder(params:{accountId:string}):Promise<PinnedOrderView>;
+  discardPinnedOrder(params:{accountId:string;context:string}):Promise<null>;
+  reorderPinnedChats(params:{accountId:string;context:string;itemIds:string[]}):Promise<PinnedOrderReceipt>;
+  pinnedOrderStatus(params:{attempt:string}):Promise<PinnedOrderReceipt>;
   readOwnProfileEdit(params:{accountId:string}):Promise<OwnProfileEditView>;
   reviewOwnProfileUpdate(params:{accountId:string;context:string;change:OwnProfileChange}):Promise<OwnProfileReview>;
   updateOwnProfile(params:{accountId:string;context:string}):Promise<OwnProfileReceipt>;

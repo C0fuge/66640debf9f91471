@@ -1,3 +1,4 @@
+import { noPinnedOrder } from "./noPinnedOrder";
 import { noGroupCreate } from "./noGroupCreate";
 import { noPhotoUpload } from "./noPhotoUpload";
 import { StrictMode } from "react";
@@ -49,6 +50,7 @@ function reserve(params: MediaStart, kind: "download" | "save"): MediaJob {
 }
 const unused = async () => { throw new Error("Unexpected fixture mutation"); };
 const client: CoreClient = {
+  ...noPinnedOrder,
   ...noGroupCreate,
   ...noPhotoUpload,
   readGroupPhoto: async () => { throw Error("Unexpected photo read"); },

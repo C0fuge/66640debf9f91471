@@ -1,0 +1,273 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contacthub.dev/schemas/v1/pinned_order.json",
+  "title": "API1.14 original pinned order syntax; serializable values grant no authority",
+  "$defs": {
+    "PinnedOrderReview": {
+      "type": "object",
+      "required": [
+        "proof_id",
+        "read_id"
+      ],
+      "properties": {
+        "proof_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "read_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        }
+      },
+      "additionalProperties": false,
+      "x-pinned-order-validation": true
+    },
+    "PinnedOrderAck": {
+      "type": "object",
+      "required": [
+        "version",
+        "proof_id",
+        "read_id"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "proof_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "read_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        }
+      },
+      "additionalProperties": false,
+      "x-pinned-order-validation": true
+    },
+    "PinnedOrderReadParams": {
+      "type": "object",
+      "required": [
+        "account_id",
+        "folder_id"
+      ],
+      "properties": {
+        "account_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "folder_id": {
+          "type": "null",
+          "const": null,
+          "x-wire-preserve-null": true
+        }
+      },
+      "additionalProperties": false,
+      "x-pinned-order-validation": true
+    },
+    "PinnedOrderProfileParams": {
+      "type": "object",
+      "required": [
+        "account_id",
+        "chat_ids",
+        "folder_id",
+        "review"
+      ],
+      "properties": {
+        "account_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "chat_ids": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^-?[1-9][0-9]*$",
+            "maxLength": 20
+          }
+        },
+        "folder_id": {
+          "type": "null",
+          "const": null,
+          "x-wire-preserve-null": true
+        },
+        "review": {
+          "$ref": "#/$defs/PinnedOrderReview"
+        }
+      },
+      "additionalProperties": false,
+      "x-pinned-order-validation": true
+    },
+    "PinnedItem": {
+      "type": "object",
+      "required": [
+        "chat_id",
+        "label",
+        "kind"
+      ],
+      "properties": {
+        "chat_id": {
+          "type": "string",
+          "pattern": "^-?[1-9][0-9]*$",
+          "maxLength": 20
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32768
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "user",
+            "bot",
+            "savedMessages",
+            "basicGroup",
+            "supergroup",
+            "broadcast"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "x-pinned-order-validation": true
+    },
+    "PinnedOrderPreviewResult": {
+      "type": "object",
+      "required": [
+        "version",
+        "can_reorder",
+        "items",
+        "proof_id",
+        "read_id"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "can_reorder": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/PinnedItem"
+          }
+        },
+        "proof_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-wire-preserve-null": true
+        },
+        "read_id": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-wire-preserve-null": true
+        }
+      },
+      "additionalProperties": false,
+      "x-pinned-order-validation": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "can_reorder": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "items": {
+                "minItems": 2
+              },
+              "proof_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "read_id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "items": {
+                "maxItems": 0
+              },
+              "proof_id": {
+                "type": "null"
+              },
+              "read_id": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "PinnedOrderCapabilityParams": {
+      "type": "object",
+      "required": [
+        "review_profile",
+        "folder",
+        "force"
+      ],
+      "properties": {
+        "review_profile": {
+          "type": "integer",
+          "const": 1
+        },
+        "folder": {
+          "type": "string",
+          "const": "inbox"
+        },
+        "force": {
+          "type": "boolean",
+          "const": false
+        }
+      },
+      "additionalProperties": false,
+      "x-pinned-order-validation": true
+    },
+    "PinnedOrderProfileResult": {
+      "type": "object",
+      "required": [
+        "pinned_order"
+      ],
+      "properties": {
+        "pinned_order": {
+          "$ref": "#/$defs/PinnedOrderAck"
+        }
+      },
+      "additionalProperties": false,
+      "x-pinned-order-validation": true
+    }
+  }
+}

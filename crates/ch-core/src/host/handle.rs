@@ -37,6 +37,9 @@ mod profile_photos;
 #[path="own_profile_handle.rs"]
 mod own_profile;
 #[cfg(target_os="linux")]
+#[path="pinned_order_handle.rs"]
+mod pinned_order;
+#[cfg(target_os="linux")]
 #[path="chat_leave_handle.rs"]
 mod chat_leave;
 
@@ -102,6 +105,7 @@ impl HostHandle {
     pub async fn capture_group_photo_origin(&self,storage:crate::runtime::AccountStorageObservation)
         ->Result<super::PhotoOrigin,HostError> {
         let owner=storage.owner();
+        self.invalidate_pinned_order_authority(&owner.plugin_id,&owner.account_id);
         self.0.registry.clear_admissions.invalidate(&owner.plugin_id,Some(&owner.account_id));
         self.0.registry.leave_admissions.invalidate(&owner.plugin_id,Some(&owner.account_id));
         let producer=self.source_producer(&owner.plugin_id,&owner.account_id).await?;
@@ -129,6 +133,7 @@ impl HostHandle {
     #[cfg(target_os="linux")]
     pub async fn preview_group_photo_until(&self,origin:&super::PhotoOrigin,ready:crate::managed_stage::VerifiedPhotoStage,
         cancel:CancellationToken,actual:super::PhotoWorkOwner,original_deadline:std::time::Instant)->Result<super::PhotoReview,HostError> {
+        self.invalidate_pinned_order_authority(&origin.storage().owner().plugin_id,&origin.storage().owner().account_id);
         let admitted=std::time::Instant::now();
         let deadline=original_deadline.min(admitted+std::time::Duration::from_secs(600));
         if deadline<=admitted || cancel.is_cancelled() {return Err(HostError::ShuttingDown);}
@@ -141,6 +146,7 @@ impl HostHandle {
     pub(crate) async fn finish_group_photo(&self,review:super::PhotoReview,
         publisher:&crate::managed_stage::StagePublisher,sources:Arc<crate::managed_sources::ManagedSources>,attempt:String,
         cancel:CancellationToken,actual:super::PhotoWorkOwner)->Result<Value,HostError> {
+        self.invalidate_pinned_order_authority(&review.storage().owner().plugin_id,&review.storage().owner().account_id);
         struct Caller(CancellationToken);
         impl Drop for Caller {fn drop(&mut self) {self.0.cancel();}}
         let cancel=cancel.child_token();let _caller=Caller(cancel.clone());
@@ -165,6 +171,7 @@ impl HostHandle {
     #[cfg(target_os="linux")]
     pub(crate) async fn photo_call(&self,input:super::supervisor::photo::Input,cancel:CancellationToken,
         actual:super::PhotoWorkOwner)->Result<super::supervisor::photo::Output,HostError> {
+        self.invalidate_pinned_order_authority(input.plugin(),input.account());
         self.0.registry.clear_admissions.invalidate(input.plugin(),Some(input.account()));
         self.0.registry.leave_admissions.invalidate(input.plugin(),Some(input.account()));
         let plugin=input.plugin().to_owned();
@@ -471,6 +478,8 @@ impl HostHandle {
 
     /// Graceful `shutdown` of one plugin (§4.5). Its accounts are no longer wanted.
     pub async fn disable_plugin(&self, plugin_id: &str) -> Result<(), HostError> {
+        #[cfg(target_os="linux")]
+        self.0.registry.pinned_order_admissions.invalidate(plugin_id,None);
         let cmd = self.supervisor(plugin_id)?;
         let Some(cmd) = cmd else { return Ok(()) };
         let (tx, rx) = oneshot::channel();
@@ -484,6 +493,8 @@ impl HostHandle {
     /// fresh failure count; from `Running`, graceful stop and start again (accounts that were
     /// started are resumed).
     pub async fn restart_plugin(&self, plugin_id: &str) -> Result<(), HostError> {
+        #[cfg(target_os="linux")]
+        self.0.registry.pinned_order_admissions.invalidate(plugin_id,None);
         match self.supervisor(plugin_id)? {
             None => {
                 self.ensure_supervisor(plugin_id)?;
@@ -509,6 +520,8 @@ impl HostHandle {
         account_id: &str,
         spec: AccountSpec,
     ) -> Result<(), HostError> {
+        #[cfg(target_os="linux")]
+        self.invalidate_pinned_order_authority(plugin_id,account_id);
         let scope = self.capture_start(plugin_id, account_id).await?;
         let cmd = self.ensure_supervisor(plugin_id)?;
         let (tx, rx) = oneshot::channel();
@@ -526,6 +539,8 @@ impl HostHandle {
     /// Stop an account and wait for the plugin's reply (§4.2). The account is marked
     /// `disconnected` whatever the plugin says; `UNKNOWN_ACCOUNT` counts as stopped.
     pub async fn stop_account(&self, plugin_id: &str, account_id: &str) -> Result<(), HostError> {
+        #[cfg(target_os="linux")]
+        self.invalidate_pinned_order_authority(plugin_id,account_id);
         let Some(cmd) = self.supervisor(plugin_id)? else {
             // No process: nothing to stop, but forget the wish.
             let known = self
@@ -553,6 +568,8 @@ impl HostHandle {
     // not a source-reader/process closure certificate and grants no I/O access.
     #[cfg(target_os = "linux")]
     pub(crate) async fn stop_for_removal(&self, plugin: &str, account: &str) -> super::removal::RemovalStop {
+        #[cfg(target_os="linux")]
+        self.invalidate_pinned_order_authority(plugin,account);
         use super::removal::{Decision, RemovalStop};
         let command = match self.supervisor(plugin) {
             Ok(Some(command)) => command,
@@ -612,6 +629,8 @@ impl HostHandle {
         self.revoke_chat_leave(plugin_id,method,&params);
         #[cfg(target_os="linux")]
         self.revoke_own_profile(plugin_id,method,&params);
+        #[cfg(target_os="linux")]
+        self.revoke_pinned_order(plugin_id,&params);
         if matches!(method,"profile.photos"|"profile.update") {
             return Err(HostError::code(ch_protocol::ErrorCode::NotSupported,
                 "profile photo/update calls require their original owned seam"));
@@ -623,6 +642,11 @@ impl HostHandle {
                 .ok_or_else(|| HostError::UnknownPlugin(plugin_id.to_owned()))?;
             (e.cmd.clone(), e.state.clone())
         };
+        if method=="chats.preview_pinned_order" || (method=="chats.reorder_pinned" &&
+            (params.get("review").is_some() || matches!(&state,PluginState::Running {api_version,capabilities,..}
+            if ch_protocol::pinned_order::declarations_supported(ch_protocol::API_VERSION,api_version,capabilities,&["chats.preview_pinned_order","chats.reorder_pinned"])))) {
+            return Err(HostError::code(ch_protocol::ErrorCode::NotSupported,"pinned order requires its original owned seam"));
+        }
         if method == "chats.leave" && matches!(&state,PluginState::Running {api_version,capabilities,..}
             if ch_protocol::chat_leave::declarations_supported(ch_protocol::API_VERSION,api_version,capabilities,&["chats.get","chats.leave"])) {
             return Err(HostError::code(ch_protocol::ErrorCode::NotSupported,"chat leave requires its original owned seam"));
@@ -744,6 +768,8 @@ impl HostHandle {
         params: &P,
     ) -> Result<R, HostError> {
         #[cfg(target_os="linux")]
+        { self.0.registry.pinned_order_admissions.invalidate(plugin_id,None); }
+        #[cfg(target_os="linux")]
         if Self::clear_history_sibling(method) {self.0.registry.clear_admissions.invalidate(plugin_id,None);self.0.registry.leave_admissions.invalidate(plugin_id,None);}
         let v = self
             .call_raw(plugin_id, method, serde_json::to_value(params)?, None)
@@ -759,6 +785,8 @@ impl HostHandle {
         params: &P,
         cancel: CancellationToken,
     ) -> Result<R, HostError> {
+        #[cfg(target_os="linux")]
+        { self.0.registry.pinned_order_admissions.invalidate(plugin_id,None); }
         #[cfg(target_os="linux")]
         if Self::clear_history_sibling(method) {self.0.registry.clear_admissions.invalidate(plugin_id,None);self.0.registry.leave_admissions.invalidate(plugin_id,None);}
         let v = self
@@ -781,6 +809,8 @@ impl HostHandle {
             .iter()
             .filter_map(|(id, e)| e.cmd.clone().map(|c| (id.clone(), c)))
             .collect();
+        #[cfg(target_os="linux")]
+        for (id,_) in &cmds {self.0.registry.pinned_order_admissions.invalidate(id,None);}
         let mut waits = Vec::new();
         for (id, cmd) in cmds {
             let (tx, rx) = oneshot::channel();

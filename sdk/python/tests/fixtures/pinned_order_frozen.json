@@ -1,0 +1,8 @@
+{
+  "baseline": "b7b7e6abf7a170b0c3d63bfffbc86f3bcefbee37",
+  "registry": "006a96702304472b6b99b3dc5df43d7e21db7df6aaef60ef3fc2ab75f20108db",
+  "method_defs": "278a40579f7d74d1788ac77cc136a53872f38cee05a3593603685acb2c330858",
+  "sdk_classes": "21d00a56dae1f1054239adfd408770f00460d73127e6a1cd2841cab94c5fa902",
+  "rust_methods": "74ab844be5f4a095e588b4e6d8e9cb0dc2a6f5fea62ab7bf116b14344a7ccd99",
+  "rust_capabilities_gen": "2d4bb33f603884123a89e6ad47211de626018d4ec95d2bc4f8d27cc47a038608"
+}

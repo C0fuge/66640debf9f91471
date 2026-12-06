@@ -1,3 +1,4 @@
+import { noPinnedOrder } from "./noPinnedOrder";
 import { noGroupCreate } from "./noGroupCreate";
 import { noPhotoUpload } from "./noPhotoUpload";
 import { StrictMode } from "react";
@@ -47,6 +48,7 @@ async function pollCall(request: CoreRequest) {
   return { poll: next === "missing" ? null : structuredClone(row.poll!) };
 }
 const client: CoreClient = {
+  ...noPinnedOrder,
   ...noGroupCreate,
   ...noPhotoUpload,
   readGroupPhoto: async () => { throw Error("Unexpected photo read"); },

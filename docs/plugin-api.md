@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.13.0
+# Contact Hub plugin API, version 1.14.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -135,6 +135,14 @@ validate syntax and scalar correlation, never runtime original ownership or huma
 consent. This typed foundation does not activate a Native/Host/App/UI feature,
 raise verified support counts, perform a mutation or migrate the database. See
 [ADR0074](adr/0074-original-chat-leave.md).
+
+Version 1.14.0 adds read-only `chats.preview_pinned_order` and an optional
+reviewed main-list subset of the existing `chats.reorder_pinned`. Registry
+arithmetic is **128 plugin + 3 host = 131 contracts**. The closed syntax and
+scalar correlation in `schemas/pinned_order.json`, `ch_protocol::pinned_order`
+and Python `pinned_order` grant no authority. The verified baseline remains
+App136/native104 of127, API1.13/schema16 until implementation, focused reviews
+and coherent cloud verification complete. See [ADR0075](adr/0075-original-pinned-order.md).
 
 ## 1. Model and vocabulary
 
@@ -288,7 +296,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.13.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.14.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -1446,7 +1454,57 @@ This subset does not delete local history/files or optimistically remove a chat.
 `seconds: integer` (0 = off). result: `{}`.
 
 **`chats.reorder_pinned`** (`chat.reorder_pinned`) — params: `account_id`,
-`chat_ids: [id]` (top first), `folder_id?`. result: `{}`.
+`chat_ids: [id]` (top first), `folder_id?`. result: `{}`. This broad legacy method
+keeps its open params, unconstrained old arrays, optional/null/string folder IDs,
+60s timeout and default empty result. Optional `review`/`pinned_order` fields are
+additive; absent/null optional ACKs remain empty-compatible. Every non-null ACK
+must validate before generic DTO/Empty projection, including original duplicate
+protection. Presence of `review`, including null, selects strict reviewed syntax.
+
+**`chats.preview_pinned_order`** (`chat.reorder_pinned.preview`) — read-only,
+60s. Exact closed params `{account_id,folder_id:null}`; every field required.
+No omitted/0/"0"/archive/custom-folder selector, aliases, extras or duplicate keys.
+Exact closed result:
+
+```json
+{"version":1,"can_reorder":true,"items":[{"chat_id":"7","label":"Human","kind":"user"},{"chat_id":"-8","label":"Group","kind":"basicGroup"}],"proof_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","read_id":41}
+```
+
+This is synthetic syntax, never a proof issued by an account. `PinnedItem` has
+exactly `chat_id,label,kind`; kind is `user|bot|savedMessages|basicGroup|supergroup|broadcast`.
+Actionable results contain the complete unique top-first roster of2..64 canonical
+marked peer IDs, an opaque64-lowercase-hex original proof and the exact positive
+signed64 original read RPC ID. Unavailable is exactly
+`{version:1,can_reorder:false,items:[],proof_id:null,read_id:null}`; it makes no
+zero-pins claim. Never truncate an unsupported/incomplete/overbound roster.
+
+Reviewed support requires original initialize and plugin/manifest API major1,
+minor>=14, literal `chat.reorder_pinned.preview:true`, exact closed
+`chat.reorder_pinned:{review_profile:1,folder:"inbox",force:false}` and both
+registered original preview/setter handlers with raw validation, receive and
+publication seams. Strict integer1/literal false; a broad boolean setter
+capability grants no reviewed support. Closed declarations are support facts,
+never human consent or original owner authority.
+
+Reviewed final params are exactly
+`{account_id,chat_ids:[Id...],folder_id:null,review:{proof_id,read_id}}`, with every
+field required. Native/Host must prove a changed exact full permutation of that
+original roster; syntax validation checks canonical IDs, uniqueness and bounds
+without manufacturing original ownership. No add/omit/no-op/force/topic/target
+or replacement scope. Only the exact original final can return
+`{pinned_order:{version:1,proof_id,read_id}}`, matching the consumed original tuple.
+Bare `{}`, null/default ACK, duplicate/escaped alias or mismatching original read
+ID refuses reviewed success before generic projection. SDK response helpers also
+check the real positive signed64 final RPC ID.
+
+Preview/final bodies<=128KiB, frames<=132KiB and each safe Unicode label<=32KiB
+UTF-8; original whitespace/escapes count. Required nullable fields are serialized.
+Original run/account/complete read, sealed proof consumption, preflight, raw
+InputDialogPeer-wrapped peers, force-absent mutation and exact original4-byte
+BoolTrue receive/drain remain runtime requirements. There is no new error detail.
+Another client can change the list after preflight; Telegram offers no CAS.
+The SDK never sorts the cached chat list, persists a pin rank or heals unknown
+attempts through a later read.
 
 ### 11.16 Folders
 
@@ -2225,7 +2283,8 @@ conformance suite calls each one.
 | `chat.clear` | `chats.clear_history` | `{revoke: false}` |
 | `chat.leave` | `chats.leave` | Optional API1.13 reviewed object: review_profile1, delete:false, exact ordered basicGroup/supergroup/broadcast kinds; literal true grants no reviewed subset. |
 | `auto_delete` | `chats.set_auto_delete` | `{choices: [0, 86400, 604800, 2678400]}` |
-| `chat.reorder_pinned` | `chats.reorder_pinned` | |
+| `chat.reorder_pinned` | `chats.reorder_pinned` | Optional exact reviewed profile (§11.15). |
+| `chat.reorder_pinned.preview` | `chats.preview_pinned_order` | Literal boolean; read-only complete main-list review. |
 | `folders` | `folders.list`, `folders.synced` | |
 | `folders.matching` | typed Folder representation | Added in 1.3; paired with folders, not mutation authority (§9.5). |
 | `folders.manage` | `folders.create`, `folders.rename`, `folders.delete` | |

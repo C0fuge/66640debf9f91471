@@ -99,6 +99,9 @@ async fn expire_proofs(service:std::sync::Weak<Service>,core:Arc<Core>,mut chang
             #[cfg(target_os="linux")] if core.storage_failed() {state.invalidate_clear(None);state.invalidate_leave(None,None);}
             #[cfg(target_os="linux")] let clear=state.clear_cleanup().into_iter().chain(state.leave_cleanup()).collect::<Vec<_>>();
             #[cfg(not(target_os="linux"))] let clear:Vec<(Instant,Vec<CancellationToken>)>=Vec::new();
+            if core.storage_failed() {state.invalidate_pinned(None,None);}
+            let pinned=state.pinned_cleanup();
+            let clear=clear.into_iter().chain(pinned).collect::<Vec<_>>();
             if state.closed||(state.invite.is_empty()&&state.join_reviews.is_empty()&&clear.is_empty()) {state.invite_cleaner=false;return;}
             let watches:Vec<_>=state.join_reviews.values().map(|proof| {let (deadline,tokens)=proof.cleanup_watch();(deadline,tokens.to_vec())}).chain(clear).collect();
             let expires=state.invite.values().map(|proof|proof.expires).chain(watches.iter().map(|(expires,_)|*expires)).min().expect("nonempty secret proofs");

@@ -10,7 +10,7 @@ from contact_hub_sdk.registry import METHODS
 from telethon import errors as tg, functions, types as tl, utils
 
 from .mapping import archive_state, identifier, peer_id, resolve_chat
-from . import chat_leave
+from . import chat_leave, pinned_order
 from . import group_metadata, group_slow_mode, group_invite_link, group_permissions, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_join, raw_transport, clear_history
 from .session import translated
 
@@ -19,7 +19,7 @@ _UPDATES = (tl.Updates, tl.UpdatesCombined, tl.UpdatesTooLong, tl.UpdateShort,
 _CAPS = ("chat.leave", "chat.clear", "chat.get", "chat.flags", "chat.pin", "chat.mark_unread", "chat.archive", "chat.mute", "auto_delete", "group.edit", "group.photo", "group.photo.upload", *group_create.CAPS, *group_join.CAPS, "group.slow_mode", "group.invite_link", "group.permissions", *group_member_invite.CAPS, *group_member_ban.CAPS, *group_member_admin.CAPS, *join_requests.CAPS)
 
 
-AUTHORITY_METHODS = frozenset(("contacts.list", "chats.get", "chats.set_flags", "chats.set_auto_delete",
+AUTHORITY_METHODS = frozenset((pinned_order.READ, pinned_order.METHOD, "contacts.list", "chats.get", "chats.set_flags", "chats.set_auto_delete",
     "chats.clear_history", "chats.leave", "chats.sync", group_join.PREVIEW, group_join.METHOD, *group_metadata.METHODS, group_slow_mode.METHOD, group_invite_link.METHOD, group_permissions.METHOD,
     group_member_invite.PREVIEW, group_member_invite.METHOD, group_member_ban.PREVIEW, group_member_ban.METHOD,
     group_member_admin.PREVIEW, group_member_admin.METHOD, *join_requests.OPERATIONS,
@@ -27,6 +27,7 @@ AUTHORITY_METHODS = frozenset(("contacts.list", "chats.get", "chats.set_flags", 
 
 
 def invalidate(account):
+    pinned_order.invalidate(account)
     chat_leave.invalidate(account)
     clear_history.invalidate(account)
     work = account.data.pop("chat_settings_work", None)
@@ -39,6 +40,7 @@ def invalidate(account):
 
 
 async def drain(account):
+    await pinned_order.drain(account)
     tasks = account.data.get("chat_settings_tasks", set())
     if tasks:
         await asyncio.shield(asyncio.gather(*tuple(tasks), return_exceptions=True))
@@ -484,12 +486,13 @@ def original_work(plugin, account, client):
                 "upload_methods": group_photo_upload.methods(plugin),
                 "upload_sender": getattr(client, "_sender", None),
                 "init_api": getattr(plugin.init_params, "api_version", None), "group_view": None, "slow_view": None,
-                clear_history.FAMILY: None, "profile_update_view": None, "invite_view": None, "permissions_view": None, "member_invite_view": None, "member_ban_view": None, "member_admin_view": None, "join_requests_view": None, group_photo.FAMILY: None, group_create.FAMILY: None, group_join.FAMILY: None}
+                pinned_order.FAMILY: None, clear_history.FAMILY: None, "profile_update_view": None, "invite_view": None, "permissions_view": None, "member_invite_view": None, "member_ban_view": None, "member_admin_view": None, "join_requests_view": None, group_photo.FAMILY: None, group_create.FAMILY: None, group_join.FAMILY: None}
         account.data["chat_settings_work"] = work
     return work
 
 
 async def invoke(plugin, account, client, p, method):
+    pinned_order.handler_admission(plugin,account,method)
     chat_leave.handler_admission(plugin,account,method)
     # Direct/internal invocations are also admissions, but cannot mint a raw proof.
     clear_admission = clear_history.handler_admission(plugin, account, method)

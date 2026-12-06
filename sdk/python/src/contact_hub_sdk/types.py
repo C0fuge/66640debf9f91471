@@ -66,6 +66,8 @@ __all__ = [
     'ChatsGetResult',
     'ChatsLeaveParams',
     'ChatsLeaveResult',
+    'ChatsPreviewPinnedOrderParams',
+    'ChatsPreviewPinnedOrderResult',
     'ChatsReorderPinnedParams',
     'ChatsReorderPinnedResult',
     'ChatsSetAutoDeleteParams',
@@ -270,6 +272,14 @@ __all__ = [
     'PathResult',
     'PingParams',
     'PingResult',
+    'PinnedItem',
+    'PinnedOrderAck',
+    'PinnedOrderCapabilityParams',
+    'PinnedOrderPreviewResult',
+    'PinnedOrderProfileParams',
+    'PinnedOrderProfileResult',
+    'PinnedOrderReadParams',
+    'PinnedOrderReview',
     'PinsListParams',
     'PinsListResult',
     'Poll',
@@ -1780,6 +1790,14 @@ class ChatsReorderPinnedParams:
     account_id: str
     chat_ids: list[str]
     folder_id: str | None = None
+    review: PinnedOrderReview | None = None
+
+
+@dataclass(kw_only=True, slots=True)
+class ChatsReorderPinnedResult:
+    """chats.reorder_pinned.result (methods/chats.json)."""
+
+    pinned_order: PinnedOrderAck | None = None
 
 
 @dataclass(kw_only=True, slots=True)
@@ -3322,6 +3340,109 @@ class TopicsPinParams:
 
 
 @dataclass(kw_only=True, slots=True)
+class PinnedOrderReview:
+    """PinnedOrderReview (pinned_order.json)."""
+
+    __wire_strict__ = True
+
+    __wire_pinned_order__ = True
+
+    proof_id: str
+    read_id: int
+
+
+@dataclass(kw_only=True, slots=True)
+class PinnedOrderAck:
+    """PinnedOrderAck (pinned_order.json)."""
+
+    __wire_strict__ = True
+
+    __wire_pinned_order__ = True
+
+    version: Literal[1]
+    proof_id: str
+    read_id: int
+
+
+@dataclass(kw_only=True, slots=True)
+class PinnedOrderReadParams:
+    """PinnedOrderReadParams (pinned_order.json)."""
+
+    __wire_strict__ = True
+
+    __wire_pinned_order__ = True
+
+    account_id: str
+    folder_id: Literal[None] | None = field(metadata={"wire_null": True})
+
+
+@dataclass(kw_only=True, slots=True)
+class PinnedOrderProfileParams:
+    """PinnedOrderProfileParams (pinned_order.json)."""
+
+    __wire_strict__ = True
+
+    __wire_pinned_order__ = True
+
+    account_id: str
+    chat_ids: list[str]
+    folder_id: Literal[None] | None = field(metadata={"wire_null": True})
+    review: PinnedOrderReview
+
+
+@dataclass(kw_only=True, slots=True)
+class PinnedItem:
+    """PinnedItem (pinned_order.json)."""
+
+    __wire_strict__ = True
+
+    __wire_pinned_order__ = True
+
+    chat_id: str
+    label: str
+    kind: Literal['user', 'bot', 'savedMessages', 'basicGroup', 'supergroup', 'broadcast']
+
+
+@dataclass(kw_only=True, slots=True)
+class PinnedOrderPreviewResult:
+    """PinnedOrderPreviewResult (pinned_order.json)."""
+
+    __wire_strict__ = True
+
+    __wire_pinned_order__ = True
+
+    version: Literal[1]
+    can_reorder: bool
+    items: list[PinnedItem]
+    proof_id: str | None = field(metadata={"wire_null": True})
+    read_id: int | None = field(metadata={"wire_null": True})
+
+
+@dataclass(kw_only=True, slots=True)
+class PinnedOrderCapabilityParams:
+    """PinnedOrderCapabilityParams (pinned_order.json)."""
+
+    __wire_strict__ = True
+
+    __wire_pinned_order__ = True
+
+    review_profile: Literal[1]
+    folder: Literal['inbox']
+    force: Literal[False]
+
+
+@dataclass(kw_only=True, slots=True)
+class PinnedOrderProfileResult:
+    """PinnedOrderProfileResult (pinned_order.json)."""
+
+    __wire_strict__ = True
+
+    __wire_pinned_order__ = True
+
+    pinned_order: PinnedOrderAck
+
+
+@dataclass(kw_only=True, slots=True)
 class ProfileUpdateFields:
     """ProfileUpdateFields (profile_update.json)."""
 
@@ -3454,7 +3575,8 @@ ChatsGetParams = ChatParams
 ChatsSyncResult = Empty
 ChatsSetFlagsResult = Empty
 ChatsSetAutoDeleteResult = Empty
-ChatsReorderPinnedResult = Empty
+ChatsPreviewPinnedOrderParams = PinnedOrderReadParams
+ChatsPreviewPinnedOrderResult = PinnedOrderPreviewResult
 FoldersListParams = AccountParams
 FoldersRenameResult = Empty
 FoldersDeleteResult = Empty

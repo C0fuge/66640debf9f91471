@@ -193,6 +193,10 @@ struct State {
     #[cfg(target_os="linux")] leave_receipts:BTreeMap<String,chat_leave::Receipt>,
     #[cfg(target_os="linux")] leave_watches:BTreeMap<String,chat_leave::Watch>,
     #[cfg(target_os="linux")] leave_admission_reserved:Option<String>,
+    pinned_reviews:BTreeMap<String,pinned_order::Proof>,
+    pinned_receipts:BTreeMap<String,pinned_order::Receipt>,
+    pinned_watches:BTreeMap<String,pinned_order::Watch>,
+    pinned_reserved:Option<String>,
     invite_cleaner:bool,
     accounts:BTreeSet<String>,
     tasks: Vec<Task>,
@@ -208,9 +212,10 @@ impl State {
         #[cfg(not(target_os="linux"))] {let _=id;false}
     }
 
-    fn group_proof_count(&self)->usize {self.proofs.len()+self.leave_count()+self.clear_count()+self.join_reviews.len()+self.join_receipts.len()+self.creation_choices.len()+self.creation_reviews.len()+self.creation_receipts.len()+self.photo_extra_count()+self.metadata.len()+self.photo.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()+self.join_requests.len()}
-    fn group_token_exists(&self,id:&str)->bool {self.leave_token(id)||self.clear_token(id)||self.join_reviews.contains_key(id)||self.join_receipts.contains_key(id)||self.join_receipts.values().any(|r|r.open_context==id)||self.creation_choices.contains_key(id)||self.creation_reviews.contains_key(id)||self.creation_receipts.contains_key(id)||self.creation_receipts.values().any(|r|r.open_context==id)||self.photo_extra_token(id)||self.metadata.contains_key(id)||self.photo.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)||self.join_requests.contains_key(id)}
+    fn group_proof_count(&self)->usize {self.proofs.len()+self.pinned_count()+self.leave_count()+self.clear_count()+self.join_reviews.len()+self.join_receipts.len()+self.creation_choices.len()+self.creation_reviews.len()+self.creation_receipts.len()+self.photo_extra_count()+self.metadata.len()+self.photo.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()+self.join_requests.len()}
+    fn group_token_exists(&self,id:&str)->bool {self.pinned_token(id)||self.leave_token(id)||self.clear_token(id)||self.join_reviews.contains_key(id)||self.join_receipts.contains_key(id)||self.join_receipts.values().any(|r|r.open_context==id)||self.creation_choices.contains_key(id)||self.creation_reviews.contains_key(id)||self.creation_receipts.contains_key(id)||self.creation_receipts.values().any(|r|r.open_context==id)||self.photo_extra_token(id)||self.metadata.contains_key(id)||self.photo.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)||self.join_requests.contains_key(id)}
     fn prune_group_proofs(&mut self) {
+        self.prune_pinned();
         let now=Instant::now();self.proofs.retain(|_,p|p.expires>now&&!p.target.original.is_revoked()&&!p.target.run.is_cancelled());
         #[cfg(target_os="linux")] {self.prune_clear();self.prune_leave();}
         self.join_reviews.retain(|_,p|p.retained());
@@ -237,6 +242,7 @@ impl State {
 
 pub(crate) struct Service {
     session: String,
+    pinned_sequence:std::sync::atomic::AtomicU64,
     changes:tokio::sync::broadcast::Sender<crate::Invalidation>,
     state: Mutex<State>,
     slots: Arc<Semaphore>,
@@ -266,6 +272,7 @@ impl Service {
     pub(crate) fn new(changes:tokio::sync::broadcast::Sender<crate::Invalidation>) -> std::io::Result<Self> {
         Ok(Self {
             session: token()?,
+            pinned_sequence:std::sync::atomic::AtomicU64::new(1),
             changes,
             state: Mutex::default(),
             slots: Arc::new(Semaphore::new(4)),
@@ -287,6 +294,7 @@ impl Service {
     pub(crate) fn close(&self) {
         let mut s = self.state();
         s.closed = true;
+        s.invalidate_pinned(None,None);
         s.invalidate_clear(None);
         s.invalidate_leave(None,None);
         s.proofs.clear();
@@ -320,15 +328,16 @@ impl Service {
     fn admit_account<T>(self:&Arc<Self>,account:&str,admit:impl FnOnce(&mut State)->Result<T>)->Result<(Arc<AccountGuard>,T)> {
         let mut state=self.state();
         if state.closed {return Err(Failure::Unavailable);}
-        if state.accounts.contains(account) {state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());return Err(Failure::Conflict);}
+        if state.accounts.contains(account) {let pinned_keep=state.pinned_reserved.clone();state.invalidate_pinned(Some(account),pinned_keep.as_deref());state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());return Err(Failure::Conflict);}
         let value=match admit(&mut state) {Ok(value)=>value,Err(error)=> {
-            state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
+            let pinned_keep=state.pinned_reserved.clone();state.invalidate_pinned(Some(account),pinned_keep.as_deref());state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
             state.join_reviews.retain(|_,p|p.account()!=account);
             state.creation_choices.retain(|_,p|p.account()!=account);
             state.creation_reviews.retain(|_,p|p.account()!=account);
             return Err(error);
         }};
-        state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
+        let pinned_keep=state.pinned_reserved.clone();state.invalidate_pinned(Some(account),pinned_keep.as_deref());state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
+        state.pinned_reserved=None;
         #[cfg(target_os="linux")] {state.clear_admission_reserved=None;state.leave_admission_reserved=None;}
         state.join_reviews.retain(|_,p|p.account()!=account);
         state.creation_choices.retain(|_,p|p.account()!=account);
@@ -350,14 +359,14 @@ impl Service {
     }
     pub(crate) fn invalidate_creation_account(&self,account:&str) {
         let mut state=self.state();
-        state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
+        let pinned_keep=state.pinned_reserved.clone();state.invalidate_pinned(Some(account),pinned_keep.as_deref());state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
         state.join_reviews.retain(|_,p|p.account()!=account);
         state.creation_choices.retain(|_,p|p.account()!=account);
         state.creation_reviews.retain(|_,p|p.account()!=account);
     }
     pub(crate) fn invalidate_group_account(&self,account:&str) {
         let mut state=self.state();
-        state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
+        let pinned_keep=state.pinned_reserved.clone();state.invalidate_pinned(Some(account),pinned_keep.as_deref());state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
         state.join_reviews.retain(|_,p|p.account()!=account);
         state.creation_choices.retain(|_,p|p.account()!=account);state.creation_reviews.retain(|_,p|p.account()!=account);
         state.proofs.retain(|_,p|p.target.thread.account_id!=account);
@@ -684,6 +693,9 @@ pub(crate) mod clear_history;
 #[cfg(target_os="linux")]
 #[path="chat_leave.rs"]
 pub(crate) mod chat_leave;
+
+#[path="pinned_order.rs"]
+pub(crate) mod pinned_order;
 
 impl State {
     fn clear_count(&self)->usize {

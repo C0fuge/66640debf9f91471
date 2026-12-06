@@ -527,7 +527,7 @@ class Plugin:
 
     @staticmethod
     def _enabled(caps: dict[str, Any], key: str) -> bool:
-        if key in {"group.create.preview", "group.join_by_link.preview"}:
+        if key in {"group.create.preview", "group.join_by_link.preview", "chat.reorder_pinned.preview"}:
             return caps.get(key) is True
         if key == "group.photo.upload":
             from .capability_policy import group_photo_upload_supported
@@ -614,6 +614,11 @@ class Plugin:
             res = normalize_result(res, profile=ctx.method == "chats.clear_history" and "review" in ctx.raw_params,
                                    final=ctx.method == "chats.clear_history",
                                    read_id=ctx.id if ctx.method == "chats.get" else None)
+        if ctx is not None and ctx.method in {"chats.preview_pinned_order", "chats.reorder_pinned"}:
+            from .pinned_order import normalize_result
+            res = normalize_result(res, preview=ctx.method == "chats.preview_pinned_order",
+                                   profile=ctx.method == "chats.reorder_pinned" and "review" in ctx.raw_params,
+                                   read_id=ctx.id, review=ctx.raw_params.get("review"))
         if ctx is not None and ctx.method in {"chats.get", "chats.leave"}:
             from .chat_leave import normalize_result
             res = normalize_result(res, profile=ctx.method == "chats.leave" and "review" in ctx.raw_params,

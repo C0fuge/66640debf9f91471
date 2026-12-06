@@ -17,6 +17,7 @@ pub struct PhotoOrigin {
     storage: crate::runtime::AccountStorageObservation,
 }
 impl PhotoOrigin {
+    pub(crate) fn storage(&self)->&crate::runtime::AccountStorageObservation { &self.storage }
     pub(crate) fn captured(
         producer: super::super::NativeProducer,
         storage: crate::runtime::AccountStorageObservation,
@@ -53,6 +54,7 @@ pub struct PhotoReview {
     support: Support,
 }
 impl PhotoReview {
+    pub(crate) fn storage(&self)->&crate::runtime::AccountStorageObservation { &self.storage }
     pub fn preview(&self) -> &GroupPreviewPhotoResult {
         &self.native
     }

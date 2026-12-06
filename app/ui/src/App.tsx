@@ -1,3 +1,5 @@
+import { PinnedOrderPanel,pinnedOrderAvailable } from "./components/accounts/PinnedOrderPanel";
+import { pinnedSupported } from "./core/pinnedOrder";
 import { prepareCreatedGroupNavigation } from "./components/groups/groupCreate";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, LogIn, MessagesSquare, PanelsTopLeft, Plus, Settings, Star, UserRound } from "lucide-react";
@@ -24,8 +26,8 @@ import { PreferencesProvider,useAppPreferences } from "./preferences/Preferences
 import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
-type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "stickers" | "packs" | "stickerHistory"; id: string };
-const anyChange = (change: CoreChange) => change.kind !== "preferences" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated";
+type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "pinnedOrder" | "stickers" | "packs" | "stickerHistory"; id: string };
+const anyChange = (change: CoreChange) => change.kind !== "preferences" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated";
 
 function accountStatus(account: AccountSummary) {
   if (!account.enabled) return "Disabled";
@@ -174,6 +176,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
             {(platform.capabilities?.["lookup.username"]===true||platform.capabilities?.["lookup.phone"]===true)&&<button
               disabled={!!error||!lookupAvailable(account,platform,"username")&&!lookupAvailable(account,platform,"phone")}
               onClick={()=>setPanel({kind:"lookup",id:account.accountId})} aria-label={t("Find a user or chat")}><UserRound size={17}/>{t("Find")}</button>}
+            {pinnedSupported(platform)&&<button disabled={!!error||!pinnedOrderAvailable(account,platform)} onClick={()=>setPanel({kind:"pinnedOrder",id:account.accountId})} aria-label={t("Order Telegram pinned chats")}><Star size={17}/>{t("Order Telegram pinned chats")}</button>}
             {platform.capabilities?.sessions===true&&<button disabled={!!error||!sessionsAvailable(account,platform)}
               onClick={()=>setPanel({kind:"sessions",id:account.accountId})} aria-label={t("Sessions")}><UserRound size={17}/>{t("Sessions")}</button>}
             {(stickerCapability(platform,"stickers")||stickerCapability(platform,"stickers.favorites"))&&typeof client.listStickerChoices==="function"&&<button disabled={!!error||!stickersAvailable(account,platform)}
@@ -224,6 +227,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
       visible={panel?.kind==="blocked"&&panel.id===accountId} available={!error&&profileAvailable(account,platform,"blocked")} close={closePanel}/>}
     {account&&platform&&panel?.kind==="lookup"&&panel.id===accountId&&<ContactLookupPanel key={`lookup:${accountId}`} client={client} account={account} plugin={platform}
       available={!error} close={closePanel}/>}
+    {account&&platform&&panel?.kind==="pinnedOrder"&&panel.id===accountId&&<PinnedOrderPanel key={`pinnedOrder:${accountId}`} client={client} account={account} available={!error&&pinnedOrderAvailable(account,platform)} close={closePanel}/>}
     {account&&platform&&panel?.kind==="sessions"&&panel.id===accountId&&<AccountSessionsPanel key={`sessions:${accountId}`} client={client} account={account} plugin={platform}
       available={!error&&sessionsAvailable(account,platform)} close={closePanel}/>}
     {account&&platform&&panel?.kind==="stickers"&&panel.id===accountId&&<StickerChoicesPanel key={`stickers:${accountId}`} client={client} account={account} plugin={platform}

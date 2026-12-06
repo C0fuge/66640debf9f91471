@@ -1,3 +1,4 @@
+import { validPinnedParams,validPinnedView,validPinnedReceipt,pinnedToken,pinnedAccount,pinnedUnknown,invalidatePinnedAuthority } from "../pinnedOrder";
 import { chatLeaveMethods,validLeaveParams,validLeaveReview,validLeaveReceipt,leaveUnknown,leaveToken,invalidateLeaveAuthority,type ChatLeaveMethod } from "../chatLeave";
 import { ownProfileMethods,validOwnProfileParams,validOwnProfileEdit,validOwnProfileReview,validOwnProfileReceipt,ownProfileUnknown,ownProfileUser,ownProfileToken,type OwnProfileMethod } from "../ownProfile";
 import { validProfilePhotoParams,validProfilePhoto,profilePhotoSession } from "../profilePhotos";
@@ -32,6 +33,7 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 export function isChange(value: unknown): value is CoreChange {
+  if(isObject(value)&&value.kind==="pinnedOrderInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="chatInvalidated")return closed(value,["kind","accountId","chatId"])&&typeof value.accountId==="string"&&value.accountId.length>0&&new TextEncoder().encode(value.accountId).length<=256&&typeof value.chatId==="string"&&value.chatId.length>0&&new TextEncoder().encode(value.chatId).length<=256;
   if(isObject(value)&&value.kind==="profileInvalidated")return closed(value,["kind","accountId","userId"])&&typeof value.accountId==="string"&&value.accountId.length>0&&new TextEncoder().encode(value.accountId).length<=256&&ownProfileUser(value.userId);
   return isObject(value) && (value.kind === "preferences" || value.kind === "storageUnavailable" || value.kind === "reset" || value.kind === "inventory" ||
@@ -105,16 +107,43 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     }catch(cause){current.listeners.delete(listener);if(observation===current)observation=null;throw cause;}
   };
   const clearReceipts=new Map<string,{thread:Parameters<CoreOperations["reviewClearHistory"]>[0]["thread"];status:"pending"|"acknowledged"|"unknown"}>();
-  let clearOwner:object,leaveOwner:object;
+  let clearOwner:object,leaveOwner:object,pinnedOwner:object;
   const leaveReceipts=new Map<string,{thread:Parameters<CoreOperations["reviewChatLeave"]>[0]["thread"];status:"pending"|"acknowledged"|"unknown"}>();
   const authorityAdmissions=new Set<keyof CoreOperations>(["getOwnProfile","getSenderProfile","lookupUsername","lookupPhone","setUserBlocked","setContact","listAccountSessions","terminateAccountSessions","refreshChatFolders","readFolderManagement","createChatFolder","renameChatFolder","deleteChatFolder","setChatFolderChats","startGroupPhotoSelection","getGroupPhotoSelection","cancelGroupPhotoSelection","discardGroupPhotoSelection","reviewClearHistory","clearHistory","refreshChatFlags","setChatFlag","setChatAutoDelete","readGroupMetadata","setGroupTitle","setGroupAbout","readGroupSlowMode","setGroupSlowMode","readGroupPhoto","removeGroupPhoto","previewGroupPhotoUpload","uploadGroupPhoto","readGroupPermissions","setGroupPermissions","readGroupInviteLink","useGroupInviteLink","readGroupInviteChoices","readGroupMemberInvite","inviteGroupMember","readGroupMemberBan","setGroupMemberBan","readGroupMemberAdmin","setGroupMemberAdmin","readGroupJoinRequests","checkGroupJoinRequest","answerGroupJoinRequest","readGroupCreateChoices","reviewGroupCreate","createGroup","reviewGroupJoin","joinGroupByLink"]);
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
       const admissionParams:unknown=params;
+      if(authorityAdmissions.has(name)||name==="openProfilePhoto"||name==="listCommonChats"||name==="listBlockedUsers"||name==="listChatMembers"||name==="reviewChatLeave"||name==="leaveChat"||ownProfileMethods.includes(name)&&name!=="ownProfileUpdateStatus"&&name!=="discardOwnProfileUpdate"||name==="history"&&isObject(admissionParams)&&isObject(admissionParams.window)&&admissionParams.window.kind==="refresh"){
+        const account=isObject(admissionParams)?isObject(admissionParams.thread)?admissionParams.thread.accountId:admissionParams.accountId:null;
+        invalidatePinnedAuthority(pinnedOwner,typeof account==="string"?account:null,name);
+      }
       if(name==="reviewChatLeave"||name==="leaveChat"){const account=isObject(admissionParams)&&isObject(admissionParams.thread)?admissionParams.thread.accountId:null;invalidateClearAuthority(clearOwner,typeof account==="string"?account:null);}
-      if(authorityAdmissions.has(name)||name==="listCommonChats"||name==="listBlockedUsers"||name==="listChatMembers"||ownProfileMethods.includes(name)&&name!=="ownProfileUpdateStatus"&&name!=="discardOwnProfileUpdate"||name==="reviewChatLeave"||name==="leaveChat"||name==="history"&&isObject(admissionParams)&&isObject(admissionParams.window)&&admissionParams.window.kind==="refresh"){
+      if(authorityAdmissions.has(name)||name==="reviewPinnedOrder"||name==="reorderPinnedChats"||name==="listCommonChats"||name==="listBlockedUsers"||name==="listChatMembers"||ownProfileMethods.includes(name)&&name!=="ownProfileUpdateStatus"&&name!=="discardOwnProfileUpdate"||name==="reviewChatLeave"||name==="leaveChat"||name==="history"&&isObject(admissionParams)&&isObject(admissionParams.window)&&admissionParams.window.kind==="refresh"){
         const account=isObject(admissionParams)?isObject(admissionParams.thread)?admissionParams.thread.accountId:admissionParams.accountId:null;
         invalidateLeaveAuthority(leaveOwner,typeof account==="string"?account:null);
+      }
+      if(name==="reviewPinnedOrder"||name==="discardPinnedOrder"||name==="reorderPinnedChats"||name==="pinnedOrderStatus"){
+        const mutation=name==="reorderPinnedChats";
+        if(name==="reviewPinnedOrder"||mutation){
+          const account=isObject(admissionParams)?admissionParams.accountId:null;
+          invalidatePinnedAuthority(pinnedOwner,typeof account==="string"?account:null,name);
+          invalidateClearAuthority(clearOwner,typeof account==="string"?account:null);
+        }
+        if(!validPinnedParams(name,params))throw {...failure("invalid_request"),retrySafe:false};
+        const input:unknown=structuredClone(params);let reply:unknown;
+        try{reply=await send({method:name,params:structuredClone(params)} as CoreRequest);
+          if(typeof reply==="string"){if(new TextEncoder().encode(reply).length>132*1024)throw Error();reply=parseUniqueJson(reply);}
+        }catch{throw mutation?pinnedUnknown():failure("unavailable");}
+        if(closed(reply,["ok","error"])&&reply.ok===false&&isObject(reply.error)&&typeof reply.error.code==="string"&&Object.hasOwn(reasons,reply.error.code)){
+          const code=reply.error.code as CoreFailure["code"];
+          if(mutation&&(reply.error.outcomeUnknown===true||!["invalid_request","conflict","unsupported","not_found"].includes(code)))throw pinnedUnknown();
+          throw {...failure(code),retrySafe:false};
+        }
+        if(!closed(reply,["ok","value"])||reply.ok!==true||!isObject(input))throw mutation?pinnedUnknown():failure("unavailable");
+        const value=reply.value;
+        const valid=name==="reviewPinnedOrder"?typeof input.accountId==="string"&&validPinnedView(value,input.accountId):name==="discardPinnedOrder"?value===null:validPinnedReceipt(value,typeof input.accountId==="string"?input.accountId:undefined,typeof input.attempt==="string"?input.attempt:undefined);
+        if(!valid){if(name==="reviewPinnedOrder"&&isObject(value)&&pinnedToken(value.context)&&typeof input.accountId==="string")try{await send({method:"discardPinnedOrder",params:{accountId:input.accountId,context:value.context}});}catch{/* Exact unused context only. */}throw mutation?pinnedUnknown():failure("unavailable");}
+        return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
       }
       if(chatLeaveMethods.includes(name as ChatLeaveMethod)){
         const operation=name as ChatLeaveMethod,mutation=operation==="leaveChat";
@@ -179,7 +208,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
       }
       const authorityParams:unknown=params;
-      if(authorityAdmissions.has(name)||name==="history"&&isObject(authorityParams)&&isObject(authorityParams.window)&&authorityParams.window.kind==="refresh"){
+      if(authorityAdmissions.has(name)||name==="reviewPinnedOrder"||name==="reorderPinnedChats"||name==="history"&&isObject(authorityParams)&&isObject(authorityParams.window)&&authorityParams.window.kind==="refresh"){
         const account=isObject(authorityParams)?isObject(authorityParams.thread)?authorityParams.thread.accountId:authorityParams.accountId:null;
         invalidateClearAuthority(clearOwner,typeof account==="string"?account:null);
       }
@@ -284,6 +313,10 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   const client:CoreClient={
     reviewChatLeave:method("reviewChatLeave"),discardChatLeave:method("discardChatLeave"),leaveChat:method("leaveChat"),chatLeaveStatus:method("chatLeaveStatus"),
     reviewClearHistory:method("reviewClearHistory"),clearHistory:method("clearHistory"),clearHistoryStatus:method("clearHistoryStatus"),
+    reviewPinnedOrder: method("reviewPinnedOrder"),
+    discardPinnedOrder: method("discardPinnedOrder"),
+    reorderPinnedChats: method("reorderPinnedChats"),
+    pinnedOrderStatus: method("pinnedOrderStatus"),
     readOwnProfileEdit: method("readOwnProfileEdit"),
     reviewOwnProfileUpdate: method("reviewOwnProfileUpdate"),
     updateOwnProfile: method("updateOwnProfile"),
@@ -416,5 +449,6 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     subscribe:observe,
   };
   clearOwner=client.reviewClearHistory;leaveOwner=client.reviewChatLeave;
+  pinnedOwner=client.reviewPinnedOrder;
   return client;
 }

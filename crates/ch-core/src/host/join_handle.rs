@@ -9,6 +9,7 @@ impl HostHandle {
     /// review await. The returned object holds no job, binding lease or FD.
     pub async fn capture_group_join_origin(&self,storage:crate::runtime::AccountStorageObservation)->Result<JoinOrigin,HostError> {
         let owner=storage.owner();
+        self.invalidate_pinned_order_authority(&owner.plugin_id,&owner.account_id);
         self.0.registry.clear_admissions.invalidate(&owner.plugin_id,Some(&owner.account_id));
         self.0.registry.leave_admissions.invalidate(&owner.plugin_id,Some(&owner.account_id));
         let producer=self.source_producer(&owner.plugin_id,&owner.account_id).await?;
@@ -48,6 +49,7 @@ impl HostHandle {
     }
 
     async fn join_call(&self,input:Input,cancel:CancellationToken,actual:Option<JoinWorkOwner>)->Result<Output,HostError> {
+        self.invalidate_pinned_order_authority(input.plugin(),input.account());
         self.0.registry.clear_admissions.invalidate(input.plugin(),Some(input.account()));
         self.0.registry.leave_admissions.invalidate(input.plugin(),Some(input.account()));
         let plugin=input.plugin().to_owned();

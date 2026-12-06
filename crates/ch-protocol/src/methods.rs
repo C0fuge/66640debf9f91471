@@ -1,4 +1,4 @@
-//! Types generated once from `schemas/methods/*.json` (API v1.13.0). The schemas are the contract; the
+//! Types generated once from `schemas/methods/*.json` (API v1.14.0). The schemas are the contract; the
 //! tests in `tests/` keep these types in step with them. `str_enum!` enums keep unknown values
 //! as `Unknown(String)` (spec §18).
 #![allow(clippy::struct_excessive_bools, missing_docs, unused_imports)]
@@ -302,9 +302,15 @@ pub struct ChatsReorderPinnedParams {
     pub chat_ids: Vec<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::pinned_order::PinnedOrderReview>,
 }
 
-pub type ChatsReorderPinnedResult = Empty;
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ChatsReorderPinnedResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_order: Option<crate::pinned_order::PinnedOrderAck>,
+}
 
 pub type FoldersListParams = AccountParams;
 
@@ -1928,3 +1934,7 @@ pub use crate::group_create::{GroupPreviewCreateParams, GroupPreviewCreateResult
 
 // API1.10 additive closed preview; frozen group.join_by_link DTOs remain unchanged.
 pub use crate::group_join::{GroupPreviewJoinByLinkParams, GroupPreviewJoinByLinkResult};
+
+// API1.14 additive closed preview; no authority is carried by these aliases.
+pub type ChatsPreviewPinnedOrderParams = crate::pinned_order::PinnedOrderReadParams;
+pub type ChatsPreviewPinnedOrderResult = crate::pinned_order::PinnedOrderPreviewResult;

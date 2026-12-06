@@ -63,14 +63,26 @@ use wire::{Failure, Request};
 pub fn valid_group_photo_transport_frame(raw:&str)->bool {wire::valid_group_photo_transport_frame(raw)}
 
 /// Original synchronous socket/direct admission. This is never serialized or
-/// accepted from a renderer; it carries only deduplicated observation notices.
+/// accepted from a renderer; it retains original transport scope/classification
+/// and deduplicated observation notices.
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct RequestAdmission {
     notified:Arc<Mutex<std::collections::BTreeSet<(String,String)>>>,
+    pinned_notified:Arc<Mutex<std::collections::BTreeSet<String>>>,
+    started:std::time::Instant,
+    transport_origin:Option<TransportAdmission>,
+}
+#[derive(Clone)]
+struct TransportAdmission {
+    retained_lookup:bool,
+    scope:Option<Option<String>>,
 }
 impl RequestAdmission {
-    fn new()->Self {Self {notified:Arc::default()}}
+    fn new()->Self {Self {notified:Arc::default(),pinned_notified:Arc::default(),started:std::time::Instant::now(),transport_origin:None}}
+    fn notify_pinned(&self,changes:&broadcast::Sender<Invalidation>,account:&str) {
+        if self.pinned_notified.lock().unwrap_or_else(|e|e.into_inner()).insert(account.to_owned()) {let _=changes.send(Invalidation::PinnedOrderInvalidated {account_id:account.into()});}
+    }
     fn notify(&self,changes:&broadcast::Sender<Invalidation>,thread:&wire::Thread) {
         let mut sent=self.notified.lock().unwrap_or_else(|e|e.into_inner());
         if sent.insert((thread.account_id.clone(),thread.chat_id.clone())) {
@@ -260,7 +272,14 @@ impl App {
     }
 
     pub async fn request(&self, value: Value) -> Value {
-        if wire::clear_method(&value)||wire::own_profile_method(&value)||wire::leave_method(&value)||value.is_string() {if wire::leave_method(&value) {self.admit_leave_value(&value,&RequestAdmission::new());} else if value.get("method").and_then(Value::as_str)!=Some("clearHistoryStatus") {self.chat_flags.invalidate_clear_account(None);}return Failure::Invalid.reply();}
+        if wire::pinned_order_method(&value)||wire::clear_method(&value)||wire::own_profile_method(&value)||wire::leave_method(&value)||value.is_string() {
+            let admission=RequestAdmission::new();
+            if let Some(raw)=value.as_str() {self.admit_pinned_raw(raw,&admission);self.admit_leave_raw(raw,&admission);}
+            else if let Ok(raw)=serde_json::to_string(&value) {self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);}
+            if wire::pinned_order_method(&value)&&value["method"]=="reorderPinnedChats" {self.chat_flags.invalidate_pinned_account(&self.core,value["params"]["accountId"].as_str(),None,&admission);}
+            if !value.as_str().is_some_and(wire::leave_lookup_raw)&&!value.get("method").and_then(Value::as_str).is_some_and(wire::pure_authority_name) {self.chat_flags.invalidate_clear_account(None);}
+            return Failure::Invalid.reply();
+        }
         self.request_with_creation_liveness(value,CancellationToken::new()).await
     }
 
@@ -269,17 +288,18 @@ impl App {
     /// Underlying admitted Host/Native/DB jobs retain their existing drain owners.
     pub async fn request_with_creation_liveness(&self,value:Value,caller:CancellationToken)->Value {
         let admission=RequestAdmission::new();
-        if let Some(raw)=value.as_str() {self.admit_leave_raw(raw,&admission);} else {self.admit_leave_value(&value,&admission);}
+        if let Some(raw)=value.as_str() {self.admit_pinned_raw(raw,&admission);self.admit_leave_raw(raw,&admission);} else {if let Ok(raw)=serde_json::to_string(&value) {self.admit_pinned_raw(&raw,&admission);}self.admit_leave_value(&value,&admission);}
         self.request_with_admitted_liveness(value,caller,admission).await
     }
     #[doc(hidden)]
     pub async fn request_with_admitted_liveness(&self,value:Value,caller:CancellationToken,admission:RequestAdmission)->Value {
         if let Some(raw)=value.as_str() {
+            if wire::raw_value(raw).ok().is_some_and(|value|wire::pinned_order_method(&value)) {return self.pinned_order_request_with_liveness(raw,caller,admission).await;}
             if wire::raw_value(raw).ok().is_some_and(|value|wire::leave_method(&value)) {return self.chat_leave_request_with_liveness(raw,caller,admission).await;}
             if wire::raw_value(raw).ok().is_some_and(|value|wire::own_profile_method(&value)) {return self.own_profile_request_with_liveness(raw,caller).await;}
             return self.clear_history_request_with_liveness(raw,caller).await;
         }
-        if wire::clear_method(&value)||wire::own_profile_method(&value)||wire::leave_method(&value) {return Failure::Invalid.reply();}
+        if wire::pinned_order_method(&value)||wire::clear_method(&value)||wire::own_profile_method(&value)||wire::leave_method(&value) {if value["method"]=="reorderPinnedChats" {self.chat_flags.invalidate_pinned_account(&self.core,value["params"]["accountId"].as_str(),None,&admission);}return Failure::Invalid.reply();}
         self.admit_own_external_value(&value);
         if let Some(account)=wire::clear_sibling_scope(&value) {self.chat_flags.invalidate_clear_account(account.as_deref());}
         let group_account=wire::group_action_account(&value);
@@ -361,12 +381,12 @@ pub fn valid_group_join_transport_frame(raw:&str)->bool {wire::valid_group_join_
 /// can collapse into the generic IPC Value. Only the three closed operations fit.
 impl App {
     pub async fn clear_history_request(&self,raw:String)->Value {
-        self.admit_leave_raw(&raw,&RequestAdmission::new());
+        let admission=RequestAdmission::new();self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
         self.clear_history_request_with_liveness(&raw,CancellationToken::new()).await
     }
     async fn clear_history_request_with_liveness(&self,raw:&str,caller:CancellationToken)->Value {
         let request=match wire::parse_clear_history(raw) {Ok(v)=>v,Err(e)=>{
-            if !wire::raw_value(raw).ok().is_some_and(|v|v.get("method").and_then(Value::as_str)==Some("clearHistoryStatus")) {self.chat_flags.invalidate_clear_account(None);}return e.reply();
+            if !wire::leave_lookup_raw(raw) {self.chat_flags.invalidate_clear_account(None);}return e.reply();
         }};
         let request=match request {
             #[cfg(target_os="linux")] Request::ClearHistoryStatus {attempt}=>return match self.clear_history_status(attempt) {Ok(value)=>json!({"ok":true,"value":value}),Err(e)=>e.reply()},
@@ -388,11 +408,29 @@ impl App {
     }
     #[doc(hidden)]
     pub fn admit_transport_frame_reused(&self,raw:&str,previous:Option<&RequestAdmission>)->RequestAdmission {
-        let admission=previous.cloned().unwrap_or_else(RequestAdmission::new);
+        if let Some(original)=previous {
+            // Rejection is still the SAME original ingress, not a fresh unknown
+            // request. Never rediscover purity or widen a known scope from the
+            // transport's empty failure sentinel or current mutable authorities.
+            let admission=original.clone();
+            if original.transport_origin.as_ref().is_some_and(|origin|origin.retained_lookup) {return admission;}
+            let account=original.transport_origin.as_ref().and_then(|origin|origin.scope.as_ref()).and_then(|scope|scope.as_deref());
+            self.chat_flags.invalidate_pinned_account(&self.core,account,None,&admission);
+            self.chat_flags.invalidate_leave_account(account,None,&admission,None);
+            self.pinned.invalidate_own_profile_external(account,None);
+            self.chat_flags.invalidate_clear_account(account);
+            return admission;
+        }
+        let mut admission=RequestAdmission::new();
+        admission.transport_origin=Some(TransportAdmission {
+            retained_lookup:wire::retained_lookup_raw(raw),
+            scope:wire::pinned_order_raw_scope(raw),
+        });
+        self.admit_pinned_raw(raw,&admission);
         self.admit_leave_raw(raw,&admission);
         match wire::raw_value(raw) {
             Ok(value)=>self.admit_raw_value(&value["request"]),
-            Err(_)=>self.chat_flags.invalidate_clear_account(None),
+            Err(_)=>if !wire::leave_lookup_raw(raw) {self.chat_flags.invalidate_clear_account(None);},
         }
         admission
     }
@@ -404,15 +442,16 @@ impl App {
     }
     fn admit_raw_value(&self,value:&Value) {
         self.admit_own_external_value(value);
-        if matches!(value.get("method").and_then(Value::as_str),Some("clearHistoryStatus"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate")) {return;}
+        if value.get("method").and_then(Value::as_str).is_some_and(wire::pure_authority_name) {return;}
         if wire::clear_method(value)&&serde_json::from_value::<Request>(value.clone()).is_err() {self.chat_flags.invalidate_clear_account(None);return;}
         if let Some(account)=wire::clear_sibling_scope(value) {self.chat_flags.invalidate_clear_account(account.as_deref());}
     }
     pub async fn request_raw(&self,raw:String)->Value {
-        let admission=RequestAdmission::new();self.admit_leave_raw(&raw,&admission);
-        let value=match wire::raw_value(&raw) {Ok(v)=>v,Err(e)=>{self.chat_flags.invalidate_clear_account(None);return e.reply();}};
+        let admission=RequestAdmission::new();self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
+        let value=match wire::raw_value(&raw) {Ok(v)=>v,Err(e)=>{if !wire::leave_lookup_raw(&raw) {self.chat_flags.invalidate_clear_account(None);}return e.reply();}};
         if !value.is_object() {self.chat_flags.invalidate_leave_account(None,None,&admission,None);return Failure::Invalid.reply();}
         self.admit_raw_value(&value);
+        if wire::pinned_order_method(&value) {return self.pinned_order_request_with_liveness(&raw,CancellationToken::new(),admission).await;}
         if wire::leave_method(&value) {return self.chat_leave_request_with_liveness(&raw,CancellationToken::new(),admission).await;}
         if wire::own_profile_method(&value) {return self.own_profile_request_with_liveness(&raw,CancellationToken::new()).await;}
         self.request_with_admitted_liveness(value,CancellationToken::new(),admission).await
@@ -442,10 +481,18 @@ pub fn valid_chat_leave_transport_frame(raw:&str)->bool {wire::valid_chat_leave_
 impl App {
     fn admit_leave_raw(&self,raw:&str,admission:&RequestAdmission) {
         if wire::leave_lookup_raw(raw) {return;}
+        if matches!(wire::pinned_order_raw_scope(raw),Some(None)) {
+            self.chat_flags.invalidate_leave_account(None,None,admission,None);
+            self.pinned.invalidate_own_profile_external(None,None);
+            self.chat_flags.invalidate_clear_account(None);
+        }
         match wire::raw_value(raw) {
             Ok(value)=> {
                 let request=if value.get("request").is_some(){&value["request"]}else{&value};
-                if request.is_object() {self.admit_leave_value(request,admission);}else{self.chat_flags.invalidate_leave_account(None,None,admission,None);}
+                if request.is_object() {
+                    self.admit_leave_value(request,admission);
+                    if wire::leave_sibling_scope(request).is_none()&&let Some(account)=wire::pinned_order_raw_scope(raw) {self.chat_flags.invalidate_leave_account(account.as_deref(),None,admission,None);self.pinned.invalidate_own_profile_external(account.as_deref(),None);if request["method"]!="clearHistory" {self.chat_flags.invalidate_clear_account(account.as_deref());}}
+                }else{self.chat_flags.invalidate_leave_account(None,None,admission,None);}
             },
             Err(_)=>self.chat_flags.invalidate_leave_account(None,None,admission,None),
         }
@@ -461,13 +508,13 @@ impl App {
             .filter(|t|t.topic_id.is_none()&&ch_protocol::common::is_valid_id(&t.account_id)&&ch_protocol::common::is_valid_id(&t.chat_id));
         let keep=if value["method"]=="leaveChat"&&serde_json::to_string(value).is_ok_and(|raw|wire::parse_chat_leave(&raw).is_ok()) {value["params"]["context"].as_str()}else{None};
         self.chat_flags.invalidate_leave_account(account.as_deref(),keep,admission,thread.as_ref().filter(|_|wire::leave_method(value)));
-        if wire::leave_method(value) {
+        if wire::leave_method(value)||wire::pinned_order_method(value) {
             self.pinned.invalidate_own_profile_external(account.as_deref(),None);
             self.chat_flags.invalidate_clear_account(account.as_deref());
         }
     }
     pub async fn chat_leave_request(&self,raw:String)->Value {
-        let admission=RequestAdmission::new();self.admit_leave_raw(&raw,&admission);
+        let admission=RequestAdmission::new();self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
         self.chat_leave_request_with_liveness(&raw,CancellationToken::new(),admission).await
     }
     async fn chat_leave_request_with_liveness(&self,raw:&str,caller:CancellationToken,admission:RequestAdmission)->Value {
@@ -486,6 +533,41 @@ impl App {
             _=>Err(Failure::Invalid),
         };
         #[cfg(not(target_os="linux"))] let result={let _=(request,caller,admission);Err::<Value,_>(Failure::Unsupported)};
+        match result {Ok(value)=>json!({"ok":true,"value":value}),Err(error)=>failure(error)}
+    }
+}
+
+#[doc(hidden)]
+pub fn valid_pinned_order_transport_frame(raw:&str)->bool {wire::valid_pinned_order_transport_frame(raw)}
+impl App {
+    fn admit_pinned_raw(&self,raw:&str,admission:&RequestAdmission) {
+        let Some(account)=wire::pinned_order_raw_scope(raw) else {return;};
+        let keep=wire::parse_pinned_order(raw).ok().and_then(|request|match request {
+            Request::ReorderPinnedChats {account_id,context,..} if account.as_deref()==Some(&account_id)=>Some(context),_=>None,
+        }).or_else(|| {
+            let value=wire::raw_value(raw).ok()?;
+            let request=serde_json::to_string(&value["request"]).ok()?;
+            match wire::parse_pinned_order(&request).ok()? {
+                Request::ReorderPinnedChats {account_id,context,..} if account.as_deref()==Some(&account_id)=>Some(context),_=>None,
+            }
+        });
+        self.chat_flags.invalidate_pinned_account(&self.core,account.as_deref(),keep.as_deref(),admission);
+    }
+    async fn pinned_order_request_with_liveness(&self,raw:&str,caller:CancellationToken,admission:RequestAdmission)->Value {
+        let request=match wire::parse_pinned_order(raw) {Ok(v)=>v,Err(error)=>return error.reply()};
+        let lookup=matches!(&request,Request::DiscardPinnedOrder {..}|Request::PinnedOrderStatus {..});
+        let final_write=matches!(&request,Request::ReorderPinnedChats {..});
+        let final_account=match &request {Request::ReorderPinnedChats {account_id,..}=>Some(account_id.clone()),_=>None};
+        let failure=|error:Failure| {if let Some(account)=&final_account {self.chat_flags.invalidate_pinned_account(&self.core,Some(account),None,&admission);}let mut reply=error.reply();if final_write {reply["error"]["retrySafe"]=json!(false);}reply};
+        if !lookup&&self.core.storage_failed() {return failure(Failure::StorageUnavailable);}
+        if !lookup&&self.stop.is_cancelled() {return failure(Failure::Unavailable);}
+        let result=match request {
+            Request::ReviewPinnedOrder {account_id}=>self.review_pinned_order(account_id,caller,admission.clone()).await,
+            Request::DiscardPinnedOrder {account_id,context}=>self.discard_pinned_order(account_id,context),
+            Request::ReorderPinnedChats {account_id,context,item_ids}=>self.reorder_pinned_chats(account_id,context,item_ids,caller,admission.clone()).await,
+            Request::PinnedOrderStatus {attempt}=>self.pinned_order_status(attempt),
+            _=>Err(Failure::Invalid),
+        };
         match result {Ok(value)=>json!({"ok":true,"value":value}),Err(error)=>failure(error)}
     }
 }

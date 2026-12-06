@@ -4,7 +4,32 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `47d43b26526ee77839e4dceaa32537a4caaee238`, public
+Latest verified production source: `0f89a5eb2482a1e22500dbc2105ffadad1576f0f`,
+merged as `8e9014907c93acfaab826420af42b62638d7fd40`, public
+`11e672094bc3187a5a16d6ac2f9ebf354d7d5b3a`,
+[Verify47566767202](https://github.com/C0fuge/66640debf9f91471/actions/runs/47566767202).
+The complete quick/browser and Rust evidence gates passed: UI645 / SDK690 /
+fake9 / MAX278 / Telegram4737, both required Native SDK → MTProtoSender → Host
+and genuine ProfilePhoto WebKit markers, plus two regular mode755 ELF64 binaries
+(contact-hub128367040 bytes; ch22387496 bytes). All1138 committed build sources,
+modes and inventory matched the tested sanitized tree before and after merge;
+four cloud gate files matched separately.
+
+App136/nativeTelegram104/127 (23 pending), API1.13/schema16 includes ADR0073's
+explicit own name/bio editing and ADR0074's original-account self leave for an
+ordinary joined basic group, supergroup or broadcast channel. The leave flow
+requires an original immutable review and explicit acknowledgement, submits one
+correlated original native mutation and retains nonretryable pending/unknown
+receipts with manual lookup. It preserves cached conversations, history and files.
+Original actual account/thread/send/writer/transport ownership survives caller
+loss until settlement or owned drain. Legacy broad empty leave compatibility is
+preserved. Creators/special peers/topics and unsupported forms refuse; MAX's
+reviewed leave remains unsupported. Focused source reviews and concrete closures
+are accepted, and all ten new EN/RU desktop/375 visible captures were inspected.
+Real-account/server effects remain unverified. This closes ADR0074, not whole-app
+readiness; continuous development remains active.
+
+Previously verified production source: `47d43b26526ee77839e4dceaa32537a4caaee238`, public
 `9b0be5374bc2347dd9a5242ee86ac0cc409c36de`,
 [Verify47410604416](https://github.com/C0fuge/66640debf9f91471/actions/runs/47410604416).
 Both required jobs passed compact evidence checks, including regular mode755

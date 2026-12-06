@@ -1,3 +1,4 @@
+import { noPinnedOrder } from "./noPinnedOrder";
 import { noGroupCreate } from "./noGroupCreate";
 import { noPhotoUpload } from "./noPhotoUpload";
 import { StrictMode } from "react";
@@ -35,6 +36,7 @@ const stage: FileStage = { thread: draftThread, sessionId: "1".repeat(32), stage
   error: { code: "unavailable", reason: "admissionUnknown", outcomeUnknown: true } };
 const unused = async () => { throw Error("Unexpected fixture operation"); };
 const client: CoreClient = {
+  ...noPinnedOrder,
   ...noGroupCreate,
   ...noPhotoUpload,
   readGroupPhoto: async () => { throw Error("Unexpected photo read"); },

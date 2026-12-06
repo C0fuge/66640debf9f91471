@@ -264,7 +264,7 @@ fn registry_timeouts_follow_the_table() {
         method("$/cancelRequest").is_none(),
         "cancel is a notification, not a method"
     );
-    assert_eq!(METHODS.len(), 130); // API1.10 arithmetic: 127 plugin methods + three host services; not verified support.
+    assert_eq!(METHODS.len(), 131); // API1.14 arithmetic: 128 plugin methods + three host services; not verified support.
 }
 
 #[test]

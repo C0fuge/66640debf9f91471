@@ -1,6 +1,6 @@
 //! Same production socket dispatch source used by the dev binary and isolated
 //! App regression tests. Cancellation vetoes creation/join adoption, never actual work.
-use super::{valid_chat_leave_transport_frame, valid_own_profile_transport_frame, Invalidation, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
+use super::{valid_pinned_order_transport_frame, valid_chat_leave_transport_frame, valid_own_profile_transport_frame, Invalidation, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
 use futures_util::{SinkExt, StreamExt, stream::FuturesUnordered};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -80,6 +80,7 @@ pub(crate) async fn dispatch_frames_admitted<A: Clone, F: Future<Output = Value>
                 match next {
                     Some(Ok(Message::Text(data)))=>{
                         let admission=admit(&data,None);
+                        if !valid_pinned_order_transport_frame(&data) {return Err(io::Error::other("Invalid pinned order request").into());}
                         if !valid_chat_leave_transport_frame(&data) {return Err(io::Error::other("Invalid chat leave request").into());}
                         if !valid_clear_history_transport_frame(&data) {return Err(io::Error::other("Invalid history clear request").into());}
                         if !valid_group_create_transport_frame(&data) {return Err(io::Error::other("Invalid group creation request").into());}
@@ -89,15 +90,15 @@ pub(crate) async fn dispatch_frames_admitted<A: Clone, F: Future<Output = Value>
                         if !frame.request.is_object() {admit("",Some(&admission));return Err(io::Error::other("Invalid request object").into());}
                         if matches!(frame.request["method"].as_str(),Some("startGroupPhotoSelection"|"getGroupPhotoSelection"|"cancelGroupPhotoSelection"|"discardGroupPhotoSelection"|"readGroupPhotoSelection"|"previewGroupPhotoUpload"|"uploadGroupPhoto")) && !valid_group_photo_transport_frame(&data) {return Err(io::Error::other("Invalid group photo request").into());}
                         if frame.id.is_empty() || frame.id.len()>128 || active.len()>=16 || !active.insert(frame.id.clone()){admit("",Some(&admission));break;}
-                        let mutation = matches!(frame.request["method"].as_str(), Some("leaveChat" | "updateOwnProfile" | "enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
-                        let nonretryable = matches!(frame.request["method"].as_str(), Some("leaveChat" | "updateOwnProfile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
+                        let mutation = matches!(frame.request["method"].as_str(), Some("reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
+                        let nonretryable = matches!(frame.request["method"].as_str(), Some("reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
                         let joining=frame.request["method"]=="joinGroupByLink";
                         let creation=frame.request["method"]=="createGroup";
-                        let account_family=matches!(frame.request["method"].as_str(),Some("reviewChatLeave"|"leaveChat"|"readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"openProfilePhoto"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus"|"readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"openCreatedGroup"|"reviewGroupJoin"|"joinGroupByLink"|"openJoinedGroup"));
+                        let account_family=matches!(frame.request["method"].as_str(),Some("reviewPinnedOrder"|"reorderPinnedChats"|"reviewChatLeave"|"leaveChat"|"readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"openProfilePhoto"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus"|"readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"openCreatedGroup"|"reviewGroupJoin"|"joinGroupByLink"|"openJoinedGroup"));
                         let caller=if account_family {connection.0.child_token()}else{CancellationToken::new()};
                         // Destructive requests retain a raw-string seam; the generic
                         // Value App entry explicitly refuses these operations.
-                        let request=if matches!(frame.request["method"].as_str(),Some("reviewChatLeave"|"discardChatLeave"|"leaveChat"|"chatLeaveStatus"|"readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus")) {Value::String(serde_json::to_string(&frame.request)?)}else{frame.request};
+                        let request=if matches!(frame.request["method"].as_str(),Some("reviewPinnedOrder"|"discardPinnedOrder"|"reorderPinnedChats"|"pinnedOrderStatus"|"reviewChatLeave"|"discardChatLeave"|"leaveChat"|"chatLeaveStatus"|"readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus")) {Value::String(serde_json::to_string(&frame.request)?)}else{frame.request};
                         let rejected=admission.clone();
                         if let Some(task)=operations.start(dispatch(request,caller,admission)){
                             pending.push(async move {

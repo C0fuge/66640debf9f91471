@@ -8,7 +8,7 @@ from typing import Any
 
 from . import types as T
 
-API_VERSION = '1.13.0'
+API_VERSION = '1.14.0'
 CANCEL_METHOD = '$/cancelRequest'
 #: Timeout for requests without their own, both directions (spec 4.6, 12).
 DEFAULT_TIMEOUT_SECONDS = 60
@@ -129,6 +129,7 @@ METHODS: dict[str, MethodInfo] = {
     'chats.clear_history': MethodInfo('chats.clear_history', 'core_to_plugin', 'chat.clear', 60, False, T.ChatsClearHistoryParams, T.ChatsClearHistoryResult, 'chats.json', ()),
     'chats.leave': MethodInfo('chats.leave', 'core_to_plugin', 'chat.leave', 60, False, T.ChatsLeaveParams, T.ChatsLeaveResult, 'chats.json', ()),
     'chats.set_auto_delete': MethodInfo('chats.set_auto_delete', 'core_to_plugin', 'auto_delete', 60, False, T.ChatsSetAutoDeleteParams, T.ChatsSetAutoDeleteResult, 'chats.json', ()),
+    'chats.preview_pinned_order': MethodInfo('chats.preview_pinned_order', 'core_to_plugin', 'chat.reorder_pinned.preview', 60, False, T.ChatsPreviewPinnedOrderParams, T.ChatsPreviewPinnedOrderResult, 'chats.json', ()),
     'chats.reorder_pinned': MethodInfo('chats.reorder_pinned', 'core_to_plugin', 'chat.reorder_pinned', 60, False, T.ChatsReorderPinnedParams, T.ChatsReorderPinnedResult, 'chats.json', ()),
     'folders.list': MethodInfo('folders.list', 'core_to_plugin', 'folders', 60, False, T.FoldersListParams, T.FoldersListResult, 'chats.json', ()),
     'folders.create': MethodInfo('folders.create', 'core_to_plugin', 'folders.manage', 60, False, T.FoldersCreateParams, T.FoldersCreateResult, 'chats.json', ()),

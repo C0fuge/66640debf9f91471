@@ -329,14 +329,14 @@ fn only_exact_known_capability_object_grants_support_and_optional_error_is_narro
 
 #[test]
 fn additive_registry_keeps_removal_and_old_peer_compatibility() {
-    assert_eq!(API_VERSION, "1.13.0");
-    assert_eq!(METHODS.len(), 130);
+    assert_eq!(API_VERSION, "1.14.0");
+    assert_eq!(METHODS.len(), 131);
     assert_eq!(
         METHODS
             .iter()
             .filter(|m| m.direction == CallDirection::CoreToPlugin)
             .count(),
-        127
+        128
     );
     assert_eq!(
         METHODS

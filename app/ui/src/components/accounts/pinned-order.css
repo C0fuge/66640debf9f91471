@@ -1,0 +1,9 @@
+.pinned-order {min-width:0;overflow-wrap:anywhere;}
+.pinned-order ol {padding-inline-start:1.75rem;}
+.pinned-order li {padding:.45rem 0;}
+.pinned-order li>span {white-space:pre-wrap;unicode-bidi:plaintext;}
+.pinned-order button {min-height:36px;min-width:44px;max-width:100%;white-space:normal;}
+.pinned-order-draft li>div,.pinned-order-actions {display:flex;flex-wrap:wrap;gap:.5rem;margin-block:.4rem;}
+.pinned-order-review,.pinned-order-receipts article {border:1px solid var(--border);border-radius:8px;padding:.75rem;margin-block:1rem;}
+.pinned-order-receipts article>p:first-child {white-space:pre-wrap;}
+@media(max-width:480px){.pinned-order-actions>* {flex:1 1 100%;}}

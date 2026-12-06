@@ -1,3 +1,4 @@
+import { observePinnedAdmissions } from "../../core/pinnedOrder";
 import type { CoreClient,OwnProfileChange,OwnProfileEditView,OwnProfileReview } from "../../core";
 import { ownProfileAfter,ownProfileChanges,ownProfileFields,ownProfileToken,preserveOwnProfile,validOwnProfileChange,validOwnProfileEdit,validOwnProfileReview } from "../../core/ownProfile";
 import { failureText } from "../thread/shared";
@@ -37,6 +38,7 @@ export function ownProfileEditor(client:CoreClient,accountId:string,userId:strin
 }
 export function watchOwnProfileEditor(client:CoreClient,accountId:string,userId:string,session:ReturnType<typeof ownProfileEditor>,changed:()=>void,available:()=>boolean){
   let ownAdmissionEvent=false,watching=false,failed=false,disposed=false,stop:(()=>void)|undefined;
+  const unpinned=typeof client.reviewPinnedOrder==="function"?observePinnedAdmissions(client.reviewPinnedOrder,(id,method)=>{if(!disposed&&(id===null||id===accountId)&&(method==="reviewPinnedOrder"||method==="reorderPinnedChats")){session.invalidate();changed();}}):()=>{};
   const ledger=userWork(client),unwatch=ledger.subscribe((id,write,source)=>{if(!disposed&&id===accountId){if(write&&source!=="ownProfile")session.invalidate();changed();}});
   void(async()=>{try{const unsubscribe=await client.subscribe(change=>{
     if(disposed)return;
@@ -47,5 +49,5 @@ export function watchOwnProfileEditor(client:CoreClient,accountId:string,userId:
   catch{if(!disposed){failed=true;session.invalidate();changed();}}})();
   const current=()=>!disposed&&watching&&available();
   async function run(method:"read"|"confirm"|"submit"){if(!current()||session.snapshot().busy)return;ownAdmissionEvent=true;const pending=session[method](current);changed();try{await pending;}finally{ownAdmissionEvent=false;changed();}}
-  return {snapshot:()=>({watching,failed}),read:()=>run("read"),confirm:()=>run("confirm"),submit:()=>run("submit"),dispose(){disposed=true;watching=false;session.invalidate();stop?.();unwatch();}};
+  return {snapshot:()=>({watching,failed}),read:()=>run("read"),confirm:()=>run("confirm"),submit:()=>run("submit"),dispose(){disposed=true;watching=false;session.invalidate();stop?.();unwatch();unpinned();}};
 }

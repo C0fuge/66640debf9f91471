@@ -327,7 +327,7 @@ def test_twelve_family_combined_capacity_retains_live_evidence_and_readonly_stat
         for index in range(63):
             plugin.accounts[f"held-{index}"] = SimpleNamespace(id=f"held-{index}", data={"chat_settings_work": {
                 invite.FAMILIES[index % len(invite.FAMILIES)]: {"expires": monotonic() + 60}}})
-        assert len(invite.FAMILIES) == 14 and "chat_leave_view" in invite.FAMILIES and "clear_view" in invite.FAMILIES and (await preview(plugin, account, native)).can_set
+        assert len(invite.FAMILIES) == 15 and "pinned_order_view" in invite.FAMILIES and "chat_leave_view" in invite.FAMILIES and "clear_view" in invite.FAMILIES and (await preview(plugin, account, native)).can_set
         assert invite.proof_count(plugin) == 64
         held = account.data["chat_settings_work"]["member_ban_view"]
         plugin, other, _, second = fixture(name="overflow", plugin=plugin)

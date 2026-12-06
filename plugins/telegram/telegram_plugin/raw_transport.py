@@ -183,6 +183,11 @@ class Received:
 
 def owner(guard):
     """Select a distinct original holder; feature authorities never substitute."""
+    if guard.state.get("pinned_order_owner") is not None:
+        if any(guard.state.get(k) for k in ('chat_leave_owner','own_profile_owner','profile_photo_owner','clear_owner','joining','canonical_join','creation','join_owner','create_owner')):
+            raise rpc.Unavailable('Mixed original pinned order transport holder.')
+        if type(guard.state['pinned_order_owner']) is not dict:raise rpc.Unavailable()
+        return guard.state['pinned_order_owner']
     if guard.state.get("chat_leave_owner") is not None:
         if any(guard.state.get(k) for k in ("own_profile_owner","profile_photo_owner","clear_owner","joining","canonical_join","creation","join_owner","create_owner")):
             raise rpc.Unavailable("The original leave transport holder is unavailable.")
@@ -224,6 +229,17 @@ async def raw(guard, request, *, mutation=False):
             raise rpc.Internal("Invalid original creation receive envelope.")
         # Full request-local losslessness check also rejects unknown received
         # flag bits that a generated constructor would otherwise silently drop.
+        if guard.state.get('pinned_order_owner') is not None:
+            from . import pinned_order_wire
+            if not pinned_order_wire.pinned():raise rpc.Internal('Original pinned decoder changed.')
+            if mutation:
+                # TL Bool decoding returns Python singletons: their identity is
+                # not receive provenance. Only this original body+slot owns it.
+                if stream.stream != b'\xb5\x75\x72\x99' or value is not True:
+                    raise rpc.Internal('Invalid original pinned order acknowledgement.')
+                result=Received(value);slot.result=result
+                return result
+            pinned_order_wire.validate(value)
         encoded = (struct.pack("<Ii", 0x1cb5c415, len(value)) + b"".join(bytes(row) for row in value)
             if type(value) is list else bytes(value))
         if encoded != stream.stream:
@@ -251,7 +267,7 @@ async def raw(guard, request, *, mutation=False):
     try:
         future = sender.send(request)
     except Exception:
-        if guard.state.get("own_profile_owner") is not None or guard.state.get("chat_leave_owner") is not None:
+        if guard.state.get("own_profile_owner") is not None or guard.state.get("chat_leave_owner") is not None or guard.state.get("pinned_order_owner") is not None:
             await transport.drain(guard.state)
         raise
     try:
@@ -261,7 +277,7 @@ async def raw(guard, request, *, mutation=False):
             await transport.drain(guard.state)
         if mutation:
             # Classify the actual original raw result before any translation.
-            if guard.state.get("chat_leave_owner") is not None:
+            if guard.state.get("chat_leave_owner") is not None or guard.state.get("pinned_order_owner") is not None:
                 pass  # Genuine error drains work, but never becomes a definite leave refusal.
             elif guard.state.get("own_profile_owner") is not None:
                 guard.state["own_profile_received_error"] = received_error(request, exc)
