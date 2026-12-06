@@ -2,6 +2,8 @@
 import asyncio
 import copy
 import json
+import re
+import sys
 import tempfile
 from dataclasses import replace
 from pathlib import Path
@@ -17,6 +19,21 @@ from telegram_plugin import sign_out as own, session
 
 SELF=functions.users.GetUsersRequest
 LOGOUT=functions.auth.LogOutRequest
+
+def startup_diagnostic(h):
+    """Fixed shape, no exception values, task locals or absolute source paths."""
+    supervisor=h.account.data.get('sign_out_supervisor')
+    stack=[] if supervisor is None else [
+        [Path(frame.f_code.co_filename).name,frame.f_code.co_name,frame.f_lineno]
+        for frame in supervisor.get_stack(limit=4)]
+    return {'state':h.account.state,'accepted':h.account._accepted,
+        'supervisor_present':supervisor is not None,
+        'supervisor_done':None if supervisor is None else supervisor.done(),
+        'supervisor_waiting':h.account.data.get('sign_out_supervisor_waiting') is True,
+        'session_owner':h.account.data.get('sign_out_session_owner') is not None,
+        'native_requests':[type(request).__name__ for request in h.native.calls[-8:]],
+        'status_states':[params.get('state') for method,params in h.events if method=='status'][-8:],
+        'supervisor_stack':stack,'supervisor_exceptions':h.startup_exceptions}
 
 class Native(ClearNative):
     def __init__(self):
@@ -74,15 +91,41 @@ class Harness(ClearHarness):
         initialized=await h.wait(6)
         assert initialized['result']['api_version']=='1.16.0',initialized
         assert initialized['result']['capabilities']['sign_out']==own.CAPABILITY,initialized
-        h.waiters[8]=asyncio.Event()
-        await h.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':8,'method':'account.start','params':{
-            'account_id':'a','settings':h.settings,'secrets':h.runtime,'state_dir':str(h.state),
-            'cache_dir':str(Path(h.temporary.name)/'cache'),'ghost':False,
-            'auto_download':{'photos':False,'videos_max_bytes':0,'files_max_bytes':0,'voice':False}}}))
-        assert 'result' in await h.wait(8)
-        h.account=h.plugin.accounts['a']
-        async with asyncio.timeout(4):
-            while h.account.state!='connected':await asyncio.sleep(.002)
+        h.waiters[8]=asyncio.Event();h.startup_exceptions=[]
+        supervisor_code=h.plugin._supervise.__func__.__code__
+        # _supervise intentionally translates caught errors and its account task
+        # may already have finished when the old connected timeout fires. Observe
+        # exception locations on that SAME original code, without replacing any
+        # production callable, request, completion, status or exception value.
+        def startup_trace(frame,event,arg):
+            if frame.f_code is not supervisor_code:return None
+            if event=='exception' and arg[0] not in (StopIteration,StopAsyncIteration,asyncio.CancelledError):
+                exception_type,error,tb=arg
+                frames=[]
+                while tb is not None and len(frames)<6:
+                    frames.append([Path(tb.tb_frame.f_code.co_filename).name,tb.tb_frame.f_code.co_name,tb.tb_lineno])
+                    tb=tb.tb_next
+                entry={'type':exception_type.__name__,'frames':frames}
+                if type(error) is AttributeError and type(error.name) is str and re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]{0,79}',error.name):
+                    entry['attribute']=error.name
+                h.startup_exceptions.append(entry)
+                del h.startup_exceptions[:-8]
+            return startup_trace
+        previous_trace=sys.gettrace();sys.settrace(startup_trace)
+        try:
+            await h.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':8,'method':'account.start','params':{
+                'account_id':'a','settings':h.settings,'secrets':h.runtime,'state_dir':str(h.state),
+                'cache_dir':str(Path(h.temporary.name)/'cache'),'ghost':False,
+                'auto_download':{'photos':False,'videos_max_bytes':0,'files_max_bytes':0,'voice':False}}}))
+            assert 'result' in await h.wait(8)
+            h.account=h.plugin.accounts['a']
+            try:
+                async with asyncio.timeout(4):
+                    while h.account.state!='connected':await asyncio.sleep(.002)
+            except TimeoutError:
+                raise AssertionError('Original SDK startup checkpoint: '+json.dumps(startup_diagnostic(h))) from None
+        finally:
+            sys.settrace(previous_trace)
         assert h.account.data['sign_out_session_owner'] is not None
         assert h.account.data['sign_out_supervisor_waiting'] is True
         h.native.calls.clear();h.native.raw_requests.clear();h.review_tuple=None

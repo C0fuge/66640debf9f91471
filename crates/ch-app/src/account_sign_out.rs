@@ -740,12 +740,12 @@ impl App {
                     Ok(())
                 })
                 .catch_unwind()
-                .await
-                .unwrap_or_else(|_| {
-                    #[cfg(test)]
+                .await;
+                #[cfg(test)]
+                if result.is_err() {
                     diagnose(&service, &work_id, "worker_panicked", "no panic payload retained");
-                    Err(Failure::Internal)
-                });
+                }
+                let result = result.unwrap_or(Err(Failure::Internal));
                 let mut state = service.state();
                 if result.is_err()
                     && let Some(r) = state.account_sign_out_receipts.get_mut(&work_id)
