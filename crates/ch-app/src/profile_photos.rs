@@ -382,6 +382,7 @@ impl Service {
         viewer: Arc<Viewer>,
         caller: CancellationToken,
     ) -> Result<Value> {
+        self.admit_sign_out_sibling(&account);
         let deadline = Instant::now() + DEADLINE;
         if !is_valid_id(&account) || !valid_token(&context) {
             return Err(Failure::Invalid);

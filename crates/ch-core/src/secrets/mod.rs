@@ -7,7 +7,7 @@
 mod os;
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 
@@ -28,6 +28,11 @@ type Secrets = BTreeMap<String, String>;
 // Multiple store handles in the same process may share a backend. The blocking operation owns
 // this guard even if the async caller is cancelled while Secret Service is answering.
 static KEYRING_LOCK: Mutex<()> = Mutex::new(());
+// All application handles for the same credential share generation invalidation.
+static RUNTIME_EPOCHS: OnceLock<crate::host::RuntimeEpochs> = OnceLock::new();
+fn runtime_epochs() -> &'static crate::host::RuntimeEpochs {
+    RUNTIME_EPOCHS.get_or_init(Default::default)
+}
 
 fn account_user(plugin: &str, account: &str) -> String {
     let enc = |s: &str| s.replace('%', "%25").replace(':', "%3A");
@@ -42,6 +47,7 @@ fn unavailable() -> SecretError {
 pub struct KeyringSecretStore {
     service: String,
     backend: Arc<dyn KeyringBackend>,
+    issuer: Arc<()>,
 }
 
 impl std::fmt::Debug for KeyringSecretStore {
@@ -71,6 +77,7 @@ impl KeyringSecretStore {
         Self {
             service: service.into(),
             backend,
+            issuer: Arc::new(()),
         }
     }
 
@@ -104,7 +111,13 @@ impl KeyringSecretStore {
         value: Option<String>,
     ) -> Result<(), SecretError> {
         let user = account_user(plugin, account);
+        let plugin = plugin.to_owned();
+        let account = account.to_owned();
         self.run(move |b, service| {
+            runtime_epochs().mutate(service, &user);
+            if let Some(plugin) = plugin.strip_suffix("/settings") {
+                runtime_epochs().mutate(service, &account_user(plugin, &account));
+            }
             let mut secrets = Self::read(b, service, &user)?;
             match value {
                 Some(v) => {
@@ -125,6 +138,52 @@ impl KeyringSecretStore {
 
 #[async_trait]
 impl SecretStore for KeyringSecretStore {
+    async fn original_runtime_bundle(
+        &self,
+        plugin: &str,
+        account: &str,
+    ) -> Result<Option<crate::host::OriginalRuntimeBundle>, SecretError> {
+        let plugin = plugin.to_owned();
+        let account = account.to_owned();
+        let user = account_user(&plugin, &account);
+        let issuer = self.issuer.clone();
+        self.run(move |b, service| {
+            let values = Self::read(b, service, &user)?;
+            let Some(epoch) = runtime_epochs().observe(service, &user) else {
+                return Ok(None);
+            };
+            let observed = crate::host::OriginalRuntimeSecrets::capture(
+                issuer, epoch, plugin, account, &values,
+            );
+            Ok(Some(crate::host::OriginalRuntimeBundle {
+                values,
+                observed,
+            }))
+        })
+        .await
+    }
+    async fn delete_original_runtime(
+        &self,
+        original: crate::host::OriginalRuntimeDelete,
+    ) -> Result<(), SecretError> {
+        let user = account_user(original.plugin(), original.account());
+        let issuer = self.issuer.clone();
+        self.run(move |b, service| {
+            original.check_store(&issuer)?;
+            let mut values = Self::read(b, service, &user)?;
+            if values.remove(original.key()).is_none() {
+                return Err(unavailable());
+            }
+            if values.is_empty() {
+                b.delete(service, &user)
+            } else {
+                let encoded = serde_json::to_string(&values).map_err(|_| unavailable())?;
+                b.set(service, &user, &encoded)
+            }
+        })
+        .await
+    }
+
     async fn get_all(&self, plugin: &str, account: &str) -> Result<Secrets, SecretError> {
         let user = account_user(plugin, account);
         self.run(move |b, s| Self::read(b, s, &user)).await
@@ -205,4 +264,32 @@ mod tests {
         s.delete("p:a", "b", "two").await.unwrap();
         assert!(s.get_all("p:a", "b").await.unwrap().is_empty());
     }
+    #[tokio::test]
+    async fn original_keyring_grant_is_once_exact_namespace_and_generation_checked() {
+        let backend=Arc::new(Fake::default());
+        let store=KeyringSecretStore::with_backend("original-keyring-grant",backend.clone());
+        let second=KeyringSecretStore::with_backend("original-keyring-grant",backend);
+        store.set("telegram","owner","api_hash","original-runtime").await.unwrap();
+        store.set("telegram/settings","owner","api_hash","core-setting").await.unwrap();
+        let original=store.original_runtime_bundle("telegram","owner").await.unwrap().unwrap();
+        let grant=original.observed.claim("api_hash").unwrap();
+        assert!(original.observed.claim("api_hash").is_err());
+        store.delete_original_runtime(grant).await.unwrap();
+        assert!(store.get_all("telegram","owner").await.unwrap().is_empty());
+        assert_eq!(store.get_all("telegram/settings","owner").await.unwrap().get("api_hash").map(String::as_str),Some("core-setting"));
+        store.set("telegram","owner","api_hash","runtime-again").await.unwrap();
+        let original=store.original_runtime_bundle("telegram","owner").await.unwrap().unwrap();
+        let stale=original.observed.claim("api_hash").unwrap();
+        second.set("telegram/settings","owner","api_hash","replacement-setting").await.unwrap();
+        assert!(store.delete_original_runtime(stale).await.is_err());
+        assert_eq!(store.get_all("telegram","owner").await.unwrap().get("api_hash").map(String::as_str),Some("runtime-again"));
+        let original=store.original_runtime_bundle("telegram","owner").await.unwrap().unwrap();
+        let foreign=original.observed.claim("api_hash").unwrap();
+        assert!(second.delete_original_runtime(foreign).await.is_err());
+        let original=store.original_runtime_bundle("telegram","owner").await.unwrap().unwrap();
+        let denied=original.observed.claim("api_hash").unwrap().original_owner(Arc::new(||false));
+        assert!(store.delete_original_runtime(denied).await.is_err());
+        assert_eq!(store.get_all("telegram","owner").await.unwrap().len(),1);
+    }
+
 }

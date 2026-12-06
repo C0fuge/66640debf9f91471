@@ -75,14 +75,17 @@ def session_path(directory):
     directory.mkdir(parents=True, mode=0o700, exist_ok=True)
     directory.chmod(0o700)
     path = directory / "telegram.session"
-    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise rpc.InvalidParams(field="state_dir")
-        os.fchmod(fd, 0o600)
-    finally:
-        os.close(fd)
+    from . import sign_out_session
+    with sign_out_session.opening(directory) as (directory_fd, _):
+        fd = os.open("telegram.session", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK,
+                     0o600, dir_fd=directory_fd)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise rpc.InvalidParams(field="state_dir")
+            os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
     return path
 
 
@@ -92,9 +95,18 @@ def make_client(path, api_id, api_hash, proxy):
     logger = logging.getLogger("contact_hub.telegram.mtproto")
     logger.handlers = [logging.NullHandler()]
     logger.propagate = False
-    return TelegramClient(str(path), api_id, api_hash, proxy=proxy, base_logger=logger,
-                          auto_reconnect=False, connection_retries=0, request_retries=0,
-                          flood_sleep_threshold=0, sequential_updates=True, catch_up=True)
+    from . import sign_out_session
+    with sign_out_session.opening(path.parent) as (directory_fd, space):
+        client = TelegramClient(str(path), api_id, api_hash, proxy=proxy, base_logger=logger,
+                                auto_reconnect=False, connection_retries=0, request_retries=0,
+                                flood_sleep_threshold=0, sequential_updates=True, catch_up=True)
+        try:
+            if path.name == "telegram.session":
+                sign_out_session.tracked(client, path, space, directory_fd)
+        except BaseException:
+            client.session.close()
+            raise
+        return client
 
 
 async def disconnect(client):
@@ -110,3 +122,5 @@ async def disconnect(client):
     finally:
         if client.session is not None:
             client.session.close()
+            from .sign_out_session import closed
+            closed(client)

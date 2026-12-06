@@ -62,6 +62,7 @@ embed!(
     "methods/threads.json",
     "pinned_order.json",
     "profile_update.json",
+    "sign_out.json",
 );
 
 /// The schema set: documents keyed by `$id`, with a validator cache.

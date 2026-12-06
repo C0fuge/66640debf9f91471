@@ -97,7 +97,7 @@ class Harness(ClearHarness):
         with observe_advertisement(h.plugin) as advertisement:
             await h.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':6,'method':'initialize','params':to_wire(h.plugin.init_params)}))
             initialized=await h.wait(6)
-        assert initialized['result']['api_version']=='1.15.0'
+        assert initialized['result']['api_version']=='1.16.0'
         capability=initialized['result']['capabilities'].get('chat.leave')
         assert capability==leave.CAPABILITY,{'advertisement':advertisement,'current':diagnostics(h.plugin)}
         assert leave.supported(h.plugin) and wire.pinned(),diagnostics(h.plugin)

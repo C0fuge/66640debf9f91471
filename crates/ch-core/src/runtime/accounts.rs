@@ -5,6 +5,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
 mod storage;
+#[cfg(target_os="linux")]
+mod sign_out;
+#[cfg(target_os="linux")]
+pub use sign_out::AccountSignOutContinuation;
 mod owner;
 #[cfg(all(test, target_os = "linux"))]
 mod metadata_tests;
@@ -455,6 +459,8 @@ impl Accounts {
     /// Stop the account, delete it with everything it owns (DB rows cascade; secret settings,
     /// runtime secrets and `accounts/<id>/` on disk). Persons and categories survive.
     pub async fn remove(&self, account_id: &str) -> Result<()> {
+        #[cfg(target_os="linux")]
+        self.sign_out_external(account_id)?;
         let me = self.clone();
         let id = account_id.to_owned();
         #[cfg(target_os = "linux")]
@@ -624,6 +630,8 @@ impl Accounts {
 
     /// Switch "wanted": persist it, then start or stop the account.
     pub async fn set_enabled(&self, account_id: &str, enabled: bool) -> Result<()> {
+        #[cfg(target_os="linux")]
+        self.sign_out_external(account_id)?;
         let me = self.clone();
         let id = account_id.to_owned();
         tokio::spawn(async move { me.set_enabled_owned(&id, enabled).await }).await?
@@ -675,6 +683,8 @@ impl Accounts {
     /// never receives secret values). The merged result, with schema defaults, must satisfy
     /// `settings_schema`. A started account is restarted with the new values (§6.2).
     pub async fn set_settings(&self, account_id: &str, values: Map<String, Value>) -> Result<()> {
+        #[cfg(target_os="linux")]
+        self.sign_out_external(account_id)?;
         let lock = self.lock_for(account_id);
         let _g = lock.lock().await;
         let row = self.row(account_id).await?;
@@ -714,6 +724,8 @@ impl Accounts {
     /// Start the account on the host with its persisted spec. Does not change "wanted". An
     /// account that is already started is left alone.
     pub async fn start(&self, account_id: &str) -> Result<()> {
+        #[cfg(target_os="linux")]
+        self.sign_out_external(account_id)?;
         let lock = self.lock_for(account_id);
         let _g = lock.lock().await;
         let row = self.row(account_id).await?;

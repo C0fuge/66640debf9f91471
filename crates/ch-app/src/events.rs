@@ -24,6 +24,7 @@ pub enum Invalidation {
     Preferences,
     PinnedOrderInvalidated {account_id:String},
     FolderRulesInvalidated {account_id:String},
+    AccountSignOutInvalidated {account_id:String},
     ProfileInvalidated {account_id:String,user_id:String},
     ChatInvalidated {account_id:String,chat_id:String},
     Folders {account_id:String},

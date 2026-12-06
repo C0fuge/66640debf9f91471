@@ -201,6 +201,10 @@ struct State {
     folder_rules_receipts:BTreeMap<String,folder_rules::Receipt>,
     folder_rules_watches:BTreeMap<String,folder_rules::Watch>,
     folder_rules_reserved:Option<String>,
+    #[cfg(target_os="linux")] account_sign_out_reviews:BTreeMap<String,account_sign_out::Proof>,
+    #[cfg(target_os="linux")] account_sign_out_receipts:BTreeMap<String,account_sign_out::Receipt>,
+    #[cfg(target_os="linux")] account_sign_out_watches:BTreeMap<String,account_sign_out::Watch>,
+    #[cfg(target_os="linux")] account_sign_out_reserved:Option<String>,
     invite_cleaner:bool,
     accounts:BTreeSet<String>,
     tasks: Vec<Task>,
@@ -216,9 +220,10 @@ impl State {
         #[cfg(not(target_os="linux"))] {let _=id;false}
     }
 
-    fn group_proof_count(&self)->usize {self.proofs.len()+self.folder_rules_count()+self.pinned_count()+self.leave_count()+self.clear_count()+self.join_reviews.len()+self.join_receipts.len()+self.creation_choices.len()+self.creation_reviews.len()+self.creation_receipts.len()+self.photo_extra_count()+self.metadata.len()+self.photo.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()+self.join_requests.len()}
-    fn group_token_exists(&self,id:&str)->bool {self.folder_rules_token(id)||self.pinned_token(id)||self.leave_token(id)||self.clear_token(id)||self.join_reviews.contains_key(id)||self.join_receipts.contains_key(id)||self.join_receipts.values().any(|r|r.open_context==id)||self.creation_choices.contains_key(id)||self.creation_reviews.contains_key(id)||self.creation_receipts.contains_key(id)||self.creation_receipts.values().any(|r|r.open_context==id)||self.photo_extra_token(id)||self.metadata.contains_key(id)||self.photo.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)||self.join_requests.contains_key(id)}
+    fn group_proof_count(&self)->usize {self.proofs.len()+self.account_sign_out_count()+self.folder_rules_count()+self.pinned_count()+self.leave_count()+self.clear_count()+self.join_reviews.len()+self.join_receipts.len()+self.creation_choices.len()+self.creation_reviews.len()+self.creation_receipts.len()+self.photo_extra_count()+self.metadata.len()+self.photo.len()+self.slow_mode.len()+self.invite.len()+self.permissions.len()+self.member_choices.len()+self.member_invites.len()+self.member_bans.len()+self.member_admins.len()+self.join_requests.len()}
+    fn group_token_exists(&self,id:&str)->bool {self.account_sign_out_token(id)||self.folder_rules_token(id)||self.pinned_token(id)||self.leave_token(id)||self.clear_token(id)||self.join_reviews.contains_key(id)||self.join_receipts.contains_key(id)||self.join_receipts.values().any(|r|r.open_context==id)||self.creation_choices.contains_key(id)||self.creation_reviews.contains_key(id)||self.creation_receipts.contains_key(id)||self.creation_receipts.values().any(|r|r.open_context==id)||self.photo_extra_token(id)||self.metadata.contains_key(id)||self.photo.contains_key(id)||self.slow_mode.contains_key(id)||self.invite.contains_key(id)||self.permissions.contains_key(id)||self.member_choices.contains_key(id)||self.member_invites.contains_key(id)||self.member_bans.contains_key(id)||self.member_admins.contains_key(id)||self.join_requests.contains_key(id)}
     fn prune_group_proofs(&mut self) {
+        self.prune_account_sign_out();
         self.prune_folder_rules();
         self.prune_pinned();
         let now=Instant::now();self.proofs.retain(|_,p|p.expires>now&&!p.target.original.is_revoked()&&!p.target.run.is_cancelled());
@@ -299,6 +304,7 @@ impl Service {
     pub(crate) fn close(&self) {
         let mut s = self.state();
         s.closed = true;
+        s.invalidate_account_sign_out(None,None);
         s.invalidate_folder_rules(None,None);
         s.invalidate_pinned(None,None);
         s.invalidate_clear(None);
@@ -334,17 +340,18 @@ impl Service {
     fn admit_account<T>(self:&Arc<Self>,account:&str,admit:impl FnOnce(&mut State)->Result<T>)->Result<(Arc<AccountGuard>,T)> {
         let mut state=self.state();
         if state.closed {return Err(Failure::Unavailable);}
-        if state.accounts.contains(account) {let rules_keep=state.folder_rules_reserved.clone();state.invalidate_folder_rules(Some(account),rules_keep.as_deref());let pinned_keep=state.pinned_reserved.clone();state.invalidate_pinned(Some(account),pinned_keep.as_deref());state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());return Err(Failure::Conflict);}
+        if state.accounts.contains(account) {let sign_out_keep=state.account_sign_out_reserved();state.invalidate_account_sign_out(Some(account),sign_out_keep.as_deref());let rules_keep=state.folder_rules_reserved.clone();state.invalidate_folder_rules(Some(account),rules_keep.as_deref());let pinned_keep=state.pinned_reserved.clone();state.invalidate_pinned(Some(account),pinned_keep.as_deref());state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());return Err(Failure::Conflict);}
         let value=match admit(&mut state) {Ok(value)=>value,Err(error)=> {
-            let rules_keep=state.folder_rules_reserved.clone();state.invalidate_folder_rules(Some(account),rules_keep.as_deref());let pinned_keep=state.pinned_reserved.clone();state.invalidate_pinned(Some(account),pinned_keep.as_deref());state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
+            let sign_out_keep=state.account_sign_out_reserved();state.invalidate_account_sign_out(Some(account),sign_out_keep.as_deref());let rules_keep=state.folder_rules_reserved.clone();state.invalidate_folder_rules(Some(account),rules_keep.as_deref());let pinned_keep=state.pinned_reserved.clone();state.invalidate_pinned(Some(account),pinned_keep.as_deref());state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
             state.join_reviews.retain(|_,p|p.account()!=account);
             state.creation_choices.retain(|_,p|p.account()!=account);
             state.creation_reviews.retain(|_,p|p.account()!=account);
             return Err(error);
         }};
-        let rules_keep=state.folder_rules_reserved.clone();state.invalidate_folder_rules(Some(account),rules_keep.as_deref());let pinned_keep=state.pinned_reserved.clone();state.invalidate_pinned(Some(account),pinned_keep.as_deref());state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
+        let sign_out_keep=state.account_sign_out_reserved();state.invalidate_account_sign_out(Some(account),sign_out_keep.as_deref());let rules_keep=state.folder_rules_reserved.clone();state.invalidate_folder_rules(Some(account),rules_keep.as_deref());let pinned_keep=state.pinned_reserved.clone();state.invalidate_pinned(Some(account),pinned_keep.as_deref());state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
         state.pinned_reserved=None;
         state.folder_rules_reserved=None;
+        #[cfg(target_os="linux")] {state.account_sign_out_reserved=None;}
         #[cfg(target_os="linux")] {state.clear_admission_reserved=None;state.leave_admission_reserved=None;}
         state.join_reviews.retain(|_,p|p.account()!=account);
         state.creation_choices.retain(|_,p|p.account()!=account);
@@ -366,14 +373,14 @@ impl Service {
     }
     pub(crate) fn invalidate_creation_account(&self,account:&str) {
         let mut state=self.state();
-        let rules_keep=state.folder_rules_reserved.clone();state.invalidate_folder_rules(Some(account),rules_keep.as_deref());let pinned_keep=state.pinned_reserved.clone();state.invalidate_pinned(Some(account),pinned_keep.as_deref());state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
+        let sign_out_keep=state.account_sign_out_reserved();state.invalidate_account_sign_out(Some(account),sign_out_keep.as_deref());let rules_keep=state.folder_rules_reserved.clone();state.invalidate_folder_rules(Some(account),rules_keep.as_deref());let pinned_keep=state.pinned_reserved.clone();state.invalidate_pinned(Some(account),pinned_keep.as_deref());state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
         state.join_reviews.retain(|_,p|p.account()!=account);
         state.creation_choices.retain(|_,p|p.account()!=account);
         state.creation_reviews.retain(|_,p|p.account()!=account);
     }
     pub(crate) fn invalidate_group_account(&self,account:&str) {
         let mut state=self.state();
-        let rules_keep=state.folder_rules_reserved.clone();state.invalidate_folder_rules(Some(account),rules_keep.as_deref());let pinned_keep=state.pinned_reserved.clone();state.invalidate_pinned(Some(account),pinned_keep.as_deref());state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
+        let sign_out_keep=state.account_sign_out_reserved();state.invalidate_account_sign_out(Some(account),sign_out_keep.as_deref());let rules_keep=state.folder_rules_reserved.clone();state.invalidate_folder_rules(Some(account),rules_keep.as_deref());let pinned_keep=state.pinned_reserved.clone();state.invalidate_pinned(Some(account),pinned_keep.as_deref());state.invalidate_clear(Some(account));let keep=state.leave_reserved();state.invalidate_leave(Some(account),keep.as_deref());
         state.join_reviews.retain(|_,p|p.account()!=account);
         state.creation_choices.retain(|_,p|p.account()!=account);state.creation_reviews.retain(|_,p|p.account()!=account);
         state.proofs.retain(|_,p|p.target.thread.account_id!=account);
@@ -466,6 +473,7 @@ impl App {
         Ok(Arc::new(Target {thread,owner,original,self_id,row,caps,run}))
     }
     pub(crate) async fn chat_flags(&self, thread: Thread, write: Option<Set>) -> Result<Value> {
+        self.admit_sign_out_sibling(&thread.account_id);
         if thread.topic_id.is_some() || thread.chat_id.starts_with("local:") {
             return Err(Failure::Invalid);
         }
@@ -752,3 +760,22 @@ impl Service {
 
 #[path="folder_rules.rs"]
 pub(crate) mod folder_rules;
+
+#[cfg(target_os="linux")]
+#[path="account_sign_out.rs"]
+pub(crate) mod account_sign_out;
+impl State {
+    fn account_sign_out_reserved(&self)->Option<String> {
+        #[cfg(target_os="linux")] {self.account_sign_out_reserved.clone()}
+        #[cfg(not(target_os="linux"))] {None}
+    }
+    #[cfg(not(target_os="linux"))] fn account_sign_out_count(&self)->usize {0}
+    #[cfg(not(target_os="linux"))] fn account_sign_out_token(&self,_id:&str)->bool {false}
+    #[cfg(not(target_os="linux"))] fn invalidate_account_sign_out(&mut self,_account:Option<&str>,_keep:Option<&str>) {}
+    #[cfg(not(target_os="linux"))] fn prune_account_sign_out(&mut self) {}
+    #[cfg(not(target_os="linux"))] fn account_sign_out_cleanup(&mut self)->Vec<(Instant,Vec<CancellationToken>)> {Vec::new()}
+}
+#[cfg(not(target_os="linux"))]
+impl Service {
+    pub(crate) fn invalidate_account_sign_out_account(&self,_core:&Core,_account:Option<&str>,_keep:Option<&str>,_admission:&crate::RequestAdmission) {}
+}

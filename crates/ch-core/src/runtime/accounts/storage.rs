@@ -79,7 +79,9 @@ pub(super) struct Gate {
     pub(super) token: CancellationToken,
     // Actual original read/mutation/writer work is not a DB lease. This root-owned count
     // survives a refused removal's gate rearm, including old retained replies.
-    original_work: Arc<Mutex<usize>>,
+    pub(super) original_work: Arc<Mutex<usize>>,
+    #[cfg(target_os="linux")]
+    pub(super) retiring: std::sync::atomic::AtomicBool,
 }
 impl Gate {
     pub(super) fn original_work_in_use(&self) -> bool {
@@ -136,7 +138,7 @@ impl Gates {
             gates.remove(root);
         }
     }
-    fn current(&self, root: &Path, expected: &Arc<Gate>) -> bool {
+    pub(super) fn current(&self, root: &Path, expected: &Arc<Gate>) -> bool {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -245,9 +247,9 @@ pub struct AccountStorageBinding {
 /// storage read guard and cannot authorize I/O without fresh exact reacquisition.
 #[derive(Clone)]
 pub struct AccountStorageObservation {
-    owner: AccountRow,
-    root: PathBuf,
-    gate: Arc<Gate>,
+    pub(super) owner: AccountRow,
+    pub(super) root: PathBuf,
+    pub(super) gate: Arc<Gate>,
 }
 impl fmt::Debug for AccountStorageObservation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -274,7 +276,7 @@ impl AccountStorageObservation {
     #[cfg(target_os = "linux")]
     pub(crate) fn retain_original_work(&self, actual: Arc<dyn Send + Sync>) -> Result<Arc<dyn Send + Sync>> {
         let mut count = self.gate.original_work.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.is_revoked() { return Err(RuntimeError::SourceInUse); }
+        if self.is_revoked() || self.gate.retiring.load(std::sync::atomic::Ordering::Acquire) { return Err(RuntimeError::SourceInUse); }
         *count = count.checked_add(1).ok_or(RuntimeError::SourceInUse)?;
         let activity = OriginalActivity(self.gate.original_work.clone());
         drop(count);
@@ -288,6 +290,10 @@ impl AccountStorageObservation {
     pub fn owner(&self) -> &AccountRow { &self.owner }
     pub fn revocation(&self) -> CancellationToken { self.gate.token.clone() }
     pub fn is_revoked(&self) -> bool { self.gate.token.is_cancelled() }
+    #[cfg(target_os="linux")]
+    pub(super) fn retiring(&self)->bool { self.gate.retiring.load(std::sync::atomic::Ordering::Acquire) }
+    #[cfg(not(target_os="linux"))]
+    pub(super) fn retiring(&self)->bool { false }
     /// Recheck the original generation and persisted owner inside a DB snapshot.
     pub(crate) fn check(&self, conn: &Connection) -> Result<()> {
         if self.is_revoked() { return Err(unknown(&self.owner.account_id)); }
@@ -358,7 +364,7 @@ impl Accounts {
 
     async fn binding_for_observation_until(&self, observed: &AccountStorageObservation, stopped: &CancellationToken)
         -> Result<AccountStorageBinding> {
-        if stopped.is_cancelled() { return Err(unknown(&observed.owner.account_id)); }
+        if stopped.is_cancelled() || observed.retiring() { return Err(unknown(&observed.owner.account_id)); }
         if observed.is_revoked() || !self.0.storage.current(&observed.root, &observed.gate) {
             return Err(unknown(&observed.owner.account_id));
         }
@@ -386,7 +392,7 @@ impl Accounts {
             }
             Ok(())
         }).await?;
-        if stopped.is_cancelled() || observed.is_revoked() || !self.0.storage.current(&observed.root, &observed.gate) {
+        if stopped.is_cancelled() || observed.retiring() || observed.is_revoked() || !self.0.storage.current(&observed.root, &observed.gate) {
             return Err(unknown(&observed.owner.account_id));
         }
         Ok(AccountStorageBinding { owner:observed.owner.clone(), root:observed.root.clone(), gate:observed.gate.clone(), guard,
@@ -411,7 +417,7 @@ impl Accounts {
                 Ok(inner.storage.get(&path))
             })
             .await?;
-        if gate.token.is_cancelled() {
+        if gate.token.is_cancelled() || { #[cfg(target_os="linux")] {gate.retiring.load(std::sync::atomic::Ordering::Acquire)} #[cfg(not(target_os="linux"))] {false} } {
             return Err(unknown(&expected.account_id));
         }
         let guard = gate.drain.clone().read_owned().await;
@@ -426,7 +432,7 @@ impl Accounts {
             Ok(())
         })
         .await?;
-        if gate.token.is_cancelled() || !self.0.storage.current(&root, &gate) {
+        if gate.token.is_cancelled() || { #[cfg(target_os="linux")] {gate.retiring.load(std::sync::atomic::Ordering::Acquire)} #[cfg(not(target_os="linux"))] {false} } || !self.0.storage.current(&root, &gate) {
             return Err(unknown(&expected.account_id));
         }
         Ok((gate.token.clone(), guard))
@@ -464,7 +470,7 @@ impl Accounts {
             let hook = self.0.storage.1.lock().unwrap_or_else(PoisonError::into_inner).clone();
             if let Some(hook) = hook { hook(); }
         }
-        if gate.token.is_cancelled() { return Err(unknown(&owner.account_id)); }
+        if gate.token.is_cancelled() || { #[cfg(target_os="linux")] {gate.retiring.load(std::sync::atomic::Ordering::Acquire)} #[cfg(not(target_os="linux"))] {false} } { return Err(unknown(&owner.account_id)); }
         let guard = gate.drain.clone().read_owned().await;
         let expected = owner.clone();
         let path = root.clone();
@@ -476,7 +482,7 @@ impl Accounts {
             }
             Ok(())
         }).await?;
-        if gate.token.is_cancelled() || !self.0.storage.current(&root, &gate) {
+        if gate.token.is_cancelled() || { #[cfg(target_os="linux")] {gate.retiring.load(std::sync::atomic::Ordering::Acquire)} #[cfg(not(target_os="linux"))] {false} } || !self.0.storage.current(&root, &gate) {
             return Err(unknown(&owner.account_id));
         }
         Ok((owner, root, gate, guard))

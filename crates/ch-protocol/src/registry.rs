@@ -1132,6 +1132,15 @@ pub const METHODS: &[MethodInfo] = &[
         gated_params: &[],
     },
     MethodInfo {
+        name: "account.preview_sign_out",
+        direction: CallDirection::CoreToPlugin,
+        schema: "contacts.json",
+        capability: Some("sign_out.preview"),
+        timeout_seconds: 60,
+        progress: false,
+        gated_params: &[],
+    },
+    MethodInfo {
         name: "stickers.recent",
         direction: CallDirection::CoreToPlugin,
         schema: "stickers.json",

@@ -146,6 +146,8 @@ class Guard:
 
 
 async def invoke(plugin, account, client, params):
+    from . import sign_out
+    sign_out.handler_admission(plugin,account,method if "method" in locals() else "native.direct")
     if params.account_id != account.id:
         raise rpc.InvalidParams(field="account_id")
     if not isinstance(params.sticker_id, str) or not 1 <= len(params.sticker_id) <= 256:

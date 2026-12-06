@@ -441,6 +441,8 @@ async def perform(guard, uid):
 
 
 async def invoke(plugin, account, client, p):
+    from . import sign_out
+    sign_out.handler_admission(plugin,account,method if "method" in locals() else "native.direct")
     from .chat_leave import handler_admission
     handler_admission(plugin,account,"profile.photos")
     ctx = current_request()

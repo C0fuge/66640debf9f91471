@@ -73,16 +73,21 @@ pub struct RequestAdmission {
     notified:Arc<Mutex<std::collections::BTreeSet<(String,String)>>>,
     pinned_notified:Arc<Mutex<std::collections::BTreeSet<String>>>,
     folder_rules_notified:Arc<Mutex<std::collections::BTreeSet<String>>>,
+    account_sign_out_notified:Arc<Mutex<std::collections::BTreeSet<String>>>,
     started:std::time::Instant,
     transport_origin:Option<TransportAdmission>,
 }
 #[derive(Clone)]
 struct TransportAdmission {
     retained_lookup:bool,
+    sign_out_scope:Option<Option<String>>,
     scope:Option<Option<String>>,
 }
 impl RequestAdmission {
-    fn new()->Self {Self {notified:Arc::default(),pinned_notified:Arc::default(),folder_rules_notified:Arc::default(),started:std::time::Instant::now(),transport_origin:None}}
+    fn new()->Self {Self {notified:Arc::default(),pinned_notified:Arc::default(),folder_rules_notified:Arc::default(),account_sign_out_notified:Arc::default(),started:std::time::Instant::now(),transport_origin:None}}
+    fn notify_account_sign_out(&self,changes:&broadcast::Sender<Invalidation>,account:&str) {
+        if self.account_sign_out_notified.lock().unwrap_or_else(|e|e.into_inner()).insert(account.to_owned()) {let _=changes.send(Invalidation::AccountSignOutInvalidated {account_id:account.into()});}
+    }
     fn notify_folder_rules(&self,changes:&broadcast::Sender<Invalidation>,account:&str) {
         if self.folder_rules_notified.lock().unwrap_or_else(|e|e.into_inner()).insert(account.to_owned()) {let _=changes.send(Invalidation::FolderRulesInvalidated {account_id:account.into()});}
     }
@@ -127,6 +132,18 @@ struct AppTasks {
 type Startup<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 impl App {
+    // Internal purpose entries may be called without a raw transport. Fence
+    // sign-out before their argument/support/capacity refusals as well. This
+    // grants no replacement authority and emits no synthetic cache event.
+    fn admit_sign_out_sibling(&self, account: &str) {
+        #[cfg(target_os = "linux")]
+        self.chat_flags.invalidate_account_sign_out_internal(
+            &self.core,
+            ch_protocol::common::is_valid_id(account).then_some(account),
+        );
+        #[cfg(not(target_os = "linux"))]
+        let _ = account;
+    }
     pub async fn desktop(builtin_plugins: PathBuf) -> Startup<Self> {
         let data =
             default_data_dir().ok_or_else(|| io::Error::other("no application data directory"))?;
@@ -278,10 +295,11 @@ impl App {
     }
 
     pub async fn request(&self, value: Value) -> Value {
-        if wire::folder_rules_method(&value)||wire::pinned_order_method(&value)||wire::clear_method(&value)||wire::own_profile_method(&value)||wire::leave_method(&value)||value.is_string() {
+        if wire::account_sign_out_method(&value)||wire::folder_rules_method(&value)||wire::pinned_order_method(&value)||wire::clear_method(&value)||wire::own_profile_method(&value)||wire::leave_method(&value)||value.is_string() {
             let admission=RequestAdmission::new();
-            if let Some(raw)=value.as_str() {self.admit_folder_rules_raw(raw,&admission);self.admit_pinned_raw(raw,&admission);self.admit_leave_raw(raw,&admission);}
-            else if let Ok(raw)=serde_json::to_string(&value) {self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);}
+            if let Some(raw)=value.as_str() {self.admit_account_sign_out_raw(raw,&admission);self.admit_folder_rules_raw(raw,&admission);self.admit_pinned_raw(raw,&admission);self.admit_leave_raw(raw,&admission);}
+            else if let Ok(raw)=serde_json::to_string(&value) {self.admit_account_sign_out_raw(&raw,&admission);self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);}
+            if wire::account_sign_out_method(&value)&&value["method"]=="signOutAccount" {self.chat_flags.invalidate_account_sign_out_account(&self.core,value["params"]["accountId"].as_str(),None,&admission);}
             if wire::folder_rules_method(&value)&&value["method"]=="setChatFolderRules" {self.chat_flags.invalidate_folder_rules_account(&self.core,value["params"]["accountId"].as_str(),None,&admission);}
             if wire::pinned_order_method(&value)&&value["method"]=="reorderPinnedChats" {self.chat_flags.invalidate_pinned_account(&self.core,value["params"]["accountId"].as_str(),None,&admission);}
             if !value.as_str().is_some_and(wire::leave_lookup_raw)&&!value.get("method").and_then(Value::as_str).is_some_and(wire::pure_authority_name) {self.chat_flags.invalidate_clear_account(None);}
@@ -295,19 +313,23 @@ impl App {
     /// Underlying admitted Host/Native/DB jobs retain their existing drain owners.
     pub async fn request_with_creation_liveness(&self,value:Value,caller:CancellationToken)->Value {
         let admission=RequestAdmission::new();
-        if let Some(raw)=value.as_str() {self.admit_folder_rules_raw(raw,&admission);self.admit_pinned_raw(raw,&admission);self.admit_leave_raw(raw,&admission);} else {if let Ok(raw)=serde_json::to_string(&value) {self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);}self.admit_leave_value(&value,&admission);}
+        if let Some(raw)=value.as_str() {self.admit_account_sign_out_raw(raw,&admission);self.admit_folder_rules_raw(raw,&admission);self.admit_pinned_raw(raw,&admission);self.admit_leave_raw(raw,&admission);} else {if let Ok(raw)=serde_json::to_string(&value) {self.admit_account_sign_out_raw(&raw,&admission);self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);}self.admit_leave_value(&value,&admission);}
         self.request_with_admitted_liveness(value,caller,admission).await
     }
     #[doc(hidden)]
     pub async fn request_with_admitted_liveness(&self,value:Value,caller:CancellationToken,admission:RequestAdmission)->Value {
         if let Some(raw)=value.as_str() {
+            if wire::raw_value(raw).ok().is_some_and(|value|wire::account_sign_out_method(&value)) {return self.account_sign_out_request_with_liveness(raw,caller,admission).await;}
             if wire::raw_value(raw).ok().is_some_and(|value|wire::folder_rules_method(&value)) {return self.folder_rules_request_with_liveness(raw,caller,admission).await;}
             if wire::raw_value(raw).ok().is_some_and(|value|wire::pinned_order_method(&value)) {return self.pinned_order_request_with_liveness(raw,caller,admission).await;}
             if wire::raw_value(raw).ok().is_some_and(|value|wire::leave_method(&value)) {return self.chat_leave_request_with_liveness(raw,caller,admission).await;}
             if wire::raw_value(raw).ok().is_some_and(|value|wire::own_profile_method(&value)) {return self.own_profile_request_with_liveness(raw,caller).await;}
             return self.clear_history_request_with_liveness(raw,caller).await;
         }
-        if wire::folder_rules_method(&value)||wire::pinned_order_method(&value)||wire::clear_method(&value)||wire::own_profile_method(&value)||wire::leave_method(&value) {
+        if wire::account_sign_out_method(&value)||wire::folder_rules_method(&value)||wire::pinned_order_method(&value)||wire::clear_method(&value)||wire::own_profile_method(&value)||wire::leave_method(&value) {
+            if value["method"]=="signOutAccount" {
+                self.chat_flags.invalidate_account_sign_out_account(&self.core,value["params"]["accountId"].as_str(),None,&admission);
+            }
             if value["method"]=="setChatFolderRules" {
                 self.chat_flags.invalidate_folder_rules_account(&self.core,value["params"]["accountId"].as_str(),None,&admission);
             }
@@ -397,7 +419,7 @@ pub fn valid_group_join_transport_frame(raw:&str)->bool {wire::valid_group_join_
 /// can collapse into the generic IPC Value. Only the three closed operations fit.
 impl App {
     pub async fn clear_history_request(&self,raw:String)->Value {
-        let admission=RequestAdmission::new();self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
+        let admission=RequestAdmission::new();self.admit_account_sign_out_raw(&raw,&admission);self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
         self.clear_history_request_with_liveness(&raw,CancellationToken::new()).await
     }
     async fn clear_history_request_with_liveness(&self,raw:&str,caller:CancellationToken)->Value {
@@ -431,6 +453,8 @@ impl App {
             let admission=original.clone();
             if original.transport_origin.as_ref().is_some_and(|origin|origin.retained_lookup) {return admission;}
             let account=original.transport_origin.as_ref().and_then(|origin|origin.scope.as_ref()).and_then(|scope|scope.as_deref());
+            let sign_out_account=original.transport_origin.as_ref().and_then(|origin|origin.sign_out_scope.as_ref()).and_then(|scope|scope.as_deref());
+            self.chat_flags.invalidate_account_sign_out_account(&self.core,sign_out_account,None,&admission);
             self.chat_flags.invalidate_folder_rules_account(&self.core,account,None,&admission);
             self.chat_flags.invalidate_pinned_account(&self.core,account,None,&admission);
             self.chat_flags.invalidate_leave_account(account,None,&admission,None);
@@ -441,9 +465,10 @@ impl App {
         let mut admission=RequestAdmission::new();
         admission.transport_origin=Some(TransportAdmission {
             retained_lookup:wire::retained_lookup_raw(raw),
+            sign_out_scope:wire::account_sign_out_raw_scope(raw),
             scope:wire::pinned_order_raw_scope(raw),
         });
-        self.admit_folder_rules_raw(raw,&admission);self.admit_pinned_raw(raw,&admission);
+        self.admit_account_sign_out_raw(raw,&admission);self.admit_folder_rules_raw(raw,&admission);self.admit_pinned_raw(raw,&admission);
         self.admit_leave_raw(raw,&admission);
         match wire::raw_value(raw) {
             Ok(value)=>self.admit_raw_value(&value["request"]),
@@ -464,10 +489,11 @@ impl App {
         if let Some(account)=wire::clear_sibling_scope(value) {self.chat_flags.invalidate_clear_account(account.as_deref());}
     }
     pub async fn request_raw(&self,raw:String)->Value {
-        let admission=RequestAdmission::new();self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
+        let admission=RequestAdmission::new();self.admit_account_sign_out_raw(&raw,&admission);self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
         let value=match wire::raw_value(&raw) {Ok(v)=>v,Err(e)=>{if !wire::leave_lookup_raw(&raw) {self.chat_flags.invalidate_clear_account(None);}return e.reply();}};
         if !value.is_object() {self.chat_flags.invalidate_leave_account(None,None,&admission,None);return Failure::Invalid.reply();}
         self.admit_raw_value(&value);
+        if wire::account_sign_out_method(&value) {return self.account_sign_out_request_with_liveness(&raw,CancellationToken::new(),admission).await;}
         if wire::folder_rules_method(&value) {return self.folder_rules_request_with_liveness(&raw,CancellationToken::new(),admission).await;}
         if wire::pinned_order_method(&value) {return self.pinned_order_request_with_liveness(&raw,CancellationToken::new(),admission).await;}
         if wire::leave_method(&value) {return self.chat_leave_request_with_liveness(&raw,CancellationToken::new(),admission).await;}
@@ -526,13 +552,13 @@ impl App {
             .filter(|t|t.topic_id.is_none()&&ch_protocol::common::is_valid_id(&t.account_id)&&ch_protocol::common::is_valid_id(&t.chat_id));
         let keep=if value["method"]=="leaveChat"&&serde_json::to_string(value).is_ok_and(|raw|wire::parse_chat_leave(&raw).is_ok()) {value["params"]["context"].as_str()}else{None};
         self.chat_flags.invalidate_leave_account(account.as_deref(),keep,admission,thread.as_ref().filter(|_|wire::leave_method(value)));
-        if wire::leave_method(value)||wire::pinned_order_method(value)||wire::folder_rules_method(value) {
+        if wire::leave_method(value)||wire::pinned_order_method(value)||wire::folder_rules_method(value)||wire::account_sign_out_method(value) {
             self.pinned.invalidate_own_profile_external(account.as_deref(),None);
             self.chat_flags.invalidate_clear_account(account.as_deref());
         }
     }
     pub async fn chat_leave_request(&self,raw:String)->Value {
-        let admission=RequestAdmission::new();self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
+        let admission=RequestAdmission::new();self.admit_account_sign_out_raw(&raw,&admission);self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
         self.chat_leave_request_with_liveness(&raw,CancellationToken::new(),admission).await
     }
     async fn chat_leave_request_with_liveness(&self,raw:&str,caller:CancellationToken,admission:RequestAdmission)->Value {
@@ -623,6 +649,41 @@ impl App {
             Request::FolderRulesStatus {attempt}=>self.folder_rules_status(attempt),
             _=>Err(Failure::Invalid),
         };
+        match result {Ok(value)=>json!({"ok":true,"value":value}),Err(error)=>failure(error)}
+    }
+}
+
+#[doc(hidden)]
+pub fn valid_account_sign_out_transport_frame(raw:&str)->bool {wire::valid_account_sign_out_transport_frame(raw)}
+impl App {
+    fn admit_account_sign_out_raw(&self,raw:&str,admission:&RequestAdmission) {
+        let Some(account)=wire::account_sign_out_raw_scope(raw) else {return;};
+        let value=wire::raw_value(raw).ok();
+        let request=value.as_ref().map(|value|if value.get("request").is_some(){&value["request"]}else{value});
+        let keep=request.and_then(|request|serde_json::to_string(request).ok())
+            .and_then(|raw|wire::parse_account_sign_out(&raw).ok()).and_then(|request|match request {
+                Request::SignOutAccount {account_id,context} if account.as_deref()==Some(&account_id)=>Some(context),_=>None,
+            });
+        self.chat_flags.invalidate_account_sign_out_account(&self.core,account.as_deref(),keep.as_deref(),admission);
+    }
+    async fn account_sign_out_request_with_liveness(&self,raw:&str,caller:CancellationToken,admission:RequestAdmission)->Value {
+        let request=match wire::parse_account_sign_out(raw) {Ok(v)=>v,Err(error)=>return error.reply()};
+        let lookup=matches!(&request,Request::DiscardAccountSignOut {..}|Request::AccountSignOutStatus {..});
+        let final_account=match &request {Request::SignOutAccount {account_id,..}=>Some(account_id.clone()),_=>None};
+        let failure=|error:Failure| {
+            if let Some(account)=&final_account {self.chat_flags.invalidate_account_sign_out_account(&self.core,Some(account),None,&admission);}
+            let mut reply=error.reply();if final_account.is_some() {reply["error"]["retrySafe"]=json!(false);}reply
+        };
+        if !lookup&&self.core.storage_failed() {return failure(Failure::StorageUnavailable);}
+        if !lookup&&self.stop.is_cancelled() {return failure(Failure::Unavailable);}
+        #[cfg(target_os="linux")]
+        let result=match request {
+            Request::ReviewAccountSignOut {account_id}=>self.review_account_sign_out(account_id,caller,admission.clone()).await,
+            Request::DiscardAccountSignOut {account_id,context}=>self.discard_account_sign_out(account_id,context),
+            Request::SignOutAccount {account_id,context}=>self.sign_out_account(account_id,context,caller,admission.clone()).await,
+            Request::AccountSignOutStatus {attempt}=>self.account_sign_out_status(attempt),_=>Err(Failure::Invalid),
+        };
+        #[cfg(not(target_os="linux"))] let result:std::result::Result<Value,Failure>={let _=(request,caller);Err(Failure::Unsupported)};
         match result {Ok(value)=>json!({"ok":true,"value":value}),Err(error)=>failure(error)}
     }
 }

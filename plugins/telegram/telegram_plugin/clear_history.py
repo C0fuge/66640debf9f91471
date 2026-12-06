@@ -626,6 +626,8 @@ async def execute(guard):
 
 async def invoke(plugin, account, client, params):
     # Only the exact consumed tuple attached by the original raw boundary enters.
+    from . import sign_out
+    sign_out.handler_admission(plugin,account,method if "method" in locals() else "native.direct")
     admission = handler_admission(plugin, account, METHOD)
     require(plugin)
     parent = original_parent(plugin, account, METHOD)

@@ -1,0 +1,130 @@
+"""Original SDK start/SQLite + MTProto sender; synthetic server, Actions only."""
+import asyncio
+import copy
+import json
+import tempfile
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+from contact_hub_sdk.transport import encode_frame
+from contact_hub_sdk.wire import to_wire
+from telethon import functions, types as tl
+from telethon.tl.types import MsgsAck
+from clear_history_native import Harness as ClearHarness, Native as ClearNative
+from group_metadata_native import codec
+from telegram_plugin import sign_out as own, session
+
+SELF=functions.users.GetUsersRequest
+LOGOUT=functions.auth.LogOutRequest
+
+class Native(ClearNative):
+    def __init__(self):
+        super().__init__('dm')
+        self.logouts=[];self.logout_body=bytes(tl.auth.LoggedOut())
+    async def body(self, original):
+        if type(original) is MsgsAck:return None
+        request=codec(original)
+        if type(request) is functions.messages.GetDialogsRequest:
+            return bytes(tl.messages.Dialogs([],[],[],[]))
+        if type(request) is functions.contacts.GetContactsRequest:
+            return bytes(tl.contacts.Contacts([],0,[]))
+        if type(request) is LOGOUT:
+            self.calls.append(request);self.raw_requests.append(bytes(original));self.logouts.append(request)
+            if self.before:await self.before(request)
+            if self.reject:return bytes(tl.RpcError(*self.reject))
+            value=self.logout_body
+            if self.after_round:self.after_round(self)
+            return value
+        return await super().body(original)
+
+class Harness(ClearHarness):
+    @classmethod
+    async def create(cls, *, runtime=None):
+        h=await super().create('dm')
+        h.native=Native();h.events=[];h.callbacks=[];h.callback_gate=None;h.callback_error=None;h.final_gate=None;h.final_entered=asyncio.Event()
+        h.temporary=tempfile.TemporaryDirectory(prefix='ch-native-signout-')
+        h.state=Path(h.temporary.name)/'original'/'state';h.state.mkdir(parents=True,mode=0o700)
+        h.settings={'api_id':12345,'api_hash':'b'*32}
+        h.runtime={'api_hash':'a'*32} if runtime is None else copy.deepcopy(runtime)
+        if any(k.startswith('proxy_') for k in h.runtime):h.settings.update(proxy_host='localhost',proxy_port=1080)
+        h.secrets=copy.deepcopy(h.runtime)
+        # Original sender loops/queue/receive path stay real; only the network
+        # endpoint is the inherited synthetic queue connection.
+        h.sender._reconnect_task=None
+        h.sender._disconnected=asyncio.get_running_loop().create_future()
+        for name in ('info','error','exception','warning'):
+            setattr(h.sender._log,name,lambda *args,**kwargs:None)
+        def factory(path,*config):
+            client=session.make_client(path,*config)
+            client._sender=h.sender
+            client.connect=AsyncMock(return_value=True)  # No external socket.
+            h.client=client
+            return client
+        h.plugin.factory=factory
+        h.plugin.accounts.clear()
+        h.plugin.init_params=replace(h.plugin.init_params,api_version='1.16.0',plugin_dir=str(Path(__file__).resolve().parents[1]))
+        h.plugin.core_api_version=(1,16,0);h.plugin._initialized=False
+        h.waiters[6]=asyncio.Event()
+        await h.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':6,'method':'initialize','params':to_wire(h.plugin.init_params)}))
+        initialized=await h.wait(6)
+        assert initialized['result']['api_version']=='1.16.0',initialized
+        assert initialized['result']['capabilities']['sign_out']==own.CAPABILITY,initialized
+        h.waiters[8]=asyncio.Event()
+        await h.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':8,'method':'account.start','params':{
+            'account_id':'a','settings':h.settings,'secrets':h.runtime,'state_dir':str(h.state),
+            'cache_dir':str(Path(h.temporary.name)/'cache'),'ghost':False,
+            'auto_download':{'photos':False,'videos_max_bytes':0,'files_max_bytes':0,'voice':False}}}))
+        assert 'result' in await h.wait(8)
+        h.account=h.plugin.accounts['a']
+        async with asyncio.timeout(4):
+            while h.account.state!='connected':await asyncio.sleep(.002)
+        assert h.account.data['sign_out_session_owner'] is not None
+        assert h.account.data['sign_out_supervisor_waiting'] is True
+        h.native.calls.clear();h.native.raw_requests.clear();h.review_tuple=None
+        return h
+    async def write(self,data):
+        msg=json.loads(data);self.frames.append(msg)
+        if 'method' in msg:
+            method=msg['method'];params=msg.get('params',{})
+            self.events.append((method,copy.deepcopy(params)))
+            if method=='secrets.delete':
+                self.callbacks.append(copy.deepcopy(params))
+                assert params['account_id']=='a' and params['key'] in self.secrets
+                assert params['sign_out']=={**self.review_tuple,'final_id':self.final_id}
+                assert not (self.state/'telegram.session').exists()
+                if self.callback_gate is not None:await self.callback_gate.wait()
+                if self.callback_error is not None:
+                    await self.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':msg['id'],'error':{'code':-32009,'message':'Synthetic cleanup refusal','data':{'code':'UNAVAILABLE'}}}));return
+                del self.secrets[params['key']]
+            if 'id' in msg:
+                await self.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':msg['id'],'result':{}}))
+            return
+        rid=msg.get('id')
+        if rid==getattr(self,'final_id',None):
+            self.final_entered.set()
+            if self.final_gate is not None:await self.final_gate.wait()
+        self.responses[rid]=msg
+        if rid in self.waiters:self.waiters[rid].set()
+    def intent(self,method=own.READ):
+        p={'account_id':self.account.id}
+        if method==own.METHOD:p['review']=copy.deepcopy(self.review_tuple)
+        return p
+    async def begin(self,method=own.READ,params=None,*,raw=None):
+        if method==own.METHOD:self.final_id=self.next_id
+        return await super().begin(method,params,raw=raw)
+    async def call(self,method=own.READ,params=None):
+        result=await self.wait(await self.begin(method,params))
+        if method==own.READ and 'result' in result and result['result']['can_sign_out']:
+            self.review_tuple={k:result['result'][k] for k in ('proof_id','read_id')}
+        return result
+    async def close(self):
+        # Actual original close before disposing this fixture's isolated root.
+        if getattr(self,'client',None) is not None and type(self.client).__name__=='TelegramClient':
+            if self.client.session._conn is not None:await session.disconnect(self.client)
+        if getattr(self,'account',None) is not None:
+            for task in tuple(self.account._tasks):
+                if not task.done():task.cancel()
+            await asyncio.gather(*self.account._tasks,return_exceptions=True)
+        await super().close()
+        self.temporary.cleanup()

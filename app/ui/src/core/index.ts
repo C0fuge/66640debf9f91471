@@ -272,6 +272,8 @@ export type FolderRuleChanges=Partial<FolderRules>;
 export interface FolderReferenceCounts {included:number;pinned:number;excluded:number}
 export interface FolderRulesView {accountId:string;accountLabel:string;folderId:string;folderTitle:string|null;rules:FolderRules|null;referenceCounts:FolderReferenceCounts|null;context:string|null;canEdit:boolean}
 export interface FolderRulesReceipt {accountId:string;attempt:string;status:"pending"|"acknowledged"|"unknown"}
+export interface AccountSignOutView {accountId:string;accountLabel:string;userLabel:string|null;context:string|null;canSignOut:boolean}
+export interface AccountSignOutReceipt {accountId:string;attempt:string;status:"pending"|"acknowledged"|"unknown"}
 export type PinnedOrderKind="user"|"bot"|"savedMessages"|"basicGroup"|"supergroup"|"broadcast";
 export interface PinnedOrderItem {itemId:string;label:string;kind:PinnedOrderKind}
 export interface PinnedOrderView {accountId:string;accountLabel:string;folder:"inbox";items:PinnedOrderItem[];context:string|null;canReorder:boolean}
@@ -418,6 +420,7 @@ export type CoreChange =
   | { kind: "chatInvalidated";accountId:string;chatId:string }
   | {kind:"pinnedOrderInvalidated";accountId:string}
   | {kind:"folderRulesInvalidated";accountId:string}
+  | {kind:"accountSignOutInvalidated";accountId:string}
   | { kind: "profileInvalidated";accountId:string;userId:string }
   | { kind: "preferences" };
 
@@ -459,6 +462,10 @@ export interface ChatFlagContext extends InThread {
 }
 
 export interface CoreOperations {
+  reviewAccountSignOut(params:{accountId:string}):Promise<AccountSignOutView>;
+  discardAccountSignOut(params:{accountId:string;context:string}):Promise<null>;
+  signOutAccount(params:{accountId:string;context:string}):Promise<AccountSignOutReceipt>;
+  accountSignOutStatus(params:{attempt:string}):Promise<AccountSignOutReceipt>;
   reviewFolderRules(params:{accountId:string;folderId:string}):Promise<FolderRulesView>;
   discardFolderRules(params:{accountId:string;context:string}):Promise<null>;
   setChatFolderRules(params:{accountId:string;context:string;changes:FolderRuleChanges}):Promise<FolderRulesReceipt>;

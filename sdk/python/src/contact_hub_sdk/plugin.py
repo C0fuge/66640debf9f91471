@@ -417,6 +417,7 @@ class Plugin:
         self.settings_schema: dict[str, Any] = {}
         self.init_params: T.InitializeParams | None = None
         self.core_api_version: tuple[int, int, int] | None = None
+        self._sign_out_core_api: str | None = None
         self._folder_rules_core_api: str | None = None
         self._conn: Connection | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -507,6 +508,11 @@ class Plugin:
         ``timeout`` defaults to :attr:`request_timeout`."""
         if self._conn is None:
             raise RuntimeError("plugin is not running")
+        if method == "secrets.delete" and isinstance(params, dict) and "sign_out" in params:
+            from .sign_out import declarations_supported, validate_wire, _result_value
+            if not declarations_supported(self._sign_out_core_api, self.api_version, self.get_capabilities(), self._handlers):
+                raise NotSupported("original sign-out cleanup profile unavailable", capability="sign_out")
+            validate_wire("SignOutSecretsDeleteParams", _result_value(params))
         return await self._conn.request(method, params or {}, self.request_timeout if timeout is None else timeout)
 
     async def _send_event(self, name: str, params: dict[str, Any], ack: bool) -> None:
@@ -528,12 +534,19 @@ class Plugin:
 
     @staticmethod
     def _enabled(caps: dict[str, Any], key: str) -> bool:
-        if key in {"group.create.preview", "group.join_by_link.preview", "chat.reorder_pinned.preview", "folders.rules.preview"}:
+        if key in {"group.create.preview", "group.join_by_link.preview", "chat.reorder_pinned.preview", "folders.rules.preview", "sign_out.preview"}:
             return caps.get(key) is True
         if key == "group.photo.upload":
             from .capability_policy import group_photo_upload_supported
             return group_photo_upload_supported(caps)
         value = caps.get(key)
+        if key == "sign_out" and getattr(type(value), "__wire_sign_out__", False):
+            from .sign_out import _result_value, validate_wire
+            try:
+                validate_wire("SignOutCapabilityParams", _result_value(value))
+                return True
+            except (DecodeError, ValueError, TypeError):
+                return False
         if key == "folders.rules" and getattr(type(value), "__wire_folder_rules__", False):
             from .folder_rules import _result_value, validate_wire
             try:
@@ -594,6 +607,13 @@ class Plugin:
             caps = self.get_capabilities()
             if info.capability != "required" and not self._enabled(caps, info.capability):
                 raise NotSupported(f"{m} needs capability {info.capability}", capability=info.capability)
+            if m == "account.preview_sign_out" or m == "account.sign_out" and "review" in ctx.raw_params:
+                from .sign_out import declarations_supported, validate_wire
+                from .group_join import _wire_id
+                if not declarations_supported(self._sign_out_core_api, self.api_version, caps, self._handlers):
+                    raise NotSupported("original sign-out profile unavailable", capability="sign_out.preview")
+                validate_wire("SignOutReadParams" if m == "account.preview_sign_out" else "SignOutProfileParams", ctx.raw_params)
+                _wire_id(ctx.id)
             if m == "folders.preview_rules" or m == "folders.set_rules" and "review" in ctx.raw_params:
                 from .folder_rules import declarations_supported, validate_wire
                 from .group_join import _wire_id
@@ -621,6 +641,8 @@ class Plugin:
         from .folder_rules import capture_call
         original_ctx = current_request()
         folder_call = capture_call(original_ctx.method, original_ctx.id, original_ctx.raw_params) if original_ctx is not None else None
+        from .sign_out import capture_call as capture_sign_out
+        sign_out_call = capture_sign_out(original_ctx.method, original_ctx.id, original_ctx.raw_params) if original_ctx is not None else None
         if inspect.iscoroutinefunction(fn):
             res = await fn(account, params)
         else:
@@ -633,6 +655,9 @@ class Plugin:
             res = normalize_result(res, profile=ctx.method == "chats.clear_history" and "review" in ctx.raw_params,
                                    final=ctx.method == "chats.clear_history",
                                    read_id=ctx.id if ctx.method == "chats.get" else None)
+        if sign_out_call is not None:
+            from .sign_out import normalize_result
+            res = normalize_result(res, **sign_out_call)
         if folder_call is not None:
             from .folder_rules import normalize_result
             res = normalize_result(res, **folder_call)
@@ -698,6 +723,7 @@ class Plugin:
             log.warning("core speaks API %s, this plugin implements %s", p.api_version, self.api_version)
         self.init_params = p
         self.core_api_version = core
+        self._sign_out_core_api = p.api_version
         self._folder_rules_core_api = p.api_version
         logging.getLogger().setLevel(_LOG_LEVELS.get(p.log_level, logging.INFO))
         self._load_manifest(Path(p.plugin_dir))

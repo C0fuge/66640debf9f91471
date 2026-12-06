@@ -181,6 +181,7 @@ struct Caller(CancellationToken);
 impl Drop for Caller { fn drop(&mut self) { self.0.cancel(); } }
 impl App {
     pub(crate) async fn group_join_requests(&self, thread: Thread, operation: Operation) -> Result<Value> {
+        self.admit_sign_out_sibling(&thread.account_id);
         let started = Instant::now();
         let started_async = tokio::time::Instant::now();
         if !scope(&thread) || operation.context().is_some_and(|s| s.is_empty() || s.len()>4096)

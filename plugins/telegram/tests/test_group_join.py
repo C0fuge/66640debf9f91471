@@ -42,7 +42,7 @@ def test_original_peek_full_one_import_wrapped_rich_ack_and_new_confirmation(com
         h = await Harness.create()
         n = h.native
         n.combined = combined
-        assert h.plugin.manifest.api_version == h.plugin.api_version == "1.15.0"
+        assert h.plugin.manifest.api_version == h.plugin.api_version == "1.16.0"
         assert wire.pinned() and group_photo_upload.supported(h.plugin)
         params = {"account_id": h.account.id, "link": link}
         view = (await h.call(params=params))["result"]
@@ -219,7 +219,7 @@ def test_twelve_families_one_combined64_receipts_tokens_and_reciprocal_admission
         h = await Harness.create()
         await h.call()
         work = h.account.data["chat_settings_work"]
-        assert len(pairs.FAMILIES) == 16 and "folder_rules_view" in pairs.FAMILIES and "pinned_order_view" in pairs.FAMILIES and "chat_leave_view" in pairs.FAMILIES and "clear_view" in pairs.FAMILIES and pairs.proof_count(h.plugin) == 1
+        assert len(pairs.FAMILIES) == 17 and "folder_rules_view" in pairs.FAMILIES and "pinned_order_view" in pairs.FAMILIES and "chat_leave_view" in pairs.FAMILIES and "clear_view" in pairs.FAMILIES and pairs.proof_count(h.plugin) == 1
         # All sibling variants are revoked even by a failed new join preview.
         for family in pairs.FAMILIES:
             work[family] = {"expires": monotonic() + 60, "token": family}
@@ -298,7 +298,7 @@ def test_original_new_target_canonical_get_uses_native_private_read_reference_wi
         from group_photo_native import sizes
         from stub import NOW
         work = h.account.data["chat_settings_work"]
-        assert len(pairs.FAMILIES) == 16 and "folder_rules_view" in pairs.FAMILIES and "pinned_order_view" in pairs.FAMILIES and "chat_leave_view" in pairs.FAMILIES and "clear_view" in pairs.FAMILIES and all(work.get(key) is None for key in pairs.FAMILIES)
+        assert len(pairs.FAMILIES) == 17 and "folder_rules_view" in pairs.FAMILIES and "pinned_order_view" in pairs.FAMILIES and "chat_leave_view" in pairs.FAMILIES and "clear_view" in pairs.FAMILIES and all(work.get(key) is None for key in pairs.FAMILIES)
         issues, states = {}, []
         original_get = chat_flags.get
         async def observed_get(guard, chat_id):

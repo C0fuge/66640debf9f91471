@@ -1,0 +1,1088 @@
+[
+  {
+    "name": "valid-SignOutReview",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": true
+  },
+  {
+    "name": "missing-SignOutReview-proof_id",
+    "type": "SignOutReview",
+    "raw": "{\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutReview-proof_id",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":null,\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutReview-read_id",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutReview-read_id",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":null}",
+    "valid": false
+  },
+  {
+    "name": "extra-SignOutReview",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "duplicate-SignOutReview",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":null,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "escaped-duplicate-SignOutReview",
+    "type": "SignOutReview",
+    "raw": "{\"\\u0070\\u0072\\u006f\\u006f\\u0066\\u005f\\u0069\\u0064\":null,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "valid-SignOutAck",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": true
+  },
+  {
+    "name": "missing-SignOutAck-version",
+    "type": "SignOutAck",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutAck-version",
+    "type": "SignOutAck",
+    "raw": "{\"version\":null,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutAck-proof_id",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutAck-proof_id",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":null,\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutAck-read_id",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutAck-read_id",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":null}",
+    "valid": false
+  },
+  {
+    "name": "extra-SignOutAck",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "duplicate-SignOutAck",
+    "type": "SignOutAck",
+    "raw": "{\"version\":null,\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "escaped-duplicate-SignOutAck",
+    "type": "SignOutAck",
+    "raw": "{\"\\u0076\\u0065\\u0072\\u0073\\u0069\\u006f\\u006e\":null,\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "valid-SignOutCleanup",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}",
+    "valid": true
+  },
+  {
+    "name": "missing-SignOutCleanup-proof_id",
+    "type": "SignOutCleanup",
+    "raw": "{\"read_id\":41,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutCleanup-proof_id",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":null,\"read_id\":41,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutCleanup-read_id",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutCleanup-read_id",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":null,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutCleanup-final_id",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutCleanup-final_id",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":null}",
+    "valid": false
+  },
+  {
+    "name": "extra-SignOutCleanup",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42,\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "duplicate-SignOutCleanup",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":null,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "escaped-duplicate-SignOutCleanup",
+    "type": "SignOutCleanup",
+    "raw": "{\"\\u0070\\u0072\\u006f\\u006f\\u0066\\u005f\\u0069\\u0064\":null,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "valid-SignOutSelf",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"}",
+    "valid": true
+  },
+  {
+    "name": "missing-SignOutSelf-user_id",
+    "type": "SignOutSelf",
+    "raw": "{\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutSelf-user_id",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":null,\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutSelf-display_name",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"7\"}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutSelf-display_name",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"7\",\"display_name\":null}",
+    "valid": false
+  },
+  {
+    "name": "extra-SignOutSelf",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\",\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "duplicate-SignOutSelf",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":null,\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"}",
+    "valid": false
+  },
+  {
+    "name": "escaped-duplicate-SignOutSelf",
+    "type": "SignOutSelf",
+    "raw": "{\"\\u0075\\u0073\\u0065\\u0072\\u005f\\u0069\\u0064\":null,\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"}",
+    "valid": false
+  },
+  {
+    "name": "valid-SignOutReadParams",
+    "type": "SignOutReadParams",
+    "raw": "{\"account_id\":\"synthetic\"}",
+    "valid": true
+  },
+  {
+    "name": "missing-SignOutReadParams-account_id",
+    "type": "SignOutReadParams",
+    "raw": "{}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutReadParams-account_id",
+    "type": "SignOutReadParams",
+    "raw": "{\"account_id\":null}",
+    "valid": false
+  },
+  {
+    "name": "extra-SignOutReadParams",
+    "type": "SignOutReadParams",
+    "raw": "{\"account_id\":\"synthetic\",\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "duplicate-SignOutReadParams",
+    "type": "SignOutReadParams",
+    "raw": "{\"account_id\":null,\"account_id\":\"synthetic\"}",
+    "valid": false
+  },
+  {
+    "name": "escaped-duplicate-SignOutReadParams",
+    "type": "SignOutReadParams",
+    "raw": "{\"\\u0061\\u0063\\u0063\\u006f\\u0075\\u006e\\u0074\\u005f\\u0069\\u0064\":null,\"account_id\":\"synthetic\"}",
+    "valid": false
+  },
+  {
+    "name": "valid-SignOutProfileParams",
+    "type": "SignOutProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": true
+  },
+  {
+    "name": "missing-SignOutProfileParams-account_id",
+    "type": "SignOutProfileParams",
+    "raw": "{\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutProfileParams-account_id",
+    "type": "SignOutProfileParams",
+    "raw": "{\"account_id\":null,\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutProfileParams-review",
+    "type": "SignOutProfileParams",
+    "raw": "{\"account_id\":\"synthetic\"}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutProfileParams-review",
+    "type": "SignOutProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"review\":null}",
+    "valid": false
+  },
+  {
+    "name": "extra-SignOutProfileParams",
+    "type": "SignOutProfileParams",
+    "raw": "{\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "duplicate-SignOutProfileParams",
+    "type": "SignOutProfileParams",
+    "raw": "{\"account_id\":null,\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "escaped-duplicate-SignOutProfileParams",
+    "type": "SignOutProfileParams",
+    "raw": "{\"\\u0061\\u0063\\u0063\\u006f\\u0075\\u006e\\u0074\\u005f\\u0069\\u0064\":null,\"account_id\":\"synthetic\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "valid-SignOutPreviewResult",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": true
+  },
+  {
+    "name": "missing-SignOutPreviewResult-version",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutPreviewResult-version",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":null,\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutPreviewResult-can_sign_out",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutPreviewResult-can_sign_out",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"can_sign_out\":null,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutPreviewResult-self",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"can_sign_out\":true,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutPreviewResult-self",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"can_sign_out\":true,\"self\":null,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutPreviewResult-proof_id",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutPreviewResult-proof_id",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":null,\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutPreviewResult-read_id",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutPreviewResult-read_id",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":null}",
+    "valid": false
+  },
+  {
+    "name": "extra-SignOutPreviewResult",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "duplicate-SignOutPreviewResult",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":null,\"version\":1,\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "escaped-duplicate-SignOutPreviewResult",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"\\u0076\\u0065\\u0072\\u0073\\u0069\\u006f\\u006e\":null,\"version\":1,\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "valid-SignOutCapabilityParams",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"review_profile\":1,\"scope\":\"current_authorization\",\"local_suspend\":\"disable_cleanup_on_ack\",\"future_auth_token\":\"discard\"}",
+    "valid": true
+  },
+  {
+    "name": "missing-SignOutCapabilityParams-review_profile",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"scope\":\"current_authorization\",\"local_suspend\":\"disable_cleanup_on_ack\",\"future_auth_token\":\"discard\"}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutCapabilityParams-review_profile",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"review_profile\":null,\"scope\":\"current_authorization\",\"local_suspend\":\"disable_cleanup_on_ack\",\"future_auth_token\":\"discard\"}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutCapabilityParams-scope",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"review_profile\":1,\"local_suspend\":\"disable_cleanup_on_ack\",\"future_auth_token\":\"discard\"}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutCapabilityParams-scope",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"review_profile\":1,\"scope\":null,\"local_suspend\":\"disable_cleanup_on_ack\",\"future_auth_token\":\"discard\"}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutCapabilityParams-local_suspend",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"review_profile\":1,\"scope\":\"current_authorization\",\"future_auth_token\":\"discard\"}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutCapabilityParams-local_suspend",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"review_profile\":1,\"scope\":\"current_authorization\",\"local_suspend\":null,\"future_auth_token\":\"discard\"}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutCapabilityParams-future_auth_token",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"review_profile\":1,\"scope\":\"current_authorization\",\"local_suspend\":\"disable_cleanup_on_ack\"}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutCapabilityParams-future_auth_token",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"review_profile\":1,\"scope\":\"current_authorization\",\"local_suspend\":\"disable_cleanup_on_ack\",\"future_auth_token\":null}",
+    "valid": false
+  },
+  {
+    "name": "extra-SignOutCapabilityParams",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"review_profile\":1,\"scope\":\"current_authorization\",\"local_suspend\":\"disable_cleanup_on_ack\",\"future_auth_token\":\"discard\",\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "duplicate-SignOutCapabilityParams",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"review_profile\":null,\"review_profile\":1,\"scope\":\"current_authorization\",\"local_suspend\":\"disable_cleanup_on_ack\",\"future_auth_token\":\"discard\"}",
+    "valid": false
+  },
+  {
+    "name": "escaped-duplicate-SignOutCapabilityParams",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"\\u0072\\u0065\\u0076\\u0069\\u0065\\u0077\\u005f\\u0070\\u0072\\u006f\\u0066\\u0069\\u006c\\u0065\":null,\"review_profile\":1,\"scope\":\"current_authorization\",\"local_suspend\":\"disable_cleanup_on_ack\",\"future_auth_token\":\"discard\"}",
+    "valid": false
+  },
+  {
+    "name": "valid-SignOutProfileResult",
+    "type": "SignOutProfileResult",
+    "raw": "{\"sign_out\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": true
+  },
+  {
+    "name": "missing-SignOutProfileResult-sign_out",
+    "type": "SignOutProfileResult",
+    "raw": "{}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutProfileResult-sign_out",
+    "type": "SignOutProfileResult",
+    "raw": "{\"sign_out\":null}",
+    "valid": false
+  },
+  {
+    "name": "extra-SignOutProfileResult",
+    "type": "SignOutProfileResult",
+    "raw": "{\"sign_out\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "duplicate-SignOutProfileResult",
+    "type": "SignOutProfileResult",
+    "raw": "{\"sign_out\":null,\"sign_out\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "escaped-duplicate-SignOutProfileResult",
+    "type": "SignOutProfileResult",
+    "raw": "{\"\\u0073\\u0069\\u0067\\u006e\\u005f\\u006f\\u0075\\u0074\":null,\"sign_out\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}",
+    "valid": false
+  },
+  {
+    "name": "valid-SignOutSecretsDeleteParams",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":\"synthetic\",\"key\":\"api_hash\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}}",
+    "valid": true
+  },
+  {
+    "name": "missing-SignOutSecretsDeleteParams-account_id",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"key\":\"api_hash\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutSecretsDeleteParams-account_id",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":null,\"key\":\"api_hash\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutSecretsDeleteParams-key",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":\"synthetic\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutSecretsDeleteParams-key",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":\"synthetic\",\"key\":null,\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}}",
+    "valid": false
+  },
+  {
+    "name": "missing-SignOutSecretsDeleteParams-sign_out",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":\"synthetic\",\"key\":\"api_hash\"}",
+    "valid": false
+  },
+  {
+    "name": "null-SignOutSecretsDeleteParams-sign_out",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":\"synthetic\",\"key\":\"api_hash\",\"sign_out\":null}",
+    "valid": false
+  },
+  {
+    "name": "extra-SignOutSecretsDeleteParams",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":\"synthetic\",\"key\":\"api_hash\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42},\"extra\":null}",
+    "valid": false
+  },
+  {
+    "name": "duplicate-SignOutSecretsDeleteParams",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":null,\"account_id\":\"synthetic\",\"key\":\"api_hash\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}}",
+    "valid": false
+  },
+  {
+    "name": "escaped-duplicate-SignOutSecretsDeleteParams",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"\\u0061\\u0063\\u0063\\u006f\\u0075\\u006e\\u0074\\u005f\\u0069\\u0064\":null,\"account_id\":\"synthetic\",\"key\":\"api_hash\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutReview-read_id-0",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":false}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutReview-read_id-1",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":true}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutReview-read_id-2",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":0}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutReview-read_id-3",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":-1}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutReview-read_id-4",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41.0}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutReview-read_id-5",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":\"41\"}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutReview-read_id-6",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":9223372036854775808}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutReview-0",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutReview-1",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutReview-2",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutReview-3",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutReview-4",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":\"gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutReview-5",
+    "type": "SignOutReview",
+    "raw": "{\"proof_id\":17,\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutAck-read_id-0",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":false}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutAck-read_id-1",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":true}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutAck-read_id-2",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":0}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutAck-read_id-3",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":-1}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutAck-read_id-4",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41.0}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutAck-read_id-5",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":\"41\"}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutAck-read_id-6",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":9223372036854775808}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutAck-0",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutAck-1",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutAck-2",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutAck-3",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutAck-4",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":\"gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutAck-5",
+    "type": "SignOutAck",
+    "raw": "{\"version\":1,\"proof_id\":17,\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutCleanup-read_id-0",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":false,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutCleanup-read_id-1",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":true,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutCleanup-read_id-2",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":0,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutCleanup-read_id-3",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":-1,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutCleanup-read_id-4",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41.0,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutCleanup-read_id-5",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":\"41\",\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutCleanup-read_id-6",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":9223372036854775808,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutCleanup-final_id-0",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":false}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutCleanup-final_id-1",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":true}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutCleanup-final_id-2",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":0}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutCleanup-final_id-3",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":-1}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutCleanup-final_id-4",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":41.0}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutCleanup-final_id-5",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":\"41\"}",
+    "valid": false
+  },
+  {
+    "name": "badid-SignOutCleanup-final_id-6",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":9223372036854775808}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutCleanup-0",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"\",\"read_id\":41,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutCleanup-1",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutCleanup-2",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutCleanup-3",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"read_id\":41,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutCleanup-4",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":\"gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg\",\"read_id\":41,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "badproof-SignOutCleanup-5",
+    "type": "SignOutCleanup",
+    "raw": "{\"proof_id\":17,\"read_id\":41,\"final_id\":42}",
+    "valid": false
+  },
+  {
+    "name": "bad-human-0",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":false,\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-human-1",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":true,\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-human-2",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":7,\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-human-3",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"0\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-human-4",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"07\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-human-5",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"-7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-human-6",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"9223372036854775808\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-human-7",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"\\u0667\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-human-8",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"+7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-human-9",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\" 7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-label-0",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"7\",\"display_name\":\"\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-label-1",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"7\",\"display_name\":\" \"}",
+    "valid": false
+  },
+  {
+    "name": "bad-label-2",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"7\",\"display_name\":\"line\\n\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-label-3",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"7\",\"display_name\":\"\\u202e\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-label-4",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"7\",\"display_name\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-label-5",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"7\",\"display_name\":\"\\ud800\"}",
+    "valid": false
+  },
+  {
+    "name": "max-human",
+    "type": "SignOutSelf",
+    "raw": "{\"user_id\":\"9223372036854775807\",\"display_name\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+    "valid": true
+  },
+  {
+    "name": "unsupported-required-null",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"can_sign_out\":false,\"self\":null,\"proof_id\":null,\"read_id\":null}",
+    "valid": true
+  },
+  {
+    "name": "bad-preview-version-0",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":0,\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "bad-preview-version-1",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":2,\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "bad-preview-version-2",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":true,\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "bad-preview-version-3",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":false,\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "bad-preview-version-4",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1.0,\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "bad-preview-version-5",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":\"1\",\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "bad-preview-version-6",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":null,\"can_sign_out\":true,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "bad-preview-can_sign_out-0",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"can_sign_out\":0,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "bad-preview-can_sign_out-1",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"can_sign_out\":2,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "bad-preview-can_sign_out-4",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"can_sign_out\":1.0,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "bad-preview-can_sign_out-5",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"can_sign_out\":\"1\",\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "bad-preview-can_sign_out-6",
+    "type": "SignOutPreviewResult",
+    "raw": "{\"version\":1,\"can_sign_out\":null,\"self\":{\"user_id\":\"7\",\"display_name\":\"Synthetic <human> & \\ud83d\\ude00\"},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}",
+    "valid": false
+  },
+  {
+    "name": "bad-cap-review_profile",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"review_profile\":true,\"scope\":\"current_authorization\",\"local_suspend\":\"disable_cleanup_on_ack\",\"future_auth_token\":\"discard\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-cap-scope",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"review_profile\":1,\"scope\":\"other\",\"local_suspend\":\"disable_cleanup_on_ack\",\"future_auth_token\":\"discard\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-cap-local_suspend",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"review_profile\":1,\"scope\":\"current_authorization\",\"local_suspend\":\"other\",\"future_auth_token\":\"discard\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-cap-future_auth_token",
+    "type": "SignOutCapabilityParams",
+    "raw": "{\"review_profile\":1,\"scope\":\"current_authorization\",\"local_suspend\":\"disable_cleanup_on_ack\",\"future_auth_token\":\"other\"}",
+    "valid": false
+  },
+  {
+    "name": "forbidden-cleanup-namespace",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":\"synthetic\",\"key\":\"api_hash\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42},\"namespace\":\"forbidden\"}",
+    "valid": false
+  },
+  {
+    "name": "forbidden-cleanup-path",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":\"synthetic\",\"key\":\"api_hash\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42},\"path\":\"forbidden\"}",
+    "valid": false
+  },
+  {
+    "name": "forbidden-cleanup-value",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":\"synthetic\",\"key\":\"api_hash\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42},\"value\":\"forbidden\"}",
+    "valid": false
+  },
+  {
+    "name": "bad-cleanup-key-settings/api_hash",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":\"synthetic\",\"key\":\"settings/api_hash\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}}",
+    "valid": false
+  },
+  {
+    "name": "bad-cleanup-key-api_id",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":\"synthetic\",\"key\":\"api_id\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}}",
+    "valid": false
+  },
+  {
+    "name": "bad-cleanup-key-unknown",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":\"synthetic\",\"key\":\"unknown\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}}",
+    "valid": false
+  },
+  {
+    "name": "bad-cleanup-key-",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":\"synthetic\",\"key\":\"\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}}",
+    "valid": false
+  },
+  {
+    "name": "valid-cleanup-proxy_username",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":\"synthetic\",\"key\":\"proxy_username\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}}",
+    "valid": true
+  },
+  {
+    "name": "valid-cleanup-proxy_password",
+    "type": "SignOutSecretsDeleteParams",
+    "raw": "{\"account_id\":\"synthetic\",\"key\":\"proxy_password\",\"sign_out\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"final_id\":42}}",
+    "valid": true
+  }
+]

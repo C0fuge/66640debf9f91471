@@ -262,6 +262,8 @@ async def perform(guard, pool, owned, p):
 
 async def invoke(plugin, account, client, p, method="folders.list"):
     # Direct/manual admissions fence original rule authority before validation.
+    from . import sign_out
+    sign_out.handler_admission(plugin,account,method if "method" in locals() else "native.direct")
     from . import folder_rules, pinned_order
     folder_rules.handler_admission(plugin,account,method)
     pinned_order.handler_admission(plugin,account,method)

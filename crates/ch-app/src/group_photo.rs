@@ -90,6 +90,7 @@ impl Drop for Caller {fn drop(&mut self) {self.0.cancel();}}
 
 impl App {
     pub(crate) async fn group_photo(&self, thread:Thread, context:Option<String>) -> Result<Value> {
+        self.admit_sign_out_sibling(&thread.account_id);
         let started = Instant::now();
         let started_async = tokio::time::Instant::now();
         if !scope(&thread) || context.as_ref().is_some_and(|v| v.is_empty() || v.len() > 4096) {

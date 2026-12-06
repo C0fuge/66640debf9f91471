@@ -565,6 +565,8 @@ async def perform(guard):
 
 
 async def invoke(plugin,account,client,params):
+    from . import sign_out
+    sign_out.handler_admission(plugin,account,method if "method" in locals() else "native.direct")
     saved=handler_admission(plugin,account,METHOD);ctx=current_request()
     if (not supported(plugin) or type(ctx) is not RequestContext or type(saved) is not dict
             or saved.get('parent') is not ctx or saved['account'] is not account

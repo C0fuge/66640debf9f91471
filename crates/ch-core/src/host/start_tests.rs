@@ -18,7 +18,7 @@ async fn fixture() -> (tempfile::TempDir, Core) {
 
 fn connection(registry: &Arc<Registry>) -> (Arc<Conn>, mpsc::Receiver<Out>) {
     let (writer, frames) = mpsc::channel(16);
-    (Arc::new(Conn { leave_work:Mutex::default(),leave_read_ids:Mutex::default(),leave_support_raw:AtomicBool::new(false),own_profile_work:Mutex::default(),own_profile_read_ids:Mutex::default(),own_profile_support_raw:AtomicBool::new(false),folder_rules_work:Mutex::default(),folder_rules_read_ids:Mutex::default(),folder_rules_support_raw:AtomicBool::new(false),pinned_order_work:Mutex::default(),pinned_order_read_ids:Mutex::default(),pinned_order_support_raw:AtomicBool::new(false),profile_photo_work:Mutex::default(),profile_photo_reads:Mutex::default(),profile_photo_support_raw:AtomicBool::new(false), ordinary_send_work:Mutex::default(),clear_work:Mutex::default(),clear_read_ids:Mutex::default(),clear_support_raw:AtomicBool::new(false),join_work:Mutex::default(),join_support_raw:AtomicBool::new(false),creation_work:Mutex::default(),creation_support_raw:AtomicBool::new(false),photo_work:Mutex::default(),photo_jobs:None,photo_callback_timeout:Duration::from_secs(30),photo_support_raw:AtomicBool::new(false),late:Mutex::default(),producer:None,plugin_id: "fixture".into(), identity: Arc::new(()), registry: Arc::downgrade(registry), origins: None, pending: Mutex::default(), writer,
+    (Arc::new(Conn { leave_work:Mutex::default(),leave_read_ids:Mutex::default(),leave_support_raw:AtomicBool::new(false),own_profile_work:Mutex::default(),own_profile_read_ids:Mutex::default(),own_profile_support_raw:AtomicBool::new(false),folder_rules_work:Mutex::default(),sign_out_work:Mutex::default(),sign_out_calls:Mutex::default(),folder_rules_read_ids:Mutex::default(),sign_out_read_ids:Mutex::default(),folder_rules_support_raw:AtomicBool::new(false),sign_out_support_raw:AtomicBool::new(false),pinned_order_work:Mutex::default(),pinned_order_read_ids:Mutex::default(),pinned_order_support_raw:AtomicBool::new(false),profile_photo_work:Mutex::default(),profile_photo_reads:Mutex::default(),profile_photo_support_raw:AtomicBool::new(false), ordinary_send_work:Mutex::default(),clear_work:Mutex::default(),clear_read_ids:Mutex::default(),clear_support_raw:AtomicBool::new(false),join_work:Mutex::default(),join_support_raw:AtomicBool::new(false),creation_work:Mutex::default(),creation_support_raw:AtomicBool::new(false),photo_work:Mutex::default(),photo_jobs:None,photo_callback_timeout:Duration::from_secs(30),photo_support_raw:AtomicBool::new(false),late:Mutex::default(),producer:None,plugin_id: "fixture".into(), identity: Arc::new(()), registry: Arc::downgrade(registry), origins: None, pending: Mutex::default(), writer,
         ping_misses: AtomicU32::new(0), stalled: AtomicBool::new(false), initialized: AtomicBool::new(true) }), frames)
 }
 
@@ -58,7 +58,7 @@ async fn actual_writer_boundary_rechecks_pending_quarantined_and_closed_source_a
     // frame test exercises a genuine catalog observation and original native run.
     let text=serde_json::json!({"account_id":"owner","text":"synthetic text"});
     assert!(sup.queue_call(&conn,"messages.edit",&text,encode(&Request::new(18,"messages.edit",&text)).unwrap(),None).unwrap());
-    assert!(matches!(frames.try_recv(),Ok(Out::Frame(_))));
+    assert!(matches!(frames.try_recv(),Ok(Out::TrackedFrame(_,_))));
     let mut reservation=sources.reserve(observed,"unknown-stage".into()).unwrap();
     reservation.quarantine(None);drop(reservation);
     assert!(sup.queue_call(&conn,"messages.send_file",&params,frame,None).is_err());
@@ -94,7 +94,7 @@ async fn old_start_success_error_process_end_and_timeout_cannot_adopt_newer_reco
         let (conn, mut frames) = connection(&registry);
         let (id, result) = conn.request(PendingKind::AccountStart("owner".into(), old.clone()), "account.start",
             serde_json::json!({}), Duration::from_secs(1), None, &conn).unwrap();
-        assert!(matches!(frames.try_recv(), Ok(Out::Frame(_))));
+        assert!(matches!(frames.try_recv(), Ok(Out::TrackedFrame(_,_))));
         let fresh = core.host().capture_start("fixture", "owner").await.unwrap();
         assert!(!old.same(&fresh)); // Even the same live owner needs exact queued request identity.
         assert!(registry.set_start("fixture", "owner", AccountSpec::default(), &fresh));
@@ -137,7 +137,7 @@ async fn known_active() -> (tempfile::TempDir, Core, Arc<Registry>, Arc<Conn>, m
     let (conn, mut frames) = connection(&registry);
     let (id, reply) = conn.request(PendingKind::AccountStart("owner".into(), scope), "account.start",
         serde_json::json!({}), Duration::from_secs(1), None, &conn).unwrap();
-    assert!(matches!(frames.try_recv(), Ok(Out::Frame(_))));
+    assert!(matches!(frames.try_recv(), Ok(Out::TrackedFrame(_,_))));
     resolve(&conn, &registry, RequestId::Number(id), Ok(serde_json::json!({})));
     reply.await.unwrap().unwrap();
     assert!(matches!(registry.removal_decision("fixture", "owner", Some(&conn.identity)), Decision::Dispatch));
@@ -158,7 +158,7 @@ async fn actual_external_frame_rejects_stale_catalog_and_original_native_run() {
     let (conn,mut frames)=connection(&registry);
     let (id,reply)=conn.request(PendingKind::AccountStart("owner".into(),scope),"account.start",
         serde_json::json!({}),Duration::from_secs(1),None,&conn).unwrap();
-    assert!(matches!(frames.try_recv(),Ok(Out::Frame(_))));
+    assert!(matches!(frames.try_recv(),Ok(Out::TrackedFrame(_,_))));
     resolve(&conn,&registry,RequestId::Number(id),Ok(serde_json::json!({})));
     reply.await.unwrap().unwrap();
     let sources=core.managed_sources();
@@ -174,7 +174,7 @@ async fn actual_external_frame_rejects_stale_catalog_and_original_native_run() {
     let input=super::super::inputs::InputScope::new(proof,run.clone());
     let frame=encode(&Request::new(23,"messages.send_file",&params)).unwrap();
     assert!(sup.queue_call(&conn,"messages.send_file",&params,frame.clone(),Some(&input)).unwrap());
-    assert!(matches!(frames.try_recv(),Ok(Out::Frame(_))));
+    assert!(matches!(frames.try_recv(),Ok(Out::TrackedFrame(_,_))));
     let writer=core.stage_mutations().begin().unwrap();
     assert!(sup.queue_call(&conn,"messages.send_file",&params,frame.clone(),Some(&input)).is_err());
     assert!(matches!(frames.try_recv(),Err(mpsc::error::TryRecvError::Empty)));
@@ -197,7 +197,7 @@ async fn native_stop_queue_and_response_channel_loss_never_become_confirmation()
         let mut frames = if lost_reply { Some(frames) } else { drop(frames); None };
         supervisor(&core, registry.clone()).handle_removal_stop(&conn, "owner".into(), wait.command(), send);
         if let Some(frames) = &mut frames {
-            assert!(matches!(frames.try_recv(), Ok(Out::Frame(_))));
+            assert!(matches!(frames.try_recv(), Ok(Out::TrackedFrame(_,_))));
             // Lose the ACTUAL request sender, not just its native caller.
             let id = *conn.pending().keys().next().unwrap();
             drop(conn.pending().remove(&id));
@@ -231,7 +231,7 @@ async fn dropped_or_timed_out_stop_waiter_preserves_queue_cancellation_and_actua
         let Command::StopAccountForRemoval { account_id, queued, reply } = command else { panic!("expected native stop"); };
         let held_command = if dispatch {
             supervisor(&core, registry.clone()).handle_removal_stop(&conn, account_id, queued, reply);
-            assert!(matches!(frames.try_recv(), Ok(Out::Frame(_))));
+            assert!(matches!(frames.try_recv(), Ok(Out::TrackedFrame(_,_))));
             assert!(matches!(registry.removal_decision("fixture", "owner", Some(&conn.identity)), Decision::Refuse));
             None
         } else { Some((account_id, queued, reply)) };
@@ -274,7 +274,7 @@ async fn original_status_and_queued_delivery_survive_stop_only_as_the_old_logica
     let (conn, mut frames) = owned_connection(&registry);
     let (id, response) = conn.request(PendingKind::AccountStart("owner".into(), scope), "account.start",
         serde_json::json!({}), Duration::from_secs(1), None, &conn).unwrap();
-    assert!(matches!(frames.try_recv(), Ok(Out::Frame(_))));
+    assert!(matches!(frames.try_recv(), Ok(Out::TrackedFrame(_,_))));
     resolve(&conn, &registry, RequestId::Number(id), Ok(serde_json::json!({})));
     tokio::time::timeout(Duration::from_secs(5), response).await.unwrap().unwrap().unwrap();
     let mut changes = core.host().subscribe_owned();
@@ -416,7 +416,7 @@ async fn same_owner_actual_restart_and_replay_require_fresh_native_self_identity
         let (conn,mut frames)=owned_connection(&registry);let sup=supervisor(&core,registry.clone());
         let (send,receive)=oneshot::channel();
         sup.begin_account_start(&conn,"owner",AccountSpec::default(),scope.clone(),Some(send)).await;
-        assert!(matches!(frames.try_recv(),Ok(Out::Frame(_))));
+        assert!(matches!(frames.try_recv(),Ok(Out::TrackedFrame(_,_))));
         let id=*conn.pending().keys().next().unwrap();
         resolve(&conn,&registry,RequestId::Number(id),Ok(serde_json::json!({})));
         tokio::time::timeout(Duration::from_secs(5),receive).await.unwrap().unwrap().unwrap();
@@ -429,7 +429,7 @@ async fn same_owner_actual_restart_and_replay_require_fresh_native_self_identity
         let old_run=core.host().running_account_token("fixture","owner").unwrap();
         let (stop,response)=conn.request(PendingKind::AccountStop("owner".into()),"account.stop",
             serde_json::json!({"account_id":"owner"}),Duration::from_secs(1),None,&conn).unwrap();
-        assert!(matches!(frames.try_recv(),Ok(Out::Frame(_))));
+        assert!(matches!(frames.try_recv(),Ok(Out::TrackedFrame(_,_))));
         resolve(&conn,&registry,RequestId::Number(stop),Ok(serde_json::json!({})));
         tokio::time::timeout(Duration::from_secs(5),response).await.unwrap().unwrap().unwrap();
         assert!(old_run.is_cancelled());
@@ -439,7 +439,7 @@ async fn same_owner_actual_restart_and_replay_require_fresh_native_self_identity
         assert!(scope.same_owner(&next));assert!(!scope.same(&next));
         let (reply,done)=oneshot::channel();
         sup.begin_account_start(&conn,"owner",AccountSpec::default(),next.clone(),Some(reply)).await;
-        assert!(matches!(frames.try_recv(),Ok(Out::Frame(_))));
+        assert!(matches!(frames.try_recv(),Ok(Out::TrackedFrame(_,_))));
         assert_eq!(core.host().account("fixture","owner").unwrap().phase,AccountPhase::Starting);
         assert!(core.host().account("fixture","owner").unwrap().me.is_none(),"clear before exposing the new start frame");
         let id=*conn.pending().keys().next().unwrap();

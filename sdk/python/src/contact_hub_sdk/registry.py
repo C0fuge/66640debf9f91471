@@ -8,7 +8,7 @@ from typing import Any
 
 from . import types as T
 
-API_VERSION = '1.15.0'
+API_VERSION = '1.16.0'
 CANCEL_METHOD = '$/cancelRequest'
 #: Timeout for requests without their own, both directions (spec 4.6, 12).
 DEFAULT_TIMEOUT_SECONDS = 60
@@ -176,6 +176,7 @@ METHODS: dict[str, MethodInfo] = {
     'sessions.terminate': MethodInfo('sessions.terminate', 'core_to_plugin', 'sessions', 60, False, T.SessionsTerminateParams, T.SessionsTerminateResult, 'contacts.json', ()),
     'ghost.apply': MethodInfo('ghost.apply', 'core_to_plugin', 'ghost_mode', 60, False, T.GhostApplyParams, T.GhostApplyResult, 'contacts.json', ()),
     'account.sign_out': MethodInfo('account.sign_out', 'core_to_plugin', 'sign_out', 60, False, T.AccountSignOutParams, T.AccountSignOutResult, 'contacts.json', ()),
+    'account.preview_sign_out': MethodInfo('account.preview_sign_out', 'core_to_plugin', 'sign_out.preview', 60, False, T.AccountPreviewSignOutParams, T.AccountPreviewSignOutResult, 'contacts.json', ()),
     'stickers.recent': MethodInfo('stickers.recent', 'core_to_plugin', 'stickers', 60, False, T.StickersRecentParams, T.StickersRecentResult, 'stickers.json', ()),
     'stickers.favorites': MethodInfo('stickers.favorites', 'core_to_plugin', 'stickers.favorites', 60, False, T.StickersFavoritesParams, T.StickersFavoritesResult, 'stickers.json', ()),
     'stickers.packs': MethodInfo('stickers.packs', 'core_to_plugin', 'stickers', 60, False, T.StickersPacksParams, T.StickersPacksResult, 'stickers.json', ()),

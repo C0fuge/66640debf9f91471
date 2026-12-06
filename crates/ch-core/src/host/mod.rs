@@ -24,6 +24,12 @@ mod start_scope;
 mod directories;
 pub mod settings;
 mod sink;
+mod runtime_secrets;
+#[cfg(target_os="linux")]
+pub(crate) mod sign_out_fence;
+#[doc(hidden)]
+pub use runtime_secrets::{OriginalRuntimeBundle,OriginalRuntimeDelete};
+pub(crate) use runtime_secrets::{OriginalRuntimeSecrets,RuntimeEpochs};
 #[cfg(target_os = "linux")]
 mod owned;
 #[cfg(target_os = "linux")]
@@ -72,3 +78,6 @@ pub use sink::{EventSink, MemorySecretStore, NullSink, SecretStore};
 pub use state::{
     AccountInfo, AccountPhase, AccountSpec, PluginInfo, PluginSnapshot, PluginState, StateChange,
 };
+
+#[cfg(target_os="linux")]
+pub use supervisor::sign_out::{SignOutOrigin,SignOutRead,SignOutReview,SignOutUpdate,SignOutAck,SignOutWorkOwner};

@@ -4,7 +4,7 @@ import copy
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method, current_request
 from contact_hub_sdk import types as dto
 
-from . import chat_leave, chat_leave_boundary, pinned_order, pinned_order_boundary, folder_rules, folder_rules_boundary
+from . import sign_out, sign_out_boundary, sign_out_session, chat_leave, chat_leave_boundary, pinned_order, pinned_order_boundary, folder_rules, folder_rules_boundary
 from . import actions, activity, bot_replies, chat_flags, clear_history, clear_history_boundary, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, group_join, group_join_boundary, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, profile_photos, profile_photo_boundary, own_profile_update, own_profile_update_boundary, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
@@ -13,7 +13,7 @@ from .session import disconnect, make_client, options, platform_errors, session_
 
 
 class TelegramPlugin(Plugin):
-    api_version = "1.15.0"
+    api_version = "1.16.0"
     capabilities = {
         "chat.get": True, "chat.flags": True, "chat.pin": True, "chat.mark_unread": True, "chat.archive": True,
         "chat.mute": True, "auto_delete": True,
@@ -59,6 +59,7 @@ class TelegramPlugin(Plugin):
         chat_leave.initialize(self, params)
         pinned_order.initialize(self, params)
         folder_rules.initialize(self, params)
+        sign_out.initialize(self, params)
         # Effective per-instance gates, not a presentation-only override. Older
         # actual cores cannot enter native matching handlers through dispatch.
         self.capabilities = {key: value for key, value in self.capabilities.items()
@@ -83,6 +84,12 @@ class TelegramPlugin(Plugin):
             self._pinned_order_boundary = pinned_order_boundary.Boundary(self._conn,self)
         if self._conn is not None and not hasattr(self, '_folder_rules_boundary'):
             self._folder_rules_boundary = folder_rules_boundary.Boundary(self._conn,self)
+        if self._conn is not None and not hasattr(self,'_sign_out_boundary'):
+            self._sign_out_boundary=sign_out_boundary.Boundary(self._conn,self)
+        self.capabilities.pop('sign_out',None)
+        self.capabilities.pop('sign_out.preview',None)
+        if sign_out.supported(self,advertising=True):
+            self.capabilities.update({'sign_out':copy.deepcopy(sign_out.CAPABILITY),'sign_out.preview':True})
         self.capabilities.pop('chat.reorder_pinned',None)
         self.capabilities.pop('chat.reorder_pinned.preview',None)
         if pinned_order.supported(self,advertising=True):
@@ -134,6 +141,12 @@ class TelegramPlugin(Plugin):
             self.capabilities.update({'folders.rules':copy.deepcopy(folder_rules.CAPABILITY),'folders.rules.preview':True})
 
     async def _on_request(self, ctx):
+        if getattr(ctx,'_native_sign_out',None) is None and ctx.method != 'ping':
+            aid=ctx.raw_params.get('account_id') if type(ctx.raw_params) is dict else None
+            sign_out.revoke(self,aid if type(aid) is str and aid in self.accounts else None)
+            account=self.accounts.get(aid) if type(aid) is str else None
+            if account is not None and ctx.method not in ('account.stop','account.start'):
+                sign_out.ordinary_available(account)
         if ctx.method in chat_flags.AUTHORITY_METHODS | folder_rules.SIBLINGS or ctx.method.startswith(('group.','members.')):
             if getattr(ctx, '_native_folder_rules', None) is None:
                 aid = ctx.raw_params.get('account_id') if type(ctx.raw_params) is dict else None
@@ -191,6 +204,7 @@ class TelegramPlugin(Plugin):
         return await super()._on_request(ctx)
 
     async def on_account_start(self, account):
+        sign_out.invalidate(account)
         chat_flags.invalidate(account)
         topic_manage.invalidate(account)
         user_lists.invalidate(account)
@@ -224,21 +238,24 @@ class TelegramPlugin(Plugin):
             client = self.factory(path, *config)
             account.data.update(path=path.resolve(), client=client, signed_in=asyncio.Event(), sync_lock=asyncio.Lock(),
                                 sticker_catalog=stickers.Catalog())
+            account.data['sign_out_session_owner']=sign_out_session.bind(account,client,path)
             try:
                 sync.bind_updates(account, client)
             except BaseException:
                 await disconnect(client)
                 raise
         await account.status("connecting")
-        account.spawn(self._supervise(account))
+        account.data["sign_out_supervisor"]=account.spawn(self._supervise(account))
 
     async def _supervise(self, account):
         client = account.data["client"]
         live = False
         backoff = 1
         while True:
+            if account.data.get("sign_out_retiring") is not None:return
             # A response from before reconnect/auth recovery cannot attach to
             # the next authenticated connection, even with the same client.
+            sign_out.invalidate(account)
             chat_flags.invalidate(account)
             account.data.pop("profile_work", None)
             account.data.pop("media_pages", None)
@@ -305,10 +322,17 @@ class TelegramPlugin(Plugin):
                 stickers.catalog(account).me = me.id
                 await account.status("connected", me=contact(me))
                 live, backoff = True, 1
-                await client.disconnected
+                account.data["sign_out_supervisor_waiting"]=True
+                try:
+                    await client.disconnected
+                finally:
+                    account.data["sign_out_supervisor_waiting"]=False
+                if account.data.get("sign_out_retiring") is not None:return
                 raise rpc.NetworkError()
             except Exception as exc:
                 error = translated(exc)
+            if account.data.get("sign_out_retiring") is not None:return
+            sign_out.invalidate(account)
             chat_flags.invalidate(account)
             account.data.pop("media_pages", None)
             account.data.pop("member_pages", None)
@@ -352,6 +376,11 @@ class TelegramPlugin(Plugin):
             await account.status("connecting", reconnecting=live)
 
     async def on_account_stop(self, account):
+        retiring=account.data.get("sign_out_retiring")
+        sign_out.invalidate(account)
+        if retiring is not None and retiring.get("released"):
+            await sign_out.drain(account)
+            return
         chat_flags.invalidate(account)
         topic_manage.invalidate(account)
         user_lists.invalidate(account)
@@ -383,6 +412,7 @@ class TelegramPlugin(Plugin):
                 await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account), sticker_thumbs.drain(account), profile_photos.drain(account), own_profile_update.drain(account), chat_leave.drain(account), sticker_clips.drain(account), sticker_send.drain(account), sticker_packs.drain(account), sticker_manage.drain(account), scheduled.drain(account), chat_flags.drain(account))
 
     async def on_auth_begin(self, account, method):
+        sign_out.handler_admission(self,account,"auth.begin")
         if account.state == "connected":
             await account.auth.done()
             return
@@ -397,24 +427,38 @@ class TelegramPlugin(Plugin):
 
     @staticmethod
     def ready(account):
+        sign_out.ordinary_available(account)
         if account.state == "auth_required":
             raise rpc.AuthRequired()
         if account.state != "connected":
             raise rpc.Unavailable()
         return account.data["client"]
 
+    @method("account.preview_sign_out")
+    async def preview_sign_out(self,account,params):
+        sign_out.handler_admission(self,account,sign_out.READ)
+        return await sign_out.invoke(self,account,self.ready(account),params)
+
+    @method("account.sign_out")
+    async def sign_out_account(self,account,params):
+        sign_out.handler_admission(self,account,sign_out.METHOD)
+        return await sign_out.invoke(self,account,self.ready(account),params,final=True)
+
     @method('folders.preview_rules')
     async def preview_folder_rules(self,account,params):
+        sign_out.handler_admission(self,account,'folders.preview_rules')
         folder_rules.handler_admission(self,account,folder_rules.READ)
         return await folder_rules.invoke(self,account,self.ready(account),params)
 
     @method('folders.set_rules')
     async def set_folder_rules(self,account,params):
+        sign_out.handler_admission(self,account,'folders.set_rules')
         folder_rules.handler_admission(self,account,folder_rules.METHOD)
         return await folder_rules.invoke(self,account,self.ready(account),params,final=True)
 
     @method("folders.list")
     async def folder_list(self, account, params):
+        sign_out.handler_admission(self,account,'folders.list')
         folder_rules.handler_admission(self, account, "folders.list")
         if not folders.version_supported(self):
             raise rpc.NotSupported("Folder matching requires API 1.3.", capability="folders")
@@ -422,40 +466,48 @@ class TelegramPlugin(Plugin):
 
     @method("folders.create")
     async def folder_create(self, account, params):
+        sign_out.handler_admission(self,account,'folders.create')
         folder_rules.handler_admission(self, account, "folders.create")
         return await folders.invoke(self, account, self.ready(account), params, "folders.create")
 
     @method("folders.rename")
     async def folder_rename(self, account, params):
+        sign_out.handler_admission(self,account,'folders.rename')
         folder_rules.handler_admission(self, account, "folders.rename")
         return await folders.invoke(self, account, self.ready(account), params, "folders.rename")
 
     @method("folders.delete")
     async def folder_delete(self, account, params):
+        sign_out.handler_admission(self,account,'folders.delete')
         folder_rules.handler_admission(self, account, "folders.delete")
         return await folders.invoke(self, account, self.ready(account), params, "folders.delete")
 
     @method("folders.set_chats")
     async def folder_set_chats(self, account, params):
+        sign_out.handler_admission(self,account,'folders.set_chats')
         folder_rules.handler_admission(self, account, "folders.set_chats")
         return await folders.invoke(self, account, self.ready(account), params, "folders.set_chats")
 
     @method("stickers.recent")
     async def sticker_recent(self, account, params):
+        sign_out.handler_admission(self,account,'stickers.recent')
         sticker_writes.readable(self, account)
         with platform_errors():
             return await stickers.recent(account, self.ready(account), params)
 
     @method("stickers.favorites")
     async def sticker_favorites(self, account, params):
+        sign_out.handler_admission(self,account,'stickers.favorites')
         return await sticker_favorites.invoke(self, account, self.ready(account), params, "stickers.favorites")
 
     @method("stickers.set_favorite")
     async def sticker_set_favorite(self, account, params):
+        sign_out.handler_admission(self,account,'stickers.set_favorite')
         return await sticker_favorites.invoke(self, account, self.ready(account), params, "stickers.set_favorite")
 
     @method("contacts.info")
     async def contact_info(self, account, params):
+        sign_out.handler_admission(self,account,'contacts.info')
         folder_rules.handler_admission(self, account, 'contacts.info')
         pinned_order.handler_admission(self, account, 'contacts.info')
         chat_leave.handler_admission(self,account,'contacts.info')
@@ -465,6 +517,7 @@ class TelegramPlugin(Plugin):
 
     @method("profile.get")
     async def own_profile(self, account, params):
+        sign_out.handler_admission(self,account,'profile.get')
         folder_rules.handler_admission(self, account, 'profile.get')
         pinned_order.handler_admission(self, account, 'profile.get')
         chat_leave.handler_admission(self,account,'profile.get')
@@ -476,6 +529,7 @@ class TelegramPlugin(Plugin):
 
     @method("profile.update")
     async def update_own_profile(self, account, params):
+        sign_out.handler_admission(self,account,'profile.update')
         folder_rules.handler_admission(self, account, 'profile.update')
         pinned_order.handler_admission(self, account, 'profile.update')
         chat_leave.handler_admission(self,account,'profile.update')
@@ -483,28 +537,34 @@ class TelegramPlugin(Plugin):
 
     @method("stickers.packs")
     async def sticker_packs(self, account, params):
+        sign_out.handler_admission(self,account,'stickers.packs')
         with platform_errors():
             return await sticker_packs.invoke(self, account, self.ready(account), params, "stickers.packs")
 
     @method("stickers.pack")
     async def sticker_pack(self, account, params):
+        sign_out.handler_admission(self,account,'stickers.pack')
         with platform_errors():
             return await sticker_packs.invoke(self, account, self.ready(account), params, "stickers.pack")
 
     @method("stickers.install")
     async def sticker_install(self, account, params):
+        sign_out.handler_admission(self,account,'stickers.install')
         return await sticker_manage.invoke(self, account, self.ready(account), params)
 
     @method("stickers.search")
     async def sticker_search(self, account, params):
+        sign_out.handler_admission(self,account,'stickers.search')
         return await sticker_packs.invoke(self, account, self.ready(account), params, "stickers.search")
 
     @method("stickers.send")
     async def sticker_send(self, account, params):
+        sign_out.handler_admission(self,account,'stickers.send')
         return await sticker_send.invoke(self, account, self.ready(account), params)
 
     @method("profile.photos")
     async def profile_photos(self, account, params):
+        sign_out.handler_admission(self,account,'profile.photos')
         folder_rules.handler_admission(self, account, 'profile.photos')
         pinned_order.handler_admission(self, account, 'profile.photos')
         chat_leave.handler_admission(self,account,'profile.photos')
@@ -512,14 +572,17 @@ class TelegramPlugin(Plugin):
 
     @method("stickers.thumb")
     async def sticker_thumb(self, account, params):
+        sign_out.handler_admission(self,account,'stickers.thumb')
         return await sticker_thumbs.invoke(self, account, self.ready(account), params)
 
     @method("stickers.clip")
     async def sticker_clip(self, account, params):
+        sign_out.handler_admission(self,account,'stickers.clip')
         return await sticker_clips.invoke(self, account, self.ready(account), params)
 
     @method("group.preview_join_by_link")
     async def preview_group_join(self, account, params):
+        sign_out.handler_admission(self,account,'group.preview_join_by_link')
         folder_rules.handler_admission(self, account, 'group.preview_join_by_link')
         pinned_order.handler_admission(self, account, 'group.preview_join_by_link')
         chat_leave.handler_admission(self,account,'group.preview_join_by_link')
@@ -528,6 +591,7 @@ class TelegramPlugin(Plugin):
 
     @method("group.join_by_link")
     async def join_group_by_link(self, account, params):
+        sign_out.handler_admission(self,account,'group.join_by_link')
         folder_rules.handler_admission(self, account, 'group.join_by_link')
         pinned_order.handler_admission(self, account, 'group.join_by_link')
         chat_leave.handler_admission(self,account,'group.join_by_link')
@@ -536,6 +600,7 @@ class TelegramPlugin(Plugin):
 
     @method("group.preview_create")
     async def group_preview_create(self, account, params):
+        sign_out.handler_admission(self,account,'group.preview_create')
         folder_rules.handler_admission(self, account, 'group.preview_create')
         pinned_order.handler_admission(self, account, 'group.preview_create')
         chat_leave.handler_admission(self,account,'group.preview_create')
@@ -544,6 +609,7 @@ class TelegramPlugin(Plugin):
 
     @method("group.create")
     async def group_create(self, account, params):
+        sign_out.handler_admission(self,account,'group.create')
         folder_rules.handler_admission(self, account, 'group.create')
         pinned_order.handler_admission(self, account, 'group.create')
         chat_leave.handler_admission(self,account,'group.create')
@@ -552,6 +618,7 @@ class TelegramPlugin(Plugin):
 
     @method("chats.leave")
     async def leave_chat(self,account,params):
+        sign_out.handler_admission(self,account,'chats.leave')
         folder_rules.handler_admission(self, account, 'chats.leave')
         pinned_order.handler_admission(self, account, 'chats.leave')
         chat_leave.handler_admission(self,account,'chats.leave')
@@ -559,6 +626,7 @@ class TelegramPlugin(Plugin):
 
     @method("chats.get")
     async def chats_get(self, account, params):
+        sign_out.handler_admission(self,account,'chats.get')
         folder_rules.handler_admission(self, account, 'chats.get')
         pinned_order.handler_admission(self, account, 'chats.get')
         chat_leave.handler_admission(self,account,'chats.get')
@@ -567,14 +635,17 @@ class TelegramPlugin(Plugin):
 
     @method('chats.preview_pinned_order')
     async def preview_pinned_order(self,account,params):
+        sign_out.handler_admission(self,account,'chats.preview_pinned_order')
         return await pinned_order.invoke(self,account,self.ready(account),params)
 
     @method('chats.reorder_pinned')
     async def reorder_pinned(self,account,params):
+        sign_out.handler_admission(self,account,'chats.reorder_pinned')
         return await pinned_order.invoke(self,account,self.ready(account),params,final=True)
 
     @method("chats.clear_history")
     async def clear_chat_history(self, account, params):
+        sign_out.handler_admission(self,account,'chats.clear_history')
         folder_rules.handler_admission(self, account, 'chats.clear_history')
         pinned_order.handler_admission(self, account, 'chats.clear_history')
         chat_leave.handler_admission(self,account,'chats.clear_history')
@@ -583,6 +654,7 @@ class TelegramPlugin(Plugin):
 
     @method("chats.set_flags")
     async def chats_set_flags(self, account, params):
+        sign_out.handler_admission(self,account,'chats.set_flags')
         folder_rules.handler_admission(self, account, 'chats.set_flags')
         pinned_order.handler_admission(self, account, 'chats.set_flags')
         chat_leave.handler_admission(self,account,'chats.set_flags')
@@ -591,6 +663,7 @@ class TelegramPlugin(Plugin):
 
     @method("chats.set_auto_delete")
     async def chats_set_auto_delete(self, account, params):
+        sign_out.handler_admission(self,account,'chats.set_auto_delete')
         folder_rules.handler_admission(self, account, 'chats.set_auto_delete')
         pinned_order.handler_admission(self, account, 'chats.set_auto_delete')
         chat_leave.handler_admission(self,account,'chats.set_auto_delete')
@@ -599,6 +672,7 @@ class TelegramPlugin(Plugin):
 
     @method("group.edit_title")
     async def group_edit_title(self, account, params):
+        sign_out.handler_admission(self,account,'group.edit_title')
         folder_rules.handler_admission(self, account, 'group.edit_title')
         pinned_order.handler_admission(self, account, 'group.edit_title')
         chat_leave.handler_admission(self,account,'group.edit_title')
@@ -607,6 +681,7 @@ class TelegramPlugin(Plugin):
 
     @method("group.edit_about")
     async def group_edit_about(self, account, params):
+        sign_out.handler_admission(self,account,'group.edit_about')
         folder_rules.handler_admission(self, account, 'group.edit_about')
         pinned_order.handler_admission(self, account, 'group.edit_about')
         chat_leave.handler_admission(self,account,'group.edit_about')
@@ -615,6 +690,7 @@ class TelegramPlugin(Plugin):
 
     @method("group.preview_photo")
     async def group_preview_photo(self, account, params):
+        sign_out.handler_admission(self,account,'group.preview_photo')
         folder_rules.handler_admission(self, account, 'group.preview_photo')
         pinned_order.handler_admission(self, account, 'group.preview_photo')
         chat_leave.handler_admission(self,account,'group.preview_photo')
@@ -623,6 +699,7 @@ class TelegramPlugin(Plugin):
 
     @method("group.edit_photo")
     async def group_edit_photo(self, account, params):
+        sign_out.handler_admission(self,account,'group.edit_photo')
         folder_rules.handler_admission(self, account, 'group.edit_photo')
         pinned_order.handler_admission(self, account, 'group.edit_photo')
         chat_leave.handler_admission(self,account,'group.edit_photo')
@@ -631,6 +708,7 @@ class TelegramPlugin(Plugin):
 
     @method("group.set_slow_mode")
     async def group_set_slow_mode(self, account, params):
+        sign_out.handler_admission(self,account,'group.set_slow_mode')
         folder_rules.handler_admission(self, account, 'group.set_slow_mode')
         pinned_order.handler_admission(self, account, 'group.set_slow_mode')
         chat_leave.handler_admission(self,account,'group.set_slow_mode')
@@ -639,6 +717,7 @@ class TelegramPlugin(Plugin):
 
     @method("group.set_permissions")
     async def group_set_permissions(self, account, params):
+        sign_out.handler_admission(self,account,'group.set_permissions')
         folder_rules.handler_admission(self, account, 'group.set_permissions')
         pinned_order.handler_admission(self, account, 'group.set_permissions')
         chat_leave.handler_admission(self,account,'group.set_permissions')
@@ -647,6 +726,7 @@ class TelegramPlugin(Plugin):
 
     @method("group.invite_link")
     async def group_invite_link(self, account, params):
+        sign_out.handler_admission(self,account,'group.invite_link')
         folder_rules.handler_admission(self, account, 'group.invite_link')
         pinned_order.handler_admission(self, account, 'group.invite_link')
         chat_leave.handler_admission(self,account,'group.invite_link')
@@ -655,6 +735,7 @@ class TelegramPlugin(Plugin):
 
     @method("chats.sync")
     async def chats_sync(self, account, params):
+        sign_out.handler_admission(self,account,'chats.sync')
         folder_rules.handler_admission(self, account, 'chats.sync')
         pinned_order.handler_admission(self, account, 'chats.sync')
         chat_leave.handler_admission(self,account,'chats.sync')
@@ -665,6 +746,7 @@ class TelegramPlugin(Plugin):
 
     @method("contacts.list")
     async def contacts_list(self, account, params):
+        sign_out.handler_admission(self,account,'contacts.list')
         folder_rules.handler_admission(self, account, 'contacts.list')
         pinned_order.handler_admission(self, account, 'contacts.list')
         chat_leave.handler_admission(self,account,'contacts.list')
@@ -673,6 +755,7 @@ class TelegramPlugin(Plugin):
 
     @method("messages.fetch_recent")
     async def fetch_recent(self, account, params):
+        sign_out.handler_admission(self,account,'messages.fetch_recent')
         with platform_errors():
             result = await history.recent(self.ready(account), params)
             polls.observe(account, result.messages)
@@ -680,6 +763,7 @@ class TelegramPlugin(Plugin):
 
     @method("history.around")
     async def around(self, account, params):
+        sign_out.handler_admission(self,account,'history.around')
         with platform_errors():
             result = await history.around(self.ready(account), params)
             polls.observe(account, result.messages)
@@ -687,6 +771,7 @@ class TelegramPlugin(Plugin):
 
     @method("history.fill_gap")
     async def gap(self, account, params):
+        sign_out.handler_admission(self,account,'history.fill_gap')
         with platform_errors():
             result = await history.fill_gap(self.ready(account), params)
             polls.observe(account, result.messages)
@@ -694,6 +779,7 @@ class TelegramPlugin(Plugin):
 
     @method("messages.send")
     async def send(self, account, params):
+        sign_out.handler_admission(self,account,'messages.send')
         with platform_errors():
             result = await send(self.ready(account), params)
             # Link the outbox echo even when the stdio response is lost after dispatch.
@@ -703,6 +789,7 @@ class TelegramPlugin(Plugin):
 
     @method("messages.get")
     async def get(self, account, params):
+        sign_out.handler_admission(self,account,'messages.get')
         async def hydrate(client, peer, raw):
             return await reactions.hydrate(client, peer, await polls.hydrate(client, peer, raw))
         with platform_errors():
@@ -712,16 +799,19 @@ class TelegramPlugin(Plugin):
 
     @method("messages.edit")
     async def edit(self, account, params):
+        sign_out.handler_admission(self,account,'messages.edit')
         with platform_errors():
             return await actions.edit(self.ready(account), params)
 
     @method("messages.delete")
     async def delete(self, account, params):
+        sign_out.handler_admission(self,account,'messages.delete')
         with platform_errors():
             await actions.delete(self.ready(account), params)
 
     @method("messages.forward")
     async def forward(self, account, params):
+        sign_out.handler_admission(self,account,'messages.forward')
         with platform_errors():
             result = await actions.forward(self.ready(account), params)
             polls.observe(account, result.messages)
@@ -729,113 +819,136 @@ class TelegramPlugin(Plugin):
 
     @method("messages.pin")
     async def pin(self, account, params):
+        sign_out.handler_admission(self,account,'messages.pin')
         with platform_errors():
             await actions.pin(self.ready(account), params)
 
     @method("messages.unpin")
     async def unpin(self, account, params):
+        sign_out.handler_admission(self,account,'messages.unpin')
         with platform_errors():
             await actions.unpin(self.ready(account), params)
 
     @method("read.send_receipt")
     async def read_receipt(self, account, params):
+        sign_out.handler_admission(self,account,'read.send_receipt')
         with platform_errors():
             await activity.read(self.ready(account), params)
 
     @method("typing.send")
     async def typing(self, account, params):
+        sign_out.handler_admission(self,account,'typing.send')
         with platform_errors():
             await activity.typing(self.ready(account), params)
 
     @method("scheduled.list")
     async def scheduled_list(self, account, params):
+        sign_out.handler_admission(self,account,'scheduled.list')
         return await scheduled.invoke(self, account, self.ready(account), params, "scheduled.list")
 
     @method("scheduled.edit")
     async def scheduled_edit(self, account, params):
+        sign_out.handler_admission(self,account,'scheduled.edit')
         return await scheduled.invoke(self, account, self.ready(account), params, "scheduled.edit")
 
     @method("scheduled.delete")
     async def scheduled_delete(self, account, params):
+        sign_out.handler_admission(self,account,'scheduled.delete')
         return await scheduled.invoke(self, account, self.ready(account), params, "scheduled.delete")
 
     @method("scheduled.send_now")
     async def scheduled_send_now(self, account, params):
+        sign_out.handler_admission(self,account,'scheduled.send_now')
         return await scheduled.invoke(self, account, self.ready(account), params, "scheduled.send_now")
 
     @method("drafts.save")
     async def draft(self, account, params):
+        sign_out.handler_admission(self,account,'drafts.save')
         with platform_errors():
             await activity.save_draft(self.ready(account), params)
 
     @method("media.download")
     async def download(self, account, params):
+        sign_out.handler_admission(self,account,'media.download')
         with platform_errors():
             return await downloads.download(account, self.ready(account), params)
 
     @method("avatars.download")
     async def avatar(self, account, params):
+        sign_out.handler_admission(self,account,'avatars.download')
         with platform_errors():
             return await downloads.avatar(account, self.ready(account), params)
 
     @method("messages.send_file")
     async def send_file(self, account, params):
+        sign_out.handler_admission(self,account,'messages.send_file')
         with platform_errors():
             return await uploads.send_file(account, self.ready(account), params)
 
     @method("messages.send_album")
     async def send_album(self, account, params):
+        sign_out.handler_admission(self,account,'messages.send_album')
         with platform_errors():
             return await uploads.send_album(account, self.ready(account), params)
 
     @method("polls.create")
     async def create_poll(self, account, params):
+        sign_out.handler_admission(self,account,'polls.create')
         with platform_errors():
             return await polls.create(account, self.ready(account), params)
 
     @method("polls.vote")
     async def vote_poll(self, account, params):
+        sign_out.handler_admission(self,account,'polls.vote')
         with platform_errors():
             return await polls.vote(account, self.ready(account), params)
 
     @method("polls.close")
     async def close_poll(self, account, params):
+        sign_out.handler_admission(self,account,'polls.close')
         with platform_errors():
             return await polls.close(account, self.ready(account), params)
 
     @method("reactions.available")
     async def available_reactions(self, account, params):
+        sign_out.handler_admission(self,account,'reactions.available')
         with platform_errors():
             return await reactions.available(self.ready(account), params)
 
     @method("reactions.set")
     async def set_reactions(self, account, params):
+        sign_out.handler_admission(self,account,'reactions.set')
         with platform_errors():
             return await reactions.set_reactions(account, self.ready(account), params)
 
     @method("reactions.who")
     async def reaction_users(self, account, params):
+        sign_out.handler_admission(self,account,'reactions.who')
         with platform_errors():
             return await reactions.who(self.ready(account), params)
 
     @method("reactions.list_unread")
     async def unread_reactions(self, account, params):
+        sign_out.handler_admission(self,account,'reactions.list_unread')
         with platform_errors():
             return await unread_reactions.list_unread(self.ready(account), params)
 
     @method("reactions.read")
     async def read_reactions(self, account, params):
+        sign_out.handler_admission(self,account,'reactions.read')
         with platform_errors():
             await unread_reactions.read(account, self.ready(account), params)
 
     @method("mentions.list_unread")
     async def unread_mentions(self, account, params):
+        sign_out.handler_admission(self,account,'mentions.list_unread')
         with platform_errors():
             async with asyncio.timeout(METHODS["mentions.list_unread"].timeout_seconds):
                 return await mentions.list_unread(account, self.ready(account), params)
 
     @method("join_requests.list")
     async def join_requests_list(self, account, params):
+        sign_out.handler_admission(self,account,'join_requests.list')
         folder_rules.handler_admission(self, account, 'join_requests.list')
         pinned_order.handler_admission(self, account, 'join_requests.list')
         clear_history.handler_admission(self, account, 'join_requests.list')
@@ -843,6 +956,7 @@ class TelegramPlugin(Plugin):
 
     @method("join_requests.preview_answer")
     async def join_requests_preview_answer(self, account, params):
+        sign_out.handler_admission(self,account,'join_requests.preview_answer')
         folder_rules.handler_admission(self, account, 'join_requests.preview_answer')
         pinned_order.handler_admission(self, account, 'join_requests.preview_answer')
         clear_history.handler_admission(self, account, 'join_requests.preview_answer')
@@ -850,6 +964,7 @@ class TelegramPlugin(Plugin):
 
     @method("join_requests.answer")
     async def join_requests_answer(self, account, params):
+        sign_out.handler_admission(self,account,'join_requests.answer')
         folder_rules.handler_admission(self, account, 'join_requests.answer')
         pinned_order.handler_admission(self, account, 'join_requests.answer')
         clear_history.handler_admission(self, account, 'join_requests.answer')
@@ -857,6 +972,7 @@ class TelegramPlugin(Plugin):
 
     @method("members.preview_admin")
     async def member_preview_admin(self, account, params):
+        sign_out.handler_admission(self,account,'members.preview_admin')
         folder_rules.handler_admission(self, account, 'members.preview_admin')
         pinned_order.handler_admission(self, account, 'members.preview_admin')
         chat_leave.handler_admission(self,account,'members.preview_admin')
@@ -865,6 +981,7 @@ class TelegramPlugin(Plugin):
 
     @method("members.set_admin")
     async def member_set_admin(self, account, params):
+        sign_out.handler_admission(self,account,'members.set_admin')
         folder_rules.handler_admission(self, account, 'members.set_admin')
         pinned_order.handler_admission(self, account, 'members.set_admin')
         chat_leave.handler_admission(self,account,'members.set_admin')
@@ -873,6 +990,7 @@ class TelegramPlugin(Plugin):
 
     @method("members.preview_ban")
     async def member_preview_ban(self, account, params):
+        sign_out.handler_admission(self,account,'members.preview_ban')
         folder_rules.handler_admission(self, account, 'members.preview_ban')
         pinned_order.handler_admission(self, account, 'members.preview_ban')
         chat_leave.handler_admission(self,account,'members.preview_ban')
@@ -881,6 +999,7 @@ class TelegramPlugin(Plugin):
 
     @method("members.ban")
     async def member_ban(self, account, params):
+        sign_out.handler_admission(self,account,'members.ban')
         folder_rules.handler_admission(self, account, 'members.ban')
         pinned_order.handler_admission(self, account, 'members.ban')
         chat_leave.handler_admission(self,account,'members.ban')
@@ -889,6 +1008,7 @@ class TelegramPlugin(Plugin):
 
     @method("members.preview_invite")
     async def member_preview_invite(self, account, params):
+        sign_out.handler_admission(self,account,'members.preview_invite')
         folder_rules.handler_admission(self, account, 'members.preview_invite')
         pinned_order.handler_admission(self, account, 'members.preview_invite')
         chat_leave.handler_admission(self,account,'members.preview_invite')
@@ -897,6 +1017,7 @@ class TelegramPlugin(Plugin):
 
     @method("members.invite")
     async def member_invite(self, account, params):
+        sign_out.handler_admission(self,account,'members.invite')
         folder_rules.handler_admission(self, account, 'members.invite')
         pinned_order.handler_admission(self, account, 'members.invite')
         chat_leave.handler_admission(self,account,'members.invite')
@@ -905,6 +1026,7 @@ class TelegramPlugin(Plugin):
 
     @method("members.list")
     async def member_list(self, account, params):
+        sign_out.handler_admission(self,account,'members.list')
         folder_rules.handler_admission(self, account, 'members.list')
         pinned_order.handler_admission(self, account, 'members.list')
         chat_leave.handler_admission(self,account,'members.list')
@@ -914,16 +1036,19 @@ class TelegramPlugin(Plugin):
 
     @method("topics.list")
     async def list_topics(self, account, params):
+        sign_out.handler_admission(self,account,'topics.list')
         with platform_errors():
             async with asyncio.timeout(METHODS["topics.list"].timeout_seconds):
                 return await topics.list_topics(account, self.ready(account), params)
 
     @method("topics.create")
     async def create_topic(self, account, params):
+        sign_out.handler_admission(self,account,'topics.create')
         return await topic_manage.invoke(account, self.ready(account), params, "create")
 
     @method("contacts.common_chats")
     async def common_chats(self, account, params):
+        sign_out.handler_admission(self,account,'contacts.common_chats')
         folder_rules.handler_admission(self, account, 'contacts.common_chats')
         pinned_order.handler_admission(self, account, 'contacts.common_chats')
         chat_leave.handler_admission(self,account,'contacts.common_chats')
@@ -931,6 +1056,7 @@ class TelegramPlugin(Plugin):
 
     @method("lookup.username")
     async def lookup_username(self, account, params):
+        sign_out.handler_admission(self,account,'lookup.username')
         folder_rules.handler_admission(self, account, 'lookup.username')
         pinned_order.handler_admission(self, account, 'lookup.username')
         chat_leave.handler_admission(self,account,'lookup.username')
@@ -938,6 +1064,7 @@ class TelegramPlugin(Plugin):
 
     @method("lookup.phone")
     async def lookup_phone(self, account, params):
+        sign_out.handler_admission(self,account,'lookup.phone')
         folder_rules.handler_admission(self, account, 'lookup.phone')
         pinned_order.handler_admission(self, account, 'lookup.phone')
         chat_leave.handler_admission(self,account,'lookup.phone')
@@ -945,6 +1072,7 @@ class TelegramPlugin(Plugin):
 
     @method("contacts.set")
     async def set_contact(self, account, params):
+        sign_out.handler_admission(self,account,'contacts.set')
         folder_rules.handler_admission(self, account, 'contacts.set')
         pinned_order.handler_admission(self, account, 'contacts.set')
         chat_leave.handler_admission(self,account,'contacts.set')
@@ -952,6 +1080,7 @@ class TelegramPlugin(Plugin):
 
     @method("blocked.list")
     async def blocked_users(self, account, params):
+        sign_out.handler_admission(self,account,'blocked.list')
         folder_rules.handler_admission(self, account, 'blocked.list')
         pinned_order.handler_admission(self, account, 'blocked.list')
         chat_leave.handler_admission(self,account,'blocked.list')
@@ -959,6 +1088,7 @@ class TelegramPlugin(Plugin):
 
     @method("blocked.set")
     async def set_user_blocked(self, account, params):
+        sign_out.handler_admission(self,account,'blocked.set')
         folder_rules.handler_admission(self, account, 'blocked.set')
         pinned_order.handler_admission(self, account, 'blocked.set')
         chat_leave.handler_admission(self,account,'blocked.set')
@@ -966,52 +1096,63 @@ class TelegramPlugin(Plugin):
 
     @method("topics.edit")
     async def edit_topic(self, account, params):
+        sign_out.handler_admission(self,account,'topics.edit')
         await topic_manage.invoke(account, self.ready(account), params, "edit")
 
     @method("topics.pin")
     async def pin_topic(self, account, params):
+        sign_out.handler_admission(self,account,'topics.pin')
         await topic_manage.invoke(account, self.ready(account), params, "pin")
 
     @method("media.search")
     async def search_media(self, account, params):
+        sign_out.handler_admission(self,account,'media.search')
         with platform_errors():
             async with asyncio.timeout(METHODS["media.search"].timeout_seconds):
                 return await media_search.search(account, self.ready(account), params)
 
     @method("pins.list")
     async def pinned_messages(self, account, params):
+        sign_out.handler_admission(self,account,'pins.list')
         with platform_errors():
             async with asyncio.timeout(METHODS["pins.list"].timeout_seconds):
                 return await pins.list_pinned(account, self.ready(account), params)
 
     @method("mentions.read")
     async def read_mentions(self, account, params):
+        sign_out.handler_admission(self,account,'mentions.read')
         with platform_errors():
             async with asyncio.timeout(METHODS["mentions.read"].timeout_seconds):
                 await mentions.read(account, self.ready(account), params)
 
     @method("sessions.list")
     async def list_sessions(self, account, params):
+        sign_out.handler_admission(self,account,'sessions.list')
         return await sessions.invoke(self, account, self.ready(account), params, "sessions.list")
 
     @method("sessions.terminate")
     async def terminate_session(self, account, params):
+        sign_out.handler_admission(self,account,'sessions.terminate')
         await sessions.invoke(self, account, self.ready(account), params, "sessions.terminate")
 
     @method("bots.commands")
     async def bot_commands(self, account, params):
+        sign_out.handler_admission(self,account,'bots.commands')
         return await bot_replies.invoke(self, account, self.ready(account), params, "bots.commands")
 
     @method("replies.list")
     async def list_replies(self, account, params):
+        sign_out.handler_admission(self,account,'replies.list')
         return await bot_replies.invoke(self, account, self.ready(account), params, "replies.list")
 
     @method("messages.seen_by")
     async def message_readers(self, account, params):
+        sign_out.handler_admission(self,account,'messages.seen_by')
         return await message_extras.invoke(self, account, self.ready(account), params, "messages.seen_by")
 
     @method("messages.translate")
     async def translate_message(self, account, params):
+        sign_out.handler_admission(self,account,'messages.translate')
         return await message_extras.invoke(self, account, self.ready(account), params, "messages.translate")
 
 
@@ -1026,3 +1167,5 @@ chat_leave.bind_handlers(TelegramPlugin)
 
 pinned_order.bind_handlers(TelegramPlugin)
 folder_rules.bind_handlers(TelegramPlugin)
+
+sign_out.bind_handlers(TelegramPlugin)

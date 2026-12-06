@@ -4,7 +4,35 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `ca53dfc3fdf00fd5917711d6a991fefc5590c840`,
+Latest verified production source: `efbae8e98c7ad93c84a78b5d5ad209abd41cc3a5`,
+merged as `c6e13bd3b0959d0e4684a8198c8ae20ff25a8db0`, public
+`87a2b606562acc617c6d5d455a4a312cad699e20`,
+[Verify47678487346](https://github.com/C0fuge/66640debf9f91471/actions/runs/47678487346).
+Complete quick/browser and Rust evidence gates passed: UI679 / SDK707 / fake9 /
+MAX278 / Telegram5050, workspace and no-default Core, clippy, conformance/tutorial/
+templates and both required actual Native SDK → MTProtoSender → Host and genuine
+ProfilePhoto WebKit markers. Two regular mode755 ELF64 binaries verified
+(contact-hub132766968 bytes; ch22457904 bytes). All1197 committed build sources,
+modes and inventory matched before/after merge; four cloud gate files matched.
+
+App144/nativeTelegram108/129 (21 pending), API1.15/schema16 adds ADR0076's explicit
+original ordinary Telegram custom-folder rule editing: five categories and three
+state exclusions. Fresh complete original definitions and self, immutable human
+Review/Apply, exact whole-definition preflight and one filter-present upsert retain
+all unedited title/entities/icon/color/order/tags and explicit peer references.
+Only the genuine original BoolTrue acknowledgement settles success. Sealed original
+reference counts support local expression guards; they are not membership totals.
+Stable pending/unknown receipts, pure manual lookup/exact late cleanup, shared actual
+ownership and old manual-folder/refresh mutual fencing remain enforced. No optimistic
+membership/cache write, hidden postread, automatic retry or no-effect inference.
+No server CAS: another client can change definitions after preflight and its changes
+may be overwritten. Shared/special/default/local folders, explicit peer edits and MAX
+rule editing remain outside this slice. Focused source reviews/concrete closures,
+coherent CI and all14 changed visible EN desktop/RU375 captures accepted. Real-account
+server effects remain unverified. This closes ADR0076, not whole-app readiness;
+continuous development remains active.
+
+Previously verified production source: `ca53dfc3fdf00fd5917711d6a991fefc5590c840`,
 merged as `f31d5112543addab17412c478671dd0da8d61894`, public
 `a325f92b110946cb0d2ba11ba7e9aaa80cfeaccb`,
 [Verify47658170073](https://github.com/C0fuge/66640debf9f91471/actions/runs/47658170073).

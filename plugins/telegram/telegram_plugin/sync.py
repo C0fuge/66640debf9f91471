@@ -48,6 +48,7 @@ async def sync_all(account, client):
 
 
 async def raw_update(account, update, client=None):
+    if account.data.get("sign_out_retiring") is not None:return
     # Folder updates lack a full entity/kind and do not prove pin state. Reconcile
     # them through an explicit exact chats.get or full sync, without read fanout
     # or inventing a Conversation from a bare channel peer.
@@ -84,6 +85,7 @@ async def raw_update(account, update, client=None):
 
 def bind_updates(account, client):
     async def new(event):
+        if account.data.get("sign_out_retiring") is not None:return
         if isinstance(getattr(event, "original_update", None), (tl.UpdateNewScheduledMessage, tl.UpdateDeleteScheduledMessages)):
             scheduled.changed(account)
             return
@@ -92,6 +94,7 @@ def bind_updates(account, client):
             await account.messages_upsert([item])
 
     async def edited(event):
+        if account.data.get("sign_out_retiring") is not None:return
         if isinstance(getattr(event, "original_update", None), (tl.UpdateNewScheduledMessage, tl.UpdateDeleteScheduledMessages)):
             scheduled.changed(account)
             return

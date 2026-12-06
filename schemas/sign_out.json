@@ -1,0 +1,303 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contacthub.dev/schemas/v1/sign_out.json",
+  "title": "API1.16 original current-account sign-out syntax; DTOs grant no cleanup authority",
+  "$defs": {
+    "SignOutReview": {
+      "type": "object",
+      "required": [
+        "proof_id",
+        "read_id"
+      ],
+      "properties": {
+        "proof_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "read_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        }
+      },
+      "additionalProperties": false,
+      "x-sign-out-validation": true
+    },
+    "SignOutAck": {
+      "type": "object",
+      "required": [
+        "version",
+        "proof_id",
+        "read_id"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "proof_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "read_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        }
+      },
+      "additionalProperties": false,
+      "x-sign-out-validation": true
+    },
+    "SignOutReadParams": {
+      "type": "object",
+      "required": [
+        "account_id"
+      ],
+      "properties": {
+        "account_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "additionalProperties": false,
+      "x-sign-out-validation": true
+    },
+    "SignOutSelf": {
+      "type": "object",
+      "required": [
+        "user_id",
+        "display_name"
+      ],
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "additionalProperties": false,
+      "x-sign-out-validation": true
+    },
+    "SignOutProfileParams": {
+      "type": "object",
+      "required": [
+        "account_id",
+        "review"
+      ],
+      "properties": {
+        "account_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "review": {
+          "$ref": "#/$defs/SignOutReview"
+        }
+      },
+      "additionalProperties": false,
+      "x-sign-out-validation": true
+    },
+    "SignOutPreviewResult": {
+      "type": "object",
+      "required": [
+        "version",
+        "can_sign_out",
+        "self",
+        "proof_id",
+        "read_id"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1
+        },
+        "can_sign_out": {
+          "type": "boolean"
+        },
+        "self": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SignOutSelf"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-wire-preserve-null": true
+        },
+        "proof_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-wire-preserve-null": true
+        },
+        "read_id": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-wire-preserve-null": true
+        }
+      },
+      "additionalProperties": false,
+      "x-sign-out-validation": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "can_sign_out": {
+                "const": true
+              }
+            },
+            "required": [
+              "can_sign_out"
+            ]
+          },
+          "then": {
+            "properties": {
+              "self": {
+                "$ref": "#/$defs/SignOutSelf"
+              },
+              "proof_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "read_id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "self": {
+                "type": "null"
+              },
+              "proof_id": {
+                "type": "null"
+              },
+              "read_id": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "SignOutCapabilityParams": {
+      "type": "object",
+      "required": [
+        "review_profile",
+        "scope",
+        "local_suspend",
+        "future_auth_token"
+      ],
+      "properties": {
+        "review_profile": {
+          "type": "integer",
+          "const": 1
+        },
+        "scope": {
+          "type": "string",
+          "const": "current_authorization"
+        },
+        "local_suspend": {
+          "type": "string",
+          "const": "disable_cleanup_on_ack"
+        },
+        "future_auth_token": {
+          "type": "string",
+          "const": "discard"
+        }
+      },
+      "additionalProperties": false,
+      "x-sign-out-validation": true
+    },
+    "SignOutProfileResult": {
+      "type": "object",
+      "required": [
+        "sign_out"
+      ],
+      "properties": {
+        "sign_out": {
+          "$ref": "#/$defs/SignOutAck"
+        }
+      },
+      "additionalProperties": false,
+      "x-sign-out-validation": true
+    },
+    "SignOutCleanup": {
+      "type": "object",
+      "required": [
+        "proof_id",
+        "read_id",
+        "final_id"
+      ],
+      "properties": {
+        "proof_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "read_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "final_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        }
+      },
+      "additionalProperties": false,
+      "x-sign-out-validation": true
+    },
+    "SignOutSecretsDeleteParams": {
+      "type": "object",
+      "required": [
+        "account_id",
+        "key",
+        "sign_out"
+      ],
+      "properties": {
+        "account_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "key": {
+          "type": "string",
+          "enum": [
+            "api_hash",
+            "proxy_username",
+            "proxy_password"
+          ]
+        },
+        "sign_out": {
+          "$ref": "#/$defs/SignOutCleanup"
+        }
+      },
+      "additionalProperties": false,
+      "x-sign-out-validation": true
+    }
+  }
+}

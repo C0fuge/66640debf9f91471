@@ -343,7 +343,7 @@ def test_four_actual_pinned_reads_share_existing_nonwaiting_global_settings_pool
 def test_combined64_provisional_and_unknown_receipts_do_not_evict_live_authority():
     async def case():
         h=await Harness.create();await read(h)
-        assert len(proofs.FAMILIES)==16 and proofs.FAMILIES[-1]=="folder_rules_view" and proofs.FAMILIES[-2]==pinned.FAMILY
+        assert len(proofs.FAMILIES)==17 and proofs.FAMILIES[-3:]==(pinned.FAMILY,"folder_rules_view","sign_out_view")
         # Genuine unknown attempts occupy the same plugin-run ledger after the
         # original account is replaced, and cannot be evicted to issue a read.
         h.native.ack_hook=lambda _:FALSE

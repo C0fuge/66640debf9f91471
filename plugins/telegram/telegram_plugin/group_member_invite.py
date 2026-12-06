@@ -17,7 +17,7 @@ from .mapping import identifier, peer_id, resolve_chat
 PREVIEW = "members.preview_invite"
 METHOD = "members.invite"
 CAPS = ("contacts.list", "members", "members.invite", "members.invite.preview")
-FAMILIES = ("group_view", "slow_view", "invite_view", "permissions_view", "member_invite_view", "member_ban_view", "member_admin_view", "join_requests_view", "photo_view", "create_view", "join_view", "clear_view", "profile_update_view", "chat_leave_view", "pinned_order_view", "folder_rules_view")
+FAMILIES = ("group_view", "slow_view", "invite_view", "permissions_view", "member_invite_view", "member_ban_view", "member_admin_view", "join_requests_view", "photo_view", "create_view", "join_view", "clear_view", "profile_update_view", "chat_leave_view", "pinned_order_view", "folder_rules_view", "sign_out_view")
 
 
 def revoke_proofs(work):
@@ -43,6 +43,10 @@ def revoke_proofs(work):
         if type(folder) is dict and 'boundary' in folder and 'account' in folder:
             from .folder_rules import expire as expire_folder
             expire_folder(folder)
+        signout=work.get('sign_out_view')
+        if type(signout) is dict and 'boundary' in signout and 'account' in signout:
+            from .sign_out import expire as expire_sign_out
+            expire_sign_out(signout)
         for family in FAMILIES:
             work[family] = None
         for key in ("invite_timer", "join_requests_timer", "photo_timer", "create_timer", "group_join_timer"):
@@ -389,10 +393,12 @@ def proof_count(plugin):
     prune_pinned_receipts(plugin)
     from .folder_rules import prune_receipts as prune_folder_receipts
     prune_folder_receipts(plugin)
+    from .sign_out import prune_receipts as prune_sign_out_receipts
+    prune_sign_out_receipts(plugin)
     now = monotonic()
     provisional = sum(view is not None and view["expires"] > now
         and view.get("valid") is True and not view.get("proof_id")
-        for account in plugin.accounts.values() for view in (account.data.get("clear_history_authority"), account.data.get("own_profile_authority"), account.data.get("chat_leave_authority"), account.data.get("pinned_order_authority"), account.data.get("folder_rules_authority")))
+        for account in plugin.accounts.values() for view in (account.data.get("clear_history_authority"), account.data.get("own_profile_authority"), account.data.get("chat_leave_authority"), account.data.get("pinned_order_authority"), account.data.get("folder_rules_authority"), account.data.get("sign_out_authority")))
     proofs = sum(view is not None and view["expires"] > now
                for account in plugin.accounts.values()
                for work in [account.data.get("chat_settings_work", {})]
@@ -404,10 +410,12 @@ def proof_count(plugin):
     receipts += len(getattr(plugin,"_chat_leave_receipts",{}))
     receipts += len(getattr(plugin,"_pinned_order_receipts",{}))
     receipts += len(getattr(plugin,"_folder_rules_receipts",{}))
+    receipts += len(getattr(plugin,"_sign_out_receipts",{}))
     return proofs + receipts + provisional
 
 
 def token_live(plugin, token):
+    if token in getattr(plugin,"_sign_out_receipts",{}):return True
     if token in getattr(plugin,"_folder_rules_receipts",{}):return True
     if token in getattr(plugin,"_pinned_order_receipts",{}):return True
     if token in getattr(plugin, "_chat_leave_receipts", {}) or token in getattr(plugin, "_clear_receipts", {}) or token in getattr(plugin, "_own_profile_receipts", {}):

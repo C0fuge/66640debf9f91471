@@ -1,3 +1,6 @@
+import { AccountSignOutPanel,accountSignOutAvailable } from "./components/accounts/AccountSignOutPanel";
+import { accountSignOutHasAttempts } from "./components/accounts/accountSignOut";
+import { accountSignOutSupported } from "./core/accountSignOut";
 import { PinnedOrderPanel,pinnedOrderAvailable } from "./components/accounts/PinnedOrderPanel";
 import { pinnedSupported } from "./core/pinnedOrder";
 import { prepareCreatedGroupNavigation } from "./components/groups/groupCreate";
@@ -26,8 +29,8 @@ import { PreferencesProvider,useAppPreferences } from "./preferences/Preferences
 import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
-type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "pinnedOrder" | "stickers" | "packs" | "stickerHistory"; id: string };
-const anyChange = (change: CoreChange) => change.kind !== "preferences" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated" && change.kind !== "folderRulesInvalidated";
+type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "accountSignOut" | "pinnedOrder" | "stickers" | "packs" | "stickerHistory"; id: string };
+const anyChange = (change: CoreChange) => change.kind !== "preferences" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated" && change.kind !== "folderRulesInvalidated" && change.kind !== "accountSignOutInvalidated";
 
 function accountStatus(account: AccountSummary) {
   if (!account.enabled) return "Disabled";
@@ -176,6 +179,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
             {(platform.capabilities?.["lookup.username"]===true||platform.capabilities?.["lookup.phone"]===true)&&<button
               disabled={!!error||!lookupAvailable(account,platform,"username")&&!lookupAvailable(account,platform,"phone")}
               onClick={()=>setPanel({kind:"lookup",id:account.accountId})} aria-label={t("Find a user or chat")}><UserRound size={17}/>{t("Find")}</button>}
+            {(accountSignOutSupported(platform)||accountSignOutHasAttempts(client,account.accountId))&&<button disabled={!!error&&!accountSignOutHasAttempts(client,account.accountId)} onClick={()=>setPanel({kind:"accountSignOut",id:account.accountId})} aria-label={t("Sign out this Telegram session")}><UserRound size={17}/>{t("Sign out this Telegram session")}</button>}
             {pinnedSupported(platform)&&<button disabled={!!error||!pinnedOrderAvailable(account,platform)} onClick={()=>setPanel({kind:"pinnedOrder",id:account.accountId})} aria-label={t("Order Telegram pinned chats")}><Star size={17}/>{t("Order Telegram pinned chats")}</button>}
             {platform.capabilities?.sessions===true&&<button disabled={!!error||!sessionsAvailable(account,platform)}
               onClick={()=>setPanel({kind:"sessions",id:account.accountId})} aria-label={t("Sessions")}><UserRound size={17}/>{t("Sessions")}</button>}
@@ -227,6 +231,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
       visible={panel?.kind==="blocked"&&panel.id===accountId} available={!error&&profileAvailable(account,platform,"blocked")} close={closePanel}/>}
     {account&&platform&&panel?.kind==="lookup"&&panel.id===accountId&&<ContactLookupPanel key={`lookup:${accountId}`} client={client} account={account} plugin={platform}
       available={!error} close={closePanel}/>}
+    {account&&platform&&panel?.kind==="accountSignOut"&&panel.id===accountId&&<AccountSignOutPanel key={`accountSignOut:${accountId}`} client={client} account={account} available={!error&&accountSignOutAvailable(account,platform)} close={closePanel}/>}
     {account&&platform&&panel?.kind==="pinnedOrder"&&panel.id===accountId&&<PinnedOrderPanel key={`pinnedOrder:${accountId}`} client={client} account={account} available={!error&&pinnedOrderAvailable(account,platform)} close={closePanel}/>}
     {account&&platform&&panel?.kind==="sessions"&&panel.id===accountId&&<AccountSessionsPanel key={`sessions:${accountId}`} client={client} account={account} plugin={platform}
       available={!error&&sessionsAvailable(account,platform)} close={closePanel}/>}

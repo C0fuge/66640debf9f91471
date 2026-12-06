@@ -216,6 +216,7 @@ impl App {
         operation: Operation,
         caller: CancellationToken,
     ) -> Result<Value> {
+        self.admit_sign_out_sibling(&account);
         // Independent original App bounds precede EVERY await, even account capture.
         let admitted = Instant::now();
         let expires = admitted + TTL;
@@ -481,6 +482,7 @@ impl App {
         open: String,
         caller: CancellationToken,
     ) -> Result<Value> {
+        self.admit_sign_out_sibling(&account);
         if caller.is_cancelled() {
             return Err(Failure::Unavailable);
         }

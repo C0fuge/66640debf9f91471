@@ -194,6 +194,8 @@ async def perform(guard, pool, reference, desired):
 
 
 async def invoke(plugin, account, client, params):
+    from . import sign_out
+    sign_out.handler_admission(plugin,account,method if "method" in locals() else "native.direct")
     if params.account_id != account.id:
         raise rpc.InvalidParams(field="account_id")
     if type(params.installed) is not bool or not isinstance(params.pack_id, str) or not 1 <= len(params.pack_id) <= 256:

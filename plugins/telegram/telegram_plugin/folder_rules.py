@@ -147,6 +147,8 @@ def admit(plugin, account, started):
 
 
 def handler_admission(plugin, account, method):
+    from . import sign_out
+    sign_out.handler_admission(plugin,account,method)
     if plugin is None or type(getattr(plugin,"accounts",None)) is not dict:return None
     ctx = current_request()
     saved = getattr(ctx, "_native_folder_rules", None)
@@ -427,6 +429,8 @@ async def perform(guard):
 
 
 async def invoke(plugin,account,client,params,*,final=False):
+    from . import sign_out
+    sign_out.handler_admission(plugin,account,method if "method" in locals() else "native.direct")
     saved=handler_admission(plugin,account,METHOD if final else READ);ctx=current_request()
     if (not supported(plugin) or type(ctx) is not RequestContext or type(saved) is not dict
             or saved.get('parent') is not ctx or saved['account'] is not account

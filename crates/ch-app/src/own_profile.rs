@@ -407,6 +407,7 @@ impl Service {
         account: String,
         caller: CancellationToken,
     ) -> Result<Value> {
+        self.admit_sign_out_sibling(&account);
         if !is_valid_id(&account) {
             return Err(Failure::Invalid);
         }
@@ -437,6 +438,7 @@ impl Service {
         change: Change,
         caller: CancellationToken,
     ) -> Result<Value> {
+        self.admit_sign_out_sibling(&account);
         if !is_valid_id(&account) || !opaque(&context) || caller.is_cancelled() {
             return Err(Failure::Invalid);
         }
@@ -575,6 +577,7 @@ impl Service {
         context: String,
         caller: CancellationToken,
     ) -> Result<Value> {
+        self.admit_sign_out_sibling(&account);
         if !is_valid_id(&account) || !opaque(&context) {
             return Err(Failure::Invalid);
         }

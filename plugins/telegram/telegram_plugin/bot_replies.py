@@ -412,6 +412,8 @@ async def perform(plugin, account, client, work, pool, state, p, method):
 
 
 async def invoke(plugin, account, client, p, method):
+    from . import sign_out
+    sign_out.handler_admission(plugin,account,method if "method" in locals() else "native.direct")
     if p.account_id != account.id:
         raise rpc.InvalidParams(field="account_id")
     if method == "bots.commands":

@@ -20,7 +20,8 @@
       "required": ["account_id", "key"],
       "properties": {
         "account_id": { "$ref": "../common.json#/$defs/AccountId" },
-        "key": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.-]+$" }
+        "key": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.-]+$" },
+        "sign_out": { "$ref": "../sign_out.json#/$defs/SignOutCleanup" }
       },
       "additionalProperties": true
     },

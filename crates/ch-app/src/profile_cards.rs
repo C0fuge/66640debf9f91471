@@ -46,10 +46,12 @@ fn summary(profile:Profile)->Result<Value> {
 }
 impl Service {
     pub(crate) async fn own_profile(self:&Arc<Self>,account_id:String)->Result<Value> {
+        self.admit_sign_out_sibling(&account_id);
         if !is_valid_id(&account_id) {return Err(Failure::Invalid);}
         self.admit(Job::OwnProfile {account_id}).await
     }
     pub(crate) async fn sender_profile(self:&Arc<Self>,thread:Thread,selection:Selection,owner:AccountStorageObservation)->Result<Value> {
+        self.admit_sign_out_sibling(&thread.account_id);
         if !is_valid_id(&thread.account_id) || !is_valid_id(&thread.chat_id)
             || thread.topic_id.as_deref().is_some_and(|id|!is_valid_id(id)) {return Err(Failure::Invalid);}
         self.admit(Job::SenderProfile {thread,selection,owner:Box::new(owner)}).await

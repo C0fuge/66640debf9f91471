@@ -1,3 +1,4 @@
+import { checkAccountSignOut } from "./accountSignOutChecks.mjs";
 import { checkFolderRules } from "./folderRulesChecks.mjs";
 import { checkPinnedOrder } from "./pinnedOrderChecks.mjs";
 import { checkChatLeave } from "./chatLeaveChecks.mjs";
@@ -803,6 +804,7 @@ try {
   await checkChatLeave({page,screenshotDir,chooseTopic});
   await checkPinnedOrder({page,screenshotDir,chooseTopic});
   await checkFolderRules({page,screenshotDir,chooseTopic});
+  await checkAccountSignOut({page,screenshotDir,chooseTopic});
   assert.deepEqual(errors, []);
   console.log("Message actions passed Chromium checks.");
 } catch (error) {

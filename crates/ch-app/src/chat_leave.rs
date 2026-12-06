@@ -266,6 +266,7 @@ impl App {
         caller: CancellationToken,
         admission: crate::RequestAdmission,
     ) -> Result<Value> {
+        self.admit_sign_out_sibling(&thread.account_id);
         // Independent original admission and timer registration precede ANY await.
         let expires = Instant::now() + TTL;
         let svc = self.chat_flags.clone();
@@ -512,6 +513,7 @@ impl App {
         caller: CancellationToken,
         admission: crate::RequestAdmission,
     ) -> Result<Value> {
+        self.admit_sign_out_sibling(&thread.account_id);
         if thread.topic_id.is_some() || !valid_context(&context) || caller.is_cancelled() {
             self.chat_flags.invalidate_group_account(&thread.account_id);
             return Err(Failure::Invalid);

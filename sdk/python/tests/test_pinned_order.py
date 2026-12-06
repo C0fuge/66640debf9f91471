@@ -58,7 +58,7 @@ def test_shared_original_raw_contracts():
 
 
 def test_registry_capability_required_null_wrappers_and_original_response_ids():
-    assert API_VERSION == "1.15.0" and len(METHODS) == 132
+    assert API_VERSION == "1.16.0" and len(METHODS) == 133
     info = METHODS["chats.preview_pinned_order"]
     assert info.params is T.PinnedOrderReadParams and info.result is T.PinnedOrderPreviewResult
     assert info.capability == "chat.reorder_pinned.preview" and info.timeout_seconds == 60
@@ -160,7 +160,7 @@ def test_exact_previous_schemas_registry_and_generated_sources_are_additive_only
     frozen = json.loads((Path(__file__).parent / "fixtures/pinned_order_frozen.json").read_text())
     digest = lambda value: hashlib.sha256(json.dumps(value,sort_keys=True,separators=(",",":")).encode()).hexdigest()
     registry = json.loads((root / "schemas/methods/registry.json").read_text())["methods"]
-    assert digest([r for r in registry if r["name"] not in {"chats.preview_pinned_order", "folders.preview_rules"}]) == frozen["registry"]
+    assert digest([r for r in registry if r["name"] not in {"chats.preview_pinned_order", "folders.preview_rules", "account.preview_sign_out"}]) == frozen["registry"]
     schemas = {p.name:method_defs(json.loads(p.read_text())["$defs"]) for p in (root / "schemas/methods").glob("*.json")}
     assert digest(schemas) == frozen["method_defs"]
     classes = {}

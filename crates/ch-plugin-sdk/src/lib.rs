@@ -1,4 +1,4 @@
-//! Rust SDK for Contact Hub plugins (plugin API v1.15.0, `docs/plugin-api.md`).
+//! Rust SDK for Contact Hub plugins (plugin API v1.16.0, `docs/plugin-api.md`).
 //!
 //! A plugin is a child process speaking NDJSON JSON-RPC 2.0 on stdio. This crate does the
 //! protocol work so the author only writes platform code:
@@ -114,6 +114,13 @@
 //! Exact declarations and original read/final tuple/selector correlation are
 //! enforced, while unreviewed broad FolderRules/default Empty/optional-null ACK
 //! compatibility stays frozen. These values grant no Native/Host authority.
+
+//! API1.16 adds original reviewed current-session sign-out syntax and strict
+//! optional cleanup callback correlation. Both preview and final require the
+//! original API/declarations/registered handlers; explicit nullable self remains
+//! distinct from omission. Legacy unreviewed AccountParams/Empty and optional-null
+//! ACKs stay compatible. Codec values grant no original session/key cleanup or
+//! lifecycle continuation authority; actual Host/Native completion owns it.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

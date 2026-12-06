@@ -133,6 +133,10 @@ class Connection:
         if self.closed:
             return
         frame = encode_frame(msg)
+        from .sign_out import request_admission as sign_out_admission
+        sign_out = sign_out_admission(frame.decode("utf-8"))
+        if sign_out is not None and not sign_out[1]:
+            raise DecodeError("params", "invalid original sign-out request or cleanup callback")
         photo = photo_body(frame.decode("utf-8"), {}, outgoing=True)
         if photo is not None:
             validate_body(photo[3], source=True, result=False)
@@ -216,6 +220,12 @@ class Connection:
             return
         try:
             text = line.decode("utf-8")
+            from .sign_out import request_admission as sign_out_admission
+            sign_out = sign_out_admission(text)
+            if sign_out is not None and not sign_out[1]:
+                await self._respond(sign_out[0] if _valid_id(sign_out[0]) else None,
+                                    error=PluginError("invalid original sign-out params", code="INVALID_PARAMS"))
+                return
             from .folder_rules import request_admission as folder_admission
             folder = folder_admission(text)
             if folder is not None and not folder[1]:
@@ -355,6 +365,9 @@ class Connection:
                 fut.set_result(res)
 
     async def _serve(self, ctx: RequestContext) -> None:
+        from .sign_out import capture_call as capture_sign_out
+        sign_out_call = capture_sign_out(ctx.method, ctx.id, ctx.raw_params)
+        sign_out_response_id = ctx.id if sign_out_call is not None else None
         from .folder_rules import capture_call
         folder_call = capture_call(ctx.method, ctx.id, ctx.raw_params)
         folder_response_id = ctx.id if folder_call is not None else None
@@ -370,6 +383,12 @@ class Connection:
                 ctx._timeout = tm
                 ctx.extend_deadline()
                 result = await self._on_request(ctx)
+            if sign_out_call is not None:
+                from .sign_out import normalize_result
+                from .wire import to_wire
+                normalized = normalize_result(result, **sign_out_call)
+                if normalized is not result:
+                    result = to_wire(normalized)
             if folder_call is not None:
                 from .folder_rules import normalize_result
                 from .wire import to_wire
@@ -439,7 +458,7 @@ class Connection:
         finally:
             ctx._timeout = None
             _current.reset(token)
-        response_id = folder_response_id if folder_call is not None else ctx.id
+        response_id = sign_out_response_id if sign_out_call is not None else folder_response_id if folder_call is not None else ctx.id
         try:
             try:
                 await self._respond(response_id, result, error)

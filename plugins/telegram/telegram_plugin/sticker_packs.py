@@ -88,6 +88,8 @@ async def perform(guard, pool, method, reference):
 
 
 async def invoke(plugin, account, client, params, method):
+    from . import sign_out
+    sign_out.handler_admission(plugin,account,method if "method" in locals() else "native.direct")
     if params.account_id != account.id:
         raise rpc.InvalidParams(field="account_id")
     query, limit = sticker_search.params(params.query, params.limit) if method == "stickers.search" else (None, None)

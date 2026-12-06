@@ -183,6 +183,11 @@ class Received:
 
 def owner(guard):
     """Select a distinct original holder; feature authorities never substitute."""
+    if guard.state.get("sign_out_owner") is not None:
+        if any(guard.state.get(k) for k in ('folder_rules_owner','pinned_order_owner','chat_leave_owner','own_profile_owner','profile_photo_owner','clear_owner','joining','canonical_join','creation','join_owner','create_owner')):
+            raise rpc.Unavailable('Mixed original sign-out transport holder.')
+        if type(guard.state['sign_out_owner']) is not dict:raise rpc.Unavailable()
+        return guard.state['sign_out_owner']
     if guard.state.get("folder_rules_owner") is not None:
         if any(guard.state.get(k) for k in ('pinned_order_owner','chat_leave_owner','own_profile_owner','profile_photo_owner','clear_owner','joining','canonical_join','creation','join_owner','create_owner')):
             raise rpc.Unavailable('Mixed original folder rules transport holder.')
@@ -234,11 +239,25 @@ async def raw(guard, request, *, mutation=False):
             if not folder_rules_wire.pinned():raise rpc.Internal('Original folder rules decoder changed.')
             if not mutation and type(request) is folder_rules_wire.functions.messages.GetDialogFiltersRequest:
                 folder_rules_wire.prevalidate(stream.stream)
+        if guard.state.get('sign_out_owner') is not None and mutation:
+            from . import sign_out_wire
+            if not sign_out_wire.pinned():raise rpc.Internal('Original sign-out decoder changed.')
+            sign_out_wire.prevalidate(stream.stream)
         value = reader(stream)
         if stream.tell_position() != len(stream.stream):
             raise rpc.Internal("Invalid original creation receive envelope.")
         # Full request-local losslessness check also rejects unknown received
         # flag bits that a generated constructor would otherwise silently drop.
+        if guard.state.get('sign_out_owner') is not None:
+            from . import sign_out_wire
+            if not sign_out_wire.pinned():raise rpc.Internal('Original sign-out decoder changed.')
+            sign_out_wire.validate(value)
+            if mutation:
+                if bytes(value)!=stream.stream:raise rpc.Internal('Invalid original logout flags.')
+                # Discard credential-bearing object/body here; retain only this
+                # original request-local slot's opaque received completion fact.
+                result=Received(sign_out_wire.LOGGED_OUT);slot.result=result
+                return result
         if guard.state.get('folder_rules_owner') is not None:
             if mutation:
                 if stream.stream != b'\xb5\x75\x72\x99' or value is not True:
@@ -284,7 +303,7 @@ async def raw(guard, request, *, mutation=False):
     try:
         future = sender.send(request)
     except Exception:
-        if guard.state.get("own_profile_owner") is not None or guard.state.get("chat_leave_owner") is not None or guard.state.get("pinned_order_owner") is not None or guard.state.get("folder_rules_owner") is not None:
+        if guard.state.get("sign_out_owner") is not None or guard.state.get("own_profile_owner") is not None or guard.state.get("chat_leave_owner") is not None or guard.state.get("pinned_order_owner") is not None or guard.state.get("folder_rules_owner") is not None:
             await transport.drain(guard.state)
         raise
     try:
@@ -294,7 +313,7 @@ async def raw(guard, request, *, mutation=False):
             await transport.drain(guard.state)
         if mutation:
             # Classify the actual original raw result before any translation.
-            if guard.state.get("chat_leave_owner") is not None or guard.state.get("pinned_order_owner") is not None or guard.state.get("folder_rules_owner") is not None:
+            if guard.state.get("sign_out_owner") is not None or guard.state.get("chat_leave_owner") is not None or guard.state.get("pinned_order_owner") is not None or guard.state.get("folder_rules_owner") is not None:
                 pass  # Genuine error drains work, but never becomes a definite leave refusal.
             elif guard.state.get("own_profile_owner") is not None:
                 guard.state["own_profile_received_error"] = received_error(request, exc)
@@ -312,6 +331,8 @@ async def raw(guard, request, *, mutation=False):
         # Preserve its original transport workers rather than guessing settlement.
         await transport.drain(guard.state)
         raise rpc.Internal("Invalid original raw transport result.")
+    if guard.state.get("sign_out_owner") is not None and mutation:
+        guard.state["remote_received"] = True
     guard.check()
     return result.value
 

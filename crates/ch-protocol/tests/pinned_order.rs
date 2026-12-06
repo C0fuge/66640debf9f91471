@@ -45,7 +45,7 @@ fn original_envelope_ids_tuple_and_required_null_are_not_reconstructed() {
 }
 #[test]
 fn declaration_and_registry_are_syntax_facts_only() {
-    assert_eq!(API_VERSION,"1.15.0");assert_eq!(METHODS.len(),132);
+    assert_eq!(API_VERSION,"1.16.0");assert_eq!(METHODS.len(),133);
     let m=METHODS.iter().find(|m|m.name=="chats.preview_pinned_order").unwrap();
     assert_eq!(m.capability,Some("chat.reorder_pinned.preview"));assert_eq!(m.timeout_seconds,60);
     let methods=["chats.preview_pinned_order","chats.reorder_pinned"];

@@ -25,7 +25,7 @@
     }
   },
   "properties": {
-    "api_version": { "const": "1.15.0" },
+    "api_version": { "const": "1.16.0" },
     "methods": {
       "type": "array",
       "items": {
@@ -57,7 +57,7 @@
     "events": { "type": "array", "items": { "$ref": "../events.json#/$defs/EventName" } },
     "cancel": { "const": "$/cancelRequest" }
   },
-  "api_version": "1.15.0",
+  "api_version": "1.16.0",
   "default_timeout_seconds": 60,
   "cancel": "$/cancelRequest",
   "events": [
@@ -254,6 +254,7 @@
     { "name": "sessions.terminate", "direction": "core_to_plugin", "schema": "contacts.json", "capability": "sessions" },
     { "name": "ghost.apply", "direction": "core_to_plugin", "schema": "contacts.json", "capability": "ghost_mode" },
     { "name": "account.sign_out", "direction": "core_to_plugin", "schema": "contacts.json", "capability": "sign_out" },
+    { "name": "account.preview_sign_out", "direction": "core_to_plugin", "schema": "contacts.json", "capability": "sign_out.preview" },
 
     { "name": "stickers.recent", "direction": "core_to_plugin", "schema": "stickers.json", "capability": "stickers" },
     { "name": "stickers.favorites", "direction": "core_to_plugin", "schema": "stickers.json", "capability": "stickers.favorites" },

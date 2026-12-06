@@ -130,18 +130,31 @@ impl Job {
     }
 }
 impl Service {
+    pub(crate) fn admit_sign_out_sibling(&self, account: &str) {
+        #[cfg(target_os = "linux")]
+        if let Some(settings) = self.settings.upgrade() {
+            settings.invalidate_account_sign_out_internal(
+                &self.core, is_valid_id(account).then_some(account),
+            );
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = account;
+    }
     pub(super) fn user_original(&self,owner:AccountStorageObservation,run:CancellationToken,caps:Arc<Capabilities>)->Result<Original> {
         let id=self_id(&self.core,&owner);let scope=lock(&self.user_controls).scope(&owner);Ok(Original {owner,run,caps,self_id:id,scope})
     }
     pub(crate) async fn common_chats(self:&Arc<Self>,account:String,token:String,limit:u32)->Result<Value> {
+        self.admit_sign_out_sibling(&account);
         if !is_valid_id(&account)||!valid_token(&token)||!(1..=32).contains(&limit) {return Err(Failure::Invalid);}
         self.admit(super::Job::UserControl(Box::new(Job {intent:Intent::Common {account,token,limit},proof:None,guard:None}))).await
     }
     pub(crate) async fn blocked_users(self:&Arc<Self>,account:String,limit:u32,cursor:Option<String>)->Result<Value> {
+        self.admit_sign_out_sibling(&account);
         if !is_valid_id(&account)||!(1..=32).contains(&limit)||cursor.as_deref().is_some_and(|cursor|!valid_token(cursor)) {return Err(Failure::Invalid);}
         self.admit(super::Job::UserControl(Box::new(Job {intent:Intent::List {account,limit,cursor},proof:None,guard:None}))).await
     }
     pub(crate) async fn set_user_blocked(self:&Arc<Self>,account:String,user:String,token:String,blocked:bool)->Result<Value> {
+        self.admit_sign_out_sibling(&account);
         if !is_valid_id(&account)||!valid_user(&user)||!valid_token(&token) {return Err(Failure::Invalid);}
         self.admit(super::Job::UserControl(Box::new(Job {intent:Intent::Set {account,user,token,blocked},proof:None,guard:None}))).await
     }
@@ -259,7 +272,14 @@ impl Service {
     pub(crate) fn retain_folder_rules_account(self:&Arc<Self>,account:&str)->Result<Arc<dyn Send+Sync>> {
         self.retain_settings_account(account,"folder-rules")
     }
+    pub(crate) fn retain_account_sign_out_account(self:&Arc<Self>,account:&str)->Result<Arc<dyn Send+Sync>> {
+        self.retain_settings_account(account,"account-sign-out")
+    }
     fn retain_settings_account(self:&Arc<Self>,account:&str,purpose:&str)->Result<Arc<dyn Send+Sync>> {
+        #[cfg(target_os="linux")]
+        if purpose!="account-sign-out" && let Some(settings)=self.settings.upgrade() {
+            settings.invalidate_account_sign_out_internal(&self.core,Some(account));
+        }
         let mut registry=lock(&self.user_controls);
         registry.prune();
         if self.stop.is_cancelled()||registry.users.iter().any(|(_,id,_)|id==account) {return Err(Failure::Conflict);}

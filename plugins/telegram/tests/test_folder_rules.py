@@ -37,8 +37,8 @@ def test_original_complete_snapshot_and_one_exact_filter_present_flag_only_upser
         h=await Harness.create();await read(h);review=copy.deepcopy(h.review_tuple)
         original=bytes(h.native.definitions().filters[1])
         assert [type(v) for v in h.native.calls]==[SELF,GET]
-        assert proofs.proof_count(h.plugin)==1 and len(proofs.FAMILIES)==16
-        assert proofs.FAMILIES[-1]==rules.FAMILY
+        assert proofs.proof_count(h.plugin)==1 and len(proofs.FAMILIES)==17
+        assert proofs.FAMILIES[-2:]==(rules.FAMILY,"sign_out_view")
         assert not h.account.data['sync_lock'].locked() and not h.plugin._chat_settings_pool['accounts']
         result=await h.call(rules.METHOD)
         assert result['result']=={'folder_rules':{'version':1,**review}}
@@ -356,7 +356,7 @@ def test_four_actual_rules_reads_share_existing_nonwaiting_global_settings_pool(
 def test_combined64_provisional_and_unknown_receipts_do_not_evict_live_authority():
     async def case():
         h=await Harness.create();await read(h)
-        assert len(proofs.FAMILIES)==16 and proofs.FAMILIES[-1]==rules.FAMILY
+        assert len(proofs.FAMILIES)==17 and proofs.FAMILIES[-2:]==(rules.FAMILY,"sign_out_view")
         # Genuine unknown attempts occupy the same plugin-run ledger after the
         # original account is replaced, and cannot be evicted to issue a read.
         h.native.ack_hook=lambda _:FALSE

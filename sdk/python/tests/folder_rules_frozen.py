@@ -1,12 +1,13 @@
 """Strip only additive API1.15 syntax for immutable earlier source snapshots."""
 import ast
 import copy
+from sign_out_frozen import method_defs as sign_defs, class_node as sign_class, rust_view as sign_rust
 
 NEW_CLASSES = {"FolderRulesReview", "FolderRulesAck", "FolderRulesReadParams", "ReferenceCounts", "EditableRules", "EditableFolder", "RuleChanges", "FolderRulesProfileParams", "FolderRulesPreviewResult", "FolderRulesCapabilityParams", "FolderRulesProfileResult", "FoldersSetRulesResult"}
 
 
 def method_defs(defs):
-    defs = copy.deepcopy(defs)
+    defs = sign_defs(defs)
     for key in list(defs):
         if key.startswith("folders.preview_rules."): del defs[key]
     if "folders.set_rules.params" in defs:
@@ -16,6 +17,8 @@ def method_defs(defs):
 
 
 def class_node(node):
+    node = sign_class(node)
+    if node is None: return None
     if node.name in NEW_CLASSES: return None
     node = copy.deepcopy(node)
     if node.name == "FoldersSetRulesParams":
@@ -24,6 +27,7 @@ def class_node(node):
 
 
 def rust_view(text, name):
+    text = sign_rust(text, name)
     if name == "methods":
         text = text.replace('    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub review: Option<crate::folder_rules::FolderRulesReview>,\n','')
         text = text.replace('#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]\npub struct FoldersSetRulesResult {\n    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub folder_rules: Option<crate::folder_rules::FolderRulesAck>,\n}', 'pub type FoldersSetRulesResult = Empty;')

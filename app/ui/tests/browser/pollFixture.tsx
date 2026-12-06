@@ -1,3 +1,4 @@
+import { noAccountSignOut } from "./noAccountSignOut";
 import { noFolderRules } from "./noFolderRules";
 import { noPinnedOrder } from "./noPinnedOrder";
 import { noGroupCreate } from "./noGroupCreate";
@@ -51,6 +52,7 @@ async function pollCall(request: CoreRequest) {
 const client: CoreClient = {
   ...noPinnedOrder,
   ...noFolderRules,
+  ...noAccountSignOut,
   ...noGroupCreate,
   ...noPhotoUpload,
   readGroupPhoto: async () => { throw Error("Unexpected photo read"); },

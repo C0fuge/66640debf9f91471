@@ -380,6 +380,8 @@ async def perform(guard):
 
 
 async def invoke(plugin, account, client, params, *, final=False):
+    from . import sign_out
+    sign_out.handler_admission(plugin,account,method if "method" in locals() else "native.direct")
     from .chat_leave import handler_admission
     handler_admission(plugin,account,METHOD if final else READ)
     ctx = current_request(); saved = getattr(ctx,"_native_own_profile",None)

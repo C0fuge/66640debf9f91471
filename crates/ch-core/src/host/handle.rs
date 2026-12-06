@@ -43,6 +43,9 @@ mod pinned_order;
 #[path="folder_rules_handle.rs"]
 mod folder_rules;
 #[cfg(target_os="linux")]
+#[path="sign_out_handle.rs"]
+mod sign_out;
+#[cfg(target_os="linux")]
 #[path="chat_leave_handle.rs"]
 mod chat_leave;
 
@@ -490,6 +493,8 @@ impl HostHandle {
     /// Graceful `shutdown` of one plugin (§4.5). Its accounts are no longer wanted.
     pub async fn disable_plugin(&self, plugin_id: &str) -> Result<(), HostError> {
         #[cfg(target_os="linux")]
+        self.check_original_account_admission(plugin_id,None)?;
+        #[cfg(target_os="linux")]
         self.0.registry.pinned_order_admissions.invalidate(plugin_id,None);
         #[cfg(target_os="linux")]
         self.0.registry.folder_rules_admissions.invalidate(plugin_id,None);
@@ -506,6 +511,8 @@ impl HostHandle {
     /// fresh failure count; from `Running`, graceful stop and start again (accounts that were
     /// started are resumed).
     pub async fn restart_plugin(&self, plugin_id: &str) -> Result<(), HostError> {
+        #[cfg(target_os="linux")]
+        self.check_original_account_admission(plugin_id,None)?;
         #[cfg(target_os="linux")]
         self.0.registry.pinned_order_admissions.invalidate(plugin_id,None);
         #[cfg(target_os="linux")]
@@ -525,6 +532,23 @@ impl HostHandle {
         }
     }
 
+    #[cfg(target_os="linux")]
+    pub(crate) fn suspend_original_run(&self,observed:&crate::runtime::AccountStorageObservation)->Result<(),HostError> {
+        let owner=observed.owner();let mut state=self.0.registry.lock();
+        let record=state.get_mut(&owner.plugin_id).and_then(|entry|entry.accounts.get_mut(&owner.account_id)).ok_or(HostError::ShuttingDown)?;
+        if !record.same_storage(observed) || record.info.phase!=super::AccountPhase::Running || !record.info.wanted {return Err(HostError::ShuttingDown);}
+        // Purpose-specific durable false; do not cancel the original native run.
+        record.info.wanted=false;Ok(())
+    }
+    #[cfg(target_os="linux")]
+    pub(crate) fn retire_original_account(&self,plugin:&str,account:&str)->Result<super::sign_out_fence::Retirement,HostError> {
+        self.0.registry.sign_out_lanes.try_retire(plugin,account)
+    }
+    #[cfg(target_os="linux")]
+    pub(crate) fn check_original_account_admission(&self,plugin:&str,account:Option<&str>)->Result<(),HostError> {
+        self.0.registry.sign_out_admissions.invalidate(plugin,account);
+        self.0.registry.sign_out_lanes.check_scope(plugin,account)
+    }
     /// Start an account (§4.2): spawns the plugin if needed, waits for the handshake, sends
     /// `account.start` with defaults and secrets filled in, and returns when the plugin has
     /// accepted it. While the plugin is in a restart backoff the wish is recorded and the
@@ -535,6 +559,8 @@ impl HostHandle {
         account_id: &str,
         spec: AccountSpec,
     ) -> Result<(), HostError> {
+        #[cfg(target_os="linux")]
+        self.check_original_account_admission(plugin_id,Some(account_id))?;
         #[cfg(target_os="linux")]
         self.invalidate_pinned_order_authority(plugin_id,account_id);
         #[cfg(target_os="linux")]
@@ -556,6 +582,8 @@ impl HostHandle {
     /// Stop an account and wait for the plugin's reply (§4.2). The account is marked
     /// `disconnected` whatever the plugin says; `UNKNOWN_ACCOUNT` counts as stopped.
     pub async fn stop_account(&self, plugin_id: &str, account_id: &str) -> Result<(), HostError> {
+        #[cfg(target_os="linux")]
+        self.check_original_account_admission(plugin_id,Some(account_id))?;
         #[cfg(target_os="linux")]
         self.invalidate_pinned_order_authority(plugin_id,account_id);
         #[cfg(target_os="linux")]
@@ -645,6 +673,8 @@ impl HostHandle {
         request_id: Option<Arc<OnceLock<i64>>>,
     ) -> Result<Value, HostError> {
         #[cfg(target_os="linux")]
+        let sign_out_work=Some(self.0.registry.sign_out_lanes.admit(plugin_id,params.get("account_id").and_then(Value::as_str).unwrap_or(""))?);
+        #[cfg(target_os="linux")]
         self.revoke_clear_history(plugin_id,method,&params);
         #[cfg(target_os="linux")]
         self.revoke_chat_leave(plugin_id,method,&params);
@@ -654,6 +684,8 @@ impl HostHandle {
         self.revoke_pinned_order(plugin_id,&params);
         #[cfg(target_os="linux")]
         self.revoke_folder_rules(plugin_id,&params);
+        #[cfg(target_os="linux")]
+        self.0.registry.sign_out_admissions.invalidate(plugin_id,params.get("account_id").and_then(Value::as_str));
         if matches!(method,"profile.photos"|"profile.update") {
             return Err(HostError::code(ch_protocol::ErrorCode::NotSupported,
                 "profile photo/update calls require their original owned seam"));
@@ -665,6 +697,11 @@ impl HostHandle {
                 .ok_or_else(|| HostError::UnknownPlugin(plugin_id.to_owned()))?;
             (e.cmd.clone(), e.state.clone())
         };
+        if method=="account.preview_sign_out" || (method=="account.sign_out" &&
+            (params.get("review").is_some() || matches!(&state,PluginState::Running {api_version,capabilities,..}
+            if ch_protocol::sign_out::declarations_supported(ch_protocol::API_VERSION,api_version,capabilities,&["account.preview_sign_out","account.sign_out"])))) {
+            return Err(HostError::code(ch_protocol::ErrorCode::NotSupported,"account sign-out requires its original owned seam"));
+        }
         if method=="folders.preview_rules" || (method=="folders.set_rules" &&
             (params.get("review").is_some() || matches!(&state,PluginState::Running {api_version,capabilities,..}
             if ch_protocol::folder_rules::declarations_supported(ch_protocol::API_VERSION,api_version,capabilities,&["folders.preview_rules","folders.set_rules"])))) {
@@ -756,6 +793,8 @@ impl HostHandle {
         } else { None };
         let (tx, rx) = oneshot::channel();
         cmd.send(Command::Call {
+            #[cfg(target_os="linux")]
+            sign_out_work,
             sticker:None,
             #[cfg(target_os="linux")]
             ordinary,
@@ -777,9 +816,12 @@ impl HostHandle {
         cancel:CancellationToken)->Result<Value,HostError> {
         let plugin=permit.plugin().to_owned();
         let params=serde_json::to_value(permit.params())?;
+        #[cfg(target_os="linux")]
+        let sign_out_work=Some(self.0.registry.sign_out_lanes.admit(&plugin,params.get("account_id").and_then(Value::as_str).unwrap_or(""))?);
         let cmd={let registry=self.0.registry.lock();registry.get(&plugin).and_then(|entry|entry.cmd.clone())}.ok_or(HostError::ShuttingDown)?;
         let (reply,receive)=oneshot::channel();
         cmd.send(Command::Call {sticker:Some(Box::new(permit)),
+            #[cfg(target_os="linux")] sign_out_work,
             #[cfg(target_os="linux")]
             ordinary:None,
             #[cfg(target_os="linux")] input:None,
@@ -798,7 +840,7 @@ impl HostHandle {
         #[cfg(target_os="linux")]
         { self.0.registry.pinned_order_admissions.invalidate(plugin_id,None); }
         #[cfg(target_os="linux")]
-        { self.0.registry.folder_rules_admissions.invalidate(plugin_id,None); }
+        { self.0.registry.folder_rules_admissions.invalidate(plugin_id,None);let _=self.check_original_account_admission(plugin_id,None); }
         #[cfg(target_os="linux")]
         if Self::clear_history_sibling(method) {self.0.registry.clear_admissions.invalidate(plugin_id,None);self.0.registry.leave_admissions.invalidate(plugin_id,None);}
         let v = self
@@ -818,7 +860,7 @@ impl HostHandle {
         #[cfg(target_os="linux")]
         { self.0.registry.pinned_order_admissions.invalidate(plugin_id,None); }
         #[cfg(target_os="linux")]
-        { self.0.registry.folder_rules_admissions.invalidate(plugin_id,None); }
+        { self.0.registry.folder_rules_admissions.invalidate(plugin_id,None);let _=self.check_original_account_admission(plugin_id,None); }
         #[cfg(target_os="linux")]
         if Self::clear_history_sibling(method) {self.0.registry.clear_admissions.invalidate(plugin_id,None);self.0.registry.leave_admissions.invalidate(plugin_id,None);}
         let v = self
@@ -834,6 +876,8 @@ impl HostHandle {
 
     /// Graceful shutdown of every running plugin, in parallel (app quit).
     pub async fn shutdown(&self) {
+        #[cfg(target_os="linux")]
+        self.0.registry.sign_out_lanes.close();
         let cmds: Vec<(String, mpsc::Sender<Command>)> = self
             .0
             .registry

@@ -10,6 +10,8 @@ pub(crate) struct LogicalOwnerObservation {
     issuer: Arc<()>,
     epoch: Arc<CancellationToken>,
     owner: Arc<AccountRow>,
+    #[cfg(target_os="linux")]
+    activity:Arc<MetadataActivity>,
 }
 impl fmt::Debug for LogicalOwnerObservation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -21,8 +23,53 @@ impl LogicalOwnerObservation {
     pub(crate) fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.issuer, &other.issuer) && Arc::ptr_eq(&self.epoch, &other.epoch)
     }
+    #[cfg(all(test,target_os="linux"))]
+    pub(crate) fn snapshot_work_idle(&self)->bool {self.activity.0.lock().unwrap_or_else(PoisonError::into_inner).active==0}
+    #[cfg(target_os="linux")]
+    pub(crate) fn retain_snapshot_work(&self)->Option<Arc<dyn Send+Sync>> {self.activity.begin().ok().map(|work|Arc::new(work) as Arc<dyn Send+Sync>)}
     pub(crate) fn account_id(&self) -> &str { &self.owner.account_id }
     pub(crate) fn plugin_id(&self) -> &str { &self.owner.plugin_id }
+}
+
+#[cfg(target_os="linux")]
+#[derive(Default)]
+struct MetadataActivity(Mutex<MetadataActivityState>);
+#[cfg(target_os="linux")]
+#[derive(Default)]
+struct MetadataActivityState {active:usize,retiring:Option<std::sync::Weak<MetadataRetirementInner>>}
+#[cfg(target_os="linux")]
+struct MetadataWork(Arc<MetadataActivity>);
+#[cfg(target_os="linux")]
+impl Drop for MetadataWork {fn drop(&mut self) {
+    let mut state=self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
+    state.active=state.active.checked_sub(1).expect("original metadata work releases once");
+}}
+#[cfg(target_os="linux")]
+struct MetadataRetirementInner {activity:Arc<MetadataActivity>,veto:CancellationToken}
+/// Exact logical-owner metadata closure, not a deletion or network permit.
+#[cfg(target_os="linux")]
+pub(crate) struct MetadataRetirement(Arc<MetadataRetirementInner>);
+#[cfg(target_os="linux")]
+impl MetadataActivity {
+    fn begin(self:&Arc<Self>)->Result<MetadataWork,crate::managed_sources::Error> {
+        let mut state=self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(retiring)=state.retiring.as_ref().and_then(std::sync::Weak::upgrade) {retiring.veto.cancel();return Err(crate::managed_sources::Error::Closed);}
+        state.active=state.active.checked_add(1).ok_or(crate::managed_sources::Error::Busy)?;
+        Ok(MetadataWork(self.clone()))
+    }
+    fn retire(self:&Arc<Self>)->Result<MetadataRetirement,crate::managed_sources::Error> {
+        let mut state=self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.active!=0||state.retiring.as_ref().is_some_and(|v|v.strong_count()!=0) {return Err(crate::managed_sources::Error::Busy);}
+        let retiring=Arc::new(MetadataRetirementInner {activity:self.clone(),veto:CancellationToken::new()});
+        state.retiring=Some(Arc::downgrade(&retiring));Ok(MetadataRetirement(retiring))
+    }
+}
+#[cfg(target_os="linux")]
+impl MetadataRetirement {
+    pub(crate) fn current(&self)->bool {
+        let state=self.0.activity.0.lock().unwrap_or_else(PoisonError::into_inner);
+        !self.0.veto.is_cancelled()&&state.active==0&&state.retiring.as_ref().is_some_and(|v|std::ptr::eq(v.as_ptr(),self.0.as_ref()))
+    }
 }
 
 enum Entry { Current(LogicalOwnerObservation), Blocked }
@@ -76,7 +123,7 @@ impl LogicalOwners {
     }
 
     fn issue(&self, row: &AccountRow) -> LogicalOwnerObservation {
-        LogicalOwnerObservation { issuer: self.0.issuer.clone(), epoch: Arc::new(CancellationToken::new()), owner: Arc::new(row.clone()) }
+        LogicalOwnerObservation { issuer: self.0.issuer.clone(), epoch: Arc::new(CancellationToken::new()), owner: Arc::new(row.clone()),#[cfg(target_os="linux")] activity:Arc::default() }
     }
 
     // The row was read on the actual Accounts connection, under its mutex.
@@ -130,8 +177,10 @@ impl LogicalOwners {
         -> Result<R, crate::managed_sources::Error>
     where R: Send + 'static, F: FnOnce() -> R + Send + 'static {
         if !self.current(origin) { return Err(crate::managed_sources::Error::Closed); }
+        let actual=origin.activity.begin()?;
         let references=self.0.references.clone();let domain=self.clone();let original=origin.clone();
         self.0.jobs.run_wait_until(&origin.epoch,move|| {
+            let _actual=actual;
             let _references=references.read();
             if !domain.current(&original) {return Err(crate::managed_sources::Error::Closed);}
             Ok(work())
@@ -147,6 +196,22 @@ impl LogicalOwners {
             if stopped.is_cancelled() {return Err(crate::managed_sources::Error::Closed);}
             Ok(work())
         }).await?
+    }
+
+    #[cfg(target_os="linux")]
+    pub(super) fn retire_metadata(&self,origin:&LogicalOwnerObservation)->Result<MetadataRetirement,crate::managed_sources::Error> {
+        if !self.current(origin) {return Err(crate::managed_sources::Error::Closed);}
+        origin.activity.retire()
+    }
+    // Called only by the actual Accounts-issued continuation after its original
+    // durable suspend. Advancing the old epoch cannot revive delayed native metadata.
+    #[cfg(target_os="linux")]
+    pub(super) fn finish_retired(&self,origin:&LogicalOwnerObservation) {
+        let mut state=self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if !state.closed&&state.entries.get(origin.account_id()).is_some_and(|entry|matches!(entry,Entry::Current(old) if old.same(origin))) {
+            origin.epoch.cancel();let mut row=origin.owner.as_ref().clone();row.enabled=false;
+            state.entries.insert(row.account_id.clone(),Entry::Current(self.issue(&row)));
+        }
     }
 
     #[cfg(target_os = "linux")]

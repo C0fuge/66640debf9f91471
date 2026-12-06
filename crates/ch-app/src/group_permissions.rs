@@ -118,6 +118,7 @@ impl Service {
 }
 impl App {
     pub(crate) async fn group_permissions(&self,thread:Thread,write:Option<(String,Permissions)>)->Result<Value> {
+        self.admit_sign_out_sibling(&thread.account_id);
         let started=Instant::now();let started_async=tokio::time::Instant::now();
         if !scope(&thread) {return Err(Failure::Invalid);}
         if let Some((context,change))=&write {

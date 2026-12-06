@@ -2,7 +2,7 @@
 //! ([`EventSink`]) and where runtime secrets live ([`SecretStore`]).
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use ch_protocol::events::Event;
@@ -27,8 +27,12 @@ pub trait EventSink: Send + Sync + 'static {
 #[cfg(target_os = "linux")]
 #[async_trait]
 pub(crate) trait OwnedEventSink: Send + Sync + 'static {
-    async fn deliver_owned(&self, plugin_id: &str, origin: crate::runtime::LogicalOwnerObservation,
-        event: Event) -> Result<(), String>;
+    async fn deliver_owned(
+        &self,
+        plugin_id: &str,
+        origin: crate::runtime::LogicalOwnerObservation,
+        event: Event,
+    ) -> Result<(), String>;
 }
 
 /// A sink that drops everything (tests, tools).
@@ -47,6 +51,24 @@ impl EventSink for NullSink {
 /// later task; [`MemorySecretStore`] serves tests.
 #[async_trait]
 pub trait SecretStore: Send + Sync + 'static {
+    /// Original-purpose runtime snapshot; default stores cannot issue cleanup authority.
+    #[doc(hidden)]
+    async fn original_runtime_bundle(
+        &self,
+        _plugin: &str,
+        _account: &str,
+    ) -> Result<Option<super::OriginalRuntimeBundle>, SecretError> {
+        Ok(None)
+    }
+    /// Execute a consumed exact original key deletion under the store's actual lock.
+    #[doc(hidden)]
+    async fn delete_original_runtime(
+        &self,
+        _original: super::OriginalRuntimeDelete,
+    ) -> Result<(), SecretError> {
+        Err(SecretError("original runtime cleanup unsupported".into()))
+    }
+
     /// Every secret of the account.
     async fn get_all(
         &self,
@@ -70,6 +92,8 @@ pub trait SecretStore: Send + Sync + 'static {
 #[derive(Debug, Default)]
 pub struct MemorySecretStore {
     inner: Mutex<BTreeMap<(String, String), BTreeMap<String, String>>>,
+    issuer: Arc<()>,
+    epochs: super::RuntimeEpochs,
 }
 
 impl MemorySecretStore {
@@ -91,6 +115,50 @@ impl MemorySecretStore {
 
 #[async_trait]
 impl SecretStore for MemorySecretStore {
+    async fn original_runtime_bundle(
+        &self,
+        plugin: &str,
+        account: &str,
+    ) -> Result<Option<super::OriginalRuntimeBundle>, SecretError> {
+        let locked = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let values = locked
+            .get(&(plugin.into(), account.into()))
+            .cloned()
+            .unwrap_or_default();
+        let Some(epoch) = self.epochs.observe(plugin, account) else {
+            return Ok(None);
+        };
+        let observed = super::OriginalRuntimeSecrets::capture(
+            self.issuer.clone(),
+            epoch,
+            plugin.into(),
+            account.into(),
+            &values,
+        );
+        drop(locked);
+        Ok(Some(super::OriginalRuntimeBundle { values, observed }))
+    }
+    async fn delete_original_runtime(
+        &self,
+        original: super::OriginalRuntimeDelete,
+    ) -> Result<(), SecretError> {
+        let mut values = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        original.check_store(&self.issuer)?;
+        let current = values
+            .get_mut(&(original.plugin().into(), original.account().into()))
+            .ok_or_else(|| SecretError("original runtime secret unavailable".into()))?;
+        if current.remove(original.key()).is_none() {
+            return Err(SecretError("original runtime secret unavailable".into()));
+        }
+        Ok(())
+    }
+
     async fn get_all(
         &self,
         plugin_id: &str,
@@ -106,9 +174,15 @@ impl SecretStore for MemorySecretStore {
         key: &str,
         value: &str,
     ) -> Result<(), SecretError> {
-        self.inner
+        let mut values = self
+            .inner
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.epochs.mutate(plugin_id, account_id);
+        if let Some(plugin) = plugin_id.strip_suffix("/settings") {
+            self.epochs.mutate(plugin, account_id);
+        }
+        values
             .entry((plugin_id.to_owned(), account_id.to_owned()))
             .or_default()
             .insert(key.to_owned(), value.to_owned());
@@ -121,12 +195,15 @@ impl SecretStore for MemorySecretStore {
         account_id: &str,
         key: &str,
     ) -> Result<(), SecretError> {
-        if let Some(m) = self
+        let mut values = self
             .inner
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get_mut(&(plugin_id.to_owned(), account_id.to_owned()))
-        {
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.epochs.mutate(plugin_id, account_id);
+        if let Some(plugin) = plugin_id.strip_suffix("/settings") {
+            self.epochs.mutate(plugin, account_id);
+        }
+        if let Some(m) = values.get_mut(&(plugin_id.to_owned(), account_id.to_owned())) {
             m.remove(key);
         }
         Ok(())

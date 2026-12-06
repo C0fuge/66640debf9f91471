@@ -259,14 +259,14 @@ fn original_whitespace_caps_raw_presence_and_preview_envelope() {
 
 #[test]
 fn api19_boolean_capability_and_registry_are_additive_declarations_only() {
-    assert_eq!(API_VERSION, "1.15.0");
-    assert_eq!(METHODS.len(), 132);
+    assert_eq!(API_VERSION, "1.16.0");
+    assert_eq!(METHODS.len(), 133);
     assert_eq!(
         METHODS
             .iter()
             .filter(|m| m.direction == CallDirection::CoreToPlugin)
             .count(),
-        129
+        130
     );
     let row = method("group.preview_create").unwrap();
     assert_eq!(

@@ -670,7 +670,7 @@ pub(super) fn publish(supervisor: &Supervisor, conn: &Arc<Conn>, call: Call) {
             || Instant::now() >= deadline
             || !origin.current(conn)
             || Support::capture(supervisor, conn).as_ref() != Some(&origin.support)
-            || conn.leaves().len() + conn.own_profiles().len() + conn.pinned_orders().len() + conn.folder_rule_jobs().len() + conn.profile_photos().len() + conn.clears().len() + conn.joins().len() + conn.creations().len() >= 4
+            || conn.leaves().len() + conn.own_profiles().len() + conn.pinned_orders().len() + conn.folder_rule_jobs().len() + conn.sign_out_jobs().len() + conn.profile_photos().len() + conn.clears().len() + conn.joins().len() + conn.creations().len() >= 4
         {
             return Err(unavailable());
         }

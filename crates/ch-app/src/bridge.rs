@@ -52,6 +52,7 @@ impl App {
 
     pub(crate) async fn dispatch(&self, request: Request, caller:tokio_util::sync::CancellationToken,admission:&crate::RequestAdmission) -> Result<Value> {
         match request {
+            Request::ReviewAccountSignOut {..}|Request::DiscardAccountSignOut {..}|Request::SignOutAccount {..}|Request::AccountSignOutStatus {..}=>Err(Failure::Invalid),
             Request::ReviewFolderRules {..}|Request::DiscardFolderRules {..}|Request::SetChatFolderRules {..}|Request::FolderRulesStatus {..}=>Err(Failure::Invalid),
             Request::ReviewPinnedOrder {..}|Request::DiscardPinnedOrder {..}|Request::ReorderPinnedChats {..}|Request::PinnedOrderStatus {..}=>Err(Failure::Invalid),
             Request::ReviewChatLeave {..}|Request::DiscardChatLeave {..}|Request::LeaveChat {..}|Request::ChatLeaveStatus {..}=>Err(Failure::Invalid),

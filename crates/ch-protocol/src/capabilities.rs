@@ -13,6 +13,7 @@ pub use crate::profile_update::ProfileUpdateCapabilityParams;
 pub use crate::chat_leave::ChatLeaveCapabilityParams;
 pub use crate::pinned_order::PinnedOrderCapabilityParams;
 pub use crate::folder_rules::FolderRulesCapabilityParams;
+pub use crate::sign_out::SignOutCapabilityParams;
 
 /// One capability value: `true`/`false`, or a parameter object.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.15.0
+# Contact Hub plugin API, version 1.16.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -154,6 +154,15 @@ remains App140/native106 of128, API1.14/database-schema16. App144/native108 of12
 API1.15/schema16 is candidate arithmetic only. See
 [ADR0076](adr/0076-original-folder-rules.md).
 
+Version 1.16.0 adds read-only `account.preview_sign_out` and an optional original
+reviewed subset of `account.sign_out`, plus a purpose-specific optional extension
+on the existing `secrets.delete` callback. Registry arithmetic is **130 plugin +
+3 host =133 contracts**. Syntax in `schemas/sign_out.json`, `ch_protocol::sign_out`
+and Python `sign_out` grants no logout, lifecycle or cleanup authority. The verified
+baseline is App144/native108of129/API1.15/schema16; App148/native110of130/API1.16
+is candidate arithmetic only. No Native/Host/App/UI implementation is activated
+by this typed seam. See [ADR0077](adr/0077-original-account-sign-out.md).
+
 ## 1. Model and vocabulary
 
 - **Core / host**: the Contact Hub process. It spawns plugins, owns the database
@@ -306,7 +315,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.15.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.16.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -2007,6 +2016,53 @@ emit `auth.step` with `flow: "two_factor"`, `kind: "email_code"` and finish with
 **`account.sign_out`** (`sign_out`) — params: `account_id`. result: `{}`. Ends the
 session on the platform, deletes the plugin's local session (and calls
 `secrets.delete` for what it stored), then reports `status: auth_required`.
+
+#### Original reviewed current-session sign-out (API1.16)
+
+`account.preview_sign_out` (`sign_out.preview`) takes exactly `{account_id}` and
+returns required closed `{version:1,can_sign_out,self,proof_id,read_id}`. Supported
+`self` is `{user_id,display_name}`: a positive canonical signed64 decimal user ID
+and safe nonblank Unicode label (at most4096 UTF-8 bytes). Unsupported previews
+must explicitly encode `self`, `proof_id` and `read_id` as null. No phone, path,
+key/hash, authorization/device selector or token is exposed.
+
+Require original negotiated major1/minor>=16, both active methods, literal
+`sign_out.preview:true` and exactly
+`sign_out:{review_profile:1,scope:"current_authorization",local_suspend:"disable_cleanup_on_ack",future_auth_token:"discard"}`.
+A reviewed `account.sign_out` takes exactly `{account_id,review:{proof_id,read_id}}`
+and succeeds only with `{sign_out:{version:1,proof_id,read_id}}` matching the
+original consumed tuple. Proof is64 lowercase hex; read/final IDs are original
+published positive signed64 RPC integers. Required nulls, duplicate/escaped member
+aliases and original request/response correlation are checked before broad DTO or
+Empty projection in both SDKs. Bodies<=128KiB and frames<=132KiB count original
+whitespace/escapes. Legacy AccountParams/Empty and typed-default/absent/optional-null
+ACK behavior stay unchanged outside this reviewed profile; any present non-null
+optional ACK is strictly validated. Reviewed missing/null/bare ACK refuses.
+
+Success retains the documented effect: one original current-session remote logout,
+exact owned local session/runtime-key cleanup and source-bound `auth_required`.
+The local account is durably disabled first; safe unknown/partial cleanup never
+retries remote logout or silently reenables it. Original runtime/namespace cleanup
+capabilities and actual lifecycle/writer/sender/SQLite/keyring closure belong to
+Native/Host, not these DTOs or a generic Empty result. Other-device revocation,
+account/cache/history/outbox deletion, Core settings credential deletion, hidden
+postread/retry and future-token persistence are outside this operation.
+
+The existing plugin-to-core callback accepts the declared strict cleanup extension
+`secrets.delete({account_id,key,sign_out:{proof_id,read_id,final_id}})->{}`. The
+callback's own JSON-RPC ID remains an ordinary RequestId (including SDK `p-N`
+strings); the embedded read/final IDs are positive signed64 integers. Presence
+of `sign_out`, including null, selects strict extension validation. Allowed syntax
+keys are only `api_hash`, `proxy_username`, `proxy_password`; Host independently
+requires the originally captured present key subset, account birth/runtime-secret
+generation and exact pending original final's one-shot grant. A declared extension
+cannot supply namespace/value/path or manufacture permission. Plain legacy callback
+params/results remain unchanged; no secret enumeration or new callback method is
+introduced. Generic callbacks during retirement cannot bypass the actual Host
+continuation. Combined final acknowledgement additionally requires genuine original
+LoggedOut, completed local cleanup and committed original authentication-state
+observation; a received remote ACK alone is insufficient. Conformance keeps its
+existing safe skip and never synthesizes reviewed logout or cleanup authority.
 
 ### 11.24 Stickers
 

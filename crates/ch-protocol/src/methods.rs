@@ -1,4 +1,4 @@
-//! Types generated once from `schemas/methods/*.json` (API v1.15.0). The schemas are the contract; the
+//! Types generated once from `schemas/methods/*.json` (API v1.16.0). The schemas are the contract; the
 //! tests in `tests/` keep these types in step with them. `str_enum!` enums keep unknown values
 //! as `Unknown(String)` (spec §18).
 #![allow(clippy::struct_excessive_bools, missing_docs, unused_imports)]
@@ -587,9 +587,17 @@ pub struct GhostApplyParams {
 
 pub type GhostApplyResult = Empty;
 
-pub type AccountSignOutParams = AccountParams;
-
-pub type AccountSignOutResult = Empty;
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct AccountSignOutParams {
+    pub account_id: AccountId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::sign_out::SignOutReview>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct AccountSignOutResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_out: Option<crate::sign_out::SignOutAck>,
+}
 
 // ---- methods/core.json ----
 
@@ -606,6 +614,8 @@ pub type SecretsSetResult = Empty;
 pub struct SecretsDeleteParams {
     pub account_id: AccountId,
     pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_out: Option<crate::sign_out::SignOutCleanup>,
 }
 
 pub type SecretsDeleteResult = Empty;
@@ -1948,3 +1958,7 @@ pub type ChatsPreviewPinnedOrderResult = crate::pinned_order::PinnedOrderPreview
 // API1.15 additive closed preview; no authority is carried by these aliases.
 pub type FoldersPreviewRulesParams = crate::folder_rules::FolderRulesReadParams;
 pub type FoldersPreviewRulesResult = crate::folder_rules::FolderRulesPreviewResult;
+
+// API1.16 additive closed preview; legacy AccountParams/Empty stay broad outside profile.
+pub type AccountPreviewSignOutParams = crate::sign_out::SignOutReadParams;
+pub type AccountPreviewSignOutResult = crate::sign_out::SignOutPreviewResult;

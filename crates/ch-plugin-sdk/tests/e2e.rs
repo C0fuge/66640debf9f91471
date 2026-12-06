@@ -1168,7 +1168,7 @@ async fn group_photo_preview_is_typed_closed_and_never_implicitly_requests_sourc
         }
         let mut core = FakeCore::new(builder.build().unwrap());
         let init = core.initialize().await.unwrap();
-        assert_eq!(init["api_version"], "1.15.0");
+        assert_eq!(init["api_version"], "1.16.0");
         core.start("a", json!({})).await.unwrap();
         let params = json!({"account_id":"a","chat_id":"group","path":"/synthetic/stage/bytes"});
         if enabled {

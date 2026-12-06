@@ -381,13 +381,29 @@ impl Host {
                 EmitError::Rejected(error::invalid_params("params", "invalid photo params"))
             })?;
         }
+        // Snapshot the original callback once before any await. The subsequent
+        // frame cannot reserialize mutable/custom params into a different tuple.
+        let cleanup_params = if method == "secrets.delete" {
+            let raw=serde_json::to_string(params).map_err(|_|EmitError::Rejected(error::invalid_params("params","invalid sign-out cleanup params")))?;
+            ch_protocol::sign_out::validate_optional_callback_params(&raw).map_err(|_|EmitError::Rejected(error::invalid_params("params","invalid sign-out cleanup params")))?;
+            if ch_protocol::sign_out::callback_params_present(&raw) {
+                let core_api=self.0.init.get().map(|p|p.api_version.as_str()).unwrap_or("");
+                if !ch_protocol::sign_out::cleanup_declarations_supported(core_api,ch_protocol::API_VERSION,&self.0.caps) {
+                    return Err(EmitError::Rejected(error::not_supported("sign_out.preview")));
+                }
+            }
+            Some(serde_json::value::RawValue::from_string(raw).map_err(|_|EmitError::Rejected(error::invalid_params("params","invalid cleanup JSON")))?)
+        } else {None};
         let timeout =
             ch_protocol::method(method).map_or(DEFAULT_TIMEOUT_SECONDS, |m| m.timeout_seconds);
         let shared = &self.0;
         let v = shared
             .call(
                 method,
-                |id| shared.send(&Request::new(id, method, params)),
+                |id| match cleanup_params {
+                    Some(raw)=>shared.send(&Request::new(id,method,raw)),
+                    None=>shared.send(&Request::new(id,method,params)),
+                },
                 Duration::from_secs(timeout.into()),
             )
             .await?;
@@ -509,6 +525,7 @@ impl Account {
         let p = SecretsDeleteParams {
             account_id: self.id().clone(),
             key: key.into(),
+            sign_out: None,
         };
         self.host
             .request::<_, Empty>("secrets.delete", &p)

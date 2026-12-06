@@ -363,6 +363,7 @@ impl App {
         caller: CancellationToken,
         admission: crate::RequestAdmission,
     ) -> Result<Value> {
+        self.admit_sign_out_sibling(&account);
         let expires = admission.started + TTL;
         let svc = self.chat_flags.clone();
         if ch_protocol::common::is_valid_id(&account) {
@@ -597,6 +598,7 @@ impl App {
         caller: CancellationToken,
         admission: crate::RequestAdmission,
     ) -> Result<Value> {
+        self.admit_sign_out_sibling(&account);
         let svc = self.chat_flags.clone();
         if !ch_protocol::common::is_valid_id(&account) || !opaque(&context) || caller.is_cancelled()
         {

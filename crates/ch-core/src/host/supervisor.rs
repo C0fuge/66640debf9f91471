@@ -72,6 +72,9 @@ pub(super) mod pinned_order;
 #[path="folder_rules.rs"]
 pub(super) mod folder_rules;
 #[cfg(target_os="linux")]
+#[path="sign_out.rs"]
+pub(super) mod sign_out;
+#[cfg(target_os="linux")]
 #[path="chat_leave.rs"]
 pub(super) mod chat_leave;
 #[path="photo_raw.rs"]
@@ -90,6 +93,8 @@ pub(crate) struct AccountRecord {
     // One interval of successful account.start on this process. Status events
     // and duplicate starts preserve it; callers only receive child tokens.
     run: Option<CancellationToken>,
+    #[cfg(target_os="linux")]
+    runtime_secrets:Option<super::OriginalRuntimeSecrets>,
 }
 
 impl AccountRecord {
@@ -134,6 +139,8 @@ pub(crate) struct PluginEntry {
 
 pub(crate) struct Registry {
     #[cfg(target_os="linux")]
+    pub(crate) sign_out_lanes:super::sign_out_fence::Lanes,
+    #[cfg(target_os="linux")]
     profile_photo_epochs:profile_photos::Epochs,
     #[cfg(target_os="linux")]
     own_profile_epochs:profile_photos::Epochs,
@@ -142,11 +149,15 @@ pub(crate) struct Registry {
     #[cfg(target_os="linux")]
     folder_rules_epochs:profile_photos::Epochs,
     #[cfg(target_os="linux")]
+    sign_out_epochs:profile_photos::Epochs,
+    #[cfg(target_os="linux")]
     pub(super) own_profile_admissions:clear_history::Admissions,
     #[cfg(target_os="linux")]
     pub(super) pinned_order_admissions:clear_history::Admissions,
     #[cfg(target_os="linux")]
     pub(super) folder_rules_admissions:clear_history::Admissions,
+    #[cfg(target_os="linux")]
+    pub(super) sign_out_admissions:clear_history::Admissions,
     #[cfg(target_os="linux")]
     pub(super) clear_admissions: clear_history::Admissions,
     #[cfg(target_os="linux")]
@@ -163,6 +174,8 @@ impl Registry {
     pub fn new() -> Self {
         Self {
             #[cfg(target_os="linux")]
+            sign_out_lanes:super::sign_out_fence::Lanes::default(),
+            #[cfg(target_os="linux")]
             clear_admissions: clear_history::Admissions::default(),
             #[cfg(target_os="linux")]
             leave_admissions: clear_history::Admissions::default(),
@@ -176,12 +189,14 @@ impl Registry {
             pinned_order_epochs:profile_photos::Epochs::default(),
             #[cfg(target_os="linux")]
             folder_rules_epochs:profile_photos::Epochs::default(),
+            #[cfg(target_os="linux")] sign_out_epochs:profile_photos::Epochs::default(),
             #[cfg(target_os="linux")]
             own_profile_admissions:clear_history::Admissions::default(),
             #[cfg(target_os="linux")]
             pinned_order_admissions:clear_history::Admissions::default(),
             #[cfg(target_os="linux")]
             folder_rules_admissions:clear_history::Admissions::default(),
+            #[cfg(target_os="linux")] sign_out_admissions:clear_history::Admissions::default(),
             plugins: Mutex::new(BTreeMap::new()),
             changes: broadcast::channel(1024).0,
             #[cfg(target_os = "linux")]
@@ -206,7 +221,7 @@ impl Registry {
     #[cfg(target_os = "linux")]
     fn publish_account(&self, info: AccountInfo, origin: Option<LogicalOwnerObservation>) {
         if let Some(origin) = origin.filter(|origin| !origin.is_revoked()) {
-            let _ = self.owned_changes.send(OwnedStateChange::Account(OwnedAccountSnapshot::new(info.clone(), origin)));
+            let _ = self.owned_changes.send(OwnedStateChange::Account(OwnedAccountSnapshot::queued(info.clone(), origin)));
         }
         let _ = self.changes.send(StateChange::Account(info));
     }
@@ -218,7 +233,7 @@ impl Registry {
                 return;
             };
             #[cfg(target_os="linux")]
-            if !profile_photos::same_negotiation(&e.state,&state) {self.profile_photo_epochs.invalidate(plugin_id,None);self.own_profile_epochs.invalidate(plugin_id,None);self.pinned_order_epochs.invalidate(plugin_id,None);self.folder_rules_epochs.invalidate(plugin_id,None);self.pinned_order_admissions.invalidate(plugin_id,None);self.folder_rules_admissions.invalidate(plugin_id,None);self.own_profile_admissions.invalidate(plugin_id,None);self.leave_admissions.invalidate(plugin_id,None);self.leave_epochs.invalidate(plugin_id,None);}
+            if !profile_photos::same_negotiation(&e.state,&state) {self.profile_photo_epochs.invalidate(plugin_id,None);self.own_profile_epochs.invalidate(plugin_id,None);self.pinned_order_epochs.invalidate(plugin_id,None);self.folder_rules_epochs.invalidate(plugin_id,None);self.sign_out_epochs.invalidate(plugin_id,None);self.sign_out_admissions.invalidate(plugin_id,None);self.pinned_order_admissions.invalidate(plugin_id,None);self.folder_rules_admissions.invalidate(plugin_id,None);self.own_profile_admissions.invalidate(plugin_id,None);self.leave_admissions.invalidate(plugin_id,None);self.leave_epochs.invalidate(plugin_id,None);}
             if e.state == state {
                 return;
             }
@@ -284,7 +299,7 @@ impl Registry {
                 .or_insert_with(|| AccountRecord {
                     info: AccountInfo::new(plugin_id, account_id),
                     spec: AccountSpec::default(),
-                    run: None,
+                    run: None, #[cfg(target_os="linux")] runtime_secrets:None,
                     start: None,
                     removal: Evidence::default(),
                 });
@@ -293,7 +308,7 @@ impl Registry {
             { origin = rec.logical_origin().cloned(); }
             f(rec);
             #[cfg(target_os="linux")]
-            if profile_photos::identity_changed(&before,&rec.info) {self.profile_photo_epochs.invalidate(plugin_id,Some(account_id));self.own_profile_epochs.invalidate(plugin_id,Some(account_id));self.pinned_order_epochs.invalidate(plugin_id,Some(account_id));self.folder_rules_epochs.invalidate(plugin_id,Some(account_id));self.pinned_order_admissions.invalidate(plugin_id,Some(account_id));self.folder_rules_admissions.invalidate(plugin_id,Some(account_id));self.own_profile_admissions.invalidate(plugin_id,Some(account_id));self.leave_admissions.invalidate(plugin_id,Some(account_id));self.leave_epochs.invalidate(plugin_id,Some(account_id));}
+            if profile_photos::identity_changed(&before,&rec.info) {self.profile_photo_epochs.invalidate(plugin_id,Some(account_id));self.own_profile_epochs.invalidate(plugin_id,Some(account_id));self.pinned_order_epochs.invalidate(plugin_id,Some(account_id));self.folder_rules_epochs.invalidate(plugin_id,Some(account_id));self.sign_out_epochs.invalidate(plugin_id,Some(account_id));self.sign_out_admissions.invalidate(plugin_id,Some(account_id));self.pinned_order_admissions.invalidate(plugin_id,Some(account_id));self.folder_rules_admissions.invalidate(plugin_id,Some(account_id));self.own_profile_admissions.invalidate(plugin_id,Some(account_id));self.leave_admissions.invalidate(plugin_id,Some(account_id));self.leave_epochs.invalidate(plugin_id,Some(account_id));}
             if !rec.info.wanted || rec.info.phase != AccountPhase::Running {
                 rec.revoke_run();
             } else if e.state.is_running()
@@ -325,7 +340,7 @@ impl Registry {
             let photo_before=record.info.clone();
             change(record);
             #[cfg(target_os="linux")]
-            if profile_photos::identity_changed(&photo_before,&record.info) {self.profile_photo_epochs.invalidate(plugin,Some(account));self.own_profile_epochs.invalidate(plugin,Some(account));self.pinned_order_epochs.invalidate(plugin,Some(account));self.folder_rules_epochs.invalidate(plugin,Some(account));self.pinned_order_admissions.invalidate(plugin,Some(account));self.folder_rules_admissions.invalidate(plugin,Some(account));self.own_profile_admissions.invalidate(plugin,Some(account));self.leave_admissions.invalidate(plugin,Some(account));self.leave_epochs.invalidate(plugin,Some(account));}
+            if profile_photos::identity_changed(&photo_before,&record.info) {self.profile_photo_epochs.invalidate(plugin,Some(account));self.own_profile_epochs.invalidate(plugin,Some(account));self.pinned_order_epochs.invalidate(plugin,Some(account));self.folder_rules_epochs.invalidate(plugin,Some(account));self.sign_out_epochs.invalidate(plugin,Some(account));self.sign_out_admissions.invalidate(plugin,Some(account));self.pinned_order_admissions.invalidate(plugin,Some(account));self.folder_rules_admissions.invalidate(plugin,Some(account));self.own_profile_admissions.invalidate(plugin,Some(account));self.leave_admissions.invalidate(plugin,Some(account));self.leave_epochs.invalidate(plugin,Some(account));}
             if !record.info.wanted || record.info.phase != AccountPhase::Running { record.revoke_run(); }
             else if running && record.run.is_none() { record.run = Some(CancellationToken::new()); }
             record.info.clone()
@@ -384,7 +399,7 @@ impl Registry {
         // even creating a local record. No unscoped helper can resurrect it.
         if !scope.live() { return false; }
         let record = entry.accounts.entry(account.to_owned()).or_insert_with(|| AccountRecord {
-            info: AccountInfo::new(plugin, account), spec: AccountSpec::default(), run: None, start: None, removal: Evidence::default(),
+            info: AccountInfo::new(plugin, account), spec: AccountSpec::default(), run: None, #[cfg(target_os="linux")] runtime_secrets:None, start: None, removal: Evidence::default(),
         });
         if record.info.phase == AccountPhase::Stopped
             && !record.start.as_ref().is_some_and(|old| old.same_owner(scope)) {
@@ -410,7 +425,7 @@ impl Registry {
             let photo_before=record.info.clone();
             change(record);
             #[cfg(target_os="linux")]
-            if profile_photos::identity_changed(&photo_before,&record.info) {self.profile_photo_epochs.invalidate(plugin,Some(account));self.own_profile_epochs.invalidate(plugin,Some(account));self.pinned_order_epochs.invalidate(plugin,Some(account));self.folder_rules_epochs.invalidate(plugin,Some(account));self.pinned_order_admissions.invalidate(plugin,Some(account));self.folder_rules_admissions.invalidate(plugin,Some(account));self.own_profile_admissions.invalidate(plugin,Some(account));self.leave_admissions.invalidate(plugin,Some(account));self.leave_epochs.invalidate(plugin,Some(account));}
+            if profile_photos::identity_changed(&photo_before,&record.info) {self.profile_photo_epochs.invalidate(plugin,Some(account));self.own_profile_epochs.invalidate(plugin,Some(account));self.pinned_order_epochs.invalidate(plugin,Some(account));self.folder_rules_epochs.invalidate(plugin,Some(account));self.sign_out_epochs.invalidate(plugin,Some(account));self.sign_out_admissions.invalidate(plugin,Some(account));self.pinned_order_admissions.invalidate(plugin,Some(account));self.folder_rules_admissions.invalidate(plugin,Some(account));self.own_profile_admissions.invalidate(plugin,Some(account));self.leave_admissions.invalidate(plugin,Some(account));self.leave_epochs.invalidate(plugin,Some(account));}
             if !record.info.wanted || record.info.phase != AccountPhase::Running { record.revoke_run(); }
             else if running && record.run.is_none() { record.run = Some(CancellationToken::new()); }
             (record.info.clone(), live)
@@ -512,6 +527,8 @@ pub(crate) enum Command {
     #[cfg(target_os="linux")]
     FolderRules(Box<folder_rules::Call>),
     #[cfg(target_os="linux")]
+    SignOut(Box<sign_out::Call>),
+    #[cfg(target_os="linux")]
     ChatLeave(Box<chat_leave::Call>),
     #[cfg(target_os = "linux")]
     SourceProducer { account:String, reply:oneshot::Sender<Result<super::NativeProducer,HostError>> },
@@ -534,6 +551,8 @@ pub(crate) enum Command {
         reply: oneshot::Sender<RemovalStop>,
     },
     Call {
+        #[cfg(target_os="linux")]
+        sign_out_work:Option<Arc<super::sign_out_fence::Work>>,
         #[cfg(target_os="linux")]
         ordinary:Option<Arc<crate::clear_history::SendLease>>,
         sticker: Option<Box<crate::sticker_sends::StickerFramePermit>>,
@@ -573,6 +592,10 @@ enum PendingKind {
     PinnedOrder(Arc<pinned_order::Record>),
     #[cfg(target_os="linux")]
     FolderRules(Arc<folder_rules::Record>),
+    #[cfg(target_os="linux")]
+    SignOut(Arc<sign_out::Record>),
+    #[cfg(target_os="linux")]
+    SignOutStop(Arc<sign_out::Record>),
     #[cfg(target_os="linux")]
     ChatLeave(Arc<chat_leave::Record>),
     #[cfg(target_os="linux")]
@@ -617,6 +640,8 @@ trait FramePublication: Send + Sync {
 
 enum Out {
     Frame(Vec<u8>),
+    #[cfg(target_os="linux")]
+    TrackedFrame(Vec<u8>,Arc<dyn Send+Sync>),
     /// Original work guard outlives queueing, write_all and flush. Never Debug.
     #[cfg(target_os="linux")]
     OwnedFrame(Vec<u8>, Arc<dyn Send + Sync>, Arc<dyn FramePublication>),
@@ -641,17 +666,25 @@ struct Conn {
     #[cfg(target_os="linux")]
     folder_rules_work:Mutex<HashMap<i64,Arc<folder_rules::Record>>>,
     #[cfg(target_os="linux")]
+    sign_out_work:Mutex<HashMap<i64,Arc<sign_out::Record>>>,
+    #[cfg(target_os="linux")]
+    sign_out_calls:Mutex<HashMap<i64,Arc<sign_out::OrdinaryCall>>>,
+    #[cfg(target_os="linux")]
     own_profile_read_ids:Mutex<HashMap<i64,std::sync::Weak<own_profile::ReadLineage>>>,
     #[cfg(target_os="linux")]
     pinned_order_read_ids:Mutex<HashMap<i64,std::sync::Weak<pinned_order::ReadLineage>>>,
     #[cfg(target_os="linux")]
     folder_rules_read_ids:Mutex<HashMap<i64,std::sync::Weak<folder_rules::ReadLineage>>>,
     #[cfg(target_os="linux")]
+    sign_out_read_ids:Mutex<HashMap<i64,std::sync::Weak<sign_out::ReadLineage>>>,
+    #[cfg(target_os="linux")]
     own_profile_support_raw:AtomicBool,
     #[cfg(target_os="linux")]
     pinned_order_support_raw:AtomicBool,
     #[cfg(target_os="linux")]
     folder_rules_support_raw:AtomicBool,
+    #[cfg(target_os="linux")]
+    sign_out_support_raw:AtomicBool,
     #[cfg(target_os="linux")]
     profile_photo_work:Mutex<HashMap<i64,Arc<profile_photos::Record>>>,
     #[cfg(target_os="linux")]
@@ -711,6 +744,12 @@ impl Conn {
     #[cfg(target_os="linux")]
     fn pinned_orders(&self)->std::sync::MutexGuard<'_,HashMap<i64,Arc<pinned_order::Record>>> {self.pinned_order_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
     #[cfg(target_os="linux")]
+    fn original_calls(&self)->std::sync::MutexGuard<'_,HashMap<i64,Arc<sign_out::OrdinaryCall>>> {self.sign_out_calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
+    #[cfg(target_os="linux")]
+    fn sign_out_jobs(&self)->std::sync::MutexGuard<'_,HashMap<i64,Arc<sign_out::Record>>> {self.sign_out_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
+    #[cfg(target_os="linux")]
+    fn sign_out_reads(&self)->std::sync::MutexGuard<'_,HashMap<i64,std::sync::Weak<sign_out::ReadLineage>>> {self.sign_out_read_ids.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
+    #[cfg(target_os="linux")]
     fn folder_rule_jobs(&self)->std::sync::MutexGuard<'_,HashMap<i64,Arc<folder_rules::Record>>> {self.folder_rules_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
     #[cfg(target_os="linux")]
     fn own_profile_reads(&self)->std::sync::MutexGuard<'_,HashMap<i64,std::sync::Weak<own_profile::ReadLineage>>> {self.own_profile_read_ids.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
@@ -759,7 +798,19 @@ impl Conn {
     /// Queue a frame. `false` when the writer is gone or its queue is full (the plugin has
     /// stopped reading stdin, §2.4).
     fn send_frame(&self, frame: Vec<u8>) -> bool {
-        match self.writer.try_send(Out::Frame(frame)) {
+        #[cfg(target_os="linux")]
+        if let Some(record)=serde_json::from_slice::<Value>(&frame).ok()
+            .and_then(|value|value.get("id").and_then(Value::as_i64)).and_then(|id|self.original_calls().get(&id).cloned()) {
+            return self.writer.try_send(Out::OwnedFrame(frame,record.clone(),record)).is_ok();
+        }
+        #[cfg(target_os="linux")]
+        let output=match self.frame_work(&frame) {
+            Ok(Some(actual))=>Out::TrackedFrame(frame,actual),
+            Ok(None)=>Out::Frame(frame),Err(_)=>return false,
+        };
+        #[cfg(not(target_os="linux"))]
+        let output=Out::Frame(frame);
+        match self.writer.try_send(output) {
             Ok(()) => true,
             Err(mpsc::error::TrySendError::Full(_)) => {
                 warn!(plugin = %self.plugin_id, "write queue full: plugin is not reading stdin");
@@ -770,7 +821,26 @@ impl Conn {
     }
 
     #[cfg(target_os="linux")]
+    fn frame_work(&self,frame:&[u8])->Result<Option<Arc<super::sign_out_fence::Work>>,HostError> {
+        let value:Value=serde_json::from_slice(frame).map_err(HostError::Json)?;
+        let Some(method)=value.get("method").and_then(Value::as_str) else {return Ok(None);};
+        if matches!(method,"initialize"|"shutdown"|"ping"|CANCEL_METHOD) {return Ok(None);}
+        let registry=self.registry.upgrade().ok_or(HostError::ShuttingDown)?;
+        registry.sign_out_lanes.admit(&self.plugin_id,value.get("params").and_then(|v|v.get("account_id")).and_then(Value::as_str).unwrap_or("")).map(Some)
+    }
+    #[cfg(target_os="linux")]
+    fn respond_owned(&self,id:Option<RequestId>,result:Result<Value,ErrorObject>,actual:Arc<dyn Send+Sync>) {
+        let Some(id)=id else {return;};
+        let response=match result {Ok(value)=>Response::ok(id,value),Err(error)=>Response::err(id,error)};
+        if let Ok(frame)=encode(&response) {let _=self.writer.try_send(Out::TrackedFrame(frame,actual));}
+    }
+    #[cfg(target_os="linux")]
     fn send_owned_frame(&self,frame:Vec<u8>,actual:Arc<dyn Send+Sync>,publication:Arc<dyn FramePublication>)->bool {
+        struct Both { _actual:Arc<dyn Send+Sync>, _work:Arc<super::sign_out_fence::Work> }
+        let actual:Arc<dyn Send+Sync>=match self.frame_work(&frame) {
+            Ok(Some(work))=>Arc::new(Both {_actual:actual,_work:work}),
+            Ok(None)=>actual,Err(_)=>return false,
+        };
         self.writer.try_send(Out::OwnedFrame(frame,actual,publication)).is_ok()
     }
 
@@ -826,6 +896,7 @@ impl Conn {
         let lifecycle = match &kind {
             PendingKind::AccountStart(account, _) => Some((account.clone(), true)),
             PendingKind::AccountStop(account) | PendingKind::RemovalStop(account) => Some((account.clone(), false)),
+            #[cfg(target_os="linux")] PendingKind::SignOutStop(record)=>Some((record.account().into(),false)),
             _ => None,
         };
         #[cfg(target_os = "linux")]
@@ -834,6 +905,7 @@ impl Conn {
                 PendingKind::AccountStart(account, scope) => Some(origins.start(account, scope.origin()?)?),
                 PendingKind::AccountStop(account) | PendingKind::RemovalStop(account) =>
                     Some(origins.stop(account, LifecycleRequest::new(&self.identity, id))?),
+                PendingKind::SignOutStop(record)=>Some(origins.stop(record.account(),LifecycleRequest::new(&self.identity,id))?),
                 _ => None,
             }
         } else { None };
@@ -842,6 +914,8 @@ impl Conn {
             if !registry.begin_lifecycle(&self.plugin_id, account, LifecycleRequest::new(&self.identity, id), *start) { return None; }
             Some(registry)
         } else { None };
+        #[cfg(target_os="linux")]
+        let retiring=match &kind {PendingKind::SignOutStop(record)=>{record.stop_id(id);Some(record.clone())},_=>None};
         self.pending().insert(
             id,
             Pending {
@@ -855,7 +929,11 @@ impl Conn {
                 _done: Some(done_tx),
             },
         );
-        if !self.send_frame(frame) {
+        #[cfg(target_os="linux")]
+        let sent=match retiring {Some(record)=>record.stop_frame(frame).is_some_and(|out|self.writer.try_send(out).is_ok()),None=>self.send_frame(frame)};
+        #[cfg(not(target_os="linux"))]
+        let sent=self.send_frame(frame);
+        if !sent {
             self.pending().remove(&id);
             if let (Some(registry), Some((account, _))) = (&registry, &lifecycle) {
                 registry.finish_lifecycle(&self.plugin_id, account, &LifecycleRequest::new(&self.identity, id), false);
@@ -924,6 +1002,8 @@ impl Conn {
             #[cfg(target_os="linux")]
             if let PendingKind::FolderRules(record)=&p.kind {record.retain();}
             #[cfg(target_os="linux")]
+            if let PendingKind::SignOut(record)|PendingKind::SignOutStop(record)=&p.kind {record.retain();}
+            #[cfg(target_os="linux")]
             if let PendingKind::ChatLeave(record)=&p.kind {record.retain();}
             #[cfg(target_os="linux")]
             if let PendingKind::OrdinarySend(record)=&p.kind {record.retain();}
@@ -940,6 +1020,8 @@ impl Conn {
 
 /// One queued event on its way to the sink.
 struct Delivery {
+    #[cfg(target_os="linux")]
+    actual:Option<Arc<super::sign_out_fence::Work>>,
     #[cfg(target_os = "linux")]
     origin: Option<LogicalOwnerObservation>,
     event: Event,
@@ -1187,6 +1269,8 @@ impl Supervisor {
                         Command::PinnedOrder(call)=>{call.cancel.cancel();let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
                         Command::FolderRules(call)=>{call.cancel.cancel();let _=call.reply.send(Err(self.not_running()));},
+                    #[cfg(target_os="linux")]
+                        Command::SignOut(call)=>{call.cancel.cancel();let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
                         Command::ChatLeave(call)=>{call.cancel.cancel();let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
@@ -1334,18 +1418,22 @@ impl Supervisor {
             pinned_order_work:Mutex::default(),
             #[cfg(target_os="linux")]
             folder_rules_work:Mutex::default(),
+            #[cfg(target_os="linux")] sign_out_work:Mutex::default(),
+            #[cfg(target_os="linux")] sign_out_calls:Mutex::default(),
             #[cfg(target_os="linux")]
             own_profile_read_ids:Mutex::default(),
             #[cfg(target_os="linux")]
             pinned_order_read_ids:Mutex::default(),
             #[cfg(target_os="linux")]
             folder_rules_read_ids:Mutex::default(),
+            #[cfg(target_os="linux")] sign_out_read_ids:Mutex::default(),
             #[cfg(target_os="linux")]
             own_profile_support_raw:AtomicBool::new(false),
             #[cfg(target_os="linux")]
             pinned_order_support_raw:AtomicBool::new(false),
             #[cfg(target_os="linux")]
             folder_rules_support_raw:AtomicBool::new(false),
+            #[cfg(target_os="linux")] sign_out_support_raw:AtomicBool::new(false),
             #[cfg(target_os="linux")]
             profile_photo_work:Mutex::default(),
             #[cfg(target_os="linux")]
@@ -1484,6 +1572,8 @@ impl Supervisor {
                         Some(Command::PinnedOrder(call))=>{call.cancel.cancel();let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
                         Some(Command::FolderRules(call))=>{call.cancel.cancel();let _=call.reply.send(Err(self.not_running()));},
+                    #[cfg(target_os="linux")]
+                        Some(Command::SignOut(call))=>{call.cancel.cancel();let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
                         Some(Command::ChatLeave(call))=>{call.cancel.cancel();let _=call.reply.send(Err(self.not_running()));},
                         #[cfg(target_os="linux")]
@@ -1618,6 +1708,8 @@ impl Supervisor {
                     #[cfg(target_os="linux")]
                     Some(Command::FolderRules(call))=>{folder_rules::publish(self,&conn,*call);},
                     #[cfg(target_os="linux")]
+                    Some(Command::SignOut(call))=>{sign_out::publish(self,&conn,*call);},
+                    #[cfg(target_os="linux")]
                     Some(Command::ChatLeave(call))=>{chat_leave::publish(self,&conn,*call);},
                     #[cfg(target_os="linux")]
                     Some(Command::SourceProducer {account,reply}) => {
@@ -1642,6 +1734,7 @@ impl Supervisor {
                         self.handle_removal_stop(&conn, account_id, queued, reply);
                     }
                     Some(Command::Call { method, params, cancel, request_id, reply, sticker,
+                        #[cfg(target_os="linux")] sign_out_work,
                         #[cfg(target_os="linux")] ordinary,
                         #[cfg(target_os = "linux")] input }) => {
                         // A queued call can outlive the account run that authorized it.
@@ -1665,9 +1758,15 @@ impl Supervisor {
                             Err(e) => { let _ = reply.send(Err(HostError::Json(e))); }
                             Ok(frame) => {
                                 #[cfg(target_os="linux")]
-                                let ordinary=ordinary.map(|lease|ordinary_send::Record::new(conn.clone(),id,name,&params,Instant::now()+timeout,cancel.as_ref(),lease));
+                                let ordinary=ordinary.map(|lease|ordinary_send::Record::new(conn.clone(),id,name,&params,Instant::now()+timeout,cancel.as_ref(),lease,sign_out_work.clone()));
                                 #[cfg(target_os="linux")]
                                 if let Some(record)=&ordinary {conn.ordinary_sends().insert(id,record.clone());}
+                                #[cfg(target_os="linux")]
+                                if ordinary.is_none() && let Some(work)=&sign_out_work {
+                                    let mut calls=conn.original_calls();
+                                    if calls.len()>=4096 {let _=reply.send(Err(HostError::code(ErrorCode::Unavailable,"original account work capacity")));continue;}
+                                    calls.insert(id,sign_out::OrdinaryCall::new(&conn,id,name,work.clone()));
+                                }
                                 conn.pending().insert(id, Pending {
                                     owner: PendingOwner::default(),
                                     #[cfg(target_os="linux")]
@@ -1688,6 +1787,8 @@ impl Supervisor {
                                         conn.pending().remove(&id);
                                         #[cfg(target_os="linux")]
                                         conn.ordinary_sends().remove(&id);
+                                        #[cfg(target_os="linux")]
+                                        conn.original_calls().remove(&id);
                                         let _ = reply.send(Err(error));
                                         continue;
                                     }
@@ -1696,6 +1797,8 @@ impl Supervisor {
                                     conn.pending().remove(&id);
                                     #[cfg(target_os="linux")]
                                     conn.ordinary_sends().remove(&id);
+                                    #[cfg(target_os="linux")]
+                                    conn.original_calls().remove(&id);
                                     let _ = reply.send(Err(HostError::code(ErrorCode::Internal, "plugin is not reading stdin")));
                                     break Outcome::Failed("plugin is not reading stdin".into());
                                 }
@@ -1712,6 +1815,8 @@ impl Supervisor {
                                     }
                                 });
                                 tokio::spawn(async move {
+                                    #[cfg(target_os="linux")]
+                                    let _sign_out_work=sign_out_work;
                                     let r = match rx.await {
                                         Ok(Ok(v)) => Ok(v),
                                         Ok(Err(e)) => Err(HostError::rpc(e)),
@@ -1772,6 +1877,8 @@ impl Supervisor {
                 PendingKind::PinnedOrder(record)=>{record.retain();conn.send_cancel(id);let _=p.reply.send(Err(timeout_error(p.method)));},
                 #[cfg(target_os="linux")]
                 PendingKind::FolderRules(record)=>{record.retain();conn.send_cancel(id);let _=p.reply.send(Err(timeout_error(p.method)));},
+            #[cfg(target_os="linux")]
+                PendingKind::SignOut(record)|PendingKind::SignOutStop(record)=>{record.retain();conn.send_cancel(id);let _=p.reply.send(Err(timeout_error(p.method)));},
                 #[cfg(target_os="linux")]
                 PendingKind::ChatLeave(record)=>{record.cancel_if_active();let _=p.reply.send(Err(timeout_error(p.method)));},
                 #[cfg(target_os="linux")]
@@ -1904,7 +2011,17 @@ impl Supervisor {
             if let Some(reply) = reply { let _ = reply.send(Err(HostError::ShuttingDown)); }
             return;
         }
-        let secrets = match self.secrets.get_all(&self.plugin_id, account_id).await {
+        #[cfg(target_os="linux")]
+        let original_bundle=self.secrets.original_runtime_bundle(&self.plugin_id,account_id).await;
+        #[cfg(target_os="linux")]
+        let (secret_result,runtime_secrets)=match original_bundle {
+            Ok(Some(bundle))=>(Ok(bundle.values),Some(bundle.observed)),
+            Ok(None)=>(self.secrets.get_all(&self.plugin_id,account_id).await,None),
+            Err(error)=>(Err(error),None),
+        };
+        #[cfg(not(target_os="linux"))]
+        let secret_result=self.secrets.get_all(&self.plugin_id,account_id).await;
+        let secrets = match secret_result {
             Ok(s) => s,
             Err(e) => {
                 error!(plugin = %self.plugin_id, account = %account_id, "secret store: {e}");
@@ -1964,6 +2081,7 @@ impl Supervisor {
         if self.registry
             .update_start(&self.plugin_id, account_id, &scope, true, |r| {
                 r.spec = spec;
+                #[cfg(target_os="linux")] {r.runtime_secrets=runtime_secrets;}
                 r.info.wanted = true;
                 r.info.phase = AccountPhase::Starting;
                 r.info.state = AccountState::Disconnected;
@@ -2162,6 +2280,7 @@ mod start_tests;
 fn fail_lifecycle(conn: &Conn, registry: &Registry, id: i64, kind: &PendingKind) {
     let account = match kind {
         PendingKind::AccountStart(account, _) | PendingKind::AccountStop(account) | PendingKind::RemovalStop(account) => account,
+        #[cfg(target_os="linux")] PendingKind::SignOutStop(record)=>record.account(),
         _ => return,
     };
     registry.finish_lifecycle(&conn.plugin_id, account, &LifecycleRequest::new(&conn.identity, id), false);
@@ -2317,10 +2436,13 @@ impl Process {
         #[cfg(target_os="linux")]
         if self.child.try_wait().ok().flatten().is_some() {
             self.conn.ordinary_sends().clear();
+            self.conn.original_calls().clear();
             let leaves:Vec<_>=self.conn.leaves().values().cloned().collect();
             for record in leaves {record.process_exited();}
             let rules:Vec<_>=self.conn.folder_rule_jobs().values().cloned().collect();
             for record in rules {record.process_exited();}
+            let sign_out:Vec<_>=self.conn.sign_out_jobs().values().cloned().collect();
+            for record in sign_out {record.process_exited();}
             let pinned:Vec<_>=self.conn.pinned_orders().values().cloned().collect();
             for record in pinned {record.process_exited();}
             let own:Vec<_>=self.conn.own_profiles().values().cloned().collect();
@@ -2349,6 +2471,8 @@ async fn writer_loop<W:tokio::io::AsyncWrite+Unpin>(mut stdin: W, mut rx: mpsc::
         let (frame,actual,written)=match out {
             Out::Close=>break,
             Out::Frame(frame)=>(frame,None::<Arc<dyn Send+Sync>>,0),
+            #[cfg(target_os="linux")]
+            Out::TrackedFrame(frame,actual)=>(frame,Some(actual),0),
             #[cfg(target_os="linux")]
             Out::OwnedFrame(frame,actual,publication)=>{
                 let first=std::future::poll_fn(|cx| {
@@ -2458,11 +2582,16 @@ async fn reader_loop(
             own_profile::observe_initialize(&conn,raw);
             pinned_order::observe_initialize(&conn,raw);
             folder_rules::observe_initialize(&conn,raw);
+            sign_out::observe_initialize(&conn,raw);
+            if sign_out::observe_incoming(&conn,&registry,&secrets,raw) {return Some(Frame::Invalid {id:None,reason:"original group frame handled".into()});}
             chat_leave::observe_initialize(&conn,raw);
             let managed_collision=profile_photos::observe_managed_collisions(&conn,raw);
             let left=chat_leave::observe_response(&conn,raw);
             let pinned_order=pinned_order::observe_response(&conn,raw);
             let pinned_legacy=pinned_order::observe_legacy_response(&conn,raw);
+            let signed_out=sign_out::observe_response(&conn,raw);
+            let sign_out_legacy=sign_out::observe_legacy_response(&conn,raw);
+            sign_out::observe_generic_response(&conn,raw);
             let folder_rules=folder_rules::observe_response(&conn,raw);
             let folder_rules_legacy=folder_rules::observe_legacy_response(&conn,raw);
             let own_profile=own_profile::observe_response(&conn,raw);
@@ -2486,7 +2615,7 @@ async fn reader_loop(
                     }
                 }
             }
-            if left || managed_collision || folder_rules || folder_rules_legacy || pinned_order || pinned_legacy || own_profile || profile_photo || joined || created || cleared || ordinary || photo_collision {
+            if signed_out || sign_out_legacy || left || managed_collision || folder_rules || folder_rules_legacy || pinned_order || pinned_legacy || own_profile || profile_photo || joined || created || cleared || ordinary || photo_collision {
                 if let Some(Frame::Invalid {id:Some(RequestId::Number(id)),..})=photo {
                     conn.pending().remove(&id);
                     if let Some(record)=conn.photos().get(&id).cloned() {record.cancel();conn.send_cancel(id);}
@@ -2648,6 +2777,8 @@ fn resolve(
         #[cfg(target_os="linux")]
         PendingKind::PinnedOrder(record)=>record.retain(),
         PendingKind::FolderRules(record)=>record.retain(),
+            #[cfg(target_os="linux")]
+        PendingKind::SignOut(record)|PendingKind::SignOutStop(record)=>record.retain(),
         PendingKind::ChatLeave(record)=>record.retain(),
         _=>{},
     }
@@ -2665,8 +2796,19 @@ async fn handle_incoming(
 ) {
     let pid = &conn.plugin_id;
     let params = params.unwrap_or_else(|| Value::Object(Default::default()));
+    #[cfg(target_os="linux")]
+    let actual=if method==CANCEL_METHOD {None} else {
+        match registry.sign_out_lanes.admit(pid,params.get("account_id").and_then(Value::as_str).unwrap_or("")) {
+            Ok(actual)=>Some(actual),Err(_)=>{conn.respond(id,Err(ErrorObject::new(ErrorCode::Unavailable,"account work is retiring")));return;}
+        }
+    };
+    #[cfg(target_os="linux")]
+    let respond=|id,result| {if let Some(actual)=&actual {conn.respond_owned(id,result,actual.clone());}else{conn.respond(id,result);}};
+    #[cfg(not(target_os="linux"))]
+    let respond=|id,result|conn.respond(id,result);
+
     if !params.is_object() {
-        conn.respond(
+        respond(
             id,
             Err(ErrorObject::new(
                 ErrorCode::InvalidParams,
@@ -2689,7 +2831,7 @@ async fn handle_incoming(
         "sources.group_photo"=>{
             let Some(id)=id else {return;};
             let Ok(params)=serde_json::from_value::<ch_protocol::group_photo::SourcesGroupPhotoParams>(params) else {
-                conn.respond(Some(id),Err(ErrorObject::new(ErrorCode::InvalidParams,"invalid photo callback")));return;
+                respond(Some(id),Err(ErrorObject::new(ErrorCode::InvalidParams,"invalid photo callback")));return;
             };
             photo::callback(conn,params,id);
         },
@@ -2702,7 +2844,7 @@ async fn handle_incoming(
             let key = params["key"].as_str().map(str::to_owned);
             let value = params["value"].as_str().map(str::to_owned);
             let (Some(account_id), Some(key)) = (account_id, key) else {
-                conn.respond(
+                respond(
                     Some(id),
                     Err(ErrorObject::new(
                         ErrorCode::InvalidParams,
@@ -2715,7 +2857,7 @@ async fn handle_incoming(
                 .account_phase(pid, &account_id)
                 .is_none_or(|p| p == AccountPhase::Stopped)
             {
-                conn.respond(
+                respond(
                     Some(id),
                     Err(ErrorObject::new(
                         ErrorCode::UnknownAccount,
@@ -2726,7 +2868,7 @@ async fn handle_incoming(
             }
             let is_set = method == "secrets.set";
             if is_set && value.is_none() {
-                conn.respond(
+                respond(
                     Some(id),
                     Err(
                         ErrorObject::new(ErrorCode::InvalidParams, "value is required")
@@ -2737,6 +2879,8 @@ async fn handle_incoming(
             }
             let (conn, secrets, pid) = (Arc::clone(conn), Arc::clone(secrets), pid.clone());
             tokio::spawn(async move {
+                #[cfg(target_os="linux")]
+                let actual=actual;
                 let r = if is_set {
                     secrets
                         .set(
@@ -2752,7 +2896,10 @@ async fn handle_incoming(
                 let result = r
                     .map(|()| serde_json::to_value(Empty {}).expect("empty"))
                     .map_err(|e| ErrorObject::new(ErrorCode::Internal, e.to_string()));
-                conn.respond(Some(id), result);
+                #[cfg(target_os="linux")]
+                if let Some(actual)=actual {conn.respond_owned(Some(id),result,actual);} else {conn.respond(Some(id),result);}
+                #[cfg(not(target_os="linux"))]
+                conn.respond(Some(id),result);
             });
         }
         name => match Event::from_params(name, params.clone()) {
@@ -2762,7 +2909,7 @@ async fn handle_incoming(
                 } else {
                     warn!(plugin = %pid, method = name, "unknown method");
                 }
-                conn.respond(
+                respond(
                     id,
                     Err(ErrorObject::new(
                         ErrorCode::MethodNotFound,
@@ -2772,7 +2919,7 @@ async fn handle_incoming(
             }
             Some(Err(e)) => {
                 warn!(plugin = %pid, event = name, "event params invalid: {e}");
-                conn.respond(
+                respond(
                     id,
                     Err(ErrorObject::new(ErrorCode::InvalidParams, e.to_string())),
                 );
@@ -2789,7 +2936,7 @@ async fn handle_incoming(
                     Some(AccountPhase::Starting | AccountPhase::Running | AccountPhase::Stopping)
                 ) {
                     debug!(plugin = %pid, account = account_id, event = name, "event for an account that is not started; dropped (§4.2)");
-                    conn.respond(
+                    respond(
                         id,
                         Err(ErrorObject::new(
                             ErrorCode::UnknownAccount,
@@ -2804,14 +2951,14 @@ async fn handle_incoming(
                 {
                     // §4.6: each transfer.progress for a request resets its timeout.
                     #[cfg(target_os="linux")]
-                    if !matches!(p.kind,PendingKind::Photo(_)|PendingKind::Creation(_)|PendingKind::Join(_)|PendingKind::ClearHistory(_)|PendingKind::ProfilePhotos(_)|PendingKind::OwnProfile(_)|PendingKind::PinnedOrder(_)|PendingKind::FolderRules(_)|PendingKind::ChatLeave(_)) {p.deadline=Instant::now()+p.timeout;}
+                    if !matches!(p.kind,PendingKind::Photo(_)|PendingKind::Creation(_)|PendingKind::Join(_)|PendingKind::ClearHistory(_)|PendingKind::ProfilePhotos(_)|PendingKind::OwnProfile(_)|PendingKind::PinnedOrder(_)|PendingKind::FolderRules(_)|PendingKind::SignOut(_)|PendingKind::SignOutStop(_)|PendingKind::ChatLeave(_)) {p.deadline=Instant::now()+p.timeout;}
                     #[cfg(not(target_os="linux"))]
                     {p.deadline=Instant::now()+p.timeout;}
                 }
                 #[cfg(target_os = "linux")]
                 let origin = if let Some(origins) = &conn.origins {
                     let Some(origin) = origins.freeze(account_id) else {
-                        conn.respond(id, Err(ErrorObject::new(ErrorCode::UnknownAccount, "account event has no current owner context")));
+                        respond(id, Err(ErrorObject::new(ErrorCode::UnknownAccount, "account event has no current owner context")));
                         return;
                     };
                     Some(origin)
@@ -2833,6 +2980,8 @@ async fn handle_incoming(
                     registry.update_account(pid, account_id, change);
                 }
                 let item = Delivery {
+                    #[cfg(target_os="linux")]
+                    actual,
                     #[cfg(target_os = "linux")]
                     origin,
                     event,
@@ -2882,7 +3031,10 @@ async fn delivery_loop(
             let result = r
                 .map(|()| serde_json::to_value(Empty {}).expect("empty"))
                 .map_err(|e| ErrorObject::new(ErrorCode::InvalidParams, e));
-            conn.respond(Some(id), result);
+            #[cfg(target_os="linux")]
+            if let Some(actual)=item.actual {conn.respond_owned(Some(id),result,actual);} else {conn.respond(Some(id),result);}
+            #[cfg(not(target_os="linux"))]
+            conn.respond(Some(id),result);
         }
     }
 }

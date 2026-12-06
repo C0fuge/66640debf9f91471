@@ -11,6 +11,8 @@ __all__ = [
     'AccountId',
     'AccountLimitParams',
     'AccountParams',
+    'AccountPreviewSignOutParams',
+    'AccountPreviewSignOutResult',
     'AccountSignOutParams',
     'AccountSignOutResult',
     'AccountStartParams',
@@ -380,6 +382,16 @@ __all__ = [
     'SessionsTerminateResult',
     'ShutdownParams',
     'ShutdownResult',
+    'SignOutAck',
+    'SignOutCapabilityParams',
+    'SignOutCleanup',
+    'SignOutPreviewResult',
+    'SignOutProfileParams',
+    'SignOutProfileResult',
+    'SignOutReadParams',
+    'SignOutReview',
+    'SignOutSecretsDeleteParams',
+    'SignOutSelf',
     'SourcesGroupPhotoParams',
     'SourcesGroupPhotoResult',
     'StatusEvent',
@@ -2357,6 +2369,21 @@ class GhostApplyParams:
 
 
 @dataclass(kw_only=True, slots=True)
+class AccountSignOutParams:
+    """account.sign_out.params (methods/contacts.json)."""
+
+    account_id: str
+    review: SignOutReview | None = None
+
+
+@dataclass(kw_only=True, slots=True)
+class AccountSignOutResult:
+    """account.sign_out.result (methods/contacts.json)."""
+
+    sign_out: SignOutAck | None = None
+
+
+@dataclass(kw_only=True, slots=True)
 class SecretsSetParams:
     """secrets.set.params (methods/core.json)."""
 
@@ -2371,6 +2398,7 @@ class SecretsDeleteParams:
 
     account_id: str
     key: str
+    sign_out: SignOutCleanup | None = None
 
 
 @dataclass(kw_only=True, slots=True)
@@ -3726,6 +3754,132 @@ class ProfileUpdateDetail:
 
 
 @dataclass(kw_only=True, slots=True)
+class SignOutReview:
+    """SignOutReview (sign_out.json)."""
+
+    __wire_strict__ = True
+
+    __wire_sign_out__ = True
+
+    proof_id: str
+    read_id: int
+
+
+@dataclass(kw_only=True, slots=True)
+class SignOutAck:
+    """SignOutAck (sign_out.json)."""
+
+    __wire_strict__ = True
+
+    __wire_sign_out__ = True
+
+    version: Literal[1]
+    proof_id: str
+    read_id: int
+
+
+@dataclass(kw_only=True, slots=True)
+class SignOutReadParams:
+    """SignOutReadParams (sign_out.json)."""
+
+    __wire_strict__ = True
+
+    __wire_sign_out__ = True
+
+    account_id: str
+
+
+@dataclass(kw_only=True, slots=True)
+class SignOutSelf:
+    """SignOutSelf (sign_out.json)."""
+
+    __wire_strict__ = True
+
+    __wire_sign_out__ = True
+
+    user_id: str
+    display_name: str
+
+
+@dataclass(kw_only=True, slots=True)
+class SignOutProfileParams:
+    """SignOutProfileParams (sign_out.json)."""
+
+    __wire_strict__ = True
+
+    __wire_sign_out__ = True
+
+    account_id: str
+    review: SignOutReview
+
+
+@dataclass(kw_only=True, slots=True)
+class SignOutPreviewResult:
+    """SignOutPreviewResult (sign_out.json)."""
+
+    __wire_strict__ = True
+
+    __wire_sign_out__ = True
+
+    version: Literal[1]
+    can_sign_out: bool
+    self: SignOutSelf | None = field(metadata={"wire_null": True})
+    proof_id: str | None = field(metadata={"wire_null": True})
+    read_id: int | None = field(metadata={"wire_null": True})
+
+
+@dataclass(kw_only=True, slots=True)
+class SignOutCapabilityParams:
+    """SignOutCapabilityParams (sign_out.json)."""
+
+    __wire_strict__ = True
+
+    __wire_sign_out__ = True
+
+    review_profile: Literal[1]
+    scope: Literal['current_authorization']
+    local_suspend: Literal['disable_cleanup_on_ack']
+    future_auth_token: Literal['discard']
+
+
+@dataclass(kw_only=True, slots=True)
+class SignOutProfileResult:
+    """SignOutProfileResult (sign_out.json)."""
+
+    __wire_strict__ = True
+
+    __wire_sign_out__ = True
+
+    sign_out: SignOutAck
+
+
+@dataclass(kw_only=True, slots=True)
+class SignOutCleanup:
+    """SignOutCleanup (sign_out.json)."""
+
+    __wire_strict__ = True
+
+    __wire_sign_out__ = True
+
+    proof_id: str
+    read_id: int
+    final_id: int
+
+
+@dataclass(kw_only=True, slots=True)
+class SignOutSecretsDeleteParams:
+    """SignOutSecretsDeleteParams (sign_out.json)."""
+
+    __wire_strict__ = True
+
+    __wire_sign_out__ = True
+
+    account_id: str
+    key: Literal['api_hash', 'proxy_username', 'proxy_password']
+    sign_out: SignOutCleanup
+
+
+@dataclass(kw_only=True, slots=True)
 class CancelParams:
     """Params of the $/cancelRequest notification."""
 
@@ -3766,8 +3920,8 @@ TwoFactorSetResult = Empty
 SessionsListParams = AccountParams
 SessionsTerminateResult = Empty
 GhostApplyResult = Empty
-AccountSignOutParams = AccountParams
-AccountSignOutResult = Empty
+AccountPreviewSignOutParams = SignOutReadParams
+AccountPreviewSignOutResult = SignOutPreviewResult
 SecretsSetResult = Empty
 SecretsDeleteResult = Empty
 DraftsSaveResult = Empty

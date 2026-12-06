@@ -71,10 +71,12 @@ fn project(row:Session)->Result<Value> {
 }
 impl Service {
     pub(crate) async fn list_account_sessions(self:&Arc<Self>,account:String)->Result<Value> {
+        self.admit_sign_out_sibling(&account);
         if !is_valid_id(&account) {return Err(Failure::Invalid);}
         self.admit(super::Job::AccountSessions(Box::new(Job {intent:Intent::List {account,scope:None},proof:None,guard:None}))).await
     }
     pub(crate) async fn terminate_account_sessions(self:&Arc<Self>,account:String,context:String,target:Option<String>)->Result<Value> {
+        self.admit_sign_out_sibling(&account);
         if !is_valid_id(&account)||!valid_context(&context)||target.as_deref().is_some_and(|id|!is_valid_id(id)) {return Err(Failure::Invalid);}
         self.admit(super::Job::AccountSessions(Box::new(Job {intent:Intent::Terminate {account,context,target},proof:None,guard:None}))).await
     }

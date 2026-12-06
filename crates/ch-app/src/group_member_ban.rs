@@ -146,6 +146,7 @@ impl App {
         user_id: String,
         write: Option<(String, bool)>,
     ) -> Result<Value> {
+        self.admit_sign_out_sibling(&thread.account_id);
         let started = Instant::now();
         let started_async = tokio::time::Instant::now();
         if !scope(&thread)

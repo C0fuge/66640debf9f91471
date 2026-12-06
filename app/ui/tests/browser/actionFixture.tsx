@@ -1,3 +1,4 @@
+import { accountSignOutFixture } from "./accountSignOutFixture";
 import { folderRulesFixture } from "./folderRulesFixture";
 import { pinnedOrderFixture } from "./pinnedOrderFixture";
 import { chatLeaveFixture } from "./chatLeaveFixture";
@@ -40,6 +41,7 @@ let subscriptionMode: "normal" | "hold" | "error" = "normal";
 const heldSubscriptions: {resolve:()=>void;reject:(cause:unknown)=>void}[] = [];
 const pinnedOrder=pinnedOrderFixture(plugin,listeners);
 const folderRules=folderRulesFixture(plugin,listeners);
+const accountSignOut=accountSignOutFixture(plugin,accounts,listeners);
 const scheduled = scheduledFixture(plugin, listeners);
 const manualFolders = manualFolderFixture(plugin,listeners);
 const groupMetadata = groupMetadataFixture(plugin,listeners);
@@ -422,6 +424,7 @@ async function topicMutation(request:CoreRequest,effect:()=>TopicSummary):Promis
   }finally{topicMutationBusy.delete(key);}
 }
 const client: CoreClient = {
+  reviewAccountSignOut:accountSignOut.read,discardAccountSignOut:accountSignOut.discard,signOutAccount:accountSignOut.apply,accountSignOutStatus:accountSignOut.status,
   reviewFolderRules:folderRules.read,discardFolderRules:folderRules.discard,setChatFolderRules:folderRules.apply,folderRulesStatus:folderRules.status,
   reviewPinnedOrder:pinnedOrder.read,discardPinnedOrder:pinnedOrder.discard,reorderPinnedChats:pinnedOrder.apply,pinnedOrderStatus:pinnedOrder.status,
   ...historyClear.methods,
@@ -1260,6 +1263,7 @@ Object.assign(window, { actionFixture: {
   pinnedOrderIsolationReads:()=>({inventory:pinnedIsolationInventoryReads,chats:pinnedIsolationChatReads}),
   folderRulesEnabled(value:boolean){manualCachedTitle=null;foldersEnabled=value;folderDefault=true;folderExplicit=true;++folderRevision;folderContexts.clear();folderRules.enable(value);publishFolders("Alpha");publishFolders("Beta");},
   folderRulesCalls:folderRules.calls,nextFolderRules:folderRules.next,releaseFolderRules:folderRules.release,folderRulesLateNotice:folderRules.late,invalidateFolderRules:folderRules.invalidate,
+  accountSignOutEnabled:accountSignOut.enable,accountSignOutCalls:accountSignOut.calls,nextAccountSignOut:accountSignOut.next,releaseAccountSignOut:accountSignOut.release,accountSignOutLateNotice:accountSignOut.late,invalidateAccountSignOut:accountSignOut.invalidate,resetAccountSignOut:accountSignOut.reset,
   pinnedOrderEnabled:pinnedOrder.enable,pinnedOrderCalls:pinnedOrder.calls,nextPinnedOrder:pinnedOrder.next,releasePinnedOrder:pinnedOrder.release,pinnedOrderLateNotice:pinnedOrder.late,invalidatePinnedOrder:pinnedOrder.invalidate,
   ownProfileEnabled(enabled:boolean){ownProfileEnabled=enabled;ownProfile.enable(enabled);},
   ownProfileCalls:ownProfile.calls,ownProfileDiscarded:ownProfile.discarded,ownProfileHeld:ownProfile.held,nextOwnProfile:ownProfile.next,releaseOwnProfile:ownProfile.release,invalidateOwnProfile:ownProfile.invalidate,

@@ -53,7 +53,7 @@ def test_real_initialize_loads_package_manifest_from_unrelated_working_directory
     async def case():
         h = await Harness.create()
         assert h.plugin.manifest.id == "telegram"
-        assert h.plugin.manifest.api_version == h.plugin.api_version == "1.15.0"
+        assert h.plugin.manifest.api_version == h.plugin.api_version == "1.16.0"
         assert h.plugin.version == h.plugin.manifest.version
         negotiated = h.plugin._create_initialize
         assert negotiated[0] is h.plugin.init_params and negotiated[6] is h.plugin.manifest
@@ -400,7 +400,7 @@ def test_creation_admission_revokes_each_family_and_combined64_receipts_are_not_
         h.plugin.accounts["last"] = SimpleNamespace(id="last", data={"group_create_receipts": {"held": {"status": "pending", "expires": None}}})
         assert (await h.call())["result"]["can_create"] is False
         assert all(a.data["group_create_receipts"] for key, a in h.plugin.accounts.items() if key != h.account.id)
-        assert len(pairs.FAMILIES) == 16 and "folder_rules_view" in pairs.FAMILIES and "pinned_order_view" in pairs.FAMILIES and "chat_leave_view" in pairs.FAMILIES and "clear_view" in pairs.FAMILIES and not h.native.creates
+        assert len(pairs.FAMILIES) == 17 and "folder_rules_view" in pairs.FAMILIES and "pinned_order_view" in pairs.FAMILIES and "chat_leave_view" in pairs.FAMILIES and "clear_view" in pairs.FAMILIES and not h.native.creates
         await h.close()
     run(case())
 

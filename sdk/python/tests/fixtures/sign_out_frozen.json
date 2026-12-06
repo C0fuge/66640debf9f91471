@@ -1,0 +1,10 @@
+{
+  "base": "518367dc872c2c1edf8547cce688a813cbbc2ef4",
+  "registry": "31837f324d73e9fcb49e430acdb51eb028030dbb6f6883d8078301f22673fa51",
+  "method_defs": "7d7515588eff2c2070fb3efa910892acfab5c940dafe73090e78bcaa5d4a4305",
+  "sdk_classes": "5d81f6d380a1f670b9111342aa3a2dcb68f52fabfbc0e7dacfd5bfe8fe12fc7c",
+  "rust_methods": "70ce3ca08757b5e1b642ec68370de0e48aeeb38fe870676288dbff193dd1bc39",
+  "rust_capabilities_gen": "4978472df8ccb981081a2c8d92ec9aecfc7c9a087220b97536bea6426de233bf",
+  "rust_dto": "f50b779040cfe205f5a90abaa8fb7bd1637db5a11989a48bf41fb98a735ab94f",
+  "rust_common": "520126a51d201ab78a3a78a4ddd236082a60a8a218e78ef1140dded4662abdb9"
+}

@@ -323,14 +323,14 @@ fn original_envelope_ids_nested_duplicates_and_body_bounds() {
 }
 #[test]
 fn api110_arithmetic_and_literal_bool_without_changing_old_flags() {
-    assert_eq!(API_VERSION, "1.15.0");
-    assert_eq!(METHODS.len(), 132);
+    assert_eq!(API_VERSION, "1.16.0");
+    assert_eq!(METHODS.len(), 133);
     assert_eq!(
         METHODS
             .iter()
             .filter(|m| m.direction == CallDirection::CoreToPlugin)
             .count(),
-        129
+        130
     );
     let row = method("group.preview_join_by_link").unwrap();
     assert_eq!(

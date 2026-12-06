@@ -184,6 +184,8 @@ impl PluginBuilder {
         F: Fn(Call<P>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<R, PluginError>> + Send + 'static,
     {
+        let sign_out_final = name == "account.sign_out";
+        let sign_out_preview = name == "account.preview_sign_out";
         let folder_final = name == "folders.set_rules";
         let folder_preview = name == "folders.preview_rules";
         let pinned_final = name == "chats.reorder_pinned";
@@ -207,6 +209,16 @@ impl PluginBuilder {
                 let leave_review = if leave_final {call.params.get("review").cloned()} else {None};
                 if leave_review.is_some() && let Err(e) = ch_protocol::chat_leave::decode_profile_params(&call.params.to_string()) {
                     return Box::pin(std::future::ready(Err(params_error(&e))));
+                }
+                let sign_out_review = if sign_out_final {call.params.get("review").cloned()} else {None};
+                if sign_out_preview || sign_out_review.is_some() {
+                    let raw=call.params.to_string();
+                    let valid=if sign_out_preview {ch_protocol::sign_out::decode_read_params(&raw).map(|_|())}
+                        else {ch_protocol::sign_out::decode_profile_params(&raw).map(|_|())};
+                    if let Err(e)=valid {return Box::pin(std::future::ready(Err(params_error(&e))));}
+                    if !matches!(&call.id,RequestId::Number(n) if *n>0) {
+                        return Box::pin(std::future::ready(Err(error::invalid_params("id","positive original sign-out RPC ID required"))));
+                    }
                 }
                 let folder_review = if folder_final {call.params.get("review").cloned()} else {None};
                 let original_folder_id = call.params.get("folder_id").and_then(Value::as_str).map(str::to_owned);
@@ -236,7 +248,21 @@ impl PluginBuilder {
                         let fut = f(call);
                         Box::pin(async move {
                             let result = fut.await?;
-                            if folder_preview || folder_final {
+                            if sign_out_preview || sign_out_final {
+                                let raw=serde_json::to_string(&result).map_err(|_|error::internal("invalid sign-out result"))?;
+                                if raw=="null" && sign_out_review.is_none() && !sign_out_preview {return result_object(result);}
+                                if sign_out_preview {
+                                    let value=ch_protocol::sign_out::decode_preview_result(&raw).map_err(|_|error::internal("invalid original sign-out self"))?;
+                                    if value.can_sign_out && !matches!(original_read_id,RequestId::Number(n) if Some(n)==value.read_id) {
+                                        return Err(error::internal("original sign-out read ID mismatch"));
+                                    }
+                                } else if let Some(review)=sign_out_review {
+                                    let value=ch_protocol::sign_out::decode_profile_result(&raw).map_err(|_|error::internal("invalid original sign-out ACK"))?;
+                                    let ack=value.sign_out;
+                                    if serde_json::json!({"proof_id":ack.proof_id,"read_id":ack.read_id})!=review {return Err(error::internal("original sign-out tuple mismatch"));}
+                                } else {ch_protocol::sign_out::validate_optional_result(&raw).map_err(|_|error::internal("invalid optional sign-out ACK"))?;}
+                                serde_json::from_str(&raw).map_err(|_|error::internal("invalid sign-out result"))
+                            } else if folder_preview || folder_final {
                                 let raw=serde_json::to_string(&result).map_err(|_|error::internal("invalid folder rules result"))?;
                                 if raw=="null" && folder_review.is_none() && !folder_preview {return result_object(result);}
                                 if folder_preview {
@@ -622,6 +648,10 @@ impl Ctx {
         initialized: &mut bool,
         done: &mut Option<oneshot::Sender<()>>,
     ) {
+        if let Err(failure) = crate::transport::check_sign_out_frame(frame) {
+            self.reply(failure.id, Err(failure.error));
+            return;
+        }
         if let Err(failure) = crate::transport::check_folder_rules_frame(frame) {
             self.reply(failure.id, Err(failure.error));
             return;
@@ -944,6 +974,13 @@ impl Ctx {
     fn call(self: &Arc<Self>, id: RequestId, method: String, params: Value) {
         let shared = self.shared();
         let info = ch_protocol::method(&method);
+        if method == "account.preview_sign_out" || (method == "account.sign_out" && params.get("review").is_some()) {
+            let methods:Vec<&str>=self.def.handlers.keys().map(String::as_str).collect();
+            let core_api=shared.init.get().map(|p|p.api_version.as_str()).unwrap_or("");
+            if !ch_protocol::sign_out::declarations_supported(core_api,API_VERSION,&shared.caps,&methods) {
+                return self.reply(Some(id),Err(error::not_supported("sign_out.preview")));
+            }
+        }
         if method == "folders.preview_rules" || (method == "folders.set_rules" && params.get("review").is_some()) {
             let methods:Vec<&str> = self.def.handlers.keys().map(String::as_str).collect();
             let core_api=shared.init.get().map(|p|p.api_version.as_str()).unwrap_or("");
@@ -1912,3 +1949,7 @@ mod folder_rules_wire_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "sign_out_wire_tests.rs"]
+mod sign_out_wire_tests;

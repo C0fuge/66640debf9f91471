@@ -1,3 +1,4 @@
+import { accountSignOutMethods,validAccountSignOutParams,validAccountSignOutView,validAccountSignOutReceipt,accountSignOutUnknown,invalidateAccountSignOutAuthority,type AccountSignOutMethod } from "../accountSignOut";
 import { folderRulesMethods,validFolderRulesParams,validFolderRulesView,validFolderRulesReceipt,folderRulesUnknown,invalidateFolderRulesAuthority,type FolderRulesMethod } from "../folderRules";
 import { validPinnedParams,validPinnedView,validPinnedReceipt,pinnedToken,pinnedAccount,pinnedUnknown,invalidatePinnedAuthority } from "../pinnedOrder";
 import { chatLeaveMethods,validLeaveParams,validLeaveReview,validLeaveReceipt,leaveUnknown,leaveToken,invalidateLeaveAuthority,type ChatLeaveMethod } from "../chatLeave";
@@ -34,6 +35,7 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 export function isChange(value: unknown): value is CoreChange {
+  if(isObject(value)&&value.kind==="accountSignOutInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="folderRulesInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="pinnedOrderInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="chatInvalidated")return closed(value,["kind","accountId","chatId"])&&typeof value.accountId==="string"&&value.accountId.length>0&&new TextEncoder().encode(value.accountId).length<=256&&typeof value.chatId==="string"&&value.chatId.length>0&&new TextEncoder().encode(value.chatId).length<=256;
@@ -109,12 +111,17 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     }catch(cause){current.listeners.delete(listener);if(observation===current)observation=null;throw cause;}
   };
   const clearReceipts=new Map<string,{thread:Parameters<CoreOperations["reviewClearHistory"]>[0]["thread"];status:"pending"|"acknowledged"|"unknown"}>();
-  let clearOwner:object,leaveOwner:object,pinnedOwner:object,folderRulesOwner:object;
+  let clearOwner:object,leaveOwner:object,pinnedOwner:object,folderRulesOwner:object,signOutOwner:object;
   const leaveReceipts=new Map<string,{thread:Parameters<CoreOperations["reviewChatLeave"]>[0]["thread"];status:"pending"|"acknowledged"|"unknown"}>();
-  const authorityAdmissions=new Set<keyof CoreOperations>(["reviewFolderRules","setChatFolderRules","getOwnProfile","getSenderProfile","lookupUsername","lookupPhone","setUserBlocked","setContact","listAccountSessions","terminateAccountSessions","refreshChatFolders","readFolderManagement","createChatFolder","renameChatFolder","deleteChatFolder","setChatFolderChats","startGroupPhotoSelection","getGroupPhotoSelection","cancelGroupPhotoSelection","discardGroupPhotoSelection","reviewClearHistory","clearHistory","refreshChatFlags","setChatFlag","setChatAutoDelete","readGroupMetadata","setGroupTitle","setGroupAbout","readGroupSlowMode","setGroupSlowMode","readGroupPhoto","removeGroupPhoto","previewGroupPhotoUpload","uploadGroupPhoto","readGroupPermissions","setGroupPermissions","readGroupInviteLink","useGroupInviteLink","readGroupInviteChoices","readGroupMemberInvite","inviteGroupMember","readGroupMemberBan","setGroupMemberBan","readGroupMemberAdmin","setGroupMemberAdmin","readGroupJoinRequests","checkGroupJoinRequest","answerGroupJoinRequest","readGroupCreateChoices","reviewGroupCreate","createGroup","reviewGroupJoin","joinGroupByLink"]);
+  const authorityAdmissions=new Set<keyof CoreOperations>(["reviewAccountSignOut","signOutAccount","reviewFolderRules","setChatFolderRules","getOwnProfile","getSenderProfile","lookupUsername","lookupPhone","setUserBlocked","setContact","listAccountSessions","terminateAccountSessions","refreshChatFolders","readFolderManagement","createChatFolder","renameChatFolder","deleteChatFolder","setChatFolderChats","startGroupPhotoSelection","getGroupPhotoSelection","cancelGroupPhotoSelection","discardGroupPhotoSelection","reviewClearHistory","clearHistory","refreshChatFlags","setChatFlag","setChatAutoDelete","readGroupMetadata","setGroupTitle","setGroupAbout","readGroupSlowMode","setGroupSlowMode","readGroupPhoto","removeGroupPhoto","previewGroupPhotoUpload","uploadGroupPhoto","readGroupPermissions","setGroupPermissions","readGroupInviteLink","useGroupInviteLink","readGroupInviteChoices","readGroupMemberInvite","inviteGroupMember","readGroupMemberBan","setGroupMemberBan","readGroupMemberAdmin","setGroupMemberAdmin","readGroupJoinRequests","checkGroupJoinRequest","answerGroupJoinRequest","readGroupCreateChoices","reviewGroupCreate","createGroup","reviewGroupJoin","joinGroupByLink"]);
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
       const admissionParams:unknown=params;
+      if(authorityAdmissions.has(name)||name==="reviewPinnedOrder"||name==="reorderPinnedChats"||name==="openProfilePhoto"||name==="listCommonChats"||name==="listBlockedUsers"||name==="listChatMembers"||name==="reviewChatLeave"||name==="leaveChat"||ownProfileMethods.includes(name)&&name!=="ownProfileUpdateStatus"&&name!=="discardOwnProfileUpdate"||name==="saveSettings"||name==="getAuthStep"||name==="beginAuth"||name==="submitAuth"||name==="cancelAuth"||name==="history"&&isObject(admissionParams)&&isObject(admissionParams.window)&&admissionParams.window.kind==="refresh"){
+        const account=isObject(admissionParams)?isObject(admissionParams.thread)?admissionParams.thread.accountId:admissionParams.accountId:null;
+        invalidateAccountSignOutAuthority(signOutOwner,typeof account==="string"?account:null,name);
+      }
+
       if(authorityAdmissions.has(name)||name==="openProfilePhoto"||name==="reviewPinnedOrder"||name==="reorderPinnedChats"||name==="listCommonChats"||name==="listBlockedUsers"||name==="listChatMembers"||name==="reviewChatLeave"||name==="leaveChat"||ownProfileMethods.includes(name)&&name!=="ownProfileUpdateStatus"&&name!=="discardOwnProfileUpdate"||name==="history"&&isObject(admissionParams)&&isObject(admissionParams.window)&&admissionParams.window.kind==="refresh"){
         const account=isObject(admissionParams)?isObject(admissionParams.thread)?admissionParams.thread.accountId:admissionParams.accountId:null;
         invalidateFolderRulesAuthority(folderRulesOwner,typeof account==="string"?account:null,name);
@@ -128,6 +135,26 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       if(authorityAdmissions.has(name)||name==="reviewPinnedOrder"||name==="reorderPinnedChats"||name==="listCommonChats"||name==="listBlockedUsers"||name==="listChatMembers"||ownProfileMethods.includes(name)&&name!=="ownProfileUpdateStatus"&&name!=="discardOwnProfileUpdate"||name==="reviewChatLeave"||name==="leaveChat"||name==="history"&&isObject(admissionParams)&&isObject(admissionParams.window)&&admissionParams.window.kind==="refresh"){
         const account=isObject(admissionParams)?isObject(admissionParams.thread)?admissionParams.thread.accountId:admissionParams.accountId:null;
         invalidateLeaveAuthority(leaveOwner,typeof account==="string"?account:null);
+      }
+      if(accountSignOutMethods.includes(name as AccountSignOutMethod)){
+        const operation=name as AccountSignOutMethod,mutation=operation==="signOutAccount";
+        if(operation==="reviewAccountSignOut"||mutation){const account=isObject(admissionParams)?admissionParams.accountId:null;invalidateClearAuthority(clearOwner,typeof account==="string"?account:null);}
+        let snapshot:unknown;
+        try{snapshot=structuredClone(params);}catch{throw {...failure("invalid_request"),retrySafe:false};}
+        if(!validAccountSignOutParams(operation,snapshot))throw {...failure("invalid_request"),retrySafe:false};
+        const input=snapshot as {accountId?:string;context?:string;attempt?:string};let reply:unknown;
+        try{reply=await send({method:name,params:structuredClone(input)} as CoreRequest);
+          if(typeof reply==="string"){if(new TextEncoder().encode(reply).length>132*1024)throw Error();reply=parseUniqueJson(reply);}
+        }catch{throw mutation?accountSignOutUnknown():failure("unavailable");}
+        if(closed(reply,["ok","error"])&&reply.ok===false&&isObject(reply.error)&&typeof reply.error.code==="string"&&Object.hasOwn(reasons,reply.error.code)){
+          const code=reply.error.code as CoreFailure["code"];
+          if(mutation&&(reply.error.outcomeUnknown===true||Object.hasOwn(reply.error,"outcomeUnknown")&&typeof reply.error.outcomeUnknown!=="boolean"||Object.hasOwn(reply.error,"retrySafe")&&reply.error.retrySafe!==false||!["invalid_request","conflict","unsupported","not_found"].includes(code)))throw accountSignOutUnknown();
+          throw {...failure(code),retrySafe:false};
+        }
+        if(!closed(reply,["ok","value"])||reply.ok!==true)throw mutation?accountSignOutUnknown():failure("unavailable");
+        const value=reply.value,valid=operation==="reviewAccountSignOut"?validAccountSignOutView(value,input.accountId!):operation==="discardAccountSignOut"?value===null:validAccountSignOutReceipt(value,input.accountId,input.attempt);
+        if(!valid){if(operation==="reviewAccountSignOut"&&isObject(value)&&pinnedToken(value.context))try{await send({method:"discardAccountSignOut",params:{accountId:input.accountId!,context:value.context}});}catch{/* Only the exact unused context is cleaned. */}throw mutation?accountSignOutUnknown():failure("unavailable");}
+        return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
       }
       if(folderRulesMethods.includes(name as FolderRulesMethod)){
         const operation=name as FolderRulesMethod,mutation=operation==="setChatFolderRules";
@@ -338,6 +365,10 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   const client:CoreClient={
     reviewChatLeave:method("reviewChatLeave"),discardChatLeave:method("discardChatLeave"),leaveChat:method("leaveChat"),chatLeaveStatus:method("chatLeaveStatus"),
     reviewClearHistory:method("reviewClearHistory"),clearHistory:method("clearHistory"),clearHistoryStatus:method("clearHistoryStatus"),
+    reviewAccountSignOut:method("reviewAccountSignOut"),
+    discardAccountSignOut:method("discardAccountSignOut"),
+    signOutAccount:method("signOutAccount"),
+    accountSignOutStatus:method("accountSignOutStatus"),
     reviewFolderRules:method("reviewFolderRules"),
     discardFolderRules:method("discardFolderRules"),
     setChatFolderRules:method("setChatFolderRules"),
@@ -480,5 +511,6 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   clearOwner=client.reviewClearHistory;leaveOwner=client.reviewChatLeave;
   pinnedOwner=client.reviewPinnedOrder;
   folderRulesOwner=client.reviewFolderRules;
+  signOutOwner=client.reviewAccountSignOut;
   return client;
 }

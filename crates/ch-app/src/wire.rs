@@ -227,6 +227,10 @@ pub(crate) enum Request {
     DiscardFolderRules {account_id:String,context:String},
     SetChatFolderRules {account_id:String,context:String,changes:crate::chat_flags::folder_rules::Changes},
     FolderRulesStatus {attempt:String},
+    ReviewAccountSignOut {account_id:String},
+    DiscardAccountSignOut {account_id:String,context:String},
+    SignOutAccount {account_id:String,context:String},
+    AccountSignOutStatus {attempt:String},
     ReviewPinnedOrder {account_id:String},
     DiscardPinnedOrder {account_id:String,context:String},
     ReorderPinnedChats {account_id:String,context:String,item_ids:Vec<String>},
@@ -629,7 +633,7 @@ pub(crate) fn raw_value(raw:&str)->Result<Value> {serde_json::from_str::<Unique>
 pub(crate) fn clear_sibling_scope(value:&Value)->Option<Option<String>> {
     let method=value.get("method").and_then(Value::as_str)?;
     if pure_authority_name(method)||method=="clearHistory" {return None;}
-    let sibling=matches!(method,"reviewClearHistory"|"reviewPinnedOrder"|"reorderPinnedChats"|"reviewFolderRules"|"setChatFolderRules"|"readFolderManagement"|"listFolderChats")||group_action_account(value).is_some()
+    let sibling=matches!(method,"reviewClearHistory"|"reviewPinnedOrder"|"reorderPinnedChats"|"reviewFolderRules"|"setChatFolderRules"|"reviewAccountSignOut"|"signOutAccount"|"readFolderManagement"|"listFolderChats")||group_action_account(value).is_some()
         ||["Group","Contact","Blocked","Profile","ChatMembers","CommonChats","AccountSessions","Username","Phone","Privacy","Ghost","TwoFactor","Settings","Auth","ChatFolder"].iter().any(|name|method.contains(name))
         ||matches!(method,"refresh"|"setAccountEnabled"|"removeAccount"|"signOut");
     if !sibling {return None;}
@@ -664,7 +668,7 @@ pub(crate) fn leave_lookup_raw(raw:&str)->bool {raw_methods_all(raw,pure_authori
 /// Only established retained lookups/exact unused-token cleanup are globally
 /// side-effect free on rejection. Managed file-selection cleanup is not one.
 pub(crate) fn retained_lookup_raw(raw:&str)->bool {
-    raw_methods_all(raw,|name|matches!(name,"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"))
+    raw_methods_all(raw,|name|matches!(name,"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"|"accountSignOutStatus"|"discardAccountSignOut"))
 }
 fn raw_methods_all(raw:&str,predicate:impl Fn(&str)->bool)->bool {
     fn methods(raw:&str,found:&mut Vec<String>)->bool {
@@ -709,7 +713,7 @@ pub(crate) fn pinned_order_method(value: &Value) -> bool {
 }
 pub(crate) fn pure_authority_name(name: &str) -> bool {
     matches!(name,"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|
-        "ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"|
+        "ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"|"accountSignOutStatus"|"discardAccountSignOut"|
         "discardGroupPhotoSelection"|"listStickerSendReceipts")
 }
 pub(crate) fn parse_pinned_order(raw: &str) -> Result<Request> {
@@ -785,4 +789,46 @@ pub(crate) fn folder_rules_authority_raw(raw:&str)->bool {
             ||key=="request"&&walk(value.get(),depth+1))
     }
     walk(raw,0)
+}
+
+// Closed original-raw ADR0077 operations; syntax never grants lifecycle/cleanup authority.
+pub(crate) fn account_sign_out_method(value:&Value)->bool {
+    value["method"].as_str().is_some_and(|name|matches!(name,
+        "reviewAccountSignOut"|"discardAccountSignOut"|"signOutAccount"|"accountSignOutStatus"))
+}
+pub(crate) fn parse_account_sign_out(raw:&str)->Result<Request> {
+    if raw.len()>132*1024 {return Err(Failure::Invalid);}
+    let value=raw_value(raw)?;
+    if !account_sign_out_method(&value) {return Err(Failure::Invalid);}
+    serde_json::from_value(value).map_err(|_|Failure::Invalid)
+}
+pub(crate) fn valid_account_sign_out_transport_frame(raw:&str)->bool {
+    let Ok(value)=raw_value(raw) else {return false;};
+    if !account_sign_out_method(&value["request"]) {return true;}
+    raw.len()<=132*1024&&value.as_object().is_some_and(|o|o.len()==2&&o.contains_key("id")&&o.contains_key("request"))
+        &&value["id"].as_str().is_some_and(|id|!id.is_empty()&&id.len()<=128)
+        &&serde_json::to_string(&value["request"]).is_ok_and(|raw|parse_account_sign_out(&raw).is_ok())
+}
+/// Every original account candidate is considered before duplicate collapse.
+/// Pure retained lookup/exact cleanup never becomes a new admission on failure.
+pub(crate) fn account_sign_out_raw_scope(raw:&str)->Option<Option<String>> {
+    #[derive(Default)] struct Scan {methods:Vec<String>,accounts:Vec<String>,bad:bool}
+    fn walk(raw:&str,scan:&mut Scan,depth:usize) {
+        if depth>16 {scan.bad=true;return;}
+        let Ok(fields)=serde_json::from_str::<ch_protocol::group_create::RawMembers<'_>>(raw) else {scan.bad=true;return;};
+        for (key,value) in fields.0 {
+            match key.as_str() {
+                "method"=>match serde_json::from_str::<String>(value.get()) {Ok(name)=>scan.methods.push(name),Err(_)=>scan.bad=true},
+                "accountId"=>match serde_json::from_str::<String>(value.get()) {Ok(id) if ch_protocol::common::is_valid_id(&id)=>scan.accounts.push(id),_=>scan.bad=true},
+                "request"|"params"|"thread"=>walk(value.get(),scan,depth+1),_=>{},
+            }
+        }
+    }
+    let mut scan=Scan::default();walk(raw,&mut scan,0);
+    if serde_json::from_str::<Value>(raw).is_ok()&&!scan.methods.is_empty()&&scan.methods.iter().all(|name|pure_authority_name(name)) {return None;}
+    let scoped=!scan.accounts.is_empty()||scan.bad||scan.methods.is_empty()||scan.methods.iter().any(|name| {
+        !pure_authority_name(name)&&clear_sibling_scope(&json!({"method":name,"params":{"accountId":"probe"}})).is_some()
+    });
+    if !scoped {return None;}
+    Some((!scan.bad&&scan.accounts.len()==1).then(||scan.accounts.remove(0)))
 }

@@ -75,6 +75,7 @@ pub(crate) fn encode<T: Serialize>(msg: &T) -> Result<Vec<u8>, EmitError> {
     if v.len() > MAX_FRAME_BYTES {
         return Err(EmitError::FrameTooLarge(v.len()));
     }
+    check_sign_out_frame(&v).map_err(|failure| EmitError::Rejected(failure.error))?;
     check_photo_frame(&v, "sources.group_photo", |_| false)
         .map_err(|failure| EmitError::Rejected(failure.error))?;
     Ok(v)
@@ -422,4 +423,16 @@ pub(crate) fn check_folder_rules_frame(frame: &[u8]) -> Result<(), JoinPreviewFa
     let id=fields.0.iter().filter(|(k,_)|k=="id").filter_map(|(_,v)|serde_json::from_str::<ch_protocol::RequestId>(v.get()).ok()).next_back();
     let valid=if read {decode_read_request(raw)} else {decode_profile_request(raw)};
     if valid.is_ok() {Ok(())} else {Err(JoinPreviewFailure {id,error:crate::error::invalid_params("params","invalid original folder rules params")})}
+}
+
+/// Original API1.16 read/final and declared cleanup syntax before map collapse.
+pub(crate) fn check_sign_out_frame(frame:&[u8])->Result<(),JoinPreviewFailure> {
+    use ch_protocol::sign_out::{read_request_present,profile_request_present,callback_request_present,decode_read_request,decode_profile_request,decode_callback_request};
+    let Ok(raw)=std::str::from_utf8(frame) else {return Ok(());};
+    let read=read_request_present(raw);let callback=callback_request_present(raw);
+    if !read&&!callback&&!profile_request_present(raw){return Ok(());}
+    let fields:ch_protocol::group_create::RawMembers<'_>=serde_json::from_str(raw).expect("presence parsed members");
+    let id=fields.0.iter().filter(|(k,_)|k=="id").filter_map(|(_,v)|serde_json::from_str::<ch_protocol::RequestId>(v.get()).ok()).next_back();
+    let valid=if read {decode_read_request(raw)} else if callback {decode_callback_request(raw)} else {decode_profile_request(raw)};
+    if valid.is_ok(){Ok(())}else{Err(JoinPreviewFailure{id,error:crate::error::invalid_params("params","invalid original sign-out params")})}
 }

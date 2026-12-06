@@ -99,8 +99,8 @@ async fn expire_proofs(service:std::sync::Weak<Service>,core:Arc<Core>,mut chang
             #[cfg(target_os="linux")] if core.storage_failed() {state.invalidate_clear(None);state.invalidate_leave(None,None);}
             #[cfg(target_os="linux")] let clear=state.clear_cleanup().into_iter().chain(state.leave_cleanup()).collect::<Vec<_>>();
             #[cfg(not(target_os="linux"))] let clear:Vec<(Instant,Vec<CancellationToken>)>=Vec::new();
-            if core.storage_failed() {state.invalidate_pinned(None,None);state.invalidate_folder_rules(None,None);}
-            let pinned=state.pinned_cleanup().into_iter().chain(state.folder_rules_cleanup()).collect::<Vec<_>>();
+            if core.storage_failed() {state.invalidate_account_sign_out(None,None);state.invalidate_pinned(None,None);state.invalidate_folder_rules(None,None);}
+            let pinned=state.pinned_cleanup().into_iter().chain(state.folder_rules_cleanup()).chain(state.account_sign_out_cleanup()).collect::<Vec<_>>();
             let clear=clear.into_iter().chain(pinned).collect::<Vec<_>>();
             if state.closed||(state.invite.is_empty()&&state.join_reviews.is_empty()&&clear.is_empty()) {state.invite_cleaner=false;return;}
             let watches:Vec<_>=state.join_reviews.values().map(|proof| {let (deadline,tokens)=proof.cleanup_watch();(deadline,tokens.to_vec())}).chain(clear).collect();
@@ -123,6 +123,7 @@ async fn expire_proofs(service:std::sync::Weak<Service>,core:Arc<Core>,mut chang
 }
 impl App {
     pub(crate) async fn group_invite_link(&self,thread:Thread,write:Option<(String,bool)>)->Result<Value> {
+        self.admit_sign_out_sibling(&thread.account_id);
         let started=Instant::now();let started_async=tokio::time::Instant::now();
         if !scope(&thread) {return Err(Failure::Invalid);}
         if write.as_ref().is_some_and(|(context, _)| context.is_empty() || context.len() > 4096) {

@@ -108,7 +108,7 @@ def test_original_metadata_agrees_with_title_kind_and_request_id():
 
 
 def test_exact_declaration_and_unchanged_method_inventory():
-    assert API_VERSION == "1.15.0" and len(METHODS) == 132
+    assert API_VERSION == "1.16.0" and len(METHODS) == 133
     caps = {"chat.get": True, "chat.leave": CAP}
     methods = ["chats.get", "chats.leave"]
     assert declarations_supported("1.13.0", "1.13.0", caps, methods)

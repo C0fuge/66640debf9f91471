@@ -188,6 +188,7 @@ impl App {
         thread: Thread,
         key: String,
     ) -> Result<Value> {
+        self.admit_sign_out_sibling(&thread.account_id);
         let existing = self.ingress.get_photo(thread.clone(), key.clone()).await?;
         if !existing.is_null() {
             return Ok(existing);
@@ -227,6 +228,7 @@ impl App {
         selection: String,
         context: Option<String>,
     ) -> Result<Value> {
+        self.admit_sign_out_sibling(&thread.account_id);
         // Pure admission anchor precedes lock wait, local IO and network.
         let admitted = Instant::now();
         if !scope(&thread)

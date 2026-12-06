@@ -353,6 +353,8 @@ async def perform(guard, pool, p):
 
 
 async def invoke(plugin, account, client, p, method):
+    from . import sign_out
+    sign_out.handler_admission(plugin,account,method if "method" in locals() else "native.direct")
     if p.account_id != account.id:
         raise rpc.InvalidParams(field="account_id")
     identifier(p.chat_id, "chat_id", peer=True)

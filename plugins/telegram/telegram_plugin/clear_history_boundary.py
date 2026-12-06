@@ -81,9 +81,12 @@ class Boundary:
         return collided
 
     async def publish_frame(self, frame):
+        sign_out = getattr(self.plugin, '_sign_out_boundary', None)
         pinned = getattr(self.plugin, '_pinned_order_boundary', None)
         folder = getattr(self.plugin, '_folder_rules_boundary', None)
         rid = json.loads(frame).get('id')
+        if sign_out is not None and type(rid) is int and rid in sign_out.parents:
+            return await sign_out.publish_frame(frame,self.publish_unpinned)
         if folder is not None and type(rid) is int and rid in folder.parents:
             return await folder.publish_frame(frame, self.publish_unpinned)
         if pinned is not None and type(rid) is int and rid in pinned.parents:

@@ -10,6 +10,7 @@ pub(super) struct Record {
     deadline: Instant,
     cancel: CancellationToken,
     lease: Arc<crate::clear_history::SendLease>,
+    _sign_out_work:Option<Arc<super::super::sign_out_fence::Work>>,
     published: AtomicBool,
     retained: AtomicBool,
     unknown: AtomicBool,
@@ -23,6 +24,7 @@ impl Record {
         deadline: Instant,
         cancel: Option<&CancellationToken>,
         lease: Arc<crate::clear_history::SendLease>,
+        sign_out_work:Option<Arc<super::super::sign_out_fence::Work>>,
     ) -> Arc<Self> {
         Arc::new(Self {
             conn,
@@ -39,6 +41,7 @@ impl Record {
             deadline,
             cancel: cancel.map_or_else(CancellationToken::new, CancellationToken::child_token),
             lease,
+            _sign_out_work:sign_out_work,
             published: AtomicBool::new(false),
             retained: AtomicBool::new(false),
             unknown: AtomicBool::new(false),

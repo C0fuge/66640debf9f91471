@@ -184,6 +184,7 @@ impl HostHandle {
     /// and Final use their consuming sealed APIs instead, preserving their own token.
     /// This revokes authority only; retained original work is never released.
     pub fn invalidate_folder_rules_authority(&self, plugin: &str, account: &str) {
+        self.invalidate_account_sign_out_authority(plugin,account);
         self.0
             .registry
             .folder_rules_admissions

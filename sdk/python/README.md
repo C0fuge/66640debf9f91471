@@ -1,6 +1,6 @@
 # contact-hub-sdk
 
-Python SDK for Contact Hub plugins (plugin API v1.10.0, `docs/plugin-api.md`). It speaks the
+Python SDK for Contact Hub plugins (plugin API v1.16.0, `docs/plugin-api.md`). It speaks the
 NDJSON JSON-RPC transport and answers `initialize`, `ping` and `shutdown`. It also manages
 `account.start`/`account.stop`, checks capabilities, and turns exceptions into spec errors.
 You write the handlers.
@@ -321,3 +321,31 @@ publication, including genuine RPC errors, remains unknown/retry_safe:false;
 there is no new error/status extension. Registry129 plugin +3 host =132 is
 candidate syntax arithmetic only; verified App140/native106 of128/API1.14/schema16
 remains unchanged. See [ADR0076](../../docs/adr/0076-original-folder-rules.md).
+
+### Original current-account sign-out syntax (API1.16)
+
+`T.SignOutReadParams`, `T.SignOutPreviewResult`, `T.SignOutProfileParams`,
+`T.SignOutProfileResult` and `contact_hub_sdk.sign_out` define strict syntax and
+original scalar correlation only. `account.preview_sign_out` requires original
+API1.16, both registered methods and exact `sign_out.preview:true` plus the closed
+`disable_cleanup_on_ack` profile in ADR0077. Unsupported preview fields must be
+present and null; supported safe self labels and the original tuple are required.
+No cached identity, constructed DTO or Empty return grants sign-out authority.
+
+Actual Plugin/Connection paths validate raw duplicate ancestors and capture the
+original read/final tuple before awaiting a handler. Reviewed ACK must match that
+tuple. Existing unreviewed AccountParams/Empty typed-default/optional-null ACK stays
+compatible; a declared non-null extension is validated before broad projection.
+Original remote acknowledgement, exact local cleanup and source-bound auth_required
+must complete before a native implementation may return combined success.
+
+`T.SignOutSecretsDeleteParams` is the closed optional original-purpose syntax for
+`secrets.delete`: `sign_out` carries proof/read/final IDs, while the callback's own
+ID keeps normal SDK string/numeric RequestId semantics. A present null extension
+is invalid. Known key syntax never grants a captured-key/generation cleanup right:
+only the actual Host original final/continuation can authorize it. Ordinary legacy
+callback behavior remains unchanged. No logout/lifecycle/file/secret operation is
+implemented or executed by this typed foundation; conformance logout stays skipped.
+Registry130 plugin +3 host =133 is arithmetic only. Verified baseline remains
+App144/native108of129/API1.15/schema16 pending implementation/source reviews/coherent
+Actions/visible captures. No real-account behavior is claimed.

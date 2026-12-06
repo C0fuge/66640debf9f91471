@@ -1,0 +1,6 @@
+.account-sign-out {min-width:0;overflow-wrap:anywhere;}
+.account-sign-out button {min-width:44px;min-height:36px;max-width:100%;white-space:normal;}
+.account-sign-out h3,.account-sign-out-original p,.account-sign-out-review>p:first-child,.account-sign-out-receipts article>p:first-child {white-space:pre-wrap;unicode-bidi:plaintext;}
+.account-sign-out-original,.account-sign-out-review,.account-sign-out-receipts article {border:1px solid var(--border);border-radius:8px;padding:.75rem;margin-block:1rem;}
+.account-sign-out-actions {display:flex;flex-wrap:wrap;gap:.5rem;}
+@media(max-width:480px){.account-sign-out-actions>* {flex:1 1 100%;}}

@@ -262,6 +262,7 @@ impl Service {
     pub(super) fn admit_folder_rules_sibling(&self,account:&str,admission:&crate::RequestAdmission) {
         if let Some(settings)=self.settings.upgrade() {
             settings.invalidate_folder_rules_account(&self.core,is_valid_id(account).then_some(account),None,admission);
+            settings.invalidate_account_sign_out_account(&self.core,is_valid_id(account).then_some(account),None,admission);
         }
     }
 }

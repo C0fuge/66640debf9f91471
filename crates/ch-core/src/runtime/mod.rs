@@ -41,6 +41,8 @@ mod reference_backfill;
 mod root;
 mod sink;
 
+#[cfg(target_os="linux")]
+pub use accounts::AccountSignOutContinuation;
 pub use accounts::{
     AccountSettings, AccountStorageBinding, AccountStorageObservation, Accounts, NewAccount, SpecDefaults, settings_secret_namespace,
     validate_settings,

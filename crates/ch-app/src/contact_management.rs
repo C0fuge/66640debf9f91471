@@ -68,12 +68,14 @@ impl Job {
 }
 impl Service {
     pub(crate) async fn lookup_contact(self:&Arc<Self>,account:String,value:String,by_phone:bool)->Result<Value> {
+        self.admit_sign_out_sibling(&account);
         let spelling=value.strip_prefix('@').unwrap_or(&value);
         let invalid=if by_phone {!phone(&value)}else{value.len()>256||spelling.trim().is_empty()};
         if !is_valid_id(&account)||invalid {return Err(Failure::Invalid);}
         self.admit(super::super::Job::ContactControl(Box::new(Job {intent:Intent::Lookup {account,value,by_phone},proof:None,guard:None}))).await
     }
     pub(crate) async fn set_contact(self:&Arc<Self>,account:String,user:String,token:String,change:Change)->Result<Value> {
+        self.admit_sign_out_sibling(&account);
         if !is_valid_id(&account)||!valid_user(&user)||!valid_token(&token) {return Err(Failure::Invalid);}
         self.admit(super::super::Job::ContactControl(Box::new(Job {intent:Intent::Set {account,user,token,change},proof:None,guard:None}))).await
     }
