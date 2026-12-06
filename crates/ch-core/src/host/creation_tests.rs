@@ -239,7 +239,10 @@ async fn malformed_generic_errors_keep_same_record_and_actual_owner_live_and_dra
             // Same original malformed frame now targets the retained late path.
             f.barrier("invalid").await;retained();
             if process_exit {f.core.host().restart_plugin("fixture").await.unwrap();} else {f.barrier("generic").await;}
-            until(||drops.load(Ordering::SeqCst)==1).await;assert!(!conn.creations().contains_key(&id));
+            // The error closure may drop Actual before finish removes the record.
+            // Observe both cleanup facts within the same existing bounded wait.
+            until(||drops.load(Ordering::SeqCst)==1 && !conn.creations().contains_key(&id)).await;
+            assert!(!conn.creations().contains_key(&id));
             assert!(original.lock().input.is_none());assert_eq!(f.count("group.create"),1);
             assert!(f.core.ingest().with_ingest(|ing|ch_db::get_conversation(ing.db().conn(),"owner","-42").unwrap().is_none()).await.unwrap());
             f.no_messages().await;f.core.shutdown().await;
@@ -258,7 +261,9 @@ async fn generic_code_pair_cannot_settle_already_timed_out_original_record() {
     assert!(caller.await.unwrap().is_err());assert!(!conn.pending().contains_key(&id));assert_eq!(drops.load(Ordering::SeqCst),0);
     f.barrier("invalid").await;
     assert!(Arc::ptr_eq(conn.creations().get(&id).unwrap(),&original));assert_eq!(drops.load(Ordering::SeqCst),0);assert!(original.lock().input.is_some());
-    f.barrier("generic").await;until(||drops.load(Ordering::SeqCst)==1).await;
+    f.barrier("generic").await;
+    // Owner destruction alone does not observe the later record-map cleanup.
+    until(||drops.load(Ordering::SeqCst)==1 && !conn.creations().contains_key(&id)).await;
     assert!(!conn.creations().contains_key(&id));assert!(original.lock().input.is_none());assert_eq!(f.count("group.create"),1);
     f.no_messages().await;f.core.shutdown().await;
 }
