@@ -162,6 +162,13 @@ for line in sys.stdin:
         held[rid] = request
         if MODE != "hold_stop":
             emit(result(rid, {}))
+    elif method == "chats.get" and "fixture_metadata_checkpoint" in params:
+        assert "metadata-checkpoint" in bundles
+        emit({"jsonrpc": "2.0", "method": "status", "params": {
+            "account_id": "metadata-checkpoint", "state": "connected",
+            "detail": params["fixture_metadata_checkpoint"],
+            "me": {"id": "1", "display_name": "Synthetic checkpoint self"}}})
+        emit(result(rid, {}))
     elif method == "chats.get" and params.get("fixture_sign_out_control") is True:
         action = params["action"]
         if action == "eof":

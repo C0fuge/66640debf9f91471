@@ -51,11 +51,13 @@ pub(super) struct Receipt {
 }
 struct Actual {
     _account: Arc<AccountGuard>,
-    _permit: tokio::sync::OwnedSemaphorePermit,
     _binding: Option<AccountStorageBinding>,
     _user: Arc<dyn Send + Sync>,
     _folder: Arc<dyn Send + Sync>,
     _directory: crate::DirectoryLifetime,
+    // Release the slot only after this same allocation's storage/sibling/root
+    // owners have dropped. An available slot must not precede its own drain.
+    _permit: tokio::sync::OwnedSemaphorePermit,
 }
 fn opaque(id: &str) -> bool {
     id.len() == 32
@@ -409,11 +411,11 @@ impl App {
                         .await?;
                     let actual = Arc::new(Actual {
                         _account: guard,
-                        _permit: permit,
                         _binding: Some(binding),
                         _user: user,
                         _folder: folder_lane,
                         _directory: directory,
+                        _permit: permit,
                     });
                     let read = match core
                         .host()
@@ -641,11 +643,11 @@ impl App {
                     // falsely make the same final look like unrelated live work.
                     let actual: Arc<dyn Send + Sync> = Arc::new(Actual {
                         _account: guard,
-                        _permit: permit,
                         _binding: None,
                         _user: user,
                         _folder: folder_lane,
                         _directory: directory,
+                        _permit: permit,
                     });
                     let continuation = core
                         .accounts()

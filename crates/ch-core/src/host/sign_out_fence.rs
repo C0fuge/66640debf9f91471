@@ -58,6 +58,19 @@ fn prune(state: &mut State) {
                 .is_some_and(|v| v.strong_count() != 0)
     });
 }
+fn check_retirement_scope(state: &State, plugin: &str, account: Option<&str>) -> Result<(), HostError> {
+    let mut denied = false;
+    for ((pid, aid), entry) in &state.entries {
+        if pid == plugin
+            && account.is_none_or(|account| account == aid)
+            && let Some(original) = entry.retiring.as_ref().and_then(Weak::upgrade)
+        {
+            original.veto.cancel();
+            denied = true;
+        }
+    }
+    if denied { Err(unavailable()) } else { Ok(()) }
+}
 impl Lanes {
     pub(crate) fn admit(&self, plugin: &str, account: &str) -> Result<Arc<Work>, HostError> {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -98,17 +111,21 @@ impl Lanes {
         if state.stopped {
             return Err(unavailable());
         }
-        let mut denied = false;
-        for ((pid, aid), entry) in &state.entries {
-            if pid == plugin
-                && account.is_none_or(|account| account == aid)
-                && let Some(original) = entry.retiring.as_ref().and_then(Weak::upgrade)
-            {
-                original.veto.cancel();
-                denied = true;
-            }
+        check_retirement_scope(&state, plugin, account)
+    }
+    /// Local removal may proceed after shutdown only after actual same-scope work
+    /// and retirement owners have drained. This never reopens ordinary admissions.
+    pub(crate) fn check_removal_scope(&self, plugin: &str, account: &str) -> Result<(), HostError> {
+        let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        check_retirement_scope(&state, plugin, Some(account))?;
+        if state.stopped
+            && state.entries.iter().any(|((pid, aid), entry)| {
+                pid == plugin && (aid.is_empty() || aid == account) && entry.active != 0
+            })
+        {
+            return Err(unavailable());
         }
-        if denied { Err(unavailable()) } else { Ok(()) }
+        Ok(())
     }
     /// Requires real prior allocation closure, never a pending-map census.
     pub(crate) fn try_retire(&self, plugin: &str, account: &str) -> Result<Retirement, HostError> {
@@ -238,5 +255,35 @@ mod tests {
         assert!(!a.current() && !b.current() && other.current());
         lanes.close();
         assert!(!other.current());
+    }
+    #[test]
+    fn shutdown_allows_only_local_removal_after_original_writer_and_retirement_owners_drain() {
+        let lanes = Lanes::default();
+        let work = lanes.admit("telegram", "owner").unwrap();
+        let writer = work.clone();
+        let retirement = lanes.try_retire("telegram", "retiring").unwrap();
+        let final_writer = retirement.retain_owned();
+        lanes.close();
+        assert!(!retirement.current());
+        drop(work);
+        assert!(lanes.check_removal_scope("telegram", "owner").is_err());
+        drop(writer);
+        assert!(lanes.check_removal_scope("telegram", "owner").is_ok());
+        drop(retirement);
+        assert!(lanes.check_removal_scope("telegram", "retiring").is_err());
+        drop(final_writer);
+        assert!(lanes.check_removal_scope("telegram", "retiring").is_ok());
+        // A cleanup admission cannot reopen the closed work/authority lanes.
+        assert!(lanes.check_scope("telegram", Some("owner")).is_err());
+        assert!(lanes.admit("telegram", "owner").is_err());
+        assert!(lanes.try_retire("telegram", "owner").is_err());
+
+        let unresolved = Lanes::default();
+        let writer = unresolved.admit("telegram", "").unwrap();
+        unresolved.close();
+        assert!(unresolved.check_removal_scope("telegram", "owner").is_err());
+        assert!(unresolved.check_removal_scope("other", "owner").is_ok());
+        drop(writer);
+        assert!(unresolved.check_removal_scope("telegram", "owner").is_ok());
     }
 }

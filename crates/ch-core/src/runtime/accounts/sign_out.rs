@@ -177,7 +177,8 @@ impl Accounts {
         let retiring = self
             .0
             .host
-            .retire_original_account(&observed.owner.plugin_id, &observed.owner.account_id)?;
+            .retire_original_account(&observed.owner.plugin_id, &observed.owner.account_id)
+            .map_err(|_| unavailable())?;
         let logical = {
             let db = self.0.db.lock().unwrap_or_else(PoisonError::into_inner);
             observed.check(db.conn())?;
@@ -297,6 +298,14 @@ impl Accounts {
     // Admission before every lifecycle await; failed attempts still permanently
     // veto an existing original retirement without taking its lifecycle guard.
     pub(super) fn sign_out_external(&self, account: &str) -> Result<()> {
+        self.sign_out_admission(account, false)
+    }
+    // Removing a drained, stopped Host remains a local lifecycle operation.
+    // Ordinary lifecycle/source admissions retain their unconditional stop fence.
+    pub(super) fn sign_out_removal_external(&self, account: &str) -> Result<()> {
+        self.sign_out_admission(account, true)
+    }
+    fn sign_out_admission(&self, account: &str, removal: bool) -> Result<()> {
         for original in self
             .0
             .host
@@ -304,9 +313,16 @@ impl Accounts {
             .into_iter()
             .filter(|info| info.account_id == account)
         {
-            self.0
-                .host
-                .check_original_account_admission(&original.plugin_id, Some(account))?;
+            if removal {
+                self.0
+                    .host
+                    .check_original_account_removal_admission(&original.plugin_id, account)
+                    .map_err(|_| unavailable())?;
+            } else {
+                self.0
+                    .host
+                    .check_original_account_admission(&original.plugin_id, Some(account))?;
+            }
         }
         Ok(())
     }

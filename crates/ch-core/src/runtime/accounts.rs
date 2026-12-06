@@ -460,7 +460,7 @@ impl Accounts {
     /// runtime secrets and `accounts/<id>/` on disk). Persons and categories survive.
     pub async fn remove(&self, account_id: &str) -> Result<()> {
         #[cfg(target_os="linux")]
-        self.sign_out_external(account_id)?;
+        self.sign_out_removal_external(account_id)?;
         let me = self.clone();
         let id = account_id.to_owned();
         #[cfg(target_os = "linux")]

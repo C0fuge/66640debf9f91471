@@ -171,6 +171,52 @@ def test_direct_legacy_admission_before_failed_readiness_permanently_revokes_ori
         await h.close()
     run(case())
 
+@pytest.mark.parametrize('replacement',['missing_data','foreign_data','removed'])
+@pytest.mark.parametrize('held',[False,True])
+def test_direct_foreign_account_refusal_fences_original_issued_and_working_read_after_restoration(replacement,held):
+    async def case():
+        h=await Harness.create();account=h.account;boundary=h.plugin._sign_out_boundary
+        entered,release=asyncio.Event(),asyncio.Event()
+        if held:
+            async def hold(request):
+                if type(request) is SELF:entered.set();await release.wait()
+            h.native.before=hold
+            rid=await h.begin();await entered.wait();saved=boundary.reads[rid]
+            job=saved['job'];task=job['task'];generation=account.data['sign_out_generation']
+            assert saved['valid'] and saved['working'] and not task.done()
+        else:
+            await read(h);tuple_=copy.deepcopy(h.review_tuple)
+            saved=account.data['sign_out_authority'];rid=saved['read_id']
+            generation=account.data['sign_out_generation']
+            assert saved['valid'] and saved['published'] and boundary.reads[rid] is saved
+        if replacement=='removed':h.plugin.accounts.pop(account.id)
+        elif replacement=='missing_data':h.plugin.accounts[account.id]=SimpleNamespace(id=account.id)
+        else:h.plugin.accounts[account.id]=SimpleNamespace(id=account.id,data={})
+        try:
+            with pytest.raises(rpc.PluginError):
+                await h.plugin.terminate_session(account,SimpleNamespace(account_id=account.id,session_id='123'))
+            assert not saved['valid'] and account.data['sign_out_generation']>generation
+            assert account.data.get('sign_out_authority') is not saved
+            assert [type(r) for r in h.native.calls]==[SELF]
+            assert not h.native.logouts and not h.callbacks
+            if held:
+                # Revocation does not release or replace the actual original job.
+                assert boundary.reads[rid] is saved and saved['job'] is job and job['task'] is task
+                assert not task.done() and account.id in h.plugin._chat_settings_pool['accounts']
+        finally:
+            h.plugin.accounts[account.id]=account
+            release.set()
+        if held:
+            assert 'error' in await h.wait(rid)
+            assert saved.get('published') is not True
+        else:
+            assert 'error' in await h.call(own.METHOD,{'account_id':account.id,'review':tuple_})
+        assert not saved['valid'] and account.data.get('sign_out_authority') is not saved
+        assert [type(r) for r in h.native.calls]==[SELF]
+        assert not h.native.logouts and not h.callbacks
+        await h.close()
+    run(case())
+
 def test_retiring_original_transport_keeps_other_admissions_out_but_finishes_owned_cleanup_after_caller_loss():
     async def case():
         h=await Harness.create();await read(h);entered,release=asyncio.Event(),asyncio.Event()

@@ -549,6 +549,13 @@ impl HostHandle {
         self.0.registry.sign_out_admissions.invalidate(plugin,account);
         self.0.registry.sign_out_lanes.check_scope(plugin,account)
     }
+    // Removal still passes the independent Core storage/root/process-close checks.
+    // This scope check alone grants neither native work nor a retirement issuer.
+    #[cfg(target_os="linux")]
+    pub(crate) fn check_original_account_removal_admission(&self,plugin:&str,account:&str)->Result<(),HostError> {
+        self.0.registry.sign_out_admissions.invalidate(plugin,Some(account));
+        self.0.registry.sign_out_lanes.check_removal_scope(plugin,account)
+    }
     /// Start an account (§4.2): spawns the plugin if needed, waits for the handshake, sends
     /// `account.start` with defaults and secrets filled in, and returns when the plugin has
     /// accepted it. While the plugin is in a restart backoff the wish is recorded and the

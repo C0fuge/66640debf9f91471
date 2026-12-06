@@ -108,14 +108,21 @@ def expire(saved):
 
 def revoke(plugin, account_id=None, *, preserve=None):
     boundary = getattr(plugin, "_sign_out_boundary", None)
-    for account in plugin.accounts.values():
-        if account_id is not None and account.id != account_id: continue
-        generation = account.data.get("sign_out_generation", 0) + 1
-        account.data["sign_out_generation"] = generation
-        if boundary is not None:
-            for saved in tuple(boundary.reads.values()):
-                if saved["account"] is account and saved is not preserve: expire(saved)
-        saved = account.data.get("sign_out_authority")
+    reads = () if boundary is None else tuple(boundary.reads.values())
+    # A rejected direct handler may see a foreign/missing current map entry.
+    # Original issued and actual working reads still own their old Account;
+    # fence that lineage too, before equal restoration can make it current.
+    accounts = {id(account): account for account in plugin.accounts.values()}
+    accounts.update((id(saved["account"]), saved["account"]) for saved in reads)
+    for account in accounts.values():
+        if account_id is not None and getattr(account, "id", None) != account_id: continue
+        data = getattr(account, "data", None)
+        if type(data) is not dict: continue
+        generation = data.get("sign_out_generation", 0) + 1
+        data["sign_out_generation"] = generation
+        for saved in reads:
+            if saved["account"] is account and saved is not preserve: expire(saved)
+        saved = data.get("sign_out_authority")
         if saved is not None and saved is not preserve: expire(saved)
         if preserve is not None and preserve["account"] is account:
             preserve["publication_generation"] = generation

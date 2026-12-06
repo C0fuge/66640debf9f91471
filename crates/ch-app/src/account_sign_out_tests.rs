@@ -13,13 +13,16 @@ struct Fixture {
     secrets: Arc<MemorySecretStore>,
 }
 async fn until(test: impl Fn() -> bool) {
+    until_stage("unlabelled fixture condition", test).await;
+}
+async fn until_stage(stage: &str, test: impl Fn() -> bool) {
     tokio::time::timeout(Duration::from_secs(8), async {
         while !test() {
             tokio::task::yield_now().await;
         }
     })
     .await
-    .unwrap();
+    .unwrap_or_else(|_| panic!("isolated sign-out checkpoint timed out: {stage}"));
 }
 impl Fixture {
     async fn new(mode: &str) -> Self {
@@ -118,7 +121,66 @@ impl Fixture {
             }
         })
         .await
-        .unwrap();
+        .unwrap_or_else(|_| panic!("isolated sign-out connected/self checkpoint: {id}"));
+    }
+    async fn metadata_checkpoint(&self, stage: &str) {
+        // Call after the original review allocation releases. The control frame
+        // traverses the same writer after its preview frame and owner Drop, so
+        // the trailing Core original-work veto has also dropped. Its ordinary
+        // foreign-account status then traverses the same reader and forward_host
+        // FIFO. That later exact committed event proves the preceding owner's
+        // queued MetadataWork snapshot was dropped; the owner row alone cannot.
+        // No owner status, private idle grant or final operation is retried.
+        let mut changes = self.app.core.subscribe();
+        self.app
+            .core
+            .host()
+            .call_raw(
+                "fixture",
+                "chats.get",
+                json!({"account_id":"fixture-control", "chat_id":"-42",
+                    "fixture_metadata_checkpoint":stage}),
+                None,
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                match changes.recv().await.unwrap() {
+                    ch_core::runtime::CoreChange::Host(ch_core::host::StateChange::Account(info))
+                        if info.account_id == "metadata-checkpoint"
+                            && info.detail.as_deref() == Some(stage) =>
+                    {
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("isolated sign-out metadata FIFO checkpoint: {stage}"));
+    }
+    async fn final_published(&self, pending: &Value, expected: usize, stage: &str) {
+        let observed = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                if self.count("account.sign_out") == expected {
+                    break;
+                }
+                let receipt = self.status(&pending["attempt"]).await;
+                assert_eq!(
+                    receipt["status"], "pending",
+                    "{stage}: receipt settled before original final publication: {receipt}; finals={}; slots={}",
+                    self.count("account.sign_out"), self.app.chat_flags.slots.available_permits()
+                );
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(
+            observed.is_ok(),
+            "{stage}: original final publication checkpoint; expected={expected}; finals={}; slots={}",
+            self.count("account.sign_out"), self.app.chat_flags.slots.available_permits()
+        );
     }
     fn trace(&self) -> Vec<Value> {
         fs::read_to_string(self.app.core.data_dir().join("events.jsonl"))
@@ -159,7 +221,10 @@ impl Fixture {
             .await;
         assert_eq!(value["ok"], true, "{value}");
         assert_eq!(value["value"]["canSignOut"], true, "{value}");
-        until(|| self.app.chat_flags.slots.available_permits() == 4).await;
+        until_stage(&format!("review allocation released for {account}"), || {
+            self.app.chat_flags.slots.available_permits() == 4
+        })
+        .await;
         value["value"].clone()
     }
     async fn final_for(&self, view: &Value) -> Value {
@@ -189,7 +254,7 @@ impl Fixture {
             }
         })
         .await
-        .unwrap()
+        .unwrap_or_else(|_| panic!("isolated sign-out receipt settlement: {attempt}"))
     }
 }
 fn no_admission(rx: &mut broadcast::Receiver<crate::Invalidation>, accounts: &[&str]) {
@@ -539,9 +604,11 @@ async fn received_wrong_or_incomplete_final_never_adopts_disabled_or_later_auth_
         "callback_escaped",
     ] {
         let f = Fixture::new("valid").await;
+        f.account("metadata-checkpoint").await;
         let view = f.review().await;
+        f.metadata_checkpoint(action).await;
         let pending = f.final_for(&view).await;
-        until(|| f.count("account.sign_out") == 1).await;
+        f.final_published(&pending, 1, action).await;
         f.control("account.sign_out", action).await;
         // This is an external original admission and must make the visible pending
         // receipt unknown even when a malformed peer keeps its actual work owned.
@@ -1136,6 +1203,7 @@ async fn pending_original_continuation_blocks_actual_root_removal_until_original
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn all_sixty_four_original_signout_receipts_share_combined_budget_and_never_evict() {
     let f = Fixture::new("valid").await;
+    f.account("metadata-checkpoint").await;
     let mut attempts = Vec::new();
     for index in 0..LIMIT {
         if index > 0 {
@@ -1147,15 +1215,20 @@ async fn all_sixty_four_original_signout_receipts_share_combined_budget_and_neve
                 .unwrap();
             f.ready("owner").await;
         }
+        let stage = format!("retained receipt {index}");
         let view = f.review().await;
+        f.metadata_checkpoint(&stage).await;
         let pending = f.final_for(&view).await;
-        until(|| f.count("account.sign_out") == index + 1).await;
+        f.final_published(&pending, index + 1, &stage).await;
         f.control("account.sign_out", "complete").await;
         assert_eq!(
             f.settled(&pending["attempt"]).await["status"],
             "acknowledged"
         );
-        until(|| f.app.chat_flags.slots.available_permits() == 4).await;
+        until_stage(&format!("{stage}: final allocation released"), || {
+            f.app.chat_flags.slots.available_permits() == 4
+        })
+        .await;
         attempts.push(pending["attempt"].clone());
     }
     assert_eq!(f.app.chat_flags.state().group_proof_count(), LIMIT);
