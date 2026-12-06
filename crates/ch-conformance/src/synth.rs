@@ -1,10 +1,11 @@
 //! Synthesises schema-valid request params so the suite can call every method a plugin
 //! declares without knowing anything about the platform.
 //!
-//! Values are deliberately bogus (`ch-conformance-missing` ids) so that probes never act on
-//! real data: a conformant plugin answers `NOT_FOUND`, `INVALID_PARAMS`, `AUTH_REQUIRED`, …,
-//! and any of those proves that the method is wired up. Only a handful of read-only methods
-//! are given a real chat id (see `checks::methods`).
+//! Values normally use deliberately bogus (`ch-conformance-missing`) ids: a conformant
+//! plugin answers `NOT_FOUND`, `INVALID_PARAMS`, `AUTH_REQUIRED`, …, and any of those proves
+//! that the method is wired up. Only a handful of read-only methods are given a real chat id
+//! (see `checks::methods`). The read-only folder-rules preview needs a numeric selector;
+//! its bounded placeholder is not guaranteed missing and never supplies a mutation target.
 
 use serde_json::{Value, json};
 
@@ -354,7 +355,13 @@ fn string_for(shape: &Shape<'_>, name: &str, hints: &Hints) -> String {
 pub fn params_for(s: &Schemas, method: &str, schema_file: &str, hints: &Hints) -> Option<Value> {
     let file = format!("methods/{schema_file}");
     let (file, schema) = s.resolve(&file, &format!("#/$defs/{method}.params"))?;
-    generate(s, Located { file, schema }, "", hints, None, None, 0)
+    let mut params = generate(s, Located { file, schema }, "", hints, None, None, 0)?;
+    if method == "folders.preview_rules" {
+        // This read-only schema requires a canonical signed-int32 selector. It may
+        // name a real folder; all mutation probes keep the original bogus ids.
+        *params.get_mut("folder_id")? = json!(i32::MAX.to_string());
+    }
+    Some(params)
 }
 
 /// Set a gated parameter: walk `path` (`reply_to.quote_text`, `reactions[].custom_emoji_id`)
@@ -445,6 +452,37 @@ mod tests {
             let errs = s.validate(&format!("methods/{file}#/$defs/{name}.params"), &p);
             assert!(errs.is_empty(), "{name}: {errs:?} for {p}");
         }
+    }
+
+    #[test]
+    fn numeric_folder_preview_does_not_change_legacy_mutation_targets() {
+        let s = Schemas::embedded();
+        let preview = params_for(s, "folders.preview_rules", "chats.json", &hints()).unwrap();
+        assert_eq!(
+            preview,
+            json!({"account_id": "acc", "folder_id": "2147483647"})
+        );
+        assert!(
+            s.validate(
+                "methods/chats.json#/$defs/folders.preview_rules.params",
+                &preview
+            )
+            .is_empty()
+        );
+
+        let mutation = params_for(s, "folders.set_rules", "chats.json", &hints()).unwrap();
+        assert_eq!(
+            mutation,
+            json!({"account_id": "acc", "folder_id": MISSING_ID, "rules": {}})
+        );
+        assert!(mutation.get("review").is_none());
+        assert!(
+            s.validate(
+                "methods/chats.json#/$defs/folders.set_rules.params",
+                &mutation
+            )
+            .is_empty()
+        );
     }
 
     #[test]
