@@ -22,10 +22,11 @@ export async function checkPinnedOrder({page,screenshotDir,chooseTopic}){
   }else if(surface==="review"){
    const area=panel().locator('.pinned-order-review'),apply=area.getByRole("button",{name:"Применить этот порядок",exact:true}),cancel=area.getByRole("button",{name:"Отменить проверку",exact:true});
    assert.equal(await apply.isDisabled(),false);assert.equal(await cancel.isDisabled(),false);await reachable(apply);await controlBounds(cancel);
-  }else if(surface==="ack"){
-   const receipt=panel().locator('.pinned-order-receipts article').last(),lookup=receipt.getByRole("button",{name:"Проверить попытку изменения порядка",exact:true}),status=receipt.getByText("Telegram подтвердил этот порядок",{exact:true});
+  }else if(surface==="ack"||surface==="pending"||surface==="unknown"){
+   const statusText=surface==="ack"?"Telegram подтвердил этот порядок":surface==="pending"?"Изменение порядка Telegram ожидает результата.":"Результат изменения порядка неизвестен. Эту попытку нельзя повторить.";
+   const receipt=panel().locator('.pinned-order-receipts article').last(),lookup=receipt.getByRole("button",{name:"Проверить попытку изменения порядка",exact:true}),status=receipt.getByText(statusText,{exact:true});
    assert.equal(await lookup.isDisabled(),false);await reachable(lookup);assert.equal(await status.isVisible(),true);
-   assert.equal(await status.evaluate(element=>{const box=element.getBoundingClientRect(),body=element.closest('.account-dialog-body')?.getBoundingClientRect();return body!==undefined&&box.width>0&&box.height>0&&box.x>=0&&box.right<=innerWidth&&box.y>=Math.max(0,body.y)&&box.bottom<=Math.min(innerHeight,body.bottom);}),true);
+   assert.equal(await status.evaluate(element=>{const box=element.getBoundingClientRect(),body=element.closest('.account-dialog-body')?.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);return body!==undefined&&box.width>0&&box.height>0&&box.x>=Math.max(0,body.x)&&box.right<=Math.min(innerWidth,body.right)&&box.y>=Math.max(0,body.y)&&box.bottom<=Math.min(innerHeight,body.bottom)&&hit!==null&&(hit===element||element.contains(hit));}),true);
   }else return;
   if(screenshotDir)await page.screenshot({path:join(screenshotDir,pinnedOrderBottomCaptures[surface]),fullPage:true});
  }

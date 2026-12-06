@@ -931,30 +931,31 @@ impl Fixture {
         }
     }
     async fn assert_held(&self, held: &HeldScopes, rpc: usize) {
-        let state = self.app.chat_flags.state();
-        assert!(
-            state
-                .pinned_reviews
-                .get(held.pinned["context"].as_str().unwrap())
-                .is_some_and(Proof::live)
-        );
-        assert!(
-            state
-                .leave_reviews
-                .get(held.leave["context"].as_str().unwrap())
-                .is_some_and(|p| p.live())
-        );
-        assert_eq!(
-            receipt(&state, held.pending["attempt"].as_str().unwrap()).unwrap(),
-            held.pending
-        );
-        assert!(
-            !state.pinned_receipts[held.pending["attempt"].as_str().unwrap()]
-                .watch
-                .cancel
-                .is_cancelled()
-        );
-        drop(state);
+        {
+            let state = self.app.chat_flags.state();
+            assert!(
+                state
+                    .pinned_reviews
+                    .get(held.pinned["context"].as_str().unwrap())
+                    .is_some_and(Proof::live)
+            );
+            assert!(
+                state
+                    .leave_reviews
+                    .get(held.leave["context"].as_str().unwrap())
+                    .is_some_and(|p| p.live())
+            );
+            assert_eq!(
+                receipt(&state, held.pending["attempt"].as_str().unwrap()).unwrap(),
+                held.pending
+            );
+            assert!(
+                !state.pinned_receipts[held.pending["attempt"].as_str().unwrap()]
+                    .watch
+                    .cancel
+                    .is_cancelled()
+            );
+        }
         assert_eq!(
             self.rpc_count(),
             rpc,
@@ -1186,23 +1187,24 @@ async fn consumer_c1_genuine_final_failure_consumes_kept_original_scope_without_
         }
         drop(full);
         operations.drain().await;
-        let state = f.app.chat_flags.state();
-        assert!(
-            !state
-                .pinned_reviews
-                .contains_key(held.pinned["context"].as_str().unwrap())
-        );
-        assert!(
-            state
-                .leave_reviews
-                .get(held.leave["context"].as_str().unwrap())
-                .is_some_and(|p| p.live())
-        );
-        assert_eq!(
-            receipt(&state, held.pending["attempt"].as_str().unwrap()).unwrap(),
-            held.pending
-        );
-        drop(state);
+        {
+            let state = f.app.chat_flags.state();
+            assert!(
+                !state
+                    .pinned_reviews
+                    .contains_key(held.pinned["context"].as_str().unwrap())
+            );
+            assert!(
+                state
+                    .leave_reviews
+                    .get(held.leave["context"].as_str().unwrap())
+                    .is_some_and(|p| p.live())
+            );
+            assert_eq!(
+                receipt(&state, held.pending["attempt"].as_str().unwrap()).unwrap(),
+                held.pending
+            );
+        }
         // Original admission and its rejection replay each use the same narrow
         // account and notice sets. No broad sentinel-derived global fence.
         assert_eq!(notices(&mut first), vec!["owner"]);

@@ -9,4 +9,6 @@ export const pinnedOrderBottomCaptures = Object.freeze({
   move: "pinned-order-move-ru-375-bottom.png",
   review: "pinned-order-review-ru-375-bottom.png",
   ack: "pinned-order-ack-ru-375-bottom.png",
+  pending: "pinned-order-pending-ru-375-bottom.png",
+  unknown: "pinned-order-unknown-ru-375-bottom.png",
 });
