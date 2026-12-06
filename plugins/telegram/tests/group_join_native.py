@@ -121,7 +121,7 @@ class Harness(CreationHarness):
         await h.conn._dispatch(encode_frame({"jsonrpc": "2.0", "id": 8, "method": "initialize",
             "params": to_wire(h.plugin.init_params)}))
         initialized = await h.wait(8)
-        assert initialized["result"]["api_version"] == "1.14.0"
+        assert initialized["result"]["api_version"] == "1.15.0"
         assert initialized["result"]["capabilities"]["group.join_by_link"] is True
         assert initialized["result"]["capabilities"]["group.join_by_link.preview"] is True
         assert join_module.supported(h.plugin) and wire.pinned()

@@ -292,3 +292,32 @@ The exact capability object and both original registered methods must be present
 before reviewed support can be advertised; helpers never issue authority.
 Registry arithmetic is128 plugin +3 host =131 contracts; verified feature counts
 and database-schema16 are unchanged. See [ADR0075](../../docs/adr/0075-original-pinned-order.md).
+
+
+API1.15 adds read-only `folders.preview_rules` and pure `folder_rules`
+syntax/correlation helpers. `FolderRulesPreviewResult` requires nullable
+folder/proof/read fields even when unsupported; supported `EditableFolder`
+requires closed strict original `reference_counts` (included/pinned/excluded
+integers0..4096), safe title<=4KiB UTF-8 and the exact supported selector.
+Five categories use canonical contacts/non_contacts/groups/channels/bots order;
+three exclusions use strict booleans. `RuleChanges` emits only1..4 supplied
+editable fields, never defaults/nulls, peer arrays or read-only counts.
+
+Both actual registered Plugin/Connection boundaries check original raw duplicates
+before map collapse and ACKs before Empty projection. Supported preview IDs match
+the original request and selector; reviewed finals require the exact non-null
+`folder_rules` ACK matching the original detached review tuple. The original
+major1/minor>=15 versions, folders+folders.matching, literal preview flag, exact
+review_profile1/four-field capability and both registered methods are required.
+Broad unreviewed FolderRules, optional peer arrays, defaults/nullable members,
+default Empty and absent/optional-null legacy ACKs stay compatible; a present
+non-null extension validates with duplicate protection. Required nulls survive
+typed wrappers and repeated encoding. Bodies<=128KiB, frames<=132KiB.
+
+These DTOs do not establish original target/reference facts, changed-only
+comparison, proof, native preservation, receive or work authority. Original
+Native/Host checks remain required. Every error after possible mutation
+publication, including genuine RPC errors, remains unknown/retry_safe:false;
+there is no new error/status extension. Registry129 plugin +3 host =132 is
+candidate syntax arithmetic only; verified App140/native106 of128/API1.14/schema16
+remains unchanged. See [ADR0076](../../docs/adr/0076-original-folder-rules.md).

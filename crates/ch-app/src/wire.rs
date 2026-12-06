@@ -223,6 +223,10 @@ impl From<Entity> for Span {
     deny_unknown_fields
 )]
 pub(crate) enum Request {
+    ReviewFolderRules {account_id:String,folder_id:String},
+    DiscardFolderRules {account_id:String,context:String},
+    SetChatFolderRules {account_id:String,context:String,changes:crate::chat_flags::folder_rules::Changes},
+    FolderRulesStatus {attempt:String},
     ReviewPinnedOrder {account_id:String},
     DiscardPinnedOrder {account_id:String,context:String},
     ReorderPinnedChats {account_id:String,context:String,item_ids:Vec<String>},
@@ -625,7 +629,7 @@ pub(crate) fn raw_value(raw:&str)->Result<Value> {serde_json::from_str::<Unique>
 pub(crate) fn clear_sibling_scope(value:&Value)->Option<Option<String>> {
     let method=value.get("method").and_then(Value::as_str)?;
     if pure_authority_name(method)||method=="clearHistory" {return None;}
-    let sibling=matches!(method,"reviewClearHistory"|"reviewPinnedOrder"|"reorderPinnedChats")||group_action_account(value).is_some()
+    let sibling=matches!(method,"reviewClearHistory"|"reviewPinnedOrder"|"reorderPinnedChats"|"reviewFolderRules"|"setChatFolderRules"|"readFolderManagement"|"listFolderChats")||group_action_account(value).is_some()
         ||["Group","Contact","Blocked","Profile","ChatMembers","CommonChats","AccountSessions","Username","Phone","Privacy","Ghost","TwoFactor","Settings","Auth","ChatFolder"].iter().any(|name|method.contains(name))
         ||matches!(method,"refresh"|"setAccountEnabled"|"removeAccount"|"signOut");
     if !sibling {return None;}
@@ -660,7 +664,7 @@ pub(crate) fn leave_lookup_raw(raw:&str)->bool {raw_methods_all(raw,pure_authori
 /// Only established retained lookups/exact unused-token cleanup are globally
 /// side-effect free on rejection. Managed file-selection cleanup is not one.
 pub(crate) fn retained_lookup_raw(raw:&str)->bool {
-    raw_methods_all(raw,|name|matches!(name,"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"))
+    raw_methods_all(raw,|name|matches!(name,"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"))
 }
 fn raw_methods_all(raw:&str,predicate:impl Fn(&str)->bool)->bool {
     fn methods(raw:&str,found:&mut Vec<String>)->bool {
@@ -705,7 +709,7 @@ pub(crate) fn pinned_order_method(value: &Value) -> bool {
 }
 pub(crate) fn pure_authority_name(name: &str) -> bool {
     matches!(name,"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|
-        "ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|
+        "ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"|
         "discardGroupPhotoSelection"|"listStickerSendReceipts")
 }
 pub(crate) fn parse_pinned_order(raw: &str) -> Result<Request> {
@@ -750,4 +754,35 @@ pub(crate) fn pinned_order_raw_scope(raw: &str) -> Option<Option<String>> {
     let accounts:std::collections::BTreeSet<_>=scan.accounts.iter().cloned().collect();
     // Duplicate account members are ambiguous even when their values are equal.
     Some((!scan.bad&&scan.accounts.len()==1&&accounts.len()==1).then(||accounts.into_iter().next().unwrap()))
+}
+
+// Closed original-raw ADR0076 requests: selectors and change DTOs never mint authority.
+pub(crate) fn folder_rules_method(value:&Value)->bool {
+    value["method"].as_str().is_some_and(|name|matches!(name,
+        "reviewFolderRules"|"discardFolderRules"|"setChatFolderRules"|"folderRulesStatus"))
+}
+pub(crate) fn parse_folder_rules(raw:&str)->Result<Request> {
+    if raw.len()>132*1024 {return Err(Failure::Invalid);}
+    let value=raw_value(raw)?;
+    if !folder_rules_method(&value) {return Err(Failure::Invalid);}
+    serde_json::from_value(value).map_err(|_|Failure::Invalid)
+}
+pub(crate) fn valid_folder_rules_transport_frame(raw:&str)->bool {
+    let Ok(value)=raw_value(raw) else {return false;};
+    if !folder_rules_method(&value["request"]) {return true;}
+    raw.len()<=132*1024&&value.as_object().is_some_and(|o|o.len()==2&&o.contains_key("id")&&o.contains_key("request"))
+        &&value["id"].as_str().is_some_and(|id|!id.is_empty()&&id.len()<=128)
+        &&serde_json::to_string(&value["request"]).is_ok_and(|raw|parse_folder_rules(&raw).is_ok())
+}
+
+/// Deny-only selector for every declared original method ancestor, including
+/// duplicate/escaped names. It cannot grant a context or collapse bad params.
+pub(crate) fn folder_rules_authority_raw(raw:&str)->bool {
+    fn walk(raw:&str,depth:usize)->bool {
+        if depth>16 {return true;}
+        let Ok(fields)=serde_json::from_str::<ch_protocol::group_create::RawMembers<'_>>(raw) else {return false;};
+        fields.0.iter().any(|(key,value)|key=="method"&&serde_json::from_str::<String>(value.get()).is_ok_and(|name|matches!(name.as_str(),"reviewFolderRules"|"setChatFolderRules"))
+            ||key=="request"&&walk(value.get(),depth+1))
+    }
+    walk(raw,0)
 }

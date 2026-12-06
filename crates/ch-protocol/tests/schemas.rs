@@ -558,7 +558,7 @@ fn capability_keys_match_schema() {
         .map(|(key, _)| key.as_str())
         .collect();
     boolean_only.sort_unstable();
-    assert_eq!(boolean_only, ["chat.reorder_pinned.preview", "group.create.preview", "group.join_by_link.preview", "join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"]);
+    assert_eq!(boolean_only, ["chat.reorder_pinned.preview", "folders.rules.preview", "group.create.preview", "group.join_by_link.preview", "join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"]);
     let parameterised: Vec<&str> = properties
         .iter()
         .filter(|(_, definition)| definition["type"] != "boolean")
@@ -569,7 +569,7 @@ fn capability_keys_match_schema() {
         .map(|(k, _)| *k)
         .collect();
     assert_eq!(parameterised, ours);
-    for key in ["chat.reorder_pinned.preview", "group.create.preview", "group.join_by_link.preview", "join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"] {
+    for key in ["chat.reorder_pinned.preview", "folders.rules.preview", "group.create.preview", "group.join_by_link.preview", "join_requests.preview", "members.admin.preview", "members.ban.preview", "members.invite.preview"] {
         assert!(!ours.contains(&key));
     }
     // Existing flags accept true; API1.8 upload requires its exact closed object.

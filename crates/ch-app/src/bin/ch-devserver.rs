@@ -1,5 +1,5 @@
 //! Browser development transport. This entry point only opens an isolated demo.
-use ch_app::{App, Invalidation, valid_pinned_order_transport_frame, valid_chat_leave_transport_frame, valid_own_profile_transport_frame, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
+use ch_app::{App, Invalidation, valid_folder_rules_transport_frame, valid_pinned_order_transport_frame, valid_chat_leave_transport_frame, valid_own_profile_transport_frame, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
 #[path="../development_transport.rs"]
 mod development_transport;
 use development_transport::{Operations,dispatch_frames_admitted};

@@ -266,6 +266,12 @@ export interface ProfileSummary {
 export interface ProfilePhotoView {accountId:string;userId:string;descriptor:CachedMediaDescriptor|null}
 export interface ProfileView { accountId: string; profile: ProfileSummary; photoContext: string | null; userContext?: string | null; contactContext?: string | null }
 
+export type FolderRuleKind="contacts"|"non_contacts"|"groups"|"channels"|"bots";
+export interface FolderRules {includeKinds:FolderRuleKind[];excludeMuted:boolean;excludeRead:boolean;excludeArchived:boolean}
+export type FolderRuleChanges=Partial<FolderRules>;
+export interface FolderReferenceCounts {included:number;pinned:number;excluded:number}
+export interface FolderRulesView {accountId:string;accountLabel:string;folderId:string;folderTitle:string|null;rules:FolderRules|null;referenceCounts:FolderReferenceCounts|null;context:string|null;canEdit:boolean}
+export interface FolderRulesReceipt {accountId:string;attempt:string;status:"pending"|"acknowledged"|"unknown"}
 export type PinnedOrderKind="user"|"bot"|"savedMessages"|"basicGroup"|"supergroup"|"broadcast";
 export interface PinnedOrderItem {itemId:string;label:string;kind:PinnedOrderKind}
 export interface PinnedOrderView {accountId:string;accountLabel:string;folder:"inbox";items:PinnedOrderItem[];context:string|null;canReorder:boolean}
@@ -411,6 +417,7 @@ export type CoreChange =
   | { kind: "historyClear";accountId:string;chatId:string }
   | { kind: "chatInvalidated";accountId:string;chatId:string }
   | {kind:"pinnedOrderInvalidated";accountId:string}
+  | {kind:"folderRulesInvalidated";accountId:string}
   | { kind: "profileInvalidated";accountId:string;userId:string }
   | { kind: "preferences" };
 
@@ -452,6 +459,10 @@ export interface ChatFlagContext extends InThread {
 }
 
 export interface CoreOperations {
+  reviewFolderRules(params:{accountId:string;folderId:string}):Promise<FolderRulesView>;
+  discardFolderRules(params:{accountId:string;context:string}):Promise<null>;
+  setChatFolderRules(params:{accountId:string;context:string;changes:FolderRuleChanges}):Promise<FolderRulesReceipt>;
+  folderRulesStatus(params:{attempt:string}):Promise<FolderRulesReceipt>;
   reviewPinnedOrder(params:{accountId:string}):Promise<PinnedOrderView>;
   discardPinnedOrder(params:{accountId:string;context:string}):Promise<null>;
   reorderPinnedChats(params:{accountId:string;context:string;itemIds:string[]}):Promise<PinnedOrderReceipt>;

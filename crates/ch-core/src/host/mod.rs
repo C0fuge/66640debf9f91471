@@ -53,6 +53,8 @@ pub use supervisor::own_profile::{OwnProfileOrigin,OwnProfileRead,OwnProfileRevi
 #[cfg(target_os="linux")]
 pub use supervisor::pinned_order::{PinnedOrderOrigin,PinnedOrderRead,PinnedOrderReview,PinnedOrderUpdate,PinnedOrderAck,PinnedOrderWorkOwner};
 #[cfg(target_os="linux")]
+pub use supervisor::folder_rules::{FolderRulesOrigin,FolderRulesRead,FolderRulesReview,FolderRulesUpdate,FolderRulesAck,FolderRulesWorkOwner};
+#[cfg(target_os="linux")]
 pub use supervisor::profile_photos::{ProfilePhotoOrigin,ProfilePhotoRead,ProfilePhotoAuthority,ProfilePhotoWorkOwner};
 #[cfg(target_os="linux")]
 pub use supervisor::photo::{PhotoOrigin,PhotoReview,PhotoWorkOwner};

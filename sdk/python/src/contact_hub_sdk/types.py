@@ -106,6 +106,8 @@ __all__ = [
     'DraftChangedEvent',
     'DraftsSaveParams',
     'DraftsSaveResult',
+    'EditableFolder',
+    'EditableRules',
     'EmojiAnimatedParams',
     'EmojiAnimatedResult',
     'EmojiCustomFilesParams',
@@ -124,12 +126,21 @@ __all__ = [
     'FolderKind',
     'FolderMatching',
     'FolderRules',
+    'FolderRulesAck',
+    'FolderRulesCapabilityParams',
+    'FolderRulesPreviewResult',
+    'FolderRulesProfileParams',
+    'FolderRulesProfileResult',
+    'FolderRulesReadParams',
+    'FolderRulesReview',
     'FoldersCreateParams',
     'FoldersCreateResult',
     'FoldersDeleteParams',
     'FoldersDeleteResult',
     'FoldersListParams',
     'FoldersListResult',
+    'FoldersPreviewRulesParams',
+    'FoldersPreviewRulesResult',
     'FoldersRenameParams',
     'FoldersRenameResult',
     'FoldersSetChatsParams',
@@ -339,10 +350,12 @@ __all__ = [
     'ReadOutboxEvent',
     'ReadSendReceiptParams',
     'ReadSendReceiptResult',
+    'ReferenceCounts',
     'RepliesListParams',
     'RepliesListResult',
     'ReplyRef',
     'ReplyTarget',
+    'RuleChanges',
     'ScheduledDeleteParams',
     'ScheduledDeleteResult',
     'ScheduledEditParams',
@@ -1620,6 +1633,150 @@ class AuthStepEvent:
 
 
 @dataclass(kw_only=True, slots=True)
+class FolderRulesReview:
+    """FolderRulesReview (folder_rules.json)."""
+
+    __wire_strict__ = True
+
+    __wire_folder_rules__ = True
+
+    proof_id: str
+    read_id: int
+
+
+@dataclass(kw_only=True, slots=True)
+class FolderRulesAck:
+    """FolderRulesAck (folder_rules.json)."""
+
+    __wire_strict__ = True
+
+    __wire_folder_rules__ = True
+
+    version: Literal[1]
+    proof_id: str
+    read_id: int
+
+
+@dataclass(kw_only=True, slots=True)
+class FolderRulesReadParams:
+    """FolderRulesReadParams (folder_rules.json)."""
+
+    __wire_strict__ = True
+
+    __wire_folder_rules__ = True
+
+    account_id: str
+    folder_id: str
+
+
+@dataclass(kw_only=True, slots=True)
+class ReferenceCounts:
+    """Read-only original include_peers, pinned_peers and exclude_peers vector lengths; not evaluated membership or cached totals."""
+
+    __wire_strict__ = True
+
+    __wire_folder_rules__ = True
+
+    included: int
+    pinned: int
+    excluded: int
+
+
+@dataclass(kw_only=True, slots=True)
+class EditableRules:
+    """EditableRules (folder_rules.json)."""
+
+    __wire_strict__ = True
+
+    __wire_folder_rules__ = True
+
+    include_kinds: list[Literal['contacts', 'non_contacts', 'groups', 'channels', 'bots']]
+    exclude_muted: bool
+    exclude_read: bool
+    exclude_archived: bool
+
+
+@dataclass(kw_only=True, slots=True)
+class EditableFolder:
+    """EditableFolder (folder_rules.json)."""
+
+    __wire_strict__ = True
+
+    __wire_folder_rules__ = True
+
+    folder_id: str
+    title: str
+    rules: EditableRules
+    reference_counts: ReferenceCounts
+
+
+@dataclass(kw_only=True, slots=True)
+class RuleChanges:
+    """Only supplied editable fields; original differences and proposed full-expression validity require Native/Host authority."""
+
+    __wire_strict__ = True
+
+    __wire_folder_rules__ = True
+
+    include_kinds: list[Literal['contacts', 'non_contacts', 'groups', 'channels', 'bots']] | None = None
+    exclude_muted: bool | None = None
+    exclude_read: bool | None = None
+    exclude_archived: bool | None = None
+
+
+@dataclass(kw_only=True, slots=True)
+class FolderRulesProfileParams:
+    """FolderRulesProfileParams (folder_rules.json)."""
+
+    __wire_strict__ = True
+
+    __wire_folder_rules__ = True
+
+    account_id: str
+    folder_id: str
+    rules: RuleChanges
+    review: FolderRulesReview
+
+
+@dataclass(kw_only=True, slots=True)
+class FolderRulesPreviewResult:
+    """FolderRulesPreviewResult (folder_rules.json)."""
+
+    __wire_strict__ = True
+
+    __wire_folder_rules__ = True
+
+    version: Literal[1]
+    can_edit: bool
+    folder: EditableFolder | None = field(metadata={"wire_null": True})
+    proof_id: str | None = field(metadata={"wire_null": True})
+    read_id: int | None = field(metadata={"wire_null": True})
+
+
+@dataclass(kw_only=True, slots=True)
+class FolderRulesCapabilityParams:
+    """FolderRulesCapabilityParams (folder_rules.json)."""
+
+    __wire_strict__ = True
+
+    __wire_folder_rules__ = True
+
+    review_profile: Literal[1]
+    fields: list[str]
+
+
+@dataclass(kw_only=True, slots=True)
+class FolderRulesProfileResult:
+    """FolderRulesProfileResult (folder_rules.json)."""
+
+    __wire_strict__ = True
+
+    __wire_folder_rules__ = True
+
+    folder_rules: FolderRulesAck
+
+
+@dataclass(kw_only=True, slots=True)
 class Manifest:
     """See docs/plugin-api.md section 3.2. Unknown fields are ignored."""
 
@@ -1860,6 +2017,14 @@ class FoldersSetRulesParams:
     account_id: str
     folder_id: str
     rules: FolderRules
+    review: FolderRulesReview | None = None
+
+
+@dataclass(kw_only=True, slots=True)
+class FoldersSetRulesResult:
+    """folders.set_rules.result (methods/chats.json)."""
+
+    folder_rules: FolderRulesAck | None = None
 
 
 @dataclass(kw_only=True, slots=True)
@@ -3581,7 +3746,8 @@ FoldersListParams = AccountParams
 FoldersRenameResult = Empty
 FoldersDeleteResult = Empty
 FoldersSetChatsResult = Empty
-FoldersSetRulesResult = Empty
+FoldersPreviewRulesParams = FolderRulesReadParams
+FoldersPreviewRulesResult = FolderRulesPreviewResult
 ContactsListParams = AccountParams
 ContactsListResult = ContactsResult
 ContactsSetResult = Empty

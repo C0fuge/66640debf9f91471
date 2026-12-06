@@ -82,7 +82,10 @@ class Boundary:
 
     async def publish_frame(self, frame):
         pinned = getattr(self.plugin, '_pinned_order_boundary', None)
+        folder = getattr(self.plugin, '_folder_rules_boundary', None)
         rid = json.loads(frame).get('id')
+        if folder is not None and type(rid) is int and rid in folder.parents:
+            return await folder.publish_frame(frame, self.publish_unpinned)
         if pinned is not None and type(rid) is int and rid in pinned.parents:
             return await pinned.publish_frame(frame, self.publish_unpinned)
         return await self.publish_unpinned(frame)

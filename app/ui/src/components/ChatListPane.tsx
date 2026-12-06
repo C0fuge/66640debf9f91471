@@ -1,3 +1,5 @@
+import { FolderRulesPanel,folderRulesAvailable } from "./folders/FolderRulesPanel";
+import { folderRulesSupported } from "../core/folderRules";
 import { GroupJoinPanel } from "./groups/GroupJoinPanel";
 import type { PrepareCreationNavigation } from "./groups/groupCreate";
 import { GroupCreatePanel } from "./groups/GroupCreatePanel";
@@ -62,6 +64,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
   const { t, locale, formatNumber,renderNotice } = useLocale();
   const [joinOpen,setJoinOpen]=useState(false),joinOpener=useRef<HTMLButtonElement|null>(null);
   const [creationOpen,setCreationOpen]=useState(false),creationOpener=useRef<HTMLButtonElement|null>(null);
+  const [rulesOpen,setRulesOpen]=useState(false),rulesOpener=useRef<HTMLButtonElement|null>(null);
   const [manualOpen,setManualOpen]=useState(false),manualOpener=useRef<HTMLButtonElement|null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
@@ -110,7 +113,8 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
   const definitions=folders.state.cache?.items??[],defaultInbox=definitions.find(nativeInbox);
   const folderPins=new Set(memberView?.items.filter(item=>item.folderPinned).map(item=>item.chat.thread.chatId));
   const canManage=manualFolderAccess(client,account,plugin).read;
-  const showFolderStatus=scoped||definitions.length>0||folders.canRefresh||canManage;
+  const canEditRules=folderRulesAvailable(account,plugin),showRules=folderRulesSupported(plugin);
+  const showFolderStatus=scoped||definitions.length>0||folders.canRefresh||canManage||showRules;
 
   return <section className="chat-pane" aria-label={t("Chats")}>
     <header className="chats-heading">
@@ -132,6 +136,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
         <button type="button" aria-pressed={archive} onClick={() => { setMenu(null); setFilter({kind:"archive"}); }}><Archive size={14} />{t("Archive")}</button>
       </div>
       {showFolderStatus&&<div className="folder-cache-controls">
+        {showRules&&<button type="button" aria-haspopup="dialog" disabled={!canEditRules} onClick={event=>{rulesOpener.current=event.currentTarget;setMenu(null);setRulesOpen(true);}}>{t("Edit Telegram folder rules")}</button>}
         {canManage&&<button type="button" aria-haspopup="dialog" onClick={event=>{manualOpener.current=event.currentTarget;setMenu(null);setManualOpen(true);}}>{t("Manage manual folders")}</button>}
         <span>{t(!folders.state.cacheStale&&folders.state.cache?.status==="refreshed"?"Refreshed folder definitions":"Cached folder definitions")}</span>
         <button type="button" disabled={!folders.watching?.watching||folders.state.cacheBusy||folders.state.refreshBusy} onClick={folders.reloadCached}>{t("Reload cached folders")}</button>
@@ -190,6 +195,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
     </div>
     {joinOpen&&account&&plugin&&prepareOpenThread&&<GroupJoinPanel key={account.accountId} client={client} account={account} plugin={plugin} prepareOpenThread={prepareOpenThread} close={()=>{setJoinOpen(false);joinOpener.current?.focus();}}/>}
     {creationOpen&&account&&plugin&&prepareOpenThread&&<GroupCreatePanel client={client} account={account} plugin={plugin} prepareOpenThread={prepareOpenThread} close={()=>{setCreationOpen(false);creationOpener.current?.focus();}}/>}
+    {rulesOpen&&account&&plugin&&<FolderRulesPanel client={client} account={account} candidates={folders.state.cacheStale?[]:definitions} available={canEditRules} close={()=>{setRulesOpen(false);rulesOpener.current?.focus();}}/>}
     {manualOpen&&account&&plugin&&<ManualFoldersPanel client={client} account={account} plugin={plugin} close={()=>{setManualOpen(false);manualOpener.current?.focus();}}/>}
     {target && plugin && account && !error && <ChatFlagsPanel key={target.thread.chatId} client={client} row={target}
       account={account} plugin={plugin} close={() => {

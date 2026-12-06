@@ -39,6 +39,7 @@ embed!(
     "dto/topic.json",
     "errors.json",
     "events.json",
+    "folder_rules.json",
     "jsonrpc.json",
     "manifest.json",
     "methods/auth.json",

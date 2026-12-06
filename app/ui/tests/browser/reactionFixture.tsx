@@ -1,3 +1,4 @@
+import { noFolderRules } from "./noFolderRules";
 import { noPinnedOrder } from "./noPinnedOrder";
 import { noGroupCreate } from "./noGroupCreate";
 import { noPhotoUpload } from "./noPhotoUpload";
@@ -66,6 +67,7 @@ function records(accountId: string): Message[] {
 const unused = async () => { throw new Error("Unexpected fixture operation"); };
 const client: CoreClient = {
   ...noPinnedOrder,
+  ...noFolderRules,
   ...noGroupCreate,
   ...noPhotoUpload,
   readGroupPhoto: async () => { throw Error("Unexpected photo read"); },

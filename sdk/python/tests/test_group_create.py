@@ -139,8 +139,8 @@ def test_actual_wire_admission_precedes_generic_decoding_and_preserves_frozen_cr
 
 
 def test_api19_negotiation_requires_both_versions_methods_and_literal_flags():
-    assert API_VERSION == "1.14.0" and len(METHODS) == 131
-    assert len([m for m in METHODS.values() if m.direction == "core_to_plugin"]) == 128
+    assert API_VERSION == "1.15.0" and len(METHODS) == 132
+    assert len([m for m in METHODS.values() if m.direction == "core_to_plugin"]) == 129
     row = METHODS["group.preview_create"]
     assert (row.timeout_seconds, row.progress, row.capability) == (60, False, "group.create.preview")
     caps = dict.fromkeys(("contacts.list", "chat.get", "group.create", "group.create.preview"), True)
@@ -161,7 +161,7 @@ def test_frozen_registry_schema_and_generated_dto_definitions():
     fixture = json.loads((Path(__file__).parent / "fixtures/group_create_frozen.json").read_text())
     digest = lambda value: hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     registry = json.loads((root / "schemas/methods/registry.json").read_text())
-    assert digest([r for r in registry["methods"] if r["name"] not in {"group.preview_create", "group.preview_join_by_link", "chats.preview_pinned_order"}]) == fixture["registry"]
+    assert digest([r for r in registry["methods"] if r["name"] not in {"group.preview_create", "group.preview_join_by_link", "chats.preview_pinned_order", "folders.preview_rules"}]) == fixture["registry"]
     schemas = {}
     for file in sorted((root / "schemas/methods").glob("*.json")):
         if file.name == "registry.json": continue

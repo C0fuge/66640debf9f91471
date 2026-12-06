@@ -15,6 +15,7 @@ impl HostHandle {
     ) -> Result<OwnProfileOrigin, HostError> {
         let owner = storage.owner();
         self.invalidate_pinned_order_authority(&owner.plugin_id,&owner.account_id);
+        self.invalidate_folder_rules_authority(&owner.plugin_id,&owner.account_id);
         self.0
             .registry
             .own_profile_admissions
@@ -49,6 +50,7 @@ impl HostHandle {
     ) -> Result<OwnProfileRead, HostError> {
         let deadline = app_deadline.min(Instant::now() + Duration::from_secs(60));
         self.invalidate_pinned_order_authority(&origin.storage().owner().plugin_id,origin.account_id());
+        self.invalidate_folder_rules_authority(&origin.storage().owner().plugin_id,origin.account_id());
         self.revoke_clear_history(
             origin.plugin(),
             "profile.get",
@@ -88,6 +90,7 @@ impl HostHandle {
         patch: OwnProfilePatch,
     ) -> Result<OwnProfileUpdate, HostError> {
         self.invalidate_pinned_order_authority(review.origin().plugin(),review.origin().account_id());
+        self.invalidate_folder_rules_authority(review.origin().plugin(),review.origin().account_id());
         if !review.can_edit() {
             return Err(HostError::code(
                 ch_protocol::ErrorCode::Unavailable,
@@ -121,6 +124,7 @@ impl HostHandle {
         actual: OwnProfileWorkOwner,
     ) -> Result<OwnProfileOutcome, HostError> {
         self.invalidate_pinned_order_authority(update.origin().plugin(),update.origin().account_id());
+        self.invalidate_folder_rules_authority(update.origin().plugin(),update.origin().account_id());
         if !update.is_current() {
             return Err(HostError::code(
                 ch_protocol::ErrorCode::Unavailable,

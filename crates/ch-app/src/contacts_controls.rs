@@ -256,6 +256,9 @@ impl Service {
     pub(crate) fn retain_pinned_order_account(self:&Arc<Self>,account:&str)->Result<Arc<dyn Send+Sync>> {
         self.retain_settings_account(account,"pinned-order")
     }
+    pub(crate) fn retain_folder_rules_account(self:&Arc<Self>,account:&str)->Result<Arc<dyn Send+Sync>> {
+        self.retain_settings_account(account,"folder-rules")
+    }
     fn retain_settings_account(self:&Arc<Self>,account:&str,purpose:&str)->Result<Arc<dyn Send+Sync>> {
         let mut registry=lock(&self.user_controls);
         registry.prune();

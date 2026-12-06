@@ -795,6 +795,8 @@ async fn duplicate_original_read_id_collision_revokes_that_original_before_final
 // the actual production socket dispatcher and original framed Host owners.
 fn retained_requests() -> Vec<(&'static str, Value)> {
     vec![
+        ("folderRulesStatus",json!({"attempt":"e".repeat(32)})),
+        ("discardFolderRules",json!({"accountId":"request-only","context":"d".repeat(32)})),
         ("chatLeaveStatus", json!({"attempt":"e".repeat(32)})),
         (
             "discardChatLeave",

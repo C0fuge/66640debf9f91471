@@ -1,3 +1,4 @@
+import { noFolderRules } from "./noFolderRules";
 import { noPinnedOrder } from "./noPinnedOrder";
 import { noGroupCreate } from "./noGroupCreate";
 import { noPhotoUpload } from "./noPhotoUpload";
@@ -29,6 +30,7 @@ function chat(accountId: string): ChatSummary {
 const unused = async () => { throw { code: "unsupported" }; };
 const client: CoreClient = {
   ...noPinnedOrder,
+  ...noFolderRules,
   ...noGroupCreate,
   ...noPhotoUpload,
   readGroupPhoto: async () => { throw Error("Unexpected photo read"); },

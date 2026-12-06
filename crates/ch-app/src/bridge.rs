@@ -50,8 +50,9 @@ impl App {
         .await
     }
 
-    pub(crate) async fn dispatch(&self, request: Request, caller:tokio_util::sync::CancellationToken) -> Result<Value> {
+    pub(crate) async fn dispatch(&self, request: Request, caller:tokio_util::sync::CancellationToken,admission:&crate::RequestAdmission) -> Result<Value> {
         match request {
+            Request::ReviewFolderRules {..}|Request::DiscardFolderRules {..}|Request::SetChatFolderRules {..}|Request::FolderRulesStatus {..}=>Err(Failure::Invalid),
             Request::ReviewPinnedOrder {..}|Request::DiscardPinnedOrder {..}|Request::ReorderPinnedChats {..}|Request::PinnedOrderStatus {..}=>Err(Failure::Invalid),
             Request::ReviewChatLeave {..}|Request::DiscardChatLeave {..}|Request::LeaveChat {..}|Request::ChatLeaveStatus {..}=>Err(Failure::Invalid),
             Request::ReadOwnProfileEdit {account_id}=>self.pinned.read_own_profile_edit(account_id,caller).await,
@@ -122,13 +123,13 @@ impl App {
             Request::DeleteMessages { thread, message_ids, revoke } => self.delete_messages(thread, message_ids, revoke).await,
             Request::PinMessage { thread, message_id, silent } => self.pin_message(thread, message_id, Some(silent)).await,
             Request::UnpinMessage { thread, message_id } => self.pin_message(thread, message_id, None).await,
-            Request::ReadFolderManagement {account_id,query}=>self.pinned.read_folder_management(account_id,query).await,
-            Request::CreateChatFolder {account_id,context,title,chat_choice_ids}=>self.pinned.mutate_folder(account_id,context,crate::pinned::FolderMutation::Create {title,choices:chat_choice_ids}).await,
-            Request::RenameChatFolder {account_id,folder_id,context,title}=>self.pinned.mutate_folder(account_id,context,crate::pinned::FolderMutation::Rename {folder:folder_id,title}).await,
-            Request::DeleteChatFolder {account_id,folder_id,context}=>self.pinned.mutate_folder(account_id,context,crate::pinned::FolderMutation::Delete {folder:folder_id}).await,
-            Request::SetChatFolderChats {account_id,folder_id,context,add_choice_ids,remove_member_ids}=>self.pinned.mutate_folder(account_id,context,crate::pinned::FolderMutation::Set {folder:folder_id,add:add_choice_ids,remove:remove_member_ids}).await,
+            Request::ReadFolderManagement {account_id,query}=>self.pinned.read_folder_management(account_id,query,admission).await,
+            Request::CreateChatFolder {account_id,context,title,chat_choice_ids}=>self.pinned.mutate_folder(account_id,context,crate::pinned::FolderMutation::Create {title,choices:chat_choice_ids},admission).await,
+            Request::RenameChatFolder {account_id,folder_id,context,title}=>self.pinned.mutate_folder(account_id,context,crate::pinned::FolderMutation::Rename {folder:folder_id,title},admission).await,
+            Request::DeleteChatFolder {account_id,folder_id,context}=>self.pinned.mutate_folder(account_id,context,crate::pinned::FolderMutation::Delete {folder:folder_id},admission).await,
+            Request::SetChatFolderChats {account_id,folder_id,context,add_choice_ids,remove_member_ids}=>self.pinned.mutate_folder(account_id,context,crate::pinned::FolderMutation::Set {folder:folder_id,add:add_choice_ids,remove:remove_member_ids},admission).await,
             Request::ListChatFolders {account_id}=>self.pinned.list_chat_folders(account_id).await,
-            Request::RefreshChatFolders {account_id,context}=>self.pinned.refresh_chat_folders(account_id,context).await,
+            Request::RefreshChatFolders {account_id,context}=>self.pinned.refresh_chat_folders(account_id,context,admission).await,
             Request::ListFolderChats {account_id,folder_id,context,query}=>self.pinned.list_folder_chats(account_id,folder_id,context,query).await,
             Request::ListChats {
                 account_id,

@@ -19,7 +19,8 @@ export function ManualFoldersPanel({client,account,plugin,close}:{client:CoreCli
     let stop:(()=>void)|undefined;
     void client.subscribe(change=>{
       if(!active)return;
-      if(change.kind==="folders"&&change.accountId===account.accountId)session.invalidate();
+      if(change.kind==="folderRulesInvalidated"&&change.accountId===account.accountId)session.folderRulesNotice();
+      else if(change.kind==="folders"&&change.accountId===account.accountId)session.invalidate();
       else if(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===account.accountId)session.invalidate(true);
     }).then(unwatch=>{if(!active){unwatch();return;}stop=unwatch;watching.current=true;render(value=>value+1);},()=>{if(active){setWatchFailed(true);session.invalidate(true);}});
     return()=>{active=false;watching.current=false;stop?.();unsubscribe();session.dispose();};

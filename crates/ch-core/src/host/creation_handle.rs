@@ -10,6 +10,7 @@ impl HostHandle {
     pub async fn capture_group_creation_origin(&self,storage:crate::runtime::AccountStorageObservation)->Result<CreationOrigin,HostError> {
         let owner=storage.owner();
         self.invalidate_pinned_order_authority(&owner.plugin_id,&owner.account_id);
+        self.invalidate_folder_rules_authority(&owner.plugin_id,&owner.account_id);
         self.0.registry.clear_admissions.invalidate(&owner.plugin_id,Some(&owner.account_id));
         self.0.registry.leave_admissions.invalidate(&owner.plugin_id,Some(&owner.account_id));
         let producer=self.source_producer(&owner.plugin_id,&owner.account_id).await?;
@@ -60,6 +61,7 @@ impl HostHandle {
 
     async fn creation_call(&self,input:Input,cancel:CancellationToken,actual:Option<CreationWorkOwner>)->Result<Output,HostError> {
         self.invalidate_pinned_order_authority(input.plugin(),input.account());
+        self.invalidate_folder_rules_authority(input.plugin(),input.account());
         self.0.registry.clear_admissions.invalidate(input.plugin(),Some(input.account()));
         self.0.registry.leave_admissions.invalidate(input.plugin(),Some(input.account()));
         let plugin=input.plugin().to_owned();

@@ -7,8 +7,10 @@ export function manualFolderFixture(plugin:PluginSummary,listeners:Set<(change:C
   let originalApi:PluginSummary["negotiatedApi"],originalCaps:PluginSummary["capabilities"];
   const reads:CoreRequest[]=[],writes:CoreRequest[]=[],proofs=new Map<string,FolderManagementView>(),busy=new Set<string>();
   type Remote={title:string;deleted:boolean;added:string[];removed:string[]};const remote=new Map<string,Remote>();
+  const ruleAdmission=(accountId:string)=>listeners.forEach(listener=>listener({kind:"folderRulesInvalidated",accountId}));
   function state(accountId:string){let value=remote.get(accountId);if(!value){value={title:"Literal <folder> & one",deleted:false,added:[],removed:[]};remote.set(accountId,value);}return value;}
   async function write(method:"createChatFolder"|"renameChatFolder"|"deleteChatFolder"|"setChatFolderChats",params:{accountId:string;context:string;folderId?:string;title?:string;chatChoiceIds?:string[];addChoiceIds?:string[];removeMemberIds?:string[]}){
+    ruleAdmission(params.accountId);
     const proof=proofs.get(params.accountId);if(!enabled||busy.has(params.accountId)||!proof||proof.context!==params.context)throw {code:"conflict"};
     const folder=proof.manualFolders.find(folder=>folder.folderId===params.folderId);
     if(method!=="createChatFolder"&&!folder)throw {code:"conflict"};
@@ -25,6 +27,7 @@ export function manualFolderFixture(plugin:PluginSummary,listeners:Set<(change:C
   }
   const methods:Pick<CoreClient,"readFolderManagement"|"createChatFolder"|"renameChatFolder"|"deleteChatFolder"|"setChatFolderChats">={
     readFolderManagement:async params=>{
+      ruleAdmission(params.accountId);
       if(!enabled||busy.has(params.accountId))throw {code:"conflict"};proofs.delete(params.accountId);reads.push(structuredClone({method:"readFolderManagement",params}));
       const current=state(params.accountId),prefix="private-issued-"+(++serial),term=params.query.toLocaleLowerCase();
       const view:FolderManagementView={...params,context:prefix+"-proof",canCreate:true,manualFolders:current.deleted?[]:[{folderId:"explicit",title:current.title,canRename:true,canDelete:true,canSetChats:true,members:[

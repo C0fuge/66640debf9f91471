@@ -261,6 +261,10 @@ async def perform(guard, pool, owned, p):
 
 
 async def invoke(plugin, account, client, p, method="folders.list"):
+    # Direct/manual admissions fence original rule authority before validation.
+    from . import folder_rules, pinned_order
+    folder_rules.handler_admission(plugin,account,method)
+    pinned_order.handler_admission(plugin,account,method)
     if not version_supported(plugin) or any(plugin.capabilities.get(key) is not True for key in ("folders", "folders.matching")):
         raise rpc.NotSupported("Folder matching requires API 1.3.", capability="folders")
     if p.account_id != account.id:

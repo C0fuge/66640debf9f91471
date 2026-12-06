@@ -28,6 +28,7 @@ pub(crate) struct Service {
     topic_cursors:Mutex<topic_picker::Cursors>,
     folder_contexts:Mutex<chat_folders::Contexts>,
     folder_management:Arc<Mutex<folder_management::Controls>>,
+    settings:std::sync::Weak<crate::chat_flags::Service>,
     user_controls:Arc<Mutex<contacts_controls::Registry>>,
     account_sessions:Arc<Mutex<account_sessions::Controls>>,
     sticker_favorites:Arc<Mutex<sticker_favorites::Controls>>,
@@ -112,9 +113,9 @@ impl Service {
         self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner()).invalidate_history(account,chat);
         self.replies.replies.invalidate_account(account);
     }
-    pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,sticker_ready:bool,profile_consumer:(tokio::sync::broadcast::Sender<crate::Invalidation>,Arc<crate::cached_media::Service>))->Arc<Self> {
-        let (changes,viewer)=profile_consumer;
-        Arc::new(Self {changes,viewer,photo_contexts:Mutex::default(),core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),folder_management:Arc::default(),topic_actions:Arc::default(),
+    pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,sticker_ready:bool,profile_consumer:(tokio::sync::broadcast::Sender<crate::Invalidation>,Arc<crate::cached_media::Service>,&Arc<crate::chat_flags::Service>))->Arc<Self> {
+        let (changes,viewer,settings)=profile_consumer;
+        Arc::new(Self {changes,viewer,settings:Arc::downgrade(settings),photo_contexts:Mutex::default(),core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),folder_management:Arc::default(),topic_actions:Arc::default(),
             cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),sticker_favorites:Arc::default(),bot_reads:Arc::default(),scheduled:Arc::default(),history,replies,
             #[cfg(test)] checkpoint:Arc::default()})
     }

@@ -183,6 +183,11 @@ class Received:
 
 def owner(guard):
     """Select a distinct original holder; feature authorities never substitute."""
+    if guard.state.get("folder_rules_owner") is not None:
+        if any(guard.state.get(k) for k in ('pinned_order_owner','chat_leave_owner','own_profile_owner','profile_photo_owner','clear_owner','joining','canonical_join','creation','join_owner','create_owner')):
+            raise rpc.Unavailable('Mixed original folder rules transport holder.')
+        if type(guard.state['folder_rules_owner']) is not dict:raise rpc.Unavailable()
+        return guard.state['folder_rules_owner']
     if guard.state.get("pinned_order_owner") is not None:
         if any(guard.state.get(k) for k in ('chat_leave_owner','own_profile_owner','profile_photo_owner','clear_owner','joining','canonical_join','creation','join_owner','create_owner')):
             raise rpc.Unavailable('Mixed original pinned order transport holder.')
@@ -224,11 +229,23 @@ async def raw(guard, request, *, mutation=False):
         if (type(stream) is not BinaryReader or type(stream.stream) is not bytes
                 or stream.tell_position() != 0 or len(stream.stream) > 1024 * 1024):
             raise rpc.Internal("Invalid original creation receive envelope.")
+        if guard.state.get('folder_rules_owner') is not None:
+            from . import folder_rules_wire
+            if not folder_rules_wire.pinned():raise rpc.Internal('Original folder rules decoder changed.')
+            if not mutation and type(request) is folder_rules_wire.functions.messages.GetDialogFiltersRequest:
+                folder_rules_wire.prevalidate(stream.stream)
         value = reader(stream)
         if stream.tell_position() != len(stream.stream):
             raise rpc.Internal("Invalid original creation receive envelope.")
         # Full request-local losslessness check also rejects unknown received
         # flag bits that a generated constructor would otherwise silently drop.
+        if guard.state.get('folder_rules_owner') is not None:
+            if mutation:
+                if stream.stream != b'\xb5\x75\x72\x99' or value is not True:
+                    raise rpc.Internal('Invalid original folder rules acknowledgement.')
+                result=Received(value);slot.result=result
+                return result
+            folder_rules_wire.validate(value)
         if guard.state.get('pinned_order_owner') is not None:
             from . import pinned_order_wire
             if not pinned_order_wire.pinned():raise rpc.Internal('Original pinned decoder changed.')
@@ -267,7 +284,7 @@ async def raw(guard, request, *, mutation=False):
     try:
         future = sender.send(request)
     except Exception:
-        if guard.state.get("own_profile_owner") is not None or guard.state.get("chat_leave_owner") is not None or guard.state.get("pinned_order_owner") is not None:
+        if guard.state.get("own_profile_owner") is not None or guard.state.get("chat_leave_owner") is not None or guard.state.get("pinned_order_owner") is not None or guard.state.get("folder_rules_owner") is not None:
             await transport.drain(guard.state)
         raise
     try:
@@ -277,7 +294,7 @@ async def raw(guard, request, *, mutation=False):
             await transport.drain(guard.state)
         if mutation:
             # Classify the actual original raw result before any translation.
-            if guard.state.get("chat_leave_owner") is not None or guard.state.get("pinned_order_owner") is not None:
+            if guard.state.get("chat_leave_owner") is not None or guard.state.get("pinned_order_owner") is not None or guard.state.get("folder_rules_owner") is not None:
                 pass  # Genuine error drains work, but never becomes a definite leave refusal.
             elif guard.state.get("own_profile_owner") is not None:
                 guard.state["own_profile_received_error"] = received_error(request, exc)
@@ -305,7 +322,7 @@ def contains_dispatch(conn, dispatch):
     This checks callback installation, never a feature capability or authority.
     """
     current, seen = conn._dispatch, set()
-    for _ in range(8):
+    for _ in range(16):
         if current is dispatch:
             return True
         owner = getattr(current, "__self__", None)
@@ -325,7 +342,7 @@ def scan_collisions(conn, fields):
     import json
     from contact_hub_sdk.transport import RequestContext
     wrappers, current, seen = [], conn._dispatch, set()
-    for _ in range(8):
+    for _ in range(16):
         owner = getattr(current, "__self__", None)
         if owner is None or id(owner) in seen:
             break

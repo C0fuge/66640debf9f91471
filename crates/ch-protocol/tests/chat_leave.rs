@@ -64,7 +64,7 @@ fn frozen_delete_and_empty_policy_stays_separate_from_reviewed_contract() {
 }
 #[test]
 fn exact_capability_original_version_and_inventory_are_additive_only() {
-    assert_eq!(API_VERSION,"1.14.0");assert_eq!(METHODS.len(),131);
+    assert_eq!(API_VERSION,"1.15.0");assert_eq!(METHODS.len(),132);
     let mut caps=Capabilities::new();caps.enable("chat.get");caps.enable_with("chat.leave",&json!({"review_profile":1,"delete":false,"kinds":KINDS}));
     let methods=["chats.get","chats.leave"];
     assert!(declarations_supported("1.13.0","1.13.0",&caps,&methods));

@@ -1,3 +1,4 @@
+import { noFolderRules } from "./noFolderRules";
 import { noPinnedOrder } from "./noPinnedOrder";
 import { noGroupCreate } from "./noGroupCreate";
 import { noPhotoUpload } from "./noPhotoUpload";
@@ -51,6 +52,7 @@ function reserve(params: MediaStart, kind: "download" | "save"): MediaJob {
 const unused = async () => { throw new Error("Unexpected fixture mutation"); };
 const client: CoreClient = {
   ...noPinnedOrder,
+  ...noFolderRules,
   ...noGroupCreate,
   ...noPhotoUpload,
   readGroupPhoto: async () => { throw Error("Unexpected photo read"); },

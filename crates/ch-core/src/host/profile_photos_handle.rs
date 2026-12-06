@@ -13,6 +13,7 @@ impl HostHandle {
     ) -> Result<ProfilePhotoOrigin, HostError> {
         let owner = storage.owner();
         self.invalidate_pinned_order_authority(&owner.plugin_id,&owner.account_id);
+        self.invalidate_folder_rules_authority(&owner.plugin_id,&owner.account_id);
         let producer = self
             .source_producer(&owner.plugin_id, &owner.account_id)
             .await?;
@@ -46,6 +47,7 @@ impl HostHandle {
     ) -> Result<ProfilePhotoRead, HostError> {
         let deadline = app_deadline.min(Instant::now() + Duration::from_secs(60));
         self.invalidate_pinned_order_authority(&origin.storage().owner().plugin_id,origin.account_id());
+        self.invalidate_folder_rules_authority(&origin.storage().owner().plugin_id,origin.account_id());
         self.invalidate_chat_leave_authority(&origin.storage().owner().plugin_id, origin.account_id());
         // This wraps, rather than replaces, the SAME actual consumer guard.
         // Command, retained record, real writer and returned read share it, so

@@ -1,3 +1,4 @@
+import { checkFolderRules } from "./folderRulesChecks.mjs";
 import { checkPinnedOrder } from "./pinnedOrderChecks.mjs";
 import { checkChatLeave } from "./chatLeaveChecks.mjs";
 import { checkOwnProfile } from "./ownProfileChecks.mjs";
@@ -801,6 +802,7 @@ try {
   await checkOwnProfile({page,screenshotDir,chooseTopic,showFiles});
   await checkChatLeave({page,screenshotDir,chooseTopic});
   await checkPinnedOrder({page,screenshotDir,chooseTopic});
+  await checkFolderRules({page,screenshotDir,chooseTopic});
   assert.deepEqual(errors, []);
   console.log("Message actions passed Chromium checks.");
 } catch (error) {

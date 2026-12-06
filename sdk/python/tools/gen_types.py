@@ -129,7 +129,7 @@ class Gen:
         if "oneOf" in ps:
             alts = [self.prop_type(file, a)[0] for a in ps["oneOf"]]
             return " | ".join(dict.fromkeys(alts)), False
-        if "const" in ps:
+        if "const" in ps and not isinstance(ps["const"], (list, dict)):
             return type(ps["const"]).__name__, True  # a const flag is either that value or absent
         t = ps.get("type")
         nullable = False
@@ -188,6 +188,9 @@ class Gen:
         if s.get("x-clear-history-validation"):
             lines.append("    __wire_clear_history__ = True")
             lines.append("")
+        if s.get("x-folder-rules-validation"):
+            lines.append("    __wire_folder_rules__ = True")
+            lines.append("")
         if s.get("x-pinned-order-validation"):
             lines.append("    __wire_pinned_order__ = True")
             lines.append("")
@@ -205,19 +208,21 @@ class Gen:
             assert attr == pname, f"keyword field {pname} in {cls}"
             # Closed new shapes use literal enums; existing open enums keep their policy.
             if s.get("additionalProperties") is False:
-                if "const" in ps and (s.get("x-group-photo-validation") or s.get("x-clear-history-validation") or s.get("x-profile-update-validation") or s.get("x-chat-leave-validation") or s.get("x-pinned-order-validation") or name == "GroupPhotoUploadParams"):
+                if "const" in ps and not isinstance(ps["const"], (list, dict)) and (s.get("x-group-photo-validation") or s.get("x-clear-history-validation") or s.get("x-profile-update-validation") or s.get("x-chat-leave-validation") or s.get("x-pinned-order-validation") or s.get("x-folder-rules-validation") or name == "GroupPhotoUploadParams"):
                     t, nullable = f"Literal[{ps['const']!r}]", ps["const"] is None
                 literal = ps.get("enum")
                 if "anyOf" in ps:
                     literal = next((a["enum"] for a in ps["anyOf"] if "enum" in a), None)
                 if literal:
                     t = "Literal[" + ", ".join(repr(v) for v in literal) + "]"
+            if file == "folder_rules.json" and pname == "include_kinds":
+                t = "list[Literal[" + ", ".join(repr(v) for v in ps["items"]["enum"]) + "]]"
             if ps.get("x-wire-preserve-null"):
                 if (file, name, pname) == ("dto/folder.json", "Folder", "is_shared"):
                     assert nullable and t == "bool" and ps.get("default") is False and not all_optional
                     lines.append(f'    {pname}: bool | None = field(default=False, metadata={{"wire_null": True}})')
                 else:
-                    assert file in {"clear_history.json", "profile_update.json", "chat_leave.json", "pinned_order.json"} or (file == "methods/groups.json" and name == "sources.group_photo.result") or (file == "methods/groups.json" and name in {"members.preview_invite.result", "members.preview_ban.result", "members.preview_admin.result", "join_requests.preview_answer.result", "group.preview_create.result", "group.preview_join_by_link.result"})
+                    assert file in {"clear_history.json", "profile_update.json", "chat_leave.json", "pinned_order.json", "folder_rules.json"} or (file == "methods/groups.json" and name == "sources.group_photo.result") or (file == "methods/groups.json" and name in {"members.preview_invite.result", "members.preview_ban.result", "members.preview_admin.result", "join_requests.preview_answer.result", "group.preview_create.result", "group.preview_join_by_link.result"})
                     allowed = {"title", "user_label", "kind"}
                     if name == "members.preview_admin.result":
                         allowed |= {"rights", "grantable", "rank"}
@@ -231,6 +236,8 @@ class Gen:
                         allowed = {"review_context", "bytes_base64"}
                     if file == "clear_history.json":
                         allowed = {"kind", "boundary_id", "peer_label", "proof_id", "read_id", "topic_id"}
+                    if file == "folder_rules.json":
+                        allowed = {"folder", "proof_id", "read_id"}
                     if file == "pinned_order.json":
                         allowed = {"folder_id", "proof_id", "read_id"}
                     if file == "chat_leave.json":
@@ -247,6 +254,8 @@ class Gen:
                 lines.append(f"    {pname}: {t} = {enum_type}.{ps['default'].upper()}")
             elif pname in req and not all_optional:
                 lines.append(f"    {pname}: {t}")
+            elif file == "folder_rules.json" and name == "RuleChanges":
+                lines.append(f"    {pname}: {t} | None = None")
             elif not nullable and t in ("bool", "int") and not all_optional and "default" in ps:
                 lines.append(f"    {pname}: {t} = {ps['default']!r}")
             elif not nullable and t == "bool" and not all_optional:

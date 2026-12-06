@@ -1,4 +1,4 @@
-//! Types generated once from `schemas/methods/*.json` (API v1.14.0). The schemas are the contract; the
+//! Types generated once from `schemas/methods/*.json` (API v1.15.0). The schemas are the contract; the
 //! tests in `tests/` keep these types in step with them. `str_enum!` enums keep unknown values
 //! as `Unknown(String)` (spec §18).
 #![allow(clippy::struct_excessive_bools, missing_docs, unused_imports)]
@@ -370,9 +370,15 @@ pub struct FoldersSetRulesParams {
     pub account_id: AccountId,
     pub folder_id: Id,
     pub rules: FolderRules,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::folder_rules::FolderRulesReview>,
 }
 
-pub type FoldersSetRulesResult = Empty;
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct FoldersSetRulesResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_rules: Option<crate::folder_rules::FolderRulesAck>,
+}
 
 // ---- methods/contacts.json ----
 
@@ -1938,3 +1944,7 @@ pub use crate::group_join::{GroupPreviewJoinByLinkParams, GroupPreviewJoinByLink
 // API1.14 additive closed preview; no authority is carried by these aliases.
 pub type ChatsPreviewPinnedOrderParams = crate::pinned_order::PinnedOrderReadParams;
 pub type ChatsPreviewPinnedOrderResult = crate::pinned_order::PinnedOrderPreviewResult;
+
+// API1.15 additive closed preview; no authority is carried by these aliases.
+pub type FoldersPreviewRulesParams = crate::folder_rules::FolderRulesReadParams;
+pub type FoldersPreviewRulesResult = crate::folder_rules::FolderRulesPreviewResult;

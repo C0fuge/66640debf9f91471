@@ -25,7 +25,7 @@
     }
   },
   "properties": {
-    "api_version": { "const": "1.14.0" },
+    "api_version": { "const": "1.15.0" },
     "methods": {
       "type": "array",
       "items": {
@@ -57,7 +57,7 @@
     "events": { "type": "array", "items": { "$ref": "../events.json#/$defs/EventName" } },
     "cancel": { "const": "$/cancelRequest" }
   },
-  "api_version": "1.14.0",
+  "api_version": "1.15.0",
   "default_timeout_seconds": 60,
   "cancel": "$/cancelRequest",
   "events": [
@@ -209,6 +209,7 @@
     { "name": "folders.rename", "direction": "core_to_plugin", "schema": "chats.json", "capability": "folders.manage" },
     { "name": "folders.delete", "direction": "core_to_plugin", "schema": "chats.json", "capability": "folders.manage" },
     { "name": "folders.set_chats", "direction": "core_to_plugin", "schema": "chats.json", "capability": "folders.edit" },
+    { "name": "folders.preview_rules", "direction": "core_to_plugin", "schema": "chats.json", "capability": "folders.rules.preview" },
     { "name": "folders.set_rules", "direction": "core_to_plugin", "schema": "chats.json", "capability": "folders.rules" },
 
     { "name": "group.create", "direction": "core_to_plugin", "schema": "groups.json", "capability": "group.create" },

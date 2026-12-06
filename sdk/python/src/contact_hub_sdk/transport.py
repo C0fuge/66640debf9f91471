@@ -216,6 +216,12 @@ class Connection:
             return
         try:
             text = line.decode("utf-8")
+            from .folder_rules import request_admission as folder_admission
+            folder = folder_admission(text)
+            if folder is not None and not folder[1]:
+                await self._respond(folder[0] if _valid_id(folder[0]) else None,
+                                    error=PluginError("invalid original folder rules params", code="INVALID_PARAMS"))
+                return
             from .pinned_order import request_admission as pinned_admission
             pinned = pinned_admission(text)
             if pinned is not None and not pinned[1]:
@@ -349,6 +355,9 @@ class Connection:
                 fut.set_result(res)
 
     async def _serve(self, ctx: RequestContext) -> None:
+        from .folder_rules import capture_call
+        folder_call = capture_call(ctx.method, ctx.id, ctx.raw_params)
+        folder_response_id = ctx.id if folder_call is not None else None
         token = _current.set(ctx)
         result: Any = None
         error: PluginError | None = None
@@ -361,6 +370,12 @@ class Connection:
                 ctx._timeout = tm
                 ctx.extend_deadline()
                 result = await self._on_request(ctx)
+            if folder_call is not None:
+                from .folder_rules import normalize_result
+                from .wire import to_wire
+                normalized = normalize_result(result, **folder_call)
+                if normalized is not result:
+                    result = to_wire(normalized)
             if ctx.method in {"chats.preview_pinned_order", "chats.reorder_pinned"}:
                 from .pinned_order import normalize_result
                 from .wire import to_wire
@@ -424,13 +439,14 @@ class Connection:
         finally:
             ctx._timeout = None
             _current.reset(token)
+        response_id = folder_response_id if folder_call is not None else ctx.id
         try:
             try:
-                await self._respond(ctx.id, result, error)
+                await self._respond(response_id, result, error)
             except ValueError as e:  # result too large for one frame
-                await self._respond(ctx.id, error=Internal(str(e)))
+                await self._respond(response_id, error=Internal(str(e)))
         finally:
-            self._inflight.pop(ctx.id, None)
+            self._inflight.pop(response_id, None)
         for fn in ctx._after:
             try:
                 await fn()

@@ -160,10 +160,13 @@
       "properties": {
         "account_id": { "$ref": "../common.json#/$defs/AccountId" },
         "folder_id": { "$ref": "../common.json#/$defs/Id" },
-        "rules": { "$ref": "../dto/folder.json#/$defs/FolderRules" }
+        "rules": { "$ref": "../dto/folder.json#/$defs/FolderRules" },
+        "review": { "anyOf": [{ "$ref": "../folder_rules.json#/$defs/FolderRulesReview" }, { "type": "null" }] }
       },
       "additionalProperties": true
     },
-    "folders.set_rules.result": { "$ref": "../common.json#/$defs/Empty" }
+    "folders.set_rules.result": { "type": "object", "properties": { "folder_rules": { "anyOf": [{ "$ref": "../folder_rules.json#/$defs/FolderRulesAck" }, { "type": "null" }] } }, "additionalProperties": true },
+    "folders.preview_rules.params": { "$ref": "../folder_rules.json#/$defs/FolderRulesReadParams" },
+    "folders.preview_rules.result": { "$ref": "../folder_rules.json#/$defs/FolderRulesPreviewResult" }
   }
 }

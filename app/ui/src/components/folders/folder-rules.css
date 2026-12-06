@@ -1,0 +1,14 @@
+.folder-rules {min-width:0;overflow-wrap:anywhere;}
+.folder-rules>label {display:block;margin-block:.75rem .4rem;}
+.folder-rules select {display:block;max-width:100%;width:100%;min-height:40px;margin-bottom:.75rem;}
+.folder-rules button {min-height:36px;min-width:44px;max-width:100%;white-space:normal;}
+.folder-rules fieldset {min-width:0;border:1px solid var(--border);border-radius:8px;margin-block:.75rem;padding:.5rem .75rem;}
+.folder-rules fieldset label {display:flex;align-items:center;gap:.65rem;min-height:40px;cursor:pointer;}
+.folder-rules input[type=checkbox] {width:18px;height:18px;flex:none;accent-color:var(--accent);}
+.folder-rules-review,.folder-rules-receipts article {border:1px solid var(--border);border-radius:8px;padding:.75rem;margin-block:1rem;}
+.folder-rules h3,.folder-rules article>p:first-child,.folder-rules-review>p:first-child {white-space:pre-wrap;unicode-bidi:plaintext;}
+.folder-rules-diff {padding-inline-start:1.25rem;}
+.folder-rules-diff li {padding-block:.4rem;}
+.folder-rules-diff li>* {display:block;}
+.folder-rules-actions {display:flex;gap:.5rem;flex-wrap:wrap;}
+@media(max-width:480px){.folder-rules-actions>* {flex:1 1 100%;}}

@@ -1,0 +1,1316 @@
+[
+  {
+    "name": "complete FolderRulesReview",
+    "type": "FolderRulesReview",
+    "valid": true,
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}"
+  },
+  {
+    "name": "missing FolderRulesReview.proof_id",
+    "type": "FolderRulesReview",
+    "valid": false,
+    "raw": "{\"read_id\":41}"
+  },
+  {
+    "name": "missing FolderRulesReview.read_id",
+    "type": "FolderRulesReview",
+    "valid": false,
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+  },
+  {
+    "name": "closed FolderRulesReview",
+    "type": "FolderRulesReview",
+    "valid": false,
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"extra\":null}"
+  },
+  {
+    "name": "duplicate FolderRulesReview",
+    "type": "FolderRulesReview",
+    "valid": false,
+    "raw": "{\"proof_id\":null,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}"
+  },
+  {
+    "name": "complete FolderRulesAck",
+    "type": "FolderRulesAck",
+    "valid": true,
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}"
+  },
+  {
+    "name": "missing FolderRulesAck.version",
+    "type": "FolderRulesAck",
+    "valid": false,
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}"
+  },
+  {
+    "name": "missing FolderRulesAck.proof_id",
+    "type": "FolderRulesAck",
+    "valid": false,
+    "raw": "{\"version\":1,\"read_id\":41}"
+  },
+  {
+    "name": "missing FolderRulesAck.read_id",
+    "type": "FolderRulesAck",
+    "valid": false,
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+  },
+  {
+    "name": "closed FolderRulesAck",
+    "type": "FolderRulesAck",
+    "valid": false,
+    "raw": "{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"extra\":null}"
+  },
+  {
+    "name": "duplicate FolderRulesAck",
+    "type": "FolderRulesAck",
+    "valid": false,
+    "raw": "{\"version\":null,\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}"
+  },
+  {
+    "name": "complete FolderRulesReadParams",
+    "type": "FolderRulesReadParams",
+    "valid": true,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"2\"}"
+  },
+  {
+    "name": "missing FolderRulesReadParams.account_id",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"folder_id\":\"2\"}"
+  },
+  {
+    "name": "missing FolderRulesReadParams.folder_id",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\"}"
+  },
+  {
+    "name": "closed FolderRulesReadParams",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"2\",\"extra\":null}"
+  },
+  {
+    "name": "duplicate FolderRulesReadParams",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":null,\"account_id\":\"synthetic\",\"folder_id\":\"2\"}"
+  },
+  {
+    "name": "complete ReferenceCounts",
+    "type": "ReferenceCounts",
+    "valid": true,
+    "raw": "{\"included\":0,\"pinned\":1,\"excluded\":4096}"
+  },
+  {
+    "name": "missing ReferenceCounts.included",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"pinned\":1,\"excluded\":4096}"
+  },
+  {
+    "name": "missing ReferenceCounts.pinned",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"excluded\":4096}"
+  },
+  {
+    "name": "missing ReferenceCounts.excluded",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":1}"
+  },
+  {
+    "name": "closed ReferenceCounts",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":1,\"excluded\":4096,\"extra\":null}"
+  },
+  {
+    "name": "duplicate ReferenceCounts",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":null,\"included\":0,\"pinned\":1,\"excluded\":4096}"
+  },
+  {
+    "name": "complete EditableRules",
+    "type": "EditableRules",
+    "valid": true,
+    "raw": "{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false}"
+  },
+  {
+    "name": "missing EditableRules.include_kinds",
+    "type": "EditableRules",
+    "valid": false,
+    "raw": "{\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false}"
+  },
+  {
+    "name": "missing EditableRules.exclude_muted",
+    "type": "EditableRules",
+    "valid": false,
+    "raw": "{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_read\":true,\"exclude_archived\":false}"
+  },
+  {
+    "name": "missing EditableRules.exclude_read",
+    "type": "EditableRules",
+    "valid": false,
+    "raw": "{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_archived\":false}"
+  },
+  {
+    "name": "missing EditableRules.exclude_archived",
+    "type": "EditableRules",
+    "valid": false,
+    "raw": "{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true}"
+  },
+  {
+    "name": "closed EditableRules",
+    "type": "EditableRules",
+    "valid": false,
+    "raw": "{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false,\"extra\":null}"
+  },
+  {
+    "name": "duplicate EditableRules",
+    "type": "EditableRules",
+    "valid": false,
+    "raw": "{\"include_kinds\":null,\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false}"
+  },
+  {
+    "name": "complete EditableFolder",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}}"
+  },
+  {
+    "name": "missing EditableFolder.folder_id",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}}"
+  },
+  {
+    "name": "missing EditableFolder.title",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"folder_id\":\"2\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}}"
+  },
+  {
+    "name": "missing EditableFolder.rules",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}}"
+  },
+  {
+    "name": "missing EditableFolder.reference_counts",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "closed EditableFolder",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096},\"extra\":null}"
+  },
+  {
+    "name": "duplicate EditableFolder",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"folder_id\":null,\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}}"
+  },
+  {
+    "name": "complete RuleChanges",
+    "type": "RuleChanges",
+    "valid": true,
+    "raw": "{\"exclude_read\":false}"
+  },
+  {
+    "name": "missing RuleChanges.exclude_read",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{}"
+  },
+  {
+    "name": "closed RuleChanges",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_read\":false,\"extra\":null}"
+  },
+  {
+    "name": "duplicate RuleChanges",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_read\":null,\"exclude_read\":false}"
+  },
+  {
+    "name": "complete FolderRulesProfileParams",
+    "type": "FolderRulesProfileParams",
+    "valid": true,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"2\",\"rules\":{\"exclude_read\":false},\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}"
+  },
+  {
+    "name": "missing FolderRulesProfileParams.account_id",
+    "type": "FolderRulesProfileParams",
+    "valid": false,
+    "raw": "{\"folder_id\":\"2\",\"rules\":{\"exclude_read\":false},\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}"
+  },
+  {
+    "name": "missing FolderRulesProfileParams.folder_id",
+    "type": "FolderRulesProfileParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"rules\":{\"exclude_read\":false},\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}"
+  },
+  {
+    "name": "missing FolderRulesProfileParams.rules",
+    "type": "FolderRulesProfileParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"2\",\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}"
+  },
+  {
+    "name": "missing FolderRulesProfileParams.review",
+    "type": "FolderRulesProfileParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"2\",\"rules\":{\"exclude_read\":false}}"
+  },
+  {
+    "name": "closed FolderRulesProfileParams",
+    "type": "FolderRulesProfileParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"2\",\"rules\":{\"exclude_read\":false},\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"extra\":null}"
+  },
+  {
+    "name": "duplicate FolderRulesProfileParams",
+    "type": "FolderRulesProfileParams",
+    "valid": false,
+    "raw": "{\"account_id\":null,\"account_id\":\"synthetic\",\"folder_id\":\"2\",\"rules\":{\"exclude_read\":false},\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}"
+  },
+  {
+    "name": "complete FolderRulesPreviewResult",
+    "type": "FolderRulesPreviewResult",
+    "valid": true,
+    "raw": "{\"version\":1,\"can_edit\":true,\"folder\":{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}"
+  },
+  {
+    "name": "missing FolderRulesPreviewResult.version",
+    "type": "FolderRulesPreviewResult",
+    "valid": false,
+    "raw": "{\"can_edit\":true,\"folder\":{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}"
+  },
+  {
+    "name": "missing FolderRulesPreviewResult.can_edit",
+    "type": "FolderRulesPreviewResult",
+    "valid": false,
+    "raw": "{\"version\":1,\"folder\":{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}"
+  },
+  {
+    "name": "missing FolderRulesPreviewResult.folder",
+    "type": "FolderRulesPreviewResult",
+    "valid": false,
+    "raw": "{\"version\":1,\"can_edit\":true,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}"
+  },
+  {
+    "name": "missing FolderRulesPreviewResult.proof_id",
+    "type": "FolderRulesPreviewResult",
+    "valid": false,
+    "raw": "{\"version\":1,\"can_edit\":true,\"folder\":{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}},\"read_id\":41}"
+  },
+  {
+    "name": "missing FolderRulesPreviewResult.read_id",
+    "type": "FolderRulesPreviewResult",
+    "valid": false,
+    "raw": "{\"version\":1,\"can_edit\":true,\"folder\":{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+  },
+  {
+    "name": "closed FolderRulesPreviewResult",
+    "type": "FolderRulesPreviewResult",
+    "valid": false,
+    "raw": "{\"version\":1,\"can_edit\":true,\"folder\":{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"extra\":null}"
+  },
+  {
+    "name": "duplicate FolderRulesPreviewResult",
+    "type": "FolderRulesPreviewResult",
+    "valid": false,
+    "raw": "{\"version\":null,\"version\":1,\"can_edit\":true,\"folder\":{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}},\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}"
+  },
+  {
+    "name": "complete FolderRulesCapabilityParams",
+    "type": "FolderRulesCapabilityParams",
+    "valid": true,
+    "raw": "{\"review_profile\":1,\"fields\":[\"include_kinds\",\"exclude_muted\",\"exclude_read\",\"exclude_archived\"]}"
+  },
+  {
+    "name": "missing FolderRulesCapabilityParams.review_profile",
+    "type": "FolderRulesCapabilityParams",
+    "valid": false,
+    "raw": "{\"fields\":[\"include_kinds\",\"exclude_muted\",\"exclude_read\",\"exclude_archived\"]}"
+  },
+  {
+    "name": "missing FolderRulesCapabilityParams.fields",
+    "type": "FolderRulesCapabilityParams",
+    "valid": false,
+    "raw": "{\"review_profile\":1}"
+  },
+  {
+    "name": "closed FolderRulesCapabilityParams",
+    "type": "FolderRulesCapabilityParams",
+    "valid": false,
+    "raw": "{\"review_profile\":1,\"fields\":[\"include_kinds\",\"exclude_muted\",\"exclude_read\",\"exclude_archived\"],\"extra\":null}"
+  },
+  {
+    "name": "duplicate FolderRulesCapabilityParams",
+    "type": "FolderRulesCapabilityParams",
+    "valid": false,
+    "raw": "{\"review_profile\":null,\"review_profile\":1,\"fields\":[\"include_kinds\",\"exclude_muted\",\"exclude_read\",\"exclude_archived\"]}"
+  },
+  {
+    "name": "complete FolderRulesProfileResult",
+    "type": "FolderRulesProfileResult",
+    "valid": true,
+    "raw": "{\"folder_rules\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}"
+  },
+  {
+    "name": "missing FolderRulesProfileResult.folder_rules",
+    "type": "FolderRulesProfileResult",
+    "valid": false,
+    "raw": "{}"
+  },
+  {
+    "name": "closed FolderRulesProfileResult",
+    "type": "FolderRulesProfileResult",
+    "valid": false,
+    "raw": "{\"folder_rules\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"extra\":null}"
+  },
+  {
+    "name": "duplicate FolderRulesProfileResult",
+    "type": "FolderRulesProfileResult",
+    "valid": false,
+    "raw": "{\"folder_rules\":null,\"folder_rules\":{\"version\":1,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}"
+  },
+  {
+    "name": "unsupported explicit nulls",
+    "type": "FolderRulesPreviewResult",
+    "valid": true,
+    "raw": "{\"version\":1,\"can_edit\":false,\"folder\":null,\"proof_id\":null,\"read_id\":null}"
+  },
+  {
+    "name": "unsupported nonnull folder",
+    "type": "FolderRulesPreviewResult",
+    "valid": false,
+    "raw": "{\"version\":1,\"can_edit\":false,\"folder\":{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}},\"proof_id\":null,\"read_id\":null}"
+  },
+  {
+    "name": "unsupported nonnull proof_id",
+    "type": "FolderRulesPreviewResult",
+    "valid": false,
+    "raw": "{\"version\":1,\"can_edit\":false,\"folder\":null,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":null}"
+  },
+  {
+    "name": "unsupported nonnull read_id",
+    "type": "FolderRulesPreviewResult",
+    "valid": false,
+    "raw": "{\"version\":1,\"can_edit\":false,\"folder\":null,\"proof_id\":null,\"read_id\":41}"
+  },
+  {
+    "name": "missing unsupported folder",
+    "type": "FolderRulesPreviewResult",
+    "valid": false,
+    "raw": "{\"version\":1,\"can_edit\":false,\"proof_id\":null,\"read_id\":null}"
+  },
+  {
+    "name": "missing unsupported proof_id",
+    "type": "FolderRulesPreviewResult",
+    "valid": false,
+    "raw": "{\"version\":1,\"can_edit\":false,\"folder\":null,\"read_id\":null}"
+  },
+  {
+    "name": "missing unsupported read_id",
+    "type": "FolderRulesPreviewResult",
+    "valid": false,
+    "raw": "{\"version\":1,\"can_edit\":false,\"folder\":null,\"proof_id\":null}"
+  },
+  {
+    "name": "count boundary 0",
+    "type": "ReferenceCounts",
+    "valid": true,
+    "raw": "{\"included\":0,\"pinned\":0,\"excluded\":0}"
+  },
+  {
+    "name": "count boundary 4096",
+    "type": "ReferenceCounts",
+    "valid": true,
+    "raw": "{\"included\":4096,\"pinned\":4096,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count included True",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":true,\"pinned\":1,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count included False",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":false,\"pinned\":1,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count included 0.0",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0.0,\"pinned\":1,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count included 1.5",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":1.5,\"pinned\":1,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count included 0",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":\"0\",\"pinned\":1,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count included -1",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":-1,\"pinned\":1,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count included 4097",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":4097,\"pinned\":1,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count included None",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":null,\"pinned\":1,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count pinned True",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":true,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count pinned False",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":false,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count pinned 0.0",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":0.0,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count pinned 1.5",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":1.5,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count pinned 0",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":\"0\",\"excluded\":4096}"
+  },
+  {
+    "name": "bad count pinned -1",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":-1,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count pinned 4097",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":4097,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count pinned None",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":null,\"excluded\":4096}"
+  },
+  {
+    "name": "bad count excluded True",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":1,\"excluded\":true}"
+  },
+  {
+    "name": "bad count excluded False",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":1,\"excluded\":false}"
+  },
+  {
+    "name": "bad count excluded 0.0",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":1,\"excluded\":0.0}"
+  },
+  {
+    "name": "bad count excluded 1.5",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":1,\"excluded\":1.5}"
+  },
+  {
+    "name": "bad count excluded 0",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":1,\"excluded\":\"0\"}"
+  },
+  {
+    "name": "bad count excluded -1",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":1,\"excluded\":-1}"
+  },
+  {
+    "name": "bad count excluded 4097",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":1,\"excluded\":4097}"
+  },
+  {
+    "name": "bad count excluded None",
+    "type": "ReferenceCounts",
+    "valid": false,
+    "raw": "{\"included\":0,\"pinned\":1,\"excluded\":null}"
+  },
+  {
+    "name": "bad selector 2",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":2}"
+  },
+  {
+    "name": "bad selector True",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":true}"
+  },
+  {
+    "name": "bad selector None",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":null}"
+  },
+  {
+    "name": "bad selector 0",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"0\"}"
+  },
+  {
+    "name": "bad selector 1",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"1\"}"
+  },
+  {
+    "name": "bad selector 02",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"02\"}"
+  },
+  {
+    "name": "bad selector +2",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"+2\"}"
+  },
+  {
+    "name": "bad selector -2",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"-2\"}"
+  },
+  {
+    "name": "bad selector 2.0",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"2.0\"}"
+  },
+  {
+    "name": "bad selector 2147483648",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"2147483648\"}"
+  },
+  {
+    "name": "bad selector 9999999999",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"9999999999\"}"
+  },
+  {
+    "name": "bad selector inbox",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"inbox\"}"
+  },
+  {
+    "name": "bad selector local:2",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"local:2\"}"
+  },
+  {
+    "name": "bad selector \u0662",
+    "type": "FolderRulesReadParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"\\u0662\"}"
+  },
+  {
+    "name": "max folder selector",
+    "type": "FolderRulesReadParams",
+    "valid": true,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"2147483647\"}"
+  },
+  {
+    "name": "bad canonical categories ['groups', 'contacts']",
+    "type": "EditableRules",
+    "valid": false,
+    "raw": "{\"include_kinds\":[\"groups\",\"contacts\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false}"
+  },
+  {
+    "name": "bad canonical categories ['contacts', 'contacts']",
+    "type": "EditableRules",
+    "valid": false,
+    "raw": "{\"include_kinds\":[\"contacts\",\"contacts\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false}"
+  },
+  {
+    "name": "bad canonical categories ['broadcasts']",
+    "type": "EditableRules",
+    "valid": false,
+    "raw": "{\"include_kinds\":[\"broadcasts\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false}"
+  },
+  {
+    "name": "bad canonical categories ['future']",
+    "type": "EditableRules",
+    "valid": false,
+    "raw": "{\"include_kinds\":[\"future\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false}"
+  },
+  {
+    "name": "bad canonical categories [True]",
+    "type": "EditableRules",
+    "valid": false,
+    "raw": "{\"include_kinds\":[true],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false}"
+  },
+  {
+    "name": "bad canonical categories None",
+    "type": "EditableRules",
+    "valid": false,
+    "raw": "{\"include_kinds\":null,\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false}"
+  },
+  {
+    "name": "bad canonical categories contacts",
+    "type": "EditableRules",
+    "valid": false,
+    "raw": "{\"include_kinds\":\"contacts\",\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false}"
+  },
+  {
+    "name": "changed literal exclude_muted True",
+    "type": "RuleChanges",
+    "valid": true,
+    "raw": "{\"exclude_muted\":true}"
+  },
+  {
+    "name": "changed literal exclude_muted False",
+    "type": "RuleChanges",
+    "valid": true,
+    "raw": "{\"exclude_muted\":false}"
+  },
+  {
+    "name": "bad changed literal exclude_muted None",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_muted\":null}"
+  },
+  {
+    "name": "bad changed literal exclude_muted 0",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_muted\":0}"
+  },
+  {
+    "name": "bad changed literal exclude_muted 1",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_muted\":1}"
+  },
+  {
+    "name": "bad changed literal exclude_muted true",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_muted\":\"true\"}"
+  },
+  {
+    "name": "changed literal exclude_read True",
+    "type": "RuleChanges",
+    "valid": true,
+    "raw": "{\"exclude_read\":true}"
+  },
+  {
+    "name": "changed literal exclude_read False",
+    "type": "RuleChanges",
+    "valid": true,
+    "raw": "{\"exclude_read\":false}"
+  },
+  {
+    "name": "bad changed literal exclude_read None",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_read\":null}"
+  },
+  {
+    "name": "bad changed literal exclude_read 0",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_read\":0}"
+  },
+  {
+    "name": "bad changed literal exclude_read 1",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_read\":1}"
+  },
+  {
+    "name": "bad changed literal exclude_read true",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_read\":\"true\"}"
+  },
+  {
+    "name": "changed literal exclude_archived True",
+    "type": "RuleChanges",
+    "valid": true,
+    "raw": "{\"exclude_archived\":true}"
+  },
+  {
+    "name": "changed literal exclude_archived False",
+    "type": "RuleChanges",
+    "valid": true,
+    "raw": "{\"exclude_archived\":false}"
+  },
+  {
+    "name": "bad changed literal exclude_archived None",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_archived\":null}"
+  },
+  {
+    "name": "bad changed literal exclude_archived 0",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_archived\":0}"
+  },
+  {
+    "name": "bad changed literal exclude_archived 1",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_archived\":1}"
+  },
+  {
+    "name": "bad changed literal exclude_archived true",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_archived\":\"true\"}"
+  },
+  {
+    "name": "empty category change",
+    "type": "RuleChanges",
+    "valid": true,
+    "raw": "{\"include_kinds\":[]}"
+  },
+  {
+    "name": "no changes",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{}"
+  },
+  {
+    "name": "forged final exclude_chat_ids",
+    "type": "FolderRulesProfileParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"2\",\"rules\":{\"exclude_read\":false},\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"exclude_chat_ids\":[]}"
+  },
+  {
+    "name": "forged rule exclude_chat_ids",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_read\":false,\"exclude_chat_ids\":[]}"
+  },
+  {
+    "name": "forged final pinned_chat_ids",
+    "type": "FolderRulesProfileParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"2\",\"rules\":{\"exclude_read\":false},\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"pinned_chat_ids\":[]}"
+  },
+  {
+    "name": "forged rule pinned_chat_ids",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_read\":false,\"pinned_chat_ids\":[]}"
+  },
+  {
+    "name": "forged final reference_counts",
+    "type": "FolderRulesProfileParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":\"2\",\"rules\":{\"exclude_read\":false},\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41},\"reference_counts\":[]}"
+  },
+  {
+    "name": "forged rule reference_counts",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_read\":false,\"reference_counts\":[]}"
+  },
+  {
+    "name": "forged final folder_id",
+    "type": "FolderRulesProfileParams",
+    "valid": false,
+    "raw": "{\"account_id\":\"synthetic\",\"folder_id\":[],\"rules\":{\"exclude_read\":false},\"review\":{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}}"
+  },
+  {
+    "name": "forged rule folder_id",
+    "type": "RuleChanges",
+    "valid": false,
+    "raw": "{\"exclude_read\":false,\"folder_id\":[]}"
+  },
+  {
+    "name": "null editable reference_counts",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":null}"
+  },
+  {
+    "name": "null editable title",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"folder_id\":\"2\",\"title\":null,\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}}"
+  },
+  {
+    "name": "null editable folder_id",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"folder_id\":null,\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}}"
+  },
+  {
+    "name": "expression [] {'included': 1, 'pinned': 0, 'excluded': 0}",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":true},\"reference_counts\":{\"included\":1,\"pinned\":0,\"excluded\":0}}"
+  },
+  {
+    "name": "expression [] {'included': 0, 'pinned': 1, 'excluded': 0}",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":true},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0}}"
+  },
+  {
+    "name": "expression [] {'included': 0, 'pinned': 0, 'excluded': 0}",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":true},\"reference_counts\":{\"included\":0,\"pinned\":0,\"excluded\":0}}"
+  },
+  {
+    "name": "expression [] {'included': 0, 'pinned': 0, 'excluded': 1}",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":true},\"reference_counts\":{\"included\":0,\"pinned\":0,\"excluded\":1}}"
+  },
+  {
+    "name": "expression ['contacts', 'non_contacts', 'groups', 'channels', 'bots'] {'included': 0, 'pinned': 0, 'excluded': 0}",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"non_contacts\",\"groups\",\"channels\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":true},\"reference_counts\":{\"included\":0,\"pinned\":0,\"excluded\":0}}"
+  },
+  {
+    "name": "expression ['contacts', 'non_contacts', 'groups', 'channels', 'bots'] {'included': 0, 'pinned': 0, 'excluded': 1}",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic <folder> & \\ud83d\\ude00\",\"rules\":{\"include_kinds\":[\"contacts\",\"non_contacts\",\"groups\",\"channels\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":true},\"reference_counts\":{\"included\":0,\"pinned\":0,\"excluded\":1}}"
+  },
+  {
+    "name": "bad original ID True",
+    "type": "FolderRulesReview",
+    "valid": false,
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":true}"
+  },
+  {
+    "name": "bad original ID 1.0",
+    "type": "FolderRulesReview",
+    "valid": false,
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":1.0}"
+  },
+  {
+    "name": "bad original ID 0",
+    "type": "FolderRulesReview",
+    "valid": false,
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":0}"
+  },
+  {
+    "name": "bad original ID -1",
+    "type": "FolderRulesReview",
+    "valid": false,
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":-1}"
+  },
+  {
+    "name": "bad original ID 9223372036854775808",
+    "type": "FolderRulesReview",
+    "valid": false,
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":9223372036854775808}"
+  },
+  {
+    "name": "bad original ID 41",
+    "type": "FolderRulesReview",
+    "valid": false,
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":\"41\"}"
+  },
+  {
+    "name": "bad original ID None",
+    "type": "FolderRulesReview",
+    "valid": false,
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":null}"
+  },
+  {
+    "name": "signed64 max read",
+    "type": "FolderRulesReview",
+    "valid": true,
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":9223372036854775807}"
+  },
+  {
+    "name": "bad version True",
+    "type": "FolderRulesAck",
+    "valid": false,
+    "raw": "{\"version\":true,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}"
+  },
+  {
+    "name": "bad version 1.0",
+    "type": "FolderRulesAck",
+    "valid": false,
+    "raw": "{\"version\":1.0,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}"
+  },
+  {
+    "name": "bad version 2",
+    "type": "FolderRulesAck",
+    "valid": false,
+    "raw": "{\"version\":2,\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41}"
+  },
+  {
+    "name": "bad capability fields []",
+    "type": "FolderRulesCapabilityParams",
+    "valid": false,
+    "raw": "{\"review_profile\":1,\"fields\":[]}"
+  },
+  {
+    "name": "bad capability fields ['exclude_archived', 'exclude_read', 'exclude_muted', 'include_kinds']",
+    "type": "FolderRulesCapabilityParams",
+    "valid": false,
+    "raw": "{\"review_profile\":1,\"fields\":[\"exclude_archived\",\"exclude_read\",\"exclude_muted\",\"include_kinds\"]}"
+  },
+  {
+    "name": "bad capability fields ['include_kinds', 'exclude_muted', 'exclude_read', 'exclude_archived', 'extra']",
+    "type": "FolderRulesCapabilityParams",
+    "valid": false,
+    "raw": "{\"review_profile\":1,\"fields\":[\"include_kinds\",\"exclude_muted\",\"exclude_read\",\"exclude_archived\",\"extra\"]}"
+  },
+  {
+    "name": "bad capability fields ['include_kinds']",
+    "type": "FolderRulesCapabilityParams",
+    "valid": false,
+    "raw": "{\"review_profile\":1,\"fields\":[\"include_kinds\"]}"
+  },
+  {
+    "name": "bad capability version True",
+    "type": "FolderRulesCapabilityParams",
+    "valid": false,
+    "raw": "{\"review_profile\":true,\"fields\":[\"include_kinds\",\"exclude_muted\",\"exclude_read\",\"exclude_archived\"]}"
+  },
+  {
+    "name": "bad capability version 1.0",
+    "type": "FolderRulesCapabilityParams",
+    "valid": false,
+    "raw": "{\"review_profile\":1.0,\"fields\":[\"include_kinds\",\"exclude_muted\",\"exclude_read\",\"exclude_archived\"]}"
+  },
+  {
+    "name": "bad capability version 2",
+    "type": "FolderRulesCapabilityParams",
+    "valid": false,
+    "raw": "{\"review_profile\":2,\"fields\":[\"include_kinds\",\"exclude_muted\",\"exclude_read\",\"exclude_archived\"]}"
+  },
+  {
+    "name": "bad title ''",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}}"
+  },
+  {
+    "name": "bad title 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}}"
+  },
+  {
+    "name": "bad title 'a\\u202eb'",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"a\\u202eb\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}}"
+  },
+  {
+    "name": "bad title '\\ud800'",
+    "type": "EditableFolder",
+    "valid": false,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"\\ud800\",\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false},\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":4096}}"
+  },
+  {
+    "name": "escaped duplicate nested read",
+    "type": "FolderRulesReview",
+    "valid": false,
+    "raw": "{\"proof_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_id\":41,\"read_\\u0069d\":41}"
+  },
+  {
+    "name": "canonical category subset ",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset non_contacts",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"non_contacts\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset groups",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"groups\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset channels",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"channels\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts,non_contacts",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\",\"non_contacts\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts,groups",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\",\"groups\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts,channels",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts,bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset non_contacts,groups",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"non_contacts\",\"groups\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset non_contacts,channels",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"non_contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset non_contacts,bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"non_contacts\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset groups,channels",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"groups\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset groups,bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"groups\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset channels,bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"channels\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts,non_contacts,groups",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\",\"non_contacts\",\"groups\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts,non_contacts,channels",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\",\"non_contacts\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts,non_contacts,bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\",\"non_contacts\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts,groups,channels",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\",\"groups\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts,groups,bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\",\"groups\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts,channels,bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\",\"channels\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset non_contacts,groups,channels",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"non_contacts\",\"groups\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset non_contacts,groups,bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"non_contacts\",\"groups\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset non_contacts,channels,bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"non_contacts\",\"channels\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset groups,channels,bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"groups\",\"channels\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts,non_contacts,groups,channels",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\",\"non_contacts\",\"groups\",\"channels\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts,non_contacts,groups,bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\",\"non_contacts\",\"groups\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts,non_contacts,channels,bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\",\"non_contacts\",\"channels\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts,groups,channels,bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\",\"groups\",\"channels\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset non_contacts,groups,channels,bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"non_contacts\",\"groups\",\"channels\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "canonical category subset contacts,non_contacts,groups,channels,bots",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[\"contacts\",\"non_contacts\",\"groups\",\"channels\",\"bots\"],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "three exclusion bits (False, False, False)",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "three exclusion bits (False, False, True)",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[],\"exclude_muted\":false,\"exclude_read\":false,\"exclude_archived\":true}}"
+  },
+  {
+    "name": "three exclusion bits (False, True, False)",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "three exclusion bits (False, True, True)",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[],\"exclude_muted\":false,\"exclude_read\":true,\"exclude_archived\":true}}"
+  },
+  {
+    "name": "three exclusion bits (True, False, False)",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[],\"exclude_muted\":true,\"exclude_read\":false,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "three exclusion bits (True, False, True)",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[],\"exclude_muted\":true,\"exclude_read\":false,\"exclude_archived\":true}}"
+  },
+  {
+    "name": "three exclusion bits (True, True, False)",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[],\"exclude_muted\":true,\"exclude_read\":true,\"exclude_archived\":false}}"
+  },
+  {
+    "name": "three exclusion bits (True, True, True)",
+    "type": "EditableFolder",
+    "valid": true,
+    "raw": "{\"folder_id\":\"2\",\"title\":\"Synthetic folder\",\"reference_counts\":{\"included\":0,\"pinned\":1,\"excluded\":0},\"rules\":{\"include_kinds\":[],\"exclude_muted\":true,\"exclude_read\":true,\"exclude_archived\":true}}"
+  }
+]

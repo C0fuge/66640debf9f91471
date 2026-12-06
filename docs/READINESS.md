@@ -4,7 +4,34 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `0f89a5eb2482a1e22500dbc2105ffadad1576f0f`,
+Latest verified production source: `ca53dfc3fdf00fd5917711d6a991fefc5590c840`,
+merged as `f31d5112543addab17412c478671dd0da8d61894`, public
+`a325f92b110946cb0d2ba11ba7e9aaa80cfeaccb`,
+[Verify47658170073](https://github.com/C0fuge/66640debf9f91471/actions/runs/47658170073).
+Complete quick/browser and Rust evidence gates passed: UI658 / SDK698 / fake9 /
+MAX278 / Telegram4853, workspace and no-default Core, clippy and required actual
+Native SDK → MTProtoSender → Host plus genuine ProfilePhoto WebKit markers. Two
+regular mode755 ELF64 binaries verified (contact-hub130477832 bytes; ch22417328
+bytes). All1168 committed build sources, modes and inventory matched before and
+after merge; four cloud gate files matched separately.
+
+App140/nativeTelegram106/128 (22 pending), API1.14/schema16 adds ADR0075's explicit
+original-account main-list pinned-chat ordering. A complete original ordinary
+2..64 roster supplies a local full permutation draft, immutable human Review and
+explicit Apply. Fresh original preflight precedes one force-absent native request;
+only its genuine original BoolTrue acknowledgement settles success. Stable
+pending/unknown receipts, pure manual lookup and exact late unused-token cleanup
+retain original actual account/writer/transport ownership through owned drain.
+Rejected pure socket lookup/cleanup preserves its original classification/scope.
+Legacy broad setter nullable/Empty behavior remains compatible. The fresh editor
+shows observed server order; existing cached main-list sorting remains unchanged.
+Archive/custom folders/forum/Saved subdialogs, pin/unpin/force operations and MAX
+reviewed ordering are unsupported in this slice. Focused source reviews/closures,
+full coherent CI and all15 changed visible EN/RU desktop/375 scroll crops are
+accepted. Real-account/server effects remain unverified. This closes ADR0075,
+not whole-app readiness; continuous development remains active.
+
+Previously verified production source: `0f89a5eb2482a1e22500dbc2105ffadad1576f0f`,
 merged as `8e9014907c93acfaab826420af42b62638d7fd40`, public
 `11e672094bc3187a5a16d6ac2f9ebf354d7d5b3a`,
 [Verify47566767202](https://github.com/C0fuge/66640debf9f91471/actions/runs/47566767202).

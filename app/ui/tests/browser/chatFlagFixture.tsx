@@ -1,3 +1,4 @@
+import { noFolderRules } from "./noFolderRules";
 import { noPinnedOrder } from "./noPinnedOrder";
 import { noGroupCreate } from "./noGroupCreate";
 import { noPhotoUpload } from "./noPhotoUpload";
@@ -37,6 +38,7 @@ const stage: FileStage = { thread: draftThread, sessionId: "1".repeat(32), stage
 const unused = async () => { throw Error("Unexpected fixture operation"); };
 const client: CoreClient = {
   ...noPinnedOrder,
+  ...noFolderRules,
   ...noGroupCreate,
   ...noPhotoUpload,
   readGroupPhoto: async () => { throw Error("Unexpected photo read"); },

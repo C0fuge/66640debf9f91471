@@ -80,6 +80,7 @@
         "folders.manage",
         "folders.edit",
         "folders.rules",
+        "folders.rules.preview",
         "group.create",
         "group.create.preview",
         "group.join_by_link",
@@ -279,6 +280,7 @@
         "reactions.set": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/ReactionsSetParams" }] },
         "polls.create": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/PollsCreateParams" }] },
         "typing": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/TypingParams" }] },
+        "folders.rules.preview": { "type": "boolean" },
         "chat.reorder_pinned.preview": { "type": "boolean" },
         "chat.reorder_pinned": { "oneOf": [{ "type": "boolean" }, { "$ref": "pinned_order.json#/$defs/PinnedOrderCapabilityParams" }] },
         "chat.leave": { "oneOf": [{ "type": "boolean" }, { "$ref": "chat_leave.json#/$defs/ChatLeaveCapabilityParams" }] },
@@ -286,6 +288,7 @@
         "auto_delete": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/ChoicesParams" }] },
         "group.slow_mode": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/ChoicesParams" }] },
         "profile.edit": { "oneOf": [{ "type": "boolean" }, { "$ref": "profile_update.json#/$defs/ProfileUpdateCapabilityParams" }] },
+        "folders.rules": { "oneOf": [{ "type": "boolean" }, { "$ref": "folder_rules.json#/$defs/FolderRulesCapabilityParams" }] },
         "group.create": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/GroupCreateParams" }] },
         "group.permissions": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/KeysParams" }] },
         "privacy": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/KeysParams" }] }

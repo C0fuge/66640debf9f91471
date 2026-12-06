@@ -1,4 +1,4 @@
-//! Rust SDK for Contact Hub plugins (plugin API v1.14.0, `docs/plugin-api.md`).
+//! Rust SDK for Contact Hub plugins (plugin API v1.15.0, `docs/plugin-api.md`).
 //!
 //! A plugin is a child process speaking NDJSON JSON-RPC 2.0 on stdio. This crate does the
 //! protocol work so the author only writes platform code:
@@ -107,6 +107,13 @@
 //! preview syntax are checked before Empty projection. Broad unreviewed setter
 //! params and optional-null/default empty ACKs retain their meaning. These DTOs
 //! never grant original account, roster, writer, receive or settlement authority.
+
+//! API1.15 adds `folders.preview_rules` and exact reviewed `folders.set_rules`
+//! syntax before generic map/DTO projection. Original reference vector counts
+//! stay read-only; final changes never accept counts or target overrides.
+//! Exact declarations and original read/final tuple/selector correlation are
+//! enforced, while unreviewed broad FolderRules/default Empty/optional-null ACK
+//! compatibility stays frozen. These values grant no Native/Host authority.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

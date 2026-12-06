@@ -1,3 +1,4 @@
+import { folderRulesFixture } from "./folderRulesFixture";
 import { pinnedOrderFixture } from "./pinnedOrderFixture";
 import { chatLeaveFixture } from "./chatLeaveFixture";
 import { ownProfileFixture } from "./ownProfileFixture";
@@ -38,6 +39,7 @@ const listeners = new Set<(event: CoreChange) => void>();
 let subscriptionMode: "normal" | "hold" | "error" = "normal";
 const heldSubscriptions: {resolve:()=>void;reject:(cause:unknown)=>void}[] = [];
 const pinnedOrder=pinnedOrderFixture(plugin,listeners);
+const folderRules=folderRulesFixture(plugin,listeners);
 const scheduled = scheduledFixture(plugin, listeners);
 const manualFolders = manualFolderFixture(plugin,listeners);
 const groupMetadata = groupMetadataFixture(plugin,listeners);
@@ -201,7 +203,7 @@ function folderDefinitions():FolderSummary[]{
     ({folderId,title,emoticon:null,position:String(position),kind,matching,isShared});
   return [...(folderExplicit?[row("explicit",manualCachedTitle??"Literal <folder> & one",0)]:[]),...(folderDefault?[row("0","",1,"telegram","default")]:[]),
     row("dynamic","Partial <folder>",2),row("empty","Empty <folder>",3),row("generic","Generic <folder>",4,"generic"),
-    row("unsupported","Generic dynamic <folder>",5,"generic"),row("future","Future <folder>",6,"future","future",null),row("main","Contains selected chat",7,"telegram","chatlist",null)];
+    row("unsupported","Generic dynamic <folder>",5,"generic"),row("future","Future <folder>",6,"future","future",null),row("main","Contains selected chat",7,"telegram","chatlist",null),...folderRules.candidates()];
 }
 function folderRows(accountId:string):ChatSummary[]{
   return [chat(accountId),...["pinned-known","archived-known","local-only-known","excluded-known"].map((chatId,index)=>
@@ -420,6 +422,7 @@ async function topicMutation(request:CoreRequest,effect:()=>TopicSummary):Promis
   }finally{topicMutationBusy.delete(key);}
 }
 const client: CoreClient = {
+  reviewFolderRules:folderRules.read,discardFolderRules:folderRules.discard,setChatFolderRules:folderRules.apply,folderRulesStatus:folderRules.status,
   reviewPinnedOrder:pinnedOrder.read,discardPinnedOrder:pinnedOrder.discard,reorderPinnedChats:pinnedOrder.apply,pinnedOrderStatus:pinnedOrder.status,
   ...historyClear.methods,
   ...groupMetadata.methods,
@@ -1255,6 +1258,8 @@ Object.assign(window, { actionFixture: {
   ...leaving.controls,
   chatLeaveTarget(enabled:boolean){if(enabled&&!leaveTargetEnabled){leaveOriginalScope=chatScopes.get("Alpha");leaveOriginalForum=forums.has("Alpha");chatScopes.set("Alpha",{kind:"group",topicId:null});forums.delete("Alpha");}else if(!enabled&&leaveTargetEnabled){if(leaveOriginalScope)chatScopes.set("Alpha",leaveOriginalScope);else chatScopes.delete("Alpha");if(leaveOriginalForum)forums.add("Alpha");}leaveTargetEnabled=enabled;publish("Alpha");},
   pinnedOrderIsolationReads:()=>({inventory:pinnedIsolationInventoryReads,chats:pinnedIsolationChatReads}),
+  folderRulesEnabled(value:boolean){manualCachedTitle=null;foldersEnabled=value;folderDefault=true;folderExplicit=true;++folderRevision;folderContexts.clear();folderRules.enable(value);publishFolders("Alpha");publishFolders("Beta");},
+  folderRulesCalls:folderRules.calls,nextFolderRules:folderRules.next,releaseFolderRules:folderRules.release,folderRulesLateNotice:folderRules.late,invalidateFolderRules:folderRules.invalidate,
   pinnedOrderEnabled:pinnedOrder.enable,pinnedOrderCalls:pinnedOrder.calls,nextPinnedOrder:pinnedOrder.next,releasePinnedOrder:pinnedOrder.release,pinnedOrderLateNotice:pinnedOrder.late,invalidatePinnedOrder:pinnedOrder.invalidate,
   ownProfileEnabled(enabled:boolean){ownProfileEnabled=enabled;ownProfile.enable(enabled);},
   ownProfileCalls:ownProfile.calls,ownProfileDiscarded:ownProfile.discarded,ownProfileHeld:ownProfile.held,nextOwnProfile:ownProfile.next,releaseOwnProfile:ownProfile.release,invalidateOwnProfile:ownProfile.invalidate,

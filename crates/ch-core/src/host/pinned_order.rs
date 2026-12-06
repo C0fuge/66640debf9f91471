@@ -650,7 +650,7 @@ pub(super) fn publish(supervisor: &Supervisor, conn: &Arc<Conn>, call: Call) {
             || Support::capture(supervisor, conn).as_ref() != Some(&origin.support)
             || conn.leaves().len()
                 + conn.own_profiles().len()
-                + conn.pinned_orders().len()
+                + conn.pinned_orders().len() + conn.folder_rule_jobs().len()
                 + conn.profile_photos().len()
                 + conn.clears().len()
                 + conn.joins().len()

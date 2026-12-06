@@ -146,6 +146,8 @@ def admit(plugin, account, started):
 
 
 def handler_admission(plugin, account, method):
+    from . import folder_rules
+    folder_rules.handler_admission(plugin, account, method)
     from . import pinned_order
     pinned_order.handler_admission(plugin, account, method)
     if plugin is None or type(getattr(plugin,"accounts",None)) is not dict:return None

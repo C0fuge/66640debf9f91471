@@ -28,7 +28,7 @@ impl Contexts {
     }
 }
 #[derive(Clone)]
-struct Remote {owner:AccountStorageObservation,run:CancellationToken,caps:Arc<Capabilities>,me:Option<String>}
+struct Remote {owner:AccountStorageObservation,run:CancellationToken,caps:Arc<Capabilities>,me:Option<String>,scope:Option<Arc<folder_management::Scope>>}
 impl Remote {
     fn capture(service:&Service,context:&Context)->Result<Self> {
         let owner=context.owner.clone();let plugin=&owner.owner().plugin_id;let account=&owner.owner().account_id;
@@ -36,9 +36,10 @@ impl Remote {
         let caps=service.core.host().plugin_state(plugin).and_then(|state|state.capabilities().cloned()).ok_or(Failure::Unavailable)?;
         let run=service.core.host().running_account_token(plugin,account).ok_or(Failure::Unavailable)?;
         let me=info.me.map(|me|me.id).filter(|id|is_valid_id(id)).ok_or(Failure::Unavailable)?;
-        let value=Self {owner,run,caps,me:Some(me)};value.check(service)?;Ok(value)
+        let value=Self {owner,run,caps,me:Some(me),scope:None};value.check(service)?;Ok(value)
     }
     fn check(&self,service:&Service)->Result<()> {
+        if self.scope.as_ref().is_some_and(|scope|!scope.live()) {return Err(Failure::Conflict);}
         cached_live(service,&self.owner)?;if self.run.is_cancelled() {return Err(Failure::Unavailable);}
         if !self.caps.has("folders")||!self.caps.has("folders.matching") {return Err(Failure::Unsupported);}
         let owner=self.owner.owner();let info=service.core.host().account(&owner.plugin_id,&owner.account_id).ok_or(Failure::Unavailable)?;
@@ -137,7 +138,10 @@ enum Intent {List {account:String},Chats {account:String,folder:String,token:Str
 pub(super) struct FolderJob {intent:Intent,deadline:tokio::time::Instant,guard:Option<Arc<folder_management::Guard>>}
 impl FolderJob {
     pub(super) fn admit(mut self,service:&Service)->Result<Self> {
-        if let Intent::Refresh {remote,..}=&self.intent {self.guard=Some(folder_management::admit_refresh(service,&remote.owner.owner().account_id)?);}
+        if let Intent::Refresh {remote,..}=&mut self.intent {
+            let guard=folder_management::admit_refresh(service,&remote.owner.owner().account_id)?;
+            remote.scope=Some(guard.scope());self.guard=Some(guard);
+        }
         Ok(self)
     }
 }
@@ -149,7 +153,8 @@ impl Service {
         if !is_valid_id(&account)||!is_valid_id(&folder)||token.is_empty()||token.len()>4096||query.len()>4096 {return Err(Failure::Invalid);}
         self.admit(Job::Folders(Box::new(FolderJob {intent:Intent::Chats {account,folder,token,query},deadline:tokio::time::Instant::now()+DEADLINE,guard:None}))).await
     }
-    pub(crate) async fn refresh_chat_folders(self:&Arc<Self>,account:String,token:String)->Result<Value> {
+    pub(crate) async fn refresh_chat_folders(self:&Arc<Self>,account:String,token:String,admission:&crate::RequestAdmission)->Result<Value> {
+        self.admit_folder_rules_sibling(&account,admission);
         if !is_valid_id(&account)||token.is_empty()||token.len()>4096 {return Err(Failure::Invalid);}
         let context=lock(&self.folder_contexts).resolve(&account,&token)?;let remote=Remote::capture(self,&context)?;
         self.admit(Job::Folders(Box::new(FolderJob {intent:Intent::Refresh {context:Box::new(context),remote:Box::new(remote)},deadline:tokio::time::Instant::now()+DEADLINE,guard:None}))).await

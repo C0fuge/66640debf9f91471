@@ -182,6 +182,7 @@ impl HostHandle {
             .invalidate(plugin, Some(account));
     }
     pub(super) fn invalidate_pinned_order_siblings(&self, plugin: &str, account: &str) {
+        self.invalidate_folder_rules_authority(plugin, account);
         self.0
             .registry
             .clear_admissions

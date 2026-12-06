@@ -1,4 +1,4 @@
-//! Types generated once from `schemas/capabilities.json` (API v1.14.0). The schemas are the contract; the
+//! Types generated once from `schemas/capabilities.json` (API v1.15.0). The schemas are the contract; the
 //! tests in `tests/` keep these types in step with them. `str_enum!` enums keep unknown values
 //! as `Unknown(String)` (spec §18).
 #![allow(clippy::struct_excessive_bools, missing_docs, unused_imports)]
@@ -186,6 +186,7 @@ str_enum! {
         FoldersManage = "folders.manage",
         FoldersEdit = "folders.edit",
         FoldersRules = "folders.rules",
+        FoldersRulesPreview = "folders.rules.preview",
         GroupCreate = "group.create",
         GroupCreatePreview = "group.create.preview",
         GroupJoinByLink = "group.join_by_link",
@@ -255,6 +256,7 @@ pub const PARAMETERISED: &[(&str, &str)] = &[
     ("auto_delete", "ChoicesParams"),
     ("group.slow_mode", "ChoicesParams"),
     ("profile.edit", "ProfileUpdateCapabilityParams"),
+    ("folders.rules", "FolderRulesCapabilityParams"),
     ("group.create", "GroupCreateParams"),
     ("group.permissions", "KeysParams"),
     ("privacy", "KeysParams"),

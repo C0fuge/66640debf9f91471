@@ -184,6 +184,8 @@ impl PluginBuilder {
         F: Fn(Call<P>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<R, PluginError>> + Send + 'static,
     {
+        let folder_final = name == "folders.set_rules";
+        let folder_preview = name == "folders.preview_rules";
         let pinned_final = name == "chats.reorder_pinned";
         let pinned_preview = name == "chats.preview_pinned_order";
         let leave_final = name == "chats.leave";
@@ -206,6 +208,17 @@ impl PluginBuilder {
                 if leave_review.is_some() && let Err(e) = ch_protocol::chat_leave::decode_profile_params(&call.params.to_string()) {
                     return Box::pin(std::future::ready(Err(params_error(&e))));
                 }
+                let folder_review = if folder_final {call.params.get("review").cloned()} else {None};
+                let original_folder_id = call.params.get("folder_id").and_then(Value::as_str).map(str::to_owned);
+                if folder_preview || folder_review.is_some() {
+                    let raw = call.params.to_string();
+                    let valid = if folder_preview {ch_protocol::folder_rules::decode_read_params(&raw).map(|_|())}
+                        else {ch_protocol::folder_rules::decode_profile_params(&raw).map(|_|())};
+                    if let Err(e) = valid {return Box::pin(std::future::ready(Err(params_error(&e))));}
+                    if !matches!(&call.id, RequestId::Number(n) if *n > 0) {
+                        return Box::pin(std::future::ready(Err(error::invalid_params("id", "positive original folder rules RPC ID required"))));
+                    }
+                }
                 let pinned_review = if pinned_final {call.params.get("review").cloned()} else {None};
                 if pinned_preview || pinned_review.is_some() {
                     let raw = call.params.to_string();
@@ -223,7 +236,22 @@ impl PluginBuilder {
                         let fut = f(call);
                         Box::pin(async move {
                             let result = fut.await?;
-                            if pinned_preview || pinned_final {
+                            if folder_preview || folder_final {
+                                let raw=serde_json::to_string(&result).map_err(|_|error::internal("invalid folder rules result"))?;
+                                if raw=="null" && folder_review.is_none() && !folder_preview {return result_object(result);}
+                                if folder_preview {
+                                    let value=ch_protocol::folder_rules::decode_preview_result(&raw).map_err(|_|error::internal("invalid original editable folder"))?;
+                                    if value.can_edit && (!matches!(original_read_id,RequestId::Number(n) if Some(n)==value.read_id)
+                                        || value.folder.as_ref().map(|f|f.folder_id.as_str()) != original_folder_id.as_deref()) {
+                                        return Err(error::internal("original folder rules read selector mismatch"));
+                                    }
+                                } else if let Some(review)=folder_review {
+                                    let value=ch_protocol::folder_rules::decode_profile_result(&raw).map_err(|_|error::internal("invalid reviewed folder rules ACK"))?;
+                                    let ack=value.folder_rules;
+                                    if serde_json::json!({"proof_id":ack.proof_id,"read_id":ack.read_id})!=review {return Err(error::internal("original folder rules tuple mismatch"));}
+                                } else {ch_protocol::folder_rules::validate_optional_result(&raw).map_err(|_|error::internal("invalid optional folder rules ACK"))?;}
+                                serde_json::from_str(&raw).map_err(|_|error::internal("invalid folder rules result"))
+                            } else if pinned_preview || pinned_final {
                                 let raw=serde_json::to_string(&result).map_err(|_|error::internal("invalid pinned order result"))?;
                                 if raw=="null" && pinned_review.is_none() && !pinned_preview {return result_object(result);}
                                 if pinned_preview {
@@ -594,6 +622,10 @@ impl Ctx {
         initialized: &mut bool,
         done: &mut Option<oneshot::Sender<()>>,
     ) {
+        if let Err(failure) = crate::transport::check_folder_rules_frame(frame) {
+            self.reply(failure.id, Err(failure.error));
+            return;
+        }
         if let Err(failure) = crate::transport::check_pinned_order_frame(frame) {
             self.reply(failure.id, Err(failure.error));
             return;
@@ -912,6 +944,13 @@ impl Ctx {
     fn call(self: &Arc<Self>, id: RequestId, method: String, params: Value) {
         let shared = self.shared();
         let info = ch_protocol::method(&method);
+        if method == "folders.preview_rules" || (method == "folders.set_rules" && params.get("review").is_some()) {
+            let methods:Vec<&str> = self.def.handlers.keys().map(String::as_str).collect();
+            let core_api=shared.init.get().map(|p|p.api_version.as_str()).unwrap_or("");
+            if !ch_protocol::folder_rules::declarations_supported(core_api, API_VERSION, &shared.caps, &methods) {
+                return self.reply(Some(id), Err(error::not_supported("folders.rules.preview")));
+            }
+        }
         if let Some(i) = info {
             if i.direction == CallDirection::PluginToCore {
                 return self.reply(Some(id), Err(method_not_found(&method)));
@@ -1781,6 +1820,95 @@ mod pinned_order_wire_tests {
                 let raw=serde_json::value::RawValue::from_string(body.clone()).unwrap();async move {Ok(raw)}
             });
             assert_eq!(builder.handlers["chats.preview_pinned_order"](call("chats.preview_pinned_order",json!({"account_id":"synthetic","folder_id":null}),41)).await.is_ok(),valid);
+        }
+    }
+}
+
+#[cfg(test)]
+mod folder_rules_wire_tests {
+    use super::*;
+    use crate::transport::Out;
+    use serde_json::json;
+    fn params()->Value {json!({"account_id":"synthetic","folder_id":"2","rules":{"exclude_read":false},"review":{"proof_id":"a".repeat(64),"read_id":41}})}
+    fn call(method:&str,params:Value,id:i64)->Call<Value> {
+        let (tx,_rx)=mpsc::unbounded_channel();
+        let host=Host(Arc::new(Shared::new(tx,Default::default())));
+        Call {params,id:RequestId::Number(id),method:method.into(),host,account:None,token:CancellationToken::new(),reset:Arc::new(Notify::new())}
+    }
+    fn caps()->Capabilities {
+        let mut caps=Capabilities::new();for key in ["folders","folders.matching","folders.rules.preview"] {caps.enable(key);}
+        caps.enable_with("folders.rules",&json!({"review_profile":1,"fields":ch_protocol::folder_rules::FIELDS}));caps
+    }
+    async fn frame(rx:&mut mpsc::UnboundedReceiver<Out>)->Value {
+        match rx.recv().await.unwrap() {Out::Frame(bytes)=>serde_json::from_slice(&bytes).unwrap(),Out::Close(_)=>panic!("unexpected close")}
+    }
+    #[tokio::test]
+    async fn actual_frame_path_checks_every_original_ancestor_before_map_collapse() {
+        let (tx,mut rx)=mpsc::unbounded_channel();let def=Arc::new(PluginBuilder::new());
+        let ctx=Arc::new(Ctx {host:Host(Arc::new(Shared::new(tx,def.caps.clone()))),def,tasks:Tasks::default()});
+        let mut initialized=true;let mut done=None;
+        let raw=json!({"jsonrpc":"2.0","id":42,"method":"folders.set_rules","params":params()}).to_string();
+        for bad in [raw.replace("\"params\":","\"params\":{},\"params\":"),raw.replace("\"method\":","\"method\":\"ping\",\"method\":"),raw.replace("\"review\":","\"review\":null,\"review\":"),raw.replace("\"read_id\":41","\"read_id\":4.1e1"),raw.replace("\"id\":42","\"id\":true"),raw.replace("\"read_id\":41","\"read_id\":41,\"read_\\u0069d\":41")] {
+            assert_ne!(bad,raw);ctx.handle_frame(bad.as_bytes(),&mut initialized,&mut done);
+            assert_eq!(frame(&mut rx).await["error"]["data"]["code"],"INVALID_PARAMS");
+        }
+        let read=json!({"jsonrpc":"2.0","id":41,"method":"folders.preview_rules","params":{"account_id":"synthetic","folder_id":"2"}}).to_string();
+        for bad in [read.replace("\"params\":","\"params\":{},\"params\":"),read.replace("\"folder_id\":\"2\"","\"folder_id\":null"),read.replace("\"id\":41","\"id\":9223372036854775808")] {
+            assert_ne!(bad,read);ctx.handle_frame(bad.as_bytes(),&mut initialized,&mut done);
+            assert_eq!(frame(&mut rx).await["error"]["data"]["code"],"INVALID_PARAMS");
+        }
+        assert!(crate::transport::check_folder_rules_frame(br#"{"jsonrpc":"2.0","id":"legacy","method":"folders.set_rules","params":{"account_id":"a","folder_id":"local:old","rules":{"future":1,"future":2}}}"#).is_ok());
+    }
+    #[tokio::test]
+    async fn actual_registered_final_handler_checks_ack_before_empty_and_preserves_no_review_defaults() {
+        let ack=json!({"folder_rules":{"version":1,"proof_id":"a".repeat(64),"read_id":41}}).to_string();
+        for (index,body) in [ack.clone(),"{}".into(),"null".into(),r#"{"folder_rules":null}"#.into(),ack.replace("\"read_id\":41","\"read_id\":42"),ack.replace("\"folder_rules\":","\"folder_rules\":null,\"folder_rules\":"),ack.replace("\"read_id\":41","\"read_id\":41,\"read_\\u0069d\":41")].into_iter().enumerate() {
+            let builder=PluginBuilder::new().method("folders.set_rules",move|_:Call<Value>|{let raw=serde_json::value::RawValue::from_string(body.clone()).unwrap();async move {Ok(raw)}});
+            assert_eq!(builder.handlers["folders.set_rules"](call("folders.set_rules",params(),42)).await.is_ok(),index==0,"reviewed ACK case {index}");
+        }
+        let legacy=json!({"account_id":"synthetic","folder_id":"local:old","rules":{"include_kinds":null,"exclude_chat_ids":null,"pinned_chat_ids":null,"future":true},"future":true});
+        let typed=PluginBuilder::new().method("folders.set_rules",|_:Call<ch_protocol::methods::FoldersSetRulesParams>|async{Ok(ch_protocol::methods::FoldersSetRulesResult::default())});
+        assert_eq!(typed.handlers["folders.set_rules"](call("folders.set_rules",legacy.clone(),42)).await.unwrap(),json!({}));
+        for (body,expected) in [("null",Some(json!({}))),("{}",Some(json!({}))),(r#"{"folder_rules":null}"#,Some(json!({"folder_rules":null}))),(r#"{"folder_rules":{}}"#,None),(r#"{"folder_rules":null,"folder_\u0072ules":null}"#,None)] {
+            let raw=PluginBuilder::new().method("folders.set_rules",move|_:Call<Value>|{let raw=serde_json::value::RawValue::from_string(body.into()).unwrap();async move {Ok(raw)}});
+            let result=raw.handlers["folders.set_rules"](call("folders.set_rules",legacy.clone(),42)).await;
+            if let Some(expected)=expected {assert_eq!(result.unwrap(),expected);} else {assert!(result.is_err());}
+        }
+        let bare=PluginBuilder::new().method("folders.set_rules",|_:Call<Value>|async{Ok(ch_protocol::methods::FoldersSetRulesResult::default())});
+        assert!(bare.handlers["folders.set_rules"](call("folders.set_rules",params(),42)).await.is_err());
+    }
+    #[tokio::test]
+    async fn actual_preview_handler_checks_counts_nulls_selector_and_original_read_id() {
+        let off=json!({"version":1,"can_edit":false,"folder":null,"proof_id":null,"read_id":null});
+        let on=json!({"version":1,"can_edit":true,"folder":{"folder_id":"2","title":"Synthetic folder","rules":{"include_kinds":["contacts","channels"],"exclude_muted":false,"exclude_read":true,"exclude_archived":false},"reference_counts":{"included":0,"pinned":1,"excluded":4096}},"proof_id":"a".repeat(64),"read_id":41});
+        let mut missing=off.clone();missing.as_object_mut().unwrap().remove("folder");
+        let mut wrong_id=on.clone();wrong_id["read_id"]=json!(42);
+        let mut wrong_folder=on.clone();wrong_folder["folder"]["folder_id"]=json!("3");
+        let mut no_counts=on.clone();no_counts["folder"].as_object_mut().unwrap().remove("reference_counts");
+        let mut false_folder=off.clone();false_folder["folder"]=on["folder"].clone();
+        let mut bool_count=on.clone();bool_count["folder"]["reference_counts"]["included"]=json!(true);
+        for (body,valid) in [(off.to_string(),true),(on.to_string(),true),(missing.to_string(),false),(wrong_id.to_string(),false),(wrong_folder.to_string(),false),(no_counts.to_string(),false),(false_folder.to_string(),false),(bool_count.to_string(),false),(on.to_string().replace("\"reference_counts\":","\"reference_counts\":null,\"reference_counts\":"),false)] {
+            let builder=PluginBuilder::new().method("folders.preview_rules",move|_:Call<ch_protocol::methods::FoldersPreviewRulesParams>|{let raw=serde_json::value::RawValue::from_string(body.clone()).unwrap();async move {Ok(raw)}});
+            assert_eq!(builder.handlers["folders.preview_rules"](call("folders.preview_rules",json!({"account_id":"synthetic","folder_id":"2"}),41)).await.is_ok(),valid);
+        }
+    }
+    #[tokio::test]
+    async fn actual_dispatch_requires_original_version_exact_caps_and_both_handlers() {
+        for (api,capabilities,with_final,valid_support) in [
+            ("1.15.0",caps(),true,true),("1.14.0",caps(),true,false),("01.15.0",caps(),true,false),
+            ("1.15.0",Capabilities::new(),true,false),("1.15.0",caps(),false,false),
+        ] {
+            let (tx,mut rx)=mpsc::unbounded_channel();
+            let mut def=PluginBuilder::new().method("folders.preview_rules",|_:Call<Value>|async{Ok(json!({"version":1,"can_edit":false,"folder":null,"proof_id":null,"read_id":null}))});
+            if with_final {def=def.method("folders.set_rules",|_:Call<Value>|async{Ok(json!({}))});}
+            def.caps=capabilities;
+            let def=Arc::new(def);let host=Host(Arc::new(Shared::new(tx,def.caps.clone())));
+            let ctx=Arc::new(Ctx {def,host,tasks:Tasks::default()});
+            ctx.initialize(json!({"api_version":api,"core_version":"synthetic","plugin_dir":"/synthetic/missing","locale":"en-US","log_level":"error"})).unwrap();
+            // No account exists: supported syntax reaches the original account gate;
+            // unavailable/older declarations refuse before any handler can run.
+            ctx.call(RequestId::Number(41),"folders.preview_rules".into(),json!({"account_id":"synthetic","folder_id":"2"}));
+            assert_eq!(frame(&mut rx).await["error"]["data"]["code"],if valid_support {"UNKNOWN_ACCOUNT"} else {"NOT_SUPPORTED"});
         }
     }
 }

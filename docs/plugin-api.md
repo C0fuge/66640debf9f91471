@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.14.0
+# Contact Hub plugin API, version 1.15.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -143,6 +143,16 @@ scalar correlation in `schemas/pinned_order.json`, `ch_protocol::pinned_order`
 and Python `pinned_order` grant no authority. The verified baseline remains
 App136/native104 of127, API1.13/schema16 until implementation, focused reviews
 and coherent cloud verification complete. See [ADR0075](adr/0075-original-pinned-order.md).
+
+Version 1.15.0 adds read-only `folders.preview_rules` and an optional reviewed
+subset of the frozen broad `folders.set_rules`. Registry arithmetic is
+**129 plugin + 3 host = 132 contracts**. The closed syntax in
+`schemas/folder_rules.json`, `ch_protocol::folder_rules` and Python `folder_rules`
+grants no original authority. This typed source foundation activates no
+Native/Host/App/UI feature and promotes no verified count: the verified baseline
+remains App140/native106 of128, API1.14/database-schema16. App144/native108 of129,
+API1.15/schema16 is candidate arithmetic only. See
+[ADR0076](adr/0076-original-folder-rules.md).
 
 ## 1. Model and vocabulary
 
@@ -296,7 +306,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.14.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.15.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -1525,6 +1535,68 @@ result: `{}`.
 **`folders.set_rules`** (`folders.rules`) — params: `account_id`, `folder_id`,
 `rules: FolderRules`. result: `{}`. errors: `FORBIDDEN` for a shared folder.
 
+**`folders.preview_rules`** (`folders.rules.preview`, API1.15) — read-only,
+timeout60s, progress=false. Exact params `{account_id,folder_id}` select an existing
+ordinary Telegram custom folder. `folder_id` is a canonical decimal string for
+signed int32>=2 (maximum2147483647), never a numeric value, alias, leading-zero,
+Inbox/Archive/All or omitted/null selector. Syntax selects; it grants no authority.
+
+The closed result has all five fields required:
+`{version:1,can_edit,folder,proof_id,read_id}`. `can_edit:false` requires the other
+three values literally null, with no rules/count/cache claim. A supported result
+requires full non-null
+`folder:{folder_id,title,rules,reference_counts}`, a64-lowercase-hex proof and the
+original positive signed64 read request ID. Returned folder/read IDs match the
+original request. Missing targets are NotFound, not fabricated unsupported empties.
+`title` is nonblank safe literal Unicode<=4KiB UTF-8. All nested fields are required
+and closed. `reference_counts:{included,pinned,excluded}` contains strict
+integers0..4096 for the exact original include_peers/pinned_peers/exclude_peers
+vector sizes. These read-only original facts are sealed with the proof; they are
+not dynamic membership totals, cached counts or renderer-submitted overrides.
+
+`EditableRules` has exactly `include_kinds`, `exclude_muted`, `exclude_read`,
+`exclude_archived`. The category array is a unique canonical subset in order
+contacts, non_contacts, groups, channels, bots. `channels` is the frozen DTO name
+for native broadcasts. The three exclusions require literal booleans. Empty
+categories are supported only with original explicit included/pinned references;
+excluded-only references do not rescue an empty include expression. The all-five,
+only-exclude_archived expression with all three counts0 is unsupported; an
+original explicit exclusion prevents that main-list equivalence. Native/Host
+independently establish original facts and compare the complete native definition.
+
+Reviewed support requires original negotiated initialize/plugin API major1/minor>=15,
+`folders`+`folders.matching`, literal `folders.rules.preview:true`, exact closed
+`folders.rules:{review_profile:1,fields:["include_kinds","exclude_muted","exclude_read","exclude_archived"]}`,
+and both original registered methods. Actual SDK paths enforce this profile;
+older/incomplete declarations never select a permissive generic fallback for a
+reviewed call. Generic boolean/object capability semantics elsewhere stay frozen.
+
+The reviewed setter's raw params are exactly
+`{account_id,folder_id,rules:RuleChanges,review:{proof_id,read_id}}`. `RuleChanges`
+has1..4 supplied keys from the four editable fields, with no null/default insertion
+or explicit peer/pin arrays. Each supplied field must differ from the sealed
+original; unmentioned fields preserve it. Native/Host compare the original and
+proposed full expression independently. The final accepts no reference counts,
+target override, native definition or cached roster. Its result is exactly
+`{folder_rules:{version:1,proof_id,read_id}}`, matching the original consumed review
+tuple and final request. Missing, null or bare `{}` cannot acknowledge a reviewed
+final. Original duplicates, including escaped aliases and duplicate method/params
+ancestors, fail before Value/dictionary/DTO collapse. Required nullable preview
+fields survive Rust serde and Python typed wrappers/repeated encoding.
+
+Without a review, open FolderRules/params, omitted/default/nullable legacy members,
+optional peer arrays, default Empty, absent ACK and optional-null ACK behavior
+remain frozen. A present non-null optional `folder_rules` extension must validate
+before generic projection, including original duplicate protection. New serializable
+DTOs and declaration helpers provide syntax/scalar correlation only. Original
+identity, complete native snapshot/preservation, admission, proof consumption,
+publication and received ACK/work ownership remain Native/Host responsibilities.
+Preview/final bodies<=128KiB and framed JSON<=132KiB; original whitespace/escapes
+count. After possible mutation publication every false/error/loss/malformed result,
+including genuine RPC errors, remains unknown/retry_safe:false; genuine received
+errors may drain owned work but confer no ACK or no-effect certificate. There is
+no new error detail, status, refusal extension or error-class allowlist.
+
 ### 11.17 Groups
 
 **`group.create`** (`group.create`) — params: `account_id`, `title`, `user_ids:
@@ -2289,7 +2361,8 @@ conformance suite calls each one.
 | `folders.matching` | typed Folder representation | Added in 1.3; paired with folders, not mutation authority (§9.5). |
 | `folders.manage` | `folders.create`, `folders.rename`, `folders.delete` | |
 | `folders.edit` | `folders.set_chats` | |
-| `folders.rules` | `folders.set_rules` | |
+| `folders.rules` | `folders.set_rules` | Optional exact reviewed profile (§11.16). |
+| `folders.rules.preview` | `folders.preview_rules` | Literal boolean; read-only original folder rules. |
 | `group.create` | `group.create` | `{kinds: [group]}` |
 | `group.join_by_link.preview` | `group.preview_join_by_link` | Literal boolean; API1.10 pure invite preview (§11.17). |
 | `group.create.preview` | `group.preview_create` | Boolean; API1.9, pure creation intent preview (§11.17). |

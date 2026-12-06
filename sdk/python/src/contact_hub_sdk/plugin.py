@@ -417,6 +417,7 @@ class Plugin:
         self.settings_schema: dict[str, Any] = {}
         self.init_params: T.InitializeParams | None = None
         self.core_api_version: tuple[int, int, int] | None = None
+        self._folder_rules_core_api: str | None = None
         self._conn: Connection | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._initialized = False
@@ -527,12 +528,19 @@ class Plugin:
 
     @staticmethod
     def _enabled(caps: dict[str, Any], key: str) -> bool:
-        if key in {"group.create.preview", "group.join_by_link.preview", "chat.reorder_pinned.preview"}:
+        if key in {"group.create.preview", "group.join_by_link.preview", "chat.reorder_pinned.preview", "folders.rules.preview"}:
             return caps.get(key) is True
         if key == "group.photo.upload":
             from .capability_policy import group_photo_upload_supported
             return group_photo_upload_supported(caps)
         value = caps.get(key)
+        if key == "folders.rules" and getattr(type(value), "__wire_folder_rules__", False):
+            from .folder_rules import _result_value, validate_wire
+            try:
+                validate_wire("FolderRulesCapabilityParams", _result_value(value))
+                return True
+            except (DecodeError, ValueError, TypeError):
+                return False
         return value is True or isinstance(value, dict)
 
     def _check_handlers(self) -> None:
@@ -586,6 +594,14 @@ class Plugin:
             caps = self.get_capabilities()
             if info.capability != "required" and not self._enabled(caps, info.capability):
                 raise NotSupported(f"{m} needs capability {info.capability}", capability=info.capability)
+            if m == "folders.preview_rules" or m == "folders.set_rules" and "review" in ctx.raw_params:
+                from .folder_rules import declarations_supported, validate_wire
+                from .group_join import _wire_id
+                core_api = self._folder_rules_core_api
+                if not declarations_supported(core_api, self.api_version, caps, self._handlers):
+                    raise NotSupported("original folder rules profile unavailable", capability="folders.rules.preview")
+                validate_wire("FolderRulesReadParams" if m == "folders.preview_rules" else "FolderRulesProfileParams", ctx.raw_params)
+                _wire_id(ctx.id)
             params = self._decode(info.params, ctx.raw_params)
             if m == "account.stop":
                 return await self._account_stop(ctx, params.account_id)
@@ -602,6 +618,9 @@ class Plugin:
 
     async def _call(self, fn: Callable[..., Any], account: Account | None, params: Any,
                     result_type: type | None = None) -> dict[str, Any]:
+        from .folder_rules import capture_call
+        original_ctx = current_request()
+        folder_call = capture_call(original_ctx.method, original_ctx.id, original_ctx.raw_params) if original_ctx is not None else None
         if inspect.iscoroutinefunction(fn):
             res = await fn(account, params)
         else:
@@ -614,6 +633,9 @@ class Plugin:
             res = normalize_result(res, profile=ctx.method == "chats.clear_history" and "review" in ctx.raw_params,
                                    final=ctx.method == "chats.clear_history",
                                    read_id=ctx.id if ctx.method == "chats.get" else None)
+        if folder_call is not None:
+            from .folder_rules import normalize_result
+            res = normalize_result(res, **folder_call)
         if ctx is not None and ctx.method in {"chats.preview_pinned_order", "chats.reorder_pinned"}:
             from .pinned_order import normalize_result
             res = normalize_result(res, preview=ctx.method == "chats.preview_pinned_order",
@@ -676,6 +698,7 @@ class Plugin:
             log.warning("core speaks API %s, this plugin implements %s", p.api_version, self.api_version)
         self.init_params = p
         self.core_api_version = core
+        self._folder_rules_core_api = p.api_version
         logging.getLogger().setLevel(_LOG_LEVELS.get(p.log_level, logging.INFO))
         self._load_manifest(Path(p.plugin_dir))
         self._check_vendor_names()

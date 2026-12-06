@@ -1,3 +1,4 @@
+import { observeFolderRulesAdmissions } from "../../core/folderRules";
 import type { AccountSummary,CoreClient,FolderManagementView,PluginSummary } from "../../core";
 import { isObject } from "../../core/adapters/client";
 import { outcomeUnknown } from "../thread/actions";
@@ -81,6 +82,9 @@ export function manualFolderSession(client:CoreClient,accountId:string,access:()
   const mutations=folderMutationLedger(client,accountId),work=folderWork(client),listeners=new Set<()=>void>();
   let view:FolderManagementView|null=null,stale=true,readBusy=false,notice="",epoch=0,lifecycle=0,disposed=true,expires=0;
   let expiry:ReturnType<typeof setTimeout>|undefined;
+  let ownRuleNotices=0,admitting:string|null=null,stopRules=()=>{};
+  const ruleNotices=typeof client.reviewFolderRules==="function";
+  function call<T>(method:string,action:()=>Promise<T>){if(ruleNotices){if(ownRuleNotices>=64)throw {code:"conflict"};++ownRuleNotices;}admitting=method;try{return action();}finally{admitting=null;}}
   const changed=()=>listeners.forEach(listener=>listener());
   const invalidate=()=>{++epoch;stale=true;clearTimeout(expiry);changed();};
   let stopNative=()=>{},stopWork=()=>{};
@@ -89,16 +93,18 @@ export function manualFolderSession(client:CoreClient,accountId:string,access:()
   function blocked(action:FolderAction){const receipt=mutations.receipts.get(targetKey(action));return receipt?.phase==="pending"||receipt?.phase==="unknown";}
   function eligible(action:FolderAction){return ready()&&!stale&&Date.now()<expires&&!busy()&&!blocked(action)&&mutations.canRecord(targetKey(action))&&permittedFolderAction(view,action,access());}
   return {activate(){if(!disposed)return;disposed=false;++lifecycle;invalidate();
+      if(ruleNotices)stopRules=observeFolderRulesAdmissions(client.reviewFolderRules,(id,method)=>{if((id===null||id===accountId)&&method!==admitting)invalidate();});
       stopNative=watchNativeFolderView(client,accountId,invalidate);stopWork=work.subscribe(id=>{if(id===accountId)changed();});mutations.listeners.add(changed);},
     subscribe(listener:()=>void){listeners.add(listener);return()=>{listeners.delete(listener);};},
     snapshot:()=>({view,stale:stale||Date.now()>=expires,busy:busy(),readBusy,notice,capacityBlocked:mutations.capacityBlocked(),receipts:[...mutations.receipts.values()]}),
-    invalidate(lostIdentity=false){if(lostIdentity)++lifecycle;invalidate();},
+    invalidate(lostIdentity=false){if(lostIdentity){++lifecycle;ownRuleNotices=0;}invalidate();},
+    folderRulesNotice(){if(ownRuleNotices>0){--ownRuleNotices;return;}invalidate();},
     eligible,
     async read(query:string){
       if(!ready()||busy()||!folderQuery(query))return;
       invalidateNativeFolderView(client,accountId);const original=++epoch,identity=lifecycle;readBusy=true;notice="";expires=Date.now()+60_000;changed();
       const current=()=>ready()&&original===epoch&&identity===lifecycle;
-      try{const result=await work.run(accountId,"refresh",current,()=>client.readFolderManagement({accountId,query}));
+      try{const result=await work.run(accountId,"refresh",current,()=>call("readFolderManagement",()=>client.readFolderManagement({accountId,query})));
         if(result===null||!current())return;if(!validFolderManagement(result,accountId,query))throw {code:"internal"};
         view=structuredClone(result);stale=false;expiry=setTimeout(invalidate,Math.max(0,expires-Date.now()));notice=result.context===null?"Manual folder context unavailable. Read again before editing.":"";
       }catch(cause){if(current())notice=failureText(cause);}finally{readBusy=false;changed();}
@@ -110,16 +116,17 @@ export function manualFolderSession(client:CoreClient,accountId:string,access:()
       const receipt:FolderReceipt={kind:action.kind,target:action.kind==="create"?null:action.folderId,title:action.kind==="create"?action.title:folder!.title,phase:"pending",notice:""};
       if(!mutations.record(targetKey(action),receipt))return;invalidateNativeFolderView(client,accountId);mutations.changed();
       const current=()=>!disposed&&identity===lifecycle&&access().read;
-      try{const result=await work.run(accountId,"refresh",()=>true,async()=>({value:submitted.kind==="create"?await client.createChatFolder({accountId,context,title:submitted.title,chatChoiceIds:submitted.chatChoiceIds})
+      const method=submitted.kind==="create"?"createChatFolder":submitted.kind==="rename"?"renameChatFolder":submitted.kind==="delete"?"deleteChatFolder":"setChatFolderChats";
+      try{const result=await work.run(accountId,"refresh",()=>true,()=>call(method,async()=>({value:submitted.kind==="create"?await client.createChatFolder({accountId,context,title:submitted.title,chatChoiceIds:submitted.chatChoiceIds})
           :submitted.kind==="rename"?await client.renameChatFolder({accountId,context,folderId:submitted.folderId,title:submitted.title})
           :submitted.kind==="delete"?await client.deleteChatFolder({accountId,context,folderId:submitted.folderId})
-          :await client.setChatFolderChats({accountId,context,folderId:submitted.folderId,addChoiceIds:submitted.addChoiceIds,removeMemberIds:submitted.removeMemberIds})}));
+          :await client.setChatFolderChats({accountId,context,folderId:submitted.folderId,addChoiceIds:submitted.addChoiceIds,removeMemberIds:submitted.removeMemberIds})})));
         if(result===null||result.value!==null||!current())throw {code:"unavailable",outcomeUnknown:true};
         receipt.phase="acknowledged";receipt.notice="Folder action acknowledged. Explicitly refresh folder definitions for the list, and read a new management view before editing.";
       }catch(cause){receipt.phase=!current()||outcomeUnknown(cause)||failureCode(cause)===undefined||failureCode(cause)==="unavailable"?"unknown":"refused";
         receipt.notice=receipt.phase==="unknown"?"The folder action may have completed. Check the messenger. This attempt cannot be retried; a new view does not resolve it.":failureText(cause);
       }finally{mutations.changed();changed();}
     },
-    dispose(){disposed=true;++lifecycle;invalidate();stopNative();stopWork();mutations.listeners.delete(changed);listeners.clear();},
+    dispose(){disposed=true;++lifecycle;ownRuleNotices=0;invalidate();stopRules();stopNative();stopWork();mutations.listeners.delete(changed);listeners.clear();},
   };
 }

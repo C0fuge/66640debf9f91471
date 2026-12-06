@@ -40,7 +40,8 @@ impl Flight {
         if spec.capability.is_some_and(|key|!self.caps.has(key))||spec.missing_capabilities(params,|key|self.caps.has(key)).next().is_some() {return Err(Failure::Unsupported);}Ok(())
     }
 }
-struct Scope(CancellationToken);
+pub(super) struct Scope(CancellationToken);
+impl Scope {pub(super) fn live(&self)->bool {!self.0.is_cancelled()}}
 #[derive(Clone)]
 struct Original {owner:AccountStorageObservation,flight:Flight,scope:Arc<Scope>}
 impl Original {
@@ -63,11 +64,12 @@ impl Controls {
     }
     fn issue(&mut self,proof:Proof)->Option<String> {self.prune();if self.entries.len()>=64 {return None;}let token=opaque().ok()?;if self.entries.contains_key(&token) {return None;}self.entries.insert(token.clone(),proof);Some(token)}
 }
-pub(super) struct Guard {controls:Arc<Mutex<Controls>>,account:String}
+pub(super) struct Guard {controls:Arc<Mutex<Controls>>,account:String,scope:Arc<Scope>}
+impl Guard {pub(super) fn scope(&self)->Arc<Scope> {self.scope.clone()}}
 impl Drop for Guard {fn drop(&mut self) {lock(&self.controls).busy.remove(&self.account);}}
 // Existing refreshChatFolders also acquires this lane before native-read admission.
 pub(super) fn admit_refresh(service:&Service,account:&str)->Result<Arc<Guard>> {
-    lock(&service.folder_management).enter(account)?;Ok(Arc::new(Guard {controls:service.folder_management.clone(),account:account.into()}))
+    let scope=lock(&service.folder_management).enter(account)?;Ok(Arc::new(Guard {controls:service.folder_management.clone(),account:account.into(),scope}))
 }
 #[derive(Clone)]
 pub(crate) enum Mutation {Create {title:String,choices:Vec<String>},Rename {folder:String,title:String},Delete {folder:String},Set {folder:String,add:Vec<String>,remove:Vec<String>}}
@@ -118,29 +120,33 @@ impl Job {
     fn new(intent:Intent)->Self {Self {intent,proof:None,guard:None,deadline:tokio::time::Instant::now()+TTL}}
     pub(super) fn admit(mut self,service:&Service)->Result<Self> {
         let mut controls=lock(&service.folder_management);controls.prune();
+        let actual_scope;
         let account=match &self.intent {Intent::Read {flight,..}=>flight.account.clone(),Intent::Write {account,..}=>account.clone()};
         if controls.busy.contains(&account) {return Err(Failure::Conflict);}
         match &mut self.intent {
-            Intent::Read {flight,scope,..}=>{flight.live(service)?;*scope=Some(controls.enter(&account)?);},
+            Intent::Read {flight,scope,..}=>{flight.live(service)?;let entered=controls.enter(&account)?;actual_scope=entered.clone();*scope=Some(entered);},
             Intent::Write {token,mutation,..}=>{
                 let proof=controls.entries.get(token).filter(|p|p.original.flight.account==account).cloned().ok_or(Failure::Conflict)?;
                 proof.original.current(service)?;let params=mutation.params(&proof)?;proof.original.flight.require(mutation.method(),&params)?;
-                controls.enter(&account)?;self.proof=Some(proof);
+                actual_scope=controls.enter(&account)?;self.proof=Some(proof);
             },
         }
-        self.guard=Some(Arc::new(Guard {controls:service.folder_management.clone(),account}));Ok(self)
+        self.guard=Some(Arc::new(Guard {controls:service.folder_management.clone(),account,scope:actual_scope}));Ok(self)
     }
     fn check(&self,service:&Service,original:&Original,write:bool)->Result<()> {
+        if self.guard.as_ref().is_some_and(|guard|!guard.scope.live()) {return Err(Failure::Conflict);}
         if write {original.live(service)?;}else{original.current(service)?;}
         if tokio::time::Instant::now()>=self.deadline||self.proof.as_ref().is_some_and(|p|p.expires<=Instant::now()) {return Err(Failure::Conflict);}Ok(())
     }
 }
 impl Service {
-    pub(crate) async fn read_folder_management(self:&Arc<Self>,account:String,query:String)->Result<Value> {
+    pub(crate) async fn read_folder_management(self:&Arc<Self>,account:String,query:String,admission:&crate::RequestAdmission)->Result<Value> {
+        self.admit_folder_rules_sibling(&account,admission);
         if !is_valid_id(&account)||query.len()>4096 {return Err(Failure::Invalid);}
         let flight=Flight::capture(self,&account)?;self.admit(super::Job::FolderManagement(Box::new(Job::new(Intent::Read {flight:Box::new(flight),query,scope:None})))).await
     }
-    pub(crate) async fn mutate_folder(self:&Arc<Self>,account:String,token:String,mutation:Mutation)->Result<Value> {
+    pub(crate) async fn mutate_folder(self:&Arc<Self>,account:String,token:String,mutation:Mutation,admission:&crate::RequestAdmission)->Result<Value> {
+        self.admit_folder_rules_sibling(&account,admission);
         if !is_valid_id(&account)||token.is_empty()||token.len()>4096 {return Err(Failure::Invalid);}
         self.admit(super::Job::FolderManagement(Box::new(Job::new(Intent::Write {account,token,mutation})))).await
     }
@@ -241,3 +247,21 @@ fn project(db:&Db,original:Original,definitions:Vec<Folder>,query:&str,deadline:
 #[cfg(test)]
 #[path="folder_management_tests.rs"]
 mod tests;
+
+impl Service {
+    pub(crate) fn invalidate_folder_management(&self,account:Option<&str>) {
+        let mut controls=lock(&self.folder_management);
+        let accounts:BTreeSet<_>=controls.scopes.keys().chain(controls.entries.values().map(|p|&p.original.flight.account))
+            .filter(|id|account.is_none_or(|a|a==id.as_str())).cloned().collect();
+        for account in accounts {controls.revoke(&account);}
+    }
+    pub(crate) fn retain_folder_rules_lane(self:&Arc<Self>,account:&str)->Result<Arc<dyn Send+Sync>> {
+        if self.stop.is_cancelled() {return Err(Failure::Unavailable);}
+        Ok(admit_refresh(self,account)?)
+    }
+    pub(super) fn admit_folder_rules_sibling(&self,account:&str,admission:&crate::RequestAdmission) {
+        if let Some(settings)=self.settings.upgrade() {
+            settings.invalidate_folder_rules_account(&self.core,is_valid_id(account).then_some(account),None,admission);
+        }
+    }
+}

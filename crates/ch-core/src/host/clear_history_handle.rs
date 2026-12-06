@@ -86,6 +86,7 @@ impl HostHandle {
     ) -> Result<ClearHistoryOrigin, HostError> {
         let owner = observation.storage().owner();
         self.invalidate_pinned_order_authority(&owner.plugin_id,&owner.account_id);
+        self.invalidate_folder_rules_authority(&owner.plugin_id,&owner.account_id);
         self.0.registry.leave_admissions.invalidate(&owner.plugin_id,Some(&owner.account_id));
         self.0
             .registry
@@ -128,6 +129,7 @@ impl HostHandle {
     ) -> Result<ClearHistoryReview, HostError> {
         let deadline = app_deadline.min(Instant::now() + Duration::from_secs(60));
         self.invalidate_pinned_order_authority(&origin.storage().owner().plugin_id,origin.account_id());
+        self.invalidate_folder_rules_authority(&origin.storage().owner().plugin_id,origin.account_id());
         self.0.registry.leave_admissions.invalidate(origin.plugin(),Some(origin.account_id()));
         let admission = self
             .0
@@ -160,6 +162,7 @@ impl HostHandle {
     ) -> Result<ClearHistoryAck, HostError> {
         self.0.registry.leave_admissions.invalidate(review.origin().plugin(),Some(review.origin().account_id()));
         self.invalidate_pinned_order_authority(review.origin().plugin(),review.origin().account_id());
+        self.invalidate_folder_rules_authority(review.origin().plugin(),review.origin().account_id());
         let admission = self.0.registry.clear_admissions.consume(
             review.origin().plugin(),
             review.origin().account_id(),

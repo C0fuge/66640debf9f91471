@@ -8,7 +8,7 @@ from typing import Any
 
 from . import types as T
 
-API_VERSION = '1.14.0'
+API_VERSION = '1.15.0'
 CANCEL_METHOD = '$/cancelRequest'
 #: Timeout for requests without their own, both directions (spec 4.6, 12).
 DEFAULT_TIMEOUT_SECONDS = 60
@@ -136,6 +136,7 @@ METHODS: dict[str, MethodInfo] = {
     'folders.rename': MethodInfo('folders.rename', 'core_to_plugin', 'folders.manage', 60, False, T.FoldersRenameParams, T.FoldersRenameResult, 'chats.json', ()),
     'folders.delete': MethodInfo('folders.delete', 'core_to_plugin', 'folders.manage', 60, False, T.FoldersDeleteParams, T.FoldersDeleteResult, 'chats.json', ()),
     'folders.set_chats': MethodInfo('folders.set_chats', 'core_to_plugin', 'folders.edit', 60, False, T.FoldersSetChatsParams, T.FoldersSetChatsResult, 'chats.json', ()),
+    'folders.preview_rules': MethodInfo('folders.preview_rules', 'core_to_plugin', 'folders.rules.preview', 60, False, T.FoldersPreviewRulesParams, T.FoldersPreviewRulesResult, 'chats.json', ()),
     'folders.set_rules': MethodInfo('folders.set_rules', 'core_to_plugin', 'folders.rules', 60, False, T.FoldersSetRulesParams, T.FoldersSetRulesResult, 'chats.json', ()),
     'group.create': MethodInfo('group.create', 'core_to_plugin', 'group.create', 60, False, T.GroupCreateParams, T.GroupCreateResult, 'groups.json', ()),
     'group.join_by_link': MethodInfo('group.join_by_link', 'core_to_plugin', 'group.join_by_link', 60, False, T.GroupJoinByLinkParams, T.GroupJoinByLinkResult, 'groups.json', ()),

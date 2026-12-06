@@ -656,11 +656,12 @@ fn no_extra_profile_notice(events: &mut tokio::sync::broadcast::Receiver<crate::
         }
     }
 }
-// Raw App operations also emit one narrow pinned-order notice. Direct internal
+// Raw App operations emit one narrow notice per account-observation family. Direct internal
 // profile revocation has no new App admission and must emit none.
 async fn one_profile_notice(events: &mut tokio::sync::broadcast::Receiver<crate::Invalidation>, pinned_admission:bool) {
     let mut profile=false;
     let mut pinned=false;
+    let mut rules=false;
     bounded(async {
         loop {
             match events.recv().await.unwrap() {
@@ -668,11 +669,13 @@ async fn one_profile_notice(events: &mut tokio::sync::broadcast::Receiver<crate:
                 crate::Invalidation::Account {account_id} if account_id=="owner"=>{},
                 crate::Invalidation::PinnedOrderInvalidated {account_id}
                     if account_id=="owner"&&pinned_admission&&!pinned=>pinned=true,
+                crate::Invalidation::FolderRulesInvalidated {account_id}
+                    if account_id=="owner"&&pinned_admission&&!rules=>rules=true,
                 crate::Invalidation::ProfileInvalidated {account_id,user_id}
                     if account_id=="owner"&&user_id=="1"&&!profile=>profile=true,
                 other=>panic!("duplicate self notification or unexpected scope/cache event: {other:?}"),
             }
-            if profile&&pinned==pinned_admission {break;}
+            if profile&&pinned==pinned_admission&&rules==pinned_admission {break;}
         }
     }).await;
     no_extra_profile_notice(events);
