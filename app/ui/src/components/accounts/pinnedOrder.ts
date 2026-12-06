@@ -1,9 +1,11 @@
 import type { CoreChange,CoreClient,PinnedOrderItem,PinnedOrderReceipt,PinnedOrderView } from "../../core";
 import { observePinnedAdmissions,validPinnedReceipt,validPinnedView } from "../../core/pinnedOrder";
+// The controller uses only these four operations and the ready change subscription.
+export type PinnedOrderClient=Pick<CoreClient,"reviewPinnedOrder"|"discardPinnedOrder"|"reorderPinnedChats"|"pinnedOrderStatus"|"subscribe">;
 export interface PinnedAttempt {id:number;accountId:string;accountLabel:string;original:PinnedOrderItem[];submitted:PinnedOrderItem[];attempt:string|null;status:PinnedOrderReceipt["status"];checking:boolean}
 export interface PinnedReview {view:PinnedOrderView;order:PinnedOrderItem[]}
 const ledgers=new WeakMap<object,ReturnType<typeof makeLedger>>();
-function makeLedger(client:CoreClient){
+function makeLedger(client:PinnedOrderClient){
  const listeners=new Set<()=>void>(),invalidators=new Set<(id:string|null,except?:object)=>void>(),allowances=new Map<string,number>(),receipts:PinnedAttempt[]=[];
  let ready=false,admitting:{id:string;method:string}|null=null,serial=0;
  const changed=()=>listeners.forEach(f=>f());
@@ -36,8 +38,8 @@ function makeLedger(client:CoreClient){
   },canApply(accountId:string){return !receipts.some(r=>r.accountId===accountId&&r.status==="pending")&&(receipts.length<64||receipts.some(r=>r.status==="acknowledged"));},
  };
 }
-export function pinnedOrderLedger(client:CoreClient){const key=client.reviewPinnedOrder;let ledger=ledgers.get(key);if(!ledger){ledger=makeLedger(client);ledgers.set(key,ledger);}return ledger;}
-export function pinnedOrderEditor(client:CoreClient,accountId:string){const ledger=pinnedOrderLedger(client);
+export function pinnedOrderLedger(client:PinnedOrderClient){const key=client.reviewPinnedOrder;let ledger=ledgers.get(key);if(!ledger){ledger=makeLedger(client);ledgers.set(key,ledger);}return ledger;}
+export function pinnedOrderEditor(client:PinnedOrderClient,accountId:string){const ledger=pinnedOrderLedger(client);
  const owner={};
  const original={read:client.reviewPinnedOrder,discard:client.discardPinnedOrder,apply:client.reorderPinnedChats,status:client.pinnedOrderStatus};
  const current=()=>client.reviewPinnedOrder===original.read&&client.discardPinnedOrder===original.discard&&client.reorderPinnedChats===original.apply&&client.pinnedOrderStatus===original.status;

@@ -656,7 +656,6 @@ pub(crate) fn valid_own_profile_transport_frame(raw:&str)->bool {
 
 fn leave_name(name:&str)->bool {matches!(name,"reviewChatLeave"|"discardChatLeave"|"leaveChat"|"chatLeaveStatus")}
 pub(crate) fn leave_method(value:&Value)->bool {value.get("method").and_then(Value::as_str).is_some_and(leave_name)}
-pub(crate) fn leave_lookup(value:&Value)->bool {matches!(value.get("method").and_then(Value::as_str),Some("discardChatLeave"|"chatLeaveStatus"))}
 pub(crate) fn leave_lookup_raw(raw:&str)->bool {raw_methods_all(raw,pure_authority_name)}
 /// Only established retained lookups/exact unused-token cleanup are globally
 /// side-effect free on rejection. Managed file-selection cleanup is not one.

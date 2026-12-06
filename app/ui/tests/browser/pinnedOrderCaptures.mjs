@@ -4,3 +4,9 @@ export const pinnedOrderCaptures = Object.freeze(Object.fromEntries(
     en: `pinned-order-${surface}-en-desktop.png`, ru: `pinned-order-${surface}-ru-375.png`,
   }]),
 ));
+// Additional crops of the actual lower controls; the original captures stay intact.
+export const pinnedOrderBottomCaptures = Object.freeze({
+  move: "pinned-order-move-ru-375-bottom.png",
+  review: "pinned-order-review-ru-375-bottom.png",
+  ack: "pinned-order-ack-ru-375-bottom.png",
+});

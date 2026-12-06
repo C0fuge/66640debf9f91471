@@ -5,19 +5,19 @@ import type { CoreChange,CoreClient,PinnedOrderReceipt,PinnedOrderView } from ".
 import { createNativeClient } from "../src/core/adapters/native";
 import { createClient,isChange } from "../src/core/adapters/client";
 import { pinnedSupported,validPinnedView,validPinnedParams,validPinnedReceipt } from "../src/core/pinnedOrder";
-import { pinnedOrderEditor,pinnedOrderLedger } from "../src/components/accounts/pinnedOrder";
+import { pinnedOrderEditor,pinnedOrderLedger,type PinnedOrderClient } from "../src/components/accounts/pinnedOrder";
 const accountId="synthetic",context="a".repeat(32),attempt="e".repeat(32);
 const view=():PinnedOrderView=>({accountId,accountLabel:"Original <account> & 😀",folder:"inbox",context,canReorder:true,items:[{itemId:"b".repeat(32),label:"First <literal>",kind:"user"},{itemId:"c".repeat(32),label:"Second & 😀",kind:"broadcast"}]});
 const receipt=(status:PinnedOrderReceipt["status"]="acknowledged"):PinnedOrderReceipt=>({accountId,attempt,status});
 const tick=async()=>{for(let i=0;i<20;i++)await Promise.resolve();};
 function fixture(){const listeners=new Set<(change:CoreChange)=>void>(),calls:string[]=[],discarded:string[]=[];let source=view(),final:PinnedOrderReceipt["status"]|"lost"="acknowledged",late=false,held:(()=>void)|null=null,hold=false;
  const emit=(change:CoreChange)=>listeners.forEach(f=>f(change));
- const client={subscribe:async(f:(change:CoreChange)=>void)=>{listeners.add(f);return()=>{listeners.delete(f);};},
+ const client:PinnedOrderClient={subscribe:async(f:(change:CoreChange)=>void)=>{listeners.add(f);return()=>{listeners.delete(f);};},
   reviewPinnedOrder:async()=>{calls.push("read");const current=structuredClone(source);if(!late)emit({kind:"pinnedOrderInvalidated",accountId});if(hold)await new Promise<void>(resolve=>{held=resolve;});return current;},
   discardPinnedOrder:async(p:{accountId:string;context:string})=>{calls.push("discard");discarded.push(p.context);return null;},
   reorderPinnedChats:async(p:{accountId:string;context:string;itemIds:string[]})=>{calls.push("final");assert.deepEqual(p,{accountId,context,itemIds:[view().items[1].itemId,view().items[0].itemId]});emit({kind:"pinnedOrderInvalidated",accountId});if(final==="lost")throw Error();return receipt(final);},
   pinnedOrderStatus:async()=>{calls.push("status");return receipt(final==="lost"?"unknown":final);},
- } as CoreClient;
+ };
  const session=pinnedOrderEditor(client,accountId);session.attach();
  return {client,session,calls,discarded,emit,source:(v:PinnedOrderView)=>{source=v;},late:()=>{late=true;},hold:()=>{hold=true;},release:()=>{held?.();},final:(v:typeof final)=>{final=v;}};
 }
@@ -37,6 +37,7 @@ test("closed bounds reject extra fields, duplicate opaque items, unsupported kin
 test("own notice can arrive after reply; second external event fences held read and exact late cleanup",async()=>{
  const f=fixture();f.late();await tick();await f.session.read();assert.equal(f.session.snapshot().stale,false);f.emit({kind:"pinnedOrderInvalidated",accountId});assert.equal(f.session.snapshot().stale,false);
  f.emit({kind:"pinnedOrderInvalidated",accountId:"unrelated"});assert.equal(f.session.snapshot().stale,false);
+ f.emit({kind:"pinnedOrderInvalidated",accountId});assert.equal(f.session.snapshot().stale,true);assert.equal(f.session.snapshot().view,null,"matching external notice synchronously revokes after the delayed own notice was consumed");
  f.hold();f.source({...view(),context:"d".repeat(32)});const held=f.session.read();f.emit({kind:"pinnedOrderInvalidated",accountId});f.emit({kind:"pinnedOrderInvalidated",accountId});f.release();await held;assert.equal(f.session.snapshot().view,null);assert.ok(f.discarded.includes("d".repeat(32)));assert.equal(f.calls.includes("final"),false);f.session.dispose();
 });
 test("pending disables another final; unknown, ACK and loss survive remount/ABA with only manual pure status",async()=>{

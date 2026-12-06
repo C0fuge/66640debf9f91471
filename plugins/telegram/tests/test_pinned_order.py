@@ -449,17 +449,59 @@ def test_older_negotiation_preserves_ordinary_getter_and_denies_reviewed_mutatio
     run(case())
 
 
-def test_early_result_cannot_publish_before_original_task_claims_terminal_success():
+@pytest.mark.parametrize('phase',[SELF,SET])
+def test_early_result_cannot_publish_before_original_task_claims_terminal_success(phase):
     async def case():
-        h=await Harness.create();await read(h);entered,release=asyncio.Event(),asyncio.Event()
+        h=await Harness.create();await read(h)
+        entered,release,early_started=(asyncio.Event() for _ in range(3))
         async def hold(request):
-            if type(request) is SELF:entered.set();await release.wait()
+            if type(request) is phase:entered.set();await release.wait()
         h.native.before=hold;rid=await h.begin(pinned.METHOD);await entered.wait()
-        early=asyncio.create_task(h.conn._respond(rid,result={'pinned_order':{'version':1,**h.review_tuple}}))
-        for _ in range(8):await asyncio.sleep(0)
+        original_task,ctx=h.conn._inflight[rid]
+        state=h.plugin._pinned_order_boundary.parents[rid]
+        actual=h.sent_states[-1].future
+        receipt=state['admission']['receipt']
+        async def forge_early_response():
+            early_started.set()
+            await h.conn._respond(rid,result={'pinned_order':{'version':1,**h.review_tuple}})
+        early=asyncio.create_task(forge_early_response())
+        # The free SDK writer lock reaches the original pending-work fence
+        # before this task yields. Observe that fence, rather than count ticks.
+        await early_started.wait()
+        assert state['cancelled'] and not state['settled'] and not state['success']
+        assert state['dispatched'] is (phase is SET)
+        assert h.conn._inflight[rid]==(original_task,ctx)
         assert rid not in h.responses and h.account.id in h.plugin._chat_settings_pool['accounts']
-        release.set();await asyncio.gather(early,return_exceptions=True)
-        unknown(await h.wait(rid));assert not h.native.reorders
+        assert h.account.data['sync_lock'].locked() and not actual.done() and not actual.cancelled()
+        assert receipt['status']=='pending' and not h.native.reorders
+        release.set()
+        # Both producers use the same SDK writer lock. The injected response
+        # drains actual work and refuses its result; the original SDK task then
+        # sends its own handler error. responses[rid] alone hides the first frame.
+        await early
+        await original_task
+        frames=[frame for frame in h.frames if frame.get('id')==rid]
+        assert len(frames)==2,frames
+        assert all('error' in frame and 'result' not in frame for frame in frames),frames
+        if phase is SELF:
+            # raw SELF settles, then Guard.check observes the early fence before
+            # any mutation. perform's original refusal is forwarded by _serve.
+            refusal=rpc.Unavailable('The original pinned order is unavailable.').to_wire()
+            assert sum(frame['error']==refusal for frame in frames)==1,frames
+            rejected=[frame for frame in frames if frame['error']!=refusal]
+            assert len(rejected)==1,frames
+            unknown(rejected[0])
+            assert state['dispatched'] is False and not h.native.reorders
+            assert [type(request) for request in h.native.calls]==[SELF,GET,SELF]
+        else:
+            # Publication was already possible. Neither the forged result nor
+            # the original SDK response may downgrade the retained unknown.
+            for frame in frames:unknown(frame)
+            assert state['dispatched'] is True and len(h.native.reorders)==1
+            assert [type(request) for request in h.native.calls]==[SELF,GET,SELF,GET,SET]
+        assert receipt['status']=='unknown' and receipt['expires'] is None
+        assert state['released'] and rid not in h.plugin._pinned_order_boundary.parents
+        assert not h.plugin._chat_settings_pool['accounts'] and not h.account.data['sync_lock'].locked()
         await h.close()
     run(case())
 

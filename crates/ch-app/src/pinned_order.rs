@@ -75,7 +75,7 @@ fn fresh(service: &Service, state: &State) -> Result<String> {
     // from ever naming a replacement context after discard/account ABA.
     let sequence = service
         .pinned_sequence
-        .fetch_update(
+        .try_update(
             std::sync::atomic::Ordering::Relaxed,
             std::sync::atomic::Ordering::Relaxed,
             |value| value.checked_add(1),
