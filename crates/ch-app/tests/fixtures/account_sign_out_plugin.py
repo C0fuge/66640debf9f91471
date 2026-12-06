@@ -8,6 +8,8 @@ LOG = os.environ["CH_TEST_SIGN_OUT_LOG"]
 held = {}
 bundles = {}
 callbacks = {}
+starts = {}
+next_start = 1
 next_callback = 1
 
 
@@ -116,7 +118,11 @@ for line in sys.stdin:
     params = request.get("params", {})
     note({"method": method, "id": rid, "params": params})
     if method is None:
-        if rid in callbacks:
+        if rid in starts:
+            account = starts.pop(rid)
+            assert "result" in request, "original startup status must be ingested"
+            note({"startup_status_ack": account, "ok": True})
+        elif rid in callbacks:
             final, key = callbacks.pop(rid)
             note({"callback": key or "auth", "ok": "result" in request, "response": request})
             if "result" in request:
@@ -141,8 +147,14 @@ for line in sys.stdin:
     elif method == "account.start":
         account = params["account_id"]
         bundles[account] = params["secrets"]
+        # The original start reply still precedes status. A committed Host
+        # snapshot and actual status ingestion use distinct queues; the status
+        # ACK lets fixture readiness observe real ingestion, not just one row.
         emit(result(rid, {}))
-        emit({"jsonrpc": "2.0", "method": "status", "params": {"account_id": account,
+        status_id = f"startup-status-{next_start}"
+        next_start += 1
+        starts[status_id] = account
+        emit({"jsonrpc": "2.0", "id": status_id, "method": "status", "params": {"account_id": account,
               "state": "connected", "me": {"id": "1", "display_name": "Synthetic self"}}})
     elif method == "account.preview_sign_out":
         assert params == {"account_id": params["account_id"]}

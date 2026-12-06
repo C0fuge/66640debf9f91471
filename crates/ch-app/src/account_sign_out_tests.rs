@@ -92,6 +92,7 @@ impl Fixture {
             ..Default::default()
         });
         let f = Self { app, secrets };
+        f.account("metadata-checkpoint").await;
         f.account("owner").await;
         f
     }
@@ -111,10 +112,17 @@ impl Fixture {
         self.ready(id).await;
     }
     async fn ready(&self, id: &str) {
+        let starts = self.trace().iter().filter(|v| {
+            v["method"] == "account.start" && v["params"]["account_id"] == id
+        }).count();
+        assert!(starts > 0);
         tokio::time::timeout(Duration::from_secs(8), async {
             loop {
                 let row = self.app.core.accounts().get(id).await.unwrap().unwrap();
-                if row.state == "connected" && row.me_user_id.as_deref() == Some("1") {
+                let ingested = self.trace().iter().filter(|v| v["startup_status_ack"] == id).count();
+                if row.state == "connected" && row.me_user_id.as_deref() == Some("1")
+                    && ingested == starts
+                {
                     break;
                 }
                 tokio::task::yield_now().await;
@@ -122,15 +130,17 @@ impl Fixture {
         })
         .await
         .unwrap_or_else(|_| panic!("isolated sign-out connected/self checkpoint: {id}"));
+        if id != "metadata-checkpoint" {
+            self.metadata_checkpoint(&format!("startup metadata drained for {id}")).await;
+        }
     }
     async fn metadata_checkpoint(&self, stage: &str) {
-        // Call after the original review allocation releases. The control frame
-        // traverses the same writer after its preview frame and owner Drop, so
-        // the trailing Core original-work veto has also dropped. Its ordinary
-        // foreign-account status then traverses the same reader and forward_host
+        // Call after actual startup status ingestion is acknowledged. Its
+        // ordinary foreign-account status traverses the same reader/forward_host
         // FIFO. That later exact committed event proves the preceding owner's
         // queued MetadataWork snapshot was dropped; the owner row alone cannot.
         // No owner status, private idle grant or final operation is retried.
+        let marker = format!("{stage}:{}", self.trace().len());
         let mut changes = self.app.core.subscribe();
         self.app
             .core
@@ -139,7 +149,7 @@ impl Fixture {
                 "fixture",
                 "chats.get",
                 json!({"account_id":"fixture-control", "chat_id":"-42",
-                    "fixture_metadata_checkpoint":stage}),
+                    "fixture_metadata_checkpoint":&marker}),
                 None,
             )
             .await
@@ -149,7 +159,7 @@ impl Fixture {
                 match changes.recv().await.unwrap() {
                     ch_core::runtime::CoreChange::Host(ch_core::host::StateChange::Account(info))
                         if info.account_id == "metadata-checkpoint"
-                            && info.detail.as_deref() == Some(stage) =>
+                            && info.detail.as_deref() == Some(marker.as_str()) =>
                     {
                         break;
                     }
@@ -159,6 +169,14 @@ impl Fixture {
         })
         .await
         .unwrap_or_else(|_| panic!("isolated sign-out metadata FIFO checkpoint: {stage}"));
+    }
+    async fn writer_checkpoint(&self) {
+        // The reply follows this ordinary frame through the same actual writer
+        // FIFO. Earlier preview writers have finished dropping their complete
+        // original consumer + trailing Host Work before this frame is read.
+        // No status, original owner field, tuple, private idle grant or final is
+        // changed/retried by this synthetic control.
+        self.control("account.preview_sign_out", "barrier").await;
     }
     async fn final_published(&self, pending: &Value, expected: usize, stage: &str) {
         let observed = tokio::time::timeout(Duration::from_secs(8), async {
@@ -248,6 +266,7 @@ impl Fixture {
             self.app.chat_flags.slots.available_permits() == 4
         })
         .await;
+        self.writer_checkpoint().await;
         value["value"].clone()
     }
     async fn final_for(&self, view: &Value) -> Value {
@@ -283,9 +302,11 @@ impl Fixture {
 fn no_admission(rx: &mut broadcast::Receiver<crate::Invalidation>, accounts: &[&str]) {
     loop {
         match rx.try_recv() {
-            // Original committed row and independent App relay are distinct observations.
+            // Original committed rows and the independent App relay are distinct.
+            // The one synthetic setup account has its own ordinary status relay;
+            // no authority/cache event or other foreign account is allowed.
             Ok(crate::Invalidation::Account { account_id })
-                if accounts.contains(&account_id.as_str()) => {}
+                if accounts.contains(&account_id.as_str()) || account_id == "metadata-checkpoint" => {}
             Err(broadcast::error::TryRecvError::Empty) => return,
             other => {
                 panic!("pure lookup/cleanup emitted authority/cache/wrong-scope event: {other:?}")
@@ -295,9 +316,12 @@ fn no_admission(rx: &mut broadcast::Receiver<crate::Invalidation>, accounts: &[&
 }
 fn one_final_admission(rx: &mut broadcast::Receiver<crate::Invalidation>, account: &str) {
     let (mut pinned, mut rules, mut sign_out) = (0, 0, 0);
+    // Only ordinary metadata of the exact setup account may relay late. All
+    // authority/cache events still require the original final's exact account.
     loop {
         match rx.try_recv() {
-            Ok(crate::Invalidation::Account { account_id }) if account_id == account => {}
+            Ok(crate::Invalidation::Account { account_id })
+                if account_id == account || account_id == "metadata-checkpoint" => {}
             Ok(crate::Invalidation::PinnedOrderInvalidated { account_id })
                 if account_id == account =>
             {
@@ -327,7 +351,13 @@ fn one_final_admission(rx: &mut broadcast::Receiver<crate::Invalidation>, accoun
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn original_sign_out_baseline_requires_durable_suspend_callbacks_authentication_and_stop() {
     let f = Fixture::new("hold_stop").await;
+    let original_row = f.app.core.accounts().get("owner").await.unwrap().unwrap();
     let view = f.review().await;
+    assert_eq!(
+        f.app.core.accounts().get("owner").await.unwrap().unwrap(),
+        original_row,
+        "actual startup ingest and Host metadata drain precede the original full-row review"
+    );
     assert_eq!(view.as_object().unwrap().len(), 5);
     assert_eq!(view["accountId"], "owner");
     assert_eq!(view["userLabel"], "Synthetic self");
@@ -627,9 +657,7 @@ async fn received_wrong_or_incomplete_final_never_adopts_disabled_or_later_auth_
         "callback_escaped",
     ] {
         let f = Fixture::new("valid").await;
-        f.account("metadata-checkpoint").await;
         let view = f.review().await;
-        f.metadata_checkpoint(action).await;
         let pending = f.final_for(&view).await;
         f.final_published(&pending, 1, action).await;
         f.control("account.sign_out", action).await;
@@ -1116,6 +1144,7 @@ async fn exact_original_socket_read_final_and_disabled_pure_status_cross_same_di
     assert_eq!(read["ok"], true);
     assert_eq!(read["value"]["canSignOut"], true);
     until(|| f.app.chat_flags.slots.available_permits() == 4).await;
+    f.writer_checkpoint().await;
     let pending = socket_call(
         &mut ws,
         "final",
@@ -1175,6 +1204,7 @@ async fn socket_caller_loss_keeps_original_actual_until_native_drain_and_never_a
     .await;
     assert_eq!(read["value"]["canSignOut"], true);
     until_stage("socket caller-loss allocation release", || f.app.chat_flags.slots.available_permits() == 4).await;
+    f.writer_checkpoint().await;
     let pending = socket_call(
         &mut ws,
         "final",
@@ -1226,7 +1256,6 @@ async fn pending_original_continuation_blocks_actual_root_removal_until_original
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn all_sixty_four_original_signout_receipts_share_combined_budget_and_never_evict() {
     let f = Fixture::new("valid").await;
-    f.account("metadata-checkpoint").await;
     let mut attempts = Vec::new();
     for index in 0..LIMIT {
         if index > 0 {
@@ -1240,7 +1269,6 @@ async fn all_sixty_four_original_signout_receipts_share_combined_budget_and_neve
         }
         let stage = format!("retained receipt {index}");
         let view = f.review().await;
-        f.metadata_checkpoint(&stage).await;
         let pending = f.final_for(&view).await;
         f.final_published(&pending, index + 1, &stage).await;
         f.control("account.sign_out", "complete").await;

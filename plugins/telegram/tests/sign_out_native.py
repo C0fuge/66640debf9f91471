@@ -3,6 +3,7 @@ import asyncio
 import copy
 import json
 import re
+import stat
 import sys
 import tempfile
 from dataclasses import replace
@@ -15,7 +16,7 @@ from telethon import functions, types as tl
 from telethon.tl.types import MsgsAck
 from clear_history_native import Harness as ClearHarness, Native as ClearNative
 from group_metadata_native import codec
-from telegram_plugin import sign_out as own, session
+from telegram_plugin import sign_out as own, sign_out_session, session
 
 SELF=functions.users.GetUsersRequest
 LOGOUT=functions.auth.LogOutRequest
@@ -61,7 +62,11 @@ class Harness(ClearHarness):
         h=await super().create('dm')
         h.native=Native();h.events=[];h.callbacks=[];h.callback_gate=None;h.callback_error=None;h.final_gate=None;h.final_entered=asyncio.Event()
         h.temporary=tempfile.TemporaryDirectory(prefix='ch-native-signout-')
-        h.state=Path(h.temporary.name)/'original'/'state';h.state.mkdir(parents=True,mode=0o700)
+        # Both anchored account/state directories must be private. parents=True
+        # applies mode only to the leaf and leaves the parent at the default mode.
+        original=Path(h.temporary.name)/'original';original.mkdir(mode=0o700)
+        h.state=original/'state';h.state.mkdir(mode=0o700)
+        assert all(stat.S_IMODE(path.stat().st_mode)==0o700 for path in (original,h.state))
         h.settings={'api_id':12345,'api_hash':'b'*32}
         h.runtime={'api_hash':'a'*32} if runtime is None else copy.deepcopy(runtime)
         if any(k.startswith('proxy_') for k in h.runtime):h.settings.update(proxy_host='localhost',proxy_port=1080)
@@ -99,13 +104,13 @@ class Harness(ClearHarness):
         assert initialized['result']['api_version']=='1.16.0',initialized
         assert initialized['result']['capabilities']['sign_out']==own.CAPABILITY,initialized
         h.waiters[8]=asyncio.Event();h.startup_exceptions=[]
-        supervisor_code=h.plugin._supervise.__func__.__code__
-        # _supervise intentionally translates caught errors and its account task
-        # may already have finished when the old connected timeout fires. Observe
-        # exception locations on that SAME original code, without replacing any
+        startup_codes=(h.plugin._supervise.__func__.__code__,sign_out_session.bind.__code__)
+        # _supervise translates caught errors; bind declines failed snapshots.
+        # Observe bounded exception locations on those SAME original code objects
+        # before either failure loses its source, without replacing any
         # production callable, request, completion, status or exception value.
         def startup_trace(frame,event,arg):
-            if frame.f_code is not supervisor_code:return None
+            if not any(frame.f_code is code for code in startup_codes):return None
             if event=='exception' and arg[0] not in (StopIteration,StopAsyncIteration,asyncio.CancelledError):
                 exception_type,error,tb=arg
                 frames=[]
@@ -133,7 +138,7 @@ class Harness(ClearHarness):
                 raise AssertionError('Original SDK startup checkpoint: '+json.dumps(startup_diagnostic(h))) from None
         finally:
             sys.settrace(previous_trace)
-        assert h.account.data['sign_out_session_owner'] is not None
+        assert h.account.data['sign_out_session_owner'] is not None,startup_diagnostic(h)
         assert h.account.data['sign_out_supervisor_waiting'] is True
         synced=[frame for frame in h.frames if frame.get('method')=='conversations.synced']
         assert len(synced)==1 and set(synced[0])=={'jsonrpc','id','method','params'}
