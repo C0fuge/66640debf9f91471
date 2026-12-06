@@ -2,6 +2,11 @@
 //! Original actual holders survive timeout, caller loss and malformed late frames.
 use super::*;
 
+pub(super) struct Owners {
+    pub(super) lease: Arc<crate::clear_history::SendLease>,
+    pub(super) sign_out_work: Option<Arc<super::super::sign_out_fence::Work>>,
+}
+
 pub(super) struct Record {
     conn: Arc<Conn>,
     id: i64,
@@ -23,9 +28,9 @@ impl Record {
         params: &Value,
         deadline: Instant,
         cancel: Option<&CancellationToken>,
-        lease: Arc<crate::clear_history::SendLease>,
-        sign_out_work:Option<Arc<super::super::sign_out_fence::Work>>,
+        owners: Owners,
     ) -> Arc<Self> {
+        let Owners { lease, sign_out_work } = owners;
         Arc::new(Self {
             conn,
             id,

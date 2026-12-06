@@ -158,10 +158,29 @@ def test_full_sync_uses_raw_zero_and_never_closes_invalid_folder_snapshot():
 def test_folder_updates_require_explicit_reconciliation_without_network_fanout():
     async def exercise():
         account, client = AsyncMock(), AsyncMock()
+        account.data = {}
         await sync.raw_update(account, tl.UpdateFolderPeers([
             tl.FolderPeer(tl.PeerUser(17), 1), tl.FolderPeer(tl.PeerChannel(17), 0)], 1, 1), client)
         client.assert_not_awaited()
         assert not account.mock_calls
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("retiring", [False, True])
+def test_retiring_account_raw_updates_never_ingest_or_fan_out(retiring):
+    async def exercise():
+        account, client = AsyncMock(), AsyncMock()
+        marker = object()
+        account.data = {"sign_out_retiring": marker} if retiring else {}
+        await sync.raw_update(account, tl.UpdateDeleteMessages([71], 1, 1), client)
+        if retiring:
+            assert account.data["sign_out_retiring"] is marker
+            assert not account.mock_calls
+        else:
+            account.messages_deleted.assert_awaited_once_with(["71"], chat_id=None)
+            assert len(account.mock_calls) == 1
+        client.assert_not_awaited()
+        assert not client.mock_calls
     asyncio.run(exercise())
 
 

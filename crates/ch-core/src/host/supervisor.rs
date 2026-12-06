@@ -1758,7 +1758,7 @@ impl Supervisor {
                             Err(e) => { let _ = reply.send(Err(HostError::Json(e))); }
                             Ok(frame) => {
                                 #[cfg(target_os="linux")]
-                                let ordinary=ordinary.map(|lease|ordinary_send::Record::new(conn.clone(),id,name,&params,Instant::now()+timeout,cancel.as_ref(),lease,sign_out_work.clone()));
+                                let ordinary=ordinary.map(|lease|ordinary_send::Record::new(conn.clone(),id,name,&params,Instant::now()+timeout,cancel.as_ref(),ordinary_send::Owners {lease,sign_out_work:sign_out_work.clone()}));
                                 #[cfg(target_os="linux")]
                                 if let Some(record)=&ordinary {conn.ordinary_sends().insert(id,record.clone());}
                                 #[cfg(target_os="linux")]
