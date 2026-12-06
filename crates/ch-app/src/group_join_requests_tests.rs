@@ -1,4 +1,6 @@
 //! Actual synthetic process/Host requests in isolated storage; run in cloud only.
+#[path = "pinned_admission_assertions.rs"]
+mod admission_notices;
 use super::*;
 use crate::wire::Request;
 use ch_core::{
@@ -243,7 +245,8 @@ async fn explicit_displayed_selection_fresh_preview_and_exact_single_answer_with
         let after=cached(&app,&t).await;
         assert_eq!((after.title,after.about,after.created_at),(before.title,before.about,before.created_at));
         assert_eq!(app.chat_flags.state().group_proof_count(),0);
-        assert!(matches!(events.try_recv(),Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
+        // Seven explicit App read/check/answer admissions above each lose old order authority.
+        admission_notices::only_pinned_admissions(&mut events, "owner", 7);
         assert!(matches!(core_events.try_recv(),Err(tokio::sync::broadcast::error::TryRecvError::Empty)));
         app.shutdown().await;
     }

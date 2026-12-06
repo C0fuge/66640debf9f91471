@@ -21,7 +21,6 @@ macro_rules! embed {
 embed!(
     "capabilities.json",
     "chat_leave.json",
-    "pinned_order.json",
     "clear_history.json",
     "common.json",
     "dto/auth.json",
@@ -60,6 +59,7 @@ embed!(
     "methods/registry.json",
     "methods/stickers.json",
     "methods/threads.json",
+    "pinned_order.json",
     "profile_update.json",
 );
 

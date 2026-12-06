@@ -33,7 +33,7 @@ impl Fixture {
         .unwrap();
         fs::write(plugin.join("plugin.json"),json!({"id":"fixture","name":"Synthetic","version":"0.0.1","api_version":"1.14.0","entry":["python3","-I","./peer.py"],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
         if leave_peer {
-            let leave = dir.path().join("plugins/leave-fixture");
+            let leave = dir.path().join("plugins/leave_fixture");
             fs::create_dir_all(&leave).unwrap();
             // Same genuine framed leave peer with an isolated account ID. No
             // authority is constructed by this fixture or from cache rows.
@@ -42,7 +42,7 @@ impl Fixture {
                 "\"account_id\": params[\"account_id\"]",
             );
             fs::write(leave.join("peer.py"), source).unwrap();
-            fs::write(leave.join("plugin.json"),json!({"id":"leave-fixture","name":"Synthetic leave","version":"0.0.1","api_version":"1.13.0","entry":["python3","-I","./peer.py"],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
+            fs::write(leave.join("plugin.json"),json!({"id":"leave_fixture","name":"Synthetic leave","version":"0.0.1","api_version":"1.13.0","entry":["python3","-I","./peer.py"],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
         }
         let mut config = CoreConfig::new(dir.path(), Arc::new(MemorySecretStore::new()));
         config.autostart = false;
@@ -835,7 +835,7 @@ impl Fixture {
             .core
             .accounts()
             .add(
-                NewAccount::new("leave-fixture")
+                NewAccount::new("leave_fixture")
                     .id("leave-owner")
                     .label("Synthetic leave account")
                     .no_start(),
@@ -904,7 +904,7 @@ impl Fixture {
                             > if previous.is_null() { 0 } else { 1 }
                     })
                     .await;
-                    self.app.core.host().call_raw("leave-fixture","chats.get",json!({"account_id":"fixture-control","chat_id":"-42","fixture_setup":true,"phase":"chats.get","action":"release"}),None).await.unwrap();
+                    self.app.core.host().call_raw("leave_fixture","chats.get",json!({"account_id":"fixture-control","chat_id":"-42","fixture_setup":true,"phase":"chats.get","action":"release"}),None).await.unwrap();
                 }
             );
             assert_eq!(reply["ok"], true, "{reply}");

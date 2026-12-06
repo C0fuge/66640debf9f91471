@@ -1,4 +1,6 @@
 //! Actual synthetic process/Host requests in isolated storage; run in cloud only.
+#[path = "pinned_admission_assertions.rs"]
+mod admission_notices;
 use super::*;
 use crate::wire::Request;
 use ch_core::{
@@ -400,11 +402,8 @@ async fn original_choice_exact_pair_single_mutation_and_no_db_cache_or_event_upd
             json!({"account_id":"owner","chat_id":"group","user_ids":["200"]})
         );
         assert_eq!(cached(&app, &thread).await, before);
-        let unexpected = events.try_recv();
-        assert!(
-            unexpected.is_err(),
-            "Unexpected invitation invalidation: {unexpected:?}"
-        );
+        // One choices read, five preview attempts and three invitations are nine App admissions.
+        admission_notices::only_pinned_admissions(&mut events, "owner", 9);
         assert!(app.chat_flags.state().member_choices.is_empty());
         assert!(app.chat_flags.state().member_invites.is_empty());
         app.shutdown().await;

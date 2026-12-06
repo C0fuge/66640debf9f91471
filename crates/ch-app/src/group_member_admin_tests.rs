@@ -1,4 +1,6 @@
 //! Actual synthetic process/Host requests in isolated storage; run in cloud only.
+#[path = "pinned_admission_assertions.rs"]
+mod admission_notices;
 use super::*;
 use crate::wire::Request;
 use ch_core::{
@@ -804,10 +806,8 @@ async fn exact_promotion_edit_and_demotion_wire_are_one_use_null_only_without_ca
         assert_eq!(calls(&app, "members.preview_admin"), 1);
         assert_eq!(calls(&app, "chats.get"), 0);
         assert_eq!(cached(&app, &t).await, before);
-        assert!(matches!(
-            events.try_recv(),
-            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-        ));
+        // The original preview, setter and refused replay are three App admissions.
+        admission_notices::only_pinned_admissions(&mut events, "owner", 3);
         assert!(matches!(
             core_events.try_recv(),
             Err(tokio::sync::broadcast::error::TryRecvError::Empty)

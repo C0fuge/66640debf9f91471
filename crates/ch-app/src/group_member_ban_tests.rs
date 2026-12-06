@@ -1,4 +1,6 @@
 //! Actual synthetic process/Host requests in isolated storage; run in cloud only.
+#[path = "pinned_admission_assertions.rs"]
+mod admission_notices;
 use super::*;
 use crate::wire::Request;
 use ch_core::{
@@ -294,10 +296,8 @@ async fn exact_ban_and_unban_are_one_use_null_only_and_emit_no_events_or_cache_w
             json!({"account_id":"owner","chat_id":"group","user_id":"200","banned":banned})
         );
         assert_eq!(cached(&app, &t).await, before);
-        assert!(matches!(
-            events.try_recv(),
-            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-        ));
+        // The original preview, setter and refused replay are three App admissions.
+        admission_notices::only_pinned_admissions(&mut events, "owner", 3);
         assert!(matches!(
             core_events.try_recv(),
             Err(tokio::sync::broadcast::error::TryRecvError::Empty)

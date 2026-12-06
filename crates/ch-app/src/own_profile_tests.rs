@@ -656,18 +656,25 @@ fn no_extra_profile_notice(events: &mut tokio::sync::broadcast::Receiver<crate::
         }
     }
 }
-async fn one_profile_notice(events: &mut tokio::sync::broadcast::Receiver<crate::Invalidation>) {
-    let event = bounded(async {
+// Raw App operations also emit one narrow pinned-order notice. Direct internal
+// profile revocation has no new App admission and must emit none.
+async fn one_profile_notice(events: &mut tokio::sync::broadcast::Receiver<crate::Invalidation>, pinned_admission:bool) {
+    let mut profile=false;
+    let mut pinned=false;
+    bounded(async {
         loop {
-            let event=events.recv().await.unwrap();
-            if matches!(&event,crate::Invalidation::Account {account_id} if account_id=="owner") {continue;}
-            break event;
+            match events.recv().await.unwrap() {
+                // Startup row readiness and the App relay remain independent.
+                crate::Invalidation::Account {account_id} if account_id=="owner"=>{},
+                crate::Invalidation::PinnedOrderInvalidated {account_id}
+                    if account_id=="owner"&&pinned_admission&&!pinned=>pinned=true,
+                crate::Invalidation::ProfileInvalidated {account_id,user_id}
+                    if account_id=="owner"&&user_id=="1"&&!profile=>profile=true,
+                other=>panic!("duplicate self notification or unexpected scope/cache event: {other:?}"),
+            }
+            if profile&&pinned==pinned_admission {break;}
         }
     }).await;
-    assert_eq!(
-        serde_json::to_value(event).unwrap(),
-        json!({"kind":"profileInvalidated","accountId":"owner","userId":"1"})
-    );
     no_extra_profile_notice(events);
 }
 async fn own_jobs_settled(app: &App) {
@@ -692,7 +699,7 @@ async fn admission_closes_only_self_photo_and_cross_client_narrow_event_without_
     let observed = read(&app, "owner").await;
     assert_eq!(observed["canEdit"], true);
     for events in [&mut first, &mut second] {
-        one_profile_notice(events).await;
+        one_profile_notice(events,true).await;
     }
     assert_ne!(bytes(&app, &own_id).await.status, 200);
     assert_eq!(bytes(&app, &other_id).await.status, 200);
@@ -723,30 +730,30 @@ async fn first_self_discovery_and_overlapping_context_receipts_notify_once_per_a
     for index in 0..2 {
         let observed = read(&app, "owner").await;
         assert_eq!(observed["canEdit"], true);
-        for events in [&mut first, &mut second] { one_profile_notice(events).await; }
+        for events in [&mut first, &mut second] { one_profile_notice(events,true).await; }
         own_jobs_settled(&app).await;
         let mut next = change();
         next["firstName"]["value"] = json!(format!("Original admission {index}"));
         let reviewed = review(&app, "owner", &observed, next).await;
-        for events in [&mut first, &mut second] { one_profile_notice(events).await; }
+        for events in [&mut first, &mut second] { one_profile_notice(events,true).await; }
         let receipt = final_call(&app, "owner", &reviewed).await;
         assert_eq!(settled(&app, &receipt).await["status"], "acknowledged");
         own_jobs_settled(&app).await;
-        for events in [&mut first, &mut second] { one_profile_notice(events).await; }
+        for events in [&mut first, &mut second] { one_profile_notice(events,true).await; }
     }
     let observed = read(&app, "owner").await;
-    for events in [&mut first, &mut second] { one_profile_notice(events).await; }
+    for events in [&mut first, &mut second] { one_profile_notice(events,true).await; }
     own_jobs_settled(&app).await;
     assert_eq!(lock(&app.pinned.user_controls).own_targets(Some("owner")).len(), 3,
         "one live read and two retained receipts all name the same original self");
     let next = read(&app, "owner").await;
     assert_ne!(observed["context"], next["context"]);
     assert_eq!(next["canEdit"], true);
-    for events in [&mut first, &mut second] { one_profile_notice(events).await; }
+    for events in [&mut first, &mut second] { one_profile_notice(events,true).await; }
     // A separate external admission is not hidden by this operation's set,
     // even when retained contexts/receipts/photo hints overlap its explicit ID.
     app.pinned.invalidate_own_profile_external(Some("owner"), Some("1"));
-    for events in [&mut first, &mut second] { one_profile_notice(events).await; }
+    for events in [&mut first, &mut second] { one_profile_notice(events,false).await; }
     assert_eq!(call(&app, "reviewOwnProfileUpdate",
         json!({"accountId":"owner","context":next["context"],"change":change()})).await["ok"], false);
     assert_eq!(count(&app, "profile.update"), 2);
@@ -765,10 +772,10 @@ async fn another_external_admission_still_notifies_and_fences_a_held_original_re
         call(&original, "readOwnProfileEdit", json!({"accountId":"owner"})).await
     });
     gate.0.reached().await;
-    for events in [&mut first, &mut second] { one_profile_notice(events).await; }
+    for events in [&mut first, &mut second] { one_profile_notice(events,true).await; }
     assert_eq!(count(&app, "profile.get"), 2);
     app.pinned.invalidate_own_profile_external(Some("owner"), Some("1"));
-    for events in [&mut first, &mut second] { one_profile_notice(events).await; }
+    for events in [&mut first, &mut second] { one_profile_notice(events,false).await; }
     gate.0.release();
     assert_eq!(bounded(reading).await.unwrap()["ok"], false,
         "a genuine second operation still revokes the held original projection");
