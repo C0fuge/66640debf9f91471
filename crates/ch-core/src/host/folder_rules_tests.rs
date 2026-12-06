@@ -1518,7 +1518,6 @@ async fn duplicate_alias_candidates_revoke_both_actual_own_and_photo_records_bef
 async fn all_eight_bits_toggle_both_directions_with_only_changed_keys_on_actual_final() {
     for (mode, on) in [("all_off", true), ("all_on", false)] {
         let f = Fixture::new(mode).await;
-        let mut finals = 0;
         for bit in 0..8 {
             let origin = f.origin().await;
             let read = f.read(&origin, Arc::new(())).await;
@@ -1551,7 +1550,7 @@ async fn all_eight_bits_toggle_both_directions_with_only_changed_keys_on_actual_
                 .review_original_folder_rules(read.into_review(), changes)
                 .unwrap();
             let caller = f.begin_final(update, Arc::new(()));
-            finals += 1;
+            let finals = bit + 1;
             until(|| f.count(METHODS[1]) == finals).await;
             let id = f.last_id(METHODS[1]);
             assert_eq!(

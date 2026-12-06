@@ -307,7 +307,15 @@ impl App {
             if wire::raw_value(raw).ok().is_some_and(|value|wire::own_profile_method(&value)) {return self.own_profile_request_with_liveness(raw,caller).await;}
             return self.clear_history_request_with_liveness(raw,caller).await;
         }
-        if wire::folder_rules_method(&value)||wire::pinned_order_method(&value)||wire::clear_method(&value)||wire::own_profile_method(&value)||wire::leave_method(&value) {if value["method"]=="setChatFolderRules" {self.chat_flags.invalidate_folder_rules_account(&self.core,value["params"]["accountId"].as_str(),None,&admission);}if value["method"]=="reorderPinnedChats" {self.chat_flags.invalidate_pinned_account(&self.core,value["params"]["accountId"].as_str(),None,&admission);}return Failure::Invalid.reply();}
+        if wire::folder_rules_method(&value)||wire::pinned_order_method(&value)||wire::clear_method(&value)||wire::own_profile_method(&value)||wire::leave_method(&value) {
+            if value["method"]=="setChatFolderRules" {
+                self.chat_flags.invalidate_folder_rules_account(&self.core,value["params"]["accountId"].as_str(),None,&admission);
+            }
+            if value["method"]=="reorderPinnedChats" {
+                self.chat_flags.invalidate_pinned_account(&self.core,value["params"]["accountId"].as_str(),None,&admission);
+            }
+            return Failure::Invalid.reply();
+        }
         self.admit_own_external_value(&value);
         if let Some(account)=wire::clear_sibling_scope(&value) {self.chat_flags.invalidate_clear_account(account.as_deref());}
         let group_account=wire::group_action_account(&value);

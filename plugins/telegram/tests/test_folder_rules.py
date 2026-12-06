@@ -71,7 +71,7 @@ def test_each_original_category_bit_toggles_both_ways_without_peer_changes(field
         before=bytes(h.native.definitions().filters[1]);params=h.intent(rules.METHOD)
         names=view['result']['folder']['rules']['include_kinds']
         params['rules']={'include_kinds':[k for k in ('contacts','non_contacts','groups','channels','bots') if (enabled if k==name else k in names)]}
-        result=await h.call(rules.METHOD);assert 'result' in result,result
+        result=await h.call(rules.METHOD,params);assert 'result' in result,result
         target=h.native.upserts[0].filter
         assert getattr(target,native_field) is enabled
         assert before[:4]==bytes(target)[:4] and before[8:]==bytes(target)[8:]
@@ -89,7 +89,7 @@ def test_each_original_state_exclusion_toggles_both_ways(field,enabled):
         h.native.definition_hook=baseline
         view=await h.call();assert view['result']['can_edit'] is True,view
         params=h.intent(rules.METHOD);params['rules']={field:enabled}
-        result=await h.call(rules.METHOD);assert 'result' in result,result
+        result=await h.call(rules.METHOD,params);assert 'result' in result,result
         assert getattr(h.native.upserts[0].filter,field) is enabled
         assert [type(v) for v in h.native.calls]==[SELF,GET,SELF,GET,SET]
         await h.close()
