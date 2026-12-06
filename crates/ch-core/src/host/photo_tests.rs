@@ -193,7 +193,7 @@ impl Fixture {
         // fields drop. Human review is metadata-only only after that exact owner
         // settles; failed/unknown calls retain their work until genuine drain.
         if result.is_ok() {
-            await_settled(settled).await;
+            await_settled(settled, self).await;
         }
         result
     }
@@ -237,7 +237,7 @@ async fn original_preview_nulls_then_final_exact_immutable_snapshot_and_retained
         .await
         .unwrap();
     assert_eq!(result, json!({}));
-    await_settled(settled).await;
+    await_settled(settled, &f).await;
     // The consumer allocation's Drop notification can wake this task while
     // Record::finish is still dropping the final retained source. Observe the
     // actual kernel flock release too; neither the RPC nor accounting is an FD
@@ -369,10 +369,10 @@ fn settled_owner(actual: PhotoWorkOwner) -> (PhotoWorkOwner, CancellationToken) 
     // this tuple drops the consumer's actual owner before signaling settlement.
     (Arc::new((actual, Settled(settled.clone()))), settled)
 }
-async fn await_settled(settled: CancellationToken) {
-    tokio::time::timeout(Duration::from_secs(8), settled.cancelled())
-        .await
-        .unwrap();
+async fn await_settled(settled: CancellationToken, fixture: &Fixture) {
+    // Consumer settlement and the original kernel flock release are independent
+    // observations. Require both within the same existing eight-second bound.
+    until(|| settled.is_cancelled() && !fixture.held()).await;
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bounded_original_leading_value_whitespace_preserves_valid_photo_admission() {
@@ -392,7 +392,7 @@ async fn bounded_original_leading_value_whitespace_preserves_valid_photo_admissi
                 .unwrap(),
             json!({})
         );
-        await_settled(settled).await;
+        await_settled(settled, &f).await;
         assert!(!f.held());
         assert_eq!(f.count("managed_source"), 1);
         f.no_message_artifacts();
@@ -463,7 +463,8 @@ async fn malformed_live_and_draining_final_frames_never_settle_original_resource
                     .await
                     .unwrap();
             }
-            until(|| drops.load(Ordering::SeqCst) == 1).await;
+            // Owner destruction alone does not certify the final flock release.
+            until(|| drops.load(Ordering::SeqCst) == 1 && !f.held()).await;
             assert!(!f.held(), "{mode}");
             assert_eq!(f.count("managed_source"), 1);
             assert!(f.stage().join("bytes").exists());
@@ -489,7 +490,7 @@ async fn lost_waiter_keeps_same_flock_and_actual_owner_until_original_late_compl
     let _ = call.await;
     assert!(f.held());
     assert_eq!(drops.load(Ordering::SeqCst), 0);
-    until(|| drops.load(Ordering::SeqCst) == 1).await;
+    until(|| drops.load(Ordering::SeqCst) == 1 && !f.held()).await;
     assert!(!f.held());
     assert_eq!(f.count("managed_source"), 1);
     f.no_message_artifacts();
@@ -514,7 +515,7 @@ async fn missing_native_completion_drains_through_actual_process_exit_and_restar
     assert!(f.held());
     assert_eq!(drops.load(Ordering::SeqCst), 0);
     f.core.host().restart_plugin("fixture").await.unwrap();
-    until(|| drops.load(Ordering::SeqCst) == 1).await;
+    until(|| drops.load(Ordering::SeqCst) == 1 && !f.held()).await;
     assert!(!f.held());
     assert!(f.stage().join("bytes").exists());
     assert!(
@@ -560,7 +561,7 @@ async fn timeout_removes_authority_but_retains_original_resources_through_late_r
     assert!(call.await.unwrap().is_err());
     assert!(f.held());
     assert_eq!(drops.load(Ordering::SeqCst), 0);
-    until(|| drops.load(Ordering::SeqCst) == 1).await;
+    until(|| drops.load(Ordering::SeqCst) == 1 && !f.held()).await;
     assert!(!f.held());
     assert_eq!(
         f.events()
@@ -662,7 +663,7 @@ async fn process_exit_cannot_release_original_fd_or_job_guard_while_actual_callb
     // The SAME actual blocking worker still owns the original record through
     // process drain. Only its eventual return can release the held resources.
     drop(release);
-    until(|| drops.load(Ordering::SeqCst) == 1).await;
+    until(|| drops.load(Ordering::SeqCst) == 1 && !f.held()).await;
     assert!(!f.held());
     assert!(!f.events().iter().any(|event| event["kind"] == "bytes"));
     assert_eq!(f.count("managed_source"), 1);
@@ -787,7 +788,7 @@ async fn forced_original_process_kill_drains_resources_without_replay_or_retirem
     assert!(f.held());
     assert_eq!(drops.load(Ordering::SeqCst), 0);
     f.core.host().disable_plugin("fixture").await.unwrap();
-    until(|| drops.load(Ordering::SeqCst) == 1).await;
+    until(|| drops.load(Ordering::SeqCst) == 1 && !f.held()).await;
     assert!(!f.held());
     assert_eq!(f.count("managed_source"), 1);
     assert!(f.stage().join("bytes").exists());
@@ -834,7 +835,7 @@ async fn sealed_human_review_releases_real_ready_flock_and_actual_owner_without_
     let drops=Arc::new(AtomicUsize::new(0));
     let (actual,settled)=settled_owner(Arc::new(Actual(drops.clone())));
     let review=f.core.host().preview_group_photo_until(&origin,f.ready().await,CancellationToken::new(),actual,deadline).await.unwrap();
-    await_settled(settled).await;
+    await_settled(settled, &f).await;
     assert_eq!(review.expires_at(),deadline);assert!(!f.held());assert_eq!(drops.load(Ordering::SeqCst),1);
     // A deliberate later preview borrows the SAME opaque original origin.
     let again=f.core.host().preview_group_photo_until(&origin,f.ready().await,CancellationToken::new(),Arc::new(()),deadline).await.unwrap();assert_eq!(again.expires_at(),deadline);drop((review,again));
