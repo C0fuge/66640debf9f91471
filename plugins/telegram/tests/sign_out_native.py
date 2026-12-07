@@ -179,7 +179,35 @@ class Harness(ClearHarness):
         if method==own.METHOD:self.final_id=self.next_id
         return await super().begin(method,params,raw=raw)
     async def call(self,method=own.READ,params=None):
-        result=await self.wait(await self.begin(method,params))
+        if method!=own.READ:
+            return await self.wait(await self.begin(method,params))
+        self.preview_exceptions=[]
+        boundary=type(self.plugin._sign_out_boundary)
+        codes=(own.Guard.check.__code__,own.invoke.__code__,own.perform.__code__,
+            own.observation.__code__,sign_out_session.SessionOwner.snapshot.__code__,
+            boundary.receive.__code__,boundary.publish_frame.__code__)
+        # Preserve only locations of errors on the original preview path. Those
+        # functions deliberately translate/refuse errors before a response leaves
+        # the boundary. Never inspect locals, exception values or native bodies.
+        def preview_trace(frame,event,arg):
+            if not any(frame.f_code is code for code in codes):return None
+            if event=='exception' and arg[0] not in (StopIteration,StopAsyncIteration,asyncio.CancelledError):
+                exception_type,error,tb=arg
+                frames=[]
+                while tb is not None and len(frames)<6:
+                    frames.append([Path(tb.tb_frame.f_code.co_filename).name,tb.tb_frame.f_code.co_name,tb.tb_lineno])
+                    tb=tb.tb_next
+                entry={'type':exception_type.__name__,'frames':frames}
+                if type(error) is AttributeError and type(error.name) is str and re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]{0,79}',error.name):
+                    entry['attribute']=error.name
+                self.preview_exceptions.append(entry)
+                del self.preview_exceptions[:-8]
+            return preview_trace
+        previous_trace=sys.gettrace();sys.settrace(preview_trace)
+        try:
+            result=await self.wait(await self.begin(method,params))
+        finally:
+            sys.settrace(previous_trace)
         if method==own.READ and 'result' in result and result['result']['can_sign_out']:
             self.review_tuple={k:result['result'][k] for k in ('proof_id','read_id')}
         return result

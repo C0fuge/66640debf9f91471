@@ -17,6 +17,7 @@ from telegram_plugin import group_member_invite as proofs
 
 async def read(h):
     value=await h.call()
+    assert 'result' in value,(value,h.preview_exceptions)
     assert value['result']['can_sign_out'] is True,value
     assert set(value['result'])=={'version','can_sign_out','self','proof_id','read_id'}
     return value
