@@ -68,7 +68,7 @@ async fn strict_wire_bounds_required_nullable_colors_and_unknown_keys_never_writ
     for field in ["theme","accent","incomingBubble","outgoingBubble","locale"] {
         let mut bad=defaults();bad.as_object_mut().unwrap().remove(field);assert_eq!(save(&app,"0",bad).await["ok"],false,"{field}");
     }
-    for (field,value) in [("theme",json!("system")),("locale",json!("de")),("accent",json!("#123")),("accent",json!("#12345678")),
+    for (field,value) in [("theme",json!("custom")),("locale",json!("de")),("accent",json!("#123")),("accent",json!("#12345678")),
         ("accent",json!("red")),("incomingBubble",json!("url(file:///private)")),("accent",json!("x".repeat(2048))),
         ("outgoingBubble",json!(4)),("accountId",json!("fake"))] {
         let mut bad=defaults();bad[field]=value;assert_eq!(save(&app,"0",bad).await["error"]["code"],"invalid_request","{field}");
