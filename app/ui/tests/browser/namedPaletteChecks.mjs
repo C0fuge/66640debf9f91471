@@ -125,6 +125,22 @@ export async function checkNamedPalettes({page,screenshotDir}) {
     assert.equal(await dialog().getByLabel("Accent colour",{exact:true}).inputValue(),"#e0457b","native accent requires its separate explicit action");
     await button("Cancel").click();await waitPalette("amoled");
     assert.equal(await page.evaluate(()=>window.actionFixture.preferences().preferences.accent),"#123456","Cancel drops unsaved palette/native-accent preview");
+    await page.emulateMedia({colorScheme:"light"});
+    await open();
+    const systemSelector=dialog().getByRole("combobox",{name:"Theme",exact:true});
+    const beforeSystemSave=await saves();
+    await systemSelector.selectOption({label:"Follow system theme"});await waitPalette("light");
+    await actualColors(palettes[1]);
+    assert.equal(await saves(),beforeSystemSave,"system preview does not save");
+    if(screenshotDir)await page.screenshot({path:join(screenshotDir,"palette-system-settings-desktop.png"),fullPage:true});
+    await saveEnglish();
+    await button("Cancel").click();
+    assert.equal(await page.evaluate(()=>window.actionFixture.preferences().preferences.theme),"system");
+    const afterSystemSave=await saves();
+    await page.emulateMedia({colorScheme:"dark"});await waitPalette("dark");
+    await actualColors(palettes[0]);
+    assert.equal(await saves(),afterSystemSave,"system theme updates without another save");
+    assert.deepEqual(await scope(),before,"system theme keeps the current chat and drafts");
     await open();await dialog().getByRole("combobox",{name:"Language",exact:true}).selectOption("ru");
     await page.setViewportSize({width:375,height:667});
     const selector=dialog().getByRole("combobox",{name:"Тема оформления",exact:true});
@@ -144,6 +160,7 @@ export async function checkNamedPalettes({page,screenshotDir}) {
   } finally {
     if(await dialog().count())await dialog().getByRole("button",{name:/^(Cancel|Отмена)$/,exact:true}).click();
     await page.evaluate(preferences=>window.actionFixture.externalPreferences(preferences),original);
+    await page.emulateMedia({colorScheme:null});
     await page.setViewportSize({width:1280,height:900});await page.waitForFunction(locale=>document.documentElement.lang===locale,original.locale);
   }
   assert.deepEqual(await scope(),before);

@@ -1,14 +1,14 @@
 use std::{ffi::OsString, path::PathBuf};
 
 #[cfg(target_os = "linux")]
-pub(crate) const USAGE: &str =
-    "Usage: contact-hub [--demo <rebuild-root>] [--start-minimized] [--close-to-tray]";
+pub(crate) const USAGE: &str = "Usage: contact-hub [--demo <rebuild-root> | --plugins-dir <absolute-path>] [--start-minimized] [--close-to-tray]";
 #[cfg(not(target_os = "linux"))]
-pub(crate) const USAGE: &str = "Usage: contact-hub [--demo <rebuild-root>] [--start-minimized]";
+pub(crate) const USAGE: &str = "Usage: contact-hub [--demo <rebuild-root> | --plugins-dir <absolute-path>] [--start-minimized]";
 
 #[derive(Default)]
 pub(crate) struct Options {
     pub(crate) demo: Option<PathBuf>,
+    pub(crate) plugins_dir: Option<PathBuf>,
     pub(crate) start_minimized: bool,
     #[cfg(target_os = "linux")]
     pub(crate) close_to_tray: bool,
@@ -20,12 +20,21 @@ impl Options {
         let mut args = args.into_iter();
         while let Some(flag) = args.next() {
             match flag.to_str() {
-                Some("--demo") if options.demo.is_none() => {
+                Some("--demo") if options.demo.is_none() && options.plugins_dir.is_none() => {
                     let root = args.next()?;
                     if root.is_empty() || root.as_encoded_bytes().starts_with(b"--") {
                         return None;
                     }
                     options.demo = Some(root.into());
+                }
+                Some("--plugins-dir")
+                    if options.plugins_dir.is_none() && options.demo.is_none() =>
+                {
+                    let path = PathBuf::from(args.next()?);
+                    if !path.is_absolute() {
+                        return None;
+                    }
+                    options.plugins_dir = Some(path);
                 }
                 Some("--start-minimized") if !options.start_minimized => {
                     options.start_minimized = true;
@@ -44,6 +53,23 @@ impl Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_plugins_are_explicit_and_never_used_for_demo() {
+        let absolute = std::env::current_dir().unwrap().join("bundle/plugins");
+        let selected = Options::parse(["--plugins-dir".into(), absolute.clone().into()]).unwrap();
+        assert_eq!(selected.plugins_dir, Some(absolute.clone()));
+        assert!(Options::parse(["--plugins-dir", "plugins"].map(OsString::from)).is_none());
+        assert!(
+            Options::parse([
+                "--demo".into(),
+                "repo".into(),
+                "--plugins-dir".into(),
+                absolute.into()
+            ])
+            .is_none()
+        );
+    }
 
     #[test]
     fn desktop_options_keep_demo_compatible_and_background_mode_opt_in() {

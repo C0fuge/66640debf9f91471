@@ -441,6 +441,9 @@ missing nullable fields, invalid values and revision overflow fail.
 [ADR0035](adr/0035-named-palettes-and-accent-presets.md) expands theme IDs to
 `dark`, `light`, `day`, `day_blue`, `sakura`, `sunrise`, `lavender`, `night`,
 `night_green`, `midnight_violet`, `deep_forest`, `ocean`, `rose_night`, `amoled`.
+The `system` preference follows the current desktop color scheme using the
+classic dark or light palette. A system change updates the visible theme without
+writing preferences, changing the accent, or clearing explicit bubble colours.
 Classic `dark`/`light` retain their exact old maps and are never aliases for named
 palettes. Selecting a palette preserves the current accent and explicit bubble
 overrides. Eight suggestions persist only their exact RGB; custom colours remain
@@ -449,7 +452,7 @@ custom. Using the palette's own accent is a separate explicit preview action.
 The global settings key `app.preferences.v1` stores a versioned document below1KiB.
 An absent row reads revision0/dark/#9dd6c4/null/null/en without writing. Strict v1
 documents accept only the two classic IDs and remain byte-for-byte unchanged on
-reads; strict v2 documents accept all fourteen. Only an explicit successful CAS
+reads. Strict v2 documents accept the fixed palette IDs and `system`. Only an explicit successful CAS
 save writes v2, even for a classic palette. Neither is a database migration.
 Duplicate/unknown/missing fields and invalid or future-version documents are
 preserved and fail both Read and Save; they never downgrade to defaults.

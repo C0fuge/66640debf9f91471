@@ -15,7 +15,7 @@ const MAX_DOCUMENT:usize=1024;
 const READS:u32=4;
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
-pub(crate) enum Theme {Dark,Light,Day,DayBlue,Sakura,Sunrise,Lavender,Night,NightGreen,MidnightViolet,DeepForest,Ocean,RoseNight,Amoled}
+pub(crate) enum Theme {Dark,Light,Day,DayBlue,Sakura,Sunrise,Lavender,Night,NightGreen,MidnightViolet,DeepForest,Ocean,RoseNight,Amoled,System}
 #[derive(Deserialize)]
 #[serde(rename_all="lowercase")]
 enum LegacyTheme {Dark,Light}

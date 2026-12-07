@@ -26,6 +26,16 @@ enum Command {
         #[arg(long)]
         output: PathBuf,
     },
+    /// Import the legacy cache into a new offline database snapshot.
+    #[cfg(target_os = "linux")]
+    ImportLegacy {
+        /// Explicit path of the legacy Contact Hub database.
+        #[arg(long)]
+        source: PathBuf,
+        /// New SQLite snapshot in an existing directory.
+        #[arg(long)]
+        output: PathBuf,
+    },
 }
 #[derive(Subcommand)]
 enum PluginCommand {
@@ -73,6 +83,14 @@ async fn execute() -> Result<bool, Box<dyn Error>> {
         Command::BackupDb { source, output } => {
             tokio::task::spawn_blocking(move || ch_db::backup::create(&source, &output)).await??;
             println!("Database backup created.");
+            Ok(true)
+        }
+        #[cfg(target_os = "linux")]
+        Command::ImportLegacy { source, output } => {
+            let report =
+                tokio::task::spawn_blocking(move || ch_db::legacy_import::create(&source, &output))
+                    .await??;
+            println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(true)
         }
     }

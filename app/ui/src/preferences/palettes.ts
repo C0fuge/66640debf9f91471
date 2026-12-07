@@ -1,8 +1,10 @@
 // Fixed source colors from the legacy palette constants. No hue shifting or CSS input.
 export const themeIds = ["dark","light","day","day_blue","sakura","sunrise","lavender","night","night_green","midnight_violet","deep_forest","ocean","rose_night","amoled"] as const;
-export type ThemeId = typeof themeIds[number];
+type PaletteId = typeof themeIds[number];
+export type ThemeId = PaletteId | "system";
 export type PaletteMode = "dark" | "light";
-export const isThemeId = (value:unknown):value is ThemeId => typeof value === "string" && themeIds.some(id=>id===value);
+export const isThemeId = (value:unknown):value is ThemeId => value === "system" || themeIds.some(id => id === value);
+export const resolvePalette = (theme: ThemeId, system: PaletteMode): PaletteId => theme === "system" ? system : theme;
 export const accentNames = ["Blue","Green","Pink","Orange","Purple","Red","Slate","Yellow"] as const;
 const dayAccents = ["#45bce7","#52b440","#d46c99","#df8a49","#9978c8","#c55245","#687b98","#dea922"] as const;
 const nightAccents = ["#58bfe8","#466f42","#aa6084","#a46d3c","#917bbd","#ab5149","#697b97","#9b834b"] as const;
@@ -24,9 +26,9 @@ export const namedPalettes = {
   ocean:{mode:"dark",label:"Ocean",surface:"#0f1c25",text:"#e3eef5",muted:"#7792a3",selected:"#182a36",canvas:"#09131a",incoming:"#152631",outgoing:"#145877",incomingInk:"#e3eef5",outgoingInk:"#eaf6fc",incomingDate:"#6f8b9c",outgoingDate:"#86c6e3",accent:"#38b6f0"},
   rose_night:{mode:"dark",label:"Rosé Night",surface:"#1e1519",text:"#f3e6ec",muted:"#9c8490",selected:"#2a1e24",canvas:"#150e11",incoming:"#281c22",outgoing:"#662a45",incomingInk:"#f3e6ec",outgoingInk:"#fdeef4",incomingDate:"#937d88",outgoingDate:"#e09fbd",accent:"#f06aa9"},
   amoled:{mode:"dark",label:"AMOLED",surface:"#000000",text:"#f2f2f2",muted:"#8a8a8a",selected:"#141414",canvas:"#000000",incoming:"#161616",outgoing:"#1f4270",incomingInk:"#f2f2f2",outgoingInk:"#f2f6fb",incomingDate:"#7f7f7f",outgoingDate:"#93b4da",accent:"#5ea8ff"},
-} as const satisfies Record<Exclude<ThemeId,"dark"|"light">,SourcePalette>;
+} as const satisfies Record<Exclude<PaletteId,"dark"|"light">,SourcePalette>;
 export type NamedPaletteId = keyof typeof namedPalettes;
 export const namedPaletteIds = themeIds.filter((id):id is NamedPaletteId=>id!=="dark"&&id!=="light");
-export const paletteMode = (id:ThemeId):PaletteMode => id==="dark"||id==="light"?id:namedPalettes[id].mode;
-export const paletteAccent = (id:ThemeId) => id==="dark"||id==="light"?"#9dd6c4":namedPalettes[id].accent;
-export const accentPresets = (id:ThemeId):readonly string[] => paletteMode(id)==="light"?dayAccents:id==="dark"||id==="night"?nightAccents:tintedAccents;
+export const paletteMode = (id:PaletteId):PaletteMode => id==="dark"||id==="light"?id:namedPalettes[id].mode;
+export const paletteAccent = (id:PaletteId) => id==="dark"||id==="light"?"#9dd6c4":namedPalettes[id].accent;
+export const accentPresets = (id:PaletteId):readonly string[] => paletteMode(id)==="light"?dayAccents:id==="dark"||id==="night"?nightAccents:tintedAccents;

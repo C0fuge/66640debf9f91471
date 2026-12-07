@@ -13,6 +13,8 @@
 
 #[cfg(target_os = "linux")]
 pub mod backup;
+#[cfg(target_os = "linux")]
+pub mod legacy_import;
 pub mod migrations;
 pub mod queries;
 pub mod types;

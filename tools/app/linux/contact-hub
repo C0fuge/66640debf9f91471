@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+launcher=$(readlink -f -- "$0")
+prefix=$(dirname -- "$(dirname -- "$launcher")")
+binary="$prefix/libexec/contact-hub"
+if [ "$#" -eq 1 ] && [ "$1" = --help ]; then
+    exec "$binary" --help
+fi
+for plugin in telegram max; do
+    if [ ! -x "$prefix/plugins/$plugin/.venv/bin/python" ]; then
+        printf '%s\n' 'Install the bundled plugin environments with setup-plugins first.' >&2
+        exit 1
+    fi
+done
+exec "$binary" --plugins-dir "$prefix/plugins" "$@"

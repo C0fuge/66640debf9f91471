@@ -43,7 +43,11 @@ fn main() {
     let builder = builder.on_window_event(tray::window_event);
     let app=builder
         .setup(move|tauri_app|{
-            let plugins=tauri_app.path().resource_dir()?.join("plugins");
+            let plugins = match &options.plugins_dir {
+                Some(path) if path.is_dir() => path.clone(),
+                Some(_) => return Err(std::io::Error::other("The selected plugins directory is unavailable.").into()),
+                None => tauri_app.path().resource_dir()?.join("plugins"),
+            };
             #[cfg(target_os = "linux")]
             let is_demo = options.demo.is_some();
             #[allow(unused_mut)] // Provider injection is Linux-only.

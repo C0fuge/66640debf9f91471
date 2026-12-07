@@ -24,13 +24,16 @@ pub enum BackupError {
     #[error("{0}")]
     Invalid(&'static str),
     /// SQLite could not read or copy the database.
-    #[error("SQLite backup failed: {0}")]
+    #[error("SQLite snapshot failed: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    /// The new database schema could not be prepared.
+    #[error("preparing the snapshot database failed: {0}")]
+    Database(#[from] crate::Error),
     /// Filesystem work failed before the backup was published.
-    #[error("backup filesystem operation failed: {0}")]
+    #[error("snapshot filesystem operation failed: {0}")]
     Io(#[from] io::Error),
     /// The completed file was published, but its directory could not be synced.
-    #[error("backup file was created, but syncing its directory failed: {0}")]
+    #[error("snapshot file was created, but syncing its directory failed: {0}")]
     Published(#[source] io::Error),
 }
 
@@ -41,6 +44,42 @@ pub enum BackupError {
 /// The destination must be a new name in an existing directory. The completed
 /// database is published without replacing any existing path, with mode `0600`.
 pub fn create(source: &Path, output: &Path) -> Result<(), BackupError> {
+    stage_database(output, |copy| {
+        let original = open_read_only(source)?;
+        check_contact_hub_schema(&original)?;
+        copy.pragma_update(None, "trusted_schema", "OFF")?;
+        {
+            let backup = Backup::new(&original, copy)?;
+            if backup.step(-1)? != StepResult::Done {
+                return Err(BackupError::Invalid(
+                    "SQLite could not finish the snapshot. Try again after other database work settles.",
+                ));
+            }
+        }
+        check_contact_hub_schema(copy)
+    })
+}
+
+pub(crate) fn open_read_only(source: &Path) -> Result<Connection, BackupError> {
+    let metadata = source.symlink_metadata()?;
+    if !metadata.is_file() || metadata.nlink() != 1 {
+        return Err(BackupError::Invalid(
+            "source must be a regular, single-link database file",
+        ));
+    }
+    let connection = Connection::open_with_flags(
+        source,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    connection.busy_timeout(Duration::from_secs(5))?;
+    connection.pragma_update(None, "trusted_schema", "OFF")?;
+    Ok(connection)
+}
+
+pub(crate) fn stage_database<T>(
+    output: &Path,
+    write: impl FnOnce(&mut Connection) -> Result<T, BackupError>,
+) -> Result<T, BackupError> {
     let name = output
         .file_name()
         .ok_or(BackupError::Invalid("choose a backup filename"))?;
@@ -70,20 +109,6 @@ pub fn create(source: &Path, output: &Path) -> Result<(), BackupError> {
     let output = directory_path.join(name);
     require_unused_destination(&output)?;
 
-    let metadata = source.symlink_metadata()?;
-    if !metadata.is_file() || metadata.nlink() != 1 {
-        return Err(BackupError::Invalid(
-            "backup source must be a regular, single-link database file",
-        ));
-    }
-    let original = Connection::open_with_flags(
-        source,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )?;
-    original.busy_timeout(Duration::from_secs(5))?;
-    original.pragma_update(None, "trusted_schema", "OFF")?;
-    check_contact_hub_schema(&original)?;
-
     let staging = tempfile::Builder::new()
         .prefix(".ch-backup-")
         .permissions(Permissions::from_mode(0o700))
@@ -93,16 +118,7 @@ pub fn create(source: &Path, output: &Path) -> Result<(), BackupError> {
         .as_file()
         .set_permissions(Permissions::from_mode(0o600))?;
     let mut copy = Connection::open_with_flags(snapshot.path(), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    copy.pragma_update(None, "trusted_schema", "OFF")?;
-    {
-        let backup = Backup::new(&original, &mut copy)?;
-        if backup.step(-1)? != StepResult::Done {
-            return Err(BackupError::Invalid(
-                "SQLite could not finish the snapshot. Try again after other database work settles.",
-            ));
-        }
-    }
-    check_contact_hub_schema(&copy)?;
+    let result = write(&mut copy)?;
     let journal_mode: String =
         copy.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))?;
     let integrity: String = copy.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
@@ -119,7 +135,7 @@ pub fn create(source: &Path, output: &Path) -> Result<(), BackupError> {
         .persist_noclobber(output)
         .map_err(|error| error.error)?;
     directory.sync_all().map_err(BackupError::Published)?;
-    Ok(())
+    Ok(result)
 }
 
 fn require_unused_destination(path: &Path) -> Result<(), BackupError> {

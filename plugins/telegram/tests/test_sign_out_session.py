@@ -47,7 +47,18 @@ class LocalPlugin(Plugin):
         assert account.data["owner"] is not None
 
     async def on_account_stop(self, account):
-        await disconnect(account.data["client"])
+        client = account.data["client"]
+        # Cleanup cases already closed and sealed the original SQLite handle.
+        if client.session._conn is not None:
+            await disconnect(client)
+
+    @method("messages.fetch_recent")
+    async def fetch_recent(self, account, params):
+        raise AssertionError("Session cleanup must not fetch messages.")
+
+    @method("messages.send")
+    async def send(self, account, params):
+        raise AssertionError("Session cleanup must not send messages.")
 
     @method("account.preview_sign_out")
     async def preview(self, account, params):
@@ -86,9 +97,9 @@ class Fixture:
             "state_dir":str(self.state),"cache_dir":str(self.cache),"ghost":False,
             "auto_download":{"photos":False,"videos_max_bytes":0,"files_max_bytes":0,"voice":False}}
         result = await self.call("account.start", self.start_params)
-        assert result["result"] == {}
+        assert result.get("result") == {}, result
         self.account = self.plugin.accounts["synthetic"]
-        await self.account._accepted_ev.wait()
+        await asyncio.wait_for(self.account._accepted_ev.wait(), 5)
         self.path = self.state / "telegram.session"
         assert owned.bind(self.account, self.account.data["client"], self.path) is None
         return self
@@ -112,7 +123,9 @@ class Fixture:
         return await self.call("account.sign_out", {"account_id":"synthetic","review":{"proof_id":PROOF,"read_id":2}})
 
     async def close(self):
-        await self.call("account.stop", {"account_id":"synthetic"})
+        result = await self.call("account.stop", {"account_id":"synthetic"})
+        assert result.get("result") == {}, result
+        assert not self.account.running and self.account.data["client"].session._conn is None
 
 
 def test_original_start_bound_main_unlink_and_actual_thread_settlement(tmp_path):
@@ -328,7 +341,7 @@ def test_stopped_or_replaced_owner_cannot_reopen_but_new_actual_start_can(tmp_pa
         result = await f.call("account.start", f.start_params)
         assert "result" in result
         new = f.plugin.accounts["synthetic"]
-        await new._accepted_ev.wait()
+        await asyncio.wait_for(new._accepted_ev.wait(), 5)
         assert new is not old and new.data["client"] is not client
         assert new.data["owner"] is not None
         new.data["owner"].snapshot()

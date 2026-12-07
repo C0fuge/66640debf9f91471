@@ -1,0 +1,244 @@
+//! Offline import of the legacy Contact Hub cache into a fresh snapshot.
+
+use std::{collections::BTreeMap, path::Path};
+
+use rusqlite::{Connection, params_from_iter, types::Value};
+
+use crate::{
+    backup::{self, BackupError},
+    migrations, now_millis,
+};
+
+/// Row counts from the consistent legacy database snapshot read by the importer.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct ImportReport {
+    /// Records carried into the new database, by table.
+    pub imported: BTreeMap<&'static str, u64>,
+    /// Records outside the implemented mapping, by legacy table.
+    pub skipped: BTreeMap<&'static str, u64>,
+    /// Number of disabled archive accounts created for imported platforms.
+    pub archive_accounts: u64,
+}
+
+/// Copy the mapped legacy cache to a new private SQLite file.
+///
+/// The legacy file is opened read-only and no real account is started. The
+/// output cannot be named `hub.db`. Its accounts are disabled and its outbox
+/// is empty. The operation never copies session files, secrets or cached paths.
+pub fn create(source: &Path, output: &Path) -> Result<ImportReport, BackupError> {
+    backup::stage_database(output, |destination| {
+        let source = backup::open_read_only(source)?;
+        let read = source.unchecked_transaction()?;
+        for table in [
+            "person",
+            "category",
+            "person_category",
+            "platform_handle",
+            "conversation",
+            "message",
+        ] {
+            if !real_table(&read, table)? {
+                return Err(BackupError::Invalid(
+                    "the legacy database is missing a required table",
+                ));
+            }
+        }
+        destination.pragma_update(None, "foreign_keys", "ON")?;
+        migrations::run(destination, migrations::LATEST)?;
+        let write = destination.transaction()?;
+        let mut report = ImportReport::default();
+        for (platform, name) in [("telegram", "Telegram"), ("max", "MAX")] {
+            let present = read.query_row(
+                "SELECT EXISTS(SELECT 1 FROM platform_handle WHERE platform = ?1)
+                      OR EXISTS(SELECT 1 FROM conversation WHERE platform = ?1)",
+                [platform],
+                |row| row.get::<_, bool>(0),
+            )?;
+            if present {
+                let now = now_millis();
+                write.execute(
+                    "INSERT INTO plugin (plugin_id, name, enabled, installed, first_seen_at, last_seen_at)
+                     VALUES (?1, ?2, 0, 0, ?3, ?3)",
+                    rusqlite::params![platform, name, now],
+                )?;
+                write.execute(
+                    "INSERT INTO account (account_id, plugin_id, label, enabled, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, 0, ?4, ?4)",
+                    rusqlite::params![format!("legacy-archive-{platform}"), platform, format!("{name} archive"), now],
+                )?;
+                report.archive_accounts += 1;
+            }
+        }
+        for mapping in MAPPINGS {
+            if mapping.optional && !real_table(&read, mapping.table)? {
+                continue;
+            }
+            let total = row_count(&read, mapping.table)?;
+            let imported = copy_rows(&read, &write, mapping.read, mapping.write)?;
+            report.imported.insert(mapping.table, imported);
+            report.skipped.insert(mapping.table, total - imported);
+        }
+        for table in ["folder", "conversation_folder", "presence_log"] {
+            if real_table(&read, table)? {
+                report.skipped.insert(table, row_count(&read, table)?);
+            }
+        }
+        write.commit()?;
+        read.commit()?;
+        Ok(report)
+    })
+}
+
+fn real_table(connection: &Connection, name: &str) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND type='table' AND name=?1)",
+        [name],
+        |row| row.get(0),
+    )
+}
+
+fn row_count(connection: &Connection, table: &str) -> rusqlite::Result<u64> {
+    // Names come only from the fixed mappings and the static omitted-table list.
+    connection.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+        row.get(0)
+    })
+}
+
+fn copy_rows(
+    source: &Connection,
+    destination: &Connection,
+    read: &str,
+    write: &str,
+) -> rusqlite::Result<u64> {
+    let mut read = source.prepare(read)?;
+    let mut write = destination.prepare(write)?;
+    let width = read.column_count();
+    let mut rows = read.query([])?;
+    let mut count = 0;
+    while let Some(row) = rows.next()? {
+        let values = (0..width)
+            .map(|column| row.get::<_, Value>(column))
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        write.execute(params_from_iter(values))?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+struct Mapping {
+    table: &'static str,
+    optional: bool,
+    read: &'static str,
+    write: &'static str,
+}
+
+// Legacy SQLAlchemy timestamps are UTC without a suffix in SQLite. Duplicate
+// keys or missing required relationships abort the staged import. The same chat
+// scope predicate is reused wherever child rows depend on an imported parent.
+macro_rules! chat_scope {
+    () => {
+        "c.platform IN ('telegram','max') AND c.kind IN ('dm','group','channel')
+            AND length(CAST(c.platform_chat_id AS BLOB)) BETWEEN 1 AND 256"
+    };
+}
+
+macro_rules! message_scope {
+    () => {
+        "m.platform = c.platform AND m.direction IN ('in','out')
+            AND length(CAST(m.platform_message_id AS BLOB)) BETWEEN 1 AND 256
+            AND m.platform_message_id NOT LIKE 'local:%'
+            AND unixepoch(m.sent_at, 'subsec') IS NOT NULL"
+    };
+}
+
+const MAPPINGS: &[Mapping] = &[
+    Mapping {
+        table: "person", optional: false,
+        read: "SELECT id, display_name, notes, CAST(round(unixepoch(created_at,'subsec') * 1000) AS INTEGER),
+                CAST(round(unixepoch(updated_at,'subsec') * 1000) AS INTEGER) FROM person",
+        write: "INSERT INTO person (id, display_name, notes, created_at, updated_at) VALUES (?1,?2,?3,?4,?5)",
+    },
+    Mapping {
+        table: "category", optional: false,
+        read: "SELECT id, name, color, sort_order FROM category",
+        write: "INSERT INTO category (id, name, color, sort_order) VALUES (?1,?2,?3,?4)",
+    },
+    Mapping {
+        table: "person_category", optional: false,
+        read: "SELECT person_id, category_id FROM person_category",
+        write: "INSERT INTO person_category (person_id, category_id) VALUES (?1,?2)",
+    },
+    Mapping {
+        table: "platform_handle", optional: false,
+        read: "SELECT id, 'legacy-archive-' || platform, platform_user_id, person_id, display_name,
+                username, phone, is_bot, is_contact,
+                CAST(round(unixepoch(first_seen,'subsec') * 1000) AS INTEGER),
+                CAST(round(unixepoch(last_seen,'subsec') * 1000) AS INTEGER)
+               FROM platform_handle WHERE platform IN ('telegram','max')
+                 AND length(CAST(platform_user_id AS BLOB)) BETWEEN 1 AND 256",
+        write: "INSERT INTO platform_handle (id, account_id, user_id, person_id, display_name, username,
+                    phone, is_bot, is_contact, first_seen_at, last_seen_at)
+                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+    },
+    Mapping {
+        table: "conversation", optional: false,
+        read: concat!("SELECT c.id, 'legacy-archive-' || c.platform, c.platform_chat_id, c.kind, c.title,
+                    h.platform_user_id, c.is_archived, c.is_muted, c.is_pinned, c.unread_count,
+                    c.unread_mentions, c.unread_reactions, c.forced_unread, c.read_max_id,
+                    CAST(round(unixepoch(c.mute_until,'subsec') * 1000) AS INTEGER),
+                    CAST(round(unixepoch(c.last_message_at,'subsec') * 1000) AS INTEGER),
+                    CAST(round(unixepoch(c.last_read_at,'subsec') * 1000) AS INTEGER),
+                    c.is_self_chat, c.member_count, c.can_post, c.is_forum, c.is_gone,
+                    c.notify_override, c.last_message_preview, c.last_message_kind
+               FROM conversation c LEFT JOIN platform_handle h ON h.id = c.handle_id
+               AND h.platform = c.platform AND length(CAST(h.platform_user_id AS BLOB)) BETWEEN 1 AND 256
+               WHERE ", chat_scope!()),
+        write: "INSERT INTO conversation (id, account_id, chat_id, kind, title, peer_user_id, archived,
+                   muted, pinned, unread_count, unread_mentions, unread_reactions, marked_unread,
+                   read_inbox_max_id, mute_until, last_message_at, local_read_at, is_self_chat, member_count,
+                   can_post, is_forum, is_gone, notify_override, last_message_preview, last_message_kind,
+                   created_at, updated_at)
+                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,0,0)",
+    },
+    Mapping {
+        table: "topic", optional: true,
+        read: concat!("SELECT t.id, t.conversation_id, t.platform_topic_id, t.title, t.icon_emoji, t.icon_color,
+                   t.is_general, t.unread_count, t.is_pinned, t.is_closed,
+                   CAST(round(unixepoch(t.last_message_at,'subsec') * 1000) AS INTEGER), t.last_message_preview
+               FROM topic t JOIN conversation c ON c.id=t.conversation_id WHERE ", chat_scope!(),
+               " AND length(CAST(t.platform_topic_id AS BLOB)) BETWEEN 1 AND 256"),
+        write: "INSERT INTO topic (id,conversation_id,topic_id,title,icon_emoji,icon_color,is_general,
+                    unread_count,pinned,closed,last_message_at,last_message_preview,created_at,updated_at)
+                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,0,0)",
+    },
+    Mapping {
+        table: "message", optional: false,
+        read: concat!("SELECT m.id,m.conversation_id,m.platform_message_id,nullif(m.topic_id,''),m.direction,
+                  CAST(round(unixepoch(m.sent_at,'subsec') * 1000) AS INTEGER),
+                  h.platform_user_id,coalesce(h.display_name,m.sender_label),m.sender_title,m.text,
+                  CASE WHEN m.media_type IN ('photo','video','gif','sticker','voice','video_note','music','document','other')
+                       THEN m.media_type WHEN m.media_type IS NOT NULL THEN 'other' END,
+                  CASE WHEN m.reply_to_platform_id IS NOT NULL AND m.reply_to_platform_id != ''
+                       THEN m.reply_to_platform_id END,
+                  m.is_edited, CASE WHEN m.delivery_status IN ('sent','delivered','read') THEN m.delivery_status END,
+                  m.is_pinned,m.is_deleted,m.mentioned,m.grouped_id,m.views,m.replies_count
+               FROM message m JOIN conversation c ON c.id=m.conversation_id
+               LEFT JOIN platform_handle h ON h.id=m.handle_id AND h.platform=m.platform
+               AND length(CAST(h.platform_user_id AS BLOB)) BETWEEN 1 AND 256
+               WHERE ", chat_scope!(), " AND ", message_scope!()),
+        write: "INSERT INTO message (id,conversation_id,message_id,topic_id,direction,sent_at,sender_id,
+                    sender_name,sender_title,text,media_kind,media_json,reply_to_id,reply_to_json,edited,
+                    delivery,is_pinned,deleted_at,mentioned,grouped_id,views,replies_count,created_at,updated_at)
+                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,
+                    CASE WHEN ?11 IS NOT NULL THEN json_object('kind',?11) END,
+                    ?12,CASE WHEN ?12 IS NOT NULL THEN json_object('message_id',?12) END,
+                    ?13,?14,?15,CASE WHEN ?16=1 THEN 0 END,?17,?18,?19,?20,?6,?6)",
+    },
+    Mapping {
+        table: "message_version", optional: true,
+        read: concat!("SELECT v.id,v.message_id,v.text,CAST(round(unixepoch(v.replaced_at,'subsec') * 1000) AS INTEGER)
+               FROM message_version v JOIN message m ON m.id=v.message_id JOIN conversation c ON c.id=m.conversation_id
+               WHERE ", chat_scope!(), " AND ", message_scope!()),
+        write: "INSERT INTO message_version (id,message_id,text,replaced_at) VALUES (?1,?2,?3,?4)",
+    },
+];

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultPreferences,validPreferences } from "../src/preferences/model";
-import { accentPresets,accentNames,namedPalettes,paletteMode,themeIds,type ThemeId } from "../src/preferences/palettes";
+import { accentPresets,accentNames,namedPalettes,paletteMode,themeIds } from "../src/preferences/palettes";
 import { contrast,themeTokens } from "../src/preferences/theme";
 import { translate } from "../src/i18n";
 
-const fills:Record<ThemeId,readonly string[]>={
+const fills:Record<typeof themeIds[number],readonly string[]>={
   dark:["#20252a","#191d21","#292f35","#303c41"],light:["#ffffff","#f2f4f6","#ffffff","#e2eee8"],
   day:["#ffffff","#9bbe8f","#ffffff","#effdde"],day_blue:["#ffffff","#74b4e0","#ffffff","#def1fd"],
   sakura:["#fff8fb","#f3cddc","#ffffff","#ffe1ec"],sunrise:["#fffaf3","#f2cf9f","#ffffff","#ffe8c7"],
@@ -30,9 +30,10 @@ test("classic dark/light preserve every preexisting base token exactly",()=>{
     for(const [key,value] of Object.entries(classic[theme]))assert.equal(tokens[key],value,`${theme} compatibility ${key}`);
   }
 });
-test("exact fourteen theme IDs retain five-field validation and canonical explicit identity",()=>{
+test("fixed palette IDs and system retain five-field validation and canonical identity",()=>{
   assert.equal(themeIds.length,14);assert.equal(new Set(themeIds).size,14);
   for(const theme of themeIds)assert.equal(validPreferences({...defaultPreferences,theme}),true,theme);
+  assert.equal(validPreferences({...defaultPreferences,theme:"system"}),true);
   for(const theme of ["auto","Night","night-green","lagoon","ember","url(secret)","",null,3])assert.equal(validPreferences({...defaultPreferences,theme}),false);
   assert.equal(validPreferences({...defaultPreferences,palette:"night"}),false);
   assert.notDeepEqual(themeTokens({...defaultPreferences,theme:"dark"}),themeTokens({...defaultPreferences,theme:"night"}));
