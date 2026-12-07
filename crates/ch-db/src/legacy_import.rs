@@ -100,7 +100,8 @@ fn real_table(connection: &Connection, name: &str) -> rusqlite::Result<bool> {
 fn row_count(connection: &Connection, table: &str) -> rusqlite::Result<u64> {
     // Names come only from the fixed mappings and the static omitted-table list.
     connection.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
-        row.get(0)
+        let count = row.get::<_, i64>(0)?;
+        u64::try_from(count).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, count))
     })
 }
 

@@ -6,7 +6,7 @@ import re
 import stat
 from contextlib import contextmanager
 
-from contact_hub_sdk import errors as rpc
+from contact_hub_sdk import current_request, errors as rpc
 from telethon import TelegramClient, errors as tg
 
 from python_socks import ProxyError, ProxyType
@@ -50,7 +50,14 @@ def platform_errors():
 def _credential(account, key):
     # Core supplies secret settings separately from the mutable runtime bundle.
     # An explicit setting takes precedence, including an invalid supplied value.
-    if key in account.settings:
+    ctx = current_request()
+    raw_settings = (ctx.raw_params["settings"]
+                    if ctx is not None and ctx.method == "account.start" and ctx.account is account
+                    else {})
+    if key in raw_settings:
+        # The SDK drops null dictionary entries when decoding account.start.
+        value = raw_settings[key]
+    elif key in account.settings:
         value = account.settings[key]
     elif key in account.secrets:
         value = account.secrets[key]
