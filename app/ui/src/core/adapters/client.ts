@@ -4,6 +4,8 @@ import { validPinnedParams,validPinnedView,validPinnedReceipt,pinnedToken,pinned
 import { chatLeaveMethods,validLeaveParams,validLeaveReview,validLeaveReceipt,leaveUnknown,leaveToken,invalidateLeaveAuthority,type ChatLeaveMethod } from "../chatLeave";
 import { ownProfileMethods,validOwnProfileParams,validOwnProfileEdit,validOwnProfileReview,validOwnProfileReceipt,ownProfileUnknown,ownProfileUser,ownProfileToken,type OwnProfileMethod } from "../ownProfile";
 import { validProfilePhotoParams,validProfilePhoto,profilePhotoSession } from "../profilePhotos";
+import { validSavedGifDescriptor, validSavedGifSelection, validSavedGifs, validSavedGifsParams } from "../savedGifs";
+import { cachedMediaToken } from "../mediaSource";
 import { newerHistoryGeneration,validHistoryGeneration,invalidateClearAuthority,clearHistoryMethods,validClearParams,validClearReceipt,validClearReview,type ClearHistoryMethod } from "../clearHistory";
 import { parseUniqueJson } from "./uniqueJson";
 import { groupJoinMethods,validGroupJoinParams,validGroupJoinReview,validJoinedGroup,groupJoinUnknown,decodeGroupJoinRefusal,isGroupJoinRefusal,type GroupJoinMethod } from "../groupJoin";
@@ -244,6 +246,28 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         }
         return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
       }
+      if (name === "listSavedGifs" || name === "openSavedGif") {
+        const mode = name === "openSavedGif" && validSavedGifSelection(params) ? params.mode : null;
+        if (name === "openSavedGif" ? !mode : !validSavedGifsParams(params)) throw failure("invalid_request");
+        let reply: unknown;
+        try {
+          reply = await send({method: name, params: structuredClone(params)} as CoreRequest);
+          if (typeof reply === "string") {
+            if (new TextEncoder().encode(reply).length > 16384) throw Error();
+            reply = parseUniqueJson(reply);
+          }
+        } catch { throw failure("unavailable"); }
+        const value = unpack(reply, false);
+        const valid = mode ? validSavedGifDescriptor(value, mode) : validSavedGifs(value);
+        if (!closed(reply, ["ok", "value"]) || !valid) {
+          if (mode && isObject(value) && cachedMediaToken(value.sessionId)) {
+            try { await send({method: "closeCachedMedia", params: {sessionId: value.sessionId}}); }
+            catch { /* Native expiry still bounds the session. */ }
+          }
+          throw failure("unavailable");
+        }
+        return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
+      }
       if(name==="openProfilePhoto"){
         if(!validProfilePhotoParams(params))throw failure("invalid_request");
         invalidateClearAuthority(clearOwner,params.accountId);
@@ -408,6 +432,8 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     getStickerAdmission: method("getStickerAdmission"),
     openStickerClip: method("openStickerClip"),
     openStickerThumbnail: method("openStickerThumbnail"),
+    listSavedGifs: method("listSavedGifs"),
+    openSavedGif: method("openSavedGif"),
     setStickerFavorite: method("setStickerFavorite"),
     getAppPreferences: method("getAppPreferences"),
     saveAppPreferences: method("saveAppPreferences"),

@@ -97,10 +97,14 @@ async fn fixture(mode: &str) -> (PathBuf, Arc<App>, Thread, Value) {
         chat_id: "chat".into(),
         topic_id: None,
     };
+    // Seed on the same writer as startup ingestion and reference backfill.
     let row = app
-        .read(|db| {
+        .core
+        .ingest()
+        .with_ingest(|ingest| -> ch_db::Result<i64> {
+            let tx = ingest.db().transaction()?;
             let chat = ch_db::insert_conversation(
-                db.conn(),
+                &tx,
                 &ConversationRow {
                     account_id: "owner".into(),
                     chat_id: "chat".into(),
@@ -110,7 +114,7 @@ async fn fixture(mode: &str) -> (PathBuf, Arc<App>, Thread, Value) {
                 },
             )?;
             ch_db::insert_topic(
-                db.conn(),
+                &tx,
                 &TopicRow {
                     conversation_id: chat,
                     topic_id: "topic".into(),
@@ -118,8 +122,8 @@ async fn fixture(mode: &str) -> (PathBuf, Arc<App>, Thread, Value) {
                     ..Default::default()
                 },
             )?;
-            Ok(ch_db::insert_message(
-                db.conn(),
+            let row = ch_db::insert_message(
+                &tx,
                 &MessageRow {
                     conversation_id: chat,
                     message_id: "message".into(),
@@ -130,10 +134,13 @@ async fn fixture(mode: &str) -> (PathBuf, Arc<App>, Thread, Value) {
                     sent_at: 1,
                     ..Default::default()
                 },
-            )?)
+            )?;
+            tx.commit().map_err(ch_db::Error::from)?;
+            Ok(row)
         })
         .await
-        .unwrap();
+        .expect("isolated profile fixture writer")
+        .expect("isolated conversation, topic, and message seed");
     let page = call(
         &app,
         "history",
@@ -628,15 +635,19 @@ async fn actual_profile_and_history_viewers_share_two_sessions_without_evicting_
         .config()
         .cache_dir("owner")
         .join("photo.png");
-    app.read(move |db| {
-        let chat = ch_db::conversation_rowid(db.conn(), "owner", "chat")?.unwrap();
-        let mut row = ch_db::get_message(db.conn(), chat, "message")?.unwrap();
-        row.media = Some(serde_json::from_value(json!({"kind":"photo","path":path})).unwrap());
-        ch_db::update_message(db.conn(), &row)?;
-        Ok(())
-    })
-    .await
-    .unwrap();
+    app.core
+        .ingest()
+        .with_ingest(move |ingest| -> ch_db::Result<()> {
+            let tx = ingest.db().transaction()?;
+            let chat = ch_db::conversation_rowid(&tx, "owner", "chat")?.unwrap();
+            let mut row = ch_db::get_message(&tx, chat, "message")?.unwrap();
+            row.media = Some(serde_json::from_value(json!({"kind":"photo","path":path})).unwrap());
+            assert!(ch_db::update_message(&tx, &row)?);
+            tx.commit().map_err(ch_db::Error::from)
+        })
+        .await
+        .expect("isolated History fixture writer")
+        .expect("isolated History cached photo seed");
     let history = call(
         &app,
         "openCachedMedia",

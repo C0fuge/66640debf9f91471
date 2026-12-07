@@ -37,6 +37,9 @@ case "${1:-}" in
     cargo build --locked -p ch-plugin-sdk --example echo
     # Fail compile/lint mistakes before the expensive native/resource suites.
     cargo clippy --locked --workspace --all-targets -- -D warnings
+    # Keep compilation outside the execution deadline so cold builds leave the
+    # same time for tests as warm builds. Both phases remain bounded.
+    timeout --signal=TERM --kill-after=30s 20m cargo test --locked --workspace --no-run
     # A blocked native test must fail with its log instead of consuming the full job.
     timeout --signal=TERM --kill-after=30s 15m cargo test --locked --workspace --no-fail-fast
     dbus-run-session -- env CH_NATIVE_PORTAL_TEST_BUS=1 cargo test --locked -p contact-hub native_portal_private_bus_transport -- --ignored --test-threads=1

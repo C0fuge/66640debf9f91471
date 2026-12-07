@@ -1,4 +1,5 @@
 import { validProfilePhoto,profilePhotoSession,validProfilePhotoDescriptor } from "../../core/profilePhotos";
+import { validSavedGifDescriptor,type SavedGifSelection } from "../../core/savedGifs";
 import type { CachedMediaDescriptor,CachedMediaSource,CoreClient,Message,ReplyOwnerContext,ReplySelection,ThreadKey } from "../../core";
 import { isObject } from "../../core/adapters/client";
 import { failureCode } from "./shared";
@@ -9,6 +10,15 @@ export interface CachedMediaTarget {thread:ThreadKey;selection:ReplySelection;fi
 export interface StickerThumbnailTarget {purpose:"stickerThumbnail";accountId:string;stickerId:string;previewContext:string}
 export interface ProfilePhotoTarget {purpose:"profilePhoto";accountId:string;userId:string;photoContext:string}
 export interface StickerClipTarget {purpose:"stickerClip";accountId:string;stickerId:string;clipContext:string}
+type CachedMediaPurpose = StickerThumbnailTarget | StickerClipTarget | ProfilePhotoTarget | (SavedGifSelection & {purpose:"savedGif"});
+function validPurposeDescriptor(target:CachedMediaPurpose,value:CachedMediaDescriptor){
+  switch(target.purpose){
+    case "profilePhoto": return validProfilePhotoDescriptor(value);
+    case "stickerClip": return validStickerClip(value);
+    case "stickerThumbnail": return validStickerThumbnail(value);
+    case "savedGif": return validSavedGifDescriptor(value,target.mode);
+  }
+}
 const id=(value:string)=>value.length>0&&new TextEncoder().encode(value).length<=256;
 export function cachedMediaFingerprint(message:Message){const a=message.attachment;return JSON.stringify([message.rowKey,message.messageId,message.topicId,message.direction,message.sentAt,
   message.deleted,message.mediaKind,a?[a.kind,a.name,a.mime,a.bytes,a.width,a.height,a.durationSeconds,a.hasSpoiler]:null]);}
@@ -30,7 +40,7 @@ const lanes=new WeakMap<CoreClient,{busy:boolean;listeners:Set<()=>void>}>();
 export function cachedMediaWork(client:CoreClient){
   let lane=lanes.get(client);if(!lane){lane={busy:false,listeners:new Set()};lanes.set(client,lane);}const value=lane;
   return {busy:()=>value.busy,subscribe(listener:()=>void){value.listeners.add(listener);return()=>{value.listeners.delete(listener);};},
-    async open(target:CachedMediaTarget|StickerThumbnailTarget|StickerClipTarget|ProfilePhotoTarget,current:()=>boolean,onDescriptor:(close:()=>Promise<void>)=>void,onEmpty?:()=>void){
+    async open(target:CachedMediaTarget|CachedMediaPurpose,current:()=>boolean,onDescriptor:(close:()=>Promise<void>)=>void,onEmpty?:()=>void){
       if(value.busy)throw {code:"conflict"};value.busy=true;value.listeners.forEach(listener=>listener());
       let opened:unknown,resource:unknown,nativeId:string|null=null,closing:Promise<void>|null=null;
       const close=()=>closing??=(async()=>{if(nativeId!==null)try{await client.closeCachedMedia({sessionId:nativeId});}catch{/* Native ownership is still revoked/expired independently. */}})();
@@ -41,13 +51,15 @@ export function cachedMediaWork(client:CoreClient){
           if(!validProfilePhoto(result,target.accountId,target.userId))throw {code:"internal"};
           if(result.descriptor===null){if(current())onEmpty?.();return null;}
           opened=result.descriptor;
+        }else if("purpose" in target&&target.purpose==="savedGif"){
+          opened=await client.openSavedGif({accountId:target.accountId,context:target.context,gifId:target.gifId,mode:target.mode});
         }else if("purpose" in target){
           opened=target.purpose==="stickerClip"
             ?await client.openStickerClip({accountId:target.accountId,stickerId:target.stickerId,clipContext:target.clipContext})
             :await client.openStickerThumbnail({accountId:target.accountId,stickerId:target.stickerId,previewContext:target.previewContext});
         }else opened=await client.openCachedMedia({thread:{...target.thread},selection:{...target.selection,ownerContext:{...target.selection.ownerContext}}});
         if(isObject(opened)&&cachedMediaToken(opened.sessionId))nativeId=opened.sessionId;
-        if(!validCachedMedia(opened)||"purpose" in target&&!(target.purpose==="profilePhoto"?validProfilePhotoDescriptor(opened):target.purpose==="stickerClip"?validStickerClip(opened):validStickerThumbnail(opened)))throw {code:"internal"};
+        if(!validCachedMedia(opened)||"purpose" in target&&!validPurposeDescriptor(target,opened))throw {code:"internal"};
         const descriptor=Object.freeze({...opened});if(!current()){await close();return null;}onDescriptor(close);
         if(typeof client.cachedMediaSource!=="function")throw {code:"unsupported"};
         resource=await client.cachedMediaSource(descriptor);

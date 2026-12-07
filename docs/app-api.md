@@ -1160,6 +1160,20 @@ Once adopted, the existing idle/hard session lifetimes and Close/drain rules
 apply, with original scope and lifecycle still required. This is explicit Video
 playback only; it makes no claim of general animated/TGS support.
 
+## Saved Telegram GIFs
+
+`listSavedGifs({accountId})` explicitly reads the saved GIF catalog for the
+connected Telegram account. It returns `{context,gifs}` with up to 100 supported
+MP4 rows of `{id,width,height,duration,mime}`. The context and row IDs are opaque.
+The list can omit unsupported or oversized entries and has no pagination.
+
+`openSavedGif({accountId,context,gifId,mode})` accepts an issued row from that
+catalog. Choose `thumbnail` for a static preview up to 2 MiB or `clip` for MP4
+playback up to 16 MiB. Both modes return the existing cached media descriptor.
+The App holds the private cache file and uses the existing byte range and close
+operations. Catalog replacement or connection loss revokes the original scope,
+including an open viewer. These operations provide viewing only.
+
 ## Original scheduled queue
 
 `listScheduledMessages({thread})` explicitly reads the whole chat queue. `topicId`

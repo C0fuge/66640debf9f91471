@@ -54,7 +54,7 @@ pub struct CachedMediaResponse {
     pub body:Vec<u8>,
 }
 fn lock<T>(value:&Mutex<T>)->std::sync::MutexGuard<'_,T> {value.lock().unwrap_or_else(std::sync::PoisonError::into_inner)}
-fn valid_token(token:&str)->bool {token.len()==32&&token.bytes().all(|byte|byte.is_ascii_digit()||(b'a'..=b'f').contains(&byte))}
+pub(crate) fn valid_token(token:&str)->bool {token.len()==32&&token.bytes().all(|byte|byte.is_ascii_digit()||(b'a'..=b'f').contains(&byte))}
 fn random_token()->Result<String> {let mut bytes=[0u8;16];getrandom::fill(&mut bytes).map_err(|_|Failure::Internal)?;Ok(bytes.iter().map(|byte|format!("{byte:02x}")).collect())}
 fn cache_error(error:crate::cache_file::CacheFileError)->Failure {match error {
     crate::cache_file::CacheFileError::TooLarge|crate::cache_file::CacheFileError::Unsupported=>Failure::Unsupported,
@@ -122,6 +122,15 @@ pub(crate) struct StickerClipTarget {
     pub(crate) check:Arc<dyn Fn()->Result<()>+Send+Sync>,
     pub(crate) admission:Arc<dyn Fn()->Result<()>+Send+Sync>,
 }
+/// Purpose-issued GIF file authority backed by the original saved catalog.
+pub(crate) struct SavedGifTarget {
+    pub(crate) owner: AccountStorageObservation,
+    pub(crate) run: CancellationToken,
+    pub(crate) scope: CancellationToken,
+    pub(crate) mode: crate::pinned::SavedGifMode,
+    pub(crate) check: Arc<dyn Fn() -> Result<()> + Send + Sync>,
+    pub(crate) admission: Arc<dyn Fn() -> Result<()> + Send + Sync>,
+}
 pub(crate) type ProfilePhotoDbCheck = dyn Fn(&Db)->Result<()>+Send+Sync;
 /// Genuine original profile read purpose; metadata only after installation.
 pub(crate) struct ProfilePhotoTarget {
@@ -133,16 +142,17 @@ pub(crate) struct ProfilePhotoTarget {
     pub(crate) db_check:Arc<ProfilePhotoDbCheck>,
     pub(crate) admission:Arc<dyn Fn()->Result<()>+Send+Sync>,
 }
-enum Target {History(Box<HistoryTarget>),StickerThumbnail(Box<StickerThumbnailTarget>),StickerClip(Box<StickerClipTarget>),ProfilePhoto(Box<ProfilePhotoTarget>)}
+enum Target {History(Box<HistoryTarget>),StickerThumbnail(Box<StickerThumbnailTarget>),StickerClip(Box<StickerClipTarget>),ProfilePhoto(Box<ProfilePhotoTarget>),SavedGif(Box<SavedGifTarget>)}
 impl Target {
-    fn purpose_owner(&self)->Result<&AccountStorageObservation> {match self {Self::StickerThumbnail(t)=>Ok(&t.owner),Self::StickerClip(t)=>Ok(&t.owner),Self::ProfilePhoto(t)=>Ok(&t.owner),_=>Err(Failure::Internal)}}
-    fn admission(&self)->Result<()> {match self {Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.admission)(),Self::StickerClip(target)=>(target.admission)(),Self::ProfilePhoto(target)=>(target.admission)()}}
-    fn control(&self)->Result<()> {match self {Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.check)(),Self::StickerClip(target)=>(target.check)(),Self::ProfilePhoto(target)=>(target.check)()}}
+    fn purpose_owner(&self)->Result<&AccountStorageObservation> {match self {Self::StickerThumbnail(t)=>Ok(&t.owner),Self::StickerClip(t)=>Ok(&t.owner),Self::ProfilePhoto(t)=>Ok(&t.owner),Self::SavedGif(t)=>Ok(&t.owner),_=>Err(Failure::Internal)}}
+    fn admission(&self)->Result<()> {match self {Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.admission)(),Self::StickerClip(target)=>(target.admission)(),Self::ProfilePhoto(target)=>(target.admission)(),Self::SavedGif(target)=>(target.admission)()}}
+    fn control(&self)->Result<()> {match self {Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.check)(),Self::StickerClip(target)=>(target.check)(),Self::ProfilePhoto(target)=>(target.check)(),Self::SavedGif(target)=>(target.check)()}}
     fn revocations(&self)->(CancellationToken,CancellationToken) {match self {
         Self::History(_)=>(CancellationToken::new(),CancellationToken::new()),
         Self::StickerThumbnail(target)=>(target.run.clone(),target.scope.clone()),
         Self::StickerClip(target)=>(target.run.clone(),target.scope.clone()),
         Self::ProfilePhoto(target)=>(target.run.clone(),target.scope.clone()),
+        Self::SavedGif(target)=>(target.run.clone(),target.scope.clone()),
     }}
     fn check(&self,db:&Db,binding:&AccountStorageBinding)->Result<()> {match self {
         Self::History(target)=>target.check(db,binding),
@@ -157,6 +167,11 @@ impl Target {
             (target.check)()
         },
         Self::StickerClip(target)=>{
+            owner_check(db,binding)?;
+            if target.owner.is_revoked()||target.owner!=binding.observation() {return Err(Failure::Conflict);}
+            (target.check)()
+        },
+        Self::SavedGif(target)=>{
             owner_check(db,binding)?;
             if target.owner.is_revoked()||target.owner!=binding.observation() {return Err(Failure::Conflict);}
             (target.check)()
@@ -218,8 +233,9 @@ impl Service {
                     Err(tokio::sync::broadcast::error::RecvError::Closed)=>break,
                     _=>{if let Some(service)=weak.upgrade() {
                         if service.core.storage_failed() {service.close();break;}
+                        #[cfg(test)] service.at("control_sweep");
                         let mut state=lock(&service.state);state.entries.retain(|_,session| {
-                            if matches!(session.target,Target::StickerThumbnail(_)|Target::StickerClip(_)|Target::ProfilePhoto(_))&&session.target.control().is_err() {session.cancel.cancel();false}else{true}
+                            if matches!(session.target,Target::StickerThumbnail(_)|Target::StickerClip(_)|Target::ProfilePhoto(_)|Target::SavedGif(_))&&session.target.control().is_err() {session.cancel.cancel();false}else{true}
                         });
                     }},
                 },
@@ -302,6 +318,9 @@ impl Service {
     pub(crate) async fn open_sticker_clip(self:&Arc<Self>,target:StickerClipTarget,path:PathBuf)->Result<Value> {
         self.open_purpose(Target::StickerClip(Box::new(target)),path,None).await
     }
+    pub(crate) async fn open_saved_gif_media(self: &Arc<Self>, target: SavedGifTarget, path: PathBuf, actual: Arc<dyn Send + Sync>) -> Result<Value> {
+        self.open_purpose(Target::SavedGif(Box::new(target)), path, Some(actual)).await
+    }
     pub(crate) async fn open_profile_photo(self:&Arc<Self>,target:ProfilePhotoTarget,path:PathBuf,actual:Arc<dyn Send+Sync>)->Result<Value> {
         self.open_purpose(Target::ProfilePhoto(Box::new(target)),path,Some(actual)).await
     }
@@ -337,13 +356,15 @@ impl Service {
             let source=CacheRead::open(&service.core,service.directory.clone(),&root,&path).map_err(cache_error)?;
             let length=source.file.metadata().byte_len;
             let clip=matches!(target,Target::StickerClip(_));
-            if length==0||length>if clip {8*1024*1024}else{2*1024*1024} {return Err(Failure::Unsupported);}
+            let gif_clip=matches!(&target,Target::SavedGif(t) if matches!(t.mode,crate::pinned::SavedGifMode::Clip));
+            let limit=if gif_clip {16*1024*1024}else if clip {8*1024*1024}else{2*1024*1024};
+            if length==0||length>limit {return Err(Failure::Unsupported);}
             let bytes=source.file.read_range(0,length as u32,|| {
                 #[cfg(test)] service.at(if clip {"clip_chunk"}else{"thumbnail_chunk"});
                 service.control().is_ok()&&!binding.is_revoked()&&target.control().is_ok()&&target.admission().is_ok()
                     &&(!matches!(target,Target::ProfilePhoto(_))||service.check_target(&binding,&target).is_ok())
             }).map_err(cache_error)?;
-            let format=if clip {sticker_webm::recognize(&bytes)?}else{static_image::recognize(&bytes)?};
+            let format=if gif_clip {format::saved_gif_mp4(&bytes)?}else if clip {sticker_webm::recognize(&bytes)?}else{static_image::recognize(&bytes)?};
             let now=Instant::now();let session=Arc::new(Session {source,binding,_capacity:capacity,target,format,length,cancel:CancellationToken::new(),born:now,last:Mutex::new(now),wake:Arc::new(Notify::new()),_directory:service.directory.clone()});
             service.check_target(&session.binding,&session.target)?;
             session.source.file.check_unchanged().map_err(cache_error)?;session.io_control(&service)?;

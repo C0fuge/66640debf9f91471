@@ -37,7 +37,7 @@ class Sink:
         pass
 
 
-def static_format(data):
+def static_format(data, *, capability="stickers"):
     """Allow static image containers, without executing or decoding their content."""
     if data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9"):
         return ".jpg"
@@ -79,7 +79,7 @@ def static_format(data):
             offset, count = end + size % 2, count + 1
             if offset == len(data) and image:
                 return ".webp"
-    raise rpc.NotSupported("Telegram did not return a supported static sticker thumbnail.", capability="stickers")
+    raise rpc.NotSupported("Telegram did not return a supported static thumbnail.", capability=capability)
 
 
 def choose(document):

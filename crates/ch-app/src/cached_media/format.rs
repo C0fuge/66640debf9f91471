@@ -106,7 +106,7 @@ fn ogg(bytes:&[u8])->bool {
     let begin=27+segments;let Some(packet)=bytes.get(begin..begin+length) else {return false;};
     packet.starts_with(b"OpusHead")||packet.starts_with(b"\x01vorbis")||packet.starts_with(b"Speex   ")||packet.starts_with(b"\x7fFLAC")
 }
-fn mp4(bytes:&[u8],size:u64)->bool {
+fn mp4(bytes:&[u8],size:u64, allow_audio_brand:bool)->bool {
     let mut position=0usize;
     for _ in 0..16 {
         let Some(header)=bytes.get(position..position.saturating_add(8)) else {return false;};
@@ -115,14 +115,47 @@ fn mp4(bytes:&[u8],size:u64)->bool {
         if &header[4..8]==b"ftyp" {
             if !(16..=4096).contains(&length)||!length.is_multiple_of(4) {return false;}
             let Some(box_bytes)=usize::try_from(length).ok().and_then(|length|bytes.get(position..position+length)) else {return false;};
-            let brands=[b"isom",b"iso2",b"iso4",b"iso5",b"iso6",b"mp41",b"mp42",b"avc1",b"M4V ",b"M4A ",b"dash"];
-            return brands.iter().any(|brand|&box_bytes[8..12]==*brand)
-                ||box_bytes[16..].as_chunks::<4>().0.iter().any(|brand|brands.contains(&brand));
+            let video_brands=[b"isom",b"iso2",b"iso4",b"iso5",b"iso6",b"mp41",b"mp42",b"avc1",b"M4V ",b"dash"];
+            let recognized=|brand:&[u8;4]|video_brands.contains(&brand)||allow_audio_brand&&brand==b"M4A ";
+            return recognized(box_bytes[8..12].try_into().unwrap())
+                ||box_bytes[16..].as_chunks::<4>().0.iter().any(recognized);
         }
         if !matches!(&header[4..8],b"free"|b"skip"|b"wide") {return false;}
         let Some(next)=usize::try_from(length).ok().and_then(|length|position.checked_add(length)) else {return false;};position=next;
     }
     false
+}
+/// Saved GIF files use a complete bounded MP4 box sequence. This is a
+/// container check; the media decoder remains responsible for video validity.
+#[cfg(target_os = "linux")]
+pub(super) fn saved_gif_mp4(bytes: &[u8]) -> Result<Format> {
+    if !mp4(bytes, bytes.len() as u64, false) {
+        return Err(Failure::Unsupported);
+    }
+    let mut remaining = bytes;
+    let (mut types, mut media, mut metadata) = (false, false, false);
+    for _ in 0..512 {
+        let header = remaining.get(..8).ok_or(Failure::Unsupported)?;
+        let length = usize::try_from(u32be(header).ok_or(Failure::Unsupported)?).map_err(|_| Failure::Unsupported)?;
+        if !(8..=remaining.len()).contains(&length) {
+            return Err(Failure::Unsupported);
+        }
+        match &header[4..8] {
+            b"ftyp" if types => return Err(Failure::Unsupported),
+            b"ftyp" => types = true,
+            b"mdat" if length > 8 => media = true,
+            b"moov" if length > 8 => metadata = true,
+            _ => {}
+        }
+        remaining = &remaining[length..];
+        if remaining.is_empty() {
+            if types && media && metadata {
+                return Ok(Format { kind: "video", mime: "video/mp4" });
+            }
+            break;
+        }
+    }
+    Err(Failure::Unsupported)
 }
 fn vint(bytes:&[u8],id:bool)->Option<(u64,usize)> {
     let first=*bytes.first()?;let count=(first.leading_zeros()+1) as usize;if count>8||id&&count>4 {return None;}
@@ -151,7 +184,7 @@ pub(super) fn recognize(bytes:&[u8],size:u64,media:&Media)->Result<Format> {
         else if wave(bytes,size) {Format {kind:"audio",mime:"audio/wav"}}
         else if ogg(bytes) {Format {kind:"audio",mime:"audio/ogg"}}
         else if mp3(bytes) {Format {kind:"audio",mime:"audio/mpeg"}}
-        else if mp4(bytes,size) {if matches!(kind,"music"|"voice") {Format {kind:"audio",mime:"audio/mp4"}}else{Format {kind:"video",mime:"video/mp4"}}}
+        else if mp4(bytes,size,true) {if matches!(kind,"music"|"voice") {Format {kind:"audio",mime:"audio/mp4"}}else{Format {kind:"video",mime:"video/mp4"}}}
         else if webm(bytes) {if matches!(kind,"music"|"voice") {Format {kind:"audio",mime:"audio/webm"}}else{Format {kind:"video",mime:"video/webm"}}}
         else {return Err(Failure::Unsupported);};
     let agrees=match kind {"photo"=>format.kind=="image","voice"|"music"=>format.kind=="audio","video"|"video_note"|"gif"=>format.kind=="video","document"|"other"|"sticker"=>true,_=>false};

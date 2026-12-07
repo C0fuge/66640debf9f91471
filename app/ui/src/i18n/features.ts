@@ -1596,6 +1596,23 @@ export const featureMessages = {
   "This attempt did not change the group photo. Temporary uploaded bytes may remain. This attempt cannot be retried.": {en:"This attempt did not change the group photo. Temporary uploaded bytes may remain. This attempt cannot be retried.",ru:"Эта попытка не изменила фото группы. Временные загруженные данные могут сохраниться. Повторить эту попытку нельзя."},
   "Upload was refused. Deliberately choose or review an image for a separate new action.": {en:"Upload was refused. Deliberately choose or review an image for a separate new action.",ru:"В загрузке отказано. Явно выберите или проверьте изображение для отдельного нового действия."},
   "bytes": {en:"bytes",ru:"байт"},
+  "Saved GIFs": {en:"Saved GIFs",ru:"Сохранённые GIF"},
+  "Saved GIF preview": {en:"Saved GIF preview",ru:"Просмотр GIF"},
+  "Saved GIFs are unavailable for this account.": {en:"Saved GIFs are unavailable for this account.",ru:"Сохранённые GIF недоступны для этого аккаунта."},
+  "Could not watch account changes. Close and reopen saved GIFs.": {en:"Could not watch account changes. Close and reopen saved GIFs.",ru:"Не удалось подключиться к обновлениям аккаунта. Закройте и снова откройте сохранённые GIF."},
+  "Load saved GIFs": {en:"Load saved GIFs",ru:"Загрузить сохранённые GIF"},
+  "Refresh saved GIFs": {en:"Refresh saved GIFs",ru:"Обновить список GIF"},
+  "Loading saved GIFs…": {en:"Loading saved GIFs…",ru:"Загрузка сохранённых GIF…"},
+  "Opening saved GIF…": {en:"Opening saved GIF…",ru:"Открытие GIF…"},
+  "Could not load saved GIFs.": {en:"Could not load saved GIFs.",ru:"Не удалось загрузить сохранённые GIF."},
+  "Could not open this saved GIF.": {en:"Could not open this saved GIF.",ru:"Не удалось открыть этот GIF."},
+  "This GIF could not be displayed.": {en:"This GIF could not be displayed.",ru:"Не удалось показать этот GIF."},
+  "No supported saved GIFs to display.": {en:"No supported saved GIFs to display.",ru:"Нет сохранённых GIF, которые можно показать."},
+  "Showing {count} saved GIFs. There may be more.": {en:"Showing {count} saved GIFs. There may be more.",ru:"Показано {count} сохранённых GIF. Возможно, есть и другие."},
+  "GIF previews are unavailable in this connection.": {en:"GIF previews are unavailable in this connection.",ru:"Просмотр GIF недоступен при этом подключении."},
+  "Open GIF thumbnail": {en:"Open GIF thumbnail",ru:"Открыть миниатюру GIF"},
+  "Open GIF video": {en:"Open GIF video",ru:"Открыть видео GIF"},
+  "{width} × {height} · {seconds} s": {en:"{width} × {height} · {seconds} s",ru:"{width} × {height} · {seconds} с"},
 } as const satisfies MessageCatalog;
 
 // All reachable feature controls/notices/date paths use this catalog/provider.

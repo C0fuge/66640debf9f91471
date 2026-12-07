@@ -19,6 +19,8 @@ import { ContactLookupPanel,lookupAvailable } from "./components/profiles/Contac
 import { AccountSessionsPanel,sessionsAvailable } from "./components/accounts/AccountSessionsPanel";
 import { stickerCapability } from "./components/accounts/stickerChoices";
 import { StickerPacksPanel,packsAvailable } from "./components/accounts/StickerPacksPanel";
+import { SavedGifsPanel, savedGifsAvailable } from "./components/accounts/SavedGifsPanel";
+import { savedGifsSupported } from "./core/savedGifs";
 import { StickerReceiptHistoryPanel } from "./components/accounts/StickerReceiptHistoryPanel";
 import { StickerChoicesPanel,stickersAvailable } from "./components/accounts/StickerChoicesPanel";
 import { TopicPicker } from "./components/thread/TopicPicker";
@@ -29,7 +31,7 @@ import { PreferencesProvider,useAppPreferences } from "./preferences/Preferences
 import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
-type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "accountSignOut" | "pinnedOrder" | "stickers" | "packs" | "stickerHistory"; id: string };
+type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "accountSignOut" | "pinnedOrder" | "stickers" | "packs" | "savedGifs" | "stickerHistory"; id: string };
 const anyChange = (change: CoreChange) => change.kind !== "preferences" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated" && change.kind !== "folderRulesInvalidated" && change.kind !== "accountSignOutInvalidated";
 
 function accountStatus(account: AccountSummary) {
@@ -187,6 +189,9 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
               onClick={()=>setPanel({kind:"stickers",id:account.accountId})} aria-label={t("Stickers")}><Star size={17}/>{t("Stickers")}</button>}
             {(stickerCapability(platform,"stickers")||stickerCapability(platform,"stickers.search"))&&typeof client.listInstalledStickerPacks==="function"&&typeof client.getStickerPackChoices==="function"&&<button disabled={!!error||!packsAvailable(account,platform)}
               onClick={()=>setPanel({kind:"packs",id:account.accountId})} aria-label={t("Sticker packs")}><Star size={17}/>{t("Sticker packs")}</button>}
+            {savedGifsSupported(platform) && typeof client.listSavedGifs === "function" && typeof client.openSavedGif === "function" &&
+              <button disabled={!!error || !savedGifsAvailable(account, platform)} onClick={() => setPanel({kind:"savedGifs", id:account.accountId})}>
+                <Star size={17}/>{t("Saved GIFs")}</button>}
             {account.enabled && account.phase === "running" && account.state === "auth_required" && supportsSignIn(platform) &&
               <button disabled={!!error} onClick={() => setPanel({ kind: "auth", id: account.accountId })}><LogIn size={17} />{t("Sign in")}</button>}
           </>}
@@ -239,6 +244,9 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
       available={!error&&stickersAvailable(account,platform)} close={closePanel}/>}
     {account&&platform&&panel?.kind==="packs"&&panel.id===accountId&&<StickerPacksPanel key={`packs:${accountId}`} client={client} account={account} plugin={platform}
       available={!error&&packsAvailable(account,platform)} close={closePanel}/>}
+    {account && platform && panel?.kind === "savedGifs" && panel.id === accountId &&
+      <SavedGifsPanel key={`savedGifs:${accountId}`} client={client} account={account}
+        available={!error && savedGifsAvailable(account, platform)} close={closePanel}/>}
     {account&&panel?.kind==="stickerHistory"&&panel.id===accountId&&<StickerReceiptHistoryPanel key={`stickerHistory:${accountId}`} client={client} account={account}
       available={!error} close={closePanel}/>}
     {account && platform && panel?.kind === "auth" && panel.id === accountId &&

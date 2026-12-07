@@ -8,54 +8,6 @@ use crate::runtime::AccountStorageObservation;
 pub type ProfilePhotoWorkOwner = Arc<dyn Send + Sync>;
 const METHOD: &str = "profile.photos";
 
-// Permanent vetoes close A–B–A changes even between periodic/read checkpoints.
-// Entries retain only one cancellation token per observed original account.
-#[derive(Default)]
-pub(super) struct Epochs(Mutex<HashMap<(String, String), CancellationToken>>);
-impl Epochs {
-    pub(super) fn capture(&self, plugin: &str, account: &str) -> CancellationToken {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry((plugin.into(), account.into()))
-            .or_default()
-            .clone()
-    }
-    pub(super) fn invalidate(&self, plugin: &str, account: Option<&str>) {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|(p, a), token| {
-                let keep = p != plugin || account.is_some_and(|account| a != account);
-                if !keep {
-                    token.cancel();
-                }
-                keep
-            });
-    }
-}
-pub(super) fn same_negotiation(a: &PluginState, b: &PluginState) -> bool {
-    a == b
-        && match (a, b) {
-            (
-                PluginState::Running {
-                    capabilities: a, ..
-                },
-                PluginState::Running {
-                    capabilities: b, ..
-                },
-            ) => Arc::ptr_eq(a, b),
-            _ => true,
-        }
-}
-pub(super) fn identity_changed(a: &AccountInfo, b: &AccountInfo) -> bool {
-    a.me.as_ref().map(|m| &m.id) != b.me.as_ref().map(|m| &m.id)
-        || a.wanted != b.wanted
-        || a.phase != b.phase
-        || a.reconnecting != b.reconnecting
-        || a.state != b.state
-}
-
 /// Lease-free producer/storage/run/self/negotiation evidence. Capture before the
 /// original profile/contact observation; mint a purpose proof only in its successful
 /// projection. Target/source authority remains the consumer's independent duty.
@@ -481,7 +433,7 @@ pub(super) fn publish(supervisor: &Supervisor, conn: &Arc<Conn>, call: Call) {
                 .ok_or_else(unavailable)?;
             let epoch = supervisor
                 .registry
-                .profile_photo_epochs
+                .account_identity_epochs
                 .capture(producer.plugin(), producer.account());
             let origin = ProfilePhotoOrigin {
                 connection: Arc::downgrade(conn),

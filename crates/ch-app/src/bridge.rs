@@ -213,6 +213,8 @@ impl App {
             Request::ListCommonChats {account_id,user_context,limit}=>self.pinned.common_chats(account_id,user_context,limit).await,
             Request::ListBlockedUsers {account_id,limit,cursor}=>self.pinned.blocked_users(account_id,limit,cursor).await,
             Request::SetUserBlocked {account_id,user_id,user_context,blocked}=>self.pinned.set_user_blocked(account_id,user_id,user_context,blocked).await,
+            Request::ListSavedGifs {account_id}=>self.pinned.list_saved_gifs(account_id).await,
+            Request::OpenSavedGif {account_id,context,gif_id,mode}=>self.pinned.open_saved_gif(account_id,context,gif_id,mode).await,
             Request::OpenStickerClip {account_id,sticker_id,clip_context}=>self.pinned.open_sticker_clip(account_id,sticker_id,clip_context,self.cached_media.clone()).await,
             Request::OpenProfilePhoto {account_id,photo_context}=>self.pinned.open_profile_photo(account_id,photo_context,self.cached_media.clone(),caller).await,
             Request::OpenStickerThumbnail {account_id,sticker_id,preview_context}=>self.pinned.open_sticker_thumbnail(account_id,sticker_id,preview_context,self.cached_media.clone()).await,

@@ -457,6 +457,13 @@ impl HostHandle {
         self.0.registry.running_account_token(plugin_id, account_id)
     }
 
+    /// A veto token for the current connected identity. Any intervening
+    /// disconnect, reconnect, self change, or negotiation replacement revokes
+    /// this token permanently, even if the same account later looks identical.
+    pub fn connected_account_token(&self, plugin_id: &str, account_id: &str) -> Option<CancellationToken> {
+        self.0.registry.connected_account_token(plugin_id, account_id, |record| self.visible(record))
+    }
+
     pub(crate) fn revoke_account_run(&self, plugin_id: &str, account_id: &str) {
         self.0.registry.revoke_account_run(plugin_id, account_id);
     }
