@@ -1302,7 +1302,8 @@ async fn pinned_and_profile_photo_retained_jobs_share_the_same_four_slot_invento
             .is_err()
     );
     assert_eq!(f.count(METHODS[0]), 3);
-    assert_eq!(rejected.load(Ordering::SeqCst), 1);
+    // The rejection reply can wake the caller before the publisher drops the command's owner.
+    until(|| rejected.load(Ordering::SeqCst) == 1).await;
     assert!(held.iter().all(|d| d.load(Ordering::SeqCst) == 0));
     assert_eq!(photo_drops.load(Ordering::SeqCst), 0);
     photo.abort();
