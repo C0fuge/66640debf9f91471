@@ -201,26 +201,41 @@ def desktop_smoke(bundle, logs):
         require(keyring.poll() is None, "Private Secret Service exited")
         with child([str(bundle / "bin/contact-hub")], logs / "desktop.log") as app:
             deadline = time.monotonic() + 30
+            database = Path(os.environ["CH_DATA_DIR"]) / "hub.db"
+            uri = f"file:{quote(str(database), safe='/')}?mode=ro"
+            expected = sorted((name, str(bundle / "plugins" / name)) for name in SUPPORTED)
+            visible = False
+            ready = False
+            database_state = "not created"
             while True:
                 require(app.poll() is None, "Packaged desktop exited before window publication")
-                window = subprocess.run(
-                    ["xdotool", "search", "--all", "--onlyvisible",
-                     "--pid", str(app.pid), "--name", "^Contact Hub$"],
-                    capture_output=True, timeout=4,
-                )
-                if window.returncode == 0 and window.stdout.strip():
+                if not visible:
+                    window = subprocess.run(
+                        ["xdotool", "search", "--all", "--onlyvisible",
+                         "--pid", str(app.pid), "--name", "^Contact Hub$"],
+                        capture_output=True, timeout=4,
+                    )
+                    visible = window.returncode == 0 and bool(window.stdout.strip())
+                if not ready and database.is_file():
+                    try:
+                        with closing(sqlite3.connect(uri, uri=True, timeout=0.1)) as db:
+                            rows = db.execute(
+                                "SELECT plugin_id, install_dir FROM plugin WHERE installed = 1 ORDER BY plugin_id"
+                            ).fetchall()
+                            accounts = db.execute("SELECT COUNT(*) FROM account").fetchone()
+                    except sqlite3.OperationalError as error:
+                        database_state = str(error)
+                    else:
+                        require(accounts == (0,), "The initially empty desktop created unexpected accounts")
+                        require(all(row in expected for row in rows), "The desktop discovered unexpected plugin paths")
+                        ready = rows == expected
+                        database_state = f"{len(rows)} bundled plugin rows"
+                # GTK can map the window before setup has opened or populated SQLite.
+                if visible and ready:
                     break
-                require(time.monotonic() < deadline, "Packaged desktop window did not appear")
+                require(time.monotonic() < deadline,
+                        f"Desktop startup incomplete (visible={visible}, database={database_state})")
                 time.sleep(0.1)
-            database = Path(os.environ["CH_DATA_DIR"]) / "hub.db"
-            with closing(sqlite3.connect(f"file:{quote(str(database), safe='/')}?mode=ro", uri=True)) as db:
-                rows = db.execute(
-                    "SELECT plugin_id, install_dir FROM plugin WHERE installed = 1 ORDER BY plugin_id"
-                ).fetchall()
-                expected = sorted((name, str(bundle / "plugins" / name)) for name in SUPPORTED)
-                require(rows == expected, "The desktop did not discover the two packaged plugins")
-                require(db.execute("SELECT COUNT(*) FROM account").fetchone() == (0,),
-                        "The initially empty desktop created unexpected accounts")
             require(app.poll() is None, "Packaged desktop exited during the state check")
     print("Original desktop mapped its window and discovered both plugins with zero accounts", flush=True)
 
