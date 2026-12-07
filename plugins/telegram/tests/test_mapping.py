@@ -117,6 +117,7 @@ def test_live_updates_and_partial_payloads():
 def test_bound_message_updates_ingest_only_while_account_active(event_type, retiring):
     async def exercise():
         account = AsyncMock()
+        account.state = "connected"
         marker = object()
         account.data = {"sign_out_retiring": marker} if retiring else {}
         attached = []
@@ -135,6 +136,7 @@ def test_bound_message_updates_ingest_only_while_account_active(event_type, reti
         elif event_type is events.NewMessage:
             account.messages_upsert.assert_awaited_once()
             assert account.messages_upsert.await_args.args[0][0].id == "1"
+            assert account.messages_upsert.await_args.kwargs == {"live": False}
             assert len(account.mock_calls) == 1
         else:
             account.message_edited.assert_awaited_once()

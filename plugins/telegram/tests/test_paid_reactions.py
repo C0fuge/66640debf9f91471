@@ -174,6 +174,9 @@ def test_full_message_read_distinguishes_empty_from_incomplete_reactions(monkeyp
         assert (await actions.get(client, request, hydrate=original)).message.reactions == []
         client.get_messages.return_value.reactions = tl.MessageReactions([], min=True)
         assert (await actions.get(client, request, hydrate=original)).message.reactions is None
+        client.get_messages.return_value.reactions = None
+        client.get_messages.return_value.post = False
+        assert (await actions.get(client, request, hydrate=original)).message.reactions is None
     asyncio.run(exercise())
 
 

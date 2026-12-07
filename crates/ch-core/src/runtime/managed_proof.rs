@@ -67,7 +67,7 @@ impl<'db> ManagedProofTransaction<'_, 'db> {
         &self, owner: &super::AccountStorageObservation, binding: &super::AccountStorageBinding,
         target: &crate::sticker_sends::Target, message: &ch_protocol::dto::Message,
     ) -> crate::ingest::Result<Applied> {
-        self.ingest.apply_catalog_media_sent_in(self.tx, owner, binding, target, message,
+        self.ingest.apply_catalog_media_sent_in(self.tx, (owner, binding), target, message,
             &ch_protocol::dto::MediaKind::Gif, "local.gif_sent")
     }
 
@@ -77,7 +77,7 @@ impl<'db> ManagedProofTransaction<'_, 'db> {
         target: &crate::sticker_sends::Target, message: &ch_protocol::dto::Message,
     ) -> crate::ingest::Result<Applied> {
         let poll = message.poll.as_ref().ok_or_else(|| ch_db::Error::Invalid("confirmed poll is missing".into()))?;
-        self.ingest.apply_confirmed_send_in(self.tx, owner, binding, target, message, "local.poll_sent", |existing| {
+        self.ingest.apply_confirmed_send_in(self.tx, (owner, binding), target, message, "local.poll_sent", |existing| {
             !existing.is_scheduled && existing.poll.as_ref().is_some_and(|old| {
                 old.id == poll.id && old.question == poll.question
                     && old.options.iter().map(|option| (&option.id, &option.text))

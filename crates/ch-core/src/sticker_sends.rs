@@ -226,19 +226,20 @@ async fn settle(core:&Core,row:&StickerSendRow,authority:&Arc<Authority>,phase:&
 }
 impl Ingest {
     pub(crate) fn apply_sticker_sent_in(&self,conn:&Connection,owner:&AccountStorageObservation,binding:&AccountStorageBinding,target:&Target,message:&Message)->crate::ingest::Result<Applied> {
-        self.apply_catalog_media_sent_in(conn, owner, binding, target, message, &MediaKind::Sticker, "local.sticker_sent")
+        self.apply_catalog_media_sent_in(conn, (owner, binding), target, message, &MediaKind::Sticker, "local.sticker_sent")
     }
-    pub(crate) fn apply_catalog_media_sent_in(&self,conn:&Connection,owner:&AccountStorageObservation,binding:&AccountStorageBinding,
+    pub(crate) fn apply_catalog_media_sent_in(&self,conn:&Connection,authority:(&AccountStorageObservation,&AccountStorageBinding),
         target:&Target,message:&Message,kind:&MediaKind,event:&str)->crate::ingest::Result<Applied> {
         if message.media.as_ref().is_none_or(|media| &media.kind != kind) {
             return Err(ch_db::Error::Invalid("confirmed media kind changed".into()).into());
         }
-        self.apply_confirmed_send_in(conn, owner, binding, target, message, event, |existing| {
+        self.apply_confirmed_send_in(conn, authority, target, message, event, |existing| {
             existing.media.as_ref().is_some_and(|media| &media.kind == kind)
         })
     }
-    pub(crate) fn apply_confirmed_send_in(&self,conn:&Connection,owner:&AccountStorageObservation,binding:&AccountStorageBinding,
+    pub(crate) fn apply_confirmed_send_in(&self,conn:&Connection,authority:(&AccountStorageObservation,&AccountStorageBinding),
         target:&Target,message:&Message,event:&str,same_content:impl FnOnce(&ch_db::MessageRow)->bool)->crate::ingest::Result<Applied> {
+        let (owner,binding)=authority;
         let fail=||ch_db::Error::Invalid("original send destination changed".into());
         if message.chat_id != target.chat.remote || message.topic_id.as_deref() != target.topic.as_ref().map(|node| node.remote.as_str())
             || message.direction != Direction::Out {

@@ -418,7 +418,7 @@ def test_ordinary_reactions_wire_snapshot_paging_and_account_isolation(core):
     caps = core.initialize()["capabilities"]
     assert caps["reactions.set"]["max"] == 100 and caps["reactions.custom"] and caps["reactions.who"]
     assert caps["reactions.unread"] is True
-    assert all(name not in caps for name in ("paid.react", "reactions.effects"))
+    assert caps["paid.react"] is True and caps["reactions.effects"] is True
     start(core, mode=7)
     start(core, name="b")
     available = core.call("reactions.available", {"account_id": "a", "chat_id": "17"})
