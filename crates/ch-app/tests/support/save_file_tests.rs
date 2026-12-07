@@ -39,6 +39,27 @@ fn publishes_exact_unnamed_inode_after_positional_read_and_reports_bounded_progr
 }
 
 #[test]
+fn export_bytes_publish_once_through_the_same_destination_boundary() {
+    let (_temporary, _source_path, destination, _source) = fixture();
+    let bytes = b"{\"text\":\"synthetic export\"}\n";
+    assert_eq!(
+        publish_bytes(bytes, &destination, || false, || false),
+        Err(SaveFileError::Cancelled)
+    );
+    assert!(!destination.exists());
+    assert_eq!(
+        publish_bytes(bytes, &destination, || false, || true),
+        Ok(bytes.len() as u64)
+    );
+    assert_eq!(fs::read(&destination).unwrap(), bytes);
+    assert_eq!(
+        publish_bytes(b"different", &destination, || false, || true),
+        Err(SaveFileError::Conflict)
+    );
+    assert_eq!(fs::read(&destination).unwrap(), bytes);
+}
+
+#[test]
 fn existing_destination_and_racing_basename_never_get_overwritten() {
     let (_temporary, _source_path, destination, mut source) = fixture();
     fs::write(&destination, b"existing").unwrap();
