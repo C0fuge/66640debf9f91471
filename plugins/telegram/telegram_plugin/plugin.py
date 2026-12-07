@@ -8,7 +8,7 @@ from telethon.sessions import SQLiteSession
 from . import live_updates
 from . import sign_out, sign_out_boundary, sign_out_session, chat_leave, chat_leave_boundary, pinned_order, pinned_order_boundary, folder_rules, folder_rules_boundary
 from . import account_controls, actions, activity, bot_replies, chat_flags, clear_history, clear_history_boundary, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, group_join, group_join_boundary, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, profile_photos, profile_photo_boundary, own_profile_update, own_profile_update_boundary, reactions, saved_gifs, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
-from . import emoji_media, gif_search, gif_send, paid_reactions, reaction_effects
+from . import emoji_media, ghost, gif_search, gif_send, paid_reactions, reaction_effects
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -16,7 +16,7 @@ from .session import disconnect, make_client, options, platform_errors, session_
 
 
 class TelegramPlugin(Plugin):
-    api_version = "1.16.0"
+    api_version = "1.17.0"
     capabilities = {
         "chat.get": True, "chat.flags": True, "chat.pin": True, "chat.mark_unread": True, "chat.archive": True,
         "chat.mute": True, "auto_delete": True,
@@ -62,6 +62,8 @@ class TelegramPlugin(Plugin):
         self._saved_gif_jobs = {}
 
     async def on_initialize(self, params):
+        if ghost.supported(self):
+            self.capabilities["ghost_mode"] = dict(ghost.CAPABILITY)
         for key, available in (
             ("gifs", saved_gifs.supported()),
             ("gifs.search", saved_gifs.supported() and gif_search.supported()),
@@ -276,6 +278,7 @@ class TelegramPlugin(Plugin):
         while True:
             live_updates.pause(account)
             if account.data.get("sign_out_retiring") is not None:return
+            account.data.pop("ghost_human_account", None)
             # A response from before reconnect/auth recovery cannot attach to
             # the next authenticated connection, even with the same client.
             sign_out.invalidate(account)
@@ -326,6 +329,7 @@ class TelegramPlugin(Plugin):
                     me = await client.get_me()
                     if me is None:
                         raise rpc.AuthRequired()
+                account.data["ghost_human_account"] = not bool(getattr(me, "bot", None))
                 async with account.data["sync_lock"]:
                     await sync.sync_all(account, client)
                     # The normal startup reads may leave Telethon entity writes
@@ -352,7 +356,14 @@ class TelegramPlugin(Plugin):
                 account.data["chat_settings_ready"] = True
                 stickers.catalog(account).me = me.id
                 saved_gifs.activate(account)
-                await account.status("connected", me=contact(me))
+                detail = None
+                if account.ghost and ghost.supported(self):
+                    confirmed = await ghost.connect_offline(account, client)
+                    if not client.is_connected():
+                        raise rpc.NetworkError()
+                    if account.ghost and not confirmed:
+                        detail = "Telegram did not confirm the requested offline status."
+                await account.status("connected", me=contact(me), detail=detail)
                 live_updates.activate(account)
                 live, backoff = True, 1
                 account.data["sign_out_supervisor_waiting"]=True
@@ -930,17 +941,28 @@ class TelegramPlugin(Plugin):
     async def set_two_factor(self, account, params):
         return await account_controls.invoke(self, account, self.ready(account), params, "two_factor.set")
 
+    @method("ghost.apply")
+    async def apply_ghost(self, account, params):
+        sign_out.handler_admission(self, account, "ghost.apply")
+        if not ghost.supported(self):
+            raise rpc.NotSupported("The Telegram offline status profile requires API 1.17.", capability="ghost_mode")
+        account.ghost = params.enabled
+        if params.enabled:
+            await ghost.report_offline(account, self.ready(account))
+
     @method("read.send_receipt")
     async def read_receipt(self, account, params):
         sign_out.handler_admission(self,account,'read.send_receipt')
-        with platform_errors():
-            await activity.read(self.ready(account), params)
+        if not account.ghost:
+            with platform_errors():
+                await activity.read(account, self.ready(account), params)
 
     @method("typing.send")
     async def typing(self, account, params):
         sign_out.handler_admission(self,account,'typing.send')
-        with platform_errors():
-            await activity.typing(self.ready(account), params)
+        if not account.ghost:
+            with platform_errors():
+                await activity.typing(account, self.ready(account), params)
 
     @method("scheduled.list")
     async def scheduled_list(self, account, params):

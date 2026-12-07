@@ -73,6 +73,14 @@ pub fn invite_hash(link: &str) -> Result<&str, &'static str> {
     }
     Ok(hash)
 }
+pub fn max_invite_link(link: &str) -> bool {
+    link.len() <= MAX_LINK_BYTES && link.strip_prefix("https://max.ru/join/").is_some_and(|token| {
+        !token.is_empty() && token.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'_'|b'-'))
+    })
+}
+pub fn canonical_max_chat_id(value: &str) -> bool {
+    value.parse::<i64>().is_ok_and(|n| n!=0 && n.to_string()==value)
+}
 /// Canonical decimal PeerChannel marking for a positive signed64 channel ID.
 pub fn canonical_channel_id(value: &str) -> bool {
     let Some(digits) = value.strip_prefix('-') else {
@@ -97,7 +105,7 @@ impl GroupPreviewJoinByLinkParams {
         if self.account_id.is_empty() || self.account_id.len() > 256 {
             return Err("account ID outside byte bound");
         }
-        invite_hash(&self.link).map(drop)
+        if max_invite_link(&self.link) {Ok(())} else {invite_hash(&self.link).map(drop)}
     }
 }
 /// Closed final input for this profile; the frozen broad DTO stays open.
@@ -120,10 +128,13 @@ impl GroupPreviewJoinByLinkResult {
         match self.state.as_str() {
             "eligible" | "already_member"
                 if self.can_join == (self.state == "eligible")
-                    && self.chat_id.as_deref().is_some_and(canonical_channel_id)
+                    && self.chat_id.as_deref().is_some_and(|id| match self.kind.as_deref() {
+                        Some("supergroup") => canonical_channel_id(id),
+                        Some("basicGroup"|"broadcast") => canonical_max_chat_id(id),
+                        _ => false,
+                    })
                     && self.title.is_some()
-                    && self.about.is_some()
-                    && self.kind.as_deref() == Some("supergroup") =>
+                    && self.about.is_some() =>
             {
                 Ok(())
             }
@@ -148,6 +159,12 @@ impl GroupJoinByLinkProfileResult {
             return Err("unsupported join success");
         }
         Ok(())
+    }
+}
+contract!(MaxGroupJoinResult, MaxResultWire { chat_id: String, pending: bool });
+impl MaxGroupJoinResult {
+    pub fn validate(&self)->Result<(), &'static str> {
+        canonical_max_chat_id(&self.chat_id).then_some(()).ok_or("invalid MAX joined chat ID")
     }
 }
 contract!(
@@ -348,6 +365,9 @@ pub fn decode_preview_result(raw: &str) -> Result<GroupPreviewJoinByLinkResult, 
 pub fn decode_profile_result(raw: &str) -> Result<GroupJoinByLinkProfileResult, serde_json::Error> {
     bounded_decode(raw, MAX_PREVIEW_BYTES)
 }
+pub fn decode_max_result(raw: &str) -> Result<MaxGroupJoinResult, serde_json::Error> {
+    bounded_decode(raw, MAX_PREVIEW_BYTES)
+}
 pub fn decode_refusal_error(raw: &str) -> Result<GroupJoinRefusalError, serde_json::Error> {
     bounded_decode(raw, MAX_REFUSAL_ERROR_BYTES)
 }
@@ -408,16 +428,22 @@ pub fn declarations_supported(
     caps: &Capabilities,
     methods: &[&str],
 ) -> bool {
+    declarations_supported_for(initialize_api,plugin_api,caps,methods,"telegram")
+}
+pub fn declarations_supported_for(initialize_api:&str,plugin_api:&str,caps:&Capabilities,methods:&[&str],plugin:&str)->bool {
+    let max=plugin=="max";
     [initialize_api, plugin_api]
         .iter()
-        .all(|s| crate::ApiVersion::parse(s).is_ok_and(|v| v.major == 1 && v.minor >= 10))
+        .all(|s| crate::ApiVersion::parse(s).is_ok_and(|v| v.major == 1 && v.minor >= if max {17} else {10}))
         && [
             "chat.get",
-            "group.join_by_link",
             "group.join_by_link.preview",
         ]
         .iter()
         .all(|key| matches!(caps.get(key), Some(Flag::Bool(true))))
+        && if max {
+            matches!(caps.get("group.join_by_link"),Some(Flag::Params(params)) if params.len()==1 && params.get("review_profile").and_then(serde_json::Value::as_i64)==Some(2))
+        }else{matches!(caps.get("group.join_by_link"),Some(Flag::Bool(true)))}
         && [
             "chats.get",
             "group.join_by_link",

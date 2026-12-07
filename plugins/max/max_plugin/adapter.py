@@ -303,6 +303,12 @@ class PyMaxAdapter:
         invoke, _, check = self._session()
         return profiles.project(await self._contact_row(invoke, check, user_id), user_id)
 
+    async def own_profile_observation(self):
+        invoke, me, check = self._session()
+        row = await self._contact_row(invoke, check, me)
+        profile = profiles.project(row, me)
+        return profile, profiles.own_fields(row, profile)
+
     async def lookup_phone(self, phone):
         from pymax.api.response import require_payload_dict
         from pymax.api.users.payloads import SearchByPhonePayload
@@ -363,12 +369,20 @@ class PyMaxAdapter:
             if len(custom) != 1 or any(custom[0].get(key) != value for key, value in names.items()):
                 raise PluginError("MAX did not confirm the requested contact name")
 
-    async def update_profile(self, fields, dispatch):
+    async def update_profile(self, fields, dispatch, *, reviewed=None):
         from pymax.api.response import require_payload_dict
         from pymax.protocol import Opcode
 
         invoke, me, check = self._session()
-        before = profiles.project(await self._contact_row(invoke, check, me), me)
+        original = await self._contact_row(invoke, check, me)
+        before = profiles.project(original, me)
+        if reviewed is not None:
+            if profiles.own_fields(original, before) != reviewed:
+                raise Unavailable("MAX profile changed after review")
+            original_values = {"firstName": reviewed.first_name, "lastName": reviewed.last_name or "",
+                               "description": reviewed.bio or ""}
+            if any(original_values[name] == value for name, value in fields.items()):
+                raise InvalidParams("The reviewed MAX profile patch must contain only changes")
         request = {"firstName": before.first_name}
         if before.last_name is not None:
             request["lastName"] = before.last_name
@@ -379,7 +393,8 @@ class PyMaxAdapter:
         profile = require_payload_dict(reply).get("profile")
         if not isinstance(profile, dict):
             raise PluginError("MAX did not confirm the requested profile")
-        result = profiles.project(profile.get("contact"), me)
+        contact = profile.get("contact")
+        result = profiles.project(contact, me)
         expected = {"firstName": result.first_name, "lastName": result.last_name or "", "description": result.bio or ""}
         if any(expected[name] != value for name, value in fields.items()):
             raise PluginError("MAX did not confirm the requested profile fields")
@@ -389,6 +404,11 @@ class PyMaxAdapter:
             raise PluginError("MAX returned a conflicting original last name")
         if "description" not in fields and (result.bio or "") != (before.bio or ""):
             raise PluginError("MAX returned a conflicting original profile bio")
+        if reviewed is not None:
+            after = profiles.own_fields(contact, result)
+            if (after is None or "lastName" not in fields and after.last_name != reviewed.last_name
+                    or "description" not in fields and after.bio != reviewed.bio):
+                raise PluginError("MAX did not confirm a complete reviewed profile")
         return result
 
     def _observe_privacy(self, config):
@@ -721,12 +741,15 @@ class PyMaxAdapter:
             raise PluginError("MAX returned another chat")
         return rows[0]
 
-    async def get_chat(self, chat_id):
+    async def get_chat(self, chat_id, *, review_leave=False):
         invoke, me, check = self._session()
         row = await self._one_chat(invoke, check, chat_id)
         result = groups.project(row, me, invite=True)
         native_mute = self._chat_mute.get(chat_id)
         participants = row.get("participants")
+        if (review_leave and row.get("type") in {"CHAT", "CHANNEL"} and row.get("status") in groups.ACTIVE
+                and str(me) in participants):
+            result.ext["max"]["group_join_member"] = str(me)
         if (native_mute is not None and row.get("type") in {"CHAT", "CHANNEL"}
                 and row.get("status") in groups.ACTIVE and str(me) in participants):
             result.muted = native_mute == -1 or native_mute > int(time.time() * 1000)
@@ -742,7 +765,7 @@ class PyMaxAdapter:
             self._invite_proofs[chat_id] = (now + 60, hashlib.sha256(invite["link"].encode()).hexdigest())
         else:
             invite["can_rotate"] = False
-        return result
+        return (result, groups.leave_observation(row, me), check) if review_leave else result
 
     async def _chat_update(self, invoke, check, chat_id, request):
         from pymax.api.response import require_payload_dict
@@ -833,7 +856,16 @@ class PyMaxAdapter:
             raise PluginError("MAX did not confirm the requested group and members")
         return groups.project(row, me)
 
-    async def join_group(self, link, dispatch):
+    async def preview_group_join(self, link):
+        from pymax.api.response import require_payload_dict
+        from pymax.protocol import Opcode
+
+        invoke, me, check = self._session()
+        preview = await invoke(Opcode.LINK_INFO, {"link": link})
+        check()
+        return groups.join_observation(require_payload_dict(preview).get("chat"), me), check
+
+    async def join_group(self, link, dispatch, *, reviewed=None):
         from pymax.api.response import require_payload_dict
         from pymax.protocol import Opcode
 
@@ -845,6 +877,8 @@ class PyMaxAdapter:
         ident, chat = groups.chat_fields(before)
         if chat.type not in {"CHAT", "CHANNEL"} or ident == 0:
             raise NotSupported("MAX link is not a group or channel invitation")
+        if reviewed is not None and groups.join_observation(before, me) != reviewed:
+            raise Unavailable("The reviewed MAX invitation changed")
         if me in chat.participants and chat.status in groups.ACTIVE:
             return groups.project(before, me), False
         dispatch()
@@ -886,7 +920,7 @@ class PyMaxAdapter:
             raise PluginError("MAX did not confirm invite link rotation")
         return new
 
-    async def leave_group(self, chat_id, dispatch):
+    async def leave_group(self, chat_id, dispatch, *, reviewed=None):
         from pymax.api.response import require_payload_dict
         from pymax.protocol import Opcode
 
@@ -895,6 +929,8 @@ class PyMaxAdapter:
         _, chat = groups.chat_fields(before)
         if chat.type not in {"CHAT", "CHANNEL"} or not groups.rights(chat, me)["leave"]:
             raise Forbidden("MAX did not confirm permission to leave this chat")
+        if reviewed is not None and groups.leave_observation(before, me) != reviewed:
+            raise Unavailable("The reviewed MAX membership changed")
         dispatch()
         response = await invoke(Opcode.CHAT_LEAVE, {"chatId": chat_id})
         check()

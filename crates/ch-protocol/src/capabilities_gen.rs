@@ -22,6 +22,9 @@ pub struct SendFileParams {
     /// Default: 2147483648.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_bytes: Option<u64>,
+    /// Opt in to selecting supported MP4 attachments as videos on the desktop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mp4_video: Option<bool>,
     /// Only the exact `on_success` promise settles source reads before a successful send-file
     /// response. Unknown/absent values grant no release authority (API 1.2, spec §15).
     #[serde(default, skip_serializing_if = "Option::is_none")]

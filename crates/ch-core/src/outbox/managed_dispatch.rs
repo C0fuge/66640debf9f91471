@@ -196,6 +196,7 @@ fn validated_message(attempt:&Attempt,value:&serde_json::Value)->Result<ch_proto
     let mut message=result.message;
     let expected=match attempt.row.params.get("kind").and_then(serde_json::Value::as_str) {
         Some("photo")=>MediaKind::Photo,Some("document")=>MediaKind::Document,
+        Some("video")=>MediaKind::Video,
         _=>return Err(OutboxError::AdmissionConflict),
     };
     if message.id.is_empty() || message.id.len()>4096 || message.id.starts_with("local:") || message.direction!=Direction::Out

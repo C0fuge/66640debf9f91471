@@ -251,7 +251,7 @@
       "properties": {
         "review_profile": {
           "type": "integer",
-          "const": 1
+          "enum": [1, 2]
         },
         "delete": {
           "type": "boolean",
@@ -262,22 +262,15 @@
           "items": {
             "type": "string"
           },
-          "prefixItems": [
-            {
-              "const": "basicGroup"
-            },
-            {
-              "const": "supergroup"
-            },
-            {
-              "const": "broadcast"
-            }
-          ],
-          "minItems": 3,
+          "minItems": 2,
           "maxItems": 3,
           "uniqueItems": true
         }
       },
+      "oneOf": [
+        { "properties": { "review_profile": { "const": 1 }, "kinds": { "const": ["basicGroup", "supergroup", "broadcast"] } } },
+        { "properties": { "review_profile": { "const": 2 }, "kinds": { "const": ["basicGroup", "broadcast"] } } }
+      ],
       "additionalProperties": false,
       "x-chat-leave-validation": true
     }

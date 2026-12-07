@@ -285,6 +285,9 @@ impl HostHandle {
         if let Some(gate) = method.missing_capabilities(params, |cap| capabilities.has(cap)).next() {
             return Err(HostError::rpc(ErrorObject::not_supported(gate.capability)));
         }
+        if params["kind"] == "video" && !capabilities.file_picker_mp4_video() {
+            return Err(HostError::rpc(ErrorObject::not_supported("send.file")));
+        }
         let limit = match capabilities.get("send.file") {
             Some(ch_protocol::Flag::Bool(true)) => Some(crate::managed_stage::MAX_BYTES),
             Some(ch_protocol::Flag::Params(params)) => match params.get("max_bytes") {
@@ -770,8 +773,13 @@ impl HostHandle {
             return Err(HostError::code(ch_protocol::ErrorCode::NotSupported,"pinned order requires its original owned seam"));
         }
         if method == "chats.leave" && matches!(&state,PluginState::Running {api_version,capabilities,..}
-            if ch_protocol::chat_leave::declarations_supported(ch_protocol::API_VERSION,api_version,capabilities,&["chats.get","chats.leave"])) {
+            if ch_protocol::chat_leave::declarations_supported_for(ch_protocol::API_VERSION,api_version,capabilities,&["chats.get","chats.leave"],plugin_id)) {
             return Err(HostError::code(ch_protocol::ErrorCode::NotSupported,"chat leave requires its original owned seam"));
+        }
+        if plugin_id=="max" && matches!(method,"group.preview_join_by_link"|"group.join_by_link")
+            && matches!(&state,PluginState::Running {api_version,capabilities,..}
+                if ch_protocol::group_join::declarations_supported_for(ch_protocol::API_VERSION,api_version,capabilities,&["chats.get","group.preview_join_by_link","group.join_by_link"],plugin_id)) {
+            return Err(HostError::code(ch_protocol::ErrorCode::NotSupported,"MAX join requires its original owned seam"));
         }
         let PluginState::Running { capabilities, .. } = &state else {
             return Err(HostError::PluginNotRunning {

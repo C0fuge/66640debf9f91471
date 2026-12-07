@@ -63,7 +63,7 @@ impl Fixture {
         let input=RealInput {file,original};let binding=self.binding().await;
         let description=CopyDescription {stage_id:id.into(),scope:Scope {account:"owner".into(),plugin:"fixture".into(),
             account_created:binding.owner().created_at,chat:"chat".into(),topic:None},created:1,name:"original.png".into(),
-            size:bytes.len() as u64,limit:1_048_576};
+            size:bytes.len() as u64,limit:1_048_576,mp4_video:false};
         let result=if photo {self.core.stage_publisher().copy_group_photo(binding,description,input,|_|Ok(())).await}
             else {self.core.stage_publisher().copy(binding,description,input,|_|Ok(())).await};
         assert_eq!(std::fs::read(path).unwrap(),bytes,"copy never changes original selected bytes");result

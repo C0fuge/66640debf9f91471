@@ -435,6 +435,7 @@ impl App {
                         result = Err(Failure::GroupJoinUnknown);
                     }
                     r.status = match &result {
+                        Ok(value) if value["approvalRequested"] == true => "approval_requested",
                         Ok(_) => "acknowledged",
                         Err(Failure::GroupJoinNotDispatched | Failure::GroupJoinRejected) => {
                             "refused"
@@ -674,6 +675,17 @@ async fn join(
     job.check(core, &cancel)
         .map_err(|_| Failure::GroupJoinUnknown)?;
     match outcome {
+        JoinOutcome::ApprovalRequested(ack) => {
+            if ack.origin().storage() != &job.original.storage
+                || ack.origin().account_id() != job.original.account()
+                || Instant::now() >= ack.expires_at()
+            {
+                return Err(Failure::GroupJoinUnknown);
+            }
+            check_db(core, job, &cancel, actual).await?;
+            drop(ack);
+            Ok(json!({"approvalRequested":true}))
+        }
         JoinOutcome::Refused(refused) => {
             // Only this unforgeable actual original terminal result qualifies.
             if refused.origin().storage() != &job.original.storage

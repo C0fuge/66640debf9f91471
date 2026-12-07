@@ -8,8 +8,9 @@ MODE = os.environ.get("CH_TEST_JOIN_MODE", "valid")
 # Host writer before this original response is released. No elapsed-time guess.
 BARRIER = MODE.startswith("barrier_")
 MODE = MODE.removeprefix("barrier_")
+MAX_PROFILE = MODE.startswith("max_")
 LOG = os.environ["CH_TEST_JOIN_LOG"]
-CHAT = "-1000000000042"
+CHAT = "-42" if MAX_PROFILE else "-1000000000042"
 held = None
 held_many = []
 setup_phase = None
@@ -32,6 +33,8 @@ def send(rid, result):
 
 def preview():
     result = {"chat_id": CHAT, "title": "Synthetic", "about": "", "kind": "supergroup", "state": "eligible", "can_join": True}
+    if MAX_PROFILE:
+        result["kind"] = "broadcast"
     if MODE == "already":
         result.update(state="already_member", can_join=False)
     elif MODE.startswith("unavailable") and MODE != "unavailable_id":
@@ -53,6 +56,10 @@ def preview():
 
 
 def conversation():
+    if MAX_PROFILE:
+        return {"conversation": {"id": CHAT, "kind": "channel", "title": "Synthetic", "about": "",
+                "ext": {"max": {"group_metadata": {"kind": "broadcast", "can_edit_title": False,
+                                                               "can_edit_about": False}, "group_join_member": "1"}}}}
     result = {"conversation": {"id": CHAT, "kind": "group", "title": "Synthetic", "about": "", "is_forum": False,
         "is_scam": False, "is_restricted": False,
         "ext": {"telegram": {"group_metadata": {"kind": "supergroup", "can_edit_title": False, "can_edit_about": False},
@@ -96,7 +103,7 @@ def phase_result(phase):
         return preview()
     if phase == "chats.get":
         return conversation()
-    return {"chat_id": CHAT, "pending": False}
+    return {"chat_id": CHAT, "pending": MODE == "max_pending"}
 
 
 def malformed(rid, phase):
@@ -164,9 +171,12 @@ for line in sys.stdin:
         send(rid, {})
     elif method == "initialize":
         caps = {name: True for name in ("chat.get", "group.join_by_link", "group.join_by_link.preview")}
+        if MAX_PROFILE:
+            caps["group.join_by_link"] = {"review_profile": 2}
         if MODE == "truthy":
             caps["group.join_by_link.preview"] = {"supported": True}
-        send(rid, {"api_version": "1.9.0" if MODE == "old" else "1.10.0", "capabilities": caps})
+        version = "1.17.0" if MAX_PROFILE else "1.9.0" if MODE == "old" else "1.10.0"
+        send(rid, {"api_version": version, "capabilities": caps})
     elif method == "account.start":
         send(rid, {})
         print(json.dumps({"jsonrpc": "2.0", "method": "status", "params": {"account_id": "owner", "state": "connected", "me": {"id": "1", "display_name": "Synthetic Self"}}}), flush=True)
@@ -212,7 +222,7 @@ for line in sys.stdin:
                 send(parent, phase_result(phase))
                 held = None
             send(rid, {})
-        elif MODE == "hold_get":
+        elif MODE == "hold_get" or MAX_PROFILE and BARRIER:
             held = (rid, method)
         else:
             send(rid, conversation())

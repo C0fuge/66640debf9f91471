@@ -4,13 +4,14 @@ use crate::{App,wire::Request};
 use ch_core::{host::MemorySecretStore,runtime::{CoreConfig,NewAccount,SpecDefaults}};
 use std::{path::Path};
 async fn fixture(mode:&str)->Arc<App> {
-    let temp=tempfile::tempdir().unwrap();let root=temp.path();let folder=root.join("plugins/manual_fixture");std::fs::create_dir_all(&folder).unwrap();
+    let plugin=if mode.starts_with("max-rules") {"max"}else{"manual_fixture"};
+    let temp=tempfile::tempdir().unwrap();let root=temp.path();let folder=root.join("plugins").join(plugin);std::fs::create_dir_all(&folder).unwrap();
     let script=Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/folder_management_plugin.py");
-    std::fs::write(folder.join("plugin.json"),json!({"id":"manual_fixture","name":"Manual fixture","version":"0.0.0","api_version":"1.3.0","entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
+    std::fs::write(folder.join("plugin.json"),json!({"id":plugin,"name":"Manual fixture","version":"0.0.0","api_version":"1.3.0","entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
     let mut config=CoreConfig::new(root,Arc::new(MemorySecretStore::new()));config.host.env.insert("CH_FOLDER_TRACE".into(),root.join("trace.jsonl").to_string_lossy().into_owned());
     for key in ["CH_DATA_DIR","HOME","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_STATE_HOME","XDG_CACHE_HOME","XDG_RUNTIME_DIR"] {let path=root.join(key);std::fs::create_dir_all(&path).unwrap();config.host.env.insert(key.into(),path.to_string_lossy().into_owned());}
     let app=Arc::new(App::open(config,Some(temp)).await.unwrap());app.core.accounts().set_spec_defaults(SpecDefaults {ghost:true,..Default::default()});let mut changes=app.core.subscribe();
-    app.core.accounts().add(NewAccount::new("manual_fixture").id("owner")).await.unwrap();
+    app.core.accounts().add(NewAccount::new(plugin).id("owner")).await.unwrap();
     tokio::time::timeout(Duration::from_secs(5),async {loop {if let ch_core::runtime::CoreChange::Ingested {applied,..}=changes.recv().await.unwrap()
         &&applied.changes.iter().any(|change|matches!(change,ch_core::ingest::Change::AccountStatus {state,me,..} if state=="connected"&&me.as_deref()==Some("self"))) {break;}}}).await.unwrap();
     app.read(|db| {for (id,name) in [("include","Included"),("pin","Pinned"),("exclude","Excluded"),("new","New choice")] {
@@ -36,6 +37,34 @@ fn exact_required_wire_and_bounded_plain_title() {
     ] {assert!(serde_json::from_value::<Request>(json!({"method":method,"params":params})).is_ok());for key in params.as_object().unwrap().keys() {let mut missing=params.clone();missing.as_object_mut().unwrap().remove(key);assert!(serde_json::from_value::<Request>(json!({"method":method,"params":missing})).is_err());}}
     assert!(title(&"😀".repeat(6)));assert!(!title(&"😀".repeat(7)));assert!(!title("  "));
     for id in ["0","1","02","-2","2147483648","local:2"] {assert!(!folder_id(id));}
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn max_folder_rules_consume_only_the_original_owned_definition() {
+    const ID:&str="00000000-0000-4000-8000-000000000001";
+    for mode in ["max-rules","max-rules-malformed"] {
+        let app=fixture(mode).await;
+        let page=view(&app,"").await;
+        let rules=&page["maxRuleFolders"][0];
+        assert_eq!(rules,&json!({"folderId":ID,"title":"Dynamic","rules":{"includeKinds":["groups"],"excludeMuted":false,"excludeRead":false}}));
+        let params=json!({"accountId":"owner","folderId":ID,"context":page["context"],
+            "rules":{"includeKinds":["contacts","groups"],"excludeMuted":true,"excludeRead":false}});
+        let mut malformed=params.clone();malformed["rules"]["includeKinds"]=json!(["groups","contacts"]);
+        refused(&call(&app,"setMaxChatFolderRules",malformed).await);
+        let replacement=view(&app,"").await;
+        refused(&call(&app,"setMaxChatFolderRules",params.clone()).await);
+        assert!(calls(&app,"folders.set_rules").is_empty());
+        let mut params=params;params["context"]=replacement["context"].clone();
+        let reply=call(&app,"setMaxChatFolderRules",params.clone()).await;
+        if mode=="max-rules" {assert_eq!(reply,json!({"ok":true,"value":null}));}
+        else {assert_eq!(reply["error"]["outcomeUnknown"],true);assert_eq!(reply["error"]["retrySafe"],false);}
+        refused(&call(&app,"setMaxChatFolderRules",params).await);
+        let sent=calls(&app,"folders.set_rules");
+        assert_eq!(sent.len(),1);
+        assert_eq!(sent[0]["params"],json!({"account_id":"owner","folder_id":ID,"x-max-folder-proof":"a".repeat(64),
+            "rules":{"include_kinds":["contacts","groups"],"exclude_muted":true,"exclude_read":false}}));
+        app.shutdown().await;
+    }
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn full_roster_unavailable_excluded_and_prefix_choices_never_replace_members() {

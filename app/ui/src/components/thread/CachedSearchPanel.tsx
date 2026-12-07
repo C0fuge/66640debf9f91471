@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CoreClient, HistoryPage, SearchHit, ThreadKey } from "../../core";
 import { useLocale } from "../../i18n";
-import { cachedSearch, snippetParts, watchCachedSearch } from "./cachedSearch";
+import { cachedDateCutoff, cachedSearch, snippetParts, watchCachedSearch } from "./cachedSearch";
 import { messageDate } from "./history";
 import { threadId } from "./shared";
 
@@ -10,7 +10,8 @@ export function CachedSearchPanel({ client, thread, visible, historyBusy, beginN
   beginNavigation: () => () => boolean;
   opened: (page: HistoryPage) => void; clearHighlight: () => void; close: () => void;
 }) {
-  const { t, renderNotice, locale } = useLocale(), heading = useId(), inputId = useId();
+  const { t, renderNotice, locale } = useLocale(), heading = useId(), inputId = useId(), dateId = useId();
+  const [date, setDate] = useState("");
   const [, render] = useState(0);
   const session = useMemo(() => cachedSearch(client, thread), [client, threadId(thread)]);
   const watch = useRef<{ session: typeof session; controller: ReturnType<typeof watchCachedSearch> } | null>(null);
@@ -27,6 +28,9 @@ export function CachedSearchPanel({ client, thread, visible, historyBusy, beginN
   // before a superseded actual call has settled.
   if (!visible) return null;
   const disabled = historyBusy || state.busy || !watching?.watching;
+  const cutoff = cachedDateCutoff(date);
+  const searchText = state.dateFiltered ? "" : state.query;
+  const oversized = new TextEncoder().encode(searchText).length > 4096;
   async function open(hit: SearchHit) {
     if (disabled) return;
     const currentNavigation = beginNavigation();
@@ -38,14 +42,30 @@ export function CachedSearchPanel({ client, thread, visible, historyBusy, beginN
     <div className="cached-search-heading"><h3 id={heading}>{t("Search saved messages")}</h3>
       <button type="button" onClick={() => { clearHighlight(); close(); }}>{t("Close search")}</button></div>
     <p className="thread-secondary">{t("Only saved messages in this conversation are searched. The cache may be incomplete.")}</p>
-    <form className="cached-search-form" onSubmit={event => { event.preventDefault(); if (!disabled) void current?.read(true); }}>
+    <form className="cached-search-form" onSubmit={event => {
+      event.preventDefault();
+      if (disabled) return;
+      session.configure(searchText);
+      void current?.read(true);
+    }}>
       <label htmlFor={inputId}>{t("Search query")}</label>
-      <input id={inputId} value={state.query} onChange={event => { session.configure(event.target.value); clearHighlight(); render(value => value + 1); }} />
-      <button type="submit" disabled={disabled || new TextEncoder().encode(state.query).length > 4096}>{t("Search saved messages")}</button>
+      <input id={inputId} value={searchText} onChange={event => { session.configure(event.target.value); clearHighlight(); render(value => value + 1); }} />
+      <button type="submit" disabled={disabled || oversized}>{t("Search saved messages")}</button>
+    </form>
+    <form className="cached-search-date-form" onSubmit={event => {
+      event.preventDefault();
+      if (disabled || !cutoff) return;
+      session.configure(cutoff.query, cutoff.utcOffsetMinutes);
+      clearHighlight();
+      void current?.read(true);
+    }}>
+      <label htmlFor={dateId}>{t("Messages through date")}</label>
+      <input id={dateId} type="date" lang={locale} min="1970-01-01" max="9999-12-30" value={date} onChange={event => setDate(event.target.value)} />
+      <button type="submit" disabled={disabled || !cutoff}>{t("Find by date")}</button>
     </form>
     {!watching?.watching && !watching?.failed && <p role="status">{t("Watching account changes…")}</p>}
     {watching?.failed && <p role="status">{t("Could not watch account changes. Close and reopen search.")}</p>}
-    {new TextEncoder().encode(state.query).length > 4096 && <p role="status">{t("Use a shorter search query.")}</p>}
+    {oversized && <p role="status">{t("Use a shorter search query.")}</p>}
     {state.busy && <p role="status">{t("Reading saved messages…")}</p>}
     {state.notice && !watching?.failed && <p role="status">{renderNotice(state.notice)} {t("Search again before opening or loading more results.")}</p>}
     {state.invalidFilters.length > 0 && <p role="status">{t("Ignored filters:")} <span dir="auto">{state.invalidFilters.join(", ")}</span></p>}

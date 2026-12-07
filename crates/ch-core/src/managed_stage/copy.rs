@@ -18,6 +18,8 @@ pub struct CopyDescription {
     pub name:String,
     pub size:u64,
     pub limit:u64,
+    /// Enable MP4 classification for a file picker whose current plugin opts in.
+    pub mp4_video:bool,
 }
 
 /// Create a new private inode and publish a v1 Ready manifest under the actual
@@ -30,7 +32,7 @@ pub(super) fn copy_ready_stage(owner:&AccountStorageBinding,description:CopyDesc
     before_ready:impl FnOnce(&fd::Dir,&Manifest)->std::result::Result<(),super::publisher::PublicationWriteError>)
     ->Result<Manifest> {
     let _readers=owner.stage_mutations()?.read_scope()?;
-    let CopyDescription {stage_id,scope,created,name,size,limit}=description;
+    let CopyDescription {stage_id,scope,created,name,size,limit,mp4_video}=description;
     let account=owner.owner();
     if !hex(&stage_id,32) || created<0 || scope.account!=account.account_id
         || scope.plugin!=account.plugin_id || scope.account_created!=account.created_at {
@@ -59,7 +61,7 @@ pub(super) fn copy_ready_stage(owner:&AccountStorageBinding,description:CopyDesc
     let operation=(|| {
         uploads.file.sync_all()?;
         let mut bytes=fd::temp(&dir)?;
-        let mut hash=Sha256::new();let mut prefix=Vec::with_capacity(8);
+        let mut hash=Sha256::new();let mut prefix=Vec::with_capacity(Format::PREFIX_BYTES);
         let mut buffer=[0u8;64*1024];let mut count=0;
         while count<size {
             let cap=(size-count).min(buffer.len() as u64) as usize;
@@ -67,7 +69,7 @@ pub(super) fn copy_ready_stage(owner:&AccountStorageBinding,description:CopyDesc
             if n==0 {return Err(Error::Integrity);}
             reader.check()?;
             bytes.write_all(&buffer[..n])?;count+=n as u64;
-            hash.update(&buffer[..n]);prefix.extend_from_slice(&buffer[..n.min(8-prefix.len())]);
+            hash.update(&buffer[..n]);prefix.extend_from_slice(&buffer[..n.min(Format::PREFIX_BYTES-prefix.len())]);
             checkpoint(count)?;
             if owner.is_revoked() {return Err(Error::TargetChanged);}
         }
@@ -89,7 +91,7 @@ pub(super) fn copy_ready_stage(owner:&AccountStorageBinding,description:CopyDesc
         let manifest=Manifest {purpose:descriptor.as_ref().map(|_|super::manifest::PhotoPurpose::GroupPhoto),
             image:descriptor.map(|source|super::manifest::PhotoImage {format:source.format,width:source.width as u32,height:source.height as u32}),
             version:if photo {2} else {1},stage_id:stage_id.clone(),client_id,scope,created,
-            name:display_name,size,format:Format::detect(&prefix),
+            name:display_name,size,format:Format::detect(&prefix,mp4_video&&!photo),
             fingerprint,sha256,phase:Phase::Ready};
         manifest.check()?;dir.bind(c"bytes",&bytes)?;dir.file.sync_all()?;
         if photo && Fingerprint::from(bytes.metadata()?)!=manifest.fingerprint {return Err(Error::StageChanged);}

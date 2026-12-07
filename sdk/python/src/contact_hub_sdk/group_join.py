@@ -58,6 +58,17 @@ def canonical_channel_id(value: Any) -> bool:
     return 1 <= -int(value) - 1000000000000 <= 9223372036854775807
 
 
+def max_invite_link(link: Any) -> bool:
+    return (type(link) is str and len(link) <= MAX_LINK_BYTES
+            and re.fullmatch(r"https://max\.ru/join/[A-Za-z0-9_-]+", link, flags=re.ASCII) is not None)
+
+
+def canonical_max_chat_id(value: Any) -> bool:
+    return (type(value) is str and len(value) <= 20
+            and re.fullmatch(r"-?[1-9][0-9]*", value, flags=re.ASCII) is not None
+            and -(2**63) <= int(value) < 2**63)
+
+
 def _wire_id(value: Any) -> None:
     if type(value) is not int or not 1 <= value <= 9223372036854775807:
         _fail("id", "expected positive signed64 request ID")
@@ -71,7 +82,8 @@ def validate_wire(name: str, value: Any, path: str = "") -> None:
         _text(value["account_id"], sub("account_id"), 256, safe=False)
         if not value["account_id"]:
             _fail(sub("account_id"), "empty account ID")
-        invite_hash(value["link"])
+        if not max_invite_link(value["link"]):
+            invite_hash(value["link"])
     elif name == "GroupPreviewJoinByLinkResult":
         _closed(value, {"chat_id", "title", "about", "kind", "state", "can_join"}, path)
         state, can = value["state"], value["can_join"]
@@ -83,9 +95,10 @@ def validate_wire(name: str, value: Any, path: str = "") -> None:
         if state == "unavailable":
             if can or value["chat_id"] is not None or value["kind"] is not None:
                 _fail(path, "incoherent unavailable preview")
-        elif (can is not (state == "eligible") or not canonical_channel_id(value["chat_id"])
+        elif (can is not (state == "eligible")
               or value["title"] is None or value["about"] is None
-              or type(value["kind"]) is not str or value["kind"] != "supergroup"):
+              or not ((value["kind"] == "supergroup" and canonical_channel_id(value["chat_id"]))
+                      or (value["kind"] in ("basicGroup", "broadcast") and canonical_max_chat_id(value["chat_id"])))):
             _fail(path, "incomplete or incoherent supported preview")
     elif name == "GroupJoinByLinkProfileResult":
         _closed(value, {"chat_id", "pending"}, path)

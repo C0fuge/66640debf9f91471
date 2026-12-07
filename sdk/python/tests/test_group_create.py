@@ -139,7 +139,7 @@ def test_actual_wire_admission_precedes_generic_decoding_and_preserves_frozen_cr
 
 
 def test_api19_negotiation_requires_both_versions_methods_and_literal_flags():
-    assert API_VERSION == "1.16.0" and len(METHODS) == 133
+    assert API_VERSION == "1.17.0" and len(METHODS) == 133
     assert len([m for m in METHODS.values() if m.direction == "core_to_plugin"]) == 130
     row = METHODS["group.preview_create"]
     assert (row.timeout_seconds, row.progress, row.capability) == (60, False, "group.create.preview")

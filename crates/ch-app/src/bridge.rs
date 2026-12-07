@@ -140,6 +140,7 @@ impl App {
             Request::RenameChatFolder {account_id,folder_id,context,title}=>self.pinned.mutate_folder(account_id,context,crate::pinned::FolderMutation::Rename {folder:folder_id,title},admission).await,
             Request::DeleteChatFolder {account_id,folder_id,context}=>self.pinned.mutate_folder(account_id,context,crate::pinned::FolderMutation::Delete {folder:folder_id},admission).await,
             Request::SetChatFolderChats {account_id,folder_id,context,add_choice_ids,remove_member_ids}=>self.pinned.mutate_folder(account_id,context,crate::pinned::FolderMutation::Set {folder:folder_id,add:add_choice_ids,remove:remove_member_ids},admission).await,
+            Request::SetMaxChatFolderRules {account_id,folder_id,context,rules}=>self.pinned.mutate_folder(account_id,context,crate::pinned::FolderMutation::Rules {folder:folder_id,rules},admission).await,
             Request::ListChatFolders {account_id}=>self.pinned.list_chat_folders(account_id).await,
             Request::RefreshChatFolders {account_id,context}=>self.pinned.refresh_chat_folders(account_id,context,admission).await,
             Request::ListFolderChats {account_id,folder_id,context,query}=>self.pinned.list_folder_chats(account_id,folder_id,context,query).await,

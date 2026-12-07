@@ -74,7 +74,11 @@ async def list_unread(client, p):
 
 async def read(account, client, p):
     async with account.data.setdefault("reaction_lock", asyncio.Lock()):
+        if account.ghost:
+            raise rpc.NotSupported("Reading reactions is disabled in ghost mode.", capability="reactions.unread")
         peer, topic = await scope(client, p)
+        if account.ghost:
+            raise rpc.NotSupported("Reading reactions is disabled in ghost mode.", capability="reactions.unread")
         remaining = None
         request = functions.messages.ReadReactionsRequest(peer=peer, top_msg_id=topic)
         # Scope validation/lookup above is read-only. Once we hand this write to
@@ -93,6 +97,8 @@ async def read(account, client, p):
                 # A positive offset explicitly acknowledges continuation, not
                 # a retry after an unknown result. Always yield for cancellation.
                 await asyncio.sleep(0)
+                if account.ghost:
+                    raise unknown_read()
             raise unknown_read()  # Still positive at the finite request budget.
         except (Exception, asyncio.CancelledError):
             raise unknown_read() from None

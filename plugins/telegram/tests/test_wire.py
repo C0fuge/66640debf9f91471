@@ -93,6 +93,46 @@ def start(core, mode=1, name="a"):
     return core.event("status", account_id=name, state="auth_required" if mode == 2 else "connected")
 
 
+def test_ghost_status_capability_requires_a_core_that_understands_its_limit(core):
+    assert "ghost_mode" not in core.initialize(api_version="1.16.0")["capabilities"]
+    start(core)
+    error = core.error("ghost.apply", {"account_id": "a", "enabled": True})
+    assert error["data"]["code"] == "NOT_SUPPORTED"
+
+
+def test_ghost_reports_offline_and_suppresses_activity_in_the_original_account(core):
+    assert core.initialize()["capabilities"]["ghost_mode"] == {"presence": "best_effort"}
+    start(core, mode=250)
+    start(core, name="b")
+    assert core.call("ghost.apply", {"account_id": "a", "enabled": True}) == {}
+    for method, params in (
+        ("read.send_receipt", {"max_message_id": "1"}),
+        ("typing.send", {"action": "typing"}),
+    ):
+        assert core.call(method, {"account_id": "a", "chat_id": "17", **params}) == {}
+        assert core.call(method, {"account_id": "b", "chat_id": "17", **params}) == {}
+    assert core.error("reactions.read", {"account_id": "a", "chat_id": "17"})["data"]["code"] == "NOT_SUPPORTED"
+    assert core.call("ghost.apply", {"account_id": "a", "enabled": False}) == {}
+
+
+def test_ghost_negative_status_acknowledgment_keeps_the_account_connected(core):
+    core.start("a", {"api_id": 251}, SECRETS, ghost=True)
+    event = core.event("status", account_id="a", state="connected")
+    assert event["detail"] == "Telegram did not confirm the requested offline status."
+    error = core.error("ghost.apply", {"account_id": "a", "enabled": True})
+    assert error["data"]["code"] == "UNAVAILABLE"
+    assert core.call("ghost.apply", {"account_id": "a", "enabled": False}) == {}
+
+
+def test_ghost_start_does_not_publish_connected_after_the_offline_rpc_loses_transport(core):
+    core.start("a", {"api_id": 252}, SECRETS, ghost=True)
+    core.event("status", account_id="a", state="unavailable")
+    states = [event["params"]["state"] for event in core.all_events if event["method"] == "status"]
+    assert "connected" not in states[:states.index("unavailable")]
+    connected = core.event("status", account_id="a", state="connected")
+    assert "detail" not in connected
+
+
 def test_wire_and_snapshot(core):
     VALIDATE(core.manifest, "manifest.json")
     caps = core.initialize()["capabilities"]
@@ -556,7 +596,7 @@ def test_dialog_flags_partial_refusal_and_lost_ack(core):
 @pytest.mark.parametrize("core", ["default", "empty-object"], indirect=True)
 def test_chat_get_observes_the_selected_account_without_events(core):
     result = core.initialize()
-    assert result["api_version"] == "1.16.0" and result["capabilities"]["chat.get"] in (True, {})
+    assert result["api_version"] == "1.17.0" and result["capabilities"]["chat.get"] in (True, {})
     start(core, name="a")
     start(core, name="b")
     core.call("chats.set_flags", {"account_id": "a", "chat_id": "17", "marked_unread": True})

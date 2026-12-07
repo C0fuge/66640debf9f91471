@@ -33,17 +33,36 @@ def test_delete_preflights_whole_batch():
 def test_activity_requests_preserve_scope_and_clear_drafts():
     async def exercise():
         value = client(tl.InputPeerChannel(8, 0))
+        account = SimpleNamespace(ghost=False)
         p = dto.ReadSendReceiptParams(account_id="a", chat_id="-1000000000008", max_message_id="20", topic_id="4")
-        await activity.read(value, p)
+        await activity.read(account, value, p)
         req = value.await_args.args[0]
         assert isinstance(req, functions.messages.ReadDiscussionRequest) and (req.msg_id, req.read_max_id) == (4, 20)
-        await activity.typing(value, dto.TypingSendParams(account_id="a", chat_id=p.chat_id, topic_id="4", action="cancel"))
+        await activity.typing(account, value, dto.TypingSendParams(account_id="a", chat_id=p.chat_id, topic_id="4", action="cancel"))
         req = value.await_args.args[0]
         assert req.top_msg_id == 4 and isinstance(req.action, tl.SendMessageCancelAction)
         value = client()
         await activity.save_draft(value, dto.DraftsSaveParams(account_id="a", chat_id="17", draft=dto.Draft(text="", reply_to="4")))
         req = value.await_args.args[0]
         assert req.message == "" and req.reply_to is None
+    asyncio.run(exercise())
+
+
+def test_ghost_entered_during_peer_lookup_blocks_the_activity_write():
+    async def exercise():
+        value = client()
+        account = SimpleNamespace(ghost=False)
+
+        async def lookup(_):
+            account.ghost = True
+            return tl.InputPeerUser(17, 0)
+
+        value.get_input_entity.side_effect = lookup
+        await activity.read(account, value, dto.ReadSendReceiptParams(account_id="a", chat_id="17", max_message_id="4"))
+        account.ghost = False
+        await activity.typing(account, value, dto.TypingSendParams(account_id="a", chat_id="17", action="typing"))
+        value.assert_not_awaited()
+
     asyncio.run(exercise())
 
 

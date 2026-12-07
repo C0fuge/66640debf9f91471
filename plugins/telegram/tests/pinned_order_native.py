@@ -75,7 +75,7 @@ class Harness(ClearHarness):
         h.waiters[6]=asyncio.Event()
         await h.conn._dispatch(encode_frame({'jsonrpc':'2.0','id':6,'method':'initialize','params':to_wire(h.plugin.init_params)}))
         initialized=await h.wait(6)
-        assert initialized['result']['api_version']=='1.16.0'
+        assert initialized['result']['api_version']=='1.17.0'
         assert initialized['result']['capabilities']['chat.reorder_pinned']==pinned.CAPABILITY
         assert initialized['result']['capabilities']['chat.reorder_pinned.preview'] is True
         assert pinned.supported(h.plugin) and wire.pinned()

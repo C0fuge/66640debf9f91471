@@ -101,7 +101,7 @@ class Harness(ClearHarness):
         h.conn=h.plugin._conn
         assert h.conn is not None and h.plugin._ack_sem is not None and not h.serve_task.done()
         assert h.plugin._sign_out_boundary.conn is h.conn and h.plugin._sign_out_boundary.live()
-        assert initialized['result']['api_version']=='1.16.0',initialized
+        assert initialized['result']['api_version']=='1.17.0',initialized
         assert initialized['result']['capabilities']['sign_out']==own.CAPABILITY,initialized
         h.waiters[8]=asyncio.Event();h.startup_exceptions=[]
         startup_codes=(h.plugin._supervise.__func__.__code__,sign_out_session.bind.__code__)

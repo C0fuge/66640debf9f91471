@@ -67,7 +67,7 @@ async fn foreign_lock_and_malformed_second_journal_refuse_without_partial_negati
         f.core.stage_publisher().copy(binding,crate::managed_stage::CopyDescription {
             stage_id:SECOND.into(),scope:Scope {account:"owner".into(),plugin:"fixture".into(),
                 account_created:f.core.accounts().get("owner").await.unwrap().unwrap().created_at,
-                chat:"chat".into(),topic:Some("topic".into())},created:1,name:"second.bin".into(),size:15,limit:1024,
+                chat:"chat".into(),topic:Some("topic".into())},created:1,name:"second.bin".into(),size:15,limit:1024,mp4_video:false,
         },memory_copy(b"synthetic bytes"),|_|Ok(())).await.unwrap();
         journal(&f,STAGE,"intent",false);journal(&f,SECOND,"intent",mode=="mismatched-negative");
         f.outbox.shutdown().await;f.core.shutdown().await;

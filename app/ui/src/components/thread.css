@@ -224,8 +224,10 @@
 .cached-search-footer button { max-width: 100%; white-space: normal; }
 .cached-search-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .cached-search-heading h3 { margin: 0; font-size: 1rem; }
-.cached-search-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cached-search-form, .cached-search-date-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cached-search-form input { min-width: 100px; flex: 1; }
+.cached-search-date-form { margin-top: 8px; }
+.cached-search-date-form input { max-width: 100%; }
 .cached-search-results { list-style: none; margin: 10px 0; padding: 0; }
 .cached-search-results button { width: 100%; text-align: start; display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; overflow-wrap: anywhere; }
 .cached-search-results button > :first-child { flex: 1 1 100%; }

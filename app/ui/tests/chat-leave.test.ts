@@ -57,6 +57,18 @@ test("live exact API1.13 capability gates whole ordinary groups and channels",()
   assert.equal(chatLeaveAccess(f.client,account,plugin,{...row,isForum:true}).read,false);
  }finally{f.dispose();}
 });
+test("MAX leave requires its own paired API1.17 profile and ordinary group or channel",()=>{
+ const f=fixture();try{
+  const maxAccount={...account,pluginId:"max"};
+  const max:PluginSummary={...plugin,pluginId:"max",negotiatedApi:{major:1,minor:17},capabilities:{"chat.get":true,"chat.leave":{review_profile:2,delete:false,kinds:["basicGroup","broadcast"]}}};
+  assert.equal(chatLeaveAccess(f.client,maxAccount,max,row).read,true);
+  assert.equal(chatLeaveAccess(f.client,maxAccount,max,{...row,kind:"channel"}).read,true);
+  assert.equal(chatLeaveAccess(f.client,maxAccount,max,{...row,kind:"supergroup"}).read,false);
+  assert.equal(chatLeaveAccess(f.client,maxAccount,{...max,capabilities:plugin.capabilities},row).read,false);
+  assert.equal(chatLeaveAccess(f.client,maxAccount,{...max,negotiatedApi:{major:1,minor:16}},row).read,false);
+  assert.equal(chatLeaveAccess(f.client,account,{...plugin,capabilities:max.capabilities},row).read,false);
+ }finally{f.dispose();}
+});
 test("explicit original read consumes one own notice, second external notice fences held result",async()=>{
  const f=fixture(),s=f.session();try{
   assert.equal(f.calls.length,0);f.access.read=false;await s.read();assert.equal(f.calls.length,0);f.access.read=true;

@@ -52,8 +52,10 @@ def validate_wire(name: str, value: Any, path: str = "") -> None:
             _fail(path, "incoherent unavailable leave metadata")
     elif name == "ChatLeaveCapabilityParams":
         _closed(value, {"review_profile", "delete", "kinds"}, path)
-        if (type(value["review_profile"]) is not int or value["review_profile"] != 1 or value["delete"] is not False
-                or type(value["kinds"]) is not list or value["kinds"] != KINDS):
+        profiles = {1: KINDS, 2: ["basicGroup", "broadcast"]}
+        profile = value["review_profile"]
+        if (type(profile) is not int or profile not in profiles or value["delete"] is not False
+                or type(value["kinds"]) is not list or value["kinds"] != profiles[profile]):
             _fail(path, "unsupported leave declaration")
     elif name == "ChatLeaveProfileResult":
         _closed(value, {"chat_leave"}, path)
@@ -101,25 +103,34 @@ def decode_profile_response(text: str) -> dict[str, Any]:
     return value
 
 
-def metadata_present(text: str) -> bool:
-    """Deny-only selector across all original ancestors before collapse."""
+def _metadata_namespaces(text: str) -> list[str]:
     def walk(raw, path):
         return any(k == path[0] and (len(path) == 1 or walk(v,path[1:])) for k,v in raw_members(raw) or [])
-    return walk(text, ("conversation", "ext", "telegram", "chat_leave"))
+    return [namespace for namespace in ("telegram", "max")
+            if walk(text, ("conversation", "ext", namespace, "chat_leave"))]
+
+
+def metadata_present(text: str) -> bool:
+    """Deny-only selector across all original ancestors before collapse."""
+    return bool(_metadata_namespaces(text))
 
 
 def decode_read_result_metadata(text: str) -> Any:
     from .types import Conversation, ChatLeaveMetadata
     from .wire import from_wire
-    if not metadata_present(text): return None
+    namespaces = _metadata_namespaces(text)
+    if not namespaces: return None
+    if len(namespaces) != 1: _fail("chat_leave", "ambiguous leave metadata namespace")
+    namespace = namespaces[0]
     value = _raw(text, MAX_BYTES)
     current = value
-    for key in ("conversation", "ext", "telegram", "chat_leave"):
+    for key in ("conversation", "ext", namespace, "chat_leave"):
         if not isinstance(current,dict) or key not in current: _fail(key, "invalid leave metadata ancestor")
         current = current[key]
     meta = from_wire(ChatLeaveMetadata, current)
     conversation = from_wire(Conversation, value["conversation"])
     if meta.can_leave and (not canonical_chat_id(conversation.id) or conversation.title != meta.peer_label
+                           or namespace == "max" and meta.kind not in ("basicGroup", "broadcast")
                            or conversation.kind != ("channel" if meta.kind == "broadcast" else "group")):
         _fail("conversation", "leave observation contradicts conversation")
     return meta
@@ -178,21 +189,26 @@ def normalize_result(value: Any, *, profile: bool, final: bool = False, read_id:
         return {**raw, "chat_leave":from_wire(ChatLeaveAck,raw["chat_leave"])}
     if isinstance(raw,dict):
         p = raw.get("conversation"); ext = p.get("ext") if isinstance(p,dict) else None
-        tg = ext.get("telegram") if isinstance(ext,dict) else None
-        if isinstance(tg,dict) and "chat_leave" in tg:
-            metadata = from_wire(ChatLeaveMetadata,tg["chat_leave"])
+        namespaces = [namespace for namespace in ("telegram", "max")
+                      if isinstance(ext, dict) and isinstance(ext.get(namespace), dict)
+                      and "chat_leave" in ext[namespace]]
+        if len(namespaces) > 1: _fail("chat_leave", "ambiguous leave metadata namespace")
+        if namespaces:
+            namespace = namespaces[0]
+            sibling_ext = ext[namespace]
+            metadata = from_wire(ChatLeaveMetadata,sibling_ext["chat_leave"])
             # chats.get may carry both profiles. Rehydrate only the declared
             # sibling shape: a preceding normalizer's dataclass was deliberately
             # unpacked by _raw_result_value, so its semantic nulls need retaining.
-            siblings = {**tg, "chat_leave": metadata}
-            if "clear_history" in tg:
+            siblings = {**sibling_ext, "chat_leave": metadata}
+            if namespace == "telegram" and "clear_history" in sibling_ext:
                 from .types import ClearHistoryMetadata
-                clear = from_wire(ClearHistoryMetadata, tg["clear_history"])
+                clear = from_wire(ClearHistoryMetadata, sibling_ext["clear_history"])
                 if clear.can_clear:
                     _wire_id(read_id)
                     if clear.read_id != read_id: _fail("read_id", "clear metadata read ID mismatch")
                 siblings["clear_history"] = clear
-            normalized = {**raw,"conversation":{**p,"ext":{**ext,"telegram":siblings}}}
+            normalized = {**raw,"conversation":{**p,"ext":{**ext,namespace:siblings}}}
             decode_read_result_metadata(json.dumps(to_wire(normalized),ensure_ascii=False,allow_nan=False))
             if metadata.can_leave:
                 _wire_id(read_id)

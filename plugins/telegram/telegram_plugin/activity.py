@@ -15,8 +15,10 @@ TYPING = {
 }
 
 
-async def read(client, p):
+async def read(account, client, p):
     peer = await resolve_chat(client, p.chat_id)
+    if account.ghost:
+        return
     maximum = identifier(p.max_message_id, "max_message_id")
     if p.topic_id is not None:
         await client(functions.messages.ReadDiscussionRequest(peer=peer,
@@ -27,10 +29,12 @@ async def read(client, p):
         await client(functions.messages.ReadHistoryRequest(peer=peer, max_id=maximum))
 
 
-async def typing(client, p):
+async def typing(account, client, p):
     if p.action not in TYPING:
         raise rpc.NotSupported("Unsupported Telegram typing action.", capability="typing")
     peer = await resolve_chat(client, p.chat_id)
+    if account.ghost:
+        return
     await client(functions.messages.SetTypingRequest(peer=peer, action=TYPING[p.action](),
                  top_msg_id=identifier(p.topic_id, "topic_id") if p.topic_id is not None else None))
 

@@ -842,7 +842,7 @@ class ChatLeaveCapabilityParams:
 
     __wire_chat_leave__ = True
 
-    review_profile: Literal[1]
+    review_profile: Literal[1, 2]
     delete: Literal[False]
     kinds: list[str]
 
@@ -2457,7 +2457,7 @@ class GroupPreviewJoinByLinkResult:
     chat_id: str | None = field(metadata={"wire_null": True})
     title: str | None = field(metadata={"wire_null": True})
     about: str | None = field(metadata={"wire_null": True})
-    kind: Literal['supergroup'] | None = field(metadata={"wire_null": True})
+    kind: Literal['supergroup', 'basicGroup', 'broadcast'] | None = field(metadata={"wire_null": True})
     state: Literal['eligible', 'already_member', 'unavailable']
     can_join: bool
 

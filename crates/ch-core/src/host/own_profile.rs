@@ -905,8 +905,10 @@ pub(super) fn observe_response(conn: &Arc<Conn>, raw: &[u8]) -> bool {
 }
 fn strip_profile(value: &mut Profile) {
     if let Some(ext) = value.ext.as_mut() {
-        if let Some(telegram) = ext.get_mut("telegram").and_then(Value::as_object_mut) {
-            telegram.remove("profile_update");
+        for namespace in profile::METADATA_NAMESPACES {
+            if let Some(source) = ext.get_mut(namespace).and_then(Value::as_object_mut) {
+                source.remove("profile_update");
+            }
         }
         for value in ext.values_mut() {
             strip_metadata(value);
@@ -921,12 +923,12 @@ pub(super) fn strip_metadata(result: &mut Value) {
             }
         }
         Value::Object(object) => {
-            if let Some(telegram) = object
-                .get_mut("ext")
-                .and_then(|v| v.get_mut("telegram"))
-                .and_then(Value::as_object_mut)
-            {
-                telegram.remove("profile_update");
+            if let Some(ext) = object.get_mut("ext").and_then(Value::as_object_mut) {
+                for namespace in profile::METADATA_NAMESPACES {
+                    if let Some(source) = ext.get_mut(namespace).and_then(Value::as_object_mut) {
+                        source.remove("profile_update");
+                    }
+                }
             }
             for value in object.values_mut() {
                 strip_metadata(value);

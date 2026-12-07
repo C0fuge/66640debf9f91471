@@ -29,6 +29,7 @@ class SendFileParams:
     """SendFileParams (capabilities.json)."""
 
     max_bytes: int | None = None
+    mp4_video: bool | None = None
     source_release: str | None = None
 
 

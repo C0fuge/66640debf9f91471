@@ -236,6 +236,14 @@ class Stub:
                       and (req.top_msg_id is None or str(req.top_msg_id) == (key[1] or "1")) for mid in mids)
 
     async def __call__(self, req):
+        if isinstance(req, functions.account.UpdateStatusRequest):
+            decoded = BinaryReader(bytes(req)).tgread_object()
+            assert decoded.offline is True
+            if self.mode == 252 and self.attempt == 1:
+                self.open = False
+                self._lost.set_result(None)
+                return False
+            return self.mode != 251
         if self.mode == 201 and isinstance(req, (functions.messages.GetScheduledHistoryRequest,
                 functions.messages.GetScheduledMessagesRequest, functions.messages.EditMessageRequest,
                 functions.messages.DeleteScheduledMessagesRequest, functions.messages.SendScheduledMessagesRequest)):
@@ -642,6 +650,7 @@ class Stub:
         if isinstance(req, (functions.messages.ReadHistoryRequest, functions.channels.ReadHistoryRequest,
                             functions.messages.ReadDiscussionRequest, functions.messages.SetTypingRequest,
                             functions.messages.SaveDraftRequest)):
+            assert self.mode != 250, "ghost activity reached the native client"
             return True
         assert isinstance(req, functions.messages.SendMessageRequest)
         if req.message == "wait":

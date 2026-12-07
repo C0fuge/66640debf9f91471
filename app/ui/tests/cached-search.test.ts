@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { CoreChange, CoreClient, HistoryPage, Message, SearchHit, SearchPage, ThreadKey } from "../src/core";
-import { cachedSearch, snippetParts, validCachedHistory, validHighlights, validSearchPage, watchCachedSearch } from "../src/components/thread/cachedSearch";
+import type { CoreChange, CoreClient, HistoryPage, Message, SearchHit, SearchPage, SearchRequest, ThreadKey } from "../src/core";
+import { cachedDateCutoff, cachedSearch, snippetParts, validCachedHistory, validHighlights, validSearchPage, watchCachedSearch } from "../src/components/thread/cachedSearch";
 import { createClient } from "../src/core/adapters/client";
 
 const thread: ThreadKey = { accountId: "fixture", chatId: "chat", topicId: null };
@@ -44,6 +44,25 @@ test("explicit sessions preserve numeric offsets, raw query, timezone and origin
   assert.equal((requests[1] as { offset: number }).offset, 32); assert.equal((requests[1] as { query: string }).query, " literal before:bad ");
   assert.ok(await session.open(session.snapshot().items[0]));
   assert.deepEqual(opens, [{ thread, messageId: "message", limit: 50, context: "original-session" }]);
+});
+test("date browsing keeps its exclusive next-day cutoff throughout the cached session", async () => {
+  for (const invalid of ["", "2025-02-29", "2024-2-29", "1969-12-31", "9999-12-31"]) assert.equal(cachedDateCutoff(invalid), null);
+  const cutoff = cachedDateCutoff("2024-02-29")!;
+  assert.equal(cutoff.query, "before:2024-03-01");
+  assert.equal(Date.UTC(2024, 2, 1) - cutoff.utcOffsetMinutes * 60_000, new Date(2024, 2, 1).getTime());
+  const requests: SearchRequest[] = [];
+  const session = cachedSearch(core({ search: async params => {
+    requests.push(params);
+    return page([hit()], params.offset === 0 ? 32 : null);
+  } }), thread);
+  session.configure(cutoff.query, cutoff.utcOffsetMinutes);
+  await session.read(true);
+  await session.read(false);
+  assert.deepEqual(requests.map(({ query, utcOffsetMinutes, context }) => ({ query, utcOffsetMinutes, context })), [
+    { ...cutoff, context: null }, { ...cutoff, context: "original-session" },
+  ]);
+  session.configure(cutoff.query);
+  assert.equal(session.snapshot().canOpen, false, "switching back to the ordinary query revokes date results");
 });
 test("eight pages cap even when all results duplicate; continuation failure requires a new search", async () => {
   let calls = 0;

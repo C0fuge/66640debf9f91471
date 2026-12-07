@@ -1,4 +1,5 @@
 """Strict fresh CONTACT_INFO projection, without cached/custom-name fallback."""
+from dataclasses import dataclass
 from typing import Any
 
 from contact_hub_sdk import PluginError, types as T
@@ -39,6 +40,25 @@ def project(row: Any, expected: int) -> T.Profile:
     return T.Profile(user_id=str(expected), display_name=first + (" " + last if last else ""),
                      first_name=first, last_name=last, bio=text(row.get("description"), limit=MAX_BIO_BYTES),
                      phone=str(phone) if phone else None, is_contact=membership(row))
+
+
+@dataclass(frozen=True)
+class OwnFields:
+    revision: int
+    first_name: str
+    last_name: str | None
+    bio: str | None
+
+    def review_fields(self) -> dict[str, str]:
+        return {"first_name": self.first_name, "last_name": self.last_name or "", "bio": self.bio or ""}
+
+
+def own_fields(row: dict, profile: T.Profile) -> OwnFields | None:
+    """Project only a complete original name/bio observation, never fill missing fields."""
+    original = next(name for name in row["names"] if name.get("type") == "ONEME")
+    if "lastName" not in original or "description" not in row:
+        return None
+    return OwnFields(row["updateTime"], profile.first_name, profile.last_name, profile.bio)
 
 
 def membership(row: dict) -> bool | None:

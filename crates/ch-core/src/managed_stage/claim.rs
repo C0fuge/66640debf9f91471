@@ -1,7 +1,7 @@
 use super::{Error, Result, VerifiedStageBinding, fd, manifest::{Intent, Manifest, Phase}, verify::{check_layout, read_manifest_file}};
 use crate::outbox::{Outbox, OutboxError, OutboxRequest};
 use crate::runtime::AccountStorageBinding;
-use ch_protocol::methods::{FileKind, MessagesSendFileParams};
+use ch_protocol::methods::MessagesSendFileParams;
 use std::{fs::File, io::{self, Write}, path::PathBuf};
 
 mod preparation;
@@ -133,11 +133,10 @@ impl LiveStageClaim {
 
 pub(super) fn canonical_request(m: &Manifest, path: &std::path::Path) -> Result<OutboxRequest> {
     let Phase::Claimed(intent) = &m.phase else { return Err(Error::Integrity); };
-    let photo = !intent.as_file && matches!(m.format, super::manifest::Format::Jpeg | super::manifest::Format::Png);
     Ok(OutboxRequest::SendFile(MessagesSendFileParams {
         account_id: m.scope.account.clone(), chat_id: m.scope.chat.clone(),
         topic_id: m.scope.topic.clone(), path: path.to_str().ok_or(Error::Integrity)?.into(),
-        filename: Some(m.name.clone()), kind: Some(if photo { FileKind::Photo } else { FileKind::Document }),
+        filename: Some(m.name.clone()), kind: Some(m.format.file_kind(intent.as_file)),
         caption: (!intent.caption.is_empty()).then(|| intent.caption.clone()),
         as_file: intent.as_file.then_some(true), spoiler: intent.spoiler.then_some(true),
         ..Default::default()
@@ -162,6 +161,7 @@ mod tests {
             let content: &[u8] = match format {
                 Format::Jpeg => b"\xff\xd8\xfffixture",
                 Format::Png => b"\x89PNG\r\n\x1a\nfixture",
+                Format::Mp4 => b"\0\0\0\x10ftypmp42\0\0\0\0",
                 Format::Other => b"synthetic bytes",
             };
             let temp = tempfile::tempdir().unwrap();
@@ -350,7 +350,7 @@ mod tests {
 
     #[tokio::test]
     async fn canonical_file_request_matrix_matches_actual_retained_params() {
-        for format in [Format::Jpeg, Format::Png, Format::Other] {
+        for format in [Format::Jpeg, Format::Png, Format::Mp4, Format::Other] {
             for as_file in [false, true] {
                 for caption in ["", " literal 🦀 "] {
                     let f = Fixture::with_format(format).await;
@@ -358,11 +358,15 @@ mod tests {
                     let options = Intent { caption: caption.into(), as_file, spoiler };
                     let mut claim = f.proof().await.claim(options.clone()).unwrap();
                     let path = claim.checked_path().unwrap();
-                    let photo = !as_file && format != Format::Other;
+                    let kind = match (format, as_file) {
+                        (Format::Jpeg | Format::Png, false) => "photo",
+                        (Format::Mp4, false) => "video",
+                        _ => "document",
+                    };
                     let mut expected = serde_json::json!({
                         "account_id":"owner", "chat_id":"chat", "topic_id":"topic",
                         "path":path.to_str().unwrap(), "filename":"synthetic.bin",
-                        "kind":if photo { "photo" } else { "document" },
+                        "kind":kind,
                     });
                     if as_file { expected["as_file"] = true.into(); }
                     if spoiler { expected["spoiler"] = true.into(); }

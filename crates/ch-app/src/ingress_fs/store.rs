@@ -299,7 +299,7 @@ fn scan(
     if reader.read(&mut buffer[..1])? != 0 {
         return Err(Error::Integrity);
     }
-    Ok((format!("{:x}", hash.finalize()), Format::detect(&prefix)))
+    Ok((format!("{:x}", hash.finalize()), Format::detect(&prefix, false)))
 }
 
 #[derive(Clone)]

@@ -22,7 +22,7 @@ impl App {
                 if plugin
                     .as_ref()
                     .and_then(|plugin| plugin.state.capabilities())
-                    .is_some_and(|caps| caps.has("ghost_mode"))
+                    .is_some_and(|caps| caps.ghost_reports_offline())
                 {
                     continue;
                 }

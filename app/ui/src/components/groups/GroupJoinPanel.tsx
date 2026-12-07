@@ -24,7 +24,7 @@ export function GroupJoinPanel({client,account,plugin,close,prepareOpenThread}:{
  const trap=(event:KeyboardEvent<HTMLDialogElement>,scope:HTMLDialogElement|null)=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();if(review)cancel();else close();}
   if(event.key==="Tab"){const controls=Array.from(scope?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled)')??[]).filter(element=>element.getClientRects().length>0),first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}};
  const open=async(receipt:GroupJoiningReceipt)=>{if(opening)return;setOpening(true);try{const thread=await session.open(receipt,prepareOpenThread);if(thread)close();}catch{session.openNavigationFailed();}finally{setOpening(false);}};
- const status=(phase:GroupJoiningReceipt["phase"])=>t(phase==="pending"?"Pending":phase==="acknowledged"?"Acknowledged":phase==="refused"?"Refused":"Outcome unknown");
+ const status=(phase:GroupJoiningReceipt["phase"])=>t(phase==="pending"?"Pending":phase==="acknowledged"?"Acknowledged":phase==="approvalRequested"?"Approval requested":phase==="refused"?"Refused":"Outcome unknown");
  return <>{createPortal(<dialog ref={root} className="message-action-dialog group-metadata-panel group-join-panel" aria-modal="true" aria-label={t("Join by invite link")} aria-busy={state.reading||state.busy||opening} onCancel={event=>{event.preventDefault();close();}} onKeyDown={event=>trap(event,root.current)}>
   <div inert={review!==null}>
    <header><h2>{t("Join by invite link")}</h2><button ref={closeButton} type="button" onClick={close}>{t("Close")}</button></header>
@@ -47,11 +47,11 @@ export function GroupJoinPanel({client,account,plugin,close,prepareOpenThread}:{
    <dt>{t("Account")}</dt><dd className="group-join-literal" dir="auto">{review.accountLabel}</dd>
    <dt>{t("Group title")}</dt><dd className="group-join-literal" dir="auto">{review.title}</dd>
    <dt>{t("Group description")}</dt><dd className="group-join-literal" dir="auto">{review.about}</dd>
-   <dt>{t("Group type")}</dt><dd>{t("Private group")}</dd>
+   <dt>{t("Group type")}</dt><dd>{t(review.kind==="broadcast"?"Broadcast channel":"Private group")}</dd>
    <dt>{t("Private invitation link")}</dt><dd className="group-join-literal group-join-link" dir="ltr">{review.link}</dd>
-  </dl><p>{t("Telegram may require approval. A sent request does not mean you have joined.")}</p>
+  </dl><p>{t(permission.max?"MAX may require approval. Membership begins after approval.":"Telegram may require approval. A sent request does not mean you have joined.")}</p>
   {session.unknown()&&<><p>{t("Membership or a request may already exist. The earlier outcome stays unknown.")}</p><label className="group-new-intent"><input type="checkbox" checked={review.newIntent} onChange={event=>setReview(Object.freeze({...review,newIntent:event.target.checked}))}/><span>{t("I reviewed the earlier unknown outcome and want a separate new action.")}</span></label></>}
-  <button ref={cancelButton} type="button" onClick={cancel}>{t("Cancel")}</button><button type="button" disabled={!session.canSubmit(review)} onClick={()=>{const action=review;setReview(null);void session.perform(action).then(receipt=>{if(receipt?.phase==="acknowledged")void open(receipt);});closeButton.current?.focus();}}>{t("Join group")}</button>
+  <button ref={cancelButton} type="button" onClick={cancel}>{t("Cancel")}</button><button type="button" disabled={!session.canSubmit(review)} onClick={()=>{const action=review;setReview(null);void session.perform(action).then(receipt=>{if(receipt?.phase==="acknowledged")void open(receipt);});closeButton.current?.focus();}}>{t(review.kind==="broadcast"?"Join channel":"Join group")}</button>
  </dialog>,document.body)}
  </>;
 }

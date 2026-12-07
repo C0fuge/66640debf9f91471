@@ -1,5 +1,5 @@
-import { observeFolderRulesAdmissions } from "../../core/folderRules";
-import type { AccountSummary,CoreClient,FolderManagementView,PluginSummary } from "../../core";
+import { observeFolderRulesAdmissions,validFolderKinds } from "../../core/folderRules";
+import type { AccountSummary,CoreClient,FolderManagementView,MaxFolderRules,PluginSummary } from "../../core";
 import { isObject } from "../../core/adapters/client";
 import { outcomeUnknown } from "../thread/actions";
 import { failureCode,failureText } from "../thread/shared";
@@ -12,11 +12,26 @@ const id=(value:unknown):value is string=>text(value,4096)&&value.length>0;
 const keys=(value:Record<string,unknown>,count:number)=>Object.keys(value).length===count;
 const title=(value:unknown)=>value===null||text(value,256*1024);
 export const manualFolderTitle=(value:string)=>value.length<=12&&value.trim().length>0&&unicode(value);
+export function validMaxFolderRules(value:unknown):value is MaxFolderRules {
+  return isObject(value)&&keys(value,3)&&validFolderKinds(value.includeKinds)
+    &&typeof value.excludeMuted==="boolean"&&typeof value.excludeRead==="boolean";
+}
+function sameMaxFolderRules(left:MaxFolderRules,right:MaxFolderRules){
+  return left.excludeMuted===right.excludeMuted&&left.excludeRead===right.excludeRead
+    &&left.includeKinds.length===right.includeKinds.length&&left.includeKinds.every((kind,index)=>kind===right.includeKinds[index]);
+}
 export function validFolderManagement(value:unknown,accountId:string,query:string):value is FolderManagementView{
-  if(!isObject(value)||!keys(value,7)||value.accountId!==accountId||value.query!==query||!folderQuery(query)
+  if(!isObject(value)||!keys(value,Object.hasOwn(value,"maxRuleFolders")?8:7)||value.accountId!==accountId||value.query!==query||!folderQuery(query)
     ||!(value.context===null||folderContext(value.context))||typeof value.canCreate!=="boolean"||typeof value.choicesTruncated!=="boolean"
     ||!Array.isArray(value.manualFolders)||value.manualFolders.length>128||!Array.isArray(value.choices)||value.choices.length>200)return false;
   try{if(bytes(JSON.stringify(value))>256*1024)return false;}catch{return false;}
+  if(Object.hasOwn(value,"maxRuleFolders")){
+    const seen=new Set<string>();
+    if(!Array.isArray(value.maxRuleFolders)||value.maxRuleFolders.length>128||!value.maxRuleFolders.every(folder=>{
+      if(!isObject(folder)||!keys(folder,3)||!id(folder.folderId)||seen.has(folder.folderId)||!text(folder.title,4096)||!validMaxFolderRules(folder.rules))return false;
+      seen.add(folder.folderId);return true;
+    }))return false;
+  }
   const folders=new Set<string>(),choices=new Set<string>();let members=0;
   return value.manualFolders.every(folder=>{
     if(!isObject(folder)||!keys(folder,6)||!id(folder.folderId)||["0","1"].includes(folder.folderId)||folders.has(folder.folderId)||!text(folder.title,4096)
@@ -38,13 +53,15 @@ export function manualFolderAccess(client:CoreClient,account:AccountSummary|null
   const live=account?.enabled===true&&account.phase==="running"&&account.state==="connected"&&!account.reconnecting&&plugin?.phase==="running"&&plugin.pluginId===account.pluginId
     &&api?.major===1&&Number.isSafeInteger(api.minor)&&api.minor>=3&&has("folders")&&has("folders.matching");
   const manage=live&&has("folders.manage"),edit=live&&has("folders.edit");
-  return {read:live&&(manage||edit)&&typeof client.readFolderManagement==="function",
+  const rules=live&&account?.pluginId==="max"&&plugin?.capabilities?.["folders.rules"]===true&&typeof client.setMaxChatFolderRules==="function";
+  return {read:live&&(manage||edit||rules)&&typeof client.readFolderManagement==="function",
     create:manage&&typeof client.createChatFolder==="function",rename:manage&&typeof client.renameChatFolder==="function",
-    delete:manage&&typeof client.deleteChatFolder==="function",delta:edit&&typeof client.setChatFolderChats==="function"};
+    delete:manage&&typeof client.deleteChatFolder==="function",delta:edit&&typeof client.setChatFolderChats==="function",...(rules?{rules}:{})};
 }
 export type ManualFolderAccess=ReturnType<typeof manualFolderAccess>;
 export type FolderAction={kind:"create";title:string;chatChoiceIds:string[]}|{kind:"rename";folderId:string;title:string}
-  |{kind:"delete";folderId:string}|{kind:"delta";folderId:string;addChoiceIds:string[];removeMemberIds:string[]};
+  |{kind:"delete";folderId:string}|{kind:"delta";folderId:string;addChoiceIds:string[];removeMemberIds:string[]}
+  |{kind:"rules";folderId:string;rules:MaxFolderRules};
 export type FolderReceipt={kind:FolderAction["kind"];target:string|null;title:string;phase:"pending"|"acknowledged"|"unknown"|"refused";notice:string};
 const ledgers=new WeakMap<CoreClient,Map<string,ReturnType<typeof ledger>>>();
 function ledger(){
@@ -68,6 +85,10 @@ export function permittedFolderAction(view:FolderManagementView|null,action:Fold
   if(!view||!folderContext(view.context)||!access.read||!access[action.kind])return false;
   const choice=(values:string[])=>values.length<=128&&unique(values)&&values.every(id=>view.choices.some(choice=>choice.choiceId===id));
   if(action.kind==="create")return view.canCreate&&manualFolderTitle(action.title)&&action.chatChoiceIds.length>0&&choice(action.chatChoiceIds);
+  if(action.kind==="rules"){
+    const folder=view.maxRuleFolders?.find(folder=>folder.folderId===action.folderId);
+    return !!folder&&validMaxFolderRules(action.rules)&&!sameMaxFolderRules(folder.rules,action.rules);
+  }
   const folder=view.manualFolders.find(folder=>folder.folderId===action.folderId);if(!folder)return false;
   if(action.kind==="rename")return folder.canRename&&manualFolderTitle(action.title)&&action.title!==folder.title;
   if(action.kind==="delete")return folder.canDelete;
@@ -112,14 +133,15 @@ export function manualFolderSession(client:CoreClient,accountId:string,access:()
     async perform(action:FolderAction){
       if(!eligible(action)||!view?.context)return;
       const submitted=structuredClone(action),context=view.context,identity=lifecycle;
-      const folder=action.kind==="create"?null:view.manualFolders.find(folder=>folder.folderId===action.folderId);
+      const folder=action.kind==="create"?null:(action.kind==="rules"?view.maxRuleFolders:view.manualFolders)?.find(folder=>folder.folderId===action.folderId);
       const receipt:FolderReceipt={kind:action.kind,target:action.kind==="create"?null:action.folderId,title:action.kind==="create"?action.title:folder!.title,phase:"pending",notice:""};
       if(!mutations.record(targetKey(action),receipt))return;invalidateNativeFolderView(client,accountId);mutations.changed();
       const current=()=>!disposed&&identity===lifecycle&&access().read;
-      const method=submitted.kind==="create"?"createChatFolder":submitted.kind==="rename"?"renameChatFolder":submitted.kind==="delete"?"deleteChatFolder":"setChatFolderChats";
+      const method=submitted.kind==="create"?"createChatFolder":submitted.kind==="rename"?"renameChatFolder":submitted.kind==="delete"?"deleteChatFolder":submitted.kind==="rules"?"setMaxChatFolderRules":"setChatFolderChats";
       try{const result=await work.run(accountId,"refresh",()=>true,()=>call(method,async()=>({value:submitted.kind==="create"?await client.createChatFolder({accountId,context,title:submitted.title,chatChoiceIds:submitted.chatChoiceIds})
           :submitted.kind==="rename"?await client.renameChatFolder({accountId,context,folderId:submitted.folderId,title:submitted.title})
           :submitted.kind==="delete"?await client.deleteChatFolder({accountId,context,folderId:submitted.folderId})
+          :submitted.kind==="rules"?await client.setMaxChatFolderRules?.({accountId,context,folderId:submitted.folderId,rules:submitted.rules})
           :await client.setChatFolderChats({accountId,context,folderId:submitted.folderId,addChoiceIds:submitted.addChoiceIds,removeMemberIds:submitted.removeMemberIds})})));
         if(result===null||result.value!==null||!current())throw {code:"unavailable",outcomeUnknown:true};
         receipt.phase="acknowledged";receipt.notice="Folder action acknowledged. Explicitly refresh folder definitions for the list, and read a new management view before editing.";

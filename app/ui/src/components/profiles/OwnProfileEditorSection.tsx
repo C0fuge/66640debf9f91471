@@ -6,7 +6,7 @@ import { ownProfileEditor,watchOwnProfileEditor } from "./ownProfile";
 import { userWork } from "./userControls";
 export interface OwnProfileEditorHandle {close():boolean;invalidate():void}
 const labels={firstName:"First name",lastName:"Last name",bio:"Bio"} as const;
-const receiptNotices={pending:"Profile changes are pending. This attempt cannot be repeated.",acknowledged:"Telegram acknowledged these profile changes and a full read confirmed them. Read explicitly before another edit.",refused:"This profile change attempt was refused and cannot be retried.",unknown:"The profile change outcome is unknown. This attempt cannot be retried."} as const;
+const receiptNotices={pending:"Profile changes are pending. This attempt cannot be repeated.",acknowledged:"The profile changes were confirmed. Read the profile again before editing.",refused:"This profile change attempt was refused and cannot be retried.",unknown:"The profile change outcome is unknown. This attempt cannot be retried."} as const;
 export function OwnProfileEditorSection({ref,client,accountId,userId,available,fresh,current}:{
   ref?:Ref<OwnProfileEditorHandle>;client:CoreClient;accountId:string;userId:string;available:boolean;fresh:boolean;current:()=>boolean;
 }){

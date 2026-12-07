@@ -48,7 +48,7 @@ fn original_envelopes_ids_and_required_null_survive_serde() {
 
 #[test]
 fn exact_support_and_registry_are_additive_candidate_syntax() {
-    assert_eq!(API_VERSION,"1.16.0");assert_eq!(METHODS.len(),133);
+    assert_eq!(API_VERSION,"1.17.0");assert_eq!(METHODS.len(),133);
     assert_eq!(METHODS.iter().filter(|m|m.direction==ch_protocol::CallDirection::CoreToPlugin).count(),130);
     let row=ch_protocol::method("folders.preview_rules").unwrap();assert_eq!(row.capability,Some("folders.rules.preview"));assert_eq!(row.timeout_seconds,60);
     let methods=["folders.preview_rules","folders.set_rules"];

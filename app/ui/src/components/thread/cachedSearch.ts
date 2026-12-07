@@ -96,10 +96,37 @@ export function validCachedHistory(value: unknown, scope: ThreadKey, messageId: 
   }) && matches === 1;
 }
 
+export function cachedDateCutoff(date: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const next = new Date(`${date}T00:00:00Z`);
+  if (!Number.isFinite(next.getTime()) || next.getUTCFullYear() < 1970 || next.toISOString().slice(0, 10) !== date) return null;
+  next.setUTCDate(next.getUTCDate() + 1);
+  if (next.getUTCFullYear() > 9999) return null;
+  const utcMidnight = next.getTime();
+  const localBoundary = new Date(next.getUTCFullYear(), next.getUTCMonth(), next.getUTCDate());
+  let end = localBoundary.getTime();
+  if (localBoundary.getDate() !== next.getUTCDate() || localBoundary.getHours() || localBoundary.getMinutes() || localBoundary.getSeconds()) {
+    // Date shifts an invalid midnight forward by the entire clock change.
+    // Find the actual start of the day when that shift lands inside it.
+    let before = end - 172_800_000;
+    while (end - before > 1) {
+      const midpoint = before + Math.floor((end - before) / 2);
+      const local = new Date(midpoint);
+      const day = Date.UTC(local.getFullYear(), local.getMonth(), local.getDate());
+      if (day >= utcMidnight) end = midpoint;
+      else before = midpoint;
+    }
+  }
+  const utcOffsetMinutes = (utcMidnight - end) / 60_000;
+  if (!Number.isInteger(utcOffsetMinutes) || Math.abs(utcOffsetMinutes) > 1440) return null;
+  return { query: `before:${next.toISOString().slice(0, 10)}`, utcOffsetMinutes };
+}
+
 export function cachedSearch(client: CoreClient, scope: ThreadKey) {
   let epoch = 0, pages = 0, query = "", zone = 0, context: string | null = null, offset: number | null = null;
+  let dateZone: number | undefined;
   let items: SearchHit[] = [], invalidFilters: string[] = [], busy = false, loaded = false, stale = false, notice = "";
-  const snapshot = () => ({ query, items, invalidFilters, busy, loaded, stale, notice, pages,
+  const snapshot = () => ({ query, dateFiltered: dateZone !== undefined, items, invalidFilters, busy, loaded, stale, notice, pages,
     capped: pages >= 8, more: offset !== null && pages < 8, canOpen: loaded && !stale && !busy });
   function invalidate(reason = "Saved messages changed. Search again.") {
     ++epoch; pages = 0; items = []; invalidFilters = []; context = null; offset = null; loaded = false; stale = true; notice = reason;
@@ -107,12 +134,18 @@ export function cachedSearch(client: CoreClient, scope: ThreadKey) {
   }
   return {
     snapshot, invalidate,
-    configure(value: string) { if (value !== query) { query = value; invalidate(""); } },
+    configure(value: string, utcOffsetMinutes?: number) {
+      if (value !== query || utcOffsetMinutes !== dateZone) {
+        query = value;
+        dateZone = utcOffsetMinutes;
+        invalidate("");
+      }
+    },
     async read(reset: boolean) {
       if (busy || bytes(query) > 4096 || !reset && (!snapshot().more || stale)) return;
       if (!query.trim()) { invalidate(""); return; }
       const original = ++epoch, submitted = query;
-      if (reset) { pages = 0; items = []; invalidFilters = []; context = null; offset = null; loaded = false; zone = -new Date().getTimezoneOffset(); }
+      if (reset) { pages = 0; items = []; invalidFilters = []; context = null; offset = null; loaded = false; zone = dateZone ?? -new Date().getTimezoneOffset(); }
       const requested = reset ? null : context, requestedOffset = reset ? 0 : offset!;
       busy = true; notice = "";
       try {

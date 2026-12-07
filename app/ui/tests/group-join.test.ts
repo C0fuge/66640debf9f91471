@@ -12,11 +12,21 @@ import { createBrowserClient } from "../src/core/adapters/browser";
 const link="https://t.me/+Synthetic_Only-0070",accountId="account",thread:ThreadKey={accountId,chatId:"-1000000000123",topicId:null};
 const review=(patch:Partial<GroupJoinReview>={}):GroupJoinReview=>({accountId,context:"review-proof",chatId:thread.chatId,title:" Literal <script> & group ",about:"Observed <b> about & text",kind:"supergroup",state:"eligible",canJoin:true,...patch});
 const refused=()=>({ok:false,error:{code:"unavailable",message:JOIN_REFUSED,retrySafe:false,groupJoin:{version:1,outcome:"not_performed",basis:"telegram_rejected",retrySafe:false}}});
-const access={read:true,accountLabel:"Synthetic <account>",scope:"original-run"};
+const access={max:false,read:true,accountLabel:"Synthetic <account>",scope:"original-run"};
 const core=(v:Partial<CoreClient>)=>v as CoreClient;
 function session(client:CoreClient,getAccess=()=>access){const s=groupJoinSession(client,accountId,getAccess);s.activate();return s;}
 async function prepared(s:ReturnType<typeof session>){s.setLink(link);return (await s.review())!;}
 const defaults=()=>core({reviewGroupJoin:async()=>review(),joinGroupByLink:async()=>({thread,openContext:"opaque-open"}),openJoinedGroup:async()=>({thread}),listChats:async()=>[]});
+test("the MAX approval request is terminal without chat navigation",async()=>{
+ const maxLink="https://max.ru/join/Synthetic",maxReview=review({chatId:"-42",kind:"broadcast"});
+ let joins=0,opens=0;
+ const s=session({...defaults(),reviewGroupJoin:async()=>maxReview,joinGroupByLink:async()=>{++joins;return {approvalRequested:true};},openJoinedGroup:async()=>{++opens;return {thread};}},()=>({...access,max:true}));
+ s.setLink(link);assert.equal(s.canReview(),false);
+ s.setLink(maxLink);const action=await s.review();assert.ok(action);
+ const receipt=await s.perform(action);assert.ok(receipt);assert.equal(receipt.phase,"approvalRequested");assert.equal(s.snapshot().busy,false);
+ assert.equal(await s.open(receipt,async()=>()=>{}),null);assert.equal(opens,0);assert.equal(joins,1);
+ s.dispose();
+});
 const row=(title="Original row"):ChatSummary=>({thread:{...thread},title,kind:"group",archived:false,pinned:false,muted:false,canPost:true,isForum:false,unreadCount:0,markedUnread:false,lastMessageAt:null,lastMessagePreview:null,lastMessageKind:null});
 class Socket {protocol="ch-core-v1";sent:Record<string,unknown>[]=[];onopen?:()=>void;onmessage?:(e:{data:string})=>void;onclose?:()=>void;send(v:string){this.sent.push(JSON.parse(v));}close(){this.onclose?.();}receive(v:unknown){this.onmessage?.({data:JSON.stringify(v)});}authenticate(){this.onopen?.();this.receive({ready:true});}}
 async function transports(reply:unknown,run:(client:CoreClient)=>Promise<void>){

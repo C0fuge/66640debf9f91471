@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.16.0
+# Contact Hub plugin API, version 1.17.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -315,7 +315,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.16.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.17.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -1937,7 +1937,8 @@ result: `profile: Profile`.
 
 The broad optional/null meanings above remain frozen. An original duplicate-free
 `profile.get({account_id})` may additionally return
-`profile.ext.telegram.profile_update` with EXACT required keys
+`profile.ext.telegram.profile_update`, or `profile.ext.max.profile_update` for
+the MAX producer negotiated at API1.17 or newer, with EXACT required keys
 `{version:1,can_edit,proof_id,read_id,fields}`. `can_edit:true` requires a native
 64-character lowercase-hex proof, its actual positive signed64 integer read ID,
 and complete known `{first_name,last_name,bio}` strings. First name is nonblank;
@@ -2347,7 +2348,7 @@ conformance suite calls each one.
 | `send.effects` | `effect_id` | |
 | `quote_reply` | `reply_to.quote_*` | |
 | `comments.send` | `comment_to` | |
-| `send.file` | `messages.send_file` | `{max_bytes: 2147483648, source_release?: "on_success"}`; the optional lifetime promise is separate from upload support (§15). |
+| `send.file` | `messages.send_file` | `{max_bytes: 2147483648, mp4_video?: boolean, source_release?: "on_success"}`. `mp4_video: true` opts in to native video for supported MP4 attachments selected by the desktop file picker. An explicit send-as-file still sends a document. The optional lifetime promise is separate from upload support (§15). |
 | `send.voice`, `send.video_note`, `send.spoiler`, `send.as_file`, `send.ttl` | the matching `send_file` options | |
 | `send.album` | `messages.send_album` | `{max: 10}` |
 | `edit` | `messages.edit` (text) | `{window_seconds: null}` (null = no limit) |
@@ -2559,8 +2560,8 @@ stores them for the UI's `ext` consumers and never acts on them.
 
 ## 17. Ghost mode
 
-Ghost mode is a global switch in the core: the user is never shown online, sends no
-read receipts and no typing indicators, on every account at once.
+Ghost mode is a global switch that suppresses outgoing read receipts and typing
+across connected accounts. Platforms can also report the account offline.
 
 The core enforces it: while ghost is on it **does not call** `read.send_receipt` or
 `typing.send`, on any plugin, and it hides "online" from outgoing presence. A plugin
@@ -2576,12 +2577,19 @@ side effect of *any* activity (sending a message, fetching history). A plugin wi
 - not send read receipts or typing even if asked (defence in depth; answer `{}`);
 - not mark stories or media as viewed where the platform tracks that.
 
-A plugin without `ghost_mode` still gets the core-side protection; the UI tells the
-user that "{platform} may still show you online".
+API 1.17 adds the `ghost_mode: {"presence":"best_effort"}` profile for platforms
+that control online visibility themselves. It uses the same `ghost.apply` request
+and result. Successful enable on a connected account acknowledges its offline
+request. Account startup or reconnect reapplies the saved preference once.
+Disable stops suppression and sends no presence update. This profile retains the
+read, typing and view protections, and the UI always displays the platform's
+online visibility limitation. Advertise the profile only to a core that supports
+API 1.17 or newer. A missing capability still receives core-side suppression and
+the same visibility warning.
 
 ## 18. Versioning and stability
 
-- `api_version` is **semver**. This document is `1.10.0`. The core and the plugin
+- `api_version` is **semver**. This document is `1.17.0`. The core and the plugin
   each state theirs in `initialize`; they are compatible when the **major** versions
   are equal. (The amendments listed under "Changes since the first draft" were made
   before anything shipped and did not bump the version.)

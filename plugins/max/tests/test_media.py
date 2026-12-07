@@ -157,3 +157,59 @@ def test_upload_opens_a_held_regular_file_and_closes_it(tmp_path):
     with pytest.raises(PluginError):
         with uploads.upload_source(params):
             pytest.fail("the source symlink was followed")
+
+
+def test_selected_mp4_uses_original_video_upload_and_attachment_receipt(tmp_path, monkeypatch):
+    async def run():
+        source = tmp_path / "fixture.mp4"
+        data = b"\0\0\0\x10ftypmp42\0\0\0\0"
+        source.write_bytes(data)
+        params = T.MessagesSendFileParams(account_id="owner", chat_id="10", path=str(source), kind="video")
+        calls, progress = [], []
+
+        async def invoke(opcode, payload):
+            calls.append(opcode)
+            if opcode == Opcode.VIDEO_UPLOAD:
+                return SimpleNamespace(payload={"info": [{"videoId": 44, "token": "synthetic",
+                                                          "url": "https://cdn.example.invalid/video"}]})
+            assert opcode == Opcode.MSG_SEND
+            native = payload["message"]
+            assert native["attaches"] == [{"_type": "VIDEO", "videoId": 44, "token": "synthetic", "videoType": 0}]
+            return SimpleNamespace(payload={"chatId": 10, "message": dict(ROW, cid=native["cid"], attaches=[
+                {"_type": "VIDEO", "videoId": 44, "videoType": 0, "width": 320, "height": 180,
+                 "thumbnail": "https://cdn.example.invalid/preview", "token": "synthetic"}])})
+
+        owner = adapter(invoke, SimpleNamespace(identity={}, save_identity=lambda: None))
+        owner.client._app.api = SimpleNamespace(uploads=SimpleNamespace(ssl_ctx=None))
+
+        @asynccontextmanager
+        async def post(url, data, headers, ssl, allow_redirects):
+            assert url == "https://cdn.example.invalid/video" and not allow_redirects and ssl is None
+            assert headers["Content-Range"] == "bytes 0-15/16"
+            assert b"".join([part async for part in data]) == source.read_bytes()
+            owner._observe_upload({"videoId": 45})
+            assert not owner._upload_ready[("videoId", 44)].done()
+            owner._observe_upload({"videoId": 44})
+
+            async def close():
+                return None
+
+            yield SimpleNamespace(status=200, wait_for_close=close)
+
+        @asynccontextmanager
+        async def session(*, timeout):
+            assert timeout == 420
+            yield SimpleNamespace(post=post)
+
+        async def observed(done, total):
+            progress.append((done, total))
+
+        monkeypatch.setattr(media, "session", session)
+        with uploads.upload_source(params) as held:
+            attachment = await owner.upload(held, observed, lambda: None)
+        assert held[0].closed and not owner._upload_ready
+        confirmed = await owner.send_attachment(10, "literal", None, attachment)
+        assert confirmed.media.kind == "video" and confirmed.media.width == 320
+        assert calls == [Opcode.VIDEO_UPLOAD, Opcode.MSG_SEND] and progress == [(16, 16)]
+
+    asyncio.run(run())

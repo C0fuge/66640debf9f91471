@@ -4,7 +4,54 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source: `efbae8e98c7ad93c84a78b5d5ad209abd41cc3a5`,
+Latest verified production source `e9aeb625125c6c0e76759dbbe2397409f9ba4298`,
+public `877bc0d6e794f094869587da35780231a010379b`. All 1314 committed build
+files and modes matched. UI 714, SDK 719, fake 9, MAX 312 and Telegram 5146
+tests passed, along with browser actions, the Rust workspace, Clippy, Core
+without default features, native Host and WebKit checks, and conformance. The
+report verifies both Linux x86-64 executables. [Verify run 47892568257](https://github.com/C0fuge/66640debf9f91471/actions/runs/47892568257).
+
+Telegram adds 16 methods for exact inline-button callbacks, voice transcription,
+GIF search and send, custom emoji, active stories with a selected media preview,
+privacy and two-factor controls, reaction effects and reviewed Stars reactions.
+Telegram covers 129 of the 130 Core-to-plugin method names including SDK
+lifecycle and auth. Capability and target checks still limit individual
+operations. Contact Hub's local ghost mode suppresses read receipts, typing and
+desktop notifications. Server-wide ghost behavior stays unsupported.
+
+MAX adds bounded recent history, ordinary media and profile photos, contact and
+group operations, reactions, pins, manual folders and observed chat muting.
+The composer creates ordinary polls and forwards one reviewed message within
+the original platform account. The application adds a local passcode lock,
+Linux desktop notifications, chat appearance settings, cached HTML or JSON
+export, and offline database restore with every restored account disabled.
+Exact MAX history continuation, dynamic folder rules, albums, and reviewed
+group lifecycle and profile writes still need coverage. The verification used
+isolated fixtures. Live account behavior, Stars charges and a real desktop
+notification panel still require acceptance.
+
+Previously verified production source `077c123c14ed8dad195d89e6ebaceb6ec108c00e`,
+merged as `2fab751cf3e37b5c54d5c91f80981f2c99fe8f9b`, public
+`1e3247680e4873641e29e18ddb9fdbb7cdc73d34`.
+Verify passed UI700 / SDK717 / fake9 / MAX278 / Telegram5124, workspace,
+Clippy, conformance, both native evidence gates and two x86-64 ELF executables.
+All 1254 committed build files and modes matched before and after the merge.
+[Verify47796204076](https://github.com/C0fuge/66640debf9f91471/actions/runs/47796204076).
+
+App150 and native Telegram113/130, API1.16 and schema16. The verified snapshot
+includes explicit current-account Telegram sign-out under ADR0077, bounded saved
+GIF viewing, system appearance, optional Linux tray and minimized startup,
+WAL-consistent SQLite backup and disabled offline legacy import. The portable
+Linux package uses the same CI binaries and locked plugin sources. Its isolated
+Ubuntu 24.04 run installed both plugin environments, exchanged SDK lifecycle
+requests with Telegram and MAX, and opened the desktop with two discovered
+plugins and zero accounts. [Portable Linux smoke](https://github.com/C0fuge/66640debf9f91471/actions/runs/47802417314).
+
+Patch `4f6583b7` only synchronizes two test
+checkpoints and passed both focused real Host capacity tests.
+[Core slot settlement](https://github.com/C0fuge/66640debf9f91471/actions/runs/47797862675).
+
+Previously verified production source `efbae8e98c7ad93c84a78b5d5ad209abd41cc3a5`,
 merged as `c6e13bd3b0959d0e4684a8198c8ae20ff25a8db0`, public
 `87a2b606562acc617c6d5d455a4a312cad699e20`,
 [Verify47678487346](https://github.com/C0fuge/66640debf9f91471/actions/runs/47678487346).
@@ -364,10 +411,10 @@ Detailed history: [BUILD_PLAN.md](BUILD_PLAN.md).
 | Telegram parity | Partial | Close the pinned method/feature matrix and matching UI, including remaining media/creation/sticker/folder/topic and related client features. Method count is not UI readiness. |
 | MAX parity | Partial | Complete history continuation and the remaining pinned client features; retain acknowledged-only mutations and honest unsupported/unknown states. |
 | Thread/composer/media UX | Partial | Complete the agreed inventory in REBUILD_PROMPT sections6/9 with paired backend capabilities, keyboard/accessibility and responsive checks. |
-| Themes/settings/i18n | Named palettes, accents, bubble overrides and RU/EN verified; remaining controls pending | Finish settings, Russian/English, theme controls and persistence; accents affect accents only; both message directions stay left-aligned. |
-| Notifications/tray/app lock | Pending | Implement and verify desktop lifecycle, notification controls and locking without interrupting required sync. |
-| Backup/restore/export/import | Pending | Isolated meaningful tests, WAL-safe backup/restore and a reviewable legacy import/switch-over procedure. |
-| Packaging/performance | Development binaries build | Produce an installable release and verify clean install/update/start/close with isolated data; profile within resource constraints. |
+| Themes/settings/i18n | Named palettes, system theme, accents, bubble overrides, chat appearance and RU/EN verified | Check live desktop appearance. Accents affect accent elements and both message directions stay left-aligned. |
+| Notifications/tray/app lock | Linux notification handling, optional tray, minimized startup and local passcode covered by synthetic tests | Verify delivery and activation on a real desktop panel. |
+| Backup/restore/export/import | WAL-consistent DB backup, offline restore and legacy import with disabled accounts, and cached chat export verified | Review actual account rebinding and switch-over. |
+| Packaging/performance | Portable Linux bundle passed isolated Ubuntu 24.04 installation and startup without accounts | Verify update and desktop close/tray behavior, and profile within resource constraints. |
 | Real accounts/desktop acceptance | Not performed | Prepare concrete checks first; actual sign-in/session/data actions require appropriate owner participation/authorization. Never use real accounts as synthetic fixtures. |
 | Legacy switch-over/deletion | Not authorized in this work stage | Preserve old data/sessions. Import/session copy, backup and actual verification must precede any separately authorized deletion. |
 

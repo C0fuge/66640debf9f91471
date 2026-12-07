@@ -97,6 +97,12 @@ impl Capabilities {
         }
     }
 
+    /// Whether a supported MP4 attachment may be selected as video by the file picker.
+    pub fn file_picker_mp4_video(&self) -> bool {
+        matches!(self.get("send.file"), Some(Flag::Params(params))
+            if params.get("mp4_video").and_then(serde_json::Value::as_bool) == Some(true))
+    }
+
     /// Only the exact closed API1.8 object grants this subset. This is support,
     /// never a source permit, parent correlation or upload authority.
     pub fn group_photo_upload_supported(&self) -> bool {
@@ -110,6 +116,15 @@ impl Capabilities {
     /// The raw flag.
     pub fn get(&self, key: impl AsRef<str>) -> Option<&Flag> {
         self.0.get(key.as_ref())
+    }
+
+    /// Full offline reporting requires the original flag without a presence limit.
+    pub fn ghost_reports_offline(&self) -> bool {
+        match self.get("ghost_mode") {
+            Some(Flag::Bool(true)) => true,
+            Some(Flag::Params(params)) => params.is_empty(),
+            _ => false,
+        }
     }
 
     /// The typed parameters of `key`. `None` when the key is absent or `false`; `true`

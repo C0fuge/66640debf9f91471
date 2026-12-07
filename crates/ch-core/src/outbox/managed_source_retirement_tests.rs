@@ -70,7 +70,7 @@ async fn three_hundred_actual_native_send_and_gc_cycles_bound_active_resources_w
  for n in 0..300u32 {
   let stage=format!("{n:032x}");let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
   let manifest=f.core.stage_publisher().copy(binding,crate::managed_stage::CopyDescription {
-   stage_id:stage.clone(),scope:legacy.scope.clone(),created:1,name:"cycle.bin".into(),size:15,limit:1024,
+   stage_id:stage.clone(),scope:legacy.scope.clone(),created:1,name:"cycle.bin".into(),size:15,limit:1024,mp4_video:false,
   },memory_copy(b"synthetic bytes"),|_|Ok(())).await.unwrap();
   let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
   let claim=VerifiedStageBinding::verify_ready(&binding,&stage,1024,|_|Ok(())).unwrap()
@@ -116,7 +116,7 @@ async fn parallel_native_batch_waits_for_actual_reader_quiescence_and_reclaims_e
  for n in 1..=4u32 {
   let stage=format!("{n:032x}");let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
   f.core.stage_publisher().copy(binding,crate::managed_stage::CopyDescription {stage_id:stage.clone(),scope:legacy.scope.clone(),
-   created:1,name:"batch.bin".into(),size:15,limit:1024},memory_copy(b"synthetic bytes"),|_|Ok(())).await.unwrap();stages.push(stage);
+   created:1,name:"batch.bin".into(),size:15,limit:1024,mp4_video:false},memory_copy(b"synthetic bytes"),|_|Ok(())).await.unwrap();stages.push(stage);
  }
  let readers=f.core.stage_mutations().read_scope().unwrap();let held=std::fs::File::open(f.stage().join("bytes")).unwrap();
  let mut items=Vec::new();
@@ -251,7 +251,7 @@ async fn published_source_waits_for_actual_admission_claim_drop_before_existing_
  let stage="22222222222222222222222222222222";
  let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
  f.core.stage_publisher().copy(binding,crate::managed_stage::CopyDescription {stage_id:stage.into(),scope:legacy.scope,
-  created:1,name:"second.bin".into(),size:15,limit:1024},memory_copy(b"synthetic bytes"),|_|Ok(())).await.unwrap();
+  created:1,name:"second.bin".into(),size:15,limit:1024,mp4_video:false},memory_copy(b"synthetic bytes"),|_|Ok(())).await.unwrap();
  // This genuine reader vetoes GC without pretending any source descriptor shut.
  let readers=f.core.stage_mutations().read_scope().unwrap();let held=std::fs::File::open(f.stage().join("bytes")).unwrap();
  let first=f.outbox.enqueue_managed_file_checked(f.claim().await).await.unwrap();wait_native_state(&f,first.id,OutboxState::Sent).await;

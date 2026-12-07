@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from contact_hub_sdk import InvalidParams, PluginError, types as T
@@ -16,6 +17,11 @@ PERMISSIONS = {
     "change_info": ("ONLY_OWNER_CAN_CHANGE_ICON_TITLE", True),
 }
 ACTIVE = {"ACTIVE", "HIDDEN"}
+UNSAFE_TEXT = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def safe_text(value, *, blank=True):
+    return isinstance(value, str) and (blank or bool(value.strip())) and len(value.encode()) <= 32768 and not UNSAFE_TEXT.search(value)
 
 
 def chat_fields(row):
@@ -65,6 +71,31 @@ def rights(chat, me):
     }
 
 
+@dataclass(frozen=True)
+class LeaveObservation:
+    chat_id: int
+    native_kind: str
+    title: str
+    member_id: int
+    owner_id: int
+    status: str
+    restrictions: int
+    role: tuple[str, int]
+
+    @property
+    def kind(self):
+        return "basicGroup" if self.native_kind == "CHAT" else "broadcast"
+
+
+def leave_observation(row, me):
+    chat_id, chat = chat_fields(row)
+    if chat_id >= 0 or chat.type not in {"CHAT", "CHANNEL"} or not rights(chat, me)["leave"]:
+        return None
+    if not safe_text(chat.title, blank=False):
+        return None
+    return LeaveObservation(chat_id, chat.type, chat.title, me, chat.owner, chat.status, chat.restrictions, role(chat, me))
+
+
 def permissions(chat):
     options = chat.options if isinstance(chat.options, dict) else {}
     if not all(type(options.get(name)) is bool for name, _ in PERMISSIONS.values()):
@@ -104,6 +135,39 @@ def join_link(value):
         raise InvalidParams("Enter a MAX group or channel link", field="link")
     path = urlsplit(value).path.lstrip("/")
     return path if path.startswith("join/") else value
+
+
+def reviewed_join_link(value):
+    try:
+        return private_link(value)[len("https://max.ru/"):]
+    except PluginError:
+        raise InvalidParams("Enter the exact private MAX invite link", field="link") from None
+
+
+@dataclass(frozen=True)
+class JoinObservation:
+    chat_id: int
+    native_kind: str
+    title: str
+    about: str
+    owner_id: int
+    member: bool
+    requested_at: int
+
+    @property
+    def kind(self):
+        return "basicGroup" if self.native_kind == "CHAT" else "broadcast"
+
+
+def join_observation(row, me):
+    chat_id, chat = chat_fields(row)
+    about = chat.description or ""
+    request = row.get("joinRequestTime", 0)
+    if (chat_id == 0 or chat.type not in {"CHAT", "CHANNEL"} or not safe_text(chat.title, blank=False)
+            or not safe_text(about) or type(request) is not int or request < 0):
+        raise PluginError("MAX did not confirm an ordinary private invitation")
+    return JoinObservation(chat_id, chat.type, chat.title, about, chat.owner,
+                           me in chat.participants and chat.status in ACTIVE, request)
 
 
 def private_link(value):

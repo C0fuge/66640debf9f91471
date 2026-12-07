@@ -2,6 +2,7 @@ use super::*;
 use crate::{App, SaveDialogCallback};
 use ch_core::{
     host::MemorySecretStore,
+    outbox::OutboxState,
     runtime::{CoreConfig, NewAccount},
 };
 use ch_db::{ConversationRow, TopicRow};
@@ -12,6 +13,54 @@ struct Fixture {
     root: TempDir,
     source: TempDir,
     thread: Thread,
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn picker_mp4_delivers_the_reviewed_kind_and_settles_exact_native_receipt() {
+    let bytes = b"\0\0\0\x10ftypmp42\0\0\0\0";
+    for (mp4_video, as_file, format, kind) in [
+        (true, false, "mp4", "video"),
+        (true, true, "mp4", "document"),
+        (false, false, "other", "document"),
+    ] {
+        let mut capabilities = caps();
+        capabilities["send.file"]["mp4_video"] = json!(mp4_video);
+        let (f, app) = Fixture::new(capabilities).await;
+        std::fs::write(f.source.path().join("report.txt"), bytes).unwrap();
+        assert_eq!(f.start(&app, "mp4").await["ok"], true);
+        let ready = f.state(&app, "mp4", "ready").await;
+        let stage = ready["stageId"].as_str().unwrap();
+        assert_eq!(ready["format"], format);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while {
+                let ledger = lock(&app.ingress.ledger);
+                ledger.entries[&ledger.ids[stage]].active.is_some()
+            } {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        let mut request = f.enqueue(&app, stage);
+        request["asFile"] = json!(as_file);
+        assert_eq!(call(&app, "enqueueFile", request).await["ok"], true);
+        let accepted = f.state(&app, "mp4", "enqueued").await;
+        let id = accepted["outboxId"].as_str().unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(row) = app.outbox.get_by_client_id(id).unwrap() {
+                    assert_ne!(row.state, OutboxState::Failed);
+                    if row.state == OutboxState::Sent {
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        let calls = f.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["kind"], kind);
+        assert_eq!(calls[0]["body"].as_str().unwrap().as_bytes(), bytes);
+        app.shutdown().await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]

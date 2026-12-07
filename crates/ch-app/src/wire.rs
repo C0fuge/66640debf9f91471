@@ -7,7 +7,7 @@ use ch_core::{
 };
 use ch_protocol::{
     ErrorCode,
-    dto::{Entity, EntityType},
+    dto::{Entity, EntityType, FolderIncludeKind},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -217,6 +217,21 @@ impl From<Entity> for Span {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub(crate) struct MaxFolderRules {
+    pub(crate) include_kinds: Vec<FolderIncludeKind>,
+    pub(crate) exclude_muted: bool,
+    pub(crate) exclude_read: bool,
+}
+impl MaxFolderRules {
+    pub(crate) fn valid(&self)->bool {
+        const KINDS:[&str;5]=["contacts","non_contacts","groups","channels","bots"];
+        self.include_kinds.iter().map(FolderIncludeKind::as_str)
+            .eq(KINDS.into_iter().filter(|kind|self.include_kinds.iter().any(|entry|entry.as_str()==*kind)))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(
     tag = "method",
@@ -260,6 +275,7 @@ pub(crate) enum Request {
     RenameChatFolder {account_id:String,folder_id:String,context:String,title:String},
     DeleteChatFolder {account_id:String,folder_id:String,context:String},
     SetChatFolderChats {account_id:String,folder_id:String,context:String,add_choice_ids:Vec<String>,remove_member_ids:Vec<String>},
+    SetMaxChatFolderRules {account_id:String,folder_id:String,context:String,rules:MaxFolderRules},
     ListChatFolders {account_id:String},
     RefreshChatFolders {account_id:String,context:String},
     ListFolderChats {account_id:String,folder_id:String,context:String,query:String},

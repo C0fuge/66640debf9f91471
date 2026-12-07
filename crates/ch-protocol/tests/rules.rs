@@ -379,3 +379,14 @@ fn source_lifetime_promise_is_exact_optional_and_separate_from_upload_support() 
         assert!(versions_compatible(older, API_VERSION));
     }
 }
+
+#[test]
+fn best_effort_ghost_support_keeps_the_online_visibility_warning() {
+    let decode = |flag| serde_json::from_value::<capabilities::Capabilities>(json!({"ghost_mode":flag})).unwrap();
+    let best_effort = decode(json!({"presence":"best_effort"}));
+    assert!(best_effort.has("ghost_mode"));
+    assert!(!best_effort.ghost_reports_offline());
+    assert!(decode(json!(true)).ghost_reports_offline());
+    assert!(decode(json!({})).ghost_reports_offline());
+    assert!(!decode(json!(false)).ghost_reports_offline());
+}

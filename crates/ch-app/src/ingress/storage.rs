@@ -2,7 +2,7 @@ use super::*;
 use ch_core::{host::AccountPhase, outbox::OutboxRequest};
 use ch_protocol::{
     Flag,
-    methods::{FileKind, MessagesSendFileParams},
+    methods::MessagesSendFileParams,
 };
 use std::path::Path;
 
@@ -393,18 +393,13 @@ pub(super) fn request(
     i: &fs::Intent,
     path: &Path,
 ) -> std::result::Result<OutboxRequest, fs::Error> {
-    let photo = !i.as_file && matches!(m.format, fs::Format::Jpeg | fs::Format::Png);
     Ok(OutboxRequest::SendFile(MessagesSendFileParams {
         account_id: m.scope.account.clone(),
         chat_id: m.scope.chat.clone(),
         topic_id: m.scope.topic.clone(),
         path: path.to_str().ok_or(fs::Error::Integrity)?.to_owned(),
         filename: Some(m.name.clone()),
-        kind: Some(if photo {
-            FileKind::Photo
-        } else {
-            FileKind::Document
-        }),
+        kind: Some(m.format.file_kind(i.as_file)),
         caption: (!i.caption.is_empty()).then(|| i.caption.clone()),
         as_file: i.as_file.then_some(true),
         spoiler: i.spoiler.then_some(true),

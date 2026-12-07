@@ -16,6 +16,7 @@ use tokio::sync::{Notify, broadcast};
 
 struct Fixture {
     app: Arc<App>,
+    plugin_id: &'static str,
 }
 fn thread() -> Thread {
     Thread {
@@ -36,14 +37,15 @@ async fn until(test: impl Fn() -> bool) {
 impl Fixture {
     async fn new(mode: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let plugin = dir.path().join("plugins/fixture");
+        let (plugin_id, api) = if mode.starts_with("max-") { ("max", "1.17.0") } else { ("fixture", "1.13.0") };
+        let plugin = dir.path().join("plugins").join(plugin_id);
         fs::create_dir_all(&plugin).unwrap();
         fs::write(
             plugin.join("peer.py"),
             include_bytes!("../../ch-core/src/host/chat_leave_peer.py"),
         )
         .unwrap();
-        fs::write(plugin.join("plugin.json"),json!({"id":"fixture","name":"Synthetic","version":"0.0.1","api_version":"1.13.0","entry":["python3","-I","./peer.py"],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
+        fs::write(plugin.join("plugin.json"),json!({"id":plugin_id,"name":"Synthetic","version":"0.0.1","api_version":api,"entry":["python3","-I","./peer.py"],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
         let mut config = CoreConfig::new(dir.path(), Arc::new(MemorySecretStore::new()));
         config.autostart = false;
         config.host.plugin_log_dir = None;
@@ -84,7 +86,7 @@ impl Fixture {
         app.core
             .accounts()
             .add(
-                NewAccount::new("fixture")
+                NewAccount::new(plugin_id)
                     .id("owner")
                     .label("Synthetic account")
                     .no_start(),
@@ -153,7 +155,7 @@ impl Fixture {
             })
             .await
             .unwrap();
-        Self { app }
+        Self { app, plugin_id }
     }
     fn count(&self, method: &str) -> usize {
         fs::read_to_string(self.app.core.data_dir().join("events.jsonl"))
@@ -164,7 +166,7 @@ impl Fixture {
             .count()
     }
     async fn control(&self, phase: &str, action: &str) {
-        self.app.core.host().call_raw("fixture","chats.get",json!({"account_id":"fixture-control","chat_id":"-42","fixture_setup":true,"phase":phase,"action":action}),None).await.unwrap();
+        self.app.core.host().call_raw(self.plugin_id,"chats.get",json!({"account_id":"fixture-control","chat_id":"-42","fixture_setup":true,"phase":phase,"action":action}),None).await.unwrap();
     }
     async fn call(&self, method: &str, params: Value) -> Value {
         self.app
@@ -279,6 +281,25 @@ fn notices(receiver: &mut broadcast::Receiver<crate::Invalidation>) -> Vec<(Stri
         }
     }
     result
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn max_review_profile_reuses_only_original_max_metadata_and_keeps_cache() {
+    let foreign = Fixture::new("max-foreign").await;
+    assert_eq!(foreign.review().await["canLeave"], false);
+    assert_eq!(foreign.count("chats.leave"), 0);
+    foreign.app.shutdown().await;
+
+    let f = Fixture::new("max-valid").await;
+    let original = f.durable().await;
+    let review = f.review().await;
+    assert_eq!(review["canLeave"], true);
+    assert_eq!(review["kind"], "basicGroup");
+    let receipt = f.leave(&review).await;
+    until(|| f.count("chats.leave") == 1).await;
+    f.control("chats.leave", "release").await;
+    assert_eq!(f.settled(&receipt["attempt"]).await["status"], "acknowledged");
+    assert_eq!(f.durable().await, original);
+    f.app.shutdown().await;
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn original_review_consumes_once_ack_preserves_all_cached_history_and_real_file_bytes() {

@@ -1,6 +1,8 @@
-"""MAX folder order and exact read-merge-write for manual folder definitions."""
+"""MAX folder order, dynamic membership evidence and exact manual writes."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
 
@@ -8,6 +10,10 @@ from contact_hub_sdk import InvalidParams, NotFound, NotSupported, PluginError, 
 
 BUILTIN = {"all.chat.folder", "chat.channel.folder"}
 MAX_FOLDERS = 128
+RULE_CATEGORIES = {"contacts": 8, "non_contacts": 9, "groups": 3, "channels": 2, "bots": 10}
+RULE_STATES = {"exclude_read": 0, "exclude_muted": 11}
+EDITABLE_FILTERS = frozenset((*RULE_CATEGORIES.values(), *RULE_STATES.values()))
+WRITABLE_FIELDS = {"id", "title", "include", "exclude", "favorites", "filters", "options", "emoji"}
 
 
 def folder_id(value):
@@ -59,18 +65,79 @@ def manual(raw):
             and not raw.get("elements") and raw.get("sourceId") in {None, 0})
 
 
+def dynamic_filters(raw):
+    # Native Web folder predicates use these filter IDs in separate category
+    # and state masks. Organization subjects and widgets have their own models.
+    filters = raw.get("filters")
+    if (raw["id"] in BUILTIN or raw.get("exclude", []) != [] or raw.get("filterSubjects")
+            or raw.get("widgets") or raw.get("options", []) != []
+            or not isinstance(filters, list) or not 1 <= len(filters) <= 15
+            or any(type(value) is not int or not 0 <= value <= 14 for value in filters)
+            or len(set(filters)) != len(filters)):
+        return None
+    return sorted(filters)
+
+
+def rules_definition(raw):
+    filters = [] if raw.get("filters", []) == [] else dynamic_filters(raw)
+    source = raw.get("sourceId")
+    if (filters is None or any(value not in EDITABLE_FILTERS for value in filters)
+            or not manual_id(raw["id"]) or source is not None and (type(source) is not int or source != 0)
+            or any(raw.get(field) not in (None, []) for field in ("widgets", "elements"))
+            or raw.get("filterSubjects") not in (None, {})
+            or raw.get("options", []) != [] or raw.get("exclude", []) != []
+            or raw.keys() - (WRITABLE_FIELDS | {"elements", "sourceId", "widgets", "filterSubjects", "updateTime"})):
+        return None
+    updated = raw.get("updateTime", 0)
+    if type(updated) is not int or not 0 <= updated < 2**63:
+        return None
+    emoji = raw.get("emoji")
+    if emoji is not None and (not isinstance(emoji, str) or len(emoji.encode()) > 256):
+        return None
+    return {"id": raw["id"], "title": raw["title"], "include": ids(raw.get("include", [])),
+            "favorites": ids(raw.get("favorites", [])), "filters": filters, "options": [], "emoji": emoji}
+
+
+def rules_proof(raw, definition):
+    payload = json.dumps([raw.get("updateTime", 0), definition], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def requested_filters(raw):
+    if not isinstance(raw, dict) or raw.keys() != {"include_kinds", *RULE_STATES}:
+        raise InvalidParams("Select the supported MAX folder rules", field="rules")
+    kinds = raw["include_kinds"]
+    if (not isinstance(kinds, list) or len(kinds) > len(RULE_CATEGORIES)
+            or any(not isinstance(kind, str) or kind not in RULE_CATEGORIES for kind in kinds)
+            or len(set(kinds)) != len(kinds) or any(type(raw[key]) is not bool for key in RULE_STATES)):
+        raise InvalidParams("Select the supported MAX folder rules", field="rules")
+    return sorted([RULE_CATEGORIES[kind] for kind in kinds] + [value for key, value in RULE_STATES.items() if raw[key]])
+
+
 def project(raw, position=None):
     include, favorite = ids(raw.get("include", [])), ids(raw.get("favorites", []))
-    is_supported = supported(raw) and set(favorite).issubset(include)
-    may_edit = is_supported and manual(raw)
+    filters = dynamic_filters(raw)
+    explicit = supported(raw) and set(favorite).issubset(include)
+    is_supported = explicit or filters is not None
+    may_edit = explicit and manual(raw)
     emoticon = raw.get("emoji")
     if emoticon is not None and (not isinstance(emoticon, str) or len(emoticon.encode()) > 256):
         raise PluginError("MAX returned an invalid folder emoji")
     rules = T.FolderRules(pinned_chat_ids=[str(value) for value in favorite]) if is_supported and favorite else None
+    evidence = {"manual": may_edit, "membership_supported": is_supported}
+    if filters is not None:
+        evidence["filters"] = filters
+    editable = rules_definition(raw) if is_supported else None
+    if editable is not None:
+        evidence["rules_review"] = {"proof": rules_proof(raw, editable),
+                                   "rules": {"includeKinds": [kind for kind, value in RULE_CATEGORIES.items()
+                                                              if value in editable["filters"]],
+                                             "excludeRead": RULE_STATES["exclude_read"] in editable["filters"],
+                                             "excludeMuted": RULE_STATES["exclude_muted"] in editable["filters"]}}
     return T.Folder(id=raw["id"], title=raw["title"], kind="custom", matching="generic", position=position,
                     emoticon=emoticon, chat_ids=[str(value) for value in include] if is_supported else None,
                     is_shared=False if may_edit else None, rules=rules,
-                    ext={"max": {"manual": may_edit, "membership_supported": is_supported}})
+                    ext={"max": evidence})
 
 
 async def order(invoke, check):
@@ -116,6 +183,28 @@ async def list_folders(adapter):
     if any(name not in chats for name in complete):
         raise PluginError("MAX did not return every referenced folder")
     return [project(chats[name], position) for position, name in enumerate(complete)]
+
+
+async def set_rules(adapter, ident, filters, proof, dispatch):
+    from pymax.api.response import require_payload_dict
+    from pymax.protocol import Opcode
+
+    invoke, _, check = adapter._session()
+    before = (await fetch(invoke, check, [ident])).get(ident)
+    if before is None:
+        raise NotFound(kind="folder")
+    definition = rules_definition(before)
+    if definition is None or rules_proof(before, definition) != proof or definition["filters"] == filters:
+        raise InvalidParams("MAX folder definition changed; review its current rules", field="folder_id")
+    request = {key: before[key] for key in WRITABLE_FIELDS if key in before and before[key] is not None}
+    request["filters"] = filters
+    dispatch()
+    reply = await invoke(Opcode.FOLDERS_UPDATE, request)
+    check()
+    received = records([require_payload_dict(reply).get("folder")])
+    actual = received.get(ident)
+    if actual is None or rules_definition(actual) != dict(definition, filters=filters):
+        raise PluginError("MAX did not confirm the requested folder rules")
 
 
 def read_definition(raw):

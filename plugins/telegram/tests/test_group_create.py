@@ -53,7 +53,7 @@ def test_real_initialize_loads_package_manifest_from_unrelated_working_directory
     async def case():
         h = await Harness.create()
         assert h.plugin.manifest.id == "telegram"
-        assert h.plugin.manifest.api_version == h.plugin.api_version == "1.16.0"
+        assert h.plugin.manifest.api_version == h.plugin.api_version == "1.17.0"
         assert h.plugin.version == h.plugin.manifest.version
         negotiated = h.plugin._create_initialize
         assert negotiated[0] is h.plugin.init_params and negotiated[6] is h.plugin.manifest

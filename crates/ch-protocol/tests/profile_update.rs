@@ -122,9 +122,23 @@ fn required_edit_nulls_are_separate_from_frozen_profile_projection() {
         json!({"jsonrpc":"2.0","id":41,"method":"profile.get","params":{"account_id":"synthetic"}});
     assert!(decode_read_request(&params.to_string()).is_ok());
 }
+
+#[test]
+fn max_profile_metadata_is_private_read_authority_and_cannot_mix_with_telegram() {
+    let mut p = profile();
+    p["ext"] = json!({"max":{"profile_update":metadata()}});
+    let read = json!({"profile":&p});
+    assert!(decode_read_result_metadata(&read.to_string()).unwrap().unwrap().can_edit);
+    assert!(decode_read_result_metadata(&read.to_string().replace("\"max\":", "\"max\":{},\"max\":")).is_err());
+    let mut final_result = result();
+    final_result["profile"] = p.clone();
+    assert!(decode_profile_result(&final_result.to_string()).is_err());
+    p["ext"]["telegram"] = json!({"profile_update":metadata()});
+    assert!(decode_read_result_metadata(&json!({"profile":p}).to_string()).is_err());
+}
 #[test]
 fn capability_and_error_detail_never_supply_actual_owner_or_refusal() {
-    assert_eq!(API_VERSION, "1.16.0");
+    assert_eq!(API_VERSION, "1.17.0");
     assert_eq!(METHODS.len(), 133);
     let methods = ["profile.get", "profile.update"];
     let mut caps = Capabilities::new();

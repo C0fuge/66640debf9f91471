@@ -75,6 +75,80 @@ fn summaries(account:&str,snapshot:&FolderSnapshot,status:&str,context:Option<St
     if serde_json::to_vec(&value).map_err(|_|Failure::Internal)?.len()>256*1024 {return Err(Failure::Unsupported);}
     value["context"]=actual;Ok(value)
 }
+
+fn max_folder_filters(db: &Db, row: &ch_db::FolderRow) -> Result<Option<Vec<u64>>> {
+    let Some(raw) = row.ext.as_ref().and_then(|ext| ext.get("max")).and_then(|max| max.get("filters")) else {
+        return Ok(None);
+    };
+    if row.kind != FolderKind::Custom || row.matching != FolderMatching::Generic
+        || !ch_db::get_account(db.conn(), &row.account_id)?.is_some_and(|account| account.plugin_id == "max") {
+        return Err(Failure::Unsupported);
+    }
+    let filters = raw.as_array().filter(|filters| (1..=15).contains(&filters.len())).ok_or(Failure::Unsupported)?;
+    let filters = filters.iter().map(|filter| filter.as_u64().filter(|id| *id <= 14).ok_or(Failure::Unsupported))
+        .collect::<Result<Vec<_>>>()?;
+    if !filters.windows(2).all(|pair| pair[0] < pair[1]) { return Err(Failure::Unsupported); }
+    Ok(Some(filters))
+}
+
+fn max_folder_match(db: &Db, chat: &ConversationRow, filters: &[u64], now: i64) -> Result<Option<bool>> {
+    if chat.parent_chat_id.is_some() || !chat.chat_id.parse::<i64>().is_ok_and(|id| id.to_string() == chat.chat_id)
+        || !matches!(chat.kind.as_str(), "dm" | "group" | "channel") {
+        return Ok(Some(false));
+    }
+    let dialog = chat.kind == "dm";
+    let saved = dialog && chat.chat_id == "0";
+    let bots = chat.ext.as_ref().and_then(|ext| ext.get("max")).and_then(|max| max.get("has_bots")).and_then(Value::as_bool);
+    let unread = match (chat.unread_count, chat.marked_unread) {
+        (count, _) if count > 0 => Some(true),
+        (_, Some(true)) => Some(true),
+        (0, Some(false)) => Some(false),
+        _ => None,
+    };
+    let muted = chat.muted.map(|muted| muted && chat.mute_until.is_none_or(|until| until > now));
+    let mut has_category = false;
+    let mut category_matches = false;
+    let mut category_unknown = false;
+    let mut state_unknown = false;
+    for filter in filters {
+        let category = match filter {
+            2 => Some(Some(chat.kind == "channel")),
+            3 => Some(Some(chat.kind == "group")),
+            4 => Some(Some(dialog)),
+            8 | 9 if !dialog || saved || bots == Some(true) => Some(Some(false)),
+            8 | 9 => {
+                let contact = match (bots, chat.peer_user_id.as_deref()) {
+                    (Some(false), Some(peer)) => ch_db::get_handle(db.conn(), &chat.account_id, peer)?.and_then(|row| row.is_contact),
+                    _ => None,
+                };
+                Some(contact.map(|contact| contact == (*filter == 8)))
+            }
+            10 if !dialog || saved => Some(Some(false)),
+            10 => Some(bots),
+            _ => None,
+        };
+        if let Some(matches) = category {
+            has_category = true;
+            category_matches |= matches == Some(true);
+            category_unknown |= matches.is_none();
+        } else {
+            let matches = match filter {
+                0 => unread,
+                1 => unread.map(|unread| !unread),
+                7 => muted,
+                11 => muted.map(|muted| !muted),
+                12 => chat.marked_unread,
+                _ => None, // Owner, administrator, organization and mention evidence is unavailable.
+            };
+            if matches == Some(false) { return Ok(Some(false)); }
+            state_unknown |= matches.is_none();
+        }
+    }
+    if has_category && !category_matches && !category_unknown { return Ok(Some(false)); }
+    if state_unknown || has_category && !category_matches { return Ok(None); }
+    Ok(Some(true))
+}
+
 fn membership(db:&Db,account:&str,folder:&str,context:&str,query:&str,snapshot:&FolderSnapshot,check:impl Fn(bool)->Result<()>)->Result<Value> {
     let row=snapshot.rows.iter().find(|row|row.folder_id==folder).ok_or(Failure::Missing)?;known_semantics(row,snapshot)?;
     if !matches!(row.kind,FolderKind::Custom|FolderKind::Default|FolderKind::Chatlist)||!matches!(row.matching,FolderMatching::Generic|FolderMatching::Telegram) {return Err(Failure::Unsupported);}
@@ -89,13 +163,16 @@ fn membership(db:&Db,account:&str,folder:&str,context:&str,query:&str,snapshot:&
     if default&&!telegram {return Err(Failure::Unsupported);}
     let dynamic=rules.is_some_and(|rules|rules.include_kinds.as_ref().is_some_and(|kinds|!kinds.is_empty()));
     if !telegram&&rules.is_some_and(|rules|dynamic||rules.exclude_muted||rules.exclude_read||rules.exclude_archived) {return Err(Failure::Unsupported);}
+    let max_filters=max_folder_filters(db,row)?;
+    if max_filters.is_some() && rules.is_some_and(|r| r.exclude_chat_ids.as_ref().is_some_and(|ids| !ids.is_empty())) {return Err(Failure::Unsupported);}
     let excludes=rules.and_then(|rules|rules.exclude_chat_ids.as_ref()).into_iter().flatten().cloned().collect::<BTreeSet<_>>();
     let pins=rules.and_then(|rules|rules.pinned_chat_ids.as_ref()).cloned().unwrap_or_default();
-    if !telegram {
+    let native_explicit=telegram||max_filters.is_some();
+    if !native_explicit {
         let (refs,bytes):(i64,i64)=db.conn().query_row("SELECT count(*),COALESCE(sum(length(CAST(account_id AS BLOB))+length(CAST(chat_id AS BLOB))),0) FROM folder_chat WHERE folder_account_id=?1 AND folder_id=?2",[account,folder],|row|Ok((row.get(0)?,row.get(1)?))).map_err(ch_db::Error::from)?;
         if refs>16384||bytes>1024*1024 {return Err(Failure::Unsupported);}
     }
-    let mut explicit=if telegram {
+    let mut explicit=if native_explicit {
         if snapshot.explicit.iter().any(|(id,peer,_)|id==folder&&peer!=account) {return Err(Failure::Unsupported);}
         snapshot.explicit.iter().filter(|(id,peer,_)|id==folder&&peer==account).map(|(_,_,chat)|chat.clone()).collect::<BTreeSet<_>>()
     }else{
@@ -103,15 +180,22 @@ fn membership(db:&Db,account:&str,folder:&str,context:&str,query:&str,snapshot:&
         if union.iter().any(|(peer,chat)|peer!=account||!is_valid_id(chat)) {return Err(Failure::Unsupported);}
         union.into_iter().map(|(_,chat)|chat).collect()
     };
-    if telegram&&!default {explicit.extend(pins.iter().cloned());}explicit.retain(|id|!excludes.contains(id));
+    if native_explicit&&!default {explicit.extend(pins.iter().cloned());}explicit.retain(|id|!excludes.contains(id));
     let mut missing=0usize;
     if !default {for id in &explicit {check(false)?;if ch_db::get_conversation(db.conn(),account,id)?.is_none_or(|chat|chat.is_gone) {missing+=1;}}}
     let envelope=serde_json::to_vec(&json!({"accountId":account,"folderId":folder,"context":context,"query":query,"items":[],"stats":{"known":u64::MAX.to_string(),"unknown":u64::MAX.to_string(),"missingExplicit":u64::MAX.to_string()},"truncated":false})).map_err(|_|Failure::Internal)?.len();
     let term=query.trim().to_lowercase();let mut items=Vec::new();let mut truncated=false;let mut bytes=envelope;let mut total=0usize;let mut unknown=0usize;
+    let now=ch_db::now_millis();
     {let mut visit=|chat:ConversationRow|->Result<()> {
-        check(true)?;let included=if default {!chat.archived}else{!excludes.contains(&chat.chat_id)&&explicit.contains(&chat.chat_id)};
-        if !included {
-            if !default&&telegram&&dynamic&&!excludes.contains(&chat.chat_id) {unknown+=1;}
+        check(true)?;
+        let included=if default {Some(!chat.archived)}
+            else if excludes.contains(&chat.chat_id) {Some(false)}
+            else if explicit.contains(&chat.chat_id) {Some(true)}
+            else if let Some(filters)=&max_filters {max_folder_match(db,&chat,filters,now)?}
+            else if telegram&&dynamic {None}
+            else {Some(false)};
+        if included!=Some(true) {
+            if included.is_none() {unknown+=1;}
             return Ok(());
         }
         total+=1;

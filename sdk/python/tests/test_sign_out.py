@@ -99,7 +99,7 @@ def test_original_request_ids_and_scalar_correlation():
 
 
 def test_exact_declarations_registry_and_typed_profile():
-    assert API_VERSION=="1.16.0" and len(METHODS)==133
+    assert API_VERSION=="1.17.0" and len(METHODS)==133
     assert sum(m.direction=="core_to_plugin" for m in METHODS.values())==130
     info=METHODS["account.preview_sign_out"]
     assert info.params is T.SignOutReadParams and info.result is T.SignOutPreviewResult

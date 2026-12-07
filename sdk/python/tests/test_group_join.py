@@ -178,7 +178,7 @@ def test_raw_envelopes_strict_ids_body_bounds_and_foreign_methods():
 
 
 def test_api_arithmetic_literal_capability_and_old_declaration_preservation():
-    assert API_VERSION == "1.16.0" and len(METHODS) == 133
+    assert API_VERSION == "1.17.0" and len(METHODS) == 133
     assert sum(m.direction == "core_to_plugin" for m in METHODS.values()) == 130
     row = METHODS["group.preview_join_by_link"]
     assert (row.direction, row.capability, row.timeout_seconds, row.progress) == ("core_to_plugin", "group.join_by_link.preview", 60, False)

@@ -2,7 +2,7 @@
 use super::*;
 fn description(f:&Fixture,stage:String)->crate::managed_stage::CopyDescription {
  let m:Manifest=serde_json::from_slice(&std::fs::read(f.stage().join("manifest.json")).unwrap()).unwrap();
- crate::managed_stage::CopyDescription {stage_id:stage,scope:m.scope,created:1,name:"capacity.bin".into(),size:1,limit:1024}
+ crate::managed_stage::CopyDescription {stage_id:stage,scope:m.scope,created:1,name:"capacity.bin".into(),size:1,limit:1024,mp4_video:false}
 }
 fn legacy(f:&Fixture,n:u64) {
  let mut m:Manifest=serde_json::from_slice(&std::fs::read(f.stage().join("manifest.json")).unwrap()).unwrap();

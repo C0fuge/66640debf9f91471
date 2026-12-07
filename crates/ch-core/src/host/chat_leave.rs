@@ -189,16 +189,18 @@ impl Support {
         else {
             return None;
         };
-        if !profile::declarations_supported(
+        if !profile::declarations_supported_for(
             ch_protocol::API_VERSION,
             &manifest.api_version,
             &capabilities,
             &METHODS,
-        ) || !profile::declarations_supported(
+            &conn.plugin_id,
+        ) || !profile::declarations_supported_for(
             ch_protocol::API_VERSION,
             &api_version,
             &capabilities,
             &METHODS,
+            &conn.plugin_id,
         ) {
             return None;
         }
@@ -567,7 +569,7 @@ fn read_metadata(
     if !photo_raw::unique(raw.as_bytes()) {
         return None;
     }
-    let metadata = profile::decode_read_response_metadata(raw, id).ok()??;
+    let metadata = profile::decode_read_response_metadata_for(raw, id, origin.plugin()).ok()??;
     let value: Value = serde_json::from_str(raw).ok()?;
     let conversation: ch_protocol::dto::Conversation =
         serde_json::from_value(value.get("result")?.get("conversation")?.clone()).ok()?;
@@ -782,11 +784,12 @@ pub(super) fn observe_initialize(conn: &Conn, raw: &[u8]) {
         let result: Value = serde_json::from_slice(get("result")?).ok()?;
         let caps: ch_protocol::Capabilities =
             serde_json::from_value(result.get("capabilities")?.clone()).ok()?;
-        profile::declarations_supported(
+        profile::declarations_supported_for(
             ch_protocol::API_VERSION,
             result.get("api_version")?.as_str()?,
             &caps,
             &METHODS,
+            &conn.plugin_id,
         )
         .then_some(())
     })()
@@ -950,12 +953,12 @@ pub(super) fn strip_metadata(result: &mut Value) {
             }
         }
         Value::Object(object) => {
-            if let Some(telegram) = object
-                .get_mut("ext")
-                .and_then(|v| v.get_mut("telegram"))
-                .and_then(Value::as_object_mut)
-            {
-                telegram.remove("chat_leave");
+            if let Some(ext) = object.get_mut("ext") {
+                for namespace in ["telegram", "max"] {
+                    if let Some(source) = ext.get_mut(namespace).and_then(Value::as_object_mut) {
+                        source.remove("chat_leave");
+                    }
+                }
             }
             for value in object.values_mut() {
                 strip_metadata(value);

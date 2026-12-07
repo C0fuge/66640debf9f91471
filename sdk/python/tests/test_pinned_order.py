@@ -58,7 +58,7 @@ def test_shared_original_raw_contracts():
 
 
 def test_registry_capability_required_null_wrappers_and_original_response_ids():
-    assert API_VERSION == "1.16.0" and len(METHODS) == 133
+    assert API_VERSION == "1.17.0" and len(METHODS) == 133
     info = METHODS["chats.preview_pinned_order"]
     assert info.params is T.PinnedOrderReadParams and info.result is T.PinnedOrderPreviewResult
     assert info.capability == "chat.reorder_pinned.preview" and info.timeout_seconds == 60

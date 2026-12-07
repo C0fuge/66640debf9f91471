@@ -20,10 +20,10 @@
 .manual-folders-panel label { display: flex; flex-direction: column; min-width: 0; gap: 5px; margin: 8px 0; }
 .manual-folder-read { display: flex; flex-direction: column; gap: 6px; }
 .manual-folder-rows { list-style: none; padding: 0; margin: 0; max-height: 250px; overflow: auto; overscroll-behavior: contain; }
-.manual-folder-rows label,.manual-folder-drafts label { flex-direction: row; align-items: flex-start; min-height: 36px; margin: 0; padding: 5px 0; box-sizing: border-box; }
+.manual-folder-rows label,.manual-folder-drafts label,.max-folder-filter-options label { flex-direction: row; align-items: flex-start; min-height: 36px; margin: 0; padding: 5px 0; box-sizing: border-box; }
 .manual-folders-panel input[type=checkbox] { flex: none; width: 18px; height: 18px; margin: 1px 5px 0 0; accent-color: var(--accent-text); }
 .manual-folder-review { border: 2px solid var(--accent-text); border-radius: 6px; padding: 12px; margin: 16px 0; }
 .manual-folder-review button { margin-right: 6px; }
 .manual-folder-receipts > div { border-left: 2px solid var(--border); margin: 10px 0; padding-left: 8px; }
 .manual-folders-panel :is(button,input,select):focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
-@media (max-width: 600px) { .manual-folders-panel { padding: 12px; } .manual-folders-panel button,.manual-folder-rows label,.manual-folder-drafts label { min-height: 44px; } }
+@media (max-width: 600px) { .manual-folders-panel { padding: 12px; } .manual-folders-panel button,.manual-folder-rows label,.manual-folder-drafts label,.max-folder-filter-options label { min-height: 44px; } }

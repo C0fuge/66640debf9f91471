@@ -22,6 +22,38 @@ test("manual management uses actual negotiated 1.3, genuine capabilities, live o
   assert.equal(manualFolderAccess(client,account,{...plugin,capabilities:{folders:true,"folders.matching":true,"folders.manage":false,"folders.edit":true}}).create,false);
   assert.equal(manualFolderAccess(core({}),account,plugin).read,false);
 });
+
+test("MAX rule changes use only a current explicit folder review and preserve unknown attempts",async()=>{
+  const maxAccount={...account,pluginId:"max"},maxPlugin={...plugin,pluginId:"max",capabilities:{...plugin.capabilities,"folders.rules":true}};
+  const original={includeKinds:["groups" as const],excludeMuted:false,excludeRead:false};
+  const rules={includeKinds:["groups" as const,"channels" as const],excludeMuted:true,excludeRead:false};
+  let context="review-one",writes=0;
+  const folderId="00000000-0000-4000-8000-000000000001";
+  const definition=()=>({...view(context),maxRuleFolders:[{folderId,title:"MAX filters",rules:original}]});
+  const client=core({readFolderManagement:async()=>definition(),setMaxChatFolderRules:async params=>{
+    ++writes;
+    assert.deepEqual(params,{accountId:"owner",folderId,context:"review-one",rules});
+    throw {code:"unavailable",outcomeUnknown:true,retrySafe:false};
+  }});
+  assert.equal(manualFolderAccess(client,account,plugin).rules,undefined);
+  const access=manualFolderAccess(client,maxAccount,maxPlugin);assert.equal(access.rules,true);
+  const editing=manualFolderSession(client,"owner",()=>access);editing.activate();
+  const change={kind:"rules" as const,folderId,rules};
+  assert.equal(editing.eligible(change),false);
+  await editing.read("");
+  assert.equal(editing.eligible({...change,rules:original}),false);
+  assert.equal(editing.eligible({...change,folderId:"foreign"}),false);
+  assert.equal(editing.eligible(change),true);
+  assert.equal(validFolderManagement({...definition(),maxRuleFolders:[{...definition().maxRuleFolders[0],proof:"internal"}]},"owner",""),false);
+  assert.equal(writes,0);
+  await editing.perform(change);
+  assert.equal(editing.snapshot().receipts[0].phase,"unknown");
+  context="review-two";
+  await editing.read("");
+  assert.equal(editing.eligible(change),false);
+  await editing.perform(change);assert.equal(writes,1);
+  editing.dispose();
+});
 test("complete issued roster preserves unavailable/pinned/excluded rows and rejects malformed/oversized views",()=>{
   assert.equal(validFolderManagement(view(),"owner",""),true);assert.equal(validFolderManagement({...view(),context:null,canCreate:false},"owner",""),true);
   const original=view();for(const invalid of [{...view(),accountId:"other"},{...view(),query:"other"},{...view(),canCreate:undefined},{...view(),debug:"private"},

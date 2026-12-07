@@ -12,6 +12,11 @@ folders = [
     {"id": "3", "title": "Dynamic", "kind": "custom", "matching": "telegram", "is_shared": False,
      "chat_ids": ["include"], "rules": {"include_kinds": ["contacts"]}},
 ]
+if mode.startswith("max-rules"):
+    folders = [{"id": "00000000-0000-4000-8000-000000000001", "title": "Dynamic", "chat_ids": [],
+                "ext": {"max": {"manual": False, "membership_supported": True, "filters": [3],
+                                "rules_review": {"proof": "a" * 64, "rules": {
+                                    "includeKinds": ["groups"], "excludeMuted": False, "excludeRead": False}}}}}]
 
 def send(rid, result):
     print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": result}), flush=True)
@@ -32,6 +37,8 @@ for line in sys.stdin:
         continue
     if method == "initialize":
         caps = {"folders": True, "folders.matching": True, "folders.manage": True, "folders.edit": True}
+        if mode.startswith("max-rules"):
+            caps["folders.rules"] = True
         if mode == "read-only":
             caps.pop("folders.manage")
             caps.pop("folders.edit")
@@ -59,7 +66,9 @@ for line in sys.stdin:
             send(rid, {"folders": folders})
     elif method.startswith("folders."):
         record(method, params)
-        if mode == "malformed":
+        if mode == "max-rules-malformed" and method == "folders.set_rules":
+            send(rid, {"unexpected": True})
+        elif mode == "malformed":
             send(rid, {"not": "an acknowledgement"} if method == "folders.create" else None)
         elif method == "folders.create":
             send(rid, {"folder": {"id": "4", "title": params["title"], "kind": "custom", "matching": "telegram",

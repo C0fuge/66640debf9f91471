@@ -61,7 +61,7 @@ impl Fixture {
             core.stage_publisher().copy(binding,crate::managed_stage::CopyDescription {
                 stage_id:STAGE.into(),scope:Scope {account:"owner".into(),plugin:"fixture".into(),
                     account_created:owner.created_at,chat:"chat".into(),topic:topic.map(str::to_owned)},
-                created:1,name:"original.bin".into(),size:15,limit:1024,
+                created:1,name:"original.bin".into(),size:15,limit:1024,mp4_video:false,
             },memory_copy(b"synthetic bytes"),|_|Ok(())).await.unwrap().client_id
         } else {String::new()};
         let outbox = Outbox::for_core(&core, OutboxPolicy::default());
@@ -171,7 +171,7 @@ async fn actual_core_copy_exclusively_publishes_ready_without_source_registratio
     let id="33333333333333333333333333333333";
     let content=b"actual Core-created synthetic bytes";
     let description=||crate::managed_stage::CopyDescription {stage_id:id.into(),scope:original.scope.clone(),
-        created:1,name:"new.bin".into(),size:content.len() as u64,limit:1024};
+        created:1,name:"new.bin".into(),size:content.len() as u64,limit:1024,mp4_video:false};
     let manifest=f.core.stage_publisher().copy(binding.retain_binding(),description(),memory_copy(content),|_|Ok(())).await.unwrap();
     let path=f.core.host().config().upload_dir("owner").join(id);
     assert_eq!(std::fs::read(path.join("bytes")).unwrap(),content);
@@ -218,7 +218,7 @@ async fn actual_core_copy_checks_bounded_eof_and_cancel_before_ready_publication
     let id="44444444444444444444444444444444";
     for (content,size,cancel) in [(&b"short"[..],6,false),(&b"long"[..],3,false),(&b"exact"[..],5,true)] {
         let description=crate::managed_stage::CopyDescription {stage_id:id.into(),scope:original.scope.clone(),
-            created:1,name:"new.bin".into(),size,limit:1024};
+            created:1,name:"new.bin".into(),size,limit:1024,mp4_video:false};
         let result=f.core.stage_publisher().copy(binding.retain_binding(),description,memory_copy(content),move|count| {
             if cancel && count==size {Err(crate::managed_stage::Error::Cancelled)} else {Ok(())}
         }).await;
@@ -236,7 +236,7 @@ async fn actual_core_copy_caller_loss_and_cancelled_shutdown_still_drain_its_rea
     let original:Manifest=serde_json::from_slice(&std::fs::read(f.stage().join("manifest.json")).unwrap()).unwrap();
     let scope=original.scope.clone();
     let description=crate::managed_stage::CopyDescription {stage_id:"5".repeat(32),scope:original.scope,
-        created:1,name:"new.bin".into(),size:5,limit:1024};
+        created:1,name:"new.bin".into(),size:5,limit:1024,mp4_video:false};
     let (release,hook,entered)=pause("copied");
     let publisher=f.core.stage_publisher().clone();
     let caller=tokio::spawn(async move {
@@ -254,7 +254,7 @@ async fn actual_core_copy_caller_loss_and_cancelled_shutdown_still_drain_its_rea
     assert!(!f.core.host().config().upload_dir("owner").join("5".repeat(32)).exists());
     if let Ok(binding)=f.core.accounts().storage_binding_for("owner").await {
         let description=crate::managed_stage::CopyDescription {stage_id:"6".repeat(32),scope,
-            created:1,name:"new.bin".into(),size:5,limit:1024};
+            created:1,name:"new.bin".into(),size:5,limit:1024,mp4_video:false};
         assert!(f.core.stage_publisher().copy(binding,description,memory_copy(b"exact"),|_|Ok(())).await.is_err(),
             "an authentic storage binding cannot reopen the closed Core copying service");
         assert!(!f.core.host().config().upload_dir("owner").join("6".repeat(32)).exists());
@@ -269,7 +269,7 @@ async fn actual_core_copy_reservations_bound_real_workers_before_allocating_more
     let original:Manifest=serde_json::from_slice(&std::fs::read(f.stage().join("manifest.json")).unwrap()).unwrap();
     let mut releases=Vec::new();let mut readers=Vec::new();
     let description=crate::managed_stage::CopyDescription {stage_id:format!("{:032x}",10),scope:original.scope.clone(),
-        created:1,name:"new.bin".into(),size:5,limit:1024};
+        created:1,name:"new.bin".into(),size:5,limit:1024,mp4_video:false};
     let (release,hook,entered)=pause("copied");releases.push(release);
     let publisher=f.core.stage_publisher().clone();let owner=binding.retain_binding();
     let caller=tokio::spawn(async move {publisher.copy(owner,description,memory_copy(b"exact"),move|count| {
@@ -288,7 +288,7 @@ async fn actual_core_copy_reservations_bound_real_workers_before_allocating_more
         entered.await.unwrap();
     }
     let description=crate::managed_stage::CopyDescription {stage_id:"f".repeat(32),scope:original.scope,
-        created:1,name:"overflow.bin".into(),size:5,limit:1024};
+        created:1,name:"overflow.bin".into(),size:5,limit:1024,mp4_video:false};
     assert!(matches!(f.core.stage_publisher().copy(binding.retain_binding(),description,memory_copy(b"exact"),
         |_|panic!("full reservations must refuse before allocation")).await,Err(crate::managed_stage::Error::Busy)));
     assert!(!f.core.host().config().upload_dir("owner").join("f".repeat(32)).exists());
@@ -1315,7 +1315,7 @@ async fn cancellation_after_actual_birth_retains_bytes_and_reports_unknown_inste
         chat:"chat".into(),topic:None};
     let path=f.core.db_path().to_owned();
     let result=f.core.stage_publisher().copy(binding,crate::managed_stage::CopyDescription {
-        stage_id:STAGE.into(),scope,created:1,name:"cancelled.bin".into(),size:15,limit:1024,
+        stage_id:STAGE.into(),scope,created:1,name:"cancelled.bin".into(),size:15,limit:1024,mp4_video:false,
     },memory_copy(b"synthetic bytes"),move|_| {
         let db=ch_db::Db::open(&path).map_err(|_|crate::managed_stage::Error::Storage)?;
         let count:i64=db.conn().query_row("SELECT count(*) FROM managed_stage_publication",[],|r|r.get(0))
@@ -1363,7 +1363,7 @@ async fn full_publication_budget_refuses_before_reading_input_or_allocating_a_st
     let scope=Scope {account:"owner".into(),plugin:"fixture".into(),account_created:binding.owner().created_at,
         chat:"chat".into(),topic:None};
     let result=f.core.stage_publisher().copy(binding,crate::managed_stage::CopyDescription {
-        stage_id:STAGE.into(),scope,created:1,name:"capacity.bin".into(),size:15,limit:1024,
+        stage_id:STAGE.into(),scope,created:1,name:"capacity.bin".into(),size:15,limit:1024,mp4_video:false,
     },memory_copy(b"synthetic bytes"),|_|panic!("full budget must refuse before copy checkpoint")).await;
     assert!(matches!(result,Err(crate::managed_stage::Error::Busy)));
     assert!(!f.stage().exists());assert_eq!(f.count("managed_stage_publication"),256);
@@ -1449,7 +1449,7 @@ async fn orphaned_pending_ready_identity_refuses_before_any_new_copy_allocation(
     std::fs::remove_dir_all(f.stage()).unwrap();drop(mutation);
     let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
     let result=f.core.stage_publisher().copy(binding,crate::managed_stage::CopyDescription {
-        stage_id:STAGE.into(),scope:manifest.scope,created:1,name:"replacement.bin".into(),size:15,limit:1024,
+        stage_id:STAGE.into(),scope:manifest.scope,created:1,name:"replacement.bin".into(),size:15,limit:1024,mp4_video:false,
     },memory_copy(b"synthetic bytes"),|_|panic!("orphan journal must refuse before file allocation")).await;
     assert!(matches!(result,Err(crate::managed_stage::Error::Integrity)));
     assert!(!f.stage().exists());assert_eq!(f.count("managed_stage_publication"),0);
@@ -1536,7 +1536,7 @@ async fn known_copy_receipt_survives_reader_admission_closing_after_actual_outpu
     let scope=Scope {account:"owner".into(),plugin:"fixture".into(),account_created:binding.owner().created_at,
         chat:"chat".into(),topic:None};
     let result=f.core.stage_publisher().copy(binding,crate::managed_stage::CopyDescription {
-        stage_id:STAGE.into(),scope,created:1,name:"known.bin".into(),size:15,limit:1024,
+        stage_id:STAGE.into(),scope,created:1,name:"known.bin".into(),size:15,limit:1024,mp4_video:false,
     },CloseAfterActualCopy {output:f.stage(),input:memory_copy(b"synthetic bytes"),sources:f.core.managed_sources()},|_|Ok(())).await.unwrap();
     assert_eq!(result.stage_id,STAGE);assert!(result.phase==Phase::Ready);
     assert!(matches!(f.core.stage_mutations().read_scope(),Err(crate::managed_stage::Error::Cancelled)));

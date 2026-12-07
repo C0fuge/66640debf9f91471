@@ -1836,7 +1836,8 @@ impl Supervisor {
                         }
                         // Hold the switch through frame admission so enabling ghost
                         // linearizes with any queued activity operation.
-                        let ghost = matches!(method.as_str(), "read.send_receipt" | "typing.send")
+                        let manual_read = matches!(method.as_str(), "mentions.read" | "reactions.read");
+                        let ghost = (manual_read || matches!(method.as_str(), "read.send_receipt" | "typing.send"))
                             .then(|| self.registry.ghost.lock().unwrap_or_else(|e| e.into_inner()));
                         if ghost.as_ref().is_some_and(|mode| mode.unwrap_or_else(|| {
                             params.get("account_id").and_then(Value::as_str).is_some_and(|account| {
@@ -1844,7 +1845,12 @@ impl Supervisor {
                                     .is_some_and(|record| record.spec.ghost)
                             })
                         })) {
-                            let _ = reply.send(Ok(serde_json::json!({})));
+                            let result = if manual_read {
+                                Err(HostError::code(ErrorCode::NotSupported, "marking as read is disabled in ghost mode"))
+                            } else {
+                                Ok(serde_json::json!({}))
+                            };
+                            let _ = reply.send(result);
                             continue;
                         }
                         let timeout = self.config.request_timeout(&method);

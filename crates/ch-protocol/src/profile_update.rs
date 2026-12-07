@@ -9,6 +9,7 @@ pub const MAX_FRAME_BYTES: usize = MAX_BYTES + 4096;
 pub const MAX_ERROR_BYTES: usize = 4096;
 pub const MAX_ERROR_FRAME_BYTES: usize = 8192;
 pub const MAX_TEXT_BYTES: usize = 32768;
+pub const METADATA_NAMESPACES: [&str; 2] = ["telegram", "max"];
 
 macro_rules! contract {
     ($name:ident,$raw:ident {$($(#[$attr:meta])* $field:ident:$ty:ty),* $(,)?}) => {
@@ -233,16 +234,12 @@ impl ProfileUpdateProfileResult {
         if !canonical_user_id(&self.profile.user_id) {
             return Err("invalid own user ID");
         }
-        if self
-            .profile
-            .ext
-            .as_ref()
-            .and_then(|v| v.get("telegram"))
-            .is_some_and(|v| {
-                v.as_object()
-                    .is_some_and(|v| v.contains_key("profile_update"))
+        if self.profile.ext.as_ref().is_some_and(|ext| {
+            METADATA_NAMESPACES.iter().any(|name| {
+                ext.get(*name).and_then(serde_json::Value::as_object)
+                    .is_some_and(|source| source.contains_key("profile_update"))
             })
-        {
+        }) {
             return Err("final result cannot issue edit proof");
         }
         Ok(())
@@ -409,7 +406,7 @@ pub fn metadata_present(raw: &str) -> bool {
             .filter(|(k, _)| k == path[0])
             .any(|(_, v)| path.len() == 1 || walk(v.get(), &path[1..]))
     }
-    walk(raw, &["profile", "ext", "telegram", "profile_update"])
+    METADATA_NAMESPACES.iter().any(|name| walk(raw, &["profile", "ext", name, "profile_update"]))
 }
 pub fn decode_read_result_metadata(
     raw: &str,
@@ -418,19 +415,11 @@ pub fn decode_read_result_metadata(
         return Ok(None);
     }
     let v = unique(raw, MAX_BYTES)?;
-    let mut current = &v;
-    for key in ["profile", "ext", "telegram", "profile_update"] {
-        let Some(next) = current
-            .as_object()
-            .ok_or_else(|| bad("invalid metadata ancestor"))?
-            .get(key)
-        else {
-            return Ok(None);
-        };
-        if next.is_null() && key != "profile_update" {
-            return Ok(None);
-        }
-        current = next;
+    let mut declared = METADATA_NAMESPACES.iter()
+        .filter_map(|name| v["profile"]["ext"].get(*name)?.get("profile_update"));
+    let current = declared.next().ok_or_else(|| bad("missing original profile metadata"))?;
+    if declared.next().is_some() {
+        return Err(bad("ambiguous original profile metadata"));
     }
     let meta: ProfileUpdateMetadata = serde_json::from_value(current.clone())?;
     let profile: Profile = serde_json::from_value(v["profile"].clone())?;

@@ -1,10 +1,37 @@
 import { useId,useLayoutEffect,useMemo,useRef,useState } from "react";
-import type { AccountSummary,CoreClient,PluginSummary } from "../../core";
-import { useLocale } from "../../i18n";
+import type { AccountSummary,CoreClient,FolderRuleKind,MaxFolderRules,MaxRuleFolder,PluginSummary } from "../../core";
+import { folderRuleKinds } from "../../core/folderRules";
+import { useLocale,type MessageKey } from "../../i18n";
 import { folderQuery } from "./folderReads";
 import { manualFolderAccess,manualFolderSession,manualFolderTitle,type FolderAction } from "./manualFolders";
 
 type Selection=Record<string,{title:string;context:string|null}>;
+type MaxRulesAction=Extract<FolderAction,{kind:"rules"}>;
+const categoryLabels:Record<FolderRuleKind,MessageKey>={contacts:"Contacts",non_contacts:"Non-contacts",groups:"Groups",channels:"Channels",bots:"Bots"};
+const stateLabels={excludeMuted:"Only chats with sound",excludeRead:"Only unread chats"} satisfies Record<string,MessageKey>;
+const stateKeys=["excludeMuted","excludeRead"] as const;
+function MaxFolderFilters({folders,disabled,eligible,start}:{folders:MaxRuleFolder[];disabled:boolean;eligible:(action:MaxRulesAction)=>boolean;start:(action:MaxRulesAction,button:HTMLButtonElement)=>void}){
+  const {t}=useLocale(),selectId=useId(),[selected,select]=useState(""),[draft,setDraft]=useState<MaxFolderRules|null>(null);
+  const folder=folders.find(folder=>folder.folderId===selected),rules=draft??folder?.rules;
+  const action:MaxRulesAction|null=folder&&rules?{kind:"rules",folderId:folder.folderId,rules}:null;
+  return <fieldset disabled={disabled}><legend>{t("MAX folder filters")}</legend>
+    <label htmlFor={selectId}>{t("MAX folder")}</label><select id={selectId} value={selected} onChange={event=>{select(event.target.value);setDraft(null);}}>
+      <option value="">{t("Choose a MAX folder")}</option>{folders.map(row=><option key={row.folderId} value={row.folderId}>{row.title||t("Unnamed folder")}</option>)}
+    </select>
+    {!folders.length&&<p>{t("This folder has no supported editable rules.")}</p>}
+    {rules&&action&&<>
+      <div className="max-folder-filter-options" role="group" aria-label={t("Include chat categories")}>{folderRuleKinds.map(kind=><label key={kind}>
+        <input type="checkbox" checked={rules.includeKinds.includes(kind)} onChange={event=>{
+          const enabled=event.target.checked;
+          setDraft({...rules,includeKinds:folderRuleKinds.filter(entry=>entry===kind?enabled:rules.includeKinds.includes(entry))});
+        }}/>{t(categoryLabels[kind])}</label>)}</div>
+      <div className="max-folder-filter-options" role="group" aria-label={t("Filter chat states")}>{stateKeys.map(key=><label key={key}>
+        <input type="checkbox" checked={rules[key]} onChange={event=>setDraft({...rules,[key]:event.target.checked})}/>{t(stateLabels[key])}</label>)}</div>
+      <button type="button" disabled={!eligible(action)} onClick={event=>start(action,event.currentTarget)}>{t("Review rule changes")}</button>
+    </>}
+  </fieldset>;
+}
+
 export function ManualFoldersPanel({client,account,plugin,close}:{client:CoreClient;account:AccountSummary;plugin:PluginSummary;close:()=>void}){
   const {t,renderNotice,formatNumber}=useLocale(),root=useRef<HTMLElement>(null),closeButton=useRef<HTMLButtonElement>(null),confirm=useRef<HTMLButtonElement>(null);
   const folderSelectId=useId();
@@ -25,7 +52,7 @@ export function ManualFoldersPanel({client,account,plugin,close}:{client:CoreCli
     }).then(unwatch=>{if(!active){unwatch();return;}stop=unwatch;watching.current=true;render(value=>value+1);},()=>{if(active){setWatchFailed(true);session.invalidate(true);}});
     return()=>{active=false;watching.current=false;stop?.();unsubscribe();session.dispose();};
   },[client,account.accountId,session]);
-  useLayoutEffect(()=>{session.invalidate(true);setReview(null);},[session,permission.read,permission.create,permission.rename,permission.delete,permission.delta]);
+  useLayoutEffect(()=>{session.invalidate(true);setReview(null);},[session,permission.read,permission.create,permission.rename,permission.delete,permission.delta,permission.rules]);
   const state=session.snapshot(),view=state.view,folder=view?.manualFolders.find(folder=>folder.folderId===selected);
   const fresh=!state.stale&&!!view?.context&&!state.busy&&watching.current&&permission.read;
   const addIds=Object.keys(add),removeIds=Object.keys(remove),oldAdd=addIds.some(id=>add[id].context!==view?.context||!view?.choices.some(choice=>choice.choiceId===id)),oldRemove=removeIds.some(id=>remove[id].context!==view?.context||!folder?.members.some(member=>member.memberId===id&&!member.excluded));
@@ -41,8 +68,10 @@ export function ManualFoldersPanel({client,account,plugin,close}:{client:CoreCli
   const deleting:FolderAction={kind:"delete",folderId:selected};
   const unavailable=t("Unavailable chat"),matches=(title:string|null)=>!memberQuery.trim()||(title??unavailable).toLocaleLowerCase().includes(memberQuery.trim().toLocaleLowerCase());
   const visibleMembers=folder?.members.filter(member=>matches(member.title))??[];
+  const reviewedMaxFolder=review?.kind==="rules"?view?.maxRuleFolders?.find(folder=>folder.folderId===review.folderId):undefined;
   const statusLabel=(phase:string)=>phase==="pending"?t("Pending"):phase==="unknown"?t("Outcome unknown"):phase==="acknowledged"?t("Acknowledged"):t("Refused");
-  return <section ref={root} className="manual-folders-panel" role="dialog" aria-modal="true" aria-label={t("Manage manual folders")}
+  const max=account.pluginId==="max",heading=t(max?"Manage MAX folders":"Manage manual folders");
+  return <section ref={root} className="manual-folders-panel" role="dialog" aria-modal="true" aria-label={heading}
     onKeyDown={event=>{
       if(event.key==="Escape"){event.stopPropagation();if(review)cancel();else close();}
       if(event.key==="Tab"){
@@ -50,12 +79,12 @@ export function ManualFoldersPanel({client,account,plugin,close}:{client:CoreCli
         const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
       }
     }}>
-    <header><h2>{t("Manage manual folders")}</h2><button ref={closeButton} type="button" onClick={close}>{t("Close")}</button></header>
-    <p>{t("Read a fresh manual folder view explicitly. Cached tabs and their order remain read-only.")}</p>
+    <header><h2>{heading}</h2><button ref={closeButton} type="button" onClick={close}>{t("Close")}</button></header>
+    <p>{t(max?"Read the current MAX folders before editing.":"Read a fresh manual folder view explicitly. Cached tabs and their order remain read-only.")}</p>
     <p>{t("Other clients can change folders during an action. Creation cannot reserve an ID or prevent a concurrent overwrite.")}</p>
     <div className="manual-folder-read">
       <label>{t("Search saved chat choices")}<input type="search" value={query} onChange={event=>setQuery(event.target.value)} /></label>
-      <button type="button" disabled={!permission.read||!watching.current||state.busy||!folderQuery(query)} onClick={()=>{setReview(null);void session.read(query);}}>{t("Read / Refresh manual folders")}</button>
+      <button type="button" disabled={!permission.read||!watching.current||state.busy||!folderQuery(query)} onClick={()=>{setReview(null);void session.read(query);}}>{t(max?"Read MAX folders":"Read / Refresh manual folders")}</button>
     </div>
     {watchFailed&&<p role="status">{t("Could not watch folder changes. Reopen this account view.")}</p>}
     {state.readBusy&&<p role="status">{t("Reading folder definitions from the messenger…")}</p>}
@@ -64,6 +93,7 @@ export function ManualFoldersPanel({client,account,plugin,close}:{client:CoreCli
     {view&&state.stale&&<p role="status">{t("This management view is stale. Read again before editing.")}</p>}
     <div className="manual-folder-receipts" aria-live="polite">{state.receipts.map((receipt,index)=><div key={index}><strong>{receipt.title||t("Unnamed folder")}</strong> · {statusLabel(receipt.phase)}<p>{renderNotice(receipt.notice)}</p></div>)}</div>
     {view&&<>
+      {permission.rules&&view.maxRuleFolders&&<MaxFolderFilters key={view.context??"no-context"} folders={view.maxRuleFolders} disabled={!fresh||!!review} eligible={session.eligible} start={start}/>}
       <p>{t("Choices match the last explicit search: {query}",{query:view.query||t("All saved chats")})}</p>
       {query!==view.query&&<p>{t("Search text changed. Read again to search these choices.")}</p>}
       <p>{t("Saved chat choices are bounded; they are not the full folder membership.")}</p>
@@ -101,8 +131,11 @@ export function ManualFoldersPanel({client,account,plugin,close}:{client:CoreCli
       </>}
       {review&&<div className="manual-folder-review" role="group" aria-label={t("Review folder action")}>
         <h3>{t("Review folder action")}</h3>
-        <p>{review.kind==="create"?t("Create manual folder"):review.kind==="rename"?t("Rename manual folder"):review.kind==="delete"?t("Delete manual folder"):t("Apply membership delta")}: {review.kind==="create"||review.kind==="rename"?review.title:folder?.title}</p>
-        {review.kind==="delete"?<p>{t("Delete this folder only. Its chats and history remain.")}</p>:review.kind==="create"||review.kind==="delta"?<><strong>{t("Add")}</strong><ul>{(review.kind==="create"?review.chatChoiceIds:review.addChoiceIds).map(id=><li key={id}>{add[id].title}</li>)}</ul>{review.kind==="delta"&&<><strong>{t("Remove")}</strong><ul>{review.removeMemberIds.map(id=><li key={id}>{remove[id].title}</li>)}</ul></>}</>:<p>{t("Renaming uses plain text and clears the title formatting only.")}</p>}
+        <p>{review.kind==="create"?t("Create manual folder"):review.kind==="rename"?t("Rename manual folder"):review.kind==="delete"?t("Delete manual folder"):review.kind==="rules"?t("MAX folder filters"):t("Apply membership delta")}: {review.kind==="create"||review.kind==="rename"?review.title:review.kind==="rules"?reviewedMaxFolder?.title:folder?.title}</p>
+        {review.kind==="rules"&&reviewedMaxFolder?<ul>
+          {folderRuleKinds.filter(kind=>review.rules.includeKinds.includes(kind)!==reviewedMaxFolder.rules.includeKinds.includes(kind)).map(kind=><li key={kind}>{t(categoryLabels[kind])} · {t(review.rules.includeKinds.includes(kind)?"Rule on":"Rule off")}</li>)}
+          {stateKeys.filter(key=>review.rules[key]!==reviewedMaxFolder.rules[key]).map(key=><li key={key}>{t(stateLabels[key])} · {t(review.rules[key]?"Rule on":"Rule off")}</li>)}
+        </ul>:review.kind==="delete"?<p>{t("Delete this folder only. Its chats and history remain.")}</p>:review.kind==="create"||review.kind==="delta"?<><strong>{t("Add")}</strong><ul>{(review.kind==="create"?review.chatChoiceIds:review.addChoiceIds).map(id=><li key={id}>{add[id].title}</li>)}</ul>{review.kind==="delta"&&<><strong>{t("Remove")}</strong><ul>{review.removeMemberIds.map(id=><li key={id}>{remove[id].title}</li>)}</ul></>}</>:review.kind==="rename"&&<p>{t("Renaming uses plain text and clears the title formatting only.")}</p>}
         <button ref={confirm} type="button" disabled={!session.eligible(review)} onClick={()=>{const action=review;setReview(null);void session.perform(action);closeButton.current?.focus();}}>{t("Confirm folder action")}</button>
         <button type="button" onClick={cancel}>{t("Cancel")}</button>
       </div>}

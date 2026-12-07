@@ -13,7 +13,7 @@ import { validGifSearch, validGifSearchPage, validGifSend, validSavedGifDescript
 import { cachedMediaToken, validReactionEffectDescriptor } from "../mediaSource";
 import { newerHistoryGeneration,validHistoryGeneration,invalidateClearAuthority,clearHistoryMethods,validClearParams,validClearReceipt,validClearReview,type ClearHistoryMethod } from "../clearHistory";
 import { parseUniqueJson } from "./uniqueJson";
-import { groupJoinMethods,validGroupJoinParams,validGroupJoinReview,validJoinedGroup,groupJoinUnknown,decodeGroupJoinRefusal,isGroupJoinRefusal,type GroupJoinMethod } from "../groupJoin";
+import { groupJoinMethods,maxJoinLink,validGroupJoinParams,validGroupJoinReview,validJoinedGroup,validJoinApproval,groupJoinUnknown,decodeGroupJoinRefusal,isGroupJoinRefusal,type GroupJoinMethod } from "../groupJoin";
 import { closed,isGroupCreateRefusal,groupCreateMethods,validGroupCreateParams,validGroupCreateChoices,validGroupCreateReview,validCreatedGroup,groupCreateUnknown,decodeGroupCreateRefusal,type GroupCreateMethod } from "../groupCreate";
 import { validPhotoUploadFailure,photoUploadMethods,registerPhotoWrapper,validPhotoUploadParams,validPhotoSelection,validPhotoUploadView,validPhotoChunk,type PhotoUploadMethod } from "../groupPhotoUpload";
 import { validGroupPhoto,validPhotoParams } from "../groupPhoto";
@@ -88,11 +88,11 @@ function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite
   throw { ...failure("unavailable"), ...(mutation ? { outcomeUnknown: true, ...(nonreplayable ? { retrySafe: false } : {}) } : {}) };
 }
 
-const nonreplayableMetadata = new Set<keyof CoreOperations>(["createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
+const nonreplayableMetadata = new Set<keyof CoreOperations>(["createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats", "setMaxChatFolderRules"]);
 const nonreplayable = (name:keyof CoreOperations)=>name==="forwardMessage"||name==="setAccountPrivacy"||name==="setAccountTwoFactor"||name==="answerGroupJoinRequest"||name==="setGroupMemberAdmin"||name==="setGroupMemberBan"||name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
 const messageMutations = new Set<keyof CoreOperations>(["forwardMessage", "createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
   "sendMessagePaidReaction", "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
-  "setAccountPrivacy", "setAccountTwoFactor", "setGhostMode", "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
+  "setAccountPrivacy", "setAccountTwoFactor", "setGhostMode", "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats", "setMaxChatFolderRules"]);
 
 export function createClient(send: Request, subscribe: CoreClient["subscribe"]): CoreClient {
   const photoWrapperOwner={};
@@ -121,9 +121,15 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     }catch(cause){current.listeners.delete(listener);if(observation===current)observation=null;throw cause;}
   };
   const clearReceipts=new Map<string,{thread:Parameters<CoreOperations["reviewClearHistory"]>[0]["thread"];status:"pending"|"acknowledged"|"unknown"}>();
+  const maxJoinReviews=new Map<string,string>(),maxJoinOpens=new Map<string,string>();
+  function rememberMaxJoin(map:Map<string,string>,token:string,accountId:string){
+    if(map.size>=64){const oldest=map.keys().next().value;if(oldest!==undefined)map.delete(oldest);}
+    map.set(token,accountId);
+  }
   let clearOwner:object,leaveOwner:object,pinnedOwner:object,folderRulesOwner:object,signOutOwner:object;
   const leaveReceipts=new Map<string,{thread:Parameters<CoreOperations["reviewChatLeave"]>[0]["thread"];status:"pending"|"acknowledged"|"unknown"}>();
   const authorityAdmissions=new Set<keyof CoreOperations>(["reviewMessageForward","forwardMessage","reviewAccountSignOut","signOutAccount","reviewFolderRules","setChatFolderRules","getOwnProfile","getSenderProfile","listProfileStories","openProfileStory","lookupUsername","lookupPhone","setUserBlocked","setContact","listAccountSessions","terminateAccountSessions","getAccountPrivacy","setAccountPrivacy","getAccountTwoFactor","setAccountTwoFactor","refreshChatFolders","readFolderManagement","createChatFolder","renameChatFolder","deleteChatFolder","setChatFolderChats","startGroupPhotoSelection","getGroupPhotoSelection","cancelGroupPhotoSelection","discardGroupPhotoSelection","reviewClearHistory","clearHistory","refreshChatFlags","setChatFlag","setChatAutoDelete","readGroupMetadata","setGroupTitle","setGroupAbout","readGroupSlowMode","setGroupSlowMode","readGroupPhoto","removeGroupPhoto","previewGroupPhotoUpload","uploadGroupPhoto","readGroupPermissions","setGroupPermissions","readGroupInviteLink","useGroupInviteLink","readGroupInviteChoices","readGroupMemberInvite","inviteGroupMember","readGroupMemberBan","setGroupMemberBan","readGroupMemberAdmin","setGroupMemberAdmin","readGroupJoinRequests","checkGroupJoinRequest","answerGroupJoinRequest","readGroupCreateChoices","reviewGroupCreate","createGroup","reviewGroupJoin","joinGroupByLink"]);
+  authorityAdmissions.add("setMaxChatFolderRules");
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
       if(lockMethods.has(name)) {
@@ -405,14 +411,26 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       if(groupJoinMethods.includes(name as GroupJoinMethod)){
         const operation=name as GroupJoinMethod;
         if(!validGroupJoinParams(operation,params))throw {...failure("invalid_request"),retrySafe:false};
-        const input=Object.freeze(structuredClone(params)) as unknown as {accountId:string};
+        const input=Object.freeze(structuredClone(params)) as unknown as {accountId:string;link?:string;context?:string;openContext?:string};
+        const max=name==="reviewGroupJoin"?maxJoinLink(input.link):input.context!==undefined
+          ?maxJoinReviews.get(input.context)===input.accountId:input.openContext!==undefined&&maxJoinOpens.get(input.openContext)===input.accountId;
+        if(max&&input.context!==undefined)maxJoinReviews.delete(input.context);
         let reply:unknown;
         try{reply=await send({method:name,params:input} as CoreRequest);}catch{throw name==="joinGroupByLink"?groupJoinUnknown():{...failure("unavailable"),retrySafe:false};}
         try{
           if(name==="joinGroupByLink"){
             const refused=decodeGroupJoinRefusal(reply);if(refused)throw refused;
-            if(!closed(reply,["ok","value"])||reply.ok!==true||!validJoinedGroup(reply.value,input.accountId))throw groupJoinUnknown();
-          }else if(!closed(reply,["ok","value"])||reply.ok!==true||(name==="reviewGroupJoin"?!validGroupJoinReview(reply.value,input.accountId):!validJoinedGroup(reply.value,input.accountId,true)))throw {...failure("unavailable"),retrySafe:false};
+            if(!closed(reply,["ok","value"])||reply.ok!==true)throw groupJoinUnknown();
+            if(validJoinedGroup(reply.value,input.accountId,false,max)){
+              if(max)rememberMaxJoin(maxJoinOpens,reply.value.openContext,input.accountId);
+            }else if(!(max&&validJoinApproval(reply.value)))throw groupJoinUnknown();
+          }else{
+            if(!closed(reply,["ok","value"])||reply.ok!==true)throw failure("unavailable");
+            if(name==="reviewGroupJoin"){
+              if(!validGroupJoinReview(reply.value,input.accountId,max))throw failure("unavailable");
+              if(max&&reply.value.context!==null)rememberMaxJoin(maxJoinReviews,reply.value.context,input.accountId);
+            }else if(!validJoinedGroup(reply.value,input.accountId,true,max))throw failure("unavailable");
+          }
           return structuredClone(reply.value) as Awaited<ReturnType<CoreOperations[K]>>;
         }catch(cause){if(name==="joinGroupByLink")throw isGroupJoinRefusal(cause)?cause:groupJoinUnknown();throw {...failure("unavailable"),retrySafe:false};}
       }
@@ -608,6 +626,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     renameChatFolder: method("renameChatFolder"),
     deleteChatFolder: method("deleteChatFolder"),
     setChatFolderChats: method("setChatFolderChats"),
+    setMaxChatFolderRules: method("setMaxChatFolderRules"),
     history: method("history"),
     openCachedMessage: method("openCachedMessage"),
     openCachedMedia: method("openCachedMedia"),

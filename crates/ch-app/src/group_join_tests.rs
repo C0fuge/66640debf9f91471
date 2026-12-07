@@ -11,11 +11,42 @@ use std::{fs, sync::atomic::Ordering};
 struct Fixture {
     app: Arc<App>,
     mode: String,
+    plugin_id: &'static str,
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn max_join_distinguishes_approval_from_fresh_membership_and_open() {
+    for mode in ["barrier_max_pending", "barrier_max_active"] {
+        let f = Fixture::new(mode).await;
+        let review = f.review().await;
+        assert_eq!(review["kind"], "broadcast");
+        let gets = f.count("chats.get");
+        let (reply, ()) = tokio::join!(f.join(&review), async {
+            until(|| f.count("group.join_by_link") == 1).await;
+            f.barrier("valid").await;
+            if mode.ends_with("active") {
+                until(|| f.count("chats.get") == gets + 2).await;
+                f.barrier("valid").await;
+            }
+        });
+        assert_eq!(reply["ok"], true, "{reply}");
+        if mode.ends_with("pending") {
+            assert_eq!(reply["value"], json!({"approvalRequested":true}));
+            assert_eq!(f.status(), "approval_requested");
+            assert_eq!(f.count("chats.get"), gets + 1);
+        } else {
+            assert_eq!(f.status(), "acknowledged");
+            assert_eq!(f.open(&reply).await["value"]["thread"]["chatId"], "-42");
+        }
+        f.no_messages().await;
+        f.stop().await;
+    }
 }
 impl Fixture {
     async fn new(mode: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let plugin = dir.path().join("plugins/fixture");
+        let (plugin_id, api)=if mode.contains("max_") {("max","1.17.0")}else{("fixture","1.10.0")};
+        let plugin = dir.path().join("plugins").join(plugin_id);
         fs::create_dir_all(&plugin).unwrap();
         // Reuse the reviewed stdlib-only raw peer, not the Native SDK or Telethon.
         let peer=include_str!("../../ch-core/tests/fixtures/group_join.py")
@@ -52,7 +83,7 @@ def conversation"#)
                 held = None
             elif action == "generic":"#);
         fs::write(plugin.join("peer.py"), peer).unwrap();
-        fs::write(plugin.join("plugin.json"),json!({"id":"fixture","name":"Synthetic","version":"0.0.1","api_version":"1.10.0","entry":["python3","-I","./peer.py"],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
+        fs::write(plugin.join("plugin.json"),json!({"id":plugin_id,"name":"Synthetic","version":"0.0.1","api_version":api,"entry":["python3","-I","./peer.py"],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
         let mut config = CoreConfig::new(dir.path(), Arc::new(MemorySecretStore::new()));
         config.autostart = false;
         config.host.plugin_log_dir = None;
@@ -94,7 +125,7 @@ def conversation"#)
         app.core
             .accounts()
             .add(
-                NewAccount::new("fixture")
+                NewAccount::new(plugin_id)
                     .id("owner")
                     .label("Synthetic account")
                     .no_start(),
@@ -124,6 +155,7 @@ def conversation"#)
         Self {
             app,
             mode: mode.into(),
+            plugin_id,
         }
     }
     async fn call(&self, method: &str, params: Value) -> Value {
@@ -136,9 +168,10 @@ def conversation"#)
     }
     async fn review_for(&self, operation: &str) -> Value {
         let before = self.count("group.preview_join_by_link");
+        let link=if self.plugin_id=="max" {"https://max.ru/join/SyntheticPrivateBearer"}else{"https://t.me/+SyntheticPrivateBearer"};
         let request = self.call(
             "reviewGroupJoin",
-            json!({"accountId":"owner","link":"https://t.me/+SyntheticPrivateBearer"}),
+            json!({"accountId":"owner","link":link}),
         );
         let reply = if self.mode.starts_with("barrier_") {
             let (reply, ()) = tokio::join!(request, async {
@@ -184,7 +217,7 @@ def conversation"#)
             .core
             .host()
             .call_raw(
-                "fixture",
+                self.plugin_id,
                 "chats.get",
                 json!({"account_id":"owner","chat_id":"-1000000000042","fixture_response":action}),
                 None,

@@ -108,7 +108,7 @@ impl VerifiedStageBinding {
     fn check_contents(&self,mut checkpoint:impl FnMut(u64)->Result<()>)->Result<()> {
         checkpoint(0)?;
         let mut hash = Sha256::new();
-        let mut prefix = Vec::with_capacity(8);
+        let mut prefix = Vec::with_capacity(Format::PREFIX_BYTES);
         let mut buf = [0u8; 64 * 1024];
         let mut count = 0;
         use std::os::unix::fs::FileExt;
@@ -122,11 +122,15 @@ impl VerifiedStageBinding {
             checkpoint(count)?;
             hash.update(&buf[..n]);
             if self.manifest.is_group_photo() {photo.extend_from_slice(&buf[..n]);}
-            prefix.extend_from_slice(&buf[..n.min(8 - prefix.len())]);
+            prefix.extend_from_slice(&buf[..n.min(Format::PREFIX_BYTES - prefix.len())]);
         }
         if self.bytes.read_at(&mut buf[..1],count)? != 0 { return Err(Error::Integrity); }
+        // The birth's format is authoritative. A file staged under the old Other
+        // classification must reproduce its original Document intent after restart.
         if format!("{:x}", hash.finalize()) != self.manifest.sha256
-            || Format::detect(&prefix) != self.manifest.format { return Err(Error::StageChanged); }
+            || Format::detect(&prefix, self.manifest.format == Format::Mp4) != self.manifest.format {
+            return Err(Error::StageChanged);
+        }
         if self.manifest.is_group_photo() && crate::group_photo_image::validate(&photo).map_err(|_|Error::Integrity)?
             !=self.manifest.photo_source()? {return Err(Error::StageChanged);}
         self.check_bytes()

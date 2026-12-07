@@ -21,6 +21,7 @@ impl JoinOrigin {
     pub fn account_id(&self) -> &str { self.producer.account() }
     pub fn self_id(&self) -> &str { &self.self_id }
     pub fn storage(&self) -> &AccountStorageObservation { &self.storage }
+    fn max_profile(&self)->bool {self.producer.plugin()=="max"}
     fn detached(&self) -> Self {
         Self {connection:self.connection.clone(),producer:self.producer.clone(),storage:self.storage.clone(),self_id:self.self_id.clone(),support:self.support.clone()}
     }
@@ -71,7 +72,18 @@ impl SettledJoinRefusal {
     pub fn origin(&self)->&JoinOrigin {&self.origin}
     pub fn expires_at(&self)->Instant {self.deadline}
 }
-pub enum JoinOutcome { Acknowledged(JoinAck), Refused(SettledJoinRefusal) }
+pub enum JoinOutcome { Acknowledged(JoinAck), ApprovalRequested(JoinRequestAck), Refused(SettledJoinRefusal) }
+
+/// A confirmed MAX approval request cannot authorize a joined-chat read or Open.
+pub struct JoinRequestAck {
+    origin: JoinOrigin,
+    deadline: Instant,
+    _actual: JoinWorkOwner,
+}
+impl JoinRequestAck {
+    pub fn origin(&self)->&JoinOrigin {&self.origin}
+    pub fn expires_at(&self)->Instant {self.deadline}
+}
 
 /// Genuine original Native ACK, not yet a persisted local thread.
 pub struct JoinAck {
@@ -80,6 +92,7 @@ pub struct JoinAck {
     chat_id: String,
     title: String,
     about: String,
+    kind: String,
     deadline: Instant,
     pub(crate) actual: JoinWorkOwner,
     pub(crate) thread: Option<JoinWorkOwner>,
@@ -122,8 +135,8 @@ impl Support {
         if !conn.initialized.load(Ordering::Acquire) || !conn.join_support_raw.load(Ordering::Acquire) {return None;}
         let manifest=supervisor.info.manifest.as_ref()?;
         let PluginState::Running {api_version,plugin_version,capabilities}=supervisor.registry.plugin_state(&conn.plugin_id)? else {return None;};
-        if !group_join::declarations_supported(ch_protocol::API_VERSION,&manifest.api_version,&capabilities,&METHODS)
-            || !group_join::declarations_supported(ch_protocol::API_VERSION,&api_version,&capabilities,&METHODS) {return None;}
+        if !group_join::declarations_supported_for(ch_protocol::API_VERSION,&manifest.api_version,&capabilities,&METHODS,&conn.plugin_id)
+            || !group_join::declarations_supported_for(ch_protocol::API_VERSION,&api_version,&capabilities,&METHODS,&conn.plugin_id) {return None;}
         let methods=[*ch_protocol::method(METHODS[0])?,*ch_protocol::method(METHODS[1])?,*ch_protocol::method(METHODS[2])?];
         for (m,cap,schema) in methods.iter().zip(["group.join_by_link.preview","group.join_by_link","chat.get"]).map(|(m,c)|(m,c,if m.name=="chats.get" {"chats.json"} else {"groups.json"})) {
             if m.direction!=ch_protocol::CallDirection::CoreToPlugin || m.capability!=Some(cap)
@@ -209,7 +222,7 @@ impl Record {
             let get=|key:&str| fields.iter().find(|(k,_)|k==key).map(|(_,v)|*v);
             let actual=actual.ok_or_else(unavailable)?;
             if let Some(error)=get("error") {
-                if self.method=="group.join_by_link" && let Some(refusal)=group_join::match_refusal_response(raw) {
+                if self.method=="group.join_by_link" && !origin.max_profile() && let Some(refusal)=group_join::match_refusal_response(raw) {
                     return Ok(Output::Join(Box::new(JoinOutcome::Refused(SettledJoinRefusal {
                         _wire_id:self.id,_method:self.method,origin:origin.detached(),basis:refusal.error.data.group_join.basis,deadline:self.deadline,_actual:actual,
                     }))));
@@ -221,12 +234,24 @@ impl Record {
             match input {
                 Input::Preview {origin,intent,deadline}=>{
                     let native=group_join::decode_preview_result(std::str::from_utf8(body).map_err(|_|unavailable())?).map_err(|_|unavailable())?;
+                    if native.kind.as_deref().is_some_and(|kind|origin.max_profile()!=(kind=="basicGroup"||kind=="broadcast")) {return Err(unavailable());}
                     Ok(Output::Preview(Box::new(JoinReview {origin,intent,native,deadline})))
                 },
                 Input::Join(review)=>{
-                    let result=group_join::decode_profile_result(std::str::from_utf8(body).map_err(|_|unavailable())?).map_err(|_|unavailable())?;
-                    if review.native.chat_id.as_deref()!=Some(result.chat_id.as_str()) {return Err(unavailable());}
-                    Ok(Output::Join(Box::new(JoinOutcome::Acknowledged(JoinAck {_wire_id:self.id,origin:review.origin,chat_id:result.chat_id,title:review.native.title.ok_or_else(unavailable)?,about:review.native.about.ok_or_else(unavailable)?,deadline:self.deadline,actual,thread:None}))))
+                    let body=std::str::from_utf8(body).map_err(|_|unavailable())?;
+                    let (chat_id,pending)=if review.origin.max_profile() {
+                        let result=group_join::decode_max_result(body).map_err(|_|unavailable())?;
+                        (result.chat_id,result.pending)
+                    }else{
+                        let result=group_join::decode_profile_result(body).map_err(|_|unavailable())?;
+                        (result.chat_id,false)
+                    };
+                    if review.native.chat_id.as_deref()!=Some(chat_id.as_str()) {return Err(unavailable());}
+                    if pending {
+                        return Ok(Output::Join(Box::new(JoinOutcome::ApprovalRequested(JoinRequestAck {origin:review.origin,deadline:self.deadline,_actual:actual}))));
+                    }
+                    let ack=JoinAck {_wire_id:self.id,origin:review.origin,chat_id,title:review.native.title.ok_or_else(unavailable)?,about:review.native.about.ok_or_else(unavailable)?,kind:review.native.kind.ok_or_else(unavailable)?,deadline:self.deadline,actual,thread:None};
+                    Ok(Output::Join(Box::new(JoinOutcome::Acknowledged(ack))))
                 },
                 Input::Get(ack)=>{
                     let mut conversation=canonical_conversation(body,&ack).ok_or_else(unavailable)?;
@@ -255,7 +280,7 @@ fn request(input:&Input)->Result<(&JoinOrigin,Instant,Value),HostError> {
     match input {
         Input::Preview {origin,intent,deadline}=>{
             intent.validate().map_err(|_|unavailable())?;
-            if intent.account_id!=origin.account_id() {return Err(unavailable());}
+            if intent.account_id!=origin.account_id() || origin.max_profile()!=group_join::max_invite_link(&intent.link) {return Err(unavailable());}
             Ok((origin,*deadline,serde_json::to_value(intent).map_err(|_|unavailable())?))
         },
         Input::Join(review)=>{
@@ -274,15 +299,18 @@ fn canonical_conversation(body:&[u8],ack:&JoinAck)->Option<ch_protocol::dto::Con
     let fields=photo_raw::members(body)?;
     if body.len()>1024*1024 || fields.len()!=1 || fields[0].0!="conversation" {return None;}
     let c:ch_protocol::dto::Conversation=serde_json::from_slice(fields[0].1).ok()?;
-    if c.id!=ack.chat_id || c.kind.as_str()!="group" || c.title.as_deref()!=Some(ack.title.as_str())
-        || c.about.as_deref()!=Some(ack.about.as_str()) || c.is_forum!=Some(false)
+    let ordinary=if ack.kind=="broadcast" {"channel"} else {"group"};
+    if c.id!=ack.chat_id || c.kind.as_str()!=ordinary || c.title.as_deref()!=Some(ack.title.as_str())
+        || c.about.as_deref()!=Some(ack.about.as_str()) || c.is_forum==Some(true)
         || c.username.is_some() || c.parent_chat_id.is_some() || c.peer_user_id.is_some()
         || c.is_self_chat==Some(true) || c.draft.is_some() || c.avatar_path.is_some() {return None;}
     let ext=c.ext.as_ref()?;
-    let meta=ext.get("telegram")?.get("group_metadata")?;
-    if meta.get("kind")?.as_str()? != "supergroup"
+    let source=ext.get(if ack.origin.max_profile() {"max"} else {"telegram"})?;
+    let meta=source.get("group_metadata")?;
+    if meta.get("kind")?.as_str()? != ack.kind
         || !meta.get("can_edit_title")?.is_boolean() || !meta.get("can_edit_about")?.is_boolean()
-        || c.is_scam!=Some(false) || c.is_restricted!=Some(false) {return None;}
+        || if ack.origin.max_profile() {source.get("group_join_member")?.as_str()?!=ack.origin.self_id()}
+            else {c.is_forum!=Some(false) || c.is_scam!=Some(false) || c.is_restricted!=Some(false)} {return None;}
     if !safe_scalar(c.title.as_deref()?) || !safe_scalar(c.about.as_deref()?) {return None;}
     Some(c)
 }
@@ -338,7 +366,7 @@ pub(super) fn observe_initialize(conn:&Conn,raw:&[u8]) {
         let result:Value=serde_json::from_slice(get("result")?).ok()?;
         let api=result.get("api_version")?.as_str()?;
         let caps:ch_protocol::Capabilities=serde_json::from_value(result.get("capabilities")?.clone()).ok()?;
-        group_join::declarations_supported(ch_protocol::API_VERSION,api,&caps,&METHODS).then_some(())
+        group_join::declarations_supported_for(ch_protocol::API_VERSION,api,&caps,&METHODS,&conn.plugin_id).then_some(())
     })().is_some();
     if valid {conn.join_support_raw.store(true,Ordering::Release);}
 }
@@ -383,13 +411,18 @@ fn valid_response(raw:&[u8],fields:&[(String,&[u8])],record:&Record)->bool {
             let code=serde_json::from_slice::<ErrorCode>(data.iter().find(|(k,_)|k=="code")?.1).ok()?;
             if !code.is_known() || numeric!=code.numeric() {return None;}
             serde_json::from_slice::<ErrorObject>(error).ok()?;
-            if data.iter().any(|(k,_)|k=="group_join") && (record.method!="group.join_by_link"
+            if data.iter().any(|(k,_)|k=="group_join") && (record.connection.plugin_id=="max" || record.method!="group.join_by_link"
                 || group_join::match_refusal_response(std::str::from_utf8(raw).ok()?).is_none()) {return None;}
         } else {
             let body=get("result")?;
             match record.method {
                 "group.preview_join_by_link"=>{group_join::decode_preview_response(std::str::from_utf8(raw).ok()?).ok()?;},
-                "group.join_by_link"=>{group_join::decode_profile_response(std::str::from_utf8(raw).ok()?).ok()?;},
+                "group.join_by_link"=>{
+                    if record.connection.plugin_id=="max" {
+                        if raw.len()>group_join::MAX_PREVIEW_FRAME_BYTES {return None;}
+                        group_join::decode_max_result(std::str::from_utf8(body).ok()?).ok()?;
+                    }else{group_join::decode_profile_response(std::str::from_utf8(raw).ok()?).ok()?;}
+                },
                 "chats.get"=>{
                     if raw.len()>1024*1024+4096 {return None;}
                     let work=record.lock();

@@ -431,9 +431,13 @@ when prompted. Password changes that require handling Telegram Passport data,
 an existing pending email confirmation, or another password algorithm stay in
 Telegram. [Privacy settings](https://core.telegram.org/api/privacy) · [Telegram SRP](https://core.telegram.org/api/srp) · [Passport encryption](https://core.telegram.org/passport/encryption)
 
-Contact Hub suppresses read receipts and typing at the host when ghost mode is
-active. Telegram can show you briefly online after sending a message, so its
-strict `ghost_mode` capability stays unavailable. [Telegram FAQ](https://telegram.org/faq#q-who-can-see-me-online)
+Ghost mode suppresses read receipts, typing, and the explicit mention and reaction
+read actions. With API 1.17, enabling it reports `offline=true` once through
+`account.updateStatus`. Starting or reconnecting a signed-in account reapplies
+the setting. Turning it off simply resumes activity. Telegram controls its own
+visibility and may show you briefly online after you send a message. The app
+shows that limitation while ghost mode is active.
+[Telegram FAQ](https://telegram.org/faq#q-who-can-see-me-online) · [Telegram status RPC](https://core.telegram.org/method/account.updateStatus)
 
 ## Remaining method groups
 
@@ -767,11 +771,9 @@ refused before joining a queue. Writes serialize within that bounded admission,
 and the 60-second total method deadline includes scope lookup and lock waiting.
 A stopped account cannot authorize later work. `account.ghost=true` rejects
 marking mentions read before a write and is rechecked before each continuation; a
-mid-sequence ghost switch leaves the partial result unknown. Listing is allowed
-in that state, but this does not implement full Telegram ghost mode or guarantee
-that the platform keeps the account offline. The `ghost_mode` capability remains
-unadvertised. Dependency-backed offline tests and actual server behavior are
-separate verification boundaries; no real account was used for this slice.
+mid-sequence ghost switch leaves the partial result unknown. Listing remains
+available in ghost mode. API 1.17 advertises the bounded offline preference
+described above. Native offline fixtures exercise the request and its response.
 
 
 ## Pinned-message pages

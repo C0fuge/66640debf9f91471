@@ -22,16 +22,109 @@ def sign_in(core, account="max", mode="phone_code"):
     core.event("auth.step", lambda p: p["step"]["kind"] == "done", account_id=account)
 
 
+def test_global_ghost_preference_does_not_prevent_max_account_start(core_factory):
+    core = core_factory()
+    core.start(ghost=True)
+    assert "ghost_mode" not in core.capabilities
+    core.event("status", state="auth_required")
+    sign_in(core)
+    core.stop()
+
+
+def reviewed_leave_params(core):
+    scope = {**A, "chat_id": "-10"}
+    read_id = core.send_request("chats.get", scope)
+    conversation = core.response(read_id)["result"]["conversation"]
+    assert conversation["title"] == "Reviewed MAX group"
+    assert "telegram" not in conversation["ext"]
+    metadata = conversation["ext"]["max"]["chat_leave"]
+    assert metadata == {"version": 1, "can_leave": True, "kind": "basicGroup",
+                        "peer_label": "Reviewed MAX group", "proof_id": metadata["proof_id"],
+                        "read_id": read_id}
+    return {**scope, "delete": False,
+            "review": {"proof_id": metadata["proof_id"], "read_id": read_id}}
+
+
+@pytest.mark.parametrize("scenario", ["normal", "leave-changed", "leave-unconfirmed"])
+def test_reviewed_max_leave_validates_original_membership_and_final_departure(core_factory, tmp_path, scenario):
+    core = core_factory(scenario)
+    core.initialize(api_version="1.17.0")
+    assert core.capabilities["chat.leave"] == {"review_profile": 2, "delete": False,
+                                             "kinds": ["basicGroup", "broadcast"]}
+    core.start()
+    sign_in(core)
+    assert core.error("chats.leave", {**A, "chat_id": "-10"})["data"]["code"] == "UNAVAILABLE"
+    params = reviewed_leave_params(core)
+    if scenario == "normal":
+        assert core.call("chats.leave", params) == {"chat_leave": {"version": 1, **params["review"]}}
+    elif scenario == "leave-changed":
+        assert core.error("chats.leave", params)["data"]["code"] == "UNAVAILABLE"
+    else:
+        assert core.error("chats.leave", params)["data"] == {"code": "NETWORK", "outcome": "unknown",
+                                                          "retry_safe": False}
+    assert core.error("chats.leave", params)["data"]["code"] == "UNAVAILABLE"
+    identity = tmp_path / "accounts" / "max" / "state" / "identity.json"
+    observed = json.loads(identity.read_text(encoding="utf-8"))
+    assert observed.get("leave_writes", 0) == int(scenario != "leave-changed")
+    assert observed["leave_reads"] == (2 if scenario == "leave-changed" else 3)
+
+
+def test_max_reviewed_leave_loses_authority_at_next_account_admission(core_factory):
+    core = core_factory()
+    core.initialize(api_version="1.17.0")
+    core.start()
+    sign_in(core)
+    first = reviewed_leave_params(core)
+    core.call("profile.get", A)
+    assert core.error("chats.leave", first)["data"]["code"] == "UNAVAILABLE"
+    second = reviewed_leave_params(core)
+    assert core.call("ping") == {}
+    assert core.call("chats.leave", second) == {"chat_leave": {"version": 1, **second["review"]}}
+
+
+@pytest.mark.parametrize("scenario", ["join-active", "join-pending", "join-changed", "join-foreign"])
+def test_max_reviewed_join_preserves_native_target_and_approval_status(core_factory, tmp_path, scenario):
+    core = core_factory(scenario)
+    core.initialize(api_version="1.17.0")
+    assert core.capabilities["group.join_by_link"] == {"review_profile": 2}
+    assert core.capabilities["group.join_by_link.preview"] is True
+    core.start()
+    sign_in(core)
+    params = {**A, "link": "https://max.ru/join/Synthetic"}
+    assert core.error("group.join_by_link", params)["data"]["code"] == "UNAVAILABLE"
+    assert core.call("group.preview_join_by_link", params) == {
+        "chat_id": "-10", "title": "Reviewed MAX channel", "about": "Observed preview text",
+        "kind": "broadcast", "state": "eligible", "can_join": True,
+    }
+    if scenario == "join-changed":
+        assert core.error("group.join_by_link", params)["data"]["code"] == "UNAVAILABLE"
+    elif scenario == "join-foreign":
+        assert core.error("group.join_by_link", params)["data"] == {"code": "NETWORK", "outcome": "unknown",
+                                                                   "retry_safe": False}
+    else:
+        assert core.call("group.join_by_link", params) == {"chat_id": "-10", "pending": scenario == "join-pending"}
+    assert core.error("group.join_by_link", params)["data"]["code"] == "UNAVAILABLE"
+    if scenario == "join-active":
+        target = core.call("chats.get", {**A, "chat_id": "-10"})["conversation"]
+        assert target["ext"]["max"]["group_join_member"] == "1"
+    identity = tmp_path / "accounts" / "max" / "state" / "identity.json"
+    observed = json.loads(identity.read_text(encoding="utf-8"))
+    assert observed.get("join_writes", 0) == int(scenario != "join-changed")
+    assert observed["join_reads"] == 2
+
+
 def test_auth_order_accounts_events_send_and_pagination(core_factory, tmp_path):
     core = core_factory()
+    core.initialize(api_version="1.16.0")
     core.start()
     assert core.capabilities == {"auth.interactive": True, "delete": True, "delete.for_me": True,
                                  "edit": True, "send.entities": {"types": []}, "profile": True, "contacts.info": True,
                                  "messages.get": True, "media.download": True, "avatars": True, "send.as_file": True,
-                                 "send.file": {"max_bytes": 2 * 1024**3, "source_release": "on_success"},
+                                 "send.file": {"max_bytes": 2 * 1024**3, "mp4_video": True, "source_release": "on_success"},
                                  "read_receipts": True, "profile.edit": True, "profile.photos": True, "privacy": True,
                                  "lookup.phone": True, "contacts.edit": True,
-                                 "chat.get": True, "chat.flags": True, "chat.mute": True, "folders": True, "folders.manage": True, "folders.edit": True,
+                                 "chat.get": True, "chat.flags": True, "chat.mute": True, "folders": True, "folders.matching": True,
+                                 "folders.manage": True, "folders.edit": True, "folders.rules": True,
                                  "group.edit": True,
                                  "group.permissions": {"keys": ["invite_users", "pin_messages", "change_info"]},
                                  "group.create": {"kinds": ["group"]}, "group.join_by_link": True,

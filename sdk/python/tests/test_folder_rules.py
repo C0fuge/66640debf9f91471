@@ -101,7 +101,7 @@ def test_original_signed64_correlation_and_original_expression_facts():
 
 
 def test_exact_declarations_and_registry_candidate_only():
-    assert API_VERSION == "1.16.0" and len(METHODS) == 133
+    assert API_VERSION == "1.17.0" and len(METHODS) == 133
     assert sum(m.direction == "core_to_plugin" for m in METHODS.values()) == 130
     info = METHODS["folders.preview_rules"]
     assert info.params is T.FolderRulesReadParams and info.result is T.FolderRulesPreviewResult

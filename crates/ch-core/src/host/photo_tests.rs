@@ -120,6 +120,7 @@ impl Fixture {
             name: "selected.png".into(),
             size: bytes.len() as u64,
             limit: 1048576,
+            mp4_video: false,
         };
         core.stage_publisher()
             .copy_group_photo(binding, description, input, |_| Ok(()))

@@ -14,6 +14,15 @@ MAX_FRAME_BYTES = MAX_BYTES + 4096
 MAX_ERROR_BYTES = 4096
 MAX_ERROR_FRAME_BYTES = 8192
 MAX_TEXT_BYTES = 32768
+METADATA_NAMESPACES = ("telegram", "max")
+
+
+def _metadata_entries(profile: Any) -> list[tuple[str, dict[str, Any]]]:
+    ext = profile.get("ext") if isinstance(profile, dict) else None
+    if not isinstance(ext, dict):
+        return []
+    return [(name, source) for name in METADATA_NAMESPACES
+            if isinstance(source := ext.get(name), dict) and "profile_update" in source]
 
 
 def _raw(text: str, cap: int) -> Any:
@@ -98,9 +107,7 @@ def validate_wire(name: str, value: Any, path: str = "") -> None:
         if not isinstance(value["profile"], dict): _fail(sub("profile"), "expected original profile object")
         profile = from_wire(Profile, to_wire(value["profile"]), sub("profile"))
         if not canonical_user_id(profile.user_id): _fail(path, "invalid own user ID")
-        ext = value["profile"].get("ext")
-        tg = ext.get("telegram") if isinstance(ext, dict) else None
-        if isinstance(tg, dict) and "profile_update" in tg:
+        if _metadata_entries(value["profile"]):
             _fail(path, "final result cannot issue edit proof")
     else:
         raise TypeError("unknown reviewed profile contract")
@@ -151,7 +158,7 @@ def metadata_present(text: str) -> bool:
     """Deny-only selector across all original ancestors before collapse."""
     def walk(raw, path):
         return any(k == path[0] and (len(path) == 1 or walk(v, path[1:])) for k, v in raw_members(raw) or [])
-    return walk(text, ("profile", "ext", "telegram", "profile_update"))
+    return any(walk(text, ("profile", "ext", name, "profile_update")) for name in METADATA_NAMESPACES)
 
 
 def decode_read_result_metadata(text: str) -> Any:
@@ -159,13 +166,9 @@ def decode_read_result_metadata(text: str) -> Any:
     from .wire import from_wire
     if not metadata_present(text): return None
     value = _raw(text, MAX_BYTES)
-    current = value
-    for key in ("profile", "ext", "telegram", "profile_update"):
-        if not isinstance(current, dict): _fail(key, "invalid metadata ancestor")
-        if key not in current: return None
-        current = current[key]
-        if current is None and key != "profile_update": return None
-    metadata = from_wire(ProfileUpdateMetadata, current)
+    entries = _metadata_entries(value["profile"])
+    if len(entries) != 1: _fail("profile_update", "missing or ambiguous original profile metadata")
+    metadata = from_wire(ProfileUpdateMetadata, entries[0][1]["profile_update"])
     profile = from_wire(Profile, value["profile"])
     if metadata.can_edit:
         if not canonical_user_id(profile.user_id): _fail("user_id", "invalid original self ID")
@@ -230,12 +233,14 @@ def normalize_result(value: Any, *, profile: bool, final: bool = False, read_id:
         from .types import ProfileUpdateAck
         return {**raw, "profile_update": from_wire(ProfileUpdateAck, raw["profile_update"])}
     if isinstance(raw, dict):
-        p = raw.get("profile"); ext = p.get("ext") if isinstance(p, dict) else None
-        tg = ext.get("telegram") if isinstance(ext, dict) else None
-        if isinstance(tg, dict) and "profile_update" in tg:
-            metadata = from_wire(ProfileUpdateMetadata, tg["profile_update"])
+        p = raw.get("profile")
+        entries = _metadata_entries(p)
+        if len(entries) > 1: _fail("profile_update", "ambiguous original profile metadata")
+        if entries:
+            name, source = entries[0]
+            metadata = from_wire(ProfileUpdateMetadata, source["profile_update"])
             # Validate agreement on raw fields before generic Profile conversion.
-            normalized = {**raw, "profile": {**p, "ext": {**ext, "telegram": {**tg, "profile_update": metadata}}}}
+            normalized = {**raw, "profile": {**p, "ext": {**p["ext"], name: {**source, "profile_update": metadata}}}}
             decode_read_result_metadata(json.dumps(to_wire(normalized), ensure_ascii=False, allow_nan=False))
             if metadata.can_edit:
                 _wire_id(read_id)

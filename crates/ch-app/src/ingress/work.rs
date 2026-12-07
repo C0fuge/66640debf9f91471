@@ -239,6 +239,9 @@ impl Service {
         l.capacity()?;
         let n = Self::sequence(&l, &id, &thread, &owner)?;
         let e = l.entries.get_mut(&n).ok_or(Failure::Missing)?;
+        if e.format == Some(fs::Format::Mp4) && !intent.as_file && !handshake.capabilities.file_picker_mp4_video() {
+            return Err(Failure::Unsupported);
+        }
         e.state = State::Verifying;
         e.intent = Some(intent.clone());
         e.problem = None;
@@ -341,6 +344,9 @@ impl Job {
             return Err(fs::Error::TargetChanged);
         }
         Ok(limit)
+    }
+    fn mp4_video(&self) -> bool {
+        self.run.as_ref().is_some_and(|run| run.capabilities.file_picker_mp4_video())
     }
     async fn run_revoked(&self) {
         match &self.run {
@@ -491,6 +497,7 @@ impl Job {
             ch_core::managed_stage::CopyDescription {
                 stage_id:self.stage.clone(),scope,created:ch_db::now_millis(),
                 name:source.display_name().to_owned(),size,limit,
+                mp4_video: self.mp4_video(),
             },
             source,
             move |n| {

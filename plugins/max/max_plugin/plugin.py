@@ -4,12 +4,16 @@ import asyncio
 import hashlib
 import json
 import re
-from dataclasses import dataclass, field
+import secrets
+from dataclasses import dataclass, field, replace
+from time import monotonic
 from typing import Any, Callable
 
 from contact_hub_sdk import (Account, AuthRequired, InvalidParams, NotFound, NotSupported, Plugin,
                              PluginError, Unavailable, current_request, method)
 from contact_hub_sdk import types as T
+from contact_hub_sdk import profile_update as profile_contract
+from contact_hub_sdk.transport import Connection, RequestContext
 from contact_hub_sdk.wire import from_wire, to_wire
 
 from . import folders, groups, media, message_actions, profiles, uploads
@@ -66,6 +70,40 @@ def reply_confirmation(message: Any, chat_id: str, reply_to: str) -> bool:
             and reply.get("chat_id") == chat_id)
 
 
+@dataclass(frozen=True)
+class LeaveProof:
+    context: RequestContext
+    read_id: int
+    token: str
+    deadline: float
+    observation: groups.LeaveObservation
+    native_current: Callable[[], None]
+
+
+@dataclass(frozen=True)
+class ProfileReview:
+    read: RequestContext
+    proof: str
+    fields: profiles.OwnFields
+    generation: int
+    adapter: Any
+    user: int
+    deadline: float
+
+    def tuple(self) -> dict:
+        return {"proof_id": self.proof, "read_id": self.read.id}
+
+
+@dataclass(frozen=True)
+class JoinProof:
+    connection: Connection
+    read_id: int
+    deadline: float
+    link: bytes
+    observation: groups.JoinObservation
+    native_current: Callable[[], None]
+
+
 @dataclass
 class Runtime:
     store: PrivateState
@@ -83,12 +121,28 @@ class Runtime:
     fatal: PluginError | None = None
     fatal_event: asyncio.Event = field(default_factory=asyncio.Event)
     profile_reads: int = 0
+    profile_generation: int = 0
+    profile_review: ProfileReview | None = None
+    profile_update_task: asyncio.Task | None = None
     recent_tasks: set[asyncio.Task] = field(default_factory=set)
     media_tasks: set[asyncio.Task] = field(default_factory=set)
+    leave_generation: int = 0
+    leave_proof: LeaveProof | None = None
+    join_generation: int = 0
+    join_proof: JoinProof | None = None
+
+    def invalidate_leave(self) -> None:
+        self.leave_generation += 1
+        self.leave_proof = None
+
+    def invalidate_join(self) -> None:
+        self.join_generation += 1
+        self.join_proof = None
 
 
 class MaxPlugin(Plugin):
     version = "0.1.0"
+    api_version = "1.17.0"
     # Required send/recent/auth have handlers. Full chat/history reconciliation
     # cannot be promised from timestamp-only library pages; those caps stay absent.
     capabilities: dict[str, Any] = {"auth.interactive": True, "delete": True, "delete.for_me": True,
@@ -97,7 +151,8 @@ class MaxPlugin(Plugin):
                                     "media.download": True, "avatars": True, "send.as_file": True,
                                     "read_receipts": True, "profile.edit": True, "profile.photos": True, "privacy": True,
                                     "lookup.phone": True, "contacts.edit": True,
-                                    "chat.get": True, "chat.flags": True, "chat.mute": True, "folders": True, "folders.manage": True, "folders.edit": True,
+                                    "chat.get": True, "chat.flags": True, "chat.mute": True, "folders": True, "folders.matching": True,
+                                    "folders.manage": True, "folders.edit": True, "folders.rules": True,
                                     "group.edit": True, "group.permissions": {"keys": list(groups.PERMISSIONS)},
                                     "group.create": {"kinds": ["group"]}, "group.join_by_link": True,
                                     "group.invite_link": True, "chat.leave": True, "members": True,
@@ -105,16 +160,59 @@ class MaxPlugin(Plugin):
                                     "reactions.set": {"max": 1}, "polls.vote": True, "polls.close": True,
                                     "polls.create": {"quiz": False, "multiple": True, "anonymous": True,
                                                      "max_options": message_actions.MAX_POLL_OPTIONS},
-                                    "send.file": {"max_bytes": uploads.MAX_UPLOAD_BYTES, "source_release": "on_success"}}
+                                    "send.file": {"max_bytes": uploads.MAX_UPLOAD_BYTES, "mp4_video": True,
+                                                  "source_release": "on_success"}}
 
     def __init__(self, adapter_factory: Callable = PyMaxAdapter, *, retry_delay: float = 1):
         self.adapter_factory = adapter_factory
         self.retry_delay = retry_delay
         super().__init__()
 
+    def _reviewed_groups_enabled(self) -> bool:
+        return (self.core_api_version is not None and self.core_api_version[0] == 1
+                and self.core_api_version[1] >= 17 and self.manifest is not None
+                and self.manifest.id == "max" and self.manifest.api_version == "1.17.0")
+
+    def get_capabilities(self) -> dict[str, Any]:
+        capabilities = super().get_capabilities()
+        if self._reviewed_groups_enabled():
+            capabilities["chat.leave"] = {"review_profile": 2, "delete": False,
+                                         "kinds": ["basicGroup", "broadcast"]}
+            capabilities["group.join_by_link"] = {"review_profile": 2}
+            capabilities["group.join_by_link.preview"] = True
+        core = self.core_api_version
+        if (core is not None and core[0] == 1 and core[1] >= 17
+                and self.manifest is not None and self.manifest.api_version == self.api_version
+                and self.adapter_factory is PyMaxAdapter):
+            capabilities["profile.edit"] = {"review_profile": 1, "fields": ["first_name", "last_name", "bio"]}
+        return capabilities
+
+    @staticmethod
+    def _invalidate_profile(account: Account) -> None:
+        state = account.data.get("max")
+        if state is not None:
+            state.profile_generation += 1
+            state.profile_review = None
+
+    async def _on_request(self, ctx: RequestContext) -> dict[str, Any]:
+        ident = ctx.raw_params.get("account_id")
+        account = self.accounts.get(ident) if isinstance(ident, str) else None
+        if self._reviewed_groups_enabled() and ctx.method not in {"initialize", "ping"}:
+            scoped = account is not None
+            accounts = (account,) if scoped else self.accounts.values()
+            for owner in accounts:
+                state = owner.data.get("max")
+                if state is None:
+                    continue
+                if not (scoped and ctx.method == "chats.leave" and ctx.raw_params.get("review") is not None):
+                    state.invalidate_leave()
+                if not (scoped and ctx.method == "group.join_by_link"):
+                    state.invalidate_join()
+        if account is not None and ctx.method in {"contacts.info", "contacts.set", "lookup.phone", "chats.leave"}:
+            self._invalidate_profile(account)
+        return await super()._on_request(ctx)
+
     async def on_account_start(self, account: Account) -> None:
-        if account.ghost:
-            raise NotSupported("MAX ghost mode is not implemented")
         settings = Settings.parse(account.settings, account.secrets)
         try:
             store = PrivateState(account.state_dir, account.id)
@@ -129,10 +227,14 @@ class MaxPlugin(Plugin):
         state.task = account.spawn(self._background(account), name="max:connect")
 
     async def _close(self, state: Runtime) -> None:
+        state.invalidate_leave()
+        state.invalidate_join()
         state.ready = False
         state.live = False
         state.events.clear()
         state.generation += 1
+        state.profile_generation += 1
+        state.profile_review = None
         for task in state.recent_tasks | state.media_tasks:
             task.cancel()
         adapter, state.adapter = state.adapter, None
@@ -142,6 +244,9 @@ class MaxPlugin(Plugin):
             except (Exception, asyncio.CancelledError):
                 # Cleanup is bounded. Session writes are already durable/atomic.
                 pass
+        update = state.profile_update_task
+        if update is not None:
+            await asyncio.gather(asyncio.shield(update), return_exceptions=True)
 
     async def _cancel_background(self, state: Runtime) -> None:
         task, state.task = state.task, None
@@ -342,7 +447,7 @@ class MaxPlugin(Plugin):
             raise Unavailable()
         return state
 
-    async def _profile_read(self, account: Account, user_id: int | None) -> dict:
+    async def _profile_read(self, account: Account, user_id: int | None, *, review: RequestContext | None = None) -> dict:
         state = self._ready(account)
         adapter, generation = state.adapter, state.generation
         me = getattr(adapter, "me", None)
@@ -352,6 +457,8 @@ class MaxPlugin(Plugin):
         if state.profile_reads >= 4:
             raise Unavailable("Too many MAX profile reads are active")
         state.profile_reads += 1
+        admission = state.profile_generation
+        deadline = asyncio.get_running_loop().time() + 60
 
         def current() -> None:
             if (account.data.get("max") is not state or not account.running or account.state != "connected"
@@ -362,12 +469,23 @@ class MaxPlugin(Plugin):
 
         try:
             current()
+            fields = None
             async with asyncio.timeout(state.settings.request_timeout):
-                profile = await adapter.profile(target)
+                if review is None:
+                    profile = await adapter.profile(target)
+                else:
+                    profile, fields = await adapter.own_profile_observation()
             current()
             if (not isinstance(profile, T.Profile) or profile.user_id != str(target)
                     or not isinstance(profile.display_name, str) or not profile.display_name.strip()):
                 raise PluginError("MAX did not confirm the requested profile")
+            if (review is not None and fields is not None and not review.cancelled
+                    and state.profile_generation == admission and state.profile_update_task is None):
+                original = ProfileReview(review, secrets.token_hex(32), fields, generation, adapter, me, deadline)
+                metadata = {"version": 1, "can_edit": True, **original.tuple(), "fields": fields.review_fields()}
+                profile_contract.validate_wire("ProfileUpdateMetadata", metadata)
+                state.profile_review = original
+                profile = replace(profile, ext={**(profile.ext or {}), "max": {"profile_update": metadata}})
             return {"profile": profile}
         except Exception as exc:
             raise failure(exc) from None
@@ -376,7 +494,12 @@ class MaxPlugin(Plugin):
 
     @method("profile.get")
     async def profile(self, account: Account, params: T.ProfileGetParams) -> dict:
-        return await self._profile_read(account, None)
+        self._invalidate_profile(account)
+        context = current_request()
+        if (context is None or context.conn is not self._conn or not context.original_profile_read
+                or not isinstance(self.get_capabilities().get("profile.edit"), dict)):
+            context = None
+        return await self._profile_read(account, None, review=context)
 
     @method("contacts.info")
     async def contact_info(self, account: Account, params: T.ContactsInfoParams) -> dict:
@@ -575,6 +698,9 @@ class MaxPlugin(Plugin):
 
     @method("profile.update")
     async def update_profile(self, account: Account, params: T.ProfileUpdateParams):
+        state = account.data.get("max")
+        original = state.profile_review if state is not None else None
+        self._invalidate_profile(account)
         if params.username is not None or params.photo_path is not None or params.remove_photo is not None:
             raise NotSupported("This MAX profile operation supports names and bio")
         fields = {}
@@ -587,10 +713,81 @@ class MaxPlugin(Plugin):
         if not fields:
             raise InvalidParams("No MAX profile fields to update")
 
+        context = current_request()
+        if context is not None and "review" in context.raw_params:
+            if not isinstance(self.get_capabilities().get("profile.edit"), dict):
+                raise NotSupported("MAX reviewed profile editing is unavailable")
+            if (context.conn is not self._conn or state is None or original is None
+                    or original.read.conn is not context.conn or original.tuple() != context.raw_params["review"]
+                    or not original.read.profile_read_published or state.profile_update_task is not None):
+                raise Unavailable("The original MAX profile review is unavailable")
+            return await self._update_reviewed_profile(account, state, original, context, fields)
+
         async def change(adapter, dispatch):
             return {"profile": await adapter.update_profile(fields, dispatch)}
 
         return await self._confirmed_mutation(account, change)
+
+    async def _update_reviewed_profile(self, account, state, original, context, fields):
+        admission = state.profile_generation
+        loop = asyncio.get_running_loop()
+        abandoned = False
+        dispatched = False
+
+        def verify(adapter):
+            if (abandoned or context.cancelled or not original.read.profile_read_published
+                    or loop.time() >= original.deadline or account.data.get("max") is not state
+                    or state.profile_generation != admission or state.generation != original.generation
+                    or adapter is not original.adapter or type(adapter.me) is not int or adapter.me != original.user):
+                raise Unavailable("The original MAX profile changed")
+
+        async def change(adapter, dispatch):
+            def authorize():
+                nonlocal dispatched
+                verify(adapter)
+                dispatch()
+                dispatched = True
+
+            verify(adapter)
+            value = await adapter.update_profile(fields, authorize, reviewed=original.fields)
+            verify(adapter)
+            return {"profile": value, "profile_update": {"version": 1, **original.tuple()}}
+
+        async def run():
+            async with asyncio.timeout(min(state.settings.request_timeout, max(0, original.deadline - loop.time()))):
+                return await self._confirmed_mutation(account, change)
+
+        task = asyncio.create_task(run(), name="max:reviewed-profile")
+        state.profile_update_task = task
+
+        def finished(owned):
+            if state.profile_update_task is owned:
+                state.profile_update_task = None
+            if not owned.cancelled():
+                owned.exception()
+
+        task.add_done_callback(finished)
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            abandoned = True
+            # The request may end while its real native work still owns the
+            # mutation lane. Settle it before returning to SDK serialization.
+            while not task.done():
+                try:
+                    await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    continue
+                except Exception:
+                    break
+            raise
+        except (PluginError, TimeoutError):
+            if dispatched:
+                raise PluginError("MAX profile update outcome is unknown", code="NETWORK",
+                                  outcome="unknown", retry_safe=False) from None
+            detail = {"version": 1, **original.tuple(), "phase": "before_remote", "retry_safe": False}
+            raise PluginError("The reviewed MAX profile did not change", code="INVALID_PARAMS",
+                              profile_update=detail) from None
 
     @method("privacy.get")
     async def privacy_rules(self, account: Account, params: T.AccountParams):
@@ -628,16 +825,42 @@ class MaxPlugin(Plugin):
 
     @method("chats.get")
     async def get_chat(self, account: Account, params: T.ChatParams):
+        ctx = current_request()
+        state = self._ready(account)
+        state.invalidate_leave()
+        generation = state.leave_generation
+        deadline = monotonic() + 60
         chat = numeric_id(params.chat_id, "chat_id")
+        review = (self._reviewed_groups_enabled() and ctx is not None and ctx.conn is self._conn
+                  and ctx.account is account and ctx.method == "chats.get"
+                  and type(ctx.id) is int and 0 < ctx.id < 2**63
+                  and ctx.raw_params == {"account_id": account.id, "chat_id": params.chat_id})
 
         async def read(adapter, current):
             current()
-            result = await adapter.get_chat(chat)
+            if review:
+                result, observed, native_current = await adapter.get_chat(chat, review_leave=True)
+            else:
+                result, observed, native_current = await adapter.get_chat(chat), None, None
             if result.id != params.chat_id:
                 raise PluginError("MAX returned another conversation")
-            return {"conversation": result}
+            return result, observed, native_current
 
-        return await self._media_read(account, read)
+        result, observed, native_current = await self._media_read(account, read)
+        if (ctx is not None and not ctx.cancelled and observed is not None and native_current is not None
+                and state.leave_generation == generation and monotonic() < deadline):
+            original = LeaveProof(ctx, ctx.id, secrets.token_hex(32), deadline, observed, native_current)
+            result.ext["max"]["chat_leave"] = {"version": 1, "can_leave": True, "kind": observed.kind,
+                                                "peer_label": observed.title, "proof_id": original.token,
+                                                "read_id": original.read_id}
+
+            async def publish():
+                if (not ctx.cancelled and account.data.get("max") is state
+                        and state.leave_generation == generation and monotonic() < deadline):
+                    state.leave_proof = original
+
+            ctx.after_response(publish)
+        return {"conversation": result}
 
     async def _edit_group(self, account, chat_id, field, value):
         chat = numeric_id(chat_id, "chat_id")
@@ -685,11 +908,83 @@ class MaxPlugin(Plugin):
 
         return await self._confirmed_mutation(account, change)
 
+    @method("group.preview_join_by_link")
+    async def preview_join(self, account: Account, params: T.GroupPreviewJoinByLinkParams):
+        state = self._ready(account)
+        state.invalidate_join()
+        generation = state.join_generation
+        deadline = monotonic() + 60
+        ctx = current_request()
+        if (not self._reviewed_groups_enabled() or ctx is None or ctx.conn is not self._conn
+                or ctx.account is not account or ctx.method != "group.preview_join_by_link"
+                or type(ctx.id) is not int or not 0 < ctx.id < 2**63
+                or ctx.raw_params != {"account_id": account.id, "link": params.link}):
+            raise Unavailable("The original MAX invitation review is unavailable")
+        link = groups.reviewed_join_link(params.link)
+
+        async def read(adapter, current):
+            current()
+            return await adapter.preview_group_join(link)
+
+        observed, native_current = await self._media_read(account, read)
+        if ctx.cancelled or state.join_generation != generation or monotonic() >= deadline:
+            raise Unavailable("The original MAX invitation review changed")
+        if observed.requested_at > 0 and not observed.member:
+            return {"chat_id": None, "title": observed.title, "about": observed.about,
+                    "kind": None, "state": "unavailable", "can_join": False}
+        if not observed.member:
+            proof = JoinProof(ctx.conn, ctx.id, deadline, hashlib.sha256(params.link.encode()).digest(),
+                              observed, native_current)
+
+            async def publish():
+                if (not ctx.cancelled and account.data.get("max") is state
+                        and state.join_generation == generation and monotonic() < deadline):
+                    state.join_proof = proof
+
+            ctx.after_response(publish)
+        return {"chat_id": str(observed.chat_id), "title": observed.title, "about": observed.about,
+                "kind": observed.kind, "state": "already_member" if observed.member else "eligible",
+                "can_join": not observed.member}
+
     @method("group.join_by_link")
     async def join_group(self, account: Account, params: T.GroupJoinByLinkParams):
-        ident = groups.join_link(params.link)
+        state = self._ready(account)
+        proof = state.join_proof
+        state.invalidate_join()
+        generation = state.join_generation
+        ctx = current_request()
+        reviewed = self._reviewed_groups_enabled()
+        if reviewed:
+            ident = groups.reviewed_join_link(params.link)
+            if (proof is None or ctx is None or ctx.conn is not self._conn or ctx.account is not account
+                    or not ctx.max_join_exact or ctx.method != "group.join_by_link"
+                    or type(ctx.id) is not int or not 0 < ctx.id < 2**63 or ctx.id == proof.read_id
+                    or proof.connection is not ctx.conn
+                    or ctx.raw_params != {"account_id": account.id, "link": params.link}
+                    or proof.link != hashlib.sha256(params.link.encode()).digest()):
+                raise Unavailable("Review the current MAX invitation before joining")
+        else:
+            ident = groups.join_link(params.link)
 
         async def change(adapter, dispatch):
+            if reviewed:
+                assert proof is not None and ctx is not None
+
+                def check_review():
+                    if (state.join_generation != generation or ctx.cancelled
+                            or monotonic() >= proof.deadline):
+                        raise Unavailable("The reviewed MAX invitation expired or changed")
+                    proof.native_current()
+
+                def publish():
+                    check_review()
+                    dispatch()
+
+                check_review()
+                convo, pending = await adapter.join_group(ident, publish, reviewed=proof.observation)
+                check_review()
+                # The sealed App getter is responsible for a fresh read and conditional cache insertion.
+                return {"chat_id": convo.id, "pending": pending}
             convo, pending = await adapter.join_group(ident, dispatch)
             if not pending:
                 await account.conversations_upsert([convo])
@@ -712,13 +1007,49 @@ class MaxPlugin(Plugin):
 
     @method("chats.leave")
     async def leave_group(self, account: Account, params: T.ChatsLeaveParams):
+        state = self._ready(account)
+        proof = state.leave_proof
+        state.invalidate_leave()
+        generation = state.leave_generation
         chat = numeric_id(params.chat_id, "chat_id")
-        if params.delete is True or params.review is not None:
+        if params.delete is True:
             raise NotSupported("MAX supports ordinary leave for an active membership")
+        ctx = current_request()
+        reviewed = self._reviewed_groups_enabled()
+        if reviewed:
+            if (proof is None or params.review is None or params.delete is not False
+                    or not isinstance(ctx, RequestContext) or ctx.conn is not self._conn or ctx.account is not account
+                    or ctx.method != "chats.leave" or type(ctx.id) is not int or not 0 < ctx.id < 2**63
+                    or ctx.id == proof.read_id
+                    or proof.context.conn is not ctx.conn or proof.context.account is not account
+                    or proof.context.id != proof.read_id or proof.context.method != "chats.get"
+                    or proof.context.raw_params != {"account_id": account.id, "chat_id": params.chat_id}
+                    or proof.observation.chat_id != chat or proof.token != params.review.proof_id
+                    or proof.read_id != params.review.read_id):
+                raise Unavailable("Review the current MAX membership before leaving")
+        elif params.review is not None:
+            raise NotSupported("Reviewed MAX leave requires API 1.17")
 
         async def change(adapter, dispatch):
-            await adapter.leave_group(chat, dispatch)
-            return {}
+            if not reviewed:
+                await adapter.leave_group(chat, dispatch)
+                return {}
+            assert proof is not None and ctx is not None
+
+            def check_review():
+                if (state.leave_generation != generation or proof.context.cancelled or ctx.cancelled
+                        or monotonic() >= proof.deadline):
+                    raise Unavailable("The reviewed MAX membership expired or changed")
+                proof.native_current()
+
+            def publish():
+                check_review()
+                dispatch()
+
+            check_review()
+            await adapter.leave_group(chat, publish, reviewed=proof.observation)
+            check_review()
+            return {"chat_leave": {"version": 1, "proof_id": proof.token, "read_id": proof.read_id}}
 
         return await self._confirmed_mutation(account, change)
 
@@ -955,6 +1286,22 @@ class MaxPlugin(Plugin):
         if not add and not remove or set(add).intersection(remove):
             raise InvalidParams("Select nonoverlapping MAX folder changes")
         return await self._change_folder(account, params.folder_id, add=add, remove=remove)
+
+    @method("folders.set_rules")
+    async def set_folder_rules(self, account: Account, params: T.FoldersSetRulesParams):
+        context = current_request()
+        raw = context.raw_params if context is not None else {}
+        proof = raw.get("x-max-folder-proof")
+        if (not folders.manual_id(params.folder_id) or not isinstance(proof, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", proof)):
+            raise InvalidParams("MAX folder rules require a fresh definition review", field="folder_id")
+        filters = folders.requested_filters(raw.get("rules"))
+
+        async def change(adapter, dispatch):
+            await folders.set_rules(adapter, params.folder_id, filters, proof, dispatch)
+            return {}
+
+        return await self._confirmed_mutation(account, change)
 
     @method("messages.edit")
     async def edit(self, account: Account, params: T.MessagesEditParams) -> dict:

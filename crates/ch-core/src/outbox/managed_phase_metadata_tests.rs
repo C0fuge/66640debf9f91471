@@ -39,7 +39,7 @@ async fn overlapping_actual_phase_scopes_preserve_negative_origins_until_real_qu
  let original:Manifest=serde_json::from_slice(&std::fs::read(f.stage().join("manifest.json")).unwrap()).unwrap();
  let other="b".repeat(32);
  f.core.stage_publisher().copy(owner.retain_binding(),crate::managed_stage::CopyDescription {
-     stage_id:other.clone(),scope:original.scope,created:1,name:"other.bin".into(),size:1,limit:1024,
+     stage_id:other.clone(),scope:original.scope,created:1,name:"other.bin".into(),size:1,limit:1024,mp4_video:false,
  },memory_copy(b"x"),|_|Ok(())).await.unwrap();
  f.core.stage_publisher().check_capacity(&owner,1).await.unwrap();
  let first=f.claim().await;

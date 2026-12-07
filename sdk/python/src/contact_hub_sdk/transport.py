@@ -68,15 +68,28 @@ class RequestContext:
         self.method = method
         self.raw_params = params
         self.account: Any = None  # set by the plugin layer for account-scoped methods
+        self.max_join_exact = False
         self._cancel = threading.Event()
         self._after: list[Callable[[], Awaitable[None]]] = []
         self._timeout: asyncio.Timeout | None = None
         self._timeout_seconds: float | None = None
+        self._original_profile_read = False
+        self._profile_read_published = False
 
     @property
     def cancelled(self) -> bool:
         """True once the core sent ``$/cancelRequest`` for this request. Safe from threads."""
         return self._cancel.is_set()
+
+    @property
+    def original_profile_read(self) -> bool:
+        """The received frame was an exact reviewed-profile read request."""
+        return self._original_profile_read
+
+    @property
+    def profile_read_published(self) -> bool:
+        """This exact profile read's successful response was written on its connection."""
+        return self._profile_read_published and not self.cancelled and not self.conn.closed
 
     def after_response(self, fn: Callable[[], Awaitable[None]]) -> None:
         """Run ``fn`` right after the response for this request is written."""
@@ -325,6 +338,24 @@ class Connection:
             await self._notification(method, params)
             return
         ctx = RequestContext(self, rid, method, params)
+        if method == "profile.get":
+            from .profile_update import decode_read_request
+            try:
+                decode_read_request(text)
+            except (ValueError, RecursionError):
+                pass  # The legacy profile read may proceed without edit authority.
+            else:
+                ctx._original_profile_read = True
+        elif method == "group.join_by_link":
+            from .group_join import decode_profile_request, max_invite_link
+            if max_invite_link(params.get("link")):
+                try:
+                    decode_profile_request(text)
+                    ctx.max_join_exact = True
+                except (DecodeError, ValueError, RecursionError):
+                    # Preserve broad legacy routing; the reviewed MAX handler
+                    # consumes any old credential but refuses this publication.
+                    pass
         task = asyncio.ensure_future(self._serve(ctx), )
         self._inflight[rid] = (task, ctx)
 
@@ -462,6 +493,8 @@ class Connection:
         try:
             try:
                 await self._respond(response_id, result, error)
+                if error is None and ctx.original_profile_read and not self.closed:
+                    ctx._profile_read_published = True
             except ValueError as e:  # result too large for one frame
                 await self._respond(response_id, error=Internal(str(e)))
         finally:

@@ -151,7 +151,7 @@ class Harness(CreationHarness):
         h.waiters[7] = asyncio.Event()
         await h.conn._dispatch(encode_frame({"jsonrpc": "2.0", "id": 7, "method": "initialize", "params": to_wire(h.plugin.init_params)}))
         initialized = await h.wait(7)
-        assert initialized["result"]["api_version"] == "1.16.0"
+        assert initialized["result"]["api_version"] == "1.17.0"
         assert initialized["result"]["capabilities"]["chat.clear"] == {"revoke": False, "review_profile": 1}
         assert clear.supported(h.plugin) and wire.pinned()
         h.review_tuple = None

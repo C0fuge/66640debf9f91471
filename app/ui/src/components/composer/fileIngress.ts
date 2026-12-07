@@ -33,7 +33,7 @@ export function isFileStage(v: unknown): v is FileStage {
   if (!(v.bytes === null || bytes(v.bytes) && BigInt(v.bytes) > 0n && BigInt(v.bytes) <= 2147483648n)
     || !(v.copiedBytes === null || bytes(v.copiedBytes))
     || v.bytes !== null && v.copiedBytes !== null && BigInt(v.copiedBytes as string) > BigInt(v.bytes as string)
-    || !(v.format === null || typeof v.format === "string" && ["jpeg", "png", "other"].includes(v.format))
+    || !(v.format === null || typeof v.format === "string" && ["jpeg", "png", "mp4", "other"].includes(v.format))
     || !(v.outboxId === null || hex(v.outboxId)) || ![null, "present", "missing", "unchecked"].includes(v.outboxRow as string | null)) return false;
   if (["ready", "verifying", "enqueuing", "enqueued", "admissionUnknown"].includes(String(v.state))
     && (v.name === null || v.bytes === null || v.format === null)) return false;

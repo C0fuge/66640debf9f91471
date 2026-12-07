@@ -46,18 +46,40 @@ host; pytest execution belongs to CI. No real-server behavior has been verified.
 | Delete | Fresh chat-scoped message preflight, one delete request, exact chat/ID acknowledgment, then scoped `messages.deleted` and `{}` success. `revoke=false` supports incoming messages; `revoke=true` requires outgoing sender identity | At most 100 input IDs, duplicates normalized; regular `USER` messages only. Comments, scheduled/service messages, admin deletion of others' messages and automatic replay are unsupported. Server permissions still apply |
 | Edit | Fresh single-message and single-chat preflight; literal plain text; one request with unchanged attachments omitted; required exact returned edited message | Saved Messages and explicitly writable ordinary member groups only. Observed per-run server timeout, strict message age and no-edit flags are required; no media/formatting/links, channels, other DMs, scheduled/comments/service messages or replay |
 | Profiles | Fresh single-user `CONTACT_INFO` read for `profile.get` and `contacts.info`; exact current owner/runtime and original `ONEME` names | No cached login/custom-name fallback, avatar path, inferred username/status/birthday, or photo/username mutation |
-| File delivery | Send one JPEG/PNG photo, MP4 video or document with an optional literal caption and same-chat reply. Download a single photo/video/voice/document into the account cache; read fresh user/chat avatars and the latest profile photo | The application picker classifies JPEG/PNG as photos and other files as documents. The explicit `video` protocol kind sends MP4 as video. Albums, voice/video-note uploads, unsafe files and external/HLS-only playback remain unavailable |
-| Message actions | One native forward with attribution, standard emoji reactions, scoped pin/unpin and ordinary polls | The app supports reactions, pin/unpin and poll voting/closing. Pin lists return one bounded page and claim completion only at a stable observed count. Poll quizzes and batch forwarding remain unavailable |
-| Group operations | Exact chat reads, account-scoped member pagination, title/about and supported permission flags, ordinary create/join/leave and private invite link reads/rotation | The App consumes group metadata/permission edits and member lists. Its reviewed create/join/leave and invite-link flows require separate native evidence contracts |
-| Manual folders | Read native custom folder order; create, rename, delete, and change explicit chat membership through the App folder manager | Dynamic folder composition and native built-in folders have platform-specific behavior; the manual editor leaves them unchanged |
+| File delivery | Send one JPEG/PNG photo, supported MP4 video or document from the application picker with an optional literal caption. The native seam also accepts same-chat replies for these attachments. Download a single photo/video/voice/document into the account cache; read fresh user/chat avatars and the latest profile photo | Albums, voice/video-note uploads, unsafe files and external/HLS-only playback remain unavailable |
+| Message actions | One native forward with attribution, standard emoji reactions, scoped pin/unpin and ordinary polls | The app supports one reviewed forward within the original account, reactions, pin/unpin, anonymous single-choice poll creation, voting and closing. Pin lists return one bounded page and claim completion only at a stable observed count. Poll quizzes and batch forwarding remain unavailable |
+| Group operations | Exact chat reads, account-scoped member pagination, title/about and supported permission flags, ordinary create/join/leave and private invite link reads/rotation | The App supports metadata/permission edits, member lists, reviewed invite link use/rotation, reviewed private-link join, and reviewed non-destructive leave. Reviewed create still requires a MAX preview and completion contract |
+| Folders | Read native custom folder order, show observed dynamic membership, edit ordinary MAX rules, and manage manual folders through the App | Dynamic membership uses cached evidence. Organization filters and native built-ins remain unsupported |
 | Chat notifications | Review the observed group/channel notification setting and apply timed mute or explicit unmute through the chat settings panel | Requires the exact server setting in this run. Other chat flags and chats without a reported setting remain unavailable |
-| Account operations | Fresh phone lookup, contact membership and custom names, original profile text, observed privacy settings and scoped read receipts | Profile writes, privacy and read receipts are exposed through the frozen protocol. The existing App profile editor requires an additional reviewed-write contract |
+| Account operations | Fresh phone lookup, contact membership and custom names, reviewed original profile name and bio, observed privacy settings and scoped read receipts | Reviewed profile editing requires API 1.17 and a complete native own-account observation. Username and profile photo edits remain unavailable |
 | Recent history | Request a newest page, validate its raw bounded envelope, deduplicate IDs and sort by timestamp/numeric ID descending; bounded limit 1–200 and four actual native tasks per Runtime, with configured caller timeout | Continuation is unsupported; even short/empty pages cannot falsely close history. Caller cancellation/timeout and stop cancel native work; a cancellation-ignoring task retains admission until it actually finishes |
 
 See `MaxPlugin.capabilities` for the declared contracts and parameter bounds.
 `chat.sync`, `contacts.list`, `history.fill_gap`, `history.jump_to_date` and
-shared-media search remain absent. Account ghost mode and unsupported request
-parameters are rejected explicitly.
+shared-media search remain absent. The global ghost preference still allows MAX
+accounts to connect. Core suppresses outgoing read receipts and typing. MAX
+controls its reported online status.
+
+## Reviewed leave
+
+On API 1.17 or newer, MAX declares the distinct `chat.leave` review profile 2
+for ordinary groups and broadcast channels. `chats.get` takes a fresh native
+membership observation and issues a single-use token under `ext.max.chat_leave`
+for the original connected account, chat and read ID. The next account operation
+invalidates the review. Before sending `CHAT_LEAVE`, the plugin reads the same
+chat again and checks the account's role, membership, title and leave rights.
+It confirms departure only after the native response and another same-chat read
+report `LEFT` or `REMOVED` with that account absent. Owners and unsupported chat
+kinds receive no review. If the result after dispatch is uncertain, the request
+is not replayed. Contact Hub keeps local history and files.
+
+API 1.17 also supports reviewed MAX invitation links in the form
+`https://max.ru/join/<token>`. MAX reads the target with `LINK_INFO` and checks
+the same native chat again before sending a single `CHAT_JOIN`. An acknowledged
+approval request stays in the activity panel without opening a chat or recording
+membership. If MAX acknowledges direct membership, Contact Hub reads the same
+chat and confirms the acting account is a member before inserting and opening
+the new local chat. An independently discovered chat stays independently owned.
 
 `request_timeout` is a validated integer (5–60 seconds). Optional `proxy` is typed
 and marked `x-secret`; no credentials are accepted through environment discovery.
@@ -194,6 +216,10 @@ history mutation. Repeated calls and restarts fail in the same way. A cursor fro
 another account/chat produces `INVALID_PARAMS`. No cache grows with requests.
 This is intentionally partial required-method coverage, not pagination support.
 
+The saved-message search in a conversation can find and open the newest cached
+matches through a chosen local date. It reads the account and chat cache and
+leaves native history gaps open.
+
 Future timestamp/ID pagination must first prove the server boundary semantics and
 count cap, preserve overlaps, and fail while keeping the gap open when same-ms
 saturation cannot progress. It must never turn an ambiguous/repeated page into
@@ -296,8 +322,13 @@ native continuation marker, scoped to the adapter run and observed query.
 This native marker is a separate mechanism from timestamp-only message history.
 
 First-party commands 16 and 22 return profile and privacy fields, respectively.
-A profile text change preserves the fresh original name for omitted name fields
-and verifies the returned original profile. Privacy reads use actual LOGIN/config
+A reviewed profile edit uses a fresh `CONTACT_INFO` response for the connected
+account. The native response must explicitly supply the optional last name and
+bio, including an explicit empty or null value. A single-use review expires
+after 60 seconds. Command 16 runs only after a fresh read matches the original
+revision and fields. Its response must confirm the same account and the exact
+reviewed profile fields. A lost or contradictory response produces an unknown
+outcome. Privacy reads use actual LOGIN/config
 observations. Only exact enum-backed rules which were present are returned, and a
 lost setting write invalidates the previously observed value. MAX has not yet
 established stable device session IDs for the frozen sessions contract.
@@ -330,12 +361,18 @@ identify a whole pin list when the reported count equals its unique rows.
 Pin continuation remains explicit and unsupported when those conditions fail.
 
 
-## Manual folders
+## Folders
 
 The first-party client reads folder order with 272 and resolves any missing
 folder records with 273. Every referenced custom row is accounted for. The
-app shows the names of dynamic MAX folders and reports unsupported membership
-for them instead of representing them as empty. Native built-in folders are
+[pinned Web client](https://web.max.ru/_app/immutable/chunks/D0OzoqHp.js),
+SHA-256 `3d300974d8508a3674a5f56e4be618249fb4dea8661044398fbc96f91b32a181`,
+gives explicit inclusions and favorites precedence, combines chat categories
+with OR, and combines state conditions with AND. The saved chat picker uses
+those predicates for ordinary dynamic definitions and counts unobserved evidence
+as unknown. Zero unread count without an observed mark does not confirm read
+state, and a missing mute value stays unknown. Organization subjects, widgets,
+and special folder options remain unsupported. Native built-in folders are
 outside the custom folder manager. App create, rename, membership changes and
 delete use the original account proof with the normal folder lane. The native
 connector checks a fresh editable manual definition and preserves observed
@@ -343,6 +380,14 @@ fields in command 274. The exact returned definition must agree before
 success. Deletion (276) requires the returned folder order to match the fresh
 original order with that exact folder removed. Mutations are serialized per
 account. MAX has not established a cross-device conditional-write marker.
+
+The MAX rule editor exposes the contact, non-contact, group, channel and bot
+categories and the [sound and unread filters](https://help.max.ru/help/folders/nastroiki_papok/kak_nastroit_philtry_dlya_papki_s_chatami).
+Review uses an exact native-definition fingerprint from the fresh account read.
+It is retained by App and compared against a new native read before one 274
+write. The update preserves explicit chat and favorite order, title and emoji.
+The full returned definition must confirm the new rules and the preserved
+fields. Lost or conflicting acknowledgments remain unknown and nonretriable.
 
 
 Chat mute uses the native notification setting `dontDisturbUntil` from LOGIN,

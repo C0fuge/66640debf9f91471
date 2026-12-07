@@ -4,6 +4,7 @@ import os
 import sys
 
 MODE = os.environ.get("CH_TEST_LEAVE_MODE", "valid")
+MAX_PROFILE = MODE.startswith("max-")
 LOG = os.environ["CH_TEST_LEAVE_LOG"]
 held = {}
 CHAT = "-42"
@@ -33,7 +34,8 @@ def result(rid, method, params):
         metadata["read_id"] = rid + 1
     elif MODE == "bad_kind":
         metadata["kind"] = "dm"
-    value = {"conversation": {"id": CHAT, "kind": "group", "title": "Synthetic group", "is_forum": False, "ext": {"telegram": {"chat_leave": metadata, "unrelated": "preserved"}}}}
+    namespace = "max" if MAX_PROFILE and MODE != "max-foreign" else "telegram"
+    value = {"conversation": {"id": CHAT, "kind": "group", "title": "Synthetic group", "is_forum": False, "ext": {namespace: {"chat_leave": metadata, "unrelated": "preserved"}}}}
     if MODE == "wrong_chat":
         value["conversation"]["id"] = "-43"
     elif MODE == "missing_metadata":
@@ -95,9 +97,13 @@ for line in sys.stdin:
         emit(response(rid, {}))
     elif method == "initialize":
         caps = {"chat.get": True, "chat.leave": {"review_profile": 1, "delete": False, "kinds": ["basicGroup", "supergroup", "broadcast"]}, "group.join_by_link": True, "group.join_by_link.preview": True}
+        version = "1.12.0" if MODE == "old" else "1.13.0"
+        if MAX_PROFILE:
+            caps["chat.leave"] = {"review_profile": 2, "delete": False, "kinds": ["basicGroup", "broadcast"]}
+            version = "1.17.0"
         if MODE == "truthy":
             caps["chat.leave"] = True
-        emit(response(rid, {"api_version": "1.12.0" if MODE == "old" else "1.13.0", "capabilities": caps}))
+        emit(response(rid, {"api_version": version, "capabilities": caps}))
     elif method == "account.start":
         emit(response(rid, {}))
         emit(json.dumps({"jsonrpc": "2.0", "method": "status", "params": {"account_id": "owner", "state": "connected", "me": {"id": "1", "display_name": "Synthetic self"}}}))

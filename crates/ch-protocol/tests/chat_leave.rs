@@ -64,11 +64,28 @@ fn frozen_delete_and_empty_policy_stays_separate_from_reviewed_contract() {
 }
 #[test]
 fn exact_capability_original_version_and_inventory_are_additive_only() {
-    assert_eq!(API_VERSION,"1.16.0");assert_eq!(METHODS.len(),133);
+    assert_eq!(API_VERSION,"1.17.0");assert_eq!(METHODS.len(),133);
     let mut caps=Capabilities::new();caps.enable("chat.get");caps.enable_with("chat.leave",&json!({"review_profile":1,"delete":false,"kinds":KINDS}));
     let methods=["chats.get","chats.leave"];
     assert!(declarations_supported("1.13.0","1.13.0",&caps,&methods));
     for old in ["1.12.0","2.13.0","bad"] {assert!(!declarations_supported(old,"1.13.0",&caps,&methods));}
     assert!(!declarations_supported("1.13.0","1.13.0",&caps,&["chats.get"]));
     caps.0.insert("chat.leave".into(),Flag::Bool(true));assert!(!declarations_supported("1.13.0","1.13.0",&caps,&methods));
+}
+#[test]
+fn max_profile_requires_its_version_namespace_and_supported_kind() {
+    let mut caps=Capabilities::new();
+    caps.enable("chat.get");
+    caps.enable_with("chat.leave",&json!({"review_profile":2,"delete":false,"kinds":MAX_KINDS}));
+    let methods=["chats.get","chats.leave"];
+    assert!(declarations_supported_for("1.17.0","1.17.0",&caps,&methods,"max"));
+    assert!(!declarations_supported_for("1.17.0","1.16.0",&caps,&methods,"max"));
+    assert!(!declarations_supported_for("1.17.0","1.17.0",&caps,&methods,"telegram"));
+    let mut c=conversation(meta(true));
+    c["ext"]=json!({"max":{"chat_leave":meta(true)}});
+    let response=|c| json!({"jsonrpc":"2.0","id":41,"result":{"conversation":c}}).to_string();
+    assert!(decode_read_response_metadata_for(&response(c.clone()),41,"max").unwrap().unwrap().can_leave);
+    assert!(decode_read_response_metadata_for(&response(c.clone()),41,"telegram").is_err());
+    c["ext"]["max"]["chat_leave"]["kind"]=json!("supergroup");
+    assert!(decode_read_response_metadata_for(&response(c),41,"max").is_err());
 }

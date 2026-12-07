@@ -1,5 +1,6 @@
 //! Fresh original-owned manual-folder authority. Cached picker contexts never authorize writes.
 use super::*;
+use crate::wire::MaxFolderRules;
 use ch_core::host::{AccountPhase,PluginState};
 use ch_protocol::{dto::{Contact,Folder,FolderKind,FolderMatching},events::AccountState,common::Empty,methods::{FoldersListResult,FoldersCreateResult}};
 use std::{collections::BTreeMap,sync::atomic::{AtomicBool,Ordering},time::{Duration,Instant}};
@@ -72,9 +73,9 @@ pub(super) fn admit_refresh(service:&Service,account:&str)->Result<Arc<Guard>> {
     let scope=lock(&service.folder_management).enter(account)?;Ok(Arc::new(Guard {controls:service.folder_management.clone(),account:account.into(),scope}))
 }
 #[derive(Clone)]
-pub(crate) enum Mutation {Create {title:String,choices:Vec<String>},Rename {folder:String,title:String},Delete {folder:String},Set {folder:String,add:Vec<String>,remove:Vec<String>}}
+pub(crate) enum Mutation {Create {title:String,choices:Vec<String>},Rename {folder:String,title:String},Delete {folder:String},Set {folder:String,add:Vec<String>,remove:Vec<String>},Rules {folder:String,rules:MaxFolderRules}}
 impl Mutation {
-    fn method(&self)->&'static str {match self {Self::Create {..}=>"folders.create",Self::Rename {..}=>"folders.rename",Self::Delete {..}=>"folders.delete",Self::Set {..}=>"folders.set_chats"}}
+    fn method(&self)->&'static str {match self {Self::Create {..}=>"folders.create",Self::Rename {..}=>"folders.rename",Self::Delete {..}=>"folders.delete",Self::Set {..}=>"folders.set_chats",Self::Rules {..}=>"folders.set_rules"}}
     fn params(&self,proof:&Proof)->Result<Value> {
         let account=&proof.original.flight.account;
         let resolve=|ids:&[String]|->Result<Vec<String>> {
@@ -82,6 +83,14 @@ impl Mutation {
             ids.iter().map(|id| {if !seen.insert(id) {return Err(Failure::Invalid);}proof.choices.get(id).map(|row|row.chat_id.clone()).ok_or(Failure::Conflict)}).collect()
         };
         if let Self::Create {title:new,choices}=self {if !title(new)||choices.is_empty() {return Err(Failure::Invalid);}return Ok(json!({"account_id":account,"title":new,"chat_ids":resolve(choices)?}));}
+        if let Self::Rules {folder,rules}=self {
+            if !rules.valid() {return Err(Failure::Invalid);}
+            let original=proof.definitions.iter().find(|f|&f.id==folder)
+                .and_then(|f|max_rule_review(f,&proof.original.flight)).ok_or(Failure::Conflict)?;
+            if original.rules==*rules {return Err(Failure::Conflict);}
+            return Ok(json!({"account_id":account,"folder_id":folder,"x-max-folder-proof":original.proof,
+                "rules":{"include_kinds":rules.include_kinds,"exclude_muted":rules.exclude_muted,"exclude_read":rules.exclude_read}}));
+        }
         let folder=match self {Self::Rename {folder,..}|Self::Delete {folder}|Self::Set {folder,..}=>folder,_=>unreachable!()};
         let target=proof.definitions.iter().find(|f|&f.id==folder&&manual(f,&proof.original.flight.plugin)).ok_or(Failure::Conflict)?;
         match self {
@@ -103,6 +112,22 @@ impl Mutation {
         }
     }
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MaxRuleReview {proof:String,rules:MaxFolderRules}
+
+fn max_rule_review(f:&Folder,flight:&Flight)->Option<MaxRuleReview> {
+    if flight.plugin!="max"||!flight.caps.has("folders.rules")||f.kind!=FolderKind::Custom
+        ||f.matching!=FolderMatching::Generic||f.chat_ids.is_none() {
+        return None;
+    }
+    let evidence=f.ext.as_ref()?.get("max")?;
+    if evidence.get("membership_supported")?.as_bool()!=Some(true) {return None;}
+    let review:MaxRuleReview=serde_json::from_value(evidence.get("rules_review")?.clone()).ok()?;
+    (review.rules.valid()&&review.proof.len()==64&&review.proof.bytes().all(|byte| matches!(byte,b'0'..=b'9'|b'a'..=b'f'))).then_some(review)
+}
+
 fn manual(f:&Folder,plugin:&str)->bool {
     let source=if plugin=="max" {
         f.matching==FolderMatching::Generic && is_valid_id(&f.id)
@@ -212,6 +237,8 @@ impl Service {
                     let roster=roster(&observed.folder).map_err(|_|Failure::OutcomeUnknown)?;
                     if !manual(&observed.folder,&original.flight.plugin)||observed.folder.title!=*new||proof.definitions.iter().any(|f|f.id==observed.folder.id)
                         ||roster.iter().any(|(_,pin,excluded)|*pin||*excluded)||roster.into_iter().map(|(id,_,_)|id).collect::<BTreeSet<_>>()!=requested {return Err(Failure::OutcomeUnknown);}
+                }else if matches!(mutation,Mutation::Rules {..}) {
+                    if raw!=json!({}) {return Err(Failure::OutcomeUnknown);}
                 }else{let _:Empty=serde_json::from_value(raw).map_err(|_|Failure::OutcomeUnknown)?;}
                 job.check(self,original,true).map_err(|_|Failure::OutcomeUnknown)?;Ok(Value::Null)
             },
@@ -241,6 +268,10 @@ fn project(db:&Db,original:Original,definitions:Vec<Folder>,query:&str,deadline:
         let id=opaque()?;rows.push(json!({"choiceId":id,"title":row.title,"kind":row.kind}));if choices.insert(id,row).is_some() {return Err(Failure::Unavailable);}
     }
     let mut value=json!({"accountId":account,"query":query,"context":"0".repeat(32),"canCreate":manage,"manualFolders":folders,"choices":[],"choicesTruncated":truncated});
+    if original.flight.plugin=="max"&&original.flight.caps.has("folders.rules") {
+        value["maxRuleFolders"]=json!(definitions.iter().filter_map(|folder|max_rule_review(folder,&original.flight)
+            .map(|review|json!({"folderId":folder.id,"title":folder.title,"rules":review.rules}))).collect::<Vec<_>>());
+    }
     bounded(&value)?;
     // Only the choices may be prefixed for the response bound. The complete member roster is never truncated.
     let mut projected=Vec::new();let mut bytes=serde_json::to_vec(&value).map_err(|_|Failure::Internal)?.len();

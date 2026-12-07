@@ -5,8 +5,9 @@ import { chatSettingsWork } from "./chatSettingsWork";
 import { groupActionLedger,type GroupActionReceipt } from "./groups/groupActionLedger";
 import { failureText,threadId } from "./thread/shared";
 export function chatLeaveAccess(client:CoreClient,account:AccountSummary,plugin:PluginSummary,row:ChatSummary){
- const api=plugin.negotiatedApi,cap=plugin.capabilities?.["chat.leave"],kinds=["basicGroup","supergroup","broadcast"];
- const read=leaveThread(row.thread)&&["group","channel","basicGroup","supergroup","broadcast"].includes(row.kind)&&row.isForum!==true&&account.accountId===row.thread.accountId&&account.enabled&&account.phase==="running"&&account.state==="connected"&&!account.reconnecting&&plugin.pluginId===account.pluginId&&plugin.phase==="running"&&api?.major===1&&Number.isSafeInteger(api.minor)&&api.minor>=13&&plugin.capabilities?.["chat.get"]===true&&closed(cap,["review_profile","delete","kinds"])&&cap.review_profile===1&&cap.delete===false&&Array.isArray(cap.kinds)&&cap.kinds.length===3&&cap.kinds.every((value,index)=>value===kinds[index])&&[client.reviewChatLeave,client.discardChatLeave,client.leaveChat,client.chatLeaveStatus].every(method=>typeof method==="function");
+ const api=plugin.negotiatedApi,cap=plugin.capabilities?.["chat.leave"],max=plugin.pluginId==="max";
+ const kinds=max?["basicGroup","broadcast"]:["basicGroup","supergroup","broadcast"];
+ const read=leaveThread(row.thread)&&["group","channel",...kinds].includes(row.kind)&&row.isForum!==true&&account.accountId===row.thread.accountId&&account.enabled&&account.phase==="running"&&account.state==="connected"&&!account.reconnecting&&plugin.pluginId===account.pluginId&&plugin.phase==="running"&&api?.major===1&&Number.isSafeInteger(api.minor)&&api.minor>=(max?17:13)&&plugin.capabilities?.["chat.get"]===true&&closed(cap,["review_profile","delete","kinds"])&&cap.review_profile===(max?2:1)&&cap.delete===false&&Array.isArray(cap.kinds)&&cap.kinds.length===kinds.length&&cap.kinds.every((value,index)=>value===kinds[index])&&[client.reviewChatLeave,client.discardChatLeave,client.leaveChat,client.chatLeaveStatus].every(method=>typeof method==="function");
  return {read,scope:JSON.stringify([account,plugin.pluginId,plugin.phase,api,plugin.capabilities,row.kind,row.isForum])};
 }
 export type LeaveAccess=ReturnType<typeof chatLeaveAccess>;

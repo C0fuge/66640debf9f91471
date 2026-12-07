@@ -10,13 +10,16 @@ fn config(root:&Path)->CoreConfig {
     for key in ["CH_DATA_DIR","HOME","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_STATE_HOME","XDG_CACHE_HOME","XDG_RUNTIME_DIR"] {let path=root.join(key);std::fs::create_dir_all(&path).unwrap();config.host.env.insert(key.into(),path.to_string_lossy().into_owned());}config
 }
 async fn fixture(mode:&str,online:bool)->(PathBuf,Arc<App>) {
-    let temp=tempfile::tempdir().unwrap();let root=temp.path().to_owned();let plugin=root.join("plugins/folder_fixture");std::fs::create_dir_all(&plugin).unwrap();
+    fixture_for(mode,online,"folder_fixture").await
+}
+async fn fixture_for(mode:&str,online:bool,plugin_id:&str)->(PathBuf,Arc<App>) {
+    let temp=tempfile::tempdir().unwrap();let root=temp.path().to_owned();let plugin=root.join("plugins").join(plugin_id);std::fs::create_dir_all(&plugin).unwrap();
     let script=Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/folder_cache_plugin.py");
-    std::fs::write(plugin.join("plugin.json"),json!({"id":"folder_fixture","name":"Synthetic folders","version":"0.0.0","api_version":"1.3.0","entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
+    std::fs::write(plugin.join("plugin.json"),json!({"id":plugin_id,"name":"Synthetic folders","version":"0.0.0","api_version":"1.3.0","entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
     let app=Arc::new(App::open(config(&root),Some(temp)).await.unwrap());app.core.accounts().set_spec_defaults(SpecDefaults {ghost:true,..Default::default()});let mut status=app.core.subscribe();
-    let account=NewAccount::new("folder_fixture").id("owner");app.core.accounts().add(if online {account}else{account.no_start()}).await.unwrap();
-    if online {step("actual committed startup",async {loop {if let ch_core::runtime::CoreChange::Ingested {plugin_id,applied}=status.recv().await.unwrap()
-        &&plugin_id=="folder_fixture"&&applied.account_id=="owner"&&applied.event=="status"&&applied.changes.iter().any(|change|matches!(change,ch_core::ingest::Change::AccountStatus {state,me,..} if state=="connected"&&me.as_deref()==if mode=="unknown-self" {None}else{Some("self")})) {break;}}}).await;}
+    let account=NewAccount::new(plugin_id).id("owner");app.core.accounts().add(if online {account}else{account.no_start()}).await.unwrap();
+    if online {step("actual committed startup",async {loop {if let ch_core::runtime::CoreChange::Ingested {plugin_id:startup_plugin,applied}=status.recv().await.unwrap()
+        &&startup_plugin==plugin_id&&applied.account_id=="owner"&&applied.event=="status"&&applied.changes.iter().any(|change|matches!(change,ch_core::ingest::Change::AccountStatus {state,me,..} if state=="connected"&&me.as_deref()==if mode=="unknown-self" {None}else{Some("self")})) {break;}}}).await;}
     app.core.ingest().with_ingest(|ing|->ch_db::Result<()> {let tx=ing.db().transaction()?;
         for (id,archived) in [("include",true),("pin",true),("exclude",false),("unknown",false),("local",false)] {
             ch_db::insert_conversation(&tx,&ConversationRow {account_id:"owner".into(),chat_id:id.into(),kind:"dm".into(),title:Some(format!("Literal <{id}>")),archived,muted:Some(true),unread_count:0,last_message_preview:Some("Literal preview needle".into()),last_message_at:Some(if id=="include" {50}else{1}),..Default::default()})?;
@@ -83,6 +86,47 @@ async fn generic_union_excludes_and_pins_keep_legacy_meaning_while_dynamic_or_fo
         let view=list(&app).await;assert_eq!(chats(&app,"foreign",&view["value"]["context"],"").await["error"]["code"],"unsupported");
     }
     seed(&app,json!([{"id":"dynamic","title":"Unsupported","rules":{"exclude_read":true}}])).await;let view=list(&app).await;assert_eq!(chats(&app,"dynamic",&view["value"]["context"],"").await["error"]["code"],"unsupported");app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn max_native_folder_uses_explicit_precedence_and_partial_category_and_state_evidence() {
+    let (_root,app)=fixture_for("good",false,"max").await;
+    app.core.ingest().with_ingest(|ing| -> ch_db::Result<()> {
+        let tx=ing.db().transaction()?;
+        for (chat,kind,unread,marked,muted) in [
+            ("-10","group",2,None,Some(false)),
+            ("-11","channel",3,None,Some(true)),
+            ("-12","channel",0,Some(true),None),
+            ("-13","group",0,None,Some(false)),
+            ("-14","group",0,Some(false),Some(true)),
+            ("15","dm",0,Some(false),Some(true)),
+            ("16","dm",5,None,Some(false)),
+        ] {
+            ch_db::insert_conversation(&tx,&ConversationRow {
+                account_id:"owner".into(),chat_id:chat.into(),kind:kind.into(),unread_count:unread,
+                marked_unread:marked,muted,..Default::default()
+            })?;
+        }
+        tx.commit()?;Ok(())
+    }).await.unwrap().unwrap();
+    let definition=json!({"id":"dynamic","title":"Unread groups and channels","chat_ids":["-14"],
+        "rules":{"pinned_chat_ids":["15"]},"ext":{"max":{"manual":false,"membership_supported":true,"filters":[0,2,3,11]}}});
+    app.core.ingest().with_ingest(|ing| {
+        let event=Event::from_params("folders.synced",json!({"account_id":"owner","folders":[definition]})).unwrap().unwrap();
+        ing.apply("max",event).unwrap();
+        ch_db::set_folder_chat(ing.db().conn(),"owner","dynamic","owner","16",true).unwrap();
+    }).await.unwrap();
+    let view=list(&app).await;
+    let result=chats(&app,"dynamic",&view["value"]["context"],"").await;
+    assert_eq!(result["ok"],true,"{result}");
+    assert_eq!(result["value"]["stats"],json!({"known":"3","unknown":"2","missingExplicit":"0"}));
+    let items=result["value"]["items"].as_array().unwrap();
+    assert_eq!(items[0]["chat"]["thread"]["chatId"],"15");
+    assert_eq!(items[0]["folderPinned"],true);
+    let others=items[1..].iter().map(|row|row["chat"]["thread"]["chatId"].as_str().unwrap()).collect::<BTreeSet<_>>();
+    assert_eq!(others,BTreeSet::from(["-10","-14"]));
+    assert_eq!(calls(&app),0);
+    app.shutdown().await;
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn contradictory_known_telegram_default_never_routes_inbox_but_legacy_generic_zero_is_valid() {

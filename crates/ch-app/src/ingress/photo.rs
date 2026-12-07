@@ -284,6 +284,7 @@ impl Service {
             name,
             size,
             limit: 1_048_576,
+            mp4_video: false,
         };
         let s = self.clone();
         let o = original.clone();

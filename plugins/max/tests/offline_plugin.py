@@ -68,6 +68,80 @@ class OfflineClient:
     async def wait_closed(self):
         await self.closed.wait()
 
+    def leave_adapter(self):
+        from max_plugin.adapter import PyMaxAdapter
+        from max_plugin.settings import Settings
+
+        if not hasattr(self, "_leave_adapter"):
+            native = PyMaxAdapter(self.account, self.store, Settings(30, None), self.event)
+            native.client = SimpleNamespace(_app=SimpleNamespace(invoke=self.invoke_leave))
+            native.me = self.me
+            native._profile_active = True
+            self._leave_adapter = native
+        return self._leave_adapter
+
+    async def invoke_leave(self, opcode, payload):
+        from pymax.protocol import Opcode
+
+        if self.scenario.startswith("join-"):
+            return self.invoke_join(opcode, payload)
+        row = {"id": -10, "type": "CHAT", "status": "ACTIVE", "owner": 2,
+               "participants": {"1": 0, "2": 0}, "title": "Reviewed MAX group", "restrictions": 0}
+        if opcode == Opcode.CHAT_INFO:
+            assert payload == {"chatIds": [-10]}
+            count = self.store.identity.get("leave_reads", 0) + 1
+            self.store.identity["leave_reads"] = count
+            if self.scenario == "leave-changed" and count >= 2:
+                row["title"] = "Changed MAX group"
+            if self.store.identity.get("leave_writes") and self.scenario != "leave-unconfirmed":
+                row.update(status="LEFT", participants={"2": 0})
+            self.store.save_identity()
+            return SimpleNamespace(payload={"chats": [row]})
+        assert opcode == Opcode.CHAT_LEAVE and payload == {"chatId": -10}
+        self.store.identity["leave_writes"] = self.store.identity.get("leave_writes", 0) + 1
+        self.store.save_identity()
+        return SimpleNamespace(payload={})
+
+    def invoke_join(self, opcode, payload):
+        from pymax.protocol import Opcode
+
+        joined = bool(self.store.identity.get("join_writes")) and self.scenario == "join-active"
+        row = {"id": -10, "type": "CHANNEL", "status": "ACTIVE", "owner": 2,
+               "participants": {"1": 0, "2": 0} if joined else {"2": 0},
+               "title": "Reviewed MAX channel", "description": "Observed preview text", "restrictions": 0}
+        if opcode == Opcode.CHAT_INFO:
+            assert payload == {"chatIds": [-10]}
+            return SimpleNamespace(payload={"chats": [row]})
+        assert payload == {"link": "join/Synthetic"}
+        if opcode == Opcode.LINK_INFO:
+            count = self.store.identity.get("join_reads", 0) + 1
+            self.store.identity["join_reads"] = count
+            if self.scenario == "join-changed" and count >= 2:
+                row["title"] = "Changed MAX channel"
+        else:
+            assert opcode == Opcode.CHAT_JOIN
+            self.store.identity["join_writes"] = self.store.identity.get("join_writes", 0) + 1
+            if self.scenario == "join-active":
+                row["participants"]["1"] = 0
+            elif self.scenario == "join-pending":
+                row["joinRequestTime"] = 1767225600000
+            else:
+                row["id"] = -11
+        self.store.save_identity()
+        return SimpleNamespace(payload={"chat": row})
+
+    async def preview_group_join(self, link):
+        return await self.leave_adapter().preview_group_join(link)
+
+    async def join_group(self, link, dispatch, *, reviewed=None):
+        return await self.leave_adapter().join_group(link, dispatch, reviewed=reviewed)
+
+    async def get_chat(self, chat_id, *, review_leave=False):
+        return await self.leave_adapter().get_chat(chat_id, review_leave=review_leave)
+
+    async def leave_group(self, chat_id, dispatch, *, reviewed=None):
+        return await self.leave_adapter().leave_group(chat_id, dispatch, reviewed=reviewed)
+
     async def close(self):
         self.store.identity["close_count"] = self.store.identity.get("close_count", 0) + 1
         self.store.save_identity()

@@ -141,7 +141,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
       </div>
       {showFolderStatus&&<div className="folder-cache-controls">
         {showRules&&<button type="button" aria-haspopup="dialog" disabled={!canEditRules} onClick={event=>{rulesOpener.current=event.currentTarget;setMenu(null);setRulesOpen(true);}}>{t("Edit Telegram folder rules")}</button>}
-        {canManage&&<button type="button" aria-haspopup="dialog" onClick={event=>{manualOpener.current=event.currentTarget;setMenu(null);setManualOpen(true);}}>{t("Manage manual folders")}</button>}
+        {canManage&&<button type="button" aria-haspopup="dialog" onClick={event=>{manualOpener.current=event.currentTarget;setMenu(null);setManualOpen(true);}}>{t(account?.pluginId==="max"?"Manage MAX folders":"Manage manual folders")}</button>}
         <span>{t(!folders.state.cacheStale&&folders.state.cache?.status==="refreshed"?"Refreshed folder definitions":"Cached folder definitions")}</span>
         <button type="button" disabled={!folders.watching?.watching||folders.state.cacheBusy||folders.state.refreshBusy} onClick={folders.reloadCached}>{t("Reload cached folders")}</button>
         {folders.canRefresh&&<button type="button" disabled={!folders.watching?.watching||folders.state.cacheStale||!folderContext(folders.state.cache?.context)||folders.state.cacheBusy||folders.state.refreshBusy}

@@ -32,7 +32,7 @@ async fn three_hundred_real_disposals_reclaim_exact_origins_and_births_but_prese
         let stage=format!("{n:032x}");
         let next=f.core.accounts().storage_binding_for("owner").await.unwrap();
         let manifest=publisher.copy(next,crate::managed_stage::CopyDescription {
-            stage_id:stage.clone(),scope:legacy.scope.clone(),created:1,name:"cycle.bin".into(),size:15,limit:1024,
+            stage_id:stage.clone(),scope:legacy.scope.clone(),created:1,name:"cycle.bin".into(),size:15,limit:1024,mp4_video:false,
         },memory_copy(b"synthetic bytes"),|_|Ok(())).await.unwrap();
         let path=f.core.host().config().upload_dir("owner").join(&stage).join("bytes");
         let inode=std::fs::metadata(&path).unwrap();

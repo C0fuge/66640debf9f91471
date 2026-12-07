@@ -93,7 +93,7 @@ def test_bot_forum_topics_use_exact_pinned_user_flag_and_reject_ordinary_dm_topi
         bot.bot_forum_view = False
         value.reset_mock()
         with pytest.raises(rpc.InvalidParams) as error:
-            await unread_reactions.read(SimpleNamespace(data={}), value, p)
+            await unread_reactions.read(SimpleNamespace(data={}, ghost=False), value, p)
         assert error.value.data["field"] == "topic_id"
         assert value.await_count == 1 and isinstance(value.await_args.args[0], functions.users.GetUsersRequest)
     asyncio.run(exercise())
@@ -129,18 +129,18 @@ def test_topic_preflight_rejects_foreign_minimal_nonforum_and_monoforum_without_
             else: entity.monoforum = True
             value.return_value = tl.messages.Chats([entity]); value.reset_mock()
             with pytest.raises(error):
-                await unread_reactions.read(SimpleNamespace(data={}), value, p)
+                await unread_reactions.read(SimpleNamespace(data={}, ghost=False), value, p)
             assert value.await_count == 1 and isinstance(value.await_args.args[0], functions.channels.GetChannelsRequest)
         value.reset_mock(); p.topic_id = "042"
         with pytest.raises(rpc.InvalidParams):
-            await unread_reactions.read(SimpleNamespace(data={}), value, p)
+            await unread_reactions.read(SimpleNamespace(data={}, ghost=False), value, p)
         value.assert_not_awaited(); value.get_input_entity.assert_not_awaited()
     asyncio.run(exercise())
 
 
 def test_read_continues_only_after_decreasing_positive_ack_and_never_resets_reactions():
     async def exercise():
-        account, value = SimpleNamespace(data={}), client()
+        account, value = SimpleNamespace(data={}, ghost=False), client()
         p = dto.ChatTopicParams(account_id="a", chat_id="17")
         offsets = [5, 2, 0]
         async def response(req):
@@ -168,7 +168,7 @@ def test_read_continues_only_after_decreasing_positive_ack_and_never_resets_reac
 
 def test_read_rejects_fake_ack_and_cancellation_releases_scope_lock_without_retry():
     async def exercise():
-        account, value = SimpleNamespace(data={}), client()
+        account, value = SimpleNamespace(data={}, ghost=False), client()
         p = dto.ChatTopicParams(account_id="a", chat_id="17")
         for result in [True, tl.UpdatesTooLong(), tl.messages.AffectedHistory(1, 1, -1)]:
             value.return_value = result
@@ -192,7 +192,7 @@ def test_read_rejects_fake_ack_and_cancellation_releases_scope_lock_without_retr
 def test_read_budget_is_128_total_rounds_and_zero_on_the_last_round_can_succeed():
     async def exercise():
         assert unread_reactions.MAX_READ_ROUNDS == 128
-        account, value = SimpleNamespace(data={}), client()
+        account, value = SimpleNamespace(data={}, ghost=False), client()
         p = dto.ChatTopicParams(account_id="a", chat_id="17")
         value.side_effect = [tl.messages.AffectedHistory(1, 1, n) for n in range(129, 1, -1)]
         with pytest.raises(rpc.NetworkError) as error:
@@ -209,7 +209,7 @@ def test_read_budget_is_128_total_rounds_and_zero_on_the_last_round_can_succeed(
 def test_real_plugin_handler_keeps_preflight_failures_distinct_and_postdispatch_unknown():
     async def exercise():
         value = client()
-        account = SimpleNamespace(state="connected", data={"client": value})
+        account = SimpleNamespace(state="connected", data={"client": value}, ghost=False)
         p = dto.ChatTopicParams(account_id="a", chat_id="17")
         value.return_value = True
         with pytest.raises(rpc.NetworkError) as error:

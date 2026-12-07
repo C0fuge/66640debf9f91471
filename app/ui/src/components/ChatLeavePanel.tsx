@@ -9,6 +9,7 @@ import "./chat-leave.css";
 export const leaveWarning="Leave this group or channel as this account. You may lose access to its Telegram history and new messages. Returning may require an invitation or approval. Contact Hub will keep its existing cached history and files. This does not delete the group or channel or other participants' messages. There is no automatic rejoin or undo here.";
 export function ChatLeavePanel({client,row,account,plugin,close}:{client:CoreClient;row:ChatSummary;account:AccountSummary;plugin:PluginSummary;close:()=>void}){
  const {t,renderNotice}=useLocale(),root=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null),cancelButton=useRef<HTMLButtonElement>(null),watching=useRef(false);
+ const max=plugin.pluginId==="max",platform=max?"MAX":"Telegram";
  const allowed=chatLeaveAccess(client,account,plugin,row),access=useRef(allowed);access.current=allowed;
  const session=useMemo(()=>chatLeaveSession(client,{...row.thread},()=>({...access.current,read:access.current.read&&watching.current})),[client,row.thread.accountId,row.thread.chatId,row.thread.topicId]);
  const [,render]=useState(0),[review,setReview]=useState<LeaveAction|null>(null),[ack,setAck]=useState(false),[watchFailed,setWatchFailed]=useState(false);
@@ -36,8 +37,8 @@ export function ChatLeavePanel({client,row,account,plugin,close}:{client:CoreCli
   <header><h2>{t(review?"Confirm leaving this chat":"Leave group or channel")}</h2><button ref={closeButton} type="button" onClick={close}>{t("Close")}</button></header>
   <div className="chat-leave-body">
    {review?<section className="chat-leave-review" aria-label={t("Reviewed leave")}>
-    <dl><dt>{t("Account")}</dt><dd dir="auto">{review.view.accountLabel}</dd><dt>{t("Platform")}</dt><dd>Telegram</dd><dt>{t("Whole chat")}</dt><dd dir="auto">{review.view.peerLabel}</dd><dt>{t("Chat kind")}</dt><dd>{t(review.view.kind==="broadcast"?"Broadcast channel":review.view.kind==="supergroup"?"Supergroup":"Basic group")}</dd></dl>
-    <p>{t(leaveWarning)}</p>
+    <dl><dt>{t("Account")}</dt><dd dir="auto">{review.view.accountLabel}</dd><dt>{t("Platform")}</dt><dd>{platform}</dd><dt>{t("Whole chat")}</dt><dd dir="auto">{review.view.peerLabel}</dd><dt>{t("Chat kind")}</dt><dd>{t(review.view.kind==="broadcast"?"Broadcast channel":review.view.kind==="supergroup"?"Supergroup":"Basic group")}</dd></dl>
+    <p>{t(max?"Leave this group or channel as this account. You may lose access to its MAX history and new messages. Returning may require an invitation or approval. Contact Hub will keep its existing cached history and files. This does not delete the group or channel or other participants' messages. There is no automatic rejoin or undo here.":leaveWarning)}</p>
     <label><input type="checkbox" checked={ack} onChange={event=>setAck(event.target.checked)}/><span>{t("I understand the reviewed account and chat, and that leaving has no automatic undo.")}</span></label>
    </section>:<>
     <p>{t("Explicitly review the original group or channel before leaving once. Cached history and files are kept.")}</p>
@@ -49,8 +50,8 @@ export function ChatLeavePanel({client,row,account,plugin,close}:{client:CoreCli
     {state.capacityBlocked&&<p role="status">{t("Group action history is full of pending or unknown attempts. New changes are unavailable in this session.")}</p>}
     <section aria-label={t("Chat leave attempts")} aria-live="polite">{state.receipts.map(receipt=><div className="clear-history-receipt chat-leave-receipt" key={receipt.id}>
      <strong>{t(receipt.phase==="pending"?"Chat leave pending":receipt.phase==="acknowledged"?"Chat leave acknowledged":"Chat leave outcome unknown")}</strong>
-     <p dir="auto">{receipt.accountLabel}</p><p dir="auto">Telegram · {receipt.targetLabel}</p>
-     <p>{t(receipt.phase==="pending"?"One leave is pending. This action is not replayed. Cached history and files are kept.":receipt.phase==="acknowledged"?"Telegram acknowledged this leave. Contact Hub kept its cached history and files. This does not promise permanent membership state on other clients.":"The leave outcome is unknown. This attempt cannot be retried. Cached history and files are kept.")}</p>
+     <p dir="auto">{receipt.accountLabel}</p><p dir="auto">{platform} · {receipt.targetLabel}</p>
+     <p>{t(receipt.phase==="pending"?"One leave is pending. This action is not replayed. Cached history and files are kept.":receipt.phase==="acknowledged"?(max?"MAX confirmed departure. Contact Hub kept its cached history and files.":"Telegram acknowledged this leave. Contact Hub kept its cached history and files. This does not promise permanent membership state on other clients."):"The leave outcome is unknown. This attempt cannot be retried. Cached history and files are kept.")}</p>
      {receipt.phase!=="acknowledged"&&<button type="button" disabled={!session.canStatus(receipt.id)} onClick={()=>{void session.status(receipt.id);}}>{t("Check this leave attempt")}</button>}
     </div>)}</section>
    </>}

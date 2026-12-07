@@ -322,8 +322,30 @@ fn original_envelope_ids_nested_duplicates_and_body_bounds() {
     assert!(match_refusal_response(&response.replace("\"id\":1", "\"id\":1.0")).is_none());
 }
 #[test]
+fn max_preview_and_terminal_request_require_their_own_dialect() {
+    let input=json!({"account_id":"synthetic","link":"https://max.ru/join/Synthetic"});
+    assert!(decode_preview_params(&input.to_string()).is_ok());
+    assert!(invite_hash(input["link"].as_str().unwrap()).is_err());
+    let mut observation=preview();
+    observation["kind"]=json!("broadcast");
+    observation["chat_id"]=json!("-42");
+    assert!(decode_preview_result(&observation.to_string()).is_ok());
+    let pending=json!({"chat_id":"-42","pending":true}).to_string();
+    assert!(decode_max_result(&pending).unwrap().pending);
+    assert!(decode_profile_result(&pending).is_err());
+    assert!(decode_max_result(r#"{"chat_id":"-42","pending":true,"pending":false}"#).is_err());
+    let mut caps=Capabilities::new();
+    caps.enable("chat.get");
+    caps.enable("group.join_by_link.preview");
+    caps.enable_with("group.join_by_link",&json!({"review_profile":2}));
+    let methods=["chats.get","group.preview_join_by_link","group.join_by_link"];
+    assert!(declarations_supported_for("1.17.0","1.17.0",&caps,&methods,"max"));
+    assert!(!declarations_supported_for("1.17.0","1.16.0",&caps,&methods,"max"));
+    assert!(!declarations_supported("1.17.0","1.17.0",&caps,&methods));
+}
+#[test]
 fn api110_arithmetic_and_literal_bool_without_changing_old_flags() {
-    assert_eq!(API_VERSION, "1.16.0");
+    assert_eq!(API_VERSION, "1.17.0");
     assert_eq!(METHODS.len(), 133);
     assert_eq!(
         METHODS

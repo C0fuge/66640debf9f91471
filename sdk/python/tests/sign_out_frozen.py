@@ -34,10 +34,24 @@ pub struct StoriesListParams {
 }'''
 LIVE_EVENT_CLASSES = {"messages.upsert": "MessagesUpsertEvent", "reaction.changed": "ReactionChangedEvent"}
 LIVE_FIELD = ast.dump(ast.parse("live: bool = False").body[0], include_attributes=False)
+MP4_FIELD = ast.dump(ast.parse("mp4_video: bool | None = None").body[0], include_attributes=False)
+MAX_LEAVE_PROFILE_FIELD = ast.dump(ast.parse("review_profile: Literal[1, 2]").body[0], include_attributes=False)
+MAX_JOIN_KIND_FIELD = ast.dump(ast.parse("kind: Literal['supergroup', 'basicGroup', 'broadcast'] | None = field(metadata={'wire_null': True})").body[0], include_attributes=False)
 
 
 def method_defs(defs):
     defs=copy.deepcopy(defs)
+    join_params = defs.get("group.preview_join_by_link.params")
+    join_result = defs.get("group.preview_join_by_link.result")
+    if join_params and join_params["properties"]["link"]["pattern"] == r"^https://(?:t\.me/(?:\+|joinchat/)|max\.ru/join/)[A-Za-z0-9_-]+$":
+        join_params["properties"]["link"]["pattern"] = r"^https://t\.me/(?:\+|joinchat/)[A-Za-z0-9_-]+$"
+    if join_result and join_result["properties"]["kind"]["anyOf"][0]["enum"] == ["supergroup", "basicGroup", "broadcast"]:
+        [telegram] = join_result.pop("allOf")
+        join_result["properties"]["chat_id"] = telegram["then"]["properties"]["chat_id"]
+        join_result["properties"]["kind"]["anyOf"][0]["enum"] = ["supergroup"]
+        for branch in join_result["oneOf"][:2]:
+            assert branch["properties"]["kind"] == {"enum": ["supergroup", "basicGroup", "broadcast"]}
+            branch["properties"]["kind"] = {"const": "supergroup"}
     if defs.get("stories.list.params") == STORIES_PARAMS_SCHEMA:
         defs["stories.list.params"] = {"$ref": "common.json#/$defs/UserParams"}
     for key in list(defs):
@@ -54,6 +68,16 @@ def class_node(node):
     if node.name == "StoriesListParams" and ast.dump(node, include_attributes=False) == STORIES_PARAMS_CLASS:
         return None  # The historical alias had no ClassDef in the snapshot.
     node=copy.deepcopy(node)
+    if node.name == "SendFileParams":
+        node.body = [field for field in node.body if ast.dump(field, include_attributes=False) != MP4_FIELD]
+    if node.name == "ChatLeaveCapabilityParams":
+        for index, field in enumerate(node.body):
+            if ast.dump(field, include_attributes=False) == MAX_LEAVE_PROFILE_FIELD:
+                node.body[index] = ast.parse("review_profile: Literal[1]").body[0]
+    if node.name == "GroupPreviewJoinByLinkResult":
+        for index, field in enumerate(node.body):
+            if ast.dump(field, include_attributes=False) == MAX_JOIN_KIND_FIELD:
+                node.body[index] = ast.parse("kind: Literal['supergroup'] | None = field(metadata={'wire_null': True})").body[0]
     if node.name in LIVE_EVENT_CLASSES.values() and len(node.body) > 1:
         if ast.dump(node.body[1], include_attributes=False) == LIVE_FIELD:
             del node.body[1]
@@ -72,4 +96,5 @@ def rust_view(text,name):
     if name=="capabilities_gen":
         text=text.replace('        SignOutPreview = "sign_out.preview",\n','')
         text=text.replace('    ("sign_out", "SignOutCapabilityParams"),\n','')
+        text=text.replace('    /// Opt in to selecting supported MP4 attachments as videos on the desktop.\n    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub mp4_video: Option<bool>,\n', '', 1)
     return text.replace('API v1.16.0','API v1.15.0')

@@ -94,16 +94,35 @@ impl<'de> Deserialize<'de> for Phase {
 pub enum Format {
     Jpeg,
     Png,
+    Mp4,
     Other,
 }
 impl Format {
-    pub fn detect(prefix: &[u8]) -> Self {
+    pub(super) const PREFIX_BYTES: usize = 16;
+
+    pub fn detect(prefix: &[u8], mp4_video: bool) -> Self {
         if prefix.starts_with(b"\xff\xd8\xff") {
             Self::Jpeg
         } else if prefix.starts_with(b"\x89PNG\r\n\x1a\n") {
             Self::Png
+        } else if mp4_video
+            && matches!(prefix, [a, b, c, d, b'f', b't', b'y', b'p', _, _, _, _, _, _, _, _, ..]
+                if u32::from_be_bytes([*a, *b, *c, *d]) >= 16)
+            && matches!(prefix.get(8..12), Some(b"isom" | b"iso2" | b"mp41" | b"mp42" | b"avc1" | b"MSNV"))
+        {
+            Self::Mp4
         } else {
             Self::Other
+        }
+    }
+
+    /// Wire kind derived solely from the original staged format and reviewed options.
+    pub fn file_kind(self, as_file: bool) -> ch_protocol::methods::FileKind {
+        use ch_protocol::methods::FileKind;
+        match (self, as_file) {
+            (Self::Jpeg | Self::Png, false) => FileKind::Photo,
+            (Self::Mp4, false) => FileKind::Video,
+            _ => FileKind::Document,
         }
     }
 }

@@ -26,12 +26,14 @@ def conversation(chat: Any, me: int) -> T.Conversation:
     if kind is None:
         raise PluginError("Unsupported MAX conversation type")
     peers = [uid for uid in chat.participants if uid != me]
+    has_bots = getattr(chat, "has_bots", None)
+    evidence = {"max": {"has_bots": has_bots}} if kind == "dm" else None
     return T.Conversation(id=str(chat.id), kind=kind, title=chat.title,
                           peer_user_id=str(peers[0]) if kind == "dm" and len(peers) == 1 else None,
                           unread_count=chat.new_messages,
                           last_message_at=timestamp(chat.last_event_time) if chat.last_event_time else None,
                           member_count=chat.participants_count if kind != "dm" else None,
-                          about=chat.description)
+                          about=chat.description, ext=evidence)
 
 
 def message(raw: Any, me: int, chat_id: int | None = None) -> T.Message:

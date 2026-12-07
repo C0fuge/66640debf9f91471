@@ -589,6 +589,7 @@ fn capability_keys_match_schema() {
         "send.file",
         &capabilities::SendFileParams {
             max_bytes: Some(1),
+            mp4_video: Some(true),
             source_release: Some("on_success".into()),
         },
     );

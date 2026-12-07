@@ -6,6 +6,7 @@ pub const MAX_BYTES:usize=131_072;
 pub const MAX_FRAME_BYTES:usize=MAX_BYTES+4096;
 pub const MAX_TEXT_BYTES:usize=32768;
 pub const KINDS:[&str;3]=["basicGroup","supergroup","broadcast"];
+pub const MAX_KINDS:[&str;2]=["basicGroup","broadcast"];
 /// Marked group/channel syntax only; actual peer classification remains native.
 pub fn canonical_chat_id(v:&str)->bool {
     v.starts_with('-') && crate::clear_history::canonical_chat_id(v)
@@ -103,7 +104,11 @@ impl ChatLeaveMetadata {
 contract!(ChatLeaveCapabilityParams,CapabilityWire {review_profile:i64,delete:bool,kinds:Vec<String>});
 impl ChatLeaveCapabilityParams {
     pub fn validate(&self)->Result<(), &'static str> {
-        if self.review_profile==1 && !self.delete && self.kinds==KINDS {Ok(())} else {Err("unsupported leave declaration")}
+        if !self.delete && match self.review_profile {
+            1 => self.kinds==KINDS,
+            2 => self.kinds==MAX_KINDS,
+            _ => false,
+        } {Ok(())} else {Err("unsupported leave declaration")}
     }
 }
 contract!(ChatLeaveProfileResult,ResultWire {chat_leave:ChatLeaveAck});
@@ -236,31 +241,46 @@ pub fn decode_profile_response(raw:&str)->Result<serde_json::Value,serde_json::E
 }
 /// Deny-only presence scan traverses every original ancestor before map collapse.
 pub fn metadata_present(raw:&str)->bool {
+    metadata_namespace_present(raw,"telegram") || metadata_namespace_present(raw,"max")
+}
+fn metadata_namespace_present(raw:&str,namespace:&str)->bool {
     fn walk(raw:&str,path:&[&str])->bool {
         let Ok(fields)=serde_json::from_str::<crate::group_create::RawMembers<'_>>(raw) else {return false;};
         fields.0.iter().filter(|(k,_)|k==path[0]).any(|(_,v)|path.len()==1||walk(v.get(),&path[1..]))
     }
-    walk(raw,&["conversation","ext","telegram","chat_leave"])
+    walk(raw,&["conversation","ext",namespace,"chat_leave"])
 }
 pub fn decode_read_result_metadata(raw:&str)->Result<Option<ChatLeaveMetadata>,serde_json::Error> {
-    if !metadata_present(raw) {return Ok(None);}
+    let namespace=match (metadata_namespace_present(raw,"telegram"),metadata_namespace_present(raw,"max")) {
+        (false,false)=>return Ok(None),
+        (true,false)=>"telegram",
+        (false,true)=>"max",
+        (true,true)=>return Err(bad("ambiguous leave metadata namespace")),
+    };
     let v=unique(raw,MAX_BYTES)?;
     let mut current=&v;
-    for key in ["conversation","ext","telegram","chat_leave"] {
+    for key in ["conversation","ext",namespace,"chat_leave"] {
         current=current.as_object().and_then(|v|v.get(key)).ok_or_else(||bad("invalid leave metadata ancestor"))?;
     }
     let meta:ChatLeaveMetadata=serde_json::from_value(current.clone())?;
     let conversation:Conversation=serde_json::from_value(v["conversation"].clone())?;
     if meta.can_leave && (!canonical_chat_id(&conversation.id)
+        || (namespace=="max" && !meta.kind.as_deref().is_some_and(|kind|MAX_KINDS.contains(&kind)))
         || conversation.title.as_deref()!=meta.peer_label.as_deref()
         || (meta.kind.as_deref()==Some("broadcast") && conversation.kind!=crate::dto::ConversationKind::Channel)
         || (meta.kind.as_deref()!=Some("broadcast") && conversation.kind!=crate::dto::ConversationKind::Group)) {return Err(bad("leave observation contradicts conversation"));}
     Ok(Some(meta))
 }
 pub fn decode_read_response_metadata(raw:&str,expected_read_id:i64)->Result<Option<ChatLeaveMetadata>,serde_json::Error> {
+    decode_read_response_metadata_for(raw,expected_read_id,"telegram")
+}
+pub fn decode_read_response_metadata_for(raw:&str,expected_read_id:i64,plugin:&str)->Result<Option<ChatLeaveMetadata>,serde_json::Error> {
     let v=envelope(raw,"result",MAX_FRAME_BYTES,MAX_BYTES,None)?;
     if expected_read_id<=0||v["id"].as_i64()!=Some(expected_read_id) {return Err(bad("wrong original leave read ID"));}
-    let meta=decode_read_result_metadata(&v["result"].to_string())?;
+    let result=v["result"].to_string();
+    let unexpected=if plugin=="max" {"telegram"} else {"max"};
+    if metadata_namespace_present(&result,unexpected) {return Err(bad("foreign leave metadata namespace"));}
+    let meta=decode_read_result_metadata(&result)?;
     if meta.as_ref().is_some_and(|m|m.can_leave&&m.read_id!=Some(expected_read_id)) {return Err(bad("leave metadata tuple mismatch"));}Ok(meta)
 }
 pub fn decode_matching_profile_response(raw:&str,final_id:i64,review:&ChatLeaveReview)->Result<serde_json::Value,serde_json::Error> {
@@ -288,8 +308,12 @@ pub fn profile_request_present(raw:&str)->bool {
         && fields.0.iter().filter(|(k,_)|k=="params").any(|(_,v)|serde_json::from_str::<crate::group_create::RawMembers<'_>>(v.get()).is_ok_and(|p|p.0.iter().any(|(k,_)|k=="review")))
 }
 pub fn declarations_supported(initialize_api:&str,plugin_api:&str,caps:&Capabilities,methods:&[&str])->bool {
-    [initialize_api,plugin_api].iter().all(|s|crate::ApiVersion::parse(s).is_ok_and(|v|v.major==1&&v.minor>=13))
+    declarations_supported_for(initialize_api,plugin_api,caps,methods,"telegram")
+}
+pub fn declarations_supported_for(initialize_api:&str,plugin_api:&str,caps:&Capabilities,methods:&[&str],plugin:&str)->bool {
+    let (version,profile)=if plugin=="max" {(17,2)} else {(13,1)};
+    [initialize_api,plugin_api].iter().all(|s|crate::ApiVersion::parse(s).is_ok_and(|v|v.major==1&&v.minor>=version))
         && matches!(caps.get("chat.get"),Some(Flag::Bool(true)))
-        && matches!(caps.get("chat.leave"),Some(Flag::Params(p)) if serde_json::from_value::<ChatLeaveCapabilityParams>(serde_json::Value::Object(p.clone())).is_ok())
+        && matches!(caps.get("chat.leave"),Some(Flag::Params(p)) if serde_json::from_value::<ChatLeaveCapabilityParams>(serde_json::Value::Object(p.clone())).is_ok_and(|v|v.review_profile==profile))
         && ["chats.get","chats.leave"].iter().all(|m|methods.contains(m))
 }
