@@ -165,7 +165,7 @@ impl Reviews {
 
 pub(super) enum Job {
     Review {
-        owner: AccountStorageObservation,
+        owner: Box<AccountStorageObservation>,
         thread: Thread,
         selection: Selection,
         query: String,
@@ -224,7 +224,7 @@ impl Service {
             .replies
             .resolve(&thread.account_id, &selection)?;
         self.admit(super::Job::Forward(Box::new(Job::Review {
-            owner,
+            owner: Box::new(owner),
             thread,
             selection,
             query,
@@ -261,7 +261,7 @@ impl Service {
                 selection,
                 query,
             } => {
-                self.forward_review(owner, thread, selection, query, life)
+                self.forward_review(*owner, thread, selection, query, life)
                     .await
             }
             Job::Send {

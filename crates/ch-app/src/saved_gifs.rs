@@ -487,7 +487,7 @@ impl Service {
                 target,
                 previous,
             } => {
-                self.saved_gifs_list_work(flight, scope, search, target, previous, deadline, life)
+                self.saved_gifs_list_work(flight, scope, (search, target), previous, deadline, life)
                     .await
             }
             Operation::Send { proof, id } => self.send_gif_work(proof, id, deadline, life).await,
@@ -502,12 +502,12 @@ impl Service {
         self: &Arc<Self>,
         flight: Flight,
         scope: Arc<Scope>,
-        search: Option<Search>,
-        target: Option<Thread>,
+        query: (Option<Search>, Option<Thread>),
         previous: Option<Arc<Proof>>,
         deadline: Instant,
         life: Arc<Life>,
     ) -> Result<Value> {
+        let (search, target) = query;
         flight.control(self)?;
         if scope.revoke.is_cancelled() {
             return Err(Failure::Conflict);

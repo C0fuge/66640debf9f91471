@@ -94,14 +94,7 @@ impl Gate {
 }
 impl NotificationEvents {
     pub fn discard_pending(&mut self) {
-        loop {
-            match self.events.try_recv() {
-                Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
-                Err(
-                    broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed,
-                ) => break,
-            }
-        }
+        while let Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) = self.events.try_recv() {}
     }
     /// A lagged stream discards missed alerts. It never reconstructs alerts from
     /// cache/history or replays events on reconnect.

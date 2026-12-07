@@ -105,7 +105,7 @@ enum Operation {
     Pack(Arc<Proof>, String),
     Custom(Arc<Proof>, String),
     Animated(Flight, String),
-    Message(Flight, AccountStorageObservation, Thread, Selection, String),
+    Message(Flight, Box<AccountStorageObservation>, Thread, Selection, String),
 }
 
 pub(super) struct Job {
@@ -269,7 +269,7 @@ impl Service {
             {
                 let flight = self.emoji_flight(&account, "emoji.custom_files")?;
                 let owner = self.replies.replies.resolve(&account, &selection)?;
-                Operation::Message(flight, owner, thread, selection, id)
+                Operation::Message(flight, Box::new(owner), thread, selection, id)
             }
             _ => return Err(Failure::Invalid),
         };
@@ -375,7 +375,7 @@ impl Service {
             }
             Operation::Message(flight, owner, thread, selection, id) => {
                 let original = self.emoji_original(flight).await?;
-                if original.owner != owner {
+                if original.owner != *owner {
                     return Err(Failure::Conflict);
                 }
                 let binding = self
