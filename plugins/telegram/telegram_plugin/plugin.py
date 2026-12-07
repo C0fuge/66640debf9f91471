@@ -3,6 +3,7 @@ import copy
 
 from contact_hub_sdk import METHODS, Plugin, errors as rpc, method, current_request
 from contact_hub_sdk import types as dto
+from telethon.sessions import SQLiteSession
 
 from . import sign_out, sign_out_boundary, sign_out_session, chat_leave, chat_leave_boundary, pinned_order, pinned_order_boundary, folder_rules, folder_rules_boundary
 from . import actions, activity, bot_replies, chat_flags, clear_history, clear_history_boundary, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, group_join, group_join_boundary, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, profile_photos, profile_photo_boundary, own_profile_update, own_profile_update_boundary, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
@@ -303,6 +304,12 @@ class TelegramPlugin(Plugin):
                         raise rpc.AuthRequired()
                 async with account.data["sync_lock"]:
                     await sync.sync_all(account, client)
+                    # The normal startup reads may leave Telethon entity writes
+                    # in a SQLite transaction. Commit the existing session before
+                    # reporting this startup complete, through its own handle.
+                    sqlite_session = getattr(client, "session", None)
+                    if type(sqlite_session) is SQLiteSession:
+                        SQLiteSession.save(sqlite_session)
                 account.data["topic_mutation_ready"] = True
                 account.data["user_lists_ready"] = True
                 account.data["contact_edit_ready"] = True

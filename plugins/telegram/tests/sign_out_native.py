@@ -145,6 +145,9 @@ class Harness(ClearHarness):
         assert synced[0]['params']=={'account_id':'a','chat_ids':[]}
         assert type(synced[0]['id']) is str and synced[0]['id'].startswith('p-')
         assert synced[0]['id'] not in h.conn._pending
+        assert h.startup_sqlite is h.client.session._conn
+        assert not h.startup_sqlite.in_transaction
+        assert not (h.state/'telegram.session-journal').exists()
         assert h.plugin._loop is asyncio.get_running_loop() and not h.serve_task.done()
         h.native.calls.clear();h.native.raw_requests.clear();h.review_tuple=None
         return h
@@ -153,6 +156,12 @@ class Harness(ClearHarness):
         if 'method' in msg:
             method=msg['method'];params=msg.get('params',{})
             self.events.append((method,copy.deepcopy(params)))
+            if method == 'conversations.synced':
+                # The actual startup get_me() caches its received entity. It
+                # leaves a real rollback journal until the same handle commits.
+                self.startup_sqlite = self.client.session._conn
+                assert self.startup_sqlite.in_transaction
+                assert (self.state/'telegram.session-journal').is_file()
             if method=='secrets.delete':
                 self.callbacks.append(copy.deepcopy(params))
                 assert params['account_id']=='a' and params['key'] in self.secrets
