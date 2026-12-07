@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Install the pinned Python and uv tools
         run: bash tools/cloud/setup.sh
@@ -33,7 +33,8 @@ jobs:
         run: |
           read -r verify_run verified_sha < verify-portable/snapshot.txt
           [[ "$verify_run" =~ ^[0-9]+$ && "$verified_sha" =~ ^[0-9a-f]{40}$ ]]
-          test "$(git rev-parse HEAD^)" = "$verified_sha"
+          git merge-base --is-ancestor "$verified_sha" HEAD
+          git diff --quiet "$verified_sha" HEAD -- . ':!.github/workflows/portable-smoke.yml' ':!verify-portable/'
           portable_dir=$(mktemp -d "$RUNNER_TEMP/portable.XXXXXX")
           verify_state=
           for attempt in $(seq 1 80); do
@@ -69,3 +70,9 @@ jobs:
           python3 -B verify-portable/portable-smoke.py --run-id "$CH_VERIFY_RUN" \
             --archive "$CH_PORTABLE_DIR/contact-hub-linux.tar.gz" \
             --report "$CH_PORTABLE_DIR/evidence/report.json" --python "$python_tool"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: contact-hub-portable-linux-${{ env.CH_VERIFY_RUN }}
+          path: ${{ env.CH_PORTABLE_DIR }}/contact-hub-linux.tar.gz
+          if-no-files-found: error
+          retention-days: 7

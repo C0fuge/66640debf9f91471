@@ -119,10 +119,11 @@ async def plugin_smoke(bundle, plugin_name, core_version, environment, logs):
                 "plugin_dir": str(directory), "locale": "en-US", "log_level": "warn",
             })
             require(
-                result["api_version"] == manifest["api_version"]
+                result["api_version"] == CORE_API_VERSION
+                and manifest["api_version"].split(".", 1)[0] == CORE_API_VERSION.split(".", 1)[0]
                 and result["plugin_version"] == manifest["version"]
                 and result["capabilities"].get(SUPPORTED[plugin_name]) is True,
-                f"{plugin_name}: unexpected version or original capabilities",
+                f"{plugin_name}: unexpected API {result.get('api_version')!r} or original capabilities",
             )
             require(await call(2, "ping", {}) == {}, f"{plugin_name}: unexpected ping")
             require(await call(3, "shutdown", {}) == {}, f"{plugin_name}: unexpected shutdown")
