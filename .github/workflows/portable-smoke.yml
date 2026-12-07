@@ -1,0 +1,71 @@
+name: Portable Linux smoke
+on:
+  push:
+    branches: [verify/portable-linux-combined]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  packaged:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 48
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Install the pinned Python and uv tools
+        run: bash tools/cloud/setup.sh
+      - name: Install desktop runtime dependencies
+        timeout-minutes: 8
+        run: |
+          ubuntu_source_dir=$(mktemp -d "$RUNNER_TEMP/ubuntu-sources.XXXXXX")
+          ubuntu_sources="$ubuntu_source_dir/ubuntu.sources"
+          python3 tools/cloud/ubuntu_sources.py /etc/apt/sources.list.d/ubuntu.sources "$ubuntu_sources"
+          apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+            -o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_options[@]}" update
+          sudo apt-get "${apt_options[@]}" install -y --no-install-recommends \
+            dbus-daemon gnome-keyring libglib2.0-bin libgtk-3-0t64 libwebkit2gtk-4.1-0 xvfb xauth xdotool
+      - name: Assemble the package from the passing original artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r verify_run verified_sha < verify-portable/snapshot.txt
+          [[ "$verify_run" =~ ^[0-9]+$ && "$verified_sha" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD^)" = "$verified_sha"
+          portable_dir=$(mktemp -d "$RUNNER_TEMP/portable.XXXXXX")
+          verify_state=
+          for attempt in $(seq 1 80); do
+            verify_state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$verify_run" --jq '.status') || verify_state=
+            if [ "$verify_state" = completed ]; then break; fi
+            sleep 30
+          done
+          test "$verify_state" = completed
+          function collect() {
+            for attempt in 1 2 3 4; do
+              if python3 tools/verification/cloud_report.py --repo "$GITHUB_REPOSITORY" --run "$verify_run" --out "$portable_dir/evidence"; then
+                return 0
+              else
+                code=$?
+              fi
+              if [ "$code" != 2 ]; then return "$code"; fi
+              sleep 12
+            done
+            return 2
+          }
+          collect
+          test "$(jq -r '.sha' "$portable_dir/evidence/report.json")" = "$verified_sha"
+          mapfile -t art_ids < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$verify_run/artifacts" --jq ".artifacts[] | select(.name == \"ci-rust-$verified_sha\" and .expired == false) | .id")
+          test "${#art_ids[@]}" -eq 1
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/${art_ids[0]}/zip" > "$portable_dir/rust.zip"
+          python3 tools/app/package_linux.py --source "$PWD" --report "$portable_dir/evidence/report.json" \
+            --rust-artifact "$portable_dir/rust.zip" --output "$portable_dir/contact-hub-linux.tar.gz"
+          printf 'CH_PORTABLE_DIR=%s\nCH_VERIFY_RUN=%s\n' "$portable_dir" "$verify_run" >> "$GITHUB_ENV"
+          sha256sum "$portable_dir/contact-hub-linux.tar.gz" | cut -d ' ' -f1
+      - name: Start exact packaged plugins and desktop with an isolated home
+        run: |
+          python_tool=$(uv python find 3.13)
+          python3 -B verify-portable/portable-smoke.py --run-id "$CH_VERIFY_RUN" \
+            --archive "$CH_PORTABLE_DIR/contact-hub-linux.tar.gz" \
+            --report "$CH_PORTABLE_DIR/evidence/report.json" --python "$python_tool"
