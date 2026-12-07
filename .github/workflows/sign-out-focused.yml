@@ -1,0 +1,21 @@
+name: Sign-out focused verification
+on:
+  push:
+    branches: [verify/sign-out-focused]
+permissions:
+  contents: read
+jobs:
+  sign-out:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install uv and Python
+        run: bash tools/cloud/setup.sh
+      - name: Test original sign-out path
+        working-directory: plugins/telegram
+        run: |
+          uv sync --locked
+          uv run --no-sync pytest -q -x --tb=short tests/test_sign_out.py

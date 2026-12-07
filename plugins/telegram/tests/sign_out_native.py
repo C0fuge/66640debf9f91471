@@ -16,7 +16,7 @@ from telethon import functions, types as tl
 from telethon.tl.types import MsgsAck
 from clear_history_native import Harness as ClearHarness, Native as ClearNative
 from group_metadata_native import codec
-from telegram_plugin import sign_out as own, sign_out_session, session
+from telegram_plugin import raw_transport, sign_out as own, sign_out_session, session
 
 SELF=functions.users.GetUsersRequest
 LOGOUT=functions.auth.LogOutRequest
@@ -184,7 +184,8 @@ class Harness(ClearHarness):
         self.preview_exceptions=[]
         boundary=type(self.plugin._sign_out_boundary)
         codes=(own.Guard.check.__code__,own.invoke.__code__,own.perform.__code__,
-            own.observation.__code__,sign_out_session.SessionOwner.snapshot.__code__,
+            own.observation.__code__,own.issue.__code__,raw_transport.raw.__code__,
+            sign_out_session.SessionOwner.snapshot.__code__,
             boundary.receive.__code__,boundary.publish_frame.__code__)
         # Preserve only locations of errors on the original preview path. Those
         # functions deliberately translate/refuse errors before a response leaves
@@ -201,7 +202,9 @@ class Harness(ClearHarness):
                 if type(error) is AttributeError and type(error.name) is str and re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]{0,79}',error.name):
                     entry['attribute']=error.name
                 self.preview_exceptions.append(entry)
-                del self.preview_exceptions[:-8]
+                # Keep the first originating observation as well as the latest
+                # propagation/translation sites, within the same eight entries.
+                if len(self.preview_exceptions)>8:del self.preview_exceptions[1]
             return preview_trace
         previous_trace=sys.gettrace();sys.settrace(preview_trace)
         try:
@@ -211,6 +214,19 @@ class Harness(ClearHarness):
         if method==own.READ and 'result' in result and result['result']['can_sign_out']:
             self.review_tuple={k:result['result'][k] for k in ('proof_id','read_id')}
         return result
+    def preview_diagnostic(self,value):
+        # A tuple assertion uses pytest's abbreviated saferepr, masking the
+        # originating exception again. Emit one fixed-shape JSON message, with
+        # no arbitrary RPC message/data, native body, proof, token or path.
+        error=value.get('error') if type(value) is dict else None
+        code=error.get('code') if type(error) is dict else None
+        data=error.get('data') if type(error) is dict else None
+        kind=data.get('code') if type(data) is dict else None
+        return 'Original sign-out preview checkpoint: '+json.dumps({
+            'rpc_code':code if type(code) is int else None,
+            'rpc_kind':kind if type(kind) is str and re.fullmatch(r'[A-Z_]{1,80}',kind) else None,
+            'native_requests':[type(request).__name__ for request in self.native.calls[-8:]],
+            'exceptions':self.preview_exceptions},separators=(',',':'))
     async def close(self):
         # Actual original close before disposing this fixture's isolated root.
         if getattr(self,'client',None) is not None and type(self.client).__name__=='TelegramClient':
