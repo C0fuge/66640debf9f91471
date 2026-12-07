@@ -111,7 +111,7 @@ async fn max_native_folder_uses_explicit_precedence_and_partial_category_and_sta
     }).await.unwrap().unwrap();
     let definition=json!({"id":"dynamic","title":"Unread groups and channels","chat_ids":["-14"],
         "rules":{"pinned_chat_ids":["15"]},"ext":{"max":{"manual":false,"membership_supported":true,"filters":[0,2,3,11]}}});
-    app.core.ingest().with_ingest(|ing| {
+    app.core.ingest().with_ingest(move |ing| {
         let event=Event::from_params("folders.synced",json!({"account_id":"owner","folders":[definition]})).unwrap().unwrap();
         ing.apply("max",event).unwrap();
         ch_db::set_folder_chat(ing.db().conn(),"owner","dynamic","owner","16",true).unwrap();
