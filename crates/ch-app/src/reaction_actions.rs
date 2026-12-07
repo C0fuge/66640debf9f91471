@@ -195,7 +195,11 @@ impl Worker<'_> {
         self.check().await?;Ok(message)
     }
     async fn paid_refresh(&self,count:&str,anonymous:bool)->Result<Value>{
-        {let s=lock(&self.store);if s.unknown.contains(&paid_target(&self.target.thread,&self.target.id)){return Err(Failure::OutcomeUnknown);}if s.unknown.len()>=CONTEXTS{return Err(Failure::Conflict);}}
+        {
+            let s=lock(&self.store);
+            if s.unknown.contains(&paid_target(&self.target.thread,&self.target.id)) {return Err(Failure::OutcomeUnknown);}
+            if s.unknown.len()>=CONTEXTS {return Err(Failure::Conflict);}
+        }
         let count=paid_count(count)?;
         let current=self.paid_current().await?;paid_personal(current.reactions.as_deref())?;
         let baseline=self.apply(current).await?;let balance=self.balance_value().await?;

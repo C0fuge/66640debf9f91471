@@ -410,17 +410,19 @@ impl Service {
         })
         .map_err(|_| Failure::Invalid)?;
         entered.store(true, Ordering::SeqCst);
-        let cancel = original.connected.child_token();
-        let call = self.core.host().call_raw(
-            &original.owner.owner().plugin_id,
-            "messages.forward",
-            params,
-            Some(cancel.clone()),
-        );
-        tokio::pin!(call);
-        let raw = tokio::select! { biased;
-            _ = self.stop.cancelled() => { cancel.cancel(); call.as_mut().await },
-            result = call.as_mut() => result,
+        let raw = {
+            let cancel = original.connected.child_token();
+            let call = self.core.host().call_raw(
+                &original.owner.owner().plugin_id,
+                "messages.forward",
+                params,
+                Some(cancel.clone()),
+            );
+            tokio::pin!(call);
+            tokio::select! { biased;
+                _ = self.stop.cancelled() => { cancel.cancel(); call.as_mut().await },
+                result = call.as_mut() => result,
+            }
         }
         .map_err(classify)?;
         original

@@ -270,7 +270,7 @@ mod linux {
             }
             // Every error after successful publication is ambiguous. Never unlink a
             // final pathname: it could already have been replaced by another actor.
-            let finish = || -> Result<()> {
+            let mut finish = || -> Result<()> {
                 destination.validate()?;
                 let published = stat_at(parent.as_raw_fd(), &destination.name, libc::AT_SYMLINK_NOFOLLOW).map_err(|_| SaveFileError::Io)?;
                 let after = temp_metadata(&temporary, copied, 1)?;

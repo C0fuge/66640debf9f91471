@@ -143,7 +143,7 @@ impl Service {
         {
             return Err(Failure::Invalid);
         }
-        self.admit(Job::CreatePoll(Box::new(Job {
+        self.admit(super::Job::CreatePoll(Box::new(Job {
             thread,
             question,
             options,
