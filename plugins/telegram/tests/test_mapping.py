@@ -14,7 +14,7 @@ from stub import NOW, row
 from telegram_plugin.auth import qr_login
 from telegram_plugin.mapping import entities_from_tl, entities_to_tl, message, resolve_chat
 from telegram_plugin.send import random_id, send
-from telegram_plugin.session import disconnect, make_client, session_path
+from telegram_plugin.session import disconnect, make_client, options, session_path
 from telegram_plugin.sync import bind_updates, raw_update
 from telegram_plugin.plugin import TelegramPlugin
 
@@ -39,6 +39,17 @@ def test_session_refuses_symlink(tmp_path):
     with pytest.raises(OSError):
         session_path(directory)
     assert other.read_text() == "untouched"
+
+
+def test_proxy_credentials_use_configuration_and_fall_back_only_for_missing_keys():
+    settings = {"api_id": 1, "proxy_host": "localhost", "proxy_username": "configured-user"}
+    runtime = {"api_hash": "a" * 32, "proxy_username": "legacy-user", "proxy_password": "legacy-pass"}
+    account = SimpleNamespace(settings=settings, secrets=dict(runtime), setting=settings.get)
+
+    assert options(account)[2][-2:] == ("configured-user", "legacy-pass")
+    settings["proxy_password"] = "configured-pass"
+    assert options(account)[2][-2:] == ("configured-user", "configured-pass")
+    assert account.secrets == runtime
 
 
 def test_threads_entities_and_sparse_updates():
@@ -165,7 +176,7 @@ def test_overlapping_peer_ids_use_typed_session_lookup():
 def test_failed_start_closes_session(tmp_path, monkeypatch):
     client = SimpleNamespace(session=SimpleNamespace(close=lambda: closed.append(True)), disconnect=AsyncMock())
     closed = []
-    account = SimpleNamespace(state_dir=tmp_path / "state", data={}, secrets={"api_hash": "0" * 32},
+    account = SimpleNamespace(state_dir=tmp_path / "state", data={}, settings={}, secrets={"api_hash": "0" * 32},
                               setting=lambda key, default=None: 1 if key == "api_id" else default)
     plugin = TelegramPlugin(factory=lambda *args: client)
     monkeypatch.setattr("telegram_plugin.plugin.sync.bind_updates", lambda *args: (_ for _ in ()).throw(ValueError()))

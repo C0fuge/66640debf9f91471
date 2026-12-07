@@ -17,7 +17,7 @@ from telegram_plugin import group_member_invite as proofs
 
 async def read(h):
     value=await h.call()
-    assert 'result' in value,(value,h.preview_exceptions)
+    assert 'result' in value,h.preview_diagnostic(value)
     assert value['result']['can_sign_out'] is True,value
     assert set(value['result'])=={'version','can_sign_out','self','proof_id','read_id'}
     return value
@@ -52,14 +52,18 @@ def test_original_start_self_logout_close_exact_cleanup_and_auth_required_before
         assert h.account.state=='auth_required' and not h.plugin._chat_settings_pool['accounts']
         assert h.account.data['sign_out_retiring']['released'] is True
         assert all(not (h.state/name).exists() for name in ('telegram.session-journal','telegram.session-wal','telegram.session-shm'))
-        # No optional token or native result body enters application JSON.
-        serialized=json.dumps(h.frames)
-        assert 'future_auth_token' not in serialized and 'temporary-login-token' not in serialized
+        # Initialize declares the discard policy. Only that declared capability
+        # may name the field; no optional token enters any application frame.
+        frames=[frame for frame in h.frames if frame.get('id')!=6]
+        assert 'future_auth_token' not in json.dumps(frames)
+        if token:
+            assert token.decode('ascii') not in json.dumps(h.frames)
         assert original is h.account.data['sign_out_session_owner'] and observed.main[1]>0
         await h.close()
     run(case())
 
 @pytest.mark.parametrize('runtime',[
+    {},
     {'api_hash':'a'*32},
     {'api_hash':'a'*32,'proxy_username':'synthetic-user'},
     {'api_hash':'a'*32,'proxy_password':'synthetic-pass'},
@@ -68,7 +72,9 @@ def test_original_start_self_logout_close_exact_cleanup_and_auth_required_before
 def test_original_runtime_key_subset_deleted_while_core_settings_and_unrelated_files_remain(runtime):
     async def case():
         h=await Harness.create(runtime=runtime);sentinel=h.state/'unrelated.cache';sentinel.write_bytes(b'preserve')
-        settings=copy.deepcopy(h.account.params.settings);await read(h)
+        settings=copy.deepcopy(h.account.params.settings)
+        assert h.client.api_hash==settings['api_hash'] and h.account.params.secrets==runtime
+        await read(h)
         assert 'result' in await h.call(own.METHOD)
         assert {p['key'] for p in h.callbacks}==set(runtime)
         assert not h.secrets and sentinel.read_bytes()==b'preserve'

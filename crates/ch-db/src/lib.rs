@@ -11,6 +11,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(target_os = "linux")]
+pub mod backup;
 pub mod migrations;
 pub mod queries;
 pub mod types;
