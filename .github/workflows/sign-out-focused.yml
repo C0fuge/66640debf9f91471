@@ -18,4 +18,4 @@ jobs:
         working-directory: plugins/telegram
         run: |
           uv sync --locked
-          uv run --no-sync pytest -q -x --tb=short tests/test_sign_out.py
+          uv run --no-sync pytest -q -x --tb=short tests/test_sign_out_session.py
