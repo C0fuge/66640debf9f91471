@@ -137,19 +137,66 @@ pub(crate) struct PluginEntry {
     pub cmd: Option<mpsc::Sender<Command>>,
 }
 
+// Permanent vetoes close A–B–A changes even between periodic/read checkpoints.
+// Entries retain only one cancellation token per observed original account.
+#[derive(Default)]
+struct Epochs(Mutex<HashMap<(String, String), CancellationToken>>);
+impl Epochs {
+    fn capture(&self, plugin: &str, account: &str) -> CancellationToken {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry((plugin.into(), account.into()))
+            .or_default()
+            .clone()
+    }
+    fn invalidate(&self, plugin: &str, account: Option<&str>) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(p, a), token| {
+                let keep = p != plugin || account.is_some_and(|account| a != account);
+                if !keep {
+                    token.cancel();
+                }
+                keep
+            });
+    }
+}
+fn same_negotiation(a: &PluginState, b: &PluginState) -> bool {
+    a == b
+        && match (a, b) {
+            (
+                PluginState::Running {
+                    capabilities: a, ..
+                },
+                PluginState::Running {
+                    capabilities: b, ..
+                },
+            ) => Arc::ptr_eq(a, b),
+            _ => true,
+        }
+}
+fn identity_changed(a: &AccountInfo, b: &AccountInfo) -> bool {
+    a.me.as_ref().map(|m| &m.id) != b.me.as_ref().map(|m| &m.id)
+        || a.wanted != b.wanted
+        || a.phase != b.phase
+        || a.reconnecting != b.reconnecting
+        || a.state != b.state
+}
+
 pub(crate) struct Registry {
     #[cfg(target_os="linux")]
     pub(crate) sign_out_lanes:super::sign_out_fence::Lanes,
+    account_identity_epochs: Epochs,
     #[cfg(target_os="linux")]
-    profile_photo_epochs:profile_photos::Epochs,
+    own_profile_epochs:Epochs,
     #[cfg(target_os="linux")]
-    own_profile_epochs:profile_photos::Epochs,
+    pinned_order_epochs:Epochs,
     #[cfg(target_os="linux")]
-    pinned_order_epochs:profile_photos::Epochs,
+    folder_rules_epochs:Epochs,
     #[cfg(target_os="linux")]
-    folder_rules_epochs:profile_photos::Epochs,
-    #[cfg(target_os="linux")]
-    sign_out_epochs:profile_photos::Epochs,
+    sign_out_epochs:Epochs,
     #[cfg(target_os="linux")]
     pub(super) own_profile_admissions:clear_history::Admissions,
     #[cfg(target_os="linux")]
@@ -163,7 +210,7 @@ pub(crate) struct Registry {
     #[cfg(target_os="linux")]
     pub(super) leave_admissions: clear_history::Admissions,
     #[cfg(target_os="linux")]
-    leave_epochs: profile_photos::Epochs,
+    leave_epochs: Epochs,
     pub plugins: Mutex<BTreeMap<String, PluginEntry>>,
     pub changes: broadcast::Sender<StateChange>,
     #[cfg(target_os = "linux")]
@@ -180,16 +227,15 @@ impl Registry {
             #[cfg(target_os="linux")]
             leave_admissions: clear_history::Admissions::default(),
             #[cfg(target_os="linux")]
-            leave_epochs: profile_photos::Epochs::default(),
+            leave_epochs: Epochs::default(),
+            account_identity_epochs: Epochs::default(),
             #[cfg(target_os="linux")]
-            profile_photo_epochs:profile_photos::Epochs::default(),
+            own_profile_epochs:Epochs::default(),
             #[cfg(target_os="linux")]
-            own_profile_epochs:profile_photos::Epochs::default(),
+            pinned_order_epochs:Epochs::default(),
             #[cfg(target_os="linux")]
-            pinned_order_epochs:profile_photos::Epochs::default(),
-            #[cfg(target_os="linux")]
-            folder_rules_epochs:profile_photos::Epochs::default(),
-            #[cfg(target_os="linux")] sign_out_epochs:profile_photos::Epochs::default(),
+            folder_rules_epochs:Epochs::default(),
+            #[cfg(target_os="linux")] sign_out_epochs:Epochs::default(),
             #[cfg(target_os="linux")]
             own_profile_admissions:clear_history::Admissions::default(),
             #[cfg(target_os="linux")]
@@ -232,8 +278,9 @@ impl Registry {
             let Some(e) = g.get_mut(plugin_id) else {
                 return;
             };
-            #[cfg(target_os="linux")]
-            if !profile_photos::same_negotiation(&e.state,&state) {self.profile_photo_epochs.invalidate(plugin_id,None);self.own_profile_epochs.invalidate(plugin_id,None);self.pinned_order_epochs.invalidate(plugin_id,None);self.folder_rules_epochs.invalidate(plugin_id,None);self.sign_out_epochs.invalidate(plugin_id,None);self.sign_out_admissions.invalidate(plugin_id,None);self.pinned_order_admissions.invalidate(plugin_id,None);self.folder_rules_admissions.invalidate(plugin_id,None);self.own_profile_admissions.invalidate(plugin_id,None);self.leave_admissions.invalidate(plugin_id,None);self.leave_epochs.invalidate(plugin_id,None);}
+            if !same_negotiation(&e.state, &state) {
+                self.invalidate_account_identity(plugin_id, None);
+            }
             if e.state == state {
                 return;
             }
@@ -252,6 +299,47 @@ impl Registry {
 
     pub fn plugin_state(&self, plugin_id: &str) -> Option<PluginState> {
         self.lock().get(plugin_id).map(|e| e.state.clone())
+    }
+
+    fn invalidate_account_identity(&self, plugin: &str, account: Option<&str>) {
+        self.account_identity_epochs.invalidate(plugin, account);
+        #[cfg(target_os = "linux")]
+        {
+            self.own_profile_epochs.invalidate(plugin, account);
+            self.pinned_order_epochs.invalidate(plugin, account);
+            self.folder_rules_epochs.invalidate(plugin, account);
+            self.sign_out_epochs.invalidate(plugin, account);
+            self.sign_out_admissions.invalidate(plugin, account);
+            self.pinned_order_admissions.invalidate(plugin, account);
+            self.folder_rules_admissions.invalidate(plugin, account);
+            self.own_profile_admissions.invalidate(plugin, account);
+            self.leave_admissions.invalidate(plugin, account);
+            self.leave_epochs.invalidate(plugin, account);
+        }
+    }
+
+    pub(super) fn connected_account_token(
+        &self,
+        plugin: &str,
+        account: &str,
+        visible: impl FnOnce(&AccountRecord) -> bool,
+    ) -> Option<CancellationToken> {
+        let registry = self.lock();
+        let entry = registry.get(plugin)?;
+        let record = entry.accounts.get(account)?;
+        if !entry.state.is_running()
+            || !record.info.wanted
+            || record.info.phase != AccountPhase::Running
+            || record.info.state != AccountState::Connected
+            || record.info.reconnecting
+            || record.run.as_ref().is_none_or(CancellationToken::is_cancelled)
+            || !visible(record)
+        {
+            return None;
+        }
+        // Observe the state and attach to its exact epoch under one registry
+        // guard. A caller can cancel only its own child, not the shared epoch.
+        Some(self.account_identity_epochs.capture(plugin, account).child_token())
     }
 
     pub fn running_account_token(
@@ -277,6 +365,7 @@ impl Registry {
             .get_mut(plugin_id)
             .and_then(|e| e.accounts.get_mut(account_id))
         {
+            self.account_identity_epochs.invalidate(plugin_id, Some(account_id));
             record.revoke_run();
         }
     }
@@ -307,8 +396,9 @@ impl Registry {
             #[cfg(target_os = "linux")]
             { origin = rec.logical_origin().cloned(); }
             f(rec);
-            #[cfg(target_os="linux")]
-            if profile_photos::identity_changed(&before,&rec.info) {self.profile_photo_epochs.invalidate(plugin_id,Some(account_id));self.own_profile_epochs.invalidate(plugin_id,Some(account_id));self.pinned_order_epochs.invalidate(plugin_id,Some(account_id));self.folder_rules_epochs.invalidate(plugin_id,Some(account_id));self.sign_out_epochs.invalidate(plugin_id,Some(account_id));self.sign_out_admissions.invalidate(plugin_id,Some(account_id));self.pinned_order_admissions.invalidate(plugin_id,Some(account_id));self.folder_rules_admissions.invalidate(plugin_id,Some(account_id));self.own_profile_admissions.invalidate(plugin_id,Some(account_id));self.leave_admissions.invalidate(plugin_id,Some(account_id));self.leave_epochs.invalidate(plugin_id,Some(account_id));}
+            if identity_changed(&before, &rec.info) {
+                self.invalidate_account_identity(plugin_id, Some(account_id));
+            }
             if !rec.info.wanted || rec.info.phase != AccountPhase::Running {
                 rec.revoke_run();
             } else if e.state.is_running()
@@ -336,11 +426,11 @@ impl Registry {
             let running = entry.state.is_running(); let record = entry.accounts.get_mut(account)?;
             if origin.is_revoked() || origin.plugin_id() != plugin || origin.account_id() != account
                 || !record.logical_origin().is_some_and(|current| current.same(origin)) { return None; }
-            #[cfg(target_os="linux")]
-            let photo_before=record.info.clone();
+            let before = record.info.clone();
             change(record);
-            #[cfg(target_os="linux")]
-            if profile_photos::identity_changed(&photo_before,&record.info) {self.profile_photo_epochs.invalidate(plugin,Some(account));self.own_profile_epochs.invalidate(plugin,Some(account));self.pinned_order_epochs.invalidate(plugin,Some(account));self.folder_rules_epochs.invalidate(plugin,Some(account));self.sign_out_epochs.invalidate(plugin,Some(account));self.sign_out_admissions.invalidate(plugin,Some(account));self.pinned_order_admissions.invalidate(plugin,Some(account));self.folder_rules_admissions.invalidate(plugin,Some(account));self.own_profile_admissions.invalidate(plugin,Some(account));self.leave_admissions.invalidate(plugin,Some(account));self.leave_epochs.invalidate(plugin,Some(account));}
+            if identity_changed(&before, &record.info) {
+                self.invalidate_account_identity(plugin, Some(account));
+            }
             if !record.info.wanted || record.info.phase != AccountPhase::Running { record.revoke_run(); }
             else if running && record.run.is_none() { record.run = Some(CancellationToken::new()); }
             record.info.clone()
@@ -421,11 +511,11 @@ impl Registry {
             if !record.start.as_ref().is_some_and(|current| current.same(scope)) { return None; }
             let live = scope.metadata_live();
             if require_live && !scope.live() { return None; }
-            #[cfg(target_os="linux")]
-            let photo_before=record.info.clone();
+            let before = record.info.clone();
             change(record);
-            #[cfg(target_os="linux")]
-            if profile_photos::identity_changed(&photo_before,&record.info) {self.profile_photo_epochs.invalidate(plugin,Some(account));self.own_profile_epochs.invalidate(plugin,Some(account));self.pinned_order_epochs.invalidate(plugin,Some(account));self.folder_rules_epochs.invalidate(plugin,Some(account));self.sign_out_epochs.invalidate(plugin,Some(account));self.sign_out_admissions.invalidate(plugin,Some(account));self.pinned_order_admissions.invalidate(plugin,Some(account));self.folder_rules_admissions.invalidate(plugin,Some(account));self.own_profile_admissions.invalidate(plugin,Some(account));self.leave_admissions.invalidate(plugin,Some(account));self.leave_epochs.invalidate(plugin,Some(account));}
+            if identity_changed(&before, &record.info) {
+                self.invalidate_account_identity(plugin, Some(account));
+            }
             if !record.info.wanted || record.info.phase != AccountPhase::Running { record.revoke_run(); }
             else if running && record.run.is_none() { record.run = Some(CancellationToken::new()); }
             (record.info.clone(), live)

@@ -21,6 +21,7 @@ pub(crate) struct Service {
     viewer:Arc<crate::cached_media::Service>,
     photo_contexts:Mutex<profile_photos::Contexts>,
     sticker_packs:Mutex<sticker_packs::Contexts>,
+    saved_gifs:Arc<Mutex<saved_gifs::Contexts>>,
     sticker_history:Mutex<sticker_history::Cursors>,
     sticker_ready:bool,sticker_sends:Arc<Mutex<sticker_sends::Controls>>,
     core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,
@@ -46,6 +47,7 @@ enum Job {
     StickerPack(Box<sticker_packs::Job>),
     StickerHistory(Box<sticker_history::Job>),
     StickerClip(Box<sticker_favorites::ClipJob>),
+    SavedGifs(Box<saved_gifs::Job>),
     StickerThumbnail(Box<sticker_favorites::ThumbnailJob>),
     Folders(Box<chat_folders::FolderJob>),
     StickerFavorite(Box<sticker_favorites::Job>),
@@ -115,13 +117,14 @@ impl Service {
     }
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,sticker_ready:bool,profile_consumer:(tokio::sync::broadcast::Sender<crate::Invalidation>,Arc<crate::cached_media::Service>,&Arc<crate::chat_flags::Service>))->Arc<Self> {
         let (changes,viewer,settings)=profile_consumer;
-        Arc::new(Self {changes,viewer,settings:Arc::downgrade(settings),photo_contexts:Mutex::default(),core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),folder_management:Arc::default(),topic_actions:Arc::default(),
+        Arc::new(Self {changes,viewer,settings:Arc::downgrade(settings),photo_contexts:Mutex::default(),saved_gifs:Arc::default(),core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),folder_management:Arc::default(),topic_actions:Arc::default(),
             cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),sticker_favorites:Arc::default(),bot_reads:Arc::default(),scheduled:Arc::default(),history,replies,
             #[cfg(test)] checkpoint:Arc::default()})
     }
     pub(crate) fn close(&self) {
         self.state.lock().unwrap_or_else(|e|e.into_inner()).closed=true;self.stop.cancel();
         self.photo_contexts.lock().unwrap_or_else(|e|e.into_inner()).close();
+        self.saved_gifs.lock().unwrap_or_else(|e|e.into_inner()).close();
         self.sticker_packs.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.sticker_history.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.folder_management.lock().unwrap_or_else(|e|e.into_inner()).close();
@@ -166,6 +169,7 @@ impl Service {
                 Job::BotRead(job)=>Job::BotRead(Box::new(job.admit(self)?)),
                 Job::AccountSessions(job)=>Job::AccountSessions(Box::new(job.admit(self)?)),
                 Job::StickerFavorite(job)=>Job::StickerFavorite(Box::new(job.admit(self)?)),
+                Job::SavedGifs(job)=>Job::SavedGifs(Box::new(job.admit(self)?)),
                 Job::ContactControl(job)=>Job::ContactControl(Box::new(job.admit(self)?)),
                 Job::UserControl(job)=>Job::UserControl(Box::new(job.admit(self)?)),
                 Job::TopicAction(action)=>Job::TopicAction(Box::new(action.admit(self.topic_actions.clone())?)),
@@ -177,7 +181,7 @@ impl Service {
                 && let Job::OwnProfileEdit(job)=&job {job.caller_lost();}
             let life=Arc::new(Life {_slot:slot,_directory:self.directory.clone()});let service=self.clone();
             state.tasks.retain(|task|!task.is_finished());
-            let orphan=match &job {Job::ProfilePhoto(job)=>Some(job.viewer()),Job::StickerThumbnail(job)=>Some(job.viewer()),Job::StickerClip(job)=>Some(job.viewer()),_=>None};
+            let orphan=match &job {Job::ProfilePhoto(job)=>Some(job.viewer()),Job::StickerThumbnail(job)=>Some(job.viewer()),Job::StickerClip(job)=>Some(job.viewer()),Job::SavedGifs(job) if job.opens_media()=>Some(self.viewer.clone()),_=>None};
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
                     Job::OwnProfileEdit(job)=>service.own_profile_edit_work(*job,life).await,
@@ -188,6 +192,7 @@ impl Service {
                     Job::StickerHistory(job)=>service.sticker_history_work(*job,life).await,
                     Job::StickerThumbnail(job)=>service.sticker_thumbnail_work(*job,life).await,
                     Job::StickerClip(job)=>service.sticker_clip_work(*job,life).await,
+                    Job::SavedGifs(job)=>service.saved_gifs_work(*job,life).await,
                     Job::Folders(job)=>service.folders_work(*job,life).await,
                     Job::MessageExtra(job)=>service.message_extra_work(*job,life).await,
                     Job::BotRead(job)=>service.bot_read_work(*job,life).await,
@@ -380,6 +385,10 @@ pub(crate) use sticker_favorites::Source as StickerSource;
 #[path="sticker_sends.rs"]
 mod sticker_sends;
 pub(crate) use sticker_sends::{SendTarget as StickerSendTarget,SendIntent as StickerSendIntent};
+
+#[path="saved_gifs.rs"]
+mod saved_gifs;
+pub(crate) use saved_gifs::Mode as SavedGifMode;
 
 #[path="sticker_history.rs"]
 mod sticker_history;

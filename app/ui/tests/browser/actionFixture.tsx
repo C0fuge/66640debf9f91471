@@ -1,4 +1,5 @@
 import { accountSignOutFixture } from "./accountSignOutFixture";
+import { savedGifsFixture } from "./savedGifsFixture";
 import { folderRulesFixture } from "./folderRulesFixture";
 import { pinnedOrderFixture } from "./pinnedOrderFixture";
 import { chatLeaveFixture } from "./chatLeaveFixture";
@@ -42,6 +43,7 @@ const heldSubscriptions: {resolve:()=>void;reject:(cause:unknown)=>void}[] = [];
 const pinnedOrder=pinnedOrderFixture(plugin,listeners);
 const folderRules=folderRulesFixture(plugin,listeners);
 const accountSignOut=accountSignOutFixture(plugin,accounts,listeners);
+const savedGifs=savedGifsFixture(plugin,accounts,listeners);
 const scheduled = scheduledFixture(plugin, listeners);
 const manualFolders = manualFolderFixture(plugin,listeners);
 const groupMetadata = groupMetadataFixture(plugin,listeners);
@@ -471,7 +473,7 @@ const client: CoreClient = {
     const value:CachedMediaDescriptor={sessionId,kind,mime:kind==="image"?"image/png":kind==="audio"?"audio/wav":"video/webm",byteLength:String(blob.size)};
     if(mode==="hold")await new Promise<void>(resolve=>{releaseViewer=resolve;});if(mode==="malformed")value.mime="image/svg+xml";return value;
   },
-  closeCachedMedia:async({sessionId})=>{viewerCloses.push(sessionId);viewerSources.delete(sessionId);return null;},
+  closeCachedMedia:async({sessionId})=>{if(!savedGifs.close(sessionId)){viewerCloses.push(sessionId);viewerSources.delete(sessionId);}return null;},
   listCommonChats:async params=>{
     commonCalls.push(structuredClone({method:"listCommonChats",params}));const context=controlContext(params.accountId,params.userContext),mode=nextCommon;nextCommon="normal";
     if(!userControlsEnabled||context.source!=="profile"||params.limit!==32)throw {code:"invalid_request"};
@@ -606,6 +608,8 @@ const client: CoreClient = {
     if(mode==="hold")await new Promise<void>(resolve=>{releaseClip=resolve;});
     if(proof.generation!==(stickerEpochs.get(params.accountId)??0)){viewerSources.delete(sessionId);throw {code:"conflict"};}
     return {sessionId,kind:mode==="kind"?"image":"video",mime:mode==="kind"?"image/png":"video/webm",byteLength:mode==="large"?"8388609":String(blob.size)};},
+  listSavedGifs: savedGifs.list,
+  openSavedGif: savedGifs.open,
   openStickerThumbnail:async params=>{thumbnailCalls.push(structuredClone({method:"openStickerThumbnail",params}));const proof=thumbnailContexts.get(params.previewContext);
     if(!stickerPreviewsEnabled||plugin.capabilities?.stickers!==true||!proof||proof.accountId!==params.accountId||proof.generation!==(stickerEpochs.get(params.accountId)??0)||!proof.rows.has(params.stickerId))throw {code:"conflict"};
     const mode=nextThumbnail;nextThumbnail="normal";if(mode==="missing")throw {code:"not_found"};if(mode==="error")throw {code:"unavailable",message:"private thumbnail source"};if(viewerSources.size>=2)throw {code:"conflict"};
@@ -977,6 +981,8 @@ const client: CoreClient = {
 };
 const clearReset=clearHistoryResetFixture(client,listeners);
 Object.assign(window, { actionFixture: {
+  savedGifs: {enable: (enabled:boolean) => savedGifs.enable(enabled, client), nextList:savedGifs.nextList, hold:savedGifs.hold,
+    release:savedGifs.release, state:savedGifs.state},
   ...clearReset,
   ...scheduled.controls,
   cachedViewer(enabled:boolean){viewerEnabled=enabled;

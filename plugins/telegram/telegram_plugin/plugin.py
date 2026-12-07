@@ -6,7 +6,7 @@ from contact_hub_sdk import types as dto
 from telethon.sessions import SQLiteSession
 
 from . import sign_out, sign_out_boundary, sign_out_session, chat_leave, chat_leave_boundary, pinned_order, pinned_order_boundary, folder_rules, folder_rules_boundary
-from . import actions, activity, bot_replies, chat_flags, clear_history, clear_history_boundary, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, group_join, group_join_boundary, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, profile_photos, profile_photo_boundary, own_profile_update, own_profile_update_boundary, reactions, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
+from . import actions, activity, bot_replies, chat_flags, clear_history, clear_history_boundary, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, group_join, group_join_boundary, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, profile_photos, profile_photo_boundary, own_profile_update, own_profile_update_boundary, reactions, saved_gifs, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from .auth import sign_in
 from .mapping import SEND_ENTITY_TYPES, contact
 from .send import send
@@ -41,6 +41,7 @@ class TelegramPlugin(Plugin):
         "contacts.info": True, "profile": True, "sessions": True, "members": True, "members.invite": True, "common_chats": True, "blocked": True,
         "lookup.username": True, "lookup.phone": True, "contacts.edit": True, "bots.commands": True, "replies.list": True,
         "seen_by": True, "translate": True,
+        **({"gifs": True} if saved_gifs.supported() else {}),
         "stickers": True, "stickers.play": True, "stickers.favorites": True, "stickers.send": True, "stickers.manage": True, "stickers.search": True,
     }
 
@@ -50,8 +51,11 @@ class TelegramPlugin(Plugin):
         self.capabilities = copy.deepcopy(self.capabilities)
         # Negative rate evidence only, retained when SDK replaces Account on stop/start.
         self._contact_phone_attempts = {}
+        self._saved_gif_jobs = {}
 
     async def on_initialize(self, params):
+        if not saved_gifs.supported():
+            self.capabilities.pop("gifs", None)
         group_create.initialize(self, params)
         group_join.initialize(self, params)
         clear_history.initialize(self, params)
@@ -216,6 +220,7 @@ class TelegramPlugin(Plugin):
         sticker_favorites.invalidate(account)
         folders.invalidate(account)
         sticker_thumbs.invalidate(account)
+        saved_gifs.invalidate(account)
         profile_photos.invalidate(account)
         own_profile_update.invalidate(account)
         chat_leave.invalidate(account)
@@ -271,6 +276,7 @@ class TelegramPlugin(Plugin):
             sticker_favorites.invalidate(account)
             folders.invalidate(account)
             sticker_thumbs.invalidate(account)
+            saved_gifs.invalidate(account)
             profile_photos.invalidate(account)
             own_profile_update.invalidate(account)
             chat_leave.invalidate(account)
@@ -327,6 +333,7 @@ class TelegramPlugin(Plugin):
                 account.data["chat_settings_self_key"] = (me.id, me.access_hash)
                 account.data["chat_settings_ready"] = True
                 stickers.catalog(account).me = me.id
+                saved_gifs.activate(account)
                 await account.status("connected", me=contact(me))
                 live, backoff = True, 1
                 account.data["sign_out_supervisor_waiting"]=True
@@ -353,6 +360,7 @@ class TelegramPlugin(Plugin):
             sticker_favorites.invalidate(account)
             folders.invalidate(account)
             sticker_thumbs.invalidate(account)
+            saved_gifs.invalidate(account)
             profile_photos.invalidate(account)
             own_profile_update.invalidate(account)
             chat_leave.invalidate(account)
@@ -383,10 +391,11 @@ class TelegramPlugin(Plugin):
             await account.status("connecting", reconnecting=live)
 
     async def on_account_stop(self, account):
+        saved_gifs.invalidate(account)
         retiring=account.data.get("sign_out_retiring")
         sign_out.invalidate(account)
         if retiring is not None and retiring.get("released"):
-            await sign_out.drain(account)
+            await asyncio.gather(sign_out.drain(account), saved_gifs.drain(account))
             return
         chat_flags.invalidate(account)
         topic_manage.invalidate(account)
@@ -416,7 +425,7 @@ class TelegramPlugin(Plugin):
             try:
                 await disconnect(account.data["client"])
             finally:
-                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account), sticker_thumbs.drain(account), profile_photos.drain(account), own_profile_update.drain(account), chat_leave.drain(account), sticker_clips.drain(account), sticker_send.drain(account), sticker_packs.drain(account), sticker_manage.drain(account), scheduled.drain(account), chat_flags.drain(account))
+                await asyncio.gather(topic_manage.drain(account), user_lists.drain(account), contact_edit.drain(account), sessions.drain(account), bot_replies.drain(account), message_extras.drain(account), sticker_favorites.drain(account), folders.drain(account), sticker_thumbs.drain(account), saved_gifs.drain(account), profile_photos.drain(account), own_profile_update.drain(account), chat_leave.drain(account), sticker_clips.drain(account), sticker_send.drain(account), sticker_packs.drain(account), sticker_manage.drain(account), scheduled.drain(account), chat_flags.drain(account))
 
     async def on_auth_begin(self, account, method):
         sign_out.handler_admission(self,account,"auth.begin")
@@ -586,6 +595,21 @@ class TelegramPlugin(Plugin):
     async def sticker_clip(self, account, params):
         sign_out.handler_admission(self,account,'stickers.clip')
         return await sticker_clips.invoke(self, account, self.ready(account), params)
+
+    @method("gifs.list")
+    async def gif_list(self, account, params):
+        sign_out.handler_admission(self, account, "gifs.list")
+        return await saved_gifs.invoke(self, account, self.ready(account), params, "gifs.list")
+
+    @method("gifs.thumb")
+    async def gif_thumb(self, account, params):
+        sign_out.handler_admission(self, account, "gifs.thumb")
+        return await saved_gifs.invoke(self, account, self.ready(account), params, "gifs.thumb")
+
+    @method("gifs.clip")
+    async def gif_clip(self, account, params):
+        sign_out.handler_admission(self, account, "gifs.clip")
+        return await saved_gifs.invoke(self, account, self.ready(account), params, "gifs.clip")
 
     @method("group.preview_join_by_link")
     async def preview_group_join(self, account, params):

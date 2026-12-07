@@ -1,4 +1,5 @@
 import type { AppPreferences, PreferencesView } from "../preferences/model";
+import type { SavedGifSelection, SavedGifs } from "./savedGifs";
 export type { AppPreferences, PreferencesView } from "../preferences/model";
 
 // JSON contract shared by the desktop and development adapters. See docs/app-api.md.
@@ -552,6 +553,8 @@ export interface CoreOperations {
   getStickerAdmission(params:StickerSendIntent):Promise<StickerSendReceipt>;
   openStickerClip(params:Account & {stickerId:string;clipContext:string}):Promise<CachedMediaDescriptor>;
   openStickerThumbnail(params:Account & {stickerId:string;previewContext:string}):Promise<CachedMediaDescriptor>;
+  listSavedGifs(params:Account):Promise<SavedGifs>;
+  openSavedGif(params:SavedGifSelection):Promise<CachedMediaDescriptor>;
   setStickerFavorite(params:Account & {stickerId:string;actionContext:string;favorite:boolean}):Promise<null>;
   inventory(params: Record<string, never>): Promise<Inventory>;
   listChats(params: Account & { archived: boolean | null }): Promise<ChatSummary[]>;
