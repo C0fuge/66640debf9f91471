@@ -127,7 +127,13 @@ async fn four_actual_readers_after_caller_loss_hold_the_shared_pool_until_native
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn finite_whole_read_deadline_signals_cancel_but_keeps_its_actual_slot_until_reply() {
     let (_root,app,thread,selection)=fixture("hold:messages.translate").await;let selection:crate::replies::Selection=serde_json::from_value(selection).unwrap();let owner=app.text_admissions.replies.resolve("owner",&selection).unwrap();let original=app.pinned.bot_original(owner).unwrap();
-    let job=Job {original,thread,selection,language:Some("ru".into()),deadline:Deadline::now()+Duration::from_secs(1)};let caller={let service=app.pinned.clone();tokio::spawn(async move{service.admit(crate::pinned::Job::MessageExtra(Box::new(job))).await})};wait_for(||calls(&app,"messages.translate")==1).await;wait_for(||trace(&app).iter().any(|row|row.get("cancel").is_some())).await;
+    let job=Job {
+        original,
+        thread,
+        selection,
+        operation:Operation::Translate("ru".into()),
+        deadline:Deadline::now()+Duration::from_secs(1),
+    };let caller={let service=app.pinned.clone();tokio::spawn(async move{service.admit(crate::pinned::Job::MessageExtra(Box::new(job))).await})};wait_for(||calls(&app,"messages.translate")==1).await;wait_for(||trace(&app).iter().any(|row|row.get("cancel").is_some())).await;
     assert!(!caller.is_finished());assert_eq!(app.pinned.slots.available_permits(),3);control(&app,"fixture-release").await;let failure=step("timed read actual settlement",caller).await.unwrap().unwrap_err();failed(&failure.reply());wait_for(||app.pinned.slots.available_permits()==4).await;app.shutdown().await;
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
