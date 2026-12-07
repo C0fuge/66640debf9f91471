@@ -49,11 +49,13 @@ async fn fixture(mode: &str) -> (App, Thread) {
         config.host.env.insert(key.into(), path.to_string_lossy().into_owned());
     }
     let app = App::open(config, Some(temp)).await.unwrap();
-    let account = app.core.accounts().add(NewAccount::new("action_fixture")).await.unwrap().account_id;
+    let account = app.core.accounts().add(NewAccount::new("action_fixture").no_start()).await.unwrap().account_id;
     let key = Thread { account_id: account.clone(), chat_id: "chat".into(), topic_id: None };
-    app.read(move |db| Ok(seed_fixture(db, account)))
+    // Seed on the original writer before the fixture plugin ingests its startup status.
+    app.core.ingest().with_ingest(move |ingest| seed_fixture(ingest.db(), account))
         .await.expect("action fixture seed blocking boundary failed")
         .unwrap_or_else(|error| panic!("{error}"));
+    app.core.accounts().start(&key.account_id).await.unwrap();
     (app, key)
 }
 

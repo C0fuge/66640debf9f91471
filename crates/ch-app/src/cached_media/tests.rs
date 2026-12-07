@@ -259,9 +259,10 @@ async fn reaction_effect_purpose_serves_only_shapes_and_rechecks_original_anchor
     let anchor=Arc::new(std::sync::atomic::AtomicBool::new(true));let checked=anchor.clone();
     let target=ReactionEffectTarget {owner,run:CancellationToken::new(),scope:CancellationToken::new(),check:Arc::new(||Ok(())),admission:Arc::new(||Ok(())),db_check:Arc::new(move|_|if checked.load(Ordering::SeqCst) {Ok(())}else{Err(Failure::Conflict)})};
     let opened=app.cached_media.open_reaction_effect(target,file,Arc::new(())).await.unwrap();
-    assert_eq!(opened["kind"],"animation");assert_eq!(opened["mime"],"application/json");assert_eq!(opened.as_object().unwrap().len(),4);
+    let mime="application/vnd.contact-hub.reaction+json";
+    assert_eq!(opened["kind"],"animation");assert_eq!(opened["mime"],mime);assert_eq!(opened.as_object().unwrap().len(),4);
     let token=opened["sessionId"].as_str().unwrap();let response=bytes(&app,token,None,false).await;
-    assert_eq!(response.status,200);assert_eq!(response.body,data);assert_eq!(response.content_type,"application/json");
+    assert_eq!(response.status,200);assert_eq!(response.body,data);assert_eq!(response.content_type,mime);
     anchor.store(false,Ordering::SeqCst);
     let refused=bytes(&app,token,None,false).await;assert_eq!(refused.status,409);assert_ne!(refused.body,data);
     app.cached_media.close_session(token).unwrap();assert_eq!(bytes(&app,token,None,false).await.status,404);app.shutdown().await;

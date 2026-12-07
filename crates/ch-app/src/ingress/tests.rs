@@ -1171,8 +1171,7 @@ async fn critical_live_journal_refusal_is_sticky_visible_and_never_unlinks_or_ac
     // Preferences cannot bypass the same actual sticky Core failure, even when
     // invoking their owned worker directly rather than the App request guard.
     assert!(matches!(app.preferences.get().await,Err(crate::wire::Failure::StorageUnavailable)));
-    let preferences=serde_json::from_value(json!({"theme":"dark","accent":"#9dd6c4",
-        "incomingBubble":null,"outgoingBubble":null,"locale":"en"})).unwrap();
+    let preferences=crate::preferences::Preferences::default();
     assert!(matches!(app.preferences.save("0".into(),preferences).await,Err(crate::wire::Failure::StorageUnavailable)));
     // The cache-only shared read worker has the same sticky refusal even when
     // called directly, outside App::request's entry guard.
