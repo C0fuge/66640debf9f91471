@@ -36,8 +36,9 @@ PASSWORD_ALGO = tl.PasswordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256Mo
 
 def invalidate(account):
     account.data["account_controls_generation"] = object()
-    if FLOW in account._flows:
-        account.flow(FLOW).cancel()
+    flow = account.data.pop("account_controls_email_flow", None)
+    if flow is not None:
+        flow.cancel()
 
 
 async def drain(account):
@@ -53,7 +54,8 @@ class Operation:
         self.context = current_request()
         self.capability = "privacy" if method.startswith("privacy.") else FLOW
         self.generation = account.data.setdefault("account_controls_generation", object())
-        self.cancelled = self.dispatched = self.rejected = self.email_prompt = False
+        self.cancelled = self.dispatched = self.rejected = False
+        self.email_flow = None
 
     def check(self):
         account = self.account
@@ -182,9 +184,10 @@ async def confirm_email(operation, length):
     if type(length) is not int or not 1 <= length <= 32:
         raise unknown()
     flow = operation.account.flow(FLOW)
+    operation.email_flow = flow
+    operation.account.data["account_controls_email_flow"] = flow
     expires = datetime.now(UTC) + timedelta(seconds=42)
     error = None
-    operation.email_prompt = True
     async with asyncio.timeout(42):
         while True:
             operation.check()
@@ -266,9 +269,10 @@ async def invoke(plugin, account, client, params, method):
             raise (rpc.Cancelled() if isinstance(error, asyncio.CancelledError) else translated(error)) from None
         finally:
             try:
-                if operation.email_prompt and account.data.get("account_controls_generation") is operation.generation:
-                    await account.flow(FLOW).show("done")
+                if operation.email_flow is not None and account.data.get("account_controls_generation") is operation.generation:
+                    await operation.email_flow.done()
             finally:
+                account.data.pop("account_controls_email_flow", None)
                 account.data.pop("account_controls_write", None)
 
     task = asyncio.create_task(perform())
@@ -278,6 +282,6 @@ async def invoke(plugin, account, client, params, method):
         return await asyncio.shield(task)
     except asyncio.CancelledError:
         operation.cancelled = True
-        if method == "two_factor.set" and FLOW in account._flows:
-            account.flow(FLOW).cancel()
+        if account.data.get("account_controls_write") is task and operation.email_flow is not None:
+            operation.email_flow.cancel()
         raise (unknown() if operation.dispatched else rpc.Cancelled()) from None

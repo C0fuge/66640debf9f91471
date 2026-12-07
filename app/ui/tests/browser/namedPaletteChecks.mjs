@@ -115,7 +115,10 @@ export async function checkNamedPalettes({page,screenshotDir}) {
         assert.deepEqual(withoutAccent(await tokens()),neutral);assert.equal(await dialog().locator('.preferences-swatch[aria-pressed=true]').count(),0);}
       await colour("Accent colour","#123456");await saveEnglish();
       const persisted=await page.evaluate(()=>window.actionFixture.preferences().preferences);
-      assert.deepEqual(persisted,{theme:id,accent:"#123456",incomingBubble:null,outgoingBubble:null,locale:"en"});
+      assert.deepEqual(persisted,{
+        theme:id,accent:"#123456",incomingBubble:null,outgoingBubble:null,locale:"en",
+        notifications:{enabled:true,reactions:true,sound:true,excludedAccounts:[]},
+      });
       await button("Cancel").click();await actualColors(expected);assert.deepEqual(await scope(),before,"appearance save preserves current topic, real focus/session, native reads and all draft/job state");
       if(screenshotDir)await page.screenshot({path:join(screenshotDir,`palette-${id}-desktop.png`),fullPage:true});
       await open();assert.equal(await dialog().getByRole("combobox",{name:"Theme",exact:true}).inputValue(),id,"reopening reads the same saved ID without an alias");

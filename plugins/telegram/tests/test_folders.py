@@ -203,7 +203,7 @@ def test_four_actual_jobs_retain_slots_after_caller_and_native_cancel_until_real
             accounts.append(other)
             natives.append(peer)
         callers = [asyncio.create_task(read(plugin, item)) for item in accounts]
-        stopping, waiting = None, None
+        stopping, waiting, disconnect_checkpoint = None, None, None
         try:
             for _ in range(4): await entered.get()
             for caller in callers:
@@ -231,8 +231,12 @@ def test_four_actual_jobs_retain_slots_after_caller_and_native_cancel_until_real
             with pytest.raises(asyncio.CancelledError): await waiting
             assert pool["active"] == 1 and len(actual["accounts"]) == 4
             stopping = asyncio.create_task(plugin.on_account_stop(account))
-            await disconnected.wait()
-            assert not stopping.done() and pool["active"] == 1
+            disconnect_checkpoint = asyncio.create_task(disconnected.wait())
+            await asyncio.wait({stopping, disconnect_checkpoint}, return_when=asyncio.FIRST_COMPLETED)
+            if stopping.done():
+                await stopping
+                pytest.fail("Account stop returned before the held folder job drained")
+            assert disconnected.is_set() and pool["active"] == 1
             release.set()
             await stopping
             assert pool["active"] == 0 and "folder_read_work" not in account.data
@@ -241,6 +245,9 @@ def test_four_actual_jobs_retain_slots_after_caller_and_native_cancel_until_real
             assert (await read(plugin, account)).folders
         finally:
             release.set()
+            if disconnect_checkpoint is not None:
+                disconnect_checkpoint.cancel()
+                await asyncio.gather(disconnect_checkpoint, return_exceptions=True)
             await asyncio.gather(*callers, return_exceptions=True)
             await asyncio.gather(*(folders.drain(item) for item in accounts))
             for task in (stopping, waiting):

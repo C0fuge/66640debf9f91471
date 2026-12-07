@@ -90,7 +90,7 @@ export async function checkPreferences({page,screenshotDir,chooseTopic,showFiles
   await dialog().getByRole("combobox",{name:"Theme",exact:true}).selectOption("day_blue");await save().click();
   await dialog().getByText("Preferences saved.",{exact:true}).waitFor();await button("Cancel").click();
   await page.getByText("No accounts configured",{exact:true}).waitFor();
-  assert.deepEqual((await page.evaluate(()=>window.actionFixture.preferences())).preferences,{...zeroAccountPreferences,theme:"day_blue"},"named palette is persisted with zero configured accounts, preserving the other four fields");
+  assert.deepEqual((await page.evaluate(()=>window.actionFixture.preferences())).preferences,{...zeroAccountPreferences,theme:"day_blue"},"named palette is persisted with zero configured accounts, preserving the other preferences");
   await button("App settings").click();assert.equal(await dialog().getByRole("combobox",{name:"Theme",exact:true}).inputValue(),"day_blue");
   await dialog().getByRole("combobox",{name:"Theme",exact:true}).selectOption("amoled");await button("Cancel").click();
   await page.waitForFunction(()=>document.documentElement.dataset.palette==="day_blue");

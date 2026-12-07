@@ -298,12 +298,19 @@ pub fn list_messages(
 
 /// Public display data from one cached history row. No storage paths or extensions.
 pub struct ChatExportMessage {
+    /// Opaque message identifier within its original conversation.
     pub message_id: String,
+    /// Native topic identifier when the message belongs to a topic.
     pub topic_id: Option<String>,
+    /// Incoming or outgoing relative to the owning account.
     pub direction: String,
+    /// Time reported by the connector, in Unix milliseconds.
     pub sent_at: Millis,
+    /// Saved sender name or sender title, when available.
     pub sender: Option<String>,
+    /// Literal cached message text, when present.
     pub text: Option<String>,
+    /// Attachment class, when present.
     pub media_kind: Option<String>,
 }
 

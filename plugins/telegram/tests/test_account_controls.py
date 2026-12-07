@@ -14,7 +14,7 @@ from telegram_plugin.plugin import TelegramPlugin
 
 def fixture(client):
     plugin = TelegramPlugin()
-    account = SimpleNamespace(id="owner", running=True, state="connected", data={"client": client}, _flows={})
+    account = SimpleNamespace(id="owner", running=True, state="connected", data={"client": client})
     plugin.accounts[account.id] = account
     return plugin, account
 
@@ -54,7 +54,8 @@ def password_state(enabled=False, *, passport=False):
     return BinaryReader(bytes(state)).tgread_object()
 
 
-def test_two_factor_email_requires_native_confirmation_and_retries_only_the_code(monkeypatch):
+@pytest.mark.parametrize("invalidate", [False, True])
+def test_two_factor_email_requires_native_confirmation_and_retries_only_the_code(monkeypatch, invalidate):
     monkeypatch.setattr(controls.password, "compute_digest", lambda algo, secret: b"synthetic-digest")
 
     async def run():
@@ -81,13 +82,23 @@ def test_two_factor_email_requires_native_confirmation_and_retries_only_the_code
         plugin, account = fixture(client)
         account.auth_step = steps.put
         flow = AuthFlow(account, controls.FLOW)
-        account._flows[controls.FLOW] = flow
-        account.flow = account._flows.__getitem__
+        account.flow = {controls.FLOW: flow}.__getitem__
         params = dto.TwoFactorSetParams(account_id=account.id, new_password="test-only", email="fixture@example.invalid")
         task = asyncio.create_task(plugin.set_two_factor(account, params))
         first = await steps.get()
         assert first.flow == "two_factor" and first.kind == "email_code" and first.min_length == first.max_length == 5
         assert not task.done()
+        if invalidate:
+            controls.invalidate(account)
+            assert not flow.submit(first.step_id, "54321")
+            with pytest.raises(rpc.NetworkError) as caught:
+                await task
+            assert caught.value.data["reason"] == "outcome_unknown"
+            await controls.drain(account)
+            assert "account_controls_email_flow" not in account.data
+            assert "account_controls_write" not in account.data and steps.empty()
+            assert writes == [functions.account.UpdatePasswordSettingsRequest]
+            return
         assert flow.submit(first.step_id, "12345")
         second = await steps.get()
         assert second.kind == "email_code" and second.error and second.step_id != first.step_id
