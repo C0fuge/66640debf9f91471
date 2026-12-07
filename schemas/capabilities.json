@@ -284,7 +284,6 @@
         "reactions.set": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/ReactionsSetParams" }] },
         "polls.create": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/PollsCreateParams" }] },
         "typing": { "oneOf": [{ "type": "boolean" }, { "$ref": "#/$defs/TypingParams" }] },
-        "ghost_mode": { "$ref": "#/$defs/Flag", "description": "API 1.17 allows presence=best_effort in the parameter object. The plugin attempts to report offline and suppresses read and typing actions. The platform may still show the user online." },
         "sign_out.preview": { "type": "boolean" },
         "sign_out": { "oneOf": [{ "type": "boolean" }, { "$ref": "sign_out.json#/$defs/SignOutCapabilityParams" }] },
         "folders.rules.preview": { "type": "boolean" },

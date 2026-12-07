@@ -1,7 +1,7 @@
 //! Synthetic real Core/Host/writer/reader regressions. Run only in isolated CI.
 use super::*;
 use crate::{
-    host::MemorySecretStore,
+    host::{HostConfig, MemorySecretStore},
     runtime::{Core, CoreConfig, NewAccount},
 };
 use serde_json::json;
@@ -13,6 +13,9 @@ struct Fixture {
 }
 impl Fixture {
     async fn new(mode: &str) -> Self {
+        Self::with_host_config(mode, |_| {}).await
+    }
+    async fn with_host_config(mode: &str, configure: impl FnOnce(&mut HostConfig)) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let plugin = dir.path().join("plugins/fixture");
         fs::create_dir_all(&plugin).unwrap();
@@ -27,6 +30,7 @@ impl Fixture {
         config.host.plugin_log_dir = None;
         config.host.shutdown_grace = Duration::from_millis(100);
         config.host.exit_grace = Duration::from_millis(100);
+        configure(&mut config.host);
         config
             .host
             .env
@@ -509,28 +513,45 @@ async fn four_unknown_final_jobs_hold_same_slots_until_original_process_drain() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn lost_caller_and_eof_never_release_original_work_before_owned_process_drain() {
     for eof in [false, true] {
-        let f = Fixture::new("valid").await;
+        let f = if eof {
+            // Longer than the bounded fixture checkpoint, so the Host cannot
+            // automatically reap the child while the test checks ownership.
+            Fixture::with_host_config("valid", |host| {
+                host.exit_grace = Duration::from_secs(30);
+                host.ping_interval = Duration::from_secs(60);
+            })
+            .await
+        } else {
+            Fixture::new("valid").await
+        };
         let update = f.update().await;
         let conn = update.origin().connection.upgrade().unwrap();
         let (actual, drops) = job();
         let caller = f.begin_final(update, actual);
         until(|| f.count("chats.reorder_pinned") == 1).await;
+        let id = f.last_id("chats.reorder_pinned");
         if eof {
+            let gate = fs::File::create_new(f.dir.path().join("events.jsonl.eof")).unwrap();
+            gate.lock().unwrap();
             let core = f.core.clone();
             let closing = tokio::spawn(async move {
-                let _=core.host().call_raw("fixture","chats.get",json!({"account_id":"fixture-control","chat_id":"-42","fixture_pinned_order_control":true,"action":"eof"}),None).await;
+                let _ = core.host().call_raw(
+                    "fixture", "chats.get",
+                    json!({"account_id":"fixture-control","chat_id":"-42","fixture_pinned_order_control":true,"action":"eof","hold_exit":true}),
+                    None,
+                ).await;
             });
-            until(|| f.trace().iter().any(|v| v["params"]["action"] == "eof")).await;
+            until(|| f.count("fixture.eof_draining") == 1).await;
+            assert!(conn.pinned_orders().contains_key(&id));
+            assert_eq!(drops.load(Ordering::SeqCst), 0);
+            drop(gate);
             assert!(caller.await.unwrap().is_err());
             closing.abort();
             let _ = closing.await;
         } else {
             caller.abort();
             let _ = caller.await;
-        }
-        // A genuine process exit plus owned drain may already have completed;
-        // EOF itself cannot release an original record which is still retained.
-        if !conn.pinned_orders().is_empty() {
+            assert!(conn.pinned_orders().contains_key(&id));
             assert_eq!(drops.load(Ordering::SeqCst), 0);
         }
         let host = f.core.host().clone();
@@ -542,7 +563,7 @@ async fn lost_caller_and_eof_never_release_original_work_before_owned_process_dr
             shutdown.abort();
             let _ = shutdown.await;
         }
-        until(|| drops.load(Ordering::SeqCst) == 1).await;
+        until(|| !conn.pinned_orders().contains_key(&id) && drops.load(Ordering::SeqCst) == 1).await;
         f.core.shutdown().await;
     }
 }

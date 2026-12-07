@@ -1,4 +1,5 @@
 """Synthetic ADR0075 framed Host peer; stdlib only, isolated CI data."""
+import fcntl
 import json
 import os
 import sys
@@ -141,6 +142,15 @@ for line in sys.stdin:
             sys.stdout.flush()
             with open(os.devnull, "w") as sink:
                 os.dup2(sink.fileno(), sys.stdout.fileno())
+            if params.get("hold_exit") is True:
+                # The Host must see stdout EOF and close stdin before the
+                # test can check ownership with the original child still alive.
+                sys.stdin.read()
+                with open(LOG, "a", encoding="utf-8") as target:
+                    target.write(json.dumps({"method": "fixture.eof_draining"}) + "\n")
+                with open(LOG + ".eof", "a+b") as gate:
+                    fcntl.flock(gate, fcntl.LOCK_EX)
+                break
         elif action == "old_alias":
             emit(response(params["request_id"], read_result(params["request_id"])))
         elif action == "cross":
