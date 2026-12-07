@@ -52,9 +52,12 @@ def test_original_start_self_logout_close_exact_cleanup_and_auth_required_before
         assert h.account.state=='auth_required' and not h.plugin._chat_settings_pool['accounts']
         assert h.account.data['sign_out_retiring']['released'] is True
         assert all(not (h.state/name).exists() for name in ('telegram.session-journal','telegram.session-wal','telegram.session-shm'))
-        # No optional token or native result body enters application JSON.
-        serialized=json.dumps(h.frames)
-        assert 'future_auth_token' not in serialized and 'temporary-login-token' not in serialized
+        # Initialize declares the discard policy. Only that declared capability
+        # may name the field; no optional token enters any application frame.
+        frames=[frame for frame in h.frames if frame.get('id')!=6]
+        assert 'future_auth_token' not in json.dumps(frames)
+        if token:
+            assert token.decode('ascii') not in json.dumps(h.frames)
         assert original is h.account.data['sign_out_session_owner'] and observed.main[1]>0
         await h.close()
     run(case())
