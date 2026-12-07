@@ -30,4 +30,5 @@ tempfile.workspace = true
 tauri = { version = "2.12", features = ["tray-icon"] }
 libloading = "=0.7.4"
 zbus = "=4.4.0"
+futures-util = "0.3"
 url = "=2.5.9"

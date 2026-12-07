@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CoreChange,CoreClient,PreferencesView } from "../src/core";
-import { defaultPreferences,defaultPreferencesView,validPreferences,validPreferencesView } from "../src/preferences/model";
+import { defaultPreferences,defaultPreferencesView,samePreferences,validPreferences,validPreferencesView } from "../src/preferences/model";
+import { defaultChatAppearance } from "../src/preferences/appearance";
 import { PreferencesStore } from "../src/preferences/store";
 import { contrast,themeTokens } from "../src/preferences/theme";
 import { renderAppNotice } from "../src/i18n";
@@ -27,6 +28,32 @@ test("preferences reject arbitrary fields, unnormalized RGB, malformed enums/rev
     {...defaultPreferences,locale:"unknown"},{...defaultPreferences,theme:undefined}])assert.equal(validPreferences(bad),false);
   for(const bad of [{...defaultPreferencesView(),revision:"01"},{...defaultPreferencesView(),revision:"18446744073709551616"},
     {...defaultPreferencesView(),version:2}])assert.equal(validPreferencesView(bad),false);
+});
+test("chat appearance snapshots remain backward compatible, bounded, and revisioned", async () => {
+  const appearance = {...defaultChatAppearance, avatarShape:"square", bubbleRadius:0, messageTextSize:24, bubbleWidth:55,
+    animationDuration:0, compactChatList:true, chatBackground:"dots"} as const;
+  assert.equal(samePreferences(defaultPreferences, {...defaultPreferences, appearance:defaultChatAppearance}), true);
+  assert.equal(validPreferences({...defaultPreferences, appearance}), true);
+  for (const bad of [null, {...appearance,bubbleRadius:29}, {...appearance,animationDuration:50.5},
+    {...appearance,chatBackground:"url(notes)"}, {...appearance,external:true}]) {
+    assert.equal(validPreferences({...defaultPreferences, appearance:bad}), false);
+  }
+  const f = fixture(), store = new PreferencesStore(f.client), stop = store.connect();
+  await tick();
+  store.open();
+  store.edit({appearance});
+  assert.equal(store.canSave(), true);
+  store.cancel();
+  assert.equal(store.snapshot().draft.appearance, undefined);
+  await tick();
+  store.open();
+  store.edit({appearance});
+  await store.save();
+  await tick();
+  assert.deepEqual(store.snapshot().committed?.preferences.appearance, appearance);
+  store.defaults();
+  assert.deepEqual(store.snapshot().draft.appearance, defaultChatAppearance);
+  stop();
 });
 test("read defaults never save; Cancel restores latest committed document rather than opening snapshot",async()=>{
   const f=fixture(),store=new PreferencesStore(f.client),stop=store.connect();await tick();assert.equal(store.snapshot().ready,true);assert.equal(f.saves.length,0);

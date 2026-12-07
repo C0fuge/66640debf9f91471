@@ -32,7 +32,7 @@ export function validMessageReplies(value:unknown,thread:ThreadKey,selection:Rep
 }
 const ledgers=new WeakMap<CoreClient,ReturnType<typeof createWork>>();
 export function discoveryWork(client:CoreClient){let work=ledgers.get(client);if(!work){work=createWork();ledgers.set(client,work);}return work;}
-type ReadKind="commands"|"replies"|"readers"|"translation";
+type ReadKind="commands"|"replies"|"readers"|"translation"|"transcription"|"botButton";
 function createWork(){
   // Account/domain identities are negative admission only, not source authority.
   // They intentionally exclude tokens/scopes so A→B→A or a fresh proof cannot

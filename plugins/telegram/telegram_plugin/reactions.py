@@ -9,6 +9,7 @@ import logging
 from contact_hub_sdk import errors as rpc, types as dto
 from telethon import functions, types as tl, utils
 
+from . import live_updates
 from .actions import fetch
 from .mapping import identifier, message, peer_id, resolve_chat
 from .reaction_info import key_from_tl, reaction_info, reactor_info, recent_reactors
@@ -199,6 +200,7 @@ async def who(client, p):
 
 
 async def refresh_live(account, client, update):
+    origin = live_updates.observation(account, update)
     if update.saved_peer_id is not None:
         return  # A saved-peer/monoforum identity is not the message-topic identity.
     async with account.data.setdefault("reaction_lock", asyncio.Lock()):
@@ -218,4 +220,4 @@ async def refresh_live(account, client, update):
         except rpc.PluginError:
             log.debug("Reaction refresh is unavailable; a later scoped read can refresh it.")
             return
-        await account.reaction_changed(chat, str(raw.id), values, reactors=recent_reactors(raw.reactions))
+        await account.reaction_changed(chat, str(raw.id), values, reactors=recent_reactors(raw.reactions), live=live_updates.is_current(account, origin))

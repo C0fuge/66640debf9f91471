@@ -22,7 +22,7 @@ from .group_member_ban import date as valid_date
 
 READ, METHOD, FAMILY = "chats.preview_pinned_order", "chats.reorder_pinned", "pinned_order_view"
 CAPABILITY = {"review_profile": 1, "folder": "inbox", "force": False}
-SIBLINGS = frozenset(("profile.get", "profile.update", "profile.photos", "contacts.info", "contacts.common_chats", "contacts.set", "blocked.list", "blocked.set", "lookup.username", "lookup.phone"))
+SIBLINGS = frozenset(("profile.get", "profile.update", "profile.photos", "contacts.info", "contacts.common_chats", "stories.list", "contacts.set", "blocked.list", "blocked.set", "lookup.username", "lookup.phone"))
 _HANDLERS = None
 _RAW_IMPLEMENTATIONS = tuple((name,getattr(raw_transport,name),getattr(raw_transport,name).__code__)
     for name in ('raw','owner','settle','received_exception','received_error'))

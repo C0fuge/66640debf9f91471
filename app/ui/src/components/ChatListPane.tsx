@@ -1,3 +1,4 @@
+import { useChatAppearance } from "../preferences/PreferencesProvider";
 import { FolderRulesPanel,folderRulesAvailable } from "./folders/FolderRulesPanel";
 import { folderRulesSupported } from "../core/folderRules";
 import { GroupJoinPanel } from "./groups/GroupJoinPanel";
@@ -7,7 +8,7 @@ import { useLocale, type Locale } from "../i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Archive, ChevronRight, MessageCircle, MoreHorizontal, Pin, Search, VolumeX, X } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import type { ChatListPaneProps, ChatSummary, CoreChange, PluginSummary, AccountSummary } from "../core";
+import type { ChatListPaneProps, ChatSummary, CoreChange, PluginSummary, AccountSummary, MediaAccess } from "../core";
 import { useSnapshot } from "./useSnapshot";
 import { ChatFlagsPanel } from "./ChatFlagsPanel";
 import { folderContext,nativeInbox,supportedFolder } from "./folders/folderReads";
@@ -46,6 +47,7 @@ interface Props extends ChatListPaneProps {
   accountName?: string;
   platformName?: string;
   platformColor?: string;
+  mediaAccess?: MediaAccess;
 }
 
 export function ChatListPane(props: Props) {
@@ -60,8 +62,9 @@ export function ChatListPane(props: Props) {
   return <AccountChats key={JSON.stringify([props.plugin?.pluginId, accountId])} {...props} accountId={accountId} />;
 }
 
-function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, prepareOpenThread, client, account, plugin, accountName, platformName, platformColor }: Props & { accountId: string }) {
+function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, prepareOpenThread, client, account, plugin, accountName, platformName, platformColor, mediaAccess }: Props & { accountId: string }) {
   const { t, locale, formatNumber,renderNotice } = useLocale();
+  const rowHeight = useChatAppearance().compactChatList ? 60 : 78;
   const [joinOpen,setJoinOpen]=useState(false),joinOpener=useRef<HTMLButtonElement|null>(null);
   const [creationOpen,setCreationOpen]=useState(false),creationOpener=useRef<HTMLButtonElement|null>(null);
   const [rulesOpen,setRulesOpen]=useState(false),rulesOpener=useRef<HTMLButtonElement|null>(null);
@@ -105,10 +108,11 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroller.current,
-    estimateSize: () => 78,
+    estimateSize: () => rowHeight,
     getItemKey: index => rows[index].thread.chatId,
     overscan: 5,
   });
+  useLayoutEffect(() => { virtual.measure(); }, [virtual, rowHeight]);
   useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [filter, query]);
   const definitions=folders.state.cache?.items??[],defaultInbox=definitions.find(nativeInbox);
   const folderPins=new Set(memberView?.items.filter(item=>item.folderPinned).map(item=>item.chat.thread.chatId));
@@ -198,7 +202,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
     {rulesOpen&&account&&plugin&&<FolderRulesPanel client={client} account={account} candidates={folders.state.cacheStale?[]:definitions} available={canEditRules} close={()=>{setRulesOpen(false);rulesOpener.current?.focus();}}/>}
     {manualOpen&&account&&plugin&&<ManualFoldersPanel client={client} account={account} plugin={plugin} close={()=>{setManualOpen(false);manualOpener.current?.focus();}}/>}
     {target && plugin && account && !error && <ChatFlagsPanel key={target.thread.chatId} client={client} row={target}
-      account={account} plugin={plugin} close={() => {
+      account={account} plugin={plugin} exportAvailable={mediaAccess?.saveCopy === true} close={() => {
         setMenu(null);
         if (opener.current?.isConnected) opener.current.focus(); else searchInput.current?.focus();
       }} />}

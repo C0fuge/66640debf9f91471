@@ -5,25 +5,30 @@ use tauri::{Manager, http::{self, Method, Request, Response}};
 
 const BYTE_LIMIT:u64=64*1024*1024;
 const UNAVAILABLE:&str="Cached media is unavailable.";
-fn audio_video_mime(mime:&str)->bool {
-    matches!(mime,"audio/mp4"|"audio/webm"|"audio/ogg"|"audio/mpeg"|"audio/wav"|"video/mp4"|"video/webm")
+fn binary_mime(mime:&str)->bool {
+    matches!(mime,"audio/mp4"|"audio/webm"|"audio/ogg"|"audio/mpeg"|"audio/wav"|"video/mp4"|"video/webm"|"application/vnd.contact-hub.emoji+json"|"application/vnd.contact-hub.reaction+json")
 }
 fn binary_expectation(session:&str,mime:&str,length:&str)->Result<u64,&'static str> {
     if session.len()!=32 || !session.bytes().all(|byte|byte.is_ascii_digit()||(b'a'..=b'f').contains(&byte))
-        || !audio_video_mime(mime) || length.is_empty() || length.len()>8 || !length.bytes().all(|byte|byte.is_ascii_digit()) {return Err(UNAVAILABLE);}
+        || !binary_mime(mime) || length.is_empty() || length.len()>8 || !length.bytes().all(|byte|byte.is_ascii_digit()) {return Err(UNAVAILABLE);}
     let size=length.parse::<u64>().map_err(|_|UNAVAILABLE)?;
-    if size==0 || size>BYTE_LIMIT || size.to_string()!=length {return Err(UNAVAILABLE);}Ok(size)
+    let limit=match mime {
+        "application/vnd.contact-hub.emoji+json"=>512*1024,
+        "application/vnd.contact-hub.reaction+json"=>2*1024*1024,
+        _=>BYTE_LIMIT,
+    };
+    if size==0 || size>limit || size.to_string()!=length {return Err(UNAVAILABLE);}Ok(size)
 }
 pub(crate) fn trusted_window(window:&tauri::WebviewWindow)->bool {
     window.label()=="main" && window.url().ok().as_ref().and_then(trusted_origin).is_some()
 }
 fn binary_body(response:CachedMediaResponse,mime:&str,length:u64)->Result<Vec<u8>,&'static str> {
-    if response.status!=200 || response.content_range.is_some() || !audio_video_mime(response.content_type)
+    if response.status!=200 || response.content_range.is_some() || !binary_mime(response.content_type)
         || response.content_type!=mime || response.content_length!=length || response.body.len() as u64!=length
         || length==0 || length>BYTE_LIMIT {return Err(UNAVAILABLE);}Ok(response.body)
 }
 /// Only the actual calling main webview may materialize a currently valid
-/// audio/video session. Expected descriptor fields can refuse, never grant IO.
+/// audio, video or bounded animation session. Expected descriptor fields can refuse, never grant IO.
 /// App retains its own original FD/control and actual four-job drain authority.
 #[tauri::command]
 pub(crate) async fn cached_media_bytes(window:tauri::WebviewWindow,app:tauri::State<'_,Arc<App>>,
@@ -160,7 +165,11 @@ mod tests {
         let session="0123456789abcdef0123456789abcdef";
         assert_eq!(binary_expectation(session,"audio/wav","67108864"),Ok(BYTE_LIMIT));
         for length in ["","0","01","+1","-1","1.0"," 1","67108865","18446744073709551615"] {assert!(binary_expectation(session,"audio/wav",length).is_err());}
-        for mime in ["image/png","audio/x-wav","audio/wav; codecs=1","text/plain",""] {assert!(binary_expectation(session,mime,"1").is_err());}
+        assert_eq!(binary_expectation(session,"application/vnd.contact-hub.reaction+json","2097152"),Ok(2*1024*1024));
+        assert!(binary_expectation(session,"application/vnd.contact-hub.reaction+json","2097153").is_err());
+        assert_eq!(binary_expectation(session,"application/vnd.contact-hub.emoji+json","524288"),Ok(512*1024));
+        assert!(binary_expectation(session,"application/vnd.contact-hub.emoji+json","524289").is_err());
+        for mime in ["image/png","application/json","audio/x-wav","audio/wav; codecs=1","text/plain",""] {assert!(binary_expectation(session,mime,"1").is_err());}
         for session in ["0123456789abcdef0123456789abcdeF","../private","0123456789abcdef0123456789abcdef?path=x"] {assert!(binary_expectation(session,"audio/wav","1").is_err());}
         for mime in ["audio/mp4","audio/webm","audio/ogg","audio/mpeg","audio/wav","video/mp4","video/webm"] {assert!(binary_expectation(session,mime,"1").is_ok());}
     }

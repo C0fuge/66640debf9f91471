@@ -1,5 +1,7 @@
+import type { ForwardReview } from "./messageForward";
 import type { AppPreferences, PreferencesView } from "../preferences/model";
-import type { SavedGifSelection, SavedGifs } from "./savedGifs";
+import type { GifSearch, GifSearchPage, GifSend, SavedGifSelection, SavedGifs } from "./savedGifs";
+import type { EmojiPackList, EmojiPackView, EmojiSource } from "./emojiMedia";
 export type { AppPreferences, PreferencesView } from "../preferences/model";
 
 // JSON contract shared by the desktop and development adapters. See docs/app-api.md.
@@ -206,6 +208,8 @@ export interface ReactionContext {
   availability: ReactionAvailability | null;
   canSet: boolean;
 }
+export interface PaidReactionReview {sessionId:string;confirmationToken:string;expiresAt:Millis;balance:string;currency:"XTR";cost:string;count:string;anonymous:boolean}
+export interface PaidReactionReceipt {snapshot:ReactionSnapshot|null;receipt:{count:string;anonymous:boolean;myCount:string}}
 export interface ReactorItem { userId: string; key: OrdinaryReactionKey; name: string | null; at: Millis | null }
 
 export interface Message {
@@ -226,6 +230,7 @@ export interface Message {
   deleted: boolean;
   delivery: string | null;
   isPinned?: boolean;
+  inlineButtons?: InlineCallbackButton[];
 }
 
 export type HistoryItem =
@@ -299,6 +304,9 @@ export interface BotCommandsView {accountId:string;scope:"private"|"conversation
 export type ReplyPreview=Omit<PinnedPreview,"cachedContext">;
 export interface MessageRepliesView {source:ThreadKey;sourceMessageId:string;threadChatId:string;items:ReplyPreview[];nextCursor:string|null}
 export interface MessageReadersView {source:ThreadKey;sourceMessageId:string;users:{userId:string;name:string|null;at:Millis|null}[]}
+export interface MessageTranscriptionView {source:ThreadKey;sourceMessageId:string;text:string;pending:boolean}
+export interface InlineCallbackButton {row:number;column:number;label:string;revision:string}
+export interface BotButtonView {source:ThreadKey;sourceMessageId:string;text:string|null;url:string|null}
 export interface MessageTranslationView {source:ThreadKey;sourceMessageId:string;toLanguage:string;text:string;entities:TextEntity[];fromLanguage:string|null}
 export type StickerSource="recent"|"favorites";
 export interface StickerChoice {stickerId:string;emoji:string|null;format:"static"|"animated"|"video";width:number|null;height:number|null}
@@ -320,7 +328,12 @@ export interface SessionSummary {
   createdAt:string|null;activeAt:string|null;current:boolean;official:boolean|null;
 }
 export interface AccountSessionsView {accountId:string;items:SessionSummary[];sessionContext:string|null}
-export interface CachedMediaDescriptor {historyGeneration?:string|null;sessionId:string;kind:"image"|"audio"|"video";mime:string;byteLength:string}
+export type PrivacyValue = "everybody" | "contacts" | "nobody";
+export interface AccountPrivacyRule {key:string;label:string;value:PrivacyValue;choices:PrivacyValue[]}
+export interface AccountPrivacyView {accountId:string;rules:AccountPrivacyRule[]}
+export interface AccountTwoFactorView {accountId:string;enabled:boolean;hint:string|null;hasRecoveryEmail:boolean|null;limit:"passport"|"pendingEmail"|"algorithm"|null}
+export interface GhostModeView {enabled:boolean;limitedPlatforms:string[];deliveryIncomplete:boolean}
+export interface CachedMediaDescriptor {historyGeneration?:string|null;sessionId:string;kind:"image"|"audio"|"video"|"animation";mime:string;byteLength:string}
 export interface CachedMediaSource {readonly url:string;dispose():void}
 export interface CommonChatSummary {chatId:string;kind:"group"|"channel";title:string|null;username:string|null;isForum:boolean|null}
 export interface CommonChatsView {accountId:string;userId:string;items:CommonChatSummary[];coverage:"prefix";limit:number}
@@ -411,6 +424,7 @@ export interface AuthStep {
 }
 
 export type CoreChange =
+  | { kind: "appLockChanged" }
   | { kind: "storageUnavailable" }
   | { kind: "reset" }
   | { kind: "inventory" }
@@ -423,7 +437,8 @@ export type CoreChange =
   | {kind:"folderRulesInvalidated";accountId:string}
   | {kind:"accountSignOutInvalidated";accountId:string}
   | { kind: "profileInvalidated";accountId:string;userId:string }
-  | { kind: "preferences" };
+  | { kind: "preferences" }
+  | { kind: "ghostMode" };
 
 export interface CoreFailure {
   code: "invalid_request" | "not_found" | "unsupported" | "conflict"
@@ -431,7 +446,7 @@ export interface CoreFailure {
   message: string;
   outcomeUnknown?: boolean;
   retrySafe?: false;
-  reason?: "storageUnavailable";
+  reason?: "storageUnavailable" | "appLocked";
   groupJoin?: {version:1;outcome:"not_performed";basis:"not_dispatched"|"telegram_rejected";retrySafe:false};
   groupCreate?: {version:1;outcome:"not_created";basis:"not_dispatched"|"telegram_rejected";retrySafe:false};
   groupPhotoUpload?: {version:1;phase:"before_remote"|"upload_only";finalDispatched:false;retrySafe:false};
@@ -462,7 +477,13 @@ export interface ChatFlagContext extends InThread {
   canSetAutoDelete: boolean;
 }
 
+export interface AppLockState { configured:boolean; locked:boolean; idleSeconds:number; retryAfterMs:number }
 export interface CoreOperations {
+  getAppLock(params:Record<string,never>):Promise<AppLockState>;
+  lockApp(params:Record<string,never>):Promise<AppLockState>;
+  appLockActivity(params:Record<string,never>):Promise<AppLockState>;
+  unlockApp(params:{passcode:string}):Promise<AppLockState>;
+  configureAppLock(params:{existingPasscode:string|null;passcode:string|null;idleSeconds:number}):Promise<AppLockState>;
   reviewAccountSignOut(params:{accountId:string}):Promise<AccountSignOutView>;
   discardAccountSignOut(params:{accountId:string;context:string}):Promise<null>;
   signOutAccount(params:{accountId:string;context:string}):Promise<AccountSignOutReceipt>;
@@ -531,17 +552,29 @@ export interface CoreOperations {
   getOwnProfile(params: Account): Promise<ProfileView>;
   getSenderProfile(params: InThread & { selection: ReplySelection }): Promise<ProfileView>;
   listCommonChats(params: Account & {userContext:string;limit:number}):Promise<CommonChatsView>;
+  listProfileStories(params: Account & {userContext:string}):Promise<ProfileStoriesView>;
+  openProfileStory(params: Account & {userContext:string;storyId:string}):Promise<CachedMediaDescriptor>;
   listBlockedUsers(params: Account & {limit:number;cursor:string|null}):Promise<BlockedUsersPage>;
   setUserBlocked(params: Account & {userId:string;userContext:string;blocked:boolean}):Promise<null>;
   lookupUsername(params:Account & {username:string}):Promise<LookupView>;
   lookupPhone(params:Account & {phone:string}):Promise<LookupView>;
   setContact(params:Account & {userId:string;contactContext:string;change:ContactChange}):Promise<null>;
   listAccountSessions(params:Account):Promise<AccountSessionsView>;
+  getAccountPrivacy(params:Account):Promise<AccountPrivacyView>;
+  setAccountPrivacy(params:Account & {key:string;value:PrivacyValue}):Promise<null>;
+  getAccountTwoFactor(params:Account):Promise<AccountTwoFactorView>;
+  setAccountTwoFactor(params:Account & {currentPassword:string|null;newPassword:string|null;hint:string|null;email:string|null}):Promise<null>;
+  getGhostMode(params:Record<string,never>):Promise<GhostModeView>;
+  setGhostMode(params:{enabled:boolean}):Promise<GhostModeView>;
   terminateAccountSessions(params:Account & {sessionContext:string;sessionId:string|null}):Promise<null>;
   listBotCommands(params:{source:BotCommandSource}):Promise<BotCommandsView>;
   listMessageReplies(params:InThread & {selection:ReplySelection;limit:32;cursor:string|null}):Promise<MessageRepliesView>;
+  reviewMessageForward(params:InThread & {selection:ReplySelection; query:string}):Promise<ForwardReview>;
+  forwardMessage(params:InThread & {context:string; targetChatId:string}):Promise<null>;
   listMessageReaders(params:InThread & {selection:ReplySelection}):Promise<MessageReadersView>;
   translateMessage(params:InThread & {selection:ReplySelection;toLanguage:string}):Promise<MessageTranslationView>;
+  transcribeMessage(params:InThread & {selection:ReplySelection}):Promise<MessageTranscriptionView>;
+  pressBotButton(params:InThread & {selection:ReplySelection;button:Omit<InlineCallbackButton,"label">}):Promise<BotButtonView>;
   listStickerChoices(params:Account & {source:StickerSource;sendTarget?:StickerSendTarget}):Promise<StickerChoicesView>;
   getStickerChoicePack(params:Account & {stickerId:string;choicePackContext:string;sendTarget?:StickerSendTarget}):Promise<StickerPackChoices|null>;
   setStickerPackInstalled(params:Account & {packId:string;managementContext:string;installed:boolean}):Promise<null>;
@@ -554,6 +587,12 @@ export interface CoreOperations {
   openStickerClip(params:Account & {stickerId:string;clipContext:string}):Promise<CachedMediaDescriptor>;
   openStickerThumbnail(params:Account & {stickerId:string;previewContext:string}):Promise<CachedMediaDescriptor>;
   listSavedGifs(params:Account):Promise<SavedGifs>;
+  listThreadGifs(params:InThread):Promise<SavedGifs>;
+  searchGifs(params:GifSearch):Promise<GifSearchPage>;
+  sendGif(params:GifSend):Promise<{messageId:string}>;
+  listEmojiPacks(params:Account):Promise<EmojiPackList>;
+  openEmojiPack(params:Account & {context:string;packId:string}):Promise<EmojiPackView>;
+  openEmojiMedia(params:Account & {source:EmojiSource}):Promise<CachedMediaDescriptor>;
   openSavedGif(params:SavedGifSelection):Promise<CachedMediaDescriptor>;
   setStickerFavorite(params:Account & {stickerId:string;actionContext:string;favorite:boolean}):Promise<null>;
   inventory(params: Record<string, never>): Promise<Inventory>;
@@ -569,6 +608,7 @@ export interface CoreOperations {
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;
   openCachedMessage(params: InThread & { messageId: string; limit: number; context?: string | null }): Promise<HistoryPage>;
   openCachedMedia(params:InThread&{selection:ReplySelection}):Promise<CachedMediaDescriptor>;
+  openChatAvatar(params:InThread):Promise<CachedMediaDescriptor|null>;
   closeCachedMedia(params:{sessionId:string}):Promise<null>;
   listChatTopics(params: InThread & { source: TopicSource; limit: number; cursor: string | null }): Promise<TopicPage>;
   getChatTopic(params: InThread): Promise<TopicSummary>;
@@ -588,14 +628,20 @@ export interface CoreOperations {
   deleteMessages(params: InThread & { messageIds: string[]; revoke: boolean }): Promise<null>;
   pinMessage(params: InThread & { messageId: string; silent: boolean }): Promise<null>;
   unpinMessage(params: InThread & { messageId: string }): Promise<null>;
+  createPoll(params: InThread & { question: string; options: string[] }): Promise<null>;
   votePoll(params: InThread & { messageId: string; optionIds: string[] }): Promise<PollResult>;
   closePoll(params: InThread & { messageId: string }): Promise<PollResult>;
   refreshPoll(params: InThread & { messageId: string }): Promise<PollResult>;
+  getPaidReactionBalance(params:InThread & {messageId:string}):Promise<{balance:string;currency:"XTR"}>;
+  refreshMessagePaidReaction(params:InThread & {messageId:string;count:string;anonymous:boolean}):Promise<PaidReactionReview>;
+  sendMessagePaidReaction(params:InThread & {messageId:string;sessionId:string;confirmationToken:string;count:string;anonymous:boolean}):Promise<PaidReactionReceipt>;
+  openMessageReactionEffect(params:InThread & {messageId:string;sessionId:string;contextToken:string;key:OrdinaryReactionKey}):Promise<CachedMediaDescriptor>;
   refreshMessageReactions(params: InThread & { messageId: string }): Promise<ReactionContext>;
   setMessageReactions(params: InThread & { messageId: string; sessionId: string; contextToken: string;
     keys: OrdinaryReactionKey[] }): Promise<{ snapshot: ReactionSnapshot | null }>;
   listMessageReactors(params: InThread & { messageId: string; sessionId: string; contextToken: string;
     key: OrdinaryReactionKey | null; cursor: string | null }): Promise<{ items: ReactorItem[]; nextCursor: string | null }>;
+  exportChat(params: InThread & {format:"html"|"json"}):Promise<{status:"saved";messageCount:number} | {status:"cancelled";messageCount:null}>;
   startMediaDownload(params: MediaStart): Promise<MediaJob>;
   startMediaSave(params: MediaStart): Promise<MediaJob>;
   listMediaJobs(params: InThread & { cursor: string | null; requestKey: string | null }): Promise<MediaJobPage>;
@@ -617,9 +663,17 @@ export interface CoreOperations {
   cancelAuth(params: AuthFlow): Promise<null>;
 }
 
-export interface CoreClient extends CoreOperations {
+type AccountControlMethods = "getAccountPrivacy" | "setAccountPrivacy" | "getAccountTwoFactor" | "setAccountTwoFactor" | "getGhostMode" | "setGhostMode";
+export type ProfileStoriesView = {
+  accountId:string; userId:string;
+  items:{storyId:string;kind:"photo"|"video";caption:string|null;postedAt:number;expiresAt:number}[];
+};
+type OptionalOperation = "reviewMessageForward" | "forwardMessage" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll";
+export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
+  Partial<Pick<CoreOperations, OptionalOperation>> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;
   subscribe(onChange: (change: CoreChange) => void): Promise<() => void>;
+  onNotificationOpen?(listener: (thread: ThreadKey) => void): Promise<() => void>;
 }
 
 export type CoreRequest = {

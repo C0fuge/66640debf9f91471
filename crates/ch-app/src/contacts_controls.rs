@@ -1,7 +1,8 @@
 //! Original-issued user reads and one-use main-blocklist mutations, never raw RPC.
 use super::*;
+use crate::cached_media::ScopedPreviewTarget;
 use ch_core::host::AccountPhase;
-use ch_protocol::{Empty,events::AccountState,dto::Profile,methods::{BlockedListParams,BlockedListResult,BlockedSetParams,ContactsCommonChatsParams,ContactsCommonChatsResult}};
+use ch_protocol::{Empty,events::AccountState,dto::Profile,methods::{BlockedListParams,BlockedListResult,BlockedSetParams,ContactsCommonChatsParams,ContactsCommonChatsResult,StoriesListParams,StoriesListResult}};
 use serde::de::DeserializeOwned;
 use std::{collections::BTreeMap,sync::atomic::{AtomicBool,Ordering},time::{Duration,Instant}};
 
@@ -87,28 +88,30 @@ pub(super) fn issue_sender(registry:&Arc<Mutex<Registry>>,original:Original,core
     sender:(&Thread,&crate::replies::Selection,&profile_cards::SenderTarget),profile:&Profile)->Option<String> {
     let (thread,selection,target)=sender;
     original.current(core,stop).ok()?;
-    let can_common=original.caps.has("common_chats");let can_write=original.caps.has("blocked")&&profile.is_blocked.is_some();
+    let can_read=original.caps.has("common_chats")||original.caps.has("stories");
+    let can_write=original.caps.has("blocked")&&profile.is_blocked.is_some();
     if !valid_user(&profile.user_id) || original.self_id.as_ref().is_none_or(|id|id==&profile.user_id)
-        || !can_common&&!can_write {return None;}
+        || !can_read&&!can_write {return None;}
     let proof=Proof {original,source:Source::Sender(Box::new(Sender {thread:thread.clone(),selection:selection.clone(),identity:Identity::from(target,db).ok()?,user:profile.user_id.clone(),blocked:profile.is_blocked})),expires:Instant::now()+TTL};
     lock(registry).issue(proof)
 }
 struct UserGuard {registry:Arc<Mutex<Registry>>,key:UserKey}
 impl Drop for UserGuard {fn drop(&mut self) {lock(&self.registry).users.remove(&self.key);}}
-enum Intent {Common {account:String,token:String,limit:u32},List {account:String,limit:u32,cursor:Option<String>},Set {account:String,user:String,token:String,blocked:bool}}
+enum Intent {Common {account:String,token:String,limit:u32},Stories {account:String,token:String,story_id:Option<String>},List {account:String,limit:u32,cursor:Option<String>},Set {account:String,user:String,token:String,blocked:bool}}
 pub(super) struct Job {intent:Intent,proof:Option<Proof>,guard:Option<Arc<UserGuard>>}
 impl Job {
-    fn account(&self)->&str {match &self.intent {Intent::Common {account,..}|Intent::List {account,..}|Intent::Set {account,..}=>account}}
+    pub(super) fn opens_story(&self)->bool {matches!(self.intent,Intent::Stories {story_id:Some(_),..})}
+    fn account(&self)->&str {match &self.intent {Intent::Common {account,..}|Intent::Stories {account,..}|Intent::List {account,..}|Intent::Set {account,..}=>account}}
     // Actual global admission has already succeeded under Service.state. No
     // proof is consumed on global/per-user contention; no user lock is queued.
     pub(super) fn admit(mut self,service:&Service)->Result<Self> {
-        let token=match &self.intent {Intent::Common {token,..}|Intent::Set {token,..}=>Some(token),Intent::List {cursor,..}=>cursor.as_ref()};
+        let token=match &self.intent {Intent::Common {token,..}|Intent::Stories {token,..}|Intent::Set {token,..}=>Some(token),Intent::List {cursor,..}=>cursor.as_ref()};
         let Some(token)=token else {return Ok(self);};
         let mut registry=lock(&service.user_controls);registry.prune();
         let proof=registry.entries.get(token).filter(|proof|proof.original.owner.owner().account_id==self.account()).cloned().ok_or(Failure::Conflict)?;
         proof.original.current(&service.core,&service.stop)?;
         match &self.intent {
-            Intent::Common {..} if !matches!(proof.source,Source::Sender(_))=>return Err(Failure::Invalid),
+            Intent::Common {..}|Intent::Stories {..} if !matches!(proof.source,Source::Sender(_))=>return Err(Failure::Invalid),
             Intent::List {limit,..}=> {
                 let Source::Blocked {paging,..}=&proof.source else {return Err(Failure::Invalid);};
                 if paging.limit!=*limit || paging.used || paging.next.is_none() || paging.pages>=8 || paging.rows>=256 {return Err(Failure::Conflict);}
@@ -152,6 +155,12 @@ impl Service {
         self.admit_sign_out_sibling(&account);
         if !is_valid_id(&account)||!(1..=32).contains(&limit)||cursor.as_deref().is_some_and(|cursor|!valid_token(cursor)) {return Err(Failure::Invalid);}
         self.admit(super::Job::UserControl(Box::new(Job {intent:Intent::List {account,limit,cursor},proof:None,guard:None}))).await
+    }
+    pub(crate) async fn profile_stories(self:&Arc<Self>,account:String,token:String,story_id:Option<String>)->Result<Value> {
+        self.admit_sign_out_sibling(&account);
+        if !is_valid_id(&account)||!valid_token(&token)
+            ||story_id.as_ref().is_some_and(|id|!id.parse::<i32>().is_ok_and(|value|value>0&&value.to_string()==*id)) {return Err(Failure::Invalid);}
+        self.admit(super::Job::UserControl(Box::new(Job {intent:Intent::Stories {account,token,story_id},proof:None,guard:None}))).await
     }
     pub(crate) async fn set_user_blocked(self:&Arc<Self>,account:String,user:String,token:String,blocked:bool)->Result<Value> {
         self.admit_sign_out_sibling(&account);
@@ -201,6 +210,51 @@ impl Service {
                 }
                 let answer=bounded(json!({"accountId":account,"userId":sender.user,"items":items,"coverage":"prefix","limit":limit}))?;
                 self.user_check(proof,life,None,false).await?;Ok(answer)
+            },
+            Intent::Stories {account,story_id,..}=> {
+                let proof=job.proof.as_ref().ok_or(Failure::Internal)?;
+                let Source::Sender(sender)=&proof.source else {return Err(Failure::Invalid);};
+                self.user_check(proof,life.clone(),None,false).await?;
+                let params=serde_json::to_value(StoriesListParams {account_id:account.clone(),user_id:sender.user.clone(),story_id:story_id.clone()}).map_err(|_|Failure::Invalid)?;
+                let mut result:StoriesListResult=self.user_call(&proof.original,"stories.list",params,false,entered).await?;
+                if let Some(id)=story_id {
+                    if result.stories.len()!=1 {return Err(Failure::Missing);}
+                    let story=result.stories.remove(0);
+                    if story.user_id!=sender.user||&story.id!=id||!matches!(story.media.kind.as_str(),"photo"|"video") {return Err(Failure::Conflict);}
+                    let expires=story.expires_at.ok_or(Failure::Internal)?;
+                    if story.posted_at.is_none_or(|posted|posted.unix_millis()>=expires.unix_millis()) {return Err(Failure::Internal);}
+                    let path=story.media.path.filter(|path|!path.is_empty()&&path.len()<=4096).ok_or(Failure::Unsupported)?;
+                    let original=proof.original.clone();
+                    let owner=original.owner.clone();let run=original.run.clone();let scope=original.revocation();
+                    let core=self.core.clone();let stop=self.stop.clone();
+                    let proof=proof.clone();
+                    let ttl=proof.expires;
+                    let check=Arc::new(move|| {
+                        if Instant::now()>=ttl || ch_protocol::common::Timestamp::now().unix_millis()>=expires.unix_millis() {return Err(Failure::Conflict);}
+                        original.current(&core,&stop)
+                    });
+                    return self.viewer.open_scoped_preview(ScopedPreviewTarget {
+                        owner,run,scope,video:story.media.kind.as_str()=="video",check,
+                        db_check:Arc::new(move|db|proof.check(db)),
+                    },path.into(),life).await;
+                }
+                if result.stories.len()>128 {return Err(Failure::Internal);}
+                let mut ids=BTreeSet::new();
+                let mut items=Vec::new();
+                let now=ch_protocol::common::Timestamp::now().unix_millis();
+                for story in result.stories {
+                    if story.user_id!=sender.user||!valid_user(&story.id)||!ids.insert(story.id.clone())
+                        ||!matches!(story.media.kind.as_str(),"photo"|"video") {return Err(Failure::Internal);}
+                    let posted=story.posted_at.ok_or(Failure::Internal)?.unix_millis();
+                    let expires=story.expires_at.ok_or(Failure::Internal)?.unix_millis();
+                    if expires<=posted {return Err(Failure::Internal);}
+                    if expires>now {
+                        items.push(json!({"storyId":story.id,"kind":story.media.kind.as_str(),"caption":story.caption,"postedAt":posted,"expiresAt":expires}));
+                    }
+                }
+                let answer=bounded(json!({"accountId":account,"userId":sender.user,"items":items}))?;
+                self.user_check(proof,life,None,false).await?;
+                Ok(answer)
             },
             Intent::Set {account,user,blocked,..}=> {
                 let proof=job.proof.as_ref().ok_or(Failure::Internal)?;self.user_check(proof,life.clone(),job.guard.clone(),true).await?;

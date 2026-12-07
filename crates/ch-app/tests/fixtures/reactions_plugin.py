@@ -11,6 +11,7 @@ PAID = {"paid": True}
 selection = {}
 pending = []
 get_missing = False
+paid_count = 0
 
 
 def write(value):
@@ -26,7 +27,7 @@ def state(p):
     key = (p["account_id"], p["chat_id"], p["message_id"])
     selected = selection.get(key, [HEART] if MODE == "policy-empty" else [])
     return [{"key": item, "count": 18446744073709551615 if MODE == "precision" else 3, "mine": item in selected}
-            for item in (HEART, UP, CUSTOM)] + [{"key": PAID, "count": 5, "mine": False, "my_count": 0}]
+            for item in (HEART, UP, CUSTOM)] + [{"key": PAID, "count": 5 + paid_count, "mine": paid_count > 0, "my_count": paid_count}]
 
 
 def message(p, *, write_reply=False):
@@ -55,12 +56,14 @@ def complete(frame):
 
 
 def handle(frame):
-    global get_missing
+    global get_missing, paid_count
     method, p, key = frame.get("method"), frame.get("params", {}), frame.get("id")
     if method is None or key is None:
         return
     if method == "initialize":
         caps = {"messages.get": True, "reactions.set": {"max": 16}, "reactions.custom": True, "reactions.who": True}
+        if MODE.startswith("paid-"):
+            caps["paid.react"] = True
         if MODE.startswith("without-"):
             caps[MODE.removeprefix("without-")] = False
         if MODE == "max-default":
@@ -98,6 +101,12 @@ def handle(frame):
             result.pop("reactions")
             result["allow_custom"] = True
         write({"id": key, "result": result})
+    elif method == "reactions.paid_balance":
+        write({"id": key, "result": {"balance": 50, "currency": "XTR"}})
+    elif method == "reactions.paid":
+        assert p["anonymous"] is True and p["count"] == 3
+        paid_count += p["count"]
+        write({"id": key, "result": {} if MODE == "paid-missing" else {"message": message(p)}})
     elif method == "reactions.set":
         assert p["big"] is False
         assert all(not k.get("paid") for k in p["reactions"])

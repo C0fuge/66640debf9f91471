@@ -1,0 +1,258 @@
+//! Linux freedesktop notifications. No message text or contact names leave the app.
+use std::{
+    collections::{BTreeMap, VecDeque},
+    future::Future,
+    sync::Arc,
+    time::Duration,
+};
+
+use ch_app::{App, DesktopNotification, NotificationEvents, NotificationThread};
+use futures_util::{StreamExt, future::join_all};
+use tauri::{AppHandle, Emitter, Manager};
+use zbus::{Proxy, proxy::CacheProperties, zvariant::Value};
+
+const SERVICE: &str = "org.freedesktop.Notifications";
+const PATH: &str = "/org/freedesktop/Notifications";
+const BUS_TIMEOUT: Duration = Duration::from_secs(1);
+const MAX_DISPLAYED: usize = 128;
+
+struct Displayed {
+    id: u32,
+    candidate: DesktopNotification,
+}
+
+type DisplayedThreads = BTreeMap<NotificationThread, Displayed>;
+
+struct Session {
+    proxy: Proxy<'static>,
+    bus: Proxy<'static>,
+    owner: String,
+    signals: zbus::proxy::SignalStream<'static>,
+}
+
+pub(crate) fn start(handle: AppHandle, app: Arc<App>) {
+    let mut events = app.notification_events();
+    let stop = app.shutdown_signal();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            // Keep consuming while offline. A successful reconnect never replays
+            // messages that arrived while no notification service was available.
+            let connecting = connect();
+            tokio::pin!(connecting);
+            let session = loop {
+                tokio::select! {
+                    _ = stop.cancelled() => return,
+                    batch = events.recv() => if batch.is_none() { return; },
+                    result = &mut connecting => break result,
+                }
+            };
+            if let Ok(session) = session {
+                events.discard_pending();
+                serve(&handle, &app, &mut events, session).await;
+            }
+            if stop.is_cancelled() {
+                return;
+            }
+            let retry = tokio::time::sleep(Duration::from_secs(2));
+            tokio::pin!(retry);
+            loop {
+                tokio::select! {
+                    _ = stop.cancelled() => return,
+                    batch = events.recv() => if batch.is_none() { return; },
+                    _ = &mut retry => break,
+                }
+            }
+        }
+    });
+}
+
+async fn bounded<T>(future: impl Future<Output = zbus::Result<T>>) -> Result<T, ()> {
+    tokio::time::timeout(BUS_TIMEOUT, future)
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())
+}
+
+async fn connect() -> Result<Session, ()> {
+    // Bound the entire handshake, including match rule registration.
+    bounded(async {
+        let connection = zbus::Connection::session().await?;
+        let bus = zbus::proxy::Builder::<Proxy<'_>>::new(&connection)
+            .destination("org.freedesktop.DBus")?
+            .path("/org/freedesktop/DBus")?
+            .interface("org.freedesktop.DBus")?
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?;
+        let owner: String = bus.call("GetNameOwner", &(SERVICE,)).await?;
+        // Both methods and signal matches are pinned to this unique owner.
+        // Numeric notification IDs from a restarted daemon are never reused.
+        let proxy = zbus::proxy::Builder::<Proxy<'_>>::new(&connection)
+            .destination(owner.clone())?
+            .path(PATH)?
+            .interface(SERVICE)?
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await?;
+        let signals = proxy.receive_all_signals().await?;
+        Ok(Session {
+            proxy,
+            bus,
+            owner,
+            signals,
+        })
+    })
+    .await
+}
+
+impl Session {
+    async fn owns_name(&self) -> bool {
+        let result: Result<String, ()> = bounded(self.bus.call("GetNameOwner", &(SERVICE,))).await;
+        result.is_ok_and(|owner| owner == self.owner)
+    }
+}
+
+async fn serve(
+    handle: &AppHandle,
+    app: &App,
+    events: &mut NotificationEvents,
+    mut session: Session,
+) {
+    let stop = app.shutdown_signal();
+    let mut displayed = DisplayedThreads::new();
+    let mut pending = VecDeque::new();
+    let mut ticks = tokio::time::interval(Duration::from_millis(250));
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    'session: loop {
+        tokio::select! {
+            _ = stop.cancelled() => break,
+            _ = ticks.tick() => {
+                if !session.owns_name().await { break; }
+                let mut stale = Vec::new();
+                for (thread, entry) in &displayed {
+                    if !app.notification_allowed(&entry.candidate).await {
+                        stale.push(thread.clone());
+                    }
+                }
+                let ids = stale.into_iter().filter_map(|thread| displayed.remove(&thread).map(|entry| entry.id));
+                close_all(&session.proxy, ids).await;
+            }
+            batch = events.recv() => {
+                let Some(batch) = batch else { break; };
+                for candidate in batch {
+                    if pending.len() == MAX_DISPLAYED { pending.pop_front(); }
+                    pending.push_back(candidate);
+                }
+            }
+            _ = std::future::ready(()), if !pending.is_empty() => {
+                let Some(candidate) = pending.pop_front() else { continue; };
+                if stop.is_cancelled() { break 'session; }
+                if !session.owns_name().await { break 'session; }
+                if !app.notification_allowed(&candidate).await { continue; }
+                if !displayed.contains_key(&candidate.thread) && displayed.len() >= MAX_DISPLAYED {
+                    // Eviction is deterministic and closes only our own ID.
+                    if let Some((_, entry)) = displayed.pop_first() {
+                        close_all(&session.proxy, [entry.id]).await;
+                    }
+                }
+                let replaces = displayed.get(&candidate.thread).map_or(0, |entry| entry.id);
+                // Recheck after any asynchronous eviction/owner lookup.
+                if !app.notification_allowed(&candidate).await { continue; }
+                let sound=app.notification_sound(&candidate).await;
+                if !app.notification_allowed(&candidate).await { continue; }
+                let Ok(id) = notify(&session.proxy, replaces, &candidate, sound).await else { break 'session; };
+                if id != 0 && !app.notification_allowed(&candidate).await {
+                    close_all(&session.proxy,[id]).await;
+                    continue;
+                }
+                if id != 0 {
+                    remember(&mut displayed, id, candidate);
+                }
+            }
+            signal = session.signals.next() => {
+                let Some(signal) = signal else { break; };
+                let header = signal.header();
+                // Defense in depth in addition to the unique-owner match rule.
+                if header.sender().map(|name| name.as_str()) != Some(session.owner.as_str()) { continue; }
+                match header.member().map(|name| name.as_str()) {
+                    Some("NotificationClosed") => {
+                        if let Ok((id, _reason)) = signal.body().deserialize::<(u32, u32)>() {
+                            forget(&mut displayed, id);
+                        }
+                    }
+                    Some("ActionInvoked") => {
+                        let Ok((id, action)) = signal.body().deserialize::<(u32, String)>() else { continue; };
+                        if action != "default" { continue; }
+                        if !session.owns_name().await { break; }
+                        let Some(entry) = displayed.values().find(|entry| entry.id == id) else { continue; };
+                        // Core revalidates and stores a pending target.
+                        // The renderer also consumes it at startup: an event alone
+                        // would be lost while its listener was not mounted.
+                        if app.queue_notification_open(&entry.candidate).await {
+                            let _ = handle.emit("desktop-notification-open", ());
+                            if let Some(window) = handle.get_webview_window("main") {
+                                let _ = window.show();
+                                let _ = window.unminimize();
+                                let _ = window.set_focus();
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    // The pinned owner prevents a shutdown race closing a new daemon's IDs.
+    // All closes share one deadline, even when the map is full.
+    close_all(&session.proxy, displayed.values().map(|entry| entry.id)).await;
+}
+
+fn remember(displayed: &mut DisplayedThreads, id: u32, candidate: DesktopNotification) {
+    // Even a broken daemon returning a duplicate ID cannot make a click target
+    // two different accounts/chats/topics.
+    forget(displayed, id);
+    displayed.insert(candidate.thread.clone(), Displayed { id, candidate });
+}
+
+fn forget(displayed: &mut DisplayedThreads, id: u32) {
+    displayed.retain(|_, entry| entry.id != id);
+}
+
+async fn close_all(proxy: &Proxy<'_>, ids: impl IntoIterator<Item = u32>) {
+    let closes = ids.into_iter().map(|id| async move {
+        let _: zbus::Result<()> = proxy.call("CloseNotification", &(id,)).await;
+    });
+    let _ = tokio::time::timeout(BUS_TIMEOUT, join_all(closes)).await;
+}
+
+async fn notify(
+    proxy: &Proxy<'_>,
+    replaces: u32,
+    candidate: &DesktopNotification,
+    sound: bool,
+) -> Result<u32, ()> {
+    let mut hints = std::collections::HashMap::<&str, Value<'_>>::new();
+    hints.insert("suppress-sound", Value::from(!sound));
+    if candidate.sound {
+        hints.insert("sound-name", Value::from("message-new-instant"));
+    }
+    let body = if candidate.reaction {
+        "New reaction"
+    } else {
+        "New message"
+    };
+    bounded(proxy.call(
+        "Notify",
+        &(
+            "Contact Hub",
+            replaces,
+            "",
+            "Contact Hub",
+            body,
+            vec!["default", "Open"],
+            hints,
+            -1_i32,
+        ),
+    ))
+    .await
+}

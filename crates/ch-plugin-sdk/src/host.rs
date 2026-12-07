@@ -660,6 +660,7 @@ impl Account {
     /// `messages.upsert`.
     pub fn messages_upsert(&self, messages: Vec<Message>) -> Result<(), EmitError> {
         self.emit(Event::MessagesUpsert(MessagesUpsertEvent {
+            live: false,
             account_id: self.aid(),
             messages,
         }))
@@ -695,6 +696,7 @@ impl Account {
         reactors: Option<Vec<Reactor>>,
     ) -> Result<(), EmitError> {
         self.emit(Event::ReactionChanged(ReactionChangedEvent {
+            live: false,
             account_id: self.aid(),
             chat_id,
             message_id,

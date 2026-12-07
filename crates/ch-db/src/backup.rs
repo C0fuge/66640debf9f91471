@@ -33,7 +33,7 @@ pub enum BackupError {
     #[error("snapshot filesystem operation failed: {0}")]
     Io(#[from] io::Error),
     /// The completed file was published, but its directory could not be synced.
-    #[error("snapshot file was created, but syncing its directory failed: {0}")]
+    #[error("snapshot was created, but syncing its directory failed: {0}")]
     Published(#[source] io::Error),
 }
 
@@ -44,20 +44,54 @@ pub enum BackupError {
 /// The destination must be a new name in an existing directory. The completed
 /// database is published without replacing any existing path, with mode `0600`.
 pub fn create(source: &Path, output: &Path) -> Result<(), BackupError> {
-    stage_database(output, |copy| {
-        let original = open_read_only(source)?;
-        check_contact_hub_schema(&original)?;
-        copy.pragma_update(None, "trusted_schema", "OFF")?;
-        {
-            let backup = Backup::new(&original, copy)?;
-            if backup.step(-1)? != StepResult::Done {
-                return Err(BackupError::Invalid(
-                    "SQLite could not finish the snapshot. Try again after other database work settles.",
-                ));
-            }
+    stage_database(output, |copy| copy_snapshot(source, copy))
+}
+
+fn copy_snapshot(source: &Path, copy: &mut Connection) -> Result<(), BackupError> {
+    let original = open_read_only(source)?;
+    check_contact_hub_schema(&original)?;
+    copy.pragma_update(None, "trusted_schema", "OFF")?;
+    {
+        let backup = Backup::new(&original, copy)?;
+        if backup.step(-1)? != StepResult::Done {
+            return Err(BackupError::Invalid(
+                "SQLite could not finish the snapshot. Try again after other database work settles.",
+            ));
         }
-        check_contact_hub_schema(copy)
-    })
+    }
+    check_contact_hub_schema(copy)
+}
+
+/// Restore a snapshot into a new private data directory with all accounts disabled.
+///
+/// Publish without replacing a file, symlink or directory at the destination.
+/// Media cache, credentials and platform sessions stay outside this operation.
+pub fn restore(source: &Path, destination: &Path) -> Result<(), BackupError> {
+    let name = destination.file_name().ok_or(BackupError::Invalid("choose a new data directory"))?;
+    let parent = destination.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let directory = File::open(parent.canonicalize()?)?;
+    if !directory.metadata()?.is_dir() {
+        return Err(BackupError::Invalid("the parent of the restore directory must exist"));
+    }
+    let directory_path = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+    let staging = tempfile::Builder::new().prefix(".ch-restore-")
+        .permissions(Permissions::from_mode(0o700)).tempdir_in(&directory_path)?;
+    stage_database_named(&staging.path().join("hub.db"), |copy| {
+        copy_snapshot(source, copy)?;
+        copy.pragma_update(None, "foreign_keys", "ON")?;
+        crate::migrations::run(copy, crate::migrations::LATEST)?;
+        copy.execute(
+            "UPDATE account SET enabled=0, state='disconnected', state_detail=NULL, reconnecting=0",
+            [],
+        )?;
+        Ok(())
+    })?;
+    let staged_name = staging.path().file_name().expect("temporary restore directory has a name");
+    rustix::fs::renameat_with(&directory, staged_name, &directory, name, rustix::fs::RenameFlags::NOREPLACE)
+        .map_err(io::Error::from)?;
+    let _ = staging.keep();
+    directory.sync_all().map_err(BackupError::Published)?;
+    Ok(())
 }
 
 pub(crate) fn open_read_only(source: &Path) -> Result<Connection, BackupError> {
@@ -93,6 +127,14 @@ pub(crate) fn stage_database<T>(
             "choose a backup filename separate from live database files",
         ));
     }
+    stage_database_named(output, write)
+}
+
+fn stage_database_named<T>(
+    output: &Path,
+    write: impl FnOnce(&mut Connection) -> Result<T, BackupError>,
+) -> Result<T, BackupError> {
+    let name = output.file_name().ok_or(BackupError::Invalid("choose a snapshot filename"))?;
     let parent = output
         .parent()
         .filter(|path| !path.as_os_str().is_empty())

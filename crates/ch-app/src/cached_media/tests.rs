@@ -249,3 +249,20 @@ async fn old_open_media_generation_is_rejected_even_when_original_file_and_messa
     app.core.ingest().with_ingest(|ingest| {ingest.db().conn().execute("UPDATE conversation_clear_state SET generation=generation+1",[]).unwrap();}).await.unwrap();
     assert_ne!(bytes(&app,&id,Some("bytes=0-7"),false).await.status,200,"actual descriptor must check its original durable generation before and after read");app.shutdown().await;
 }
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn reaction_effect_purpose_serves_only_shapes_and_rechecks_original_anchor() {
+    let (app,_)=fixture().await;
+    let data=br#"{"w":512,"h":512,"fr":60,"ip":0,"op":60,"layers":[{"ty":4,"ks":{},"shapes":[{"ty":"el","p":{"a":0,"k":[256,256]},"s":{"a":0,"k":[64,64]}}]}]}"#;
+    let file=app.core.host().config().cache_dir("owner").join("effect.json");std::fs::write(&file,data).unwrap();
+    let owner=app.core.accounts().storage_observation_for("owner").await.unwrap();
+    let anchor=Arc::new(std::sync::atomic::AtomicBool::new(true));let checked=anchor.clone();
+    let target=ReactionEffectTarget {owner,run:CancellationToken::new(),scope:CancellationToken::new(),check:Arc::new(||Ok(())),admission:Arc::new(||Ok(())),db_check:Arc::new(move|_|if checked.load(Ordering::SeqCst) {Ok(())}else{Err(Failure::Conflict)})};
+    let opened=app.cached_media.open_reaction_effect(target,file,Arc::new(())).await.unwrap();
+    assert_eq!(opened["kind"],"animation");assert_eq!(opened["mime"],"application/json");assert_eq!(opened.as_object().unwrap().len(),4);
+    let token=opened["sessionId"].as_str().unwrap();let response=bytes(&app,token,None,false).await;
+    assert_eq!(response.status,200);assert_eq!(response.body,data);assert_eq!(response.content_type,"application/json");
+    anchor.store(false,Ordering::SeqCst);
+    let refused=bytes(&app,token,None,false).await;assert_eq!(refused.status,409);assert_ne!(refused.body,data);
+    app.cached_media.close_session(token).unwrap();assert_eq!(bytes(&app,token,None,false).await.status,404);app.shutdown().await;
+}

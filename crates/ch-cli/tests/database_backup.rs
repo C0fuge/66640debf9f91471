@@ -145,3 +145,37 @@ fn cli_refuses_existing_paths_sidecars_and_unrecognized_sources() {
     assert!(!root.join("missing.sqlite").exists());
     assert!(db.integrity_ok().unwrap());
 }
+
+#[test]
+fn cli_restores_into_a_new_private_directory_with_accounts_disabled() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = Db::open(root.join("hub.db")).unwrap();
+    source.conn().execute_batch("INSERT INTO plugin (plugin_id,name,first_seen_at,last_seen_at)
+        VALUES ('fixture','Fixture',0,0);
+        INSERT INTO account (account_id,plugin_id,enabled,state,created_at,updated_at)
+        VALUES ('owner','fixture',1,'connected',0,0);
+        INSERT INTO settings (key,value_json,updated_at) VALUES ('fixture','true',0);").unwrap();
+    assert!(backup(root, "hub.db", "backup.sqlite").status.success());
+    let restore = |destination| Command::new(env!("CARGO_BIN_EXE_ch"))
+        .current_dir(root)
+        .args(["restore-db", "--source", "backup.sqlite", "--data-dir", destination])
+        .output().unwrap();
+    let response = restore("restored");
+    assert!(response.status.success(), "{}", String::from_utf8_lossy(&response.stderr));
+    let directory = root.join("restored");
+    let file = directory.join("hub.db");
+    assert_eq!(directory.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    let restored = Connection::open(file).unwrap();
+    let account = |conn: &Connection| conn.query_row("SELECT enabled,state FROM account WHERE account_id='owner'", [],
+        |row| Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?))).unwrap();
+    assert_eq!(account(&restored), (false, "disconnected".into()));
+    assert_eq!(account(source.conn()), (true, "connected".into()));
+    assert_eq!(restored.query_row("SELECT value_json FROM settings WHERE key='fixture'", [],
+        |row| row.get::<_, String>(0)).unwrap(), "true");
+    assert!(!restore("restored").status.success());
+    symlink("restored", root.join("existing-link")).unwrap();
+    assert!(!restore("existing-link").status.success());
+    assert_eq!(account(&restored), (false, "disconnected".into()));
+}

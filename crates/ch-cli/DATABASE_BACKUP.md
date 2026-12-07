@@ -17,6 +17,13 @@ The snapshot contains the database, including messages, contacts and database
 settings. It is an unencrypted file. Store it privately. Media, plugin session
 files and OS keyring entries are outside the database and outside this backup.
 
-Restore is a separate operation. Reopening the snapshot as the active database
-requires reconciling local paths and retained operations, verifying account
-credentials and sessions, and preventing automatic dispatch during recovery.
+Restore a snapshot to a fresh data directory with:
+
+```sh
+ch restore-db --source ./backup.sqlite --data-dir ./restored
+```
+
+The command publishes the new directory atomically and refuses any existing
+destination. You can inspect it with `CH_DATA_DIR` pointed at the restored
+directory. The restored accounts start disabled. Re-enabling an account for
+live use requires reconciling retained operations, cache files and credentials.

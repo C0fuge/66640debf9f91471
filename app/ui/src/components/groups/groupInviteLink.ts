@@ -7,11 +7,11 @@ import { groupActionLedger,type GroupActionReceipt } from "./groupActionLedger";
 
 const text=(value:unknown,max:number):value is string=>typeof value==="string"&&!value.includes("\0")&&!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(value)&&new TextEncoder().encode(value).length<=max;
 const peerId=(value:unknown):value is string=>text(value,256)&&value.length>0&&!value.startsWith("local:");
-export function validGroupInviteLink(value:unknown,thread:ThreadKey):value is GroupInviteLinkView{
+export function validGroupInviteLink(value:unknown,thread:ThreadKey,pluginId?:string):value is GroupInviteLinkView{
   if(!isObject(value)||Object.keys(value).length!==7||!["thread","context","title","kind","link","canReuse","canRotate"].every(key=>Object.hasOwn(value,key))||!isObject(value.thread)||Object.keys(value.thread).length!==3||!["accountId","chatId","topicId"].every(key=>Object.hasOwn(value.thread as object,key))||!peerId(thread.accountId)||!peerId(thread.chatId)||thread.topicId!==null
     ||value.thread.accountId!==thread.accountId||value.thread.chatId!==thread.chatId||value.thread.topicId!==null
     ||!(value.context===null||text(value.context,4096)&&value.context.length>0)||!(value.title===null||text(value.title,32*1024))
-    ||!(value.kind===null||["basicGroup","supergroup","broadcast"].includes(value.kind as string))||!(value.link===null||validInviteLink(value.link))
+    ||!(value.kind===null||["basicGroup","supergroup","broadcast"].includes(value.kind as string))||!(value.link===null||validInviteLink(value.link,pluginId))
     ||typeof value.canReuse!=="boolean"||typeof value.canRotate!=="boolean")return false;
   try{if(new TextEncoder().encode(JSON.stringify(value)).length>128*1024)return false;}catch{return false;}
   if(value.link!==null&&(value.title===null||value.kind===null))return false;
@@ -29,7 +29,7 @@ export type InviteAccess=ReturnType<typeof groupInviteLinkAccess>;
 // Review captures an observation revision, never another copy of the secret URL.
 export type InviteAction={revoke:boolean;targetTitle:string;revision:number;newIntent:boolean};
 type InviteReceipt=Extract<GroupActionReceipt,{field:"inviteLink"}>;
-export function groupInviteLinkSession(client:CoreClient,thread:ThreadKey,access:()=>InviteAccess){
+export function groupInviteLinkSession(client:CoreClient,thread:ThreadKey,access:()=>InviteAccess,pluginId?:string){
   thread={...thread};
   const ledger=groupActionLedger(client),work=chatSettingsWork(client),key=threadId(thread),listeners=new Set<()=>void>();
   let view:GroupInviteLinkView|null=null,result:string|null=null,reading=false,notice="",mounted=false,epoch=0,lifecycle=0,expires=0,timer:ReturnType<typeof setTimeout>|undefined;
@@ -54,7 +54,7 @@ export function groupInviteLinkSession(client:CoreClient,thread:ThreadKey,access
       invalidate();reading=true;notice="";const deadline=Date.now()+60_000,identity=lifecycle;let original=epoch;changed();
       try{const response=await work.run(thread.accountId,()=>{original=epoch;return client.readGroupInviteLink({thread});});
         if(!mounted||identity!==lifecycle||original!==epoch||!access().read||Date.now()>=deadline)return;
-        if(!validGroupInviteLink(response,thread))throw {code:"internal"};
+        if(!validGroupInviteLink(response,thread,pluginId))throw {code:"internal"};
         view=structuredClone(response);expires=deadline;arm();
       }catch(cause){if(mounted&&identity===lifecycle&&original===epoch)notice=failureText(cause);}finally{reading=false;changed();}
     },
@@ -65,7 +65,7 @@ export function groupInviteLinkSession(client:CoreClient,thread:ThreadKey,access
       ledger.notify();let original=epoch;
       const current=()=>mounted&&identity===lifecycle&&original===epoch&&access().read&&access().use;
       try{const response=await work.run(thread.accountId,()=>{original=epoch;return client.useGroupInviteLink({thread,context,revoke});});
-        if(!validInviteResult(response)||!current())throw {code:"unavailable",outcomeUnknown:true,retrySafe:false};
+        if(!validInviteResult(response,pluginId)||!current())throw {code:"unavailable",outcomeUnknown:true,retrySafe:false};
         receipt.phase="acknowledged";receipt.notice="Invite action acknowledged and checked. Read again before another action.";
         // Only this action's own admission may preserve its dedicated result.
         // Never refresh the original deadline, even after a delayed response.

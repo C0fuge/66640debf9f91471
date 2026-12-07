@@ -78,6 +78,10 @@ fn summaries(account:&str,snapshot:&FolderSnapshot,status:&str,context:Option<St
 fn membership(db:&Db,account:&str,folder:&str,context:&str,query:&str,snapshot:&FolderSnapshot,check:impl Fn(bool)->Result<()>)->Result<Value> {
     let row=snapshot.rows.iter().find(|row|row.folder_id==folder).ok_or(Failure::Missing)?;known_semantics(row,snapshot)?;
     if !matches!(row.kind,FolderKind::Custom|FolderKind::Default|FolderKind::Chatlist)||!matches!(row.matching,FolderMatching::Generic|FolderMatching::Telegram) {return Err(Failure::Unsupported);}
+    if row.matching==FolderMatching::Generic
+        && row.ext.as_ref().and_then(|ext|ext.get("max")).and_then(|max|max.get("membership_supported")).and_then(Value::as_bool)==Some(false) {
+        return Err(Failure::Unsupported);
+    }
     let rules=row.rules.as_ref();
     if rules.is_some_and(|rules|rules.include_kinds.as_ref().is_some_and(|kinds|kinds.iter().any(|kind|!matches!(kind,FolderIncludeKind::Contacts|FolderIncludeKind::NonContacts|FolderIncludeKind::Groups|FolderIncludeKind::Channels|FolderIncludeKind::Bots)))) {return Err(Failure::Unsupported);}
     let telegram=row.matching==FolderMatching::Telegram;

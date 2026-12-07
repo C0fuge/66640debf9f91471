@@ -398,3 +398,39 @@ async fn missing_poll_reads_preserve_stored_state_and_foreign_reads_are_ordinary
         app.shutdown().await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ordinary_poll_is_adopted_only_from_an_exact_receipt() {
+    for mode in ["create-poll-good", "create-poll-foreign", "create-poll-lost"] {
+        let (app, thread) = fixture(mode).await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let account = app.account(&thread.account_id).await.unwrap();
+                if account.me_user_id.as_deref() == Some("1") { break; }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        let invalid = request(&app, "createPoll", json!({"thread":thread,"question":"Fixture?","options":["Left","Left"]})).await;
+        assert_eq!(invalid["error"]["code"], "invalid_request");
+        let closed = Thread { topic_id: Some("closed".into()), ..thread.clone() };
+        let unavailable = request(&app, "createPoll", json!({"thread":closed,"question":"Fixture?","options":["Left","Right"]})).await;
+        assert_eq!(unavailable["ok"], false);
+        assert!(calls(&app).is_empty());
+
+        let result = request(&app, "createPoll", json!({"thread":thread,"question":"Fixture?","options":["Left","Right"]})).await;
+        let trace = calls(&app);
+        assert_eq!(trace.len(), 1);
+        assert_eq!(trace[0]["method"], "polls.create");
+        assert_eq!(trace[0]["params"], json!({"account_id":thread.account_id,"chat_id":"chat","question":"Fixture?","options":["Left","Right"],"anonymous":true}));
+        let stored = stored(&app, &thread, "created-poll").await;
+        if mode == "create-poll-good" {
+            assert_eq!(result, json!({"ok":true,"value":null}));
+            assert_eq!(stored.unwrap().poll.unwrap().question, "Fixture?");
+        } else {
+            assert_eq!(result["error"]["outcomeUnknown"], true);
+            assert_eq!(result["error"]["retrySafe"], false);
+            assert!(stored.is_none());
+        }
+        app.shutdown().await;
+    }
+}

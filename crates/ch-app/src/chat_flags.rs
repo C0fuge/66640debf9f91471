@@ -77,12 +77,14 @@ struct Settings {muted:Option<bool>,end:Option<Timestamp>,state:MuteState,second
 #[serde(deny_unknown_fields)]
 struct Metadata {mute_state:MuteState,can_set_mute:bool,can_set_auto_delete:bool}
 impl Settings {
-    fn observed(obs:&Conversation,caps:&Capabilities)->Self {
-        let metadata=obs.ext.as_ref().and_then(|ext|ext.get("telegram")).and_then(|value|value.get("chat_settings"))
+    fn observed(obs:&Conversation,caps:&Capabilities,plugin:&str)->Self {
+        let namespace=if plugin=="max" {"max"}else{"telegram"};
+        let metadata=obs.ext.as_ref().and_then(|ext|ext.get(namespace)).and_then(|value|value.get("chat_settings"))
             .and_then(|value|serde_json::from_value::<Metadata>(value.clone()).ok());
         let Some(meta)=metadata else {return Self::default();};
         let (state,muted,end)=match meta.mute_state {
             MuteState::Explicit if obs.muted.is_some() && obs.mute_until.is_some()=> (MuteState::Explicit,obs.muted,obs.mute_until),
+            MuteState::Explicit if plugin=="max" && obs.muted==Some(true)=> (MuteState::Explicit,Some(true),None),
             MuteState::Inherited if obs.muted.is_none() && obs.mute_until.is_none()=> (MuteState::Inherited,None,None),
             _=>(MuteState::Unknown,None,None),
         };
@@ -624,7 +626,7 @@ async fn operate(
         .await
         .map_err(|err| Failure::from(&err))?;
     group_metadata::bounded(&raw,1024*1024)?;
-    let mut raw=raw;let _=group_invite_link::take_namespace(&mut raw);
+    let mut raw=raw;group_invite_link::strip_namespace(&mut raw);
     let obs = serde_json::from_value::<ChatsGetResult>(raw)
         .map_err(|_| Failure::Internal)?
         .conversation;
@@ -633,7 +635,7 @@ async fn operate(
     }
     target.live(core)?;
     let (pinned, marked_unread, archived) = (obs.pinned, obs.marked_unread, obs.archived);
-    let settings=Settings::observed(&obs,&target.caps);
+    let settings=Settings::observed(&obs,&target.caps,&target.owner.plugin_id);
     let observed=settings.clone();
     let lifetime=actual.clone();let current=core.clone();
     let t = target.clone();

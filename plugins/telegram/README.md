@@ -144,7 +144,8 @@ Verify46623577423, with new EN/RU desktop/mobile capture inspection.
 | `stickers.manage` | `stickers.install` | Candidate native69: exact original ordinary pack desired Install/Remove, fresh full pre/post target attestation, Success and Archive accepted with explicit archive-effects warning. No affected-list claim or automatic retry. |
 | `stickers.search` | `stickers.search` | Candidate native70: explicit literal ordinary pack search; complete typed preview validation before local prefix. Issues only opaque p; no document search or cover-document authority. |
 | `stickers` | `stickers.recent`, `stickers.packs`, `stickers.pack`, `stickers.thumb` | Fresh ordinary-sticker catalog, server-order installed packs, complete verified pack documents and explicit static thumbnail reads. Account/runtime-scoped opaque references; no search, sending, management, emoji/mask catalogs or animated playback. |
-| `gifs` | `gifs.list`, `gifs.thumb`, `gifs.clip` | Saved ordinary MP4 animations in Telegram order. Opaque references belong to the current account run and the last successful list. Static previews and clips are fetched explicitly, with a 2 MiB preview limit and a 16 MiB clip limit. |
+| `gifs`, `gifs.search`, `gifs.send` | `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send` | Saved MP4 and Telegram's configured inline GIF provider. Opaque references belong to the account run and original catalog. Explicit static previews and clips have 2 MiB and 16 MiB limits. One original Telegram send uses the saved document or the inline query/result pair. |
+| `custom_emoji`, `emoji.animated` | `emoji.packs`, `emoji.pack`, `emoji.custom_files`, `emoji.animated` | Installed custom emoji catalogs and explicit emoji file reads. Standard animated emoji use Telegram's animated emoji sticker set. |
 | `stickers.play` | `stickers.clip` | Explicit original-issued full ordinary TGS/WebM retrieval to a private PathResult. Local limits: positive TGS <=256 KiB, WebM <=8 MiB, declared/actual size exact. TGS retrieval does not provide GUI animation rendering. |
 
 Entity ranges use UTF-16 units. The handshake lists each supported outbound entity type. Incoming named mentions carry the Telegram user ID. Message and draft events preserve Telegram’s marked peer IDs and forum topic IDs where supplied. Forward attribution, quote entities/offsets, service actions, pin/silent flags, reply counts, TTL and bot/effect IDs retain their known fields. Incoming photos/documents retain kind, dimensions, size, filename, MIME, duration, packed voice waveform, audio title/performer, spoiler and sticker metadata without probing files. Poll snapshots preserve questions, answers, known counts/selection/correctness, quiz explanations and server-reported close dates. Unmapped service action types stay visible as an `other` action with their type name. The new/edit/delete, inbox/outbox read and draft listeners forward the fields they know. A DM deletion can omit the chat ID. Other unimplemented message fields remain absent. The server may report a duplicate random ID without returning the original message after an interrupted send. The plugin requires a matching acknowledgement before reporting success. [Telegram sendMessage](https://core.telegram.org/method/messages.sendMessage) · [Plugin contract](../../docs/plugin-api.md)
@@ -420,9 +421,23 @@ checks through the actual owned entry and exercise held queue/network/file-fsync
 four global jobs, lost callers/drain waiters, repeated cancellation, stop and the
 actual deadline. Their dependency-backed cloud verification is pending.
 
+## Account privacy and two-step verification
+
+`privacy.get` and `privacy.set` work with Telegram's simple audience rules. The
+plugin leaves custom exception lists to Telegram and checks the current rule
+before a write. `two_factor.get` reads status, hint and recovery availability.
+`two_factor.set` uses Telegram SRP and waits for recovery-email confirmation
+when prompted. Password changes that require handling Telegram Passport data,
+an existing pending email confirmation, or another password algorithm stay in
+Telegram. [Privacy settings](https://core.telegram.org/api/privacy) · [Telegram SRP](https://core.telegram.org/api/srp) · [Passport encryption](https://core.telegram.org/passport/encryption)
+
+Contact Hub suppresses read receipts and typing at the host when ghost mode is
+active. Telegram can show you briefly online after sending a message, so its
+strict `ghost_mode` capability stays unavailable. [Telegram FAQ](https://telegram.org/faq#q-who-can-see-me-online)
+
 ## Remaining method groups
 
-The API1.11 registry contains130 methods:127 core-to-plugin methods and three host services. The verified baseline covers101/127 after full cloud run47190285632, paired with App126/API1.11/schema16. The26 methods below remain unimplemented. This includes only bounded ADR0071 self-only whole-chat clearing, ADR0070 private-invite joining and prior verified feature subsets; broader group types/photo formats remain unfinished. Counts and synthetic acceptance do not establish whole-app or real-account readiness. [Method registry](../../schemas/methods/registry.json)
+The API1.11 registry contains130 methods:127 core-to-plugin methods and three host services. The verified baseline covers101/127 after full cloud run47190285632, paired with App126/API1.11/schema16. The table lists follow-ups from that baseline and includes later verified or in-progress features. This includes only bounded ADR0071 self-only whole-chat clearing, ADR0070 private-invite joining and prior verified feature subsets; broader group types/photo formats remain unfinished. Counts and synthetic acceptance do not establish whole-app or real-account readiness. [Method registry](../../schemas/methods/registry.json)
 
 | Follow-up group | Pending methods |
 | --- | --- |
@@ -430,8 +445,7 @@ The API1.11 registry contains130 methods:127 core-to-plugin methods and three ho
 | Reactions | `reactions.paid`, `reactions.paid_balance`, `reactions.effect` |
 | Bots | `bots.press_button` |
 | Chat settings and folders | `chats.leave`, `chats.reorder_pinned`, `folders.set_rules` |
-| Contacts, profile, privacy and sessions | `profile.update`, `stories.list`, `privacy.get`, `privacy.set`, `two_factor.get`, `two_factor.set`, `ghost.apply`, `account.sign_out` |
-| GIFs and emoji | `gifs.list`, `gifs.search`, `gifs.thumb`, `gifs.clip`, `gifs.send`, `emoji.custom_files`, `emoji.packs`, `emoji.pack`, `emoji.animated` |
+| Contacts, profile, privacy and sessions | `profile.update`, `stories.list`, `ghost.apply`, `account.sign_out` |
 
 ## Verification boundary
 

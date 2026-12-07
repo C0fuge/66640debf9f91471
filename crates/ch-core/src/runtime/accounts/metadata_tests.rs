@@ -308,3 +308,38 @@ async fn cancelled_shutdown_and_drainer_keep_actual_metadata_work_owned_and_old_
     assert!(f.core.accounts().0.logical_owners.capture(&row).is_none());
     reopened.shutdown().await;
 }
+
+#[tokio::test]
+async fn desktop_incoming_requires_owned_live_commit_and_revokes_with_original_owner() {
+    use crate::runtime::CoreChange;
+    let f = Fixture::new().await;
+    let owner = f.snapshot();
+    let mut changes = f.core.bus().subscribe();
+    let event = |id: &str, live: bool| Event::from_params("messages.upsert", serde_json::json!({
+        "account_id":"owner", "live":live,
+        "messages":[{"id":id,"chat_id":"chat","direction":"in","sent_at":"2026-01-01T00:00:00Z","text":"Synthetic"}]
+    })).unwrap();
+    // Raw delivery, even with a claimed live hint, carries no original owner.
+    f.core.ingest().deliver("fixture", event("raw", true).unwrap()).await.unwrap();
+    f.core.ingest().deliver_owned("fixture", owner.origin().clone(), event("history", false).unwrap()).await.unwrap();
+    while let Ok(change) = changes.try_recv() {
+        assert!(!matches!(change, CoreChange::DesktopIncoming(_)));
+    }
+    f.core.ingest().deliver_owned("fixture", owner.origin().clone(), event("live", true).unwrap()).await.unwrap();
+    let mut incoming = None;
+    while let Ok(change) = changes.try_recv() {
+        if let CoreChange::DesktopIncoming(candidate) = change { incoming = Some(candidate); }
+    }
+    let incoming = incoming.expect("only the committed owned live event qualifies");
+    assert_eq!(incoming.plugin_id(), "fixture");
+    assert_eq!(incoming.applied().event, "messages.upsert");
+    assert!(incoming.is_current());
+    let empty = Event::from_params("messages.upsert", serde_json::json!({"account_id":"owner","live":true,"messages":[]})).unwrap().unwrap();
+    f.core.ingest().deliver_owned("fixture", owner.origin().clone(), empty).await.unwrap();
+    while let Ok(change) = changes.try_recv() {
+        assert!(!matches!(change, CoreChange::DesktopIncoming(_)), "a no-op is never a desktop candidate");
+    }
+    f.core.accounts().remove("owner").await.unwrap();
+    assert!(!incoming.is_current(), "queued candidates follow original owner revocation");
+    f.core.shutdown().await;
+}

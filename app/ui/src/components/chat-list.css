@@ -17,10 +17,10 @@
 .chat-scroll { flex: 1; overflow-y: auto; min-height: 0; scrollbar-width: thin; }
 .chat-list { list-style: none; position: relative; padding: 0; margin: 0; }
 .chat-list li { position: absolute; top: 0; left: 0; width: 100%; padding: 0 7px; }
-.chat-row { display: flex; width: 100%; height: calc(100% - 5px); margin-top: 3px; align-items: center; gap: 11px; padding: 10px; border: 0; border-radius: 8px; background: transparent; text-align: left; }
+.chat-row { display: flex; width: 100%; height: calc(100% - 5px); margin-top: 3px; align-items: center; gap: 11px; padding: 10px; border: 0; border-radius: 8px; background: transparent; text-align: left; transition: background-color var(--ui-motion-duration) ease-out; }
 .chat-row:hover { background: var(--rail-hover); }
 .chat-row[aria-current="true"] { background: var(--selected); box-shadow: inset 2px 0 var(--accent); }
-.row-avatar { width: 43px; height: 43px; display: grid; place-items: center; flex: none; position: relative; border-radius: 14px; font-size: 15px; font-weight: 650; }
+.row-avatar { width: 43px; height: 43px; display: grid; place-items: center; flex: none; position: relative; border-radius: var(--avatar-radius, 14px); font-size: 15px; font-weight: 650; }
 .tone-0 { background: var(--avatar-tone-0); color: var(--avatar-tone-0-ink); }
 .tone-1 { background: var(--avatar-tone-1); color: var(--avatar-tone-1-ink); }
 .tone-2 { background: var(--avatar-tone-2); color: var(--avatar-tone-2-ink); }
@@ -42,6 +42,9 @@
 .chat-list li:has(.chat-menu-button) .chat-row { flex: 1; min-width: 0; }
 .chat-menu-button { display: grid; place-items: center; width: 30px; min-height: 36px; background: transparent; border: 0; color: var(--muted); }
 .chat-menu-button:hover, .chat-menu-button[aria-expanded="true"] { color: var(--accent-text); }
+:root[data-compact-chat-list="true"] .chat-row { gap: 8px; padding: 6px 8px; }
+:root[data-compact-chat-list="true"] .row-avatar { width: 35px; height: 35px; }
+:root[data-compact-chat-list="true"] .row-title-line { margin-bottom: 2px; }
 .chat-flags-panel { padding: 12px; border-top: 1px solid var(--border); }
 .chat-flags-panel strong { display: block; margin-bottom: 8px; }
 .chat-flags-panel > button:first-child { float: right; }

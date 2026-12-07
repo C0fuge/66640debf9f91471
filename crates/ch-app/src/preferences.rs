@@ -1,4 +1,4 @@
-//! Global, bounded and actually owned appearance preferences. No account authority.
+//! Global, bounded and actually owned application preferences. No account authority.
 use crate::{DirectoryLifetime,events::Invalidation,wire::{Failure,Result}};
 use ch_core::runtime::Core;
 use ch_db::Db;
@@ -11,7 +11,7 @@ use tokio::{sync::{Semaphore,OwnedSemaphorePermit,broadcast,oneshot},task::JoinH
 use tokio_util::sync::CancellationToken;
 
 const KEY:&str="app.preferences.v1";
-const MAX_DOCUMENT:usize=1024;
+const MAX_DOCUMENT:usize=8192;
 const READS:u32=4;
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
@@ -22,6 +22,58 @@ enum LegacyTheme {Dark,Light}
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="lowercase")]
 pub(crate) enum Locale {En,Ru}
+/// Global desktop notification choices. Account IDs only exclude delivery; they grant no authority.
+#[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct NotificationPreferences {
+    pub enabled:bool,pub reactions:bool,pub sound:bool,pub excluded_accounts:Vec<String>,
+}
+impl Default for NotificationPreferences {
+    fn default()->Self {Self {enabled:true,reactions:true,sound:true,excluded_accounts:Vec::new()}}
+}
+impl NotificationPreferences {
+    fn validate(&self)->Result<()> {
+        if self.excluded_accounts.len()>64 || self.excluded_accounts.iter().any(|id|!ch_protocol::common::is_valid_id(id))
+            || self.excluded_accounts.iter().enumerate().any(|(i,id)|self.excluded_accounts[..i].contains(id)) {return Err(Failure::Invalid);}
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AvatarShape { Classic, Circle, Rounded, Square }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ChatBackground { Plain, Dots, Grid }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ChatAppearance {
+    avatar_shape: AvatarShape,
+    bubble_radius: u8,
+    message_text_size: u8,
+    bubble_width: u8,
+    animation_duration: u16,
+    compact_chat_list: bool,
+    chat_background: ChatBackground,
+}
+
+impl ChatAppearance {
+    fn validate(self) -> Result<()> {
+        if self.bubble_radius > 28 || !(12..=24).contains(&self.message_text_size)
+            || !(55..=100).contains(&self.bubble_width) || self.animation_duration > 400
+        {
+            return Err(Failure::Invalid);
+        }
+        Ok(())
+    }
+}
+
+// Omission is the legacy wire shape. An explicit value must be a complete object.
+fn chat_appearance<'de, D: serde::Deserializer<'de>>(input: D) -> std::result::Result<Option<ChatAppearance>, D::Error> {
+    ChatAppearance::deserialize(input).map(Some)
+}
+
 #[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub(crate) struct Preferences {
@@ -31,9 +83,12 @@ pub(crate) struct Preferences {
     #[serde(deserialize_with="Option::deserialize")]
     outgoing_bubble:Option<String>,
     locale:Locale,
+    notifications:NotificationPreferences,
+    #[serde(default, deserialize_with = "chat_appearance", skip_serializing_if = "Option::is_none")]
+    appearance:Option<ChatAppearance>,
 }
 impl Default for Preferences {
-    fn default()->Self {Self {theme:Theme::Dark,accent:"#9dd6c4".into(),incoming_bubble:None,outgoing_bubble:None,locale:Locale::En}}
+    fn default()->Self {Self {theme:Theme::Dark,accent:"#9dd6c4".into(),incoming_bubble:None,outgoing_bubble:None,locale:Locale::En,notifications:NotificationPreferences::default(),appearance:None}}
 }
 impl Preferences {
     fn validate(&mut self)->Result<()> {
@@ -43,7 +98,8 @@ impl Preferences {
         }
         color(&mut self.accent)?;
         for value in [&mut self.incoming_bubble,&mut self.outgoing_bubble].into_iter().flatten() {color(value)?;}
-        Ok(())
+        if let Some(appearance) = self.appearance { appearance.validate()?; }
+        self.notifications.validate()
     }
 }
 #[derive(Serialize,Deserialize)]
@@ -54,12 +110,16 @@ struct Stored {
     incoming_bubble:Option<String>,
     #[serde(deserialize_with="Option::deserialize")]
     outgoing_bubble:Option<String>,locale:Locale,
+    #[serde(default)]
+    notifications:NotificationPreferences,
+    #[serde(default, deserialize_with = "chat_appearance", skip_serializing_if = "Option::is_none")]
+    appearance:Option<ChatAppearance>,
 }
 impl Stored {
     fn from_parts(revision:u64,p:Preferences)->Self {Self {version:2,revision,theme:p.theme,accent:p.accent,
-        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale}}
+        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:p.notifications,appearance:p.appearance}}
     fn into_parts(self)->(u64,Preferences) {(self.revision,Preferences {theme:self.theme,accent:self.accent,
-        incoming_bubble:self.incoming_bubble,outgoing_bubble:self.outgoing_bubble,locale:self.locale})}
+        incoming_bubble:self.incoming_bubble,outgoing_bubble:self.outgoing_bubble,locale:self.locale,notifications:self.notifications,appearance:self.appearance})}
 }
 // Probe only the bounded discriminator, then deserialize the ORIGINAL JSON.
 // Both full structs reject duplicate/unknown fields and require nullable values.
@@ -77,7 +137,7 @@ struct StoredV1 {
 impl From<StoredV1> for Stored {
     fn from(p:StoredV1)->Self {Self {version:p.version,revision:p.revision,
         theme:match p.theme {LegacyTheme::Dark=>Theme::Dark,LegacyTheme::Light=>Theme::Light},accent:p.accent,
-        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale}}
+        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:NotificationPreferences::default(),appearance:None}}
 }
 fn revision(value:&str)->Result<u64> {
     if value.is_empty() || value.len()>20 || !value.bytes().all(|byte|byte.is_ascii_digit()) {return Err(Failure::Invalid);}
@@ -86,7 +146,7 @@ fn revision(value:&str)->Result<u64> {
 }
 fn read(conn:&Connection)->Result<(u64,Preferences)> {
     let row:Option<(i64,Option<String>)>=conn.query_row(
-        "SELECT length(CAST(value_json AS BLOB)),CASE WHEN length(CAST(value_json AS BLOB)) < 1024 THEN value_json END FROM settings WHERE key=?1",
+        "SELECT length(CAST(value_json AS BLOB)),CASE WHEN length(CAST(value_json AS BLOB)) < 8192 THEN value_json END FROM settings WHERE key=?1",
         [KEY],|row|Ok((row.get(0)?,row.get(1)?))).optional().map_err(ch_db::Error::from)?;
     let Some((length,raw))=row else {return Ok((0,Preferences::default()));};
     let raw=raw.ok_or(Failure::Internal)?;
@@ -100,6 +160,7 @@ fn read(conn:&Connection)->Result<(u64,Preferences)> {
     let (revision,mut preferences)=record.into_parts();preferences.validate().map_err(|_|Failure::Internal)?;
     Ok((revision,preferences))
 }
+pub(crate) fn notification_preferences(conn:&Connection)->Result<NotificationPreferences> {Ok(read(conn)?.1.notifications)}
 fn snapshot(revision:u64,preferences:&Preferences)->Value {json!({"revision":revision.to_string(),"preferences":preferences})}
 
 /// App-owned title locale, captured by a native dialog when it opens.
@@ -170,18 +231,19 @@ impl Service {
         let (current,preferences)=read(&tx)?;
         let result=match operation {
             Operation::Read=>{self.check()?;tx.commit().map_err(ch_db::Error::from)?;self.locale.set(preferences.locale);snapshot(current,&preferences)}
-            Operation::Save(expected,preferences)=>{
+            Operation::Save(expected,mut next_preferences)=>{
                 if current!=expected {return Err(Failure::Conflict);}
                 let next=current.checked_add(1).ok_or(Failure::Conflict)?;
-                let record=Stored::from_parts(next,preferences.clone());
+                next_preferences.appearance = next_preferences.appearance.or(preferences.appearance);
+                let record=Stored::from_parts(next,next_preferences.clone());
                 if serde_json::to_vec(&record).map_err(|_|Failure::Internal)?.len()>=MAX_DOCUMENT {return Err(Failure::Invalid);}
                 self.check()?;ch_db::set_setting(&tx,KEY,&record)?;
                 #[cfg(test)] self.at("before_commit");
                 self.check()?;tx.commit().map_err(ch_db::Error::from)?;
                 // Physical commit is authoritative even when the IPC waiter disappeared.
-                self.locale.set(preferences.locale);let _=self.changes.send(Invalidation::Preferences);
+                self.locale.set(next_preferences.locale);let _=self.changes.send(Invalidation::Preferences);
                 #[cfg(test)] self.at("committed");
-                snapshot(next,&preferences)
+                snapshot(next,&next_preferences)
             }
         };Ok(result)
     }

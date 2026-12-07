@@ -2,7 +2,7 @@
   "id": "max",
   "name": "MAX",
   "version": "0.1.0",
-  "api_version": "1.0.0",
+  "api_version": "1.2.0",
   "entry": ["./.venv/bin/python", "-m", "max_plugin"],
   "brand_color": "#3478F6",
   "multi_account": true,
@@ -15,7 +15,7 @@
       "proxy": {"type": "string", "x-secret": true, "title": "Proxy URL"}
     }
   },
-  "description": "MAX phone/QR sign-in, login snapshots, live text events, confirmed text sending and scoped deletion. History continuation remains unsupported; see README.",
+  "description": "MAX phone/QR sign-in, login snapshots, live text events, confirmed text and file sending, attachment downloads and scoped deletion. History continuation remains unsupported; see README.",
   "homepage": "https://github.com/MaxApiTeam/PyMax",
   "license": "MIT"
 }

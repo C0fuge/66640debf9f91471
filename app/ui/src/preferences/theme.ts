@@ -1,3 +1,4 @@
+import { defaultChatAppearance, type ChatAppearance } from "./appearance";
 import type { AppPreferences } from "./model";
 import { namedPalettes,namedPaletteIds,paletteMode,resolvePalette,type NamedPaletteId,type PaletteMode } from "./palettes";
 const dark={surface:"#20252a",text:"#e9edef",muted:"#abb3b8",border:"#343a40",canvas:"#191d21",rail:"#171b1e",selected:"#30383b",quiet:"#8e999e",
@@ -43,13 +44,24 @@ export function themeTokens(preferences: AppPreferences, system: PaletteMode = "
   const source = palette === "dark" || palette === "light" ? null : namedPalettes[palette];
   const base = palette === "light" ? light : palette === "dark" ? dark : namedMaps[palette];
   const incoming=preferences.incomingBubble??base["bubble-in"],outgoing=preferences.outgoingBubble??base["bubble-out"];
-  return {...base,"bubble-in":incoming,"bubble-out":outgoing,accent:preferences.accent,"accent-ink":foreground(preferences.accent),
+  return {...base,"thread-pattern-ink":mix(base.canvas,base.text,.075),"bubble-in":incoming,"bubble-out":outgoing,accent:preferences.accent,"accent-ink":foreground(preferences.accent),
     "accent-text":readableAccent(preferences.accent,[base.surface,base.canvas,base.rail,base.selected]),
     "bubble-in-ink":source&&preferences.incomingBubble===null?readableAccent(source.incomingInk,[incoming]):foreground(incoming),
     "bubble-out-ink":source&&preferences.outgoingBubble===null?readableAccent(source.outgoingInk,[outgoing]):foreground(outgoing),
     "bubble-in-muted":readableAccent(source?.incomingDate??base.muted,[incoming]),"bubble-out-muted":readableAccent(source?.outgoingDate??base.muted,[outgoing]),
     "bubble-in-accent":readableAccent(preferences.accent,[incoming]),"bubble-out-accent":readableAccent(preferences.accent,[outgoing])};
 }
+function applyAppearance(root: HTMLElement, appearance: ChatAppearance) {
+  root.dataset.avatarShape = appearance.avatarShape;
+  root.dataset.chatBackground = appearance.chatBackground;
+  root.dataset.compactChatList = String(appearance.compactChatList);
+  root.style.setProperty("--bubble-radius", `${appearance.bubbleRadius}px`);
+  root.style.setProperty("--message-text-size", `${appearance.messageTextSize / 14}rem`);
+  root.style.setProperty("--bubble-width", `${appearance.bubbleWidth}%`);
+  root.style.setProperty("--bubble-width-cap", `${48 * appearance.bubbleWidth / defaultChatAppearance.bubbleWidth}rem`);
+  root.style.setProperty("--app-motion-duration", `${appearance.animationDuration}ms`);
+}
+
 export function applyTheme(preferences: AppPreferences, system: PaletteMode) {
   const root = document.documentElement;
   const palette = resolvePalette(preferences.theme, system);
@@ -59,6 +71,7 @@ export function applyTheme(preferences: AppPreferences, system: PaletteMode) {
   }
   root.dataset.theme = mode;
   root.dataset.palette = palette;
+  applyAppearance(root, preferences.appearance ?? defaultChatAppearance);
   root.style.colorScheme = mode;
   root.lang = preferences.locale;
 }

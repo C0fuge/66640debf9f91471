@@ -62,6 +62,30 @@ impl<'db> ManagedProofTransaction<'_, 'db> {
     }
     pub(crate) fn ingest(&self) -> &Ingest {self.ingest}
 
+    /// Store the exact acknowledged GIF under its original owned destination.
+    pub fn apply_confirmed_gif(
+        &self, owner: &super::AccountStorageObservation, binding: &super::AccountStorageBinding,
+        target: &crate::sticker_sends::Target, message: &ch_protocol::dto::Message,
+    ) -> crate::ingest::Result<Applied> {
+        self.ingest.apply_catalog_media_sent_in(self.tx, owner, binding, target, message,
+            &ch_protocol::dto::MediaKind::Gif, "local.gif_sent")
+    }
+
+    /// Store the acknowledged poll under the captured chat or topic incarnation.
+    pub fn apply_confirmed_poll(
+        &self, owner: &super::AccountStorageObservation, binding: &super::AccountStorageBinding,
+        target: &crate::sticker_sends::Target, message: &ch_protocol::dto::Message,
+    ) -> crate::ingest::Result<Applied> {
+        let poll = message.poll.as_ref().ok_or_else(|| ch_db::Error::Invalid("confirmed poll is missing".into()))?;
+        self.ingest.apply_confirmed_send_in(self.tx, owner, binding, target, message, "local.poll_sent", |existing| {
+            !existing.is_scheduled && existing.poll.as_ref().is_some_and(|old| {
+                old.id == poll.id && old.question == poll.question
+                    && old.options.iter().map(|option| (&option.id, &option.text))
+                        .eq(poll.options.iter().map(|option| (&option.id, &option.text)))
+            })
+        })
+    }
+
     /// Insert an echo on this transaction, without opening a nested ingest writer.
     /// The caller publishes returned changes only after successful durable commit.
     pub fn apply_local_echo(

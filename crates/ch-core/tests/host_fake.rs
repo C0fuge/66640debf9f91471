@@ -115,6 +115,27 @@ async fn fake_plugin_under_the_host() {
         .unwrap();
     assert_eq!(r.messages.len(), 3);
 
+    // A real plugin advertising ghost_mode receives the toggle. The host
+    // suppresses both activity frames before assigning an outgoing request ID.
+    h.set_ghost_mode(true).await;
+    assert!(h.ghost_mode());
+    assert!(!h.ghost_delivery_incomplete());
+    for (method, params) in [
+        ("read.send_receipt", json!({"account_id":"fake#1","chat_id":chat_id,"max_message_id":r.messages[0].id})),
+        ("typing.send", json!({"account_id":"fake#1","chat_id":chat_id,"action":"typing"})),
+    ] {
+        let wire_id = std::sync::Arc::new(std::sync::OnceLock::new());
+        let reply = h.call_raw_tracked("fake", method, params, None, Some(wire_id.clone())).await.unwrap();
+        assert_eq!(reply, json!({}));
+        assert!(wire_id.get().is_none());
+    }
+    h.set_ghost_mode(false).await;
+    assert!(!h.ghost_mode() && !h.ghost_delivery_incomplete());
+    let resumed = std::sync::Arc::new(std::sync::OnceLock::new());
+    h.call_raw_tracked("fake", "typing.send", json!({"account_id":"fake#1","chat_id":chat_id,"action":"typing"}),
+        None, Some(resumed.clone())).await.unwrap();
+    assert!(resumed.get().is_some());
+
     let upload = env.tmp.path().join("transfer.bin");
     std::fs::write(&upload, vec![1u8; 8192]).unwrap();
     let id = std::sync::Arc::new(std::sync::OnceLock::new());

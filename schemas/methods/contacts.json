@@ -141,7 +141,16 @@
       "properties": { "paths": { "type": "array", "items": { "$ref": "../common.json#/$defs/Path" } } },
       "additionalProperties": true
     },
-    "stories.list.params": { "$ref": "common.json#/$defs/UserParams" },
+    "stories.list.params": {
+      "type": "object",
+      "required": ["account_id", "user_id"],
+      "properties": {
+        "account_id": { "$ref": "../common.json#/$defs/AccountId" },
+        "user_id": { "$ref": "../common.json#/$defs/Id" },
+        "story_id": { "description": "Optional active story whose media the caller explicitly requests.", "$ref": "../common.json#/$defs/Id" }
+      },
+      "additionalProperties": true
+    },
     "stories.list.result": {
       "type": "object",
       "required": ["stories"],

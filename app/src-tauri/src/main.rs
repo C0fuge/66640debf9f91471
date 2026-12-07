@@ -11,6 +11,14 @@ mod cached_media;
 mod launch;
 #[cfg(target_os = "linux")]
 mod tray;
+#[cfg(target_os = "linux")]
+mod notifications;
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn take_notification_open(app:tauri::State<'_ ,Arc<App>>)->Option<ch_app::NotificationThread> {
+    app.take_notification_open().await
+}
 
 #[tauri::command]
 async fn core_request(raw:String, app: tauri::State<'_, Arc<App>>) -> Result<Value, ()> {
@@ -36,7 +44,7 @@ fn main() {
     #[cfg(target_os = "linux")]
     let builder=cached_media::register(builder);
     #[cfg(target_os = "linux")]
-    let builder=builder.invoke_handler(tauri::generate_handler![core_request,clear_history_request,cached_media::cached_media_bytes]);
+    let builder=builder.invoke_handler(tauri::generate_handler![core_request,clear_history_request,take_notification_open,cached_media::cached_media_bytes]);
     #[cfg(not(target_os = "linux"))]
     let builder=builder.invoke_handler(tauri::generate_handler![core_request,clear_history_request]);
     #[cfg(target_os = "linux")]
@@ -64,7 +72,7 @@ fn main() {
             if options.close_to_tray && tray::install(tauri_app, &app).is_err() {
                 eprintln!("Contact Hub could not create a tray icon. Closing the window will exit.");
             }
-            let mut rx=app.subscribe();
+            let mut rx=app.subscribe_renderer();
             let stop=app.shutdown_signal();
             let handle=tauri_app.handle().clone();
             tauri::async_runtime::spawn(async move{
@@ -74,7 +82,10 @@ fn main() {
                     let _=handle.emit("core-change",event);
                 }
             });
-            tauri_app.manage(Arc::new(app));
+            let app=Arc::new(app);
+            tauri_app.manage(app.clone());
+            #[cfg(target_os = "linux")]
+            if !is_demo {notifications::start(tauri_app.handle().clone(),app);}
             if options.start_minimized && let Some(window) = tauri_app.get_webview_window("main") {
                 let _ = window.minimize();
             }

@@ -72,7 +72,8 @@ def test_original_saved_list_and_per_account_thumb_clip_cache(tmp_path):
     async def exercise():
         plugin = TelegramPlugin()
         assert plugin.capabilities.get("gifs") is True
-        assert "gifs.search" not in plugin.capabilities and "gifs.send" not in plugin.capabilities
+        assert plugin.capabilities.get("gifs.search") is True
+        assert plugin.capabilities.get("gifs.send") is True
         client = Client(tl.messages.SavedGifs(9, [document(80, thumb=tl.PhotoCachedSize("m", 16, 16, JPEG)),
                                                document(81), tl.DocumentEmpty(82)]))
         account = owner(plugin, tmp_path, client)

@@ -183,6 +183,14 @@ class Received:
 
 def owner(guard):
     """Select a distinct original holder; feature authorities never substitute."""
+    if guard.state.get("gif_send_owner") is not None:
+        if set(guard.state["gif_send_owner"]) != {"sender"}:
+            raise rpc.Unavailable("The original GIF transport is unavailable.")
+        return guard.state["gif_send_owner"]
+    if guard.state.get("paid_owner") is not None:
+        if type(guard.state["paid_owner"]) is not dict:
+            raise rpc.Unavailable()
+        return guard.state["paid_owner"]
     if guard.state.get("sign_out_owner") is not None:
         if any(guard.state.get(k) for k in ('folder_rules_owner','pinned_order_owner','chat_leave_owner','own_profile_owner','profile_photo_owner','clear_owner','joining','canonical_join','creation','join_owner','create_owner')):
             raise rpc.Unavailable('Mixed original sign-out transport holder.')
@@ -303,7 +311,7 @@ async def raw(guard, request, *, mutation=False):
     try:
         future = sender.send(request)
     except Exception:
-        if guard.state.get("sign_out_owner") is not None or guard.state.get("own_profile_owner") is not None or guard.state.get("chat_leave_owner") is not None or guard.state.get("pinned_order_owner") is not None or guard.state.get("folder_rules_owner") is not None:
+        if guard.state.get("paid_owner") is not None or guard.state.get("sign_out_owner") is not None or guard.state.get("own_profile_owner") is not None or guard.state.get("chat_leave_owner") is not None or guard.state.get("pinned_order_owner") is not None or guard.state.get("folder_rules_owner") is not None or guard.state.get("gif_send_owner") is not None:
             await transport.drain(guard.state)
         raise
     try:
@@ -313,7 +321,7 @@ async def raw(guard, request, *, mutation=False):
             await transport.drain(guard.state)
         if mutation:
             # Classify the actual original raw result before any translation.
-            if guard.state.get("sign_out_owner") is not None or guard.state.get("chat_leave_owner") is not None or guard.state.get("pinned_order_owner") is not None or guard.state.get("folder_rules_owner") is not None:
+            if guard.state.get("paid_owner") is not None or guard.state.get("sign_out_owner") is not None or guard.state.get("chat_leave_owner") is not None or guard.state.get("pinned_order_owner") is not None or guard.state.get("folder_rules_owner") is not None or guard.state.get("gif_send_owner") is not None:
                 pass  # Genuine error drains work, but never becomes a definite leave refusal.
             elif guard.state.get("own_profile_owner") is not None:
                 guard.state["own_profile_received_error"] = received_error(request, exc)

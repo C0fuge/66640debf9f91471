@@ -512,7 +512,13 @@ pub struct ProfilePhotosResult {
     pub paths: Vec<String>,
 }
 
-pub type StoriesListParams = UserParams;
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct StoriesListParams {
+    pub account_id: AccountId,
+    pub user_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story_id: Option<Id>,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct StoriesListResult {

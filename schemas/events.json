@@ -66,6 +66,7 @@
       "type": "object",
       "required": ["account_id", "messages"],
       "properties": {
+        "live": { "type": "boolean", "default": false, "description": "True only for a live platform callback; false for snapshots, history and action results. A hint, not notification authority." },
         "account_id": { "$ref": "common.json#/$defs/AccountId" },
         "messages": { "type": "array", "items": { "$ref": "dto/message.json#/$defs/Message" } }
       },
@@ -94,6 +95,7 @@
       "type": "object",
       "required": ["account_id", "chat_id", "message_id", "reactions"],
       "properties": {
+        "live": { "type": "boolean", "default": false, "description": "True only for a live platform callback; false for snapshots, history and action results. A hint, not notification authority." },
         "account_id": { "$ref": "common.json#/$defs/AccountId" },
         "chat_id": { "$ref": "common.json#/$defs/Id" },
         "message_id": { "$ref": "common.json#/$defs/Id" },

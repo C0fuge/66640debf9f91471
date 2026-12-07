@@ -38,6 +38,16 @@ pub(crate) fn publish(
 }
 
 #[cfg(target_os = "linux")]
+pub(crate) fn publish_bytes(
+    bytes: &[u8],
+    destination: &Path,
+    cancelled: impl FnMut() -> bool,
+    begin_commit: impl FnOnce() -> bool,
+) -> Result<u64> {
+    linux::publish_bytes(bytes, destination, cancelled, begin_commit)
+}
+
+#[cfg(target_os = "linux")]
 mod linux {
     use super::*;
     use std::{
@@ -172,6 +182,39 @@ mod linux {
         Ok(meta)
     }
 
+    struct Prepared {
+        destination: Destination,
+        temporary: File,
+        initial: Metadata,
+    }
+
+    impl Prepared {
+        fn open(path: &Path) -> Result<Self> {
+            let destination = Destination::open(path)?;
+            let temporary = open_at(destination.parent()?.as_raw_fd(), c".",
+                libc::O_TMPFILE | libc::O_RDWR | libc::O_CLOEXEC, 0o600)
+                .map_err(|error| if unsupported(&error) { SaveFileError::Unavailable } else { SaveFileError::Io })?;
+            let initial = temp_metadata(&temporary, 0, 0)?;
+            Ok(Self { destination, temporary, initial })
+        }
+    }
+
+    pub(super) fn publish_bytes(
+        bytes: &[u8],
+        path: &Path,
+        mut cancelled: impl FnMut() -> bool,
+        begin_commit: impl FnOnce() -> bool,
+    ) -> Result<u64> {
+        if cancelled() { return Err(SaveFileError::Cancelled); }
+        let mut prepared = Prepared::open(path)?;
+        for chunk in bytes.chunks(64 * 1024) {
+            if cancelled() { return Err(SaveFileError::Cancelled); }
+            prepared.temporary.write_all(chunk).map_err(|_| SaveFileError::Io)?;
+        }
+        prepared.publish(bytes.len() as u64, || Ok(()), cancelled, begin_commit,
+            |file, _| file.sync_all())
+    }
+
     pub(super) fn publish_with_sync(
         source: &mut CacheFile,
         path: &Path,
@@ -182,57 +225,67 @@ mod linux {
         sync: impl Fn(&File, bool) -> io::Result<()>,
     ) -> Result<u64> {
         if cancelled() { return Err(SaveFileError::Cancelled); }
-        let destination = Destination::open(path)?;
-        let mut temporary = open_at(destination.parent()?.as_raw_fd(), c".",
-            libc::O_TMPFILE | libc::O_RDWR | libc::O_CLOEXEC, 0o600)
-            .map_err(|error| if unsupported(&error) { SaveFileError::Unavailable } else { SaveFileError::Io })?;
-        let initial = temp_metadata(&temporary, 0, 0)?;
+        let mut prepared = Prepared::open(path)?;
         let total = source.metadata().byte_len;
         progress(0, total);
-        let copied = source.copy_to(&mut ProgressWriter { file: &mut temporary, progress, done: 0, total }, limit, &mut cancelled)
+        let copied = source.copy_to(&mut ProgressWriter { file: &mut prepared.temporary, progress, done: 0, total }, limit, &mut cancelled)
             .map_err(source_error)?;
         if copied != total { return Err(SaveFileError::SourceChanged); }
-        sync(&temporary, false).map_err(|_| SaveFileError::Io)?;
-        source.check_unchanged().map_err(source_error)?;
-        let before = temp_metadata(&temporary, copied, 0)?;
-        if (initial.dev(), initial.ino()) != (before.dev(), before.ino()) { return Err(SaveFileError::Io); }
-        destination.validate()?;
-        destination.require_absent()?;
-        let proc_name = CString::new(format!("/proc/self/fd/{}", temporary.as_raw_fd())).map_err(|_| SaveFileError::Unavailable)?;
-        let proc_info = stat_at(libc::AT_FDCWD, &proc_name, 0).map_err(|_| SaveFileError::Unavailable)?;
-        if identity(&proc_info) != (before.dev(), before.ino()) { return Err(SaveFileError::Unavailable); }
-        let parent = destination.parent()?;
-        if cancelled() || !begin_commit() { return Err(SaveFileError::Cancelled); }
-        // The claim excludes cancellation; final identity checks can still fail
-        // safely before visibility. Do no further copying/syncing before link.
-        source.check_unchanged().map_err(source_error)?;
-        destination.validate()?;
-        // No cancellation check after the job's atomic commit claim. Link once;
-        // O_TMPFILE plus a generated proc-fd path publishes exactly this inode.
-        // SAFETY: both names are NUL-terminated; fd/name remain held through fsync.
-        let linked = unsafe { libc::linkat(libc::AT_FDCWD, proc_name.as_ptr(), parent.as_raw_fd(), destination.name.as_ptr(), libc::AT_SYMLINK_FOLLOW) };
-        if linked != 0 {
-            let error = io::Error::last_os_error();
-            return Err(if error.raw_os_error() == Some(libc::EEXIST) { SaveFileError::Conflict }
-                else if unsupported(&error) { SaveFileError::Unavailable } else { SaveFileError::OutcomeUnknown });
-        }
-        // Every error after successful publication is ambiguous. Never unlink a
-        // final pathname: it could already have been replaced by another actor.
-        let finish = || -> Result<()> {
+        prepared.publish(copied, || source.check_unchanged().map_err(source_error), cancelled, begin_commit, sync)
+    }
+
+    impl Prepared {
+        fn publish(
+            self,
+            copied: u64,
+            mut check_source: impl FnMut() -> Result<()>,
+            mut cancelled: impl FnMut() -> bool,
+            begin_commit: impl FnOnce() -> bool,
+            sync: impl Fn(&File, bool) -> io::Result<()>,
+        ) -> Result<u64> {
+            let Self { destination, temporary, initial } = self;
+            sync(&temporary, false).map_err(|_| SaveFileError::Io)?;
+            check_source()?;
+            let before = temp_metadata(&temporary, copied, 0)?;
+            if (initial.dev(), initial.ino()) != (before.dev(), before.ino()) { return Err(SaveFileError::Io); }
             destination.validate()?;
-            let published = stat_at(parent.as_raw_fd(), &destination.name, libc::AT_SYMLINK_NOFOLLOW).map_err(|_| SaveFileError::Io)?;
-            let after = temp_metadata(&temporary, copied, 1)?;
-            if identity(&published) != (before.dev(), before.ino())
-                || (after.dev(), after.ino(), after.mtime(), after.mtime_nsec()) != (before.dev(), before.ino(), before.mtime(), before.mtime_nsec()) {
-                return Err(SaveFileError::Io);
+            destination.require_absent()?;
+            let proc_name = CString::new(format!("/proc/self/fd/{}", temporary.as_raw_fd())).map_err(|_| SaveFileError::Unavailable)?;
+            let proc_info = stat_at(libc::AT_FDCWD, &proc_name, 0).map_err(|_| SaveFileError::Unavailable)?;
+            if identity(&proc_info) != (before.dev(), before.ino()) { return Err(SaveFileError::Unavailable); }
+            let parent = destination.parent()?;
+            if cancelled() || !begin_commit() { return Err(SaveFileError::Cancelled); }
+            // The claim excludes cancellation; final identity checks can still fail
+            // safely before visibility. Do no further copying/syncing before link.
+            check_source()?;
+            destination.validate()?;
+            // No cancellation check after the job's atomic commit claim. Link once;
+            // O_TMPFILE plus a generated proc-fd path publishes exactly this inode.
+            // SAFETY: both names are NUL-terminated; fd/name remain held through fsync.
+            let linked = unsafe { libc::linkat(libc::AT_FDCWD, proc_name.as_ptr(), parent.as_raw_fd(), destination.name.as_ptr(), libc::AT_SYMLINK_FOLLOW) };
+            if linked != 0 {
+                let error = io::Error::last_os_error();
+                return Err(if error.raw_os_error() == Some(libc::EEXIST) { SaveFileError::Conflict }
+                    else if unsupported(&error) { SaveFileError::Unavailable } else { SaveFileError::OutcomeUnknown });
             }
-            sync(parent, true).map_err(|_| SaveFileError::Io)?;
-            destination.validate()?;
-            source.check_unchanged().map_err(source_error)?;
-            Ok(())
-        };
-        finish().map_err(|_| SaveFileError::OutcomeUnknown)?;
-        Ok(copied)
+            // Every error after successful publication is ambiguous. Never unlink a
+            // final pathname: it could already have been replaced by another actor.
+            let finish = || -> Result<()> {
+                destination.validate()?;
+                let published = stat_at(parent.as_raw_fd(), &destination.name, libc::AT_SYMLINK_NOFOLLOW).map_err(|_| SaveFileError::Io)?;
+                let after = temp_metadata(&temporary, copied, 1)?;
+                if identity(&published) != (before.dev(), before.ino())
+                    || (after.dev(), after.ino(), after.mtime(), after.mtime_nsec()) != (before.dev(), before.ino(), before.mtime(), before.mtime_nsec()) {
+                    return Err(SaveFileError::Io);
+                }
+                sync(parent, true).map_err(|_| SaveFileError::Io)?;
+                destination.validate()?;
+                check_source()?;
+                Ok(())
+            };
+            finish().map_err(|_| SaveFileError::OutcomeUnknown)?;
+            Ok(copied)
+        }
     }
 }
 

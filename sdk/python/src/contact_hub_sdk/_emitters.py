@@ -28,9 +28,9 @@ class EventEmitters:
         """Emit `conversations.synced` (spec section 10). `ack=True` sends it as a request and waits for the core."""
         await self.emit(T.ConversationsSyncedEvent(account_id=self.id, chat_ids=chat_ids), ack=ack)
 
-    async def messages_upsert(self, messages: list[T.Message], *, ack: bool = False) -> None:
+    async def messages_upsert(self, messages: list[T.Message], *, live: bool = False, ack: bool = False) -> None:
         """Emit `messages.upsert` (spec section 10). `ack=True` sends it as a request and waits for the core."""
-        await self.emit(T.MessagesUpsertEvent(account_id=self.id, messages=messages), ack=ack)
+        await self.emit(T.MessagesUpsertEvent(account_id=self.id, live=live, messages=messages), ack=ack)
 
     async def messages_deleted(self, message_ids: list[str], *, chat_id: str | None = None, ack: bool = False) -> None:
         """Emit `messages.deleted` (spec section 10). `ack=True` sends it as a request and waits for the core."""
@@ -40,9 +40,9 @@ class EventEmitters:
         """Emit `message.edited` (spec section 10). `ack=True` sends it as a request and waits for the core."""
         await self.emit(T.MessageEditedEvent(account_id=self.id, message=message), ack=ack)
 
-    async def reaction_changed(self, chat_id: str, message_id: str, reactions: list[T.Reaction], *, reactors: list[T.Reactor] | None = None, ack: bool = False) -> None:
+    async def reaction_changed(self, chat_id: str, message_id: str, reactions: list[T.Reaction], *, live: bool = False, reactors: list[T.Reactor] | None = None, ack: bool = False) -> None:
         """Emit `reaction.changed` (spec section 10). `ack=True` sends it as a request and waits for the core."""
-        await self.emit(T.ReactionChangedEvent(account_id=self.id, chat_id=chat_id, message_id=message_id, reactions=reactions, reactors=reactors), ack=ack)
+        await self.emit(T.ReactionChangedEvent(account_id=self.id, live=live, chat_id=chat_id, message_id=message_id, reactions=reactions, reactors=reactors), ack=ack)
 
     async def contacts_upsert(self, contacts: list[T.Contact], *, ack: bool = False) -> None:
         """Emit `contacts.upsert` (spec section 10). `ack=True` sends it as a request and waits for the core."""

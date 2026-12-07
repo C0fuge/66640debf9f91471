@@ -38,4 +38,39 @@ def project(row: Any, expected: int) -> T.Profile:
         raise PluginError("MAX returned an invalid profile phone")
     return T.Profile(user_id=str(expected), display_name=first + (" " + last if last else ""),
                      first_name=first, last_name=last, bio=text(row.get("description"), limit=MAX_BIO_BYTES),
-                     phone=str(phone) if phone else None)
+                     phone=str(phone) if phone else None, is_contact=membership(row))
+
+
+def membership(row: dict) -> bool | None:
+    # First-party contact flag FLAG_IS_ADDED (512). Omitted flags are unknown.
+    flags = row.get("flags")
+    if flags is None:
+        return None
+    if type(flags) is not int or not -(2**31) <= flags < 2**31:
+        raise PluginError("MAX returned invalid contact flags")
+    return bool(flags & 512)
+
+
+def as_contact(row: dict, expected: int) -> T.Contact:
+    profile = project(row, expected)
+    return T.Contact(id=profile.user_id, display_name=profile.display_name,
+                     first_name=profile.first_name, last_name=profile.last_name,
+                     bio=profile.bio, phone=profile.phone, is_contact=profile.is_contact,
+                     is_bot=bool(row["flags"] & 2) if profile.is_contact is not None else None,
+                     is_deleted=row["accountStatus"] == 2 if type(row.get("accountStatus")) is int
+                     and row["accountStatus"] in {0, 1, 2} else None)
+
+
+PRIVACY_VALUE = {"ALL": "everybody", "CONTACTS": "contacts", "NOBODY": "nobody"}
+_ALL = ("everybody", "contacts", "nobody")
+PRIVACY = {
+    "find_by_phone": ("SEARCH_BY_PHONE", "Find me by phone number", _ALL[:2]),
+    "incoming_calls": ("INCOMING_CALL", "Call me", _ALL),
+    "chat_invites": ("CHATS_INVITE", "Invite me to chats", _ALL),
+    "phone_number": ("PHONE_NUMBER_PRIVACY", "See my phone number", _ALL),
+}
+
+
+def privacy_rule(key, value):
+    _, label, choices = PRIVACY[key]
+    return T.PrivacyRule(key=key, label=label, value=value, choices=list(choices))

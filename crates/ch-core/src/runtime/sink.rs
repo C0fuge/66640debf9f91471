@@ -183,7 +183,7 @@ impl EventSink for IngestSink {
             .with_ingest(move |i| i.apply(&pid, event))
             .await
             .map_err(|e| e.to_string())?;
-        self.publish_result(plugin_id, name, r, None)
+        self.publish_result(plugin_id, name, r, None, None)
 
     }
 }
@@ -191,14 +191,23 @@ impl EventSink for IngestSink {
 
 impl IngestSink {
     fn publish_result(&self, plugin_id: &str, name: &'static str,
-        r: crate::ingest::Result<crate::ingest::Applied>, origin: Option<&super::LogicalOwnerObservation>) -> std::result::Result<(), String> {
+        r: crate::ingest::Result<crate::ingest::Applied>, origin: Option<&super::LogicalOwnerObservation>, live: Option<std::time::Instant>) -> std::result::Result<(), String> {
         match r {
             Ok(applied) => {
                 if !applied.is_noop() && origin.is_none_or(|owner| !owner.is_revoked()) {
+                    let applied = Arc::new(applied);
                     self.bus.publish(CoreChange::Ingested {
                         plugin_id: plugin_id.to_owned(),
-                        applied: Arc::new(applied),
+                        applied: applied.clone(),
                     });
+                    #[cfg(target_os = "linux")]
+                    if let (Some(observed_at), Some(owner)) = (live, origin) {
+                        self.bus.publish(CoreChange::DesktopIncoming(
+                            super::bus::DesktopIncoming::new(owner.clone(), applied, observed_at),
+                        ));
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    let _ = live;
                 }
                 Ok(())
             }
@@ -223,6 +232,7 @@ impl IngestSink {
 impl crate::host::OwnedEventSink for IngestSink {
     async fn deliver_owned(&self, plugin_id: &str, origin: super::LogicalOwnerObservation,
         event: Event) -> std::result::Result<(), String> {
+        let observed_at = std::time::Instant::now();
         if self.storage_failure.is_cancelled() {return Err("storage unavailable".into());}
         let owners = self.owners.clone().ok_or("native owner issuer unavailable")?;
         let pid = plugin_id.to_owned();
@@ -232,12 +242,13 @@ impl crate::host::OwnedEventSink for IngestSink {
         let failure=self.storage_failure.clone();
         #[cfg(test)]
         let checkpoint = owners.take_checkpoint("event");
-        let r = match owners.run_metadata(&origin, move || {
+        let (r, live) = match owners.run_metadata(&origin, move || {
             #[cfg(test)]
             let _completion = checkpoint.map(|checkpoint| checkpoint.enter());
             if failure.is_cancelled() {return Err(());}
             let ingest = ingest.lock().unwrap_or_else(PoisonError::into_inner);
-            Ok(ingest.apply_owned(&pid, event, &domain, &checked))
+            let live = desktop_live_hint(&ingest, &event);
+            Ok((ingest.apply_owned(&pid, event, &domain, &checked), live))
         }).await {
             Ok(Ok(result)) => result,
             Ok(Err(()))=>return Err("storage unavailable".into()),
@@ -245,8 +256,35 @@ impl crate::host::OwnedEventSink for IngestSink {
             Err(crate::managed_sources::Error::Closed) => return Ok(()),
             Err(_) => return Err("native metadata worker failed".into()),
         };
-        self.publish_result(plugin_id, name, r, Some(&origin))
+        self.publish_result(plugin_id, name, r, Some(&origin), live.then_some(observed_at))
     }
+}
+
+// Compare reactions before applying the event, under the same ingest lock.
+// A positive non-self ordinary count delta is deliberately conservative: mixed
+// own aggregates and paid counts do not establish an external reaction.
+#[cfg(target_os = "linux")]
+fn desktop_live_hint(ingest: &Ingest, event: &Event) -> bool {
+    match event {
+        Event::MessagesUpsert(e) => e.live,
+        Event::ReactionChanged(e) if e.live => {
+            let conn = ingest.db().conn();
+            let Ok(Some(chat)) = ch_db::conversation_rowid(conn, &e.account_id, &e.chat_id) else { return false; };
+            let Ok(Some(message)) = ch_db::get_message(conn, chat, &e.message_id) else { return false; };
+            let Ok(previous) = ch_db::reactions_dto(conn, message.id) else { return false; };
+            external_reaction_increase(&previous, &e.reactions)
+        }
+        _ => false,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn external_reaction_increase(previous: &[ch_protocol::dto::Reaction], current: &[ch_protocol::dto::Reaction]) -> bool {
+    current.iter().any(|reaction| {
+        !reaction.mine
+            && !matches!(reaction.key, ch_protocol::dto::ReactionKey::Paid { .. })
+            && reaction.count > previous.iter().find(|old| old.key == reaction.key).map_or(0, |old| old.count)
+    })
 }
 
 /// The spec §15 path rule for ingest: a path a plugin emits must be absolute and inside the
@@ -292,6 +330,21 @@ fn path_allowed(config: &HostConfig, account_id: &str, p: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn desktop_reaction_delta_excludes_self_removals_replay_and_paid_counts() {
+        use ch_protocol::dto::{Reaction, ReactionKey};
+        let ordinary = |count, mine| Reaction { key: ReactionKey::Emoji { emoji: "heart".into() }, count, mine, my_count: None };
+        assert!(external_reaction_increase(&[], &[ordinary(1, false)]));
+        assert!(external_reaction_increase(&[ordinary(1, false)], &[ordinary(2, false)]));
+        assert!(!external_reaction_increase(&[ordinary(1, false)], &[ordinary(1, false)]));
+        assert!(!external_reaction_increase(&[ordinary(2, false)], &[ordinary(1, false)]));
+        assert!(!external_reaction_increase(&[], &[ordinary(1, true)]));
+        assert!(!external_reaction_increase(&[ordinary(2, true)], &[ordinary(1, false)]));
+        assert!(!external_reaction_increase(&[], &[Reaction { key: ReactionKey::Paid { paid: true }, count: 10, mine: false, my_count: None }]));
+    }
+
 
     #[test]
     fn path_rule() {

@@ -55,7 +55,7 @@ impl Observation {
     fn capture(obs: &Conversation, target: &Target) -> Option<Self> {
         if target.row.kind != "group" { return None; }
         let keys = keys(&target.caps)?;
-        let namespace = obs.ext.as_ref()?.get("telegram")?.get("group_permissions")?.clone();
+        let namespace = obs.ext.as_ref()?.get(if target.owner.plugin_id == "max" { "max" } else { "telegram" })?.get("group_permissions")?.clone();
         let permissions = obs.permissions.as_ref()?;
         let base = exact_keys(permissions.keys().map(String::as_str), &KEYS);
         let modern = exact_keys(permissions.keys().map(String::as_str), &SEND_KEYS) && dependency(permissions);
@@ -180,7 +180,7 @@ async fn execute(core:&Arc<Core>,svc:&Service,job:&Job,cancel:CancellationToken,
         if raw.as_object().is_none_or(|value|!value.is_empty()) {return Err(Failure::OutcomeUnknown);}
         check_db(core,job,&cancel,actual).await.map_err(|_|Failure::OutcomeUnknown)?;return Ok(Value::Null);
     }
-    let mut raw=raw;let _=group_invite_link::take_namespace(&mut raw);
+    let mut raw=raw;group_invite_link::strip_namespace(&mut raw);
     let obs=serde_json::from_value::<ChatsGetResult>(raw).map_err(|_|Failure::Internal)?.conversation;
     if obs.id!=target.thread.chat_id||obs.kind.as_str()!=target.row.kind {return Err(Failure::Conflict);}
     let observed=Observation::capture(&obs,target);

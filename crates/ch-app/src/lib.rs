@@ -1,5 +1,6 @@
 //! One desktop or development-server session over the Rust core.
 mod bridge;
+mod app_lock;
 #[cfg(test)]
 mod development_transport;
 #[cfg(test)]
@@ -13,6 +14,11 @@ mod text_admission;
 mod replies;
 mod pinned;
 mod preferences;
+mod ghost_mode;
+#[cfg(target_os="linux")]
+mod notifications;
+#[cfg(target_os="linux")]
+pub use notifications::{DesktopNotification, NotificationEvents, NotificationSuppression, NotificationThread};
 pub use preferences::NativeDialogLocale;
 mod cache_file;
 mod cache_read;
@@ -111,6 +117,13 @@ pub struct App {
     text_admissions: Arc<text_admission::Service>,
     pinned:Arc<pinned::Service>,
     preferences:Arc<preferences::Service>,
+    ghost_transition: tokio::sync::Mutex<()>,
+    #[cfg(target_os="linux")]
+    notification_suppression:NotificationSuppression,
+    #[cfg(target_os="linux")]
+    notification_open:Mutex<Option<DesktopNotification>>,
+    app_lock:Arc<app_lock::Service>,
+    renderer_changes:broadcast::Sender<Invalidation>,
     history: History,
     db: Arc<Mutex<ch_db::Db>>,
     outbox: Outbox,
@@ -220,11 +233,23 @@ impl App {
     async fn assemble(core: Arc<Core>, directory: DirectoryLifetime) -> Startup<Self> {
         let c = core.clone();
         let initialization_directory = directory.clone();
-        let db = tokio::task::spawn_blocking(move || -> Startup<_> {
+        let (db, ghost) = tokio::task::spawn_blocking(move || -> Startup<_> {
             let _directory = initialization_directory;
-            Ok(c.open_db()?)
+            let db = c.open_db()?;
+            // Fail closed on a malformed stored preference until the user can save it again.
+            let ghost = ch_db::get_setting::<bool>(db.conn(), ghost_mode::KEY).unwrap_or(Some(true));
+            Ok((db, ghost))
         })
         .await??;
+        if let Some(enabled) = ghost {
+            core.host().set_ghost_mode(enabled).await;
+        }
+        #[cfg(target_os = "linux")]
+        let notification_suppression = {
+            let gate = NotificationSuppression::default();
+            gate.set_ghost(core.host().ghost_mode());
+            gate
+        };
         let history = History::from_core(&core, HistoryConfig::default());
         let outbox = Outbox::for_core(&core, OutboxPolicy::default());
         let (changes, _) = broadcast::channel(256);
@@ -239,6 +264,25 @@ impl App {
         let text_admissions = text_admission::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone(), directory.clone());
         let sticker_ready=ch_core::sticker_sends::recover(&core).await;
         let pinned=pinned::Service::new(core.clone(),db.clone(),directory.clone(),history.clone(),text_admissions.clone(),sticker_ready,(changes.clone(),cached_media.clone(),&chat_flags));
+        let app_lock=app_lock::Service::new(db.clone(),changes.clone(),cached_media.clone(),stop.clone(),
+            #[cfg(target_os="linux")]
+            notification_suppression.clone(),
+        )
+            .map_err(|_|io::Error::other("Could not load application lock settings"))?;
+        let (renderer_changes,_) = broadcast::channel(256);
+        let mut renderer_source=changes.subscribe();
+        let renderer_sink=renderer_changes.clone();
+        let renderer_lock=Arc::downgrade(&app_lock);
+        let renderer_stop=stop.clone();
+        tokio::spawn(async move {
+            loop {
+                let event=tokio::select! { _=renderer_stop.cancelled()=>break, event=renderer_source.recv()=>event };
+                let event=match event {Ok(event)=>event,Err(broadcast::error::RecvError::Lagged(_))=>Invalidation::Reset,Err(_)=>break};
+                let Some(lock)=renderer_lock.upgrade() else {break;};
+                if lock.is_locked()&&!matches!(event,Invalidation::AppLockChanged|Invalidation::Reset) {continue;}
+                let _=renderer_sink.send(event);
+            }
+        });
         let preferences=preferences::Service::new(core.clone(),db.clone(),directory.clone(),changes.clone());
         // Corrupt/future appearance data must not prevent opening the application.
         // The authoritative UI read still fails; native titles retain safe EN defaults.
@@ -259,6 +303,13 @@ impl App {
             text_admissions,
             pinned,
             preferences,
+            ghost_transition: tokio::sync::Mutex::new(()),
+            #[cfg(target_os="linux")]
+            notification_suppression,
+            #[cfg(target_os="linux")]
+            notification_open:Mutex::default(),
+            app_lock,
+            renderer_changes,
             ingress,
             media,
             cached_media,
@@ -294,7 +345,13 @@ impl App {
         receiver
     }
 
+    /// Redacted notifications for renderer transports; internal consumers retain
+    /// original Core invalidations while synchronization continues.
+    pub fn subscribe_renderer(&self) -> broadcast::Receiver<Invalidation> {self.renderer_changes.subscribe()}
+
     pub async fn request(&self, value: Value) -> Value {
+        if app_lock::is_control(&value) {return self.app_lock_request(value).await;}
+        if self.app_lock.is_locked() && !app_lock::is_control(&value) {return Failure::Locked.reply();}
         if wire::account_sign_out_method(&value)||wire::folder_rules_method(&value)||wire::pinned_order_method(&value)||wire::clear_method(&value)||wire::own_profile_method(&value)||wire::leave_method(&value)||value.is_string() {
             let admission=RequestAdmission::new();
             if let Some(raw)=value.as_str() {self.admit_account_sign_out_raw(raw,&admission);self.admit_folder_rules_raw(raw,&admission);self.admit_pinned_raw(raw,&admission);self.admit_leave_raw(raw,&admission);}
@@ -312,12 +369,15 @@ impl App {
     /// Not a wire parameter or authority: cancellation can only veto work/adoption.
     /// Underlying admitted Host/Native/DB jobs retain their existing drain owners.
     pub async fn request_with_creation_liveness(&self,value:Value,caller:CancellationToken)->Value {
+        if app_lock::is_control(&value) {return self.app_lock_request(value).await;}
+        if self.app_lock.is_locked() && !app_lock::is_control(&value) {return Failure::Locked.reply();}
         let admission=RequestAdmission::new();
         if let Some(raw)=value.as_str() {self.admit_account_sign_out_raw(raw,&admission);self.admit_folder_rules_raw(raw,&admission);self.admit_pinned_raw(raw,&admission);self.admit_leave_raw(raw,&admission);} else {if let Ok(raw)=serde_json::to_string(&value) {self.admit_account_sign_out_raw(&raw,&admission);self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);}self.admit_leave_value(&value,&admission);}
         self.request_with_admitted_liveness(value,caller,admission).await
     }
     #[doc(hidden)]
     pub async fn request_with_admitted_liveness(&self,value:Value,caller:CancellationToken,admission:RequestAdmission)->Value {
+        if self.app_lock.is_locked() && !app_lock::is_control(&value) {return Failure::Locked.reply();}
         if let Some(raw)=value.as_str() {
             if wire::raw_value(raw).ok().is_some_and(|value|wire::account_sign_out_method(&value)) {return self.account_sign_out_request_with_liveness(raw,caller,admission).await;}
             if wire::raw_value(raw).ok().is_some_and(|value|wire::folder_rules_method(&value)) {return self.folder_rules_request_with_liveness(raw,caller,admission).await;}
@@ -326,6 +386,8 @@ impl App {
             if wire::raw_value(raw).ok().is_some_and(|value|wire::own_profile_method(&value)) {return self.own_profile_request_with_liveness(raw,caller).await;}
             return self.clear_history_request_with_liveness(raw,caller).await;
         }
+        if app_lock::is_control(&value) {return self.app_lock_request(value).await;}
+        let _privacy=match self.app_lock.access().await {Ok(lease)=>lease,Err(error)=>return error.reply()};
         if wire::account_sign_out_method(&value)||wire::folder_rules_method(&value)||wire::pinned_order_method(&value)||wire::clear_method(&value)||wire::own_profile_method(&value)||wire::leave_method(&value) {
             if value["method"]=="signOutAccount" {
                 self.chat_flags.invalidate_account_sign_out_account(&self.core,value["params"]["accountId"].as_str(),None,&admission);
@@ -419,10 +481,12 @@ pub fn valid_group_join_transport_frame(raw:&str)->bool {wire::valid_group_join_
 /// can collapse into the generic IPC Value. Only the three closed operations fit.
 impl App {
     pub async fn clear_history_request(&self,raw:String)->Value {
+        if self.app_lock.is_locked() {return Failure::Locked.reply();}
         let admission=RequestAdmission::new();self.admit_account_sign_out_raw(&raw,&admission);self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
         self.clear_history_request_with_liveness(&raw,CancellationToken::new()).await
     }
     async fn clear_history_request_with_liveness(&self,raw:&str,caller:CancellationToken)->Value {
+        let _privacy=match self.app_lock.access().await {Ok(lease)=>lease,Err(error)=>return error.reply()};
         let request=match wire::parse_clear_history(raw) {Ok(v)=>v,Err(e)=>{
             if !wire::leave_lookup_raw(raw) {self.chat_flags.invalidate_clear_account(None);}return e.reply();
         }};
@@ -446,6 +510,7 @@ impl App {
     }
     #[doc(hidden)]
     pub fn admit_transport_frame_reused(&self,raw:&str,previous:Option<&RequestAdmission>)->RequestAdmission {
+        if self.app_lock.is_locked() {return RequestAdmission::new();}
         if let Some(original)=previous {
             // Rejection is still the SAME original ingress, not a fresh unknown
             // request. Never rediscover purity or widen a known scope from the
@@ -477,7 +542,7 @@ impl App {
         admission
     }
     fn admit_own_external_value(&self,value:&Value) {
-        if matches!(value.get("method").and_then(Value::as_str),Some("getOwnProfile"|"getSenderProfile"|"lookupUsername"|"lookupPhone"|"listCommonChats"|"listBlockedUsers"|"setUserBlocked"|"setContact")) {
+        if matches!(value.get("method").and_then(Value::as_str),Some("getOwnProfile"|"getSenderProfile"|"lookupUsername"|"lookupPhone"|"listCommonChats"|"listProfileStories"|"openProfileStory"|"listBlockedUsers"|"setUserBlocked"|"setContact")) {
             let account=value["params"]["accountId"].as_str().or_else(||value["params"]["thread"]["accountId"].as_str());
             self.pinned.invalidate_own_profile_external(account,value["params"]["userId"].as_str());
         }
@@ -489,6 +554,9 @@ impl App {
         if let Some(account)=wire::clear_sibling_scope(value) {self.chat_flags.invalidate_clear_account(account.as_deref());}
     }
     pub async fn request_raw(&self,raw:String)->Value {
+        let raw=zeroize::Zeroizing::new(raw);
+        if let Ok(value)=wire::raw_value(&raw) && app_lock::is_control(&value) {return self.app_lock_request(value).await;}
+        if self.app_lock.is_locked() && !wire::raw_value(&raw).ok().is_some_and(|v|app_lock::is_control(&v)) {return Failure::Locked.reply();}
         let admission=RequestAdmission::new();self.admit_account_sign_out_raw(&raw,&admission);self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
         let value=match wire::raw_value(&raw) {Ok(v)=>v,Err(e)=>{if !wire::leave_lookup_raw(&raw) {self.chat_flags.invalidate_clear_account(None);}return e.reply();}};
         if !value.is_object() {self.chat_flags.invalidate_leave_account(None,None,&admission,None);return Failure::Invalid.reply();}
@@ -507,6 +575,7 @@ impl App {
 pub fn valid_own_profile_transport_frame(raw:&str)->bool {wire::valid_own_profile_transport_frame(raw)}
 impl App {
     async fn own_profile_request_with_liveness(&self,raw:&str,caller:CancellationToken)->Value {
+        let _privacy=match self.app_lock.access().await {Ok(lease)=>lease,Err(error)=>return error.reply()};
         let request=match wire::parse_own_profile(raw) {Ok(request)=>request,Err(error)=>{
             if let Ok(value)=wire::raw_value(raw)&&!matches!(value.get("method").and_then(Value::as_str),Some("ownProfileUpdateStatus"|"discardOwnProfileUpdate")) {self.pinned.invalidate_own_profile_external(value["params"]["accountId"].as_str(),None);}
             return error.reply();
@@ -558,10 +627,12 @@ impl App {
         }
     }
     pub async fn chat_leave_request(&self,raw:String)->Value {
+        if self.app_lock.is_locked() {return Failure::Locked.reply();}
         let admission=RequestAdmission::new();self.admit_account_sign_out_raw(&raw,&admission);self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
         self.chat_leave_request_with_liveness(&raw,CancellationToken::new(),admission).await
     }
     async fn chat_leave_request_with_liveness(&self,raw:&str,caller:CancellationToken,admission:RequestAdmission)->Value {
+        let _privacy=match self.app_lock.access().await {Ok(lease)=>lease,Err(error)=>return error.reply()};
         let request=match wire::parse_chat_leave(raw) {Ok(v)=>v,Err(error)=>return error.reply()};
         let lookup=matches!(&request,Request::DiscardChatLeave {..}|Request::ChatLeaveStatus {..});
         let final_write=matches!(&request,Request::LeaveChat {..});
@@ -598,6 +669,7 @@ impl App {
         self.chat_flags.invalidate_pinned_account(&self.core,account.as_deref(),keep.as_deref(),admission);
     }
     async fn pinned_order_request_with_liveness(&self,raw:&str,caller:CancellationToken,admission:RequestAdmission)->Value {
+        let _privacy=match self.app_lock.access().await {Ok(lease)=>lease,Err(error)=>return error.reply()};
         let request=match wire::parse_pinned_order(raw) {Ok(v)=>v,Err(error)=>return error.reply()};
         let lookup=matches!(&request,Request::DiscardPinnedOrder {..}|Request::PinnedOrderStatus {..});
         let final_write=matches!(&request,Request::ReorderPinnedChats {..});
@@ -633,6 +705,7 @@ impl App {
         }
     }
     async fn folder_rules_request_with_liveness(&self,raw:&str,caller:CancellationToken,admission:RequestAdmission)->Value {
+        let _privacy=match self.app_lock.access().await {Ok(lease)=>lease,Err(error)=>return error.reply()};
         let request=match wire::parse_folder_rules(raw) {Ok(v)=>v,Err(error)=>return error.reply()};
         let lookup=matches!(&request,Request::DiscardFolderRules {..}|Request::FolderRulesStatus {..});
         let final_account=match &request {Request::SetChatFolderRules {account_id,..}=>Some(account_id.clone()),_=>None};
@@ -667,6 +740,7 @@ impl App {
         self.chat_flags.invalidate_account_sign_out_account(&self.core,account.as_deref(),keep.as_deref(),admission);
     }
     async fn account_sign_out_request_with_liveness(&self,raw:&str,caller:CancellationToken,admission:RequestAdmission)->Value {
+        let _privacy=match self.app_lock.access().await {Ok(lease)=>lease,Err(error)=>return error.reply()};
         let request=match wire::parse_account_sign_out(raw) {Ok(v)=>v,Err(error)=>return error.reply()};
         let lookup=matches!(&request,Request::DiscardAccountSignOut {..}|Request::AccountSignOutStatus {..});
         let final_account=match &request {Request::SignOutAccount {account_id,..}=>Some(account_id.clone()),_=>None};

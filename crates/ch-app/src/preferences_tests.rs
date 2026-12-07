@@ -8,8 +8,8 @@ fn config(path:&Path)->CoreConfig {CoreConfig::new(path,Arc::new(MemorySecretSto
 async fn fixture()->(tempfile::TempDir,Arc<App>) {
     let temp=tempfile::tempdir().unwrap();let app=Arc::new(App::open(config(temp.path()),None).await.unwrap());(temp,app)
 }
-fn defaults()->Value {json!({"theme":"dark","accent":"#9dd6c4","incomingBubble":null,"outgoingBubble":null,"locale":"en"})}
-fn chosen()->Value {json!({"theme":"light","accent":"#ABCDEF","incomingBubble":"#000000","outgoingBubble":"#FFFFFF","locale":"ru"})}
+fn defaults()->Value {json!({"theme":"dark","accent":"#9dd6c4","incomingBubble":null,"outgoingBubble":null,"locale":"en","notifications":{"enabled":true,"reactions":true,"sound":true,"excludedAccounts":[]}})}
+fn chosen()->Value {json!({"theme":"light","accent":"#ABCDEF","incomingBubble":"#000000","outgoingBubble":"#FFFFFF","locale":"ru","notifications":{"enabled":true,"reactions":true,"sound":true,"excludedAccounts":[]}})}
 async fn get(app:&App)->Value {app.request(json!({"method":"getAppPreferences","params":{}})).await}
 async fn save(app:&App,expected:&str,preferences:Value)->Value {
     app.request(json!({"method":"saveAppPreferences","params":{"expectedRevision":expected,"preferences":preferences}})).await
@@ -43,7 +43,7 @@ fn hold(app:&App,phase:&'static str)->(Arc<Gate>,Release) {
 }
 
 #[tokio::test]
-async fn defaults_are_global_read_only_and_five_field_save_is_canonical_atomic_and_evented() {
+async fn defaults_are_global_read_only_and_save_is_canonical_atomic_and_evented() {
     let (_temp,app)=fixture().await;let mut events=app.subscribe();
     app.read(|db| {ch_db::set_setting(db.conn(),"other-setting",&json!({"keep":true}))?;Ok(())}).await.unwrap();
     let before=app.read(|db|Ok(ch_db::get_setting::<Value>(db.conn(),"other-setting")?)).await.unwrap();
@@ -54,7 +54,7 @@ async fn defaults_are_global_read_only_and_five_field_save_is_canonical_atomic_a
     assert_eq!(saved["value"]["preferences"]["accent"],"#abcdef");assert_eq!(saved["value"]["preferences"]["outgoingBubble"],"#ffffff");
     assert_eq!(pref_events(&mut events),1);assert_eq!(app.dialog_locale().save_title(),"Сохранить новую копию");
     let stored:Value=serde_json::from_str(&raw(&app).await.unwrap()).unwrap();
-    assert_eq!(stored["version"],2);assert_eq!(stored["revision"],1);assert_eq!(stored.as_object().unwrap().len(),7);
+    assert_eq!(stored["version"],2);assert_eq!(stored["revision"],1);assert_eq!(stored.as_object().unwrap().len(),8);
     assert_eq!(stored["locale"],"ru");assert!(stored.get("preferences").is_none());
     assert_eq!(app.read(|db|Ok(ch_db::get_setting::<Value>(db.conn(),"other-setting")?)).await.unwrap(),before);
     let before=raw(&app).await;let stale=save(&app,"0",defaults()).await;
@@ -65,7 +65,7 @@ async fn defaults_are_global_read_only_and_five_field_save_is_canonical_atomic_a
 #[tokio::test]
 async fn strict_wire_bounds_required_nullable_colors_and_unknown_keys_never_write() {
     let (_temp,app)=fixture().await;let mut events=app.subscribe();
-    for field in ["theme","accent","incomingBubble","outgoingBubble","locale"] {
+    for field in ["theme","accent","incomingBubble","outgoingBubble","locale","notifications"] {
         let mut bad=defaults();bad.as_object_mut().unwrap().remove(field);assert_eq!(save(&app,"0",bad).await["ok"],false,"{field}");
     }
     for (field,value) in [("theme",json!("custom")),("locale",json!("de")),("accent",json!("#123")),("accent",json!("#12345678")),
@@ -81,6 +81,38 @@ async fn strict_wire_bounds_required_nullable_colors_and_unknown_keys_never_writ
 }
 
 #[tokio::test]
+async fn chat_appearance_is_validated_and_preserved_by_legacy_saves() {
+    let (temp, app) = fixture().await;
+    let appearance = json!({"avatarShape":"square","bubbleRadius":0,"messageTextSize":24,
+        "bubbleWidth":55,"animationDuration":0,"compactChatList":true,"chatBackground":"dots"});
+    let mut input = defaults();
+    input["appearance"] = appearance.clone();
+    for (field, invalid) in [("avatarShape", json!("triangle")), ("bubbleRadius", json!(-1)),
+        ("messageTextSize", json!(25)), ("bubbleWidth", json!(54)), ("animationDuration", json!(401)),
+        ("compactChatList", json!(1)), ("chatBackground", json!("url(https://example.invalid)"))] {
+        let mut bad = input.clone();
+        bad["appearance"][field] = invalid;
+        assert_eq!(save(&app,"0",bad).await["error"]["code"], "invalid_request", "{field}");
+    }
+    let mut bad = input.clone();
+    bad["appearance"] = Value::Null;
+    assert_eq!(save(&app,"0",bad).await["error"]["code"], "invalid_request");
+    assert!(raw(&app).await.is_none());
+
+    let saved = save(&app,"0",input).await;
+    assert_eq!(saved["value"]["preferences"]["appearance"], appearance);
+    let legacy_save = save(&app,"1",chosen()).await;
+    assert_eq!(legacy_save["value"]["preferences"]["appearance"], appearance);
+    assert_eq!(legacy_save["value"]["revision"], "2");
+    app.shutdown().await;
+    drop(app);
+
+    let reopened = App::open(config(temp.path()), None).await.unwrap();
+    assert_eq!(get(&reopened).await["value"], legacy_save["value"]);
+    reopened.shutdown().await;
+}
+
+#[tokio::test]
 async fn malformed_future_and_excessive_persisted_documents_are_preserved_and_fail_reads_and_saves() {
     let (_temp,app)=fixture().await;
     let good=Stored::from_parts(1,Preferences::default());let good=serde_json::to_value(good).unwrap();
@@ -88,7 +120,7 @@ async fn malformed_future_and_excessive_persisted_documents_are_preserved_and_fa
     let mut corrupt=good.clone();corrupt["accent"]=json!("#bad");
     let mut unknown=good.clone();unknown["path"]=json!("/private");
     let mut missing=good;missing.as_object_mut().unwrap().remove("incomingBubble");
-    for bad in ["{not-json".into(),future.to_string(),corrupt.to_string(),unknown.to_string(),missing.to_string()," ".repeat(1024)] {
+    for bad in ["{not-json".into(),future.to_string(),corrupt.to_string(),unknown.to_string(),missing.to_string()," ".repeat(8192)] {
         set_raw(&app,&bad).await;let mut events=app.subscribe();
         assert_eq!(get(&app).await["ok"],false);assert_eq!(save(&app,"1",chosen()).await["ok"],false);
         assert_eq!(raw(&app).await,Some(bad));assert_eq!(pref_events(&mut events),0);
@@ -195,7 +227,7 @@ async fn legacy_palette_reads_are_unchanged_and_only_explicit_cas_save_upgrades_
         assert_eq!(saved["value"]["revision"],"9007199254740994");assert_eq!(pref_events(&mut events),1);
         let stored:Value=serde_json::from_str(&raw(&app).await.unwrap()).unwrap();
         assert_eq!(stored["version"],2);assert_eq!(stored["revision"],9007199254740994u64);assert_eq!(stored["theme"],"night_green");
-        assert_eq!(stored.as_object().unwrap().len(),7);
+        assert_eq!(stored.as_object().unwrap().len(),8);
         assert_eq!(app.read(|db|Ok(ch_db::get_setting::<Value>(db.conn(),"palette-unrelated")?)).await.unwrap(),Some(json!({"keep":true})));
     }
     app.shutdown().await;
@@ -242,5 +274,55 @@ async fn palette_document_versions_duplicates_and_unknown_ids_fail_without_downg
         assert_eq!(save(&app,"4",defaults()).await["ok"],false,"{encoded}");
         assert_eq!(raw(&app).await.as_deref(),Some(encoded.as_str()));assert_eq!(pref_events(&mut events),0);
     }
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn notification_preferences_default_old_storage_but_reject_legacy_saves_without_resetting_choices() {
+    let (_temp,app)=fixture().await;
+    for version in [1,2] {
+        let encoded=versioned(version,7,"dark").to_string();set_raw(&app,&encoded).await;
+        let view=get(&app).await;
+        assert_eq!(view["value"]["preferences"]["notifications"],defaults()["notifications"]);
+        assert_eq!(raw(&app).await.as_deref(),Some(encoded.as_str()));
+        let native=app.read(|db|notification_preferences(db.conn())).await.unwrap();
+        assert_eq!(native,NotificationPreferences::default());
+    }
+    let mut disabled=defaults();
+    disabled["notifications"]=json!({"enabled":false,"reactions":false,"sound":false,"excludedAccounts":["synthetic-account"]});
+    let saved=save(&app,"7",disabled).await;assert_eq!(saved["ok"],true,"{saved}");
+    let before=raw(&app).await;let mut events=app.subscribe();
+    let mut legacy=defaults();legacy.as_object_mut().unwrap().remove("notifications");
+    let result=save(&app,"8",legacy).await;assert_eq!(result["error"]["code"],"invalid_request","{result}");
+    assert_eq!(raw(&app).await,before);assert_eq!(pref_events(&mut events),0);
+    assert_eq!(get(&app).await["value"],saved["value"]);
+    assert!(!app.read(|db|notification_preferences(db.conn())).await.unwrap().enabled);
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn notification_choices_roundtrip_and_reject_invalid_or_oversized_exclusions_atomically() {
+    let (_temp,app)=fixture().await;
+    let mut preferences=defaults();
+    preferences["notifications"]=json!({"enabled":false,"reactions":false,"sound":false,"excludedAccounts":["synthetic-account"]});
+    let saved=save(&app,"0",preferences.clone()).await;assert_eq!(saved["ok"],true,"{saved}");
+    assert_eq!(get(&app).await["value"]["preferences"],preferences);
+    let native=app.read(|db|notification_preferences(db.conn())).await.unwrap();
+    assert!(!native.enabled&&!native.reactions&&!native.sound);assert_eq!(native.excluded_accounts,["synthetic-account"]);
+    let before=raw(&app).await;let mut events=app.subscribe();
+    for bad in [json!(null),json!({}),json!({"enabled":true,"reactions":true,"sound":true,"excludedAccounts":[],"previews":true}),
+        json!({"enabled":true,"reactions":true,"sound":"yes","excludedAccounts":[]}),
+        json!({"enabled":true,"reactions":true,"sound":true,"excludedAccounts":[""]}),
+        json!({"enabled":true,"reactions":true,"sound":true,"excludedAccounts":["same","same"]}),
+        json!({"enabled":true,"reactions":true,"sound":true,"excludedAccounts":["я".repeat(129)]}),
+        json!({"enabled":true,"reactions":true,"sound":true,"excludedAccounts":(0..65).map(|i|format!("account-{i}")).collect::<Vec<_>>()}),
+        json!({"enabled":true,"reactions":true,"sound":true,"excludedAccounts":(0..64).map(|i|format!("{i:03}{}","x".repeat(253))).collect::<Vec<_>>()})] {
+        preferences["notifications"]=bad;
+        assert_eq!(save(&app,"1",preferences.clone()).await["error"]["code"],"invalid_request");
+        assert_eq!(raw(&app).await,before);
+    }
+    assert_eq!(pref_events(&mut events),0);
+    preferences["notifications"]=json!({"enabled":true,"reactions":true,"sound":true,"excludedAccounts":(0..64).map(|i|format!("account-{i}")).collect::<Vec<_>>()});
+    assert_eq!(save(&app,"1",preferences).await["ok"],true);
     app.shutdown().await;
 }

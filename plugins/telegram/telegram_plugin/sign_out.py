@@ -23,7 +23,7 @@ from . import profile_photos, sign_out_session
 
 READ, METHOD, FAMILY = "account.preview_sign_out", "account.sign_out", "sign_out_view"
 CAPABILITY = copy.deepcopy(contract.CAPABILITY)
-SIBLINGS = frozenset(("folders.list", "folders.create", "folders.rename", "folders.delete", "folders.set_chats", "chats.preview_pinned_order", "chats.reorder_pinned", "profile.get", "profile.update", "profile.photos", "contacts.info", "contacts.common_chats", "contacts.set", "blocked.list", "blocked.set", "lookup.username", "lookup.phone"))
+SIBLINGS = frozenset(("folders.list", "folders.create", "folders.rename", "folders.delete", "folders.set_chats", "chats.preview_pinned_order", "chats.reorder_pinned", "profile.get", "profile.update", "profile.photos", "contacts.info", "contacts.common_chats", "stories.list", "contacts.set", "blocked.list", "blocked.set", "lookup.username", "lookup.phone"))
 _HANDLERS = None
 _RAW_IMPLEMENTATIONS = tuple((name,getattr(raw_transport,name),getattr(raw_transport,name).__code__)
     for name in ('raw','owner','settle','received_exception','received_error','contains_dispatch','scan_collisions','request_fields'))

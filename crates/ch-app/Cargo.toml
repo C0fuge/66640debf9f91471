@@ -15,6 +15,9 @@ ch-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "=0.10.9"
+pbkdf2 = "=0.12.2"
+subtle = "=2.6.1"
+zeroize = "=1.9.1"
 tokio = { workspace = true, features = ["net", "signal"] }
 tempfile.workspace = true
 tokio-util.workspace = true

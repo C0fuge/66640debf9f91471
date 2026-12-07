@@ -15,9 +15,9 @@ pub(crate) enum CommandSource {
 #[derive(Clone,PartialEq)]
 struct SourceIdentity {parent:(i64,i64,String),topic:Option<(i64,i64)>,row:i64,birth:i64,conversation:i64,message:String,message_topic:Option<String>,sent_at:i64,direction:String,sender:Option<String>}
 #[derive(Clone)]
-struct HistorySource {thread:Thread,selection:crate::replies::Selection,identity:SourceIdentity}
+pub(in crate::pinned) struct HistorySource {thread:Thread,selection:crate::replies::Selection,identity:SourceIdentity}
 impl HistorySource {
-    fn capture(db:&Db,thread:&Thread,selection:&crate::replies::Selection)->Result<Self> {
+    pub(in crate::pinned) fn capture(db:&Db,thread:&Thread,selection:&crate::replies::Selection)->Result<Self> {
         let parent=Target::capture(db,thread)?;
         let row=ch_db::get_message(db.conn(),parent.chat.id,&selection.message_id)?.ok_or(Failure::Missing)?;
         if row.id.to_string()!=selection.row_key||row.is_deleted()||row.is_scheduled||row.message_id.starts_with("local:")
@@ -30,7 +30,7 @@ impl HistorySource {
             conversation:row.conversation_id,message:row.message_id,message_topic:row.topic_id,sent_at:row.sent_at,direction:row.direction,sender:row.sender_id,
         }})
     }
-    fn check(&self,db:&Db)->Result<()> {if Self::capture(db,&self.thread,&self.selection)?.identity!=self.identity {Err(Failure::Conflict)}else{Ok(())}}
+    pub(in crate::pinned) fn check(&self,db:&Db)->Result<()> {if Self::capture(db,&self.thread,&self.selection)?.identity!=self.identity {Err(Failure::Conflict)}else{Ok(())}}
     fn sender(&self,original:&Original)->Result<String> {
         self.identity.sender.as_ref().filter(|id|valid_user(id)&&original.self_id.as_ref()!=Some(*id)).cloned().ok_or(Failure::Unsupported)
     }

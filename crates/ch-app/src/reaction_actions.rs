@@ -1,10 +1,10 @@
-//! Scoped ordinary membership, never personal chosen-order or paid mutations.
+//! Original-owned scoped reaction reads and explicit, one-use paid confirmations.
 use crate::{App, events, wire::{Failure, Result, Thread}};
 use super::{Service,Life,Job,metadata_actions::{Captured,Observed,canonical}};
 use ch_db::{Db, types::{MessageRow, ReactionRow}};
 use ch_protocol::{capabilities::{Capabilities, Flag}, common::is_valid_id,
     dto::{Message, Reaction, ReactionKey}, methods::{MessagesGetParams, OptionalMessageResult,
-        ReactionsAvailableParams, ReactionsAvailableResult, ReactionsSetParams, ReactionsWhoParams, ReactionsWhoResult}};
+        ReactionsAvailableParams, ReactionsAvailableResult, ReactionsSetParams, ReactionsWhoParams, ReactionsWhoResult, ReactionsPaidParams, ReactionsPaidBalanceResult, AccountParams, ReactionsEffectParams, PathResult}};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{collections::{BTreeMap, BTreeSet}, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
@@ -40,7 +40,11 @@ struct Context {
 }
 #[derive(Clone)]
 struct PageReceipt {context:String,key:Option<Key>,native:Option<String>,reply:Option<Result<Value>>,busy:bool}
-struct Store {contexts:BTreeMap<String,Context>,pages:BTreeMap<String,PageReceipt>,epoch:u64}
+#[derive(Clone)]
+struct PaidProof {target:Target,expires:Instant,count:u64,anonymous:bool,balance:u64,baseline:Vec<ReactionRow>}
+type PaidTarget=(String,String,Option<String>,String);
+fn paid_target(thread:&Thread,id:&str)->PaidTarget {(thread.account_id.clone(),thread.chat_id.clone(),thread.topic_id.clone(),id.into())}
+struct Store {unknown:BTreeSet<PaidTarget>,paid:BTreeMap<String,PaidProof>,contexts:BTreeMap<String,Context>,pages:BTreeMap<String,PageReceipt>,epoch:u64}
 pub(crate) struct StateService {
     session:String,store:Arc<Mutex<Store>>,closed:Arc<AtomicBool>,
 }
@@ -50,19 +54,19 @@ fn token()->Result<String>{random().map_err(|_|Failure::Internal)}
 fn bounded(value:Value)->Result<Value>{if serde_json::to_vec(&value).map_err(|_|Failure::Internal)?.len()>BUDGET{Err(Failure::Unsupported)}else{Ok(value)}}
 fn expires_at()->String{let now=SystemTime::now().duration_since(UNIX_EPOCH).map_or_else(|e|-(e.duration().as_millis() as i128),|d|d.as_millis() as i128);(now+TTL.as_millis() as i128).to_string()}
 impl Store {
-    fn prune(&mut self){let now=Instant::now();self.contexts.retain(|_,c|c.busy||c.expires>now);let contexts=&self.contexts;self.pages.retain(|_,p|contexts.contains_key(&p.context));}
+    fn prune(&mut self){let now=Instant::now();self.paid.retain(|_,p|p.expires>now);self.contexts.retain(|_,c|c.busy||c.expires>now);let contexts=&self.contexts;self.pages.retain(|_,p|contexts.contains_key(&p.context));}
     fn remove(&mut self,id:&str){self.contexts.remove(id);self.pages.retain(|_,p|p.context!=id);}
     fn supersede(&mut self,target:&Target){let old:Vec<_>=self.contexts.iter().filter(|(_,c)|c.target.thread==target.thread&&c.target.id==target.id).map(|(id,_)|id.clone()).collect();for id in old{self.remove(&id);}}
 }
 impl StateService {
-    pub(crate) fn new()->std::io::Result<Self>{Ok(Self{session:random()?,store:Arc::new(Mutex::new(Store{contexts:BTreeMap::new(),pages:BTreeMap::new(),epoch:0})),closed:Arc::new(AtomicBool::new(false))})}
-    pub(crate) fn invalidate_account(&self,id:&str){let mut s=lock(&self.store);s.epoch=s.epoch.wrapping_add(1);s.contexts.retain(|_,c|c.target.thread.account_id!=id);let live:BTreeSet<_>=s.contexts.keys().cloned().collect();s.pages.retain(|_,p|live.contains(&p.context));}
-    pub(crate) fn invalidate_plugin(&self,id:&str){let mut s=lock(&self.store);s.epoch=s.epoch.wrapping_add(1);s.contexts.retain(|_,c|c.target.plugin!=id);let live:BTreeSet<_>=s.contexts.keys().cloned().collect();s.pages.retain(|_,p|live.contains(&p.context));}
-    pub(crate) fn invalidate_all(&self){let mut s=lock(&self.store);s.epoch=s.epoch.wrapping_add(1);s.contexts.clear();s.pages.clear();}
+    pub(crate) fn new()->std::io::Result<Self>{Ok(Self{session:random()?,store:Arc::new(Mutex::new(Store{unknown:BTreeSet::new(),paid:BTreeMap::new(),contexts:BTreeMap::new(),pages:BTreeMap::new(),epoch:0})),closed:Arc::new(AtomicBool::new(false))})}
+    pub(crate) fn invalidate_account(&self,id:&str){let mut s=lock(&self.store);s.epoch=s.epoch.wrapping_add(1);s.paid.retain(|_,p|p.target.thread.account_id!=id);s.contexts.retain(|_,c|c.target.thread.account_id!=id);let live:BTreeSet<_>=s.contexts.keys().cloned().collect();s.pages.retain(|_,p|live.contains(&p.context));}
+    pub(crate) fn invalidate_plugin(&self,id:&str){let mut s=lock(&self.store);s.epoch=s.epoch.wrapping_add(1);s.paid.retain(|_,p|p.target.plugin!=id);s.contexts.retain(|_,c|c.target.plugin!=id);let live:BTreeSet<_>=s.contexts.keys().cloned().collect();s.pages.retain(|_,p|live.contains(&p.context));}
+    pub(crate) fn invalidate_all(&self){let mut s=lock(&self.store);s.epoch=s.epoch.wrapping_add(1);s.contexts.clear();s.pages.clear();s.paid.clear();}
     pub(crate) fn close(&self){self.closed.store(true,Ordering::Release);self.invalidate_all();}
 }
 
-pub(crate) enum Operation { Refresh, Set {session:String,context:String,keys:Vec<Key>}, Who {session:String,context:String,key:Option<Key>,cursor:Option<String>} }
+pub(crate) enum Operation { Balance, PaidRefresh {count:String,anonymous:bool}, PaidSend {session:String,confirmation:String,count:String,anonymous:bool}, Effect {session:String,context:String,key:Key}, Refresh, Set {session:String,context:String,keys:Vec<Key>}, Who {session:String,context:String,key:Option<Key>,cursor:Option<String>} }
 impl App {
     pub(crate) async fn reaction_operation(&self,thread:Thread,id:String,op:Operation)->Result<Value>{
         let guard=self.action_lock(&thread).await?;
@@ -98,6 +102,9 @@ pub(crate) fn project_cached_history(db:&Db,page:ch_core::history::Page)->Result
 }
 
 pub(super) struct Action {thread:Thread,id:String,op:Operation,guard:Arc<OwnedMutexGuard<()>>,state:Arc<StateService>,changes:broadcast::Sender<events::Invalidation>}
+impl Action {
+    pub(super) fn opens_media(&self)->bool {matches!(self.op,Operation::Effect {..})}
+}
 impl Service {
     pub(crate) async fn reaction_action(self:&Arc<Self>,thread:Thread,id:String,op:Operation,guard:OwnedMutexGuard<()>,state:Arc<StateService>,changes:broadcast::Sender<events::Invalidation>)->Result<Value> {
         if !is_valid_id(&thread.account_id) || !is_valid_id(&thread.chat_id) || thread.topic_id.as_deref().is_some_and(|id|!is_valid_id(id)) || !is_valid_id(&id) || id.starts_with("local:") {return Err(Failure::Invalid);}
@@ -108,14 +115,22 @@ impl Service {
         let result=match std::panic::AssertUnwindSafe(self.reaction_execute(&action,life,&entered)).catch_unwind().await {
             Ok(result)=>result,Err(_) if entered.load(Ordering::SeqCst)=>Err(Failure::OutcomeUnknown),Err(_)=>Err(Failure::Internal),
         };
-        if matches!(result,Err(Failure::OutcomeUnknown)) {events::notify(&action.changes,&action.thread.account_id);}result
+        if matches!(result,Err(Failure::OutcomeUnknown)) {
+            if matches!(action.op,Operation::PaidSend{..}) {lock(&action.state.store).unknown.insert(paid_target(&action.thread,&action.id));}
+            events::notify(&action.changes,&action.thread.account_id);
+        }result
     }
     async fn reaction_execute(self:&Arc<Self>,action:&Action,life:Arc<Life>,entered:&Entered)->Result<Value> {
         if action.state.closed.load(Ordering::Acquire) {return Err(Failure::Unavailable);}
         let epoch=lock(&action.state.store).epoch;
         let captured=match &action.op {
-            Operation::Refresh=>self.metadata_capture(action.thread.clone(),action.id.clone(),true,life.clone(),action.guard.clone()).await?,
-            Operation::Set {session,context,..}|Operation::Who {session,context,..}=> {
+            Operation::Refresh|Operation::Balance|Operation::PaidRefresh{..}=>self.metadata_capture(action.thread.clone(),action.id.clone(),true,life.clone(),action.guard.clone()).await?,
+            Operation::PaidSend {session,confirmation,..}=>{
+                if session!=&action.state.session||!is_valid_id(confirmation){return Err(Failure::Invalid);}
+                let mut store=lock(&action.state.store);store.prune();let proof=store.paid.get(confirmation).ok_or(Failure::Conflict)?;
+                if proof.target.thread!=action.thread||proof.target.id!=action.id{return Err(Failure::Missing);}proof.target.captured.clone()
+            },
+            Operation::Set {session,context,..}|Operation::Who {session,context,..}|Operation::Effect {session,context,..}=> {
                 // Resolve the issued original only after the shared admission;
                 // never recapture current account ownership by the same ID.
                 if session!=&action.state.session || !is_valid_id(context) {return Err(Failure::Invalid);}
@@ -129,7 +144,7 @@ impl Service {
         let owner=captured.original.owner.owner();
         let target=Target {plugin:owner.plugin_id.clone(),thread:action.thread.clone(),id:action.id.clone(),row:captured.row().id,captured};
         let worker=Worker {service:self.clone(),life,guard:action.guard.clone(),entered,changes:action.changes.clone(),store:action.state.store.clone(),closed:action.state.closed.clone(),session:action.state.session.clone(),target,epoch};
-        match &action.op {Operation::Refresh=>worker.refresh().await,Operation::Set {session,context,keys}=>worker.set(session,context,keys.clone()).await,Operation::Who {session,context,key,cursor}=>worker.who(session,context,key.clone(),cursor.clone()).await}
+        match &action.op {Operation::Balance=>worker.balance().await,Operation::PaidRefresh {count,anonymous}=>worker.paid_refresh(count,*anonymous).await,Operation::PaidSend {session,confirmation,count,anonymous}=>worker.paid_send(session,confirmation,count,*anonymous).await,Operation::Effect {session,context,key}=>worker.effect(session,context,key.clone()).await,Operation::Refresh=>worker.refresh().await,Operation::Set {session,context,keys}=>worker.set(session,context,keys.clone()).await,Operation::Who {session,context,key,cursor}=>worker.who(session,context,key.clone(),cursor.clone()).await}
     }
 }
 struct Worker<'a> {service:Arc<Service>,life:Arc<Life>,guard:Arc<OwnedMutexGuard<()>>,entered:&'a Entered,changes:broadcast::Sender<events::Invalidation>,store:Arc<Mutex<Store>>,closed:Arc<AtomicBool>,session:String,target:Target,epoch:u64}
@@ -157,6 +172,100 @@ impl Worker<'_> {
         if session!=self.session||!is_valid_id(id){return Err(Failure::Invalid);}
         let c=store.contexts.get(id).filter(|c|c.expires>Instant::now()).ok_or(Failure::Conflict)?;
         if c.target.thread!=self.target.thread||c.target.id!=self.target.id||c.target.row!=self.target.row||c.target.plugin!=self.target.plugin{return Err(Failure::Missing);}Ok(c.clone())
+    }
+    fn paid_eligible(&self)->Result<()> {
+        self.caps()?;
+        if self.target.plugin!="telegram"||self.target.thread.topic_id.is_some()||self.target.captured.target.message.chat.kind!="channel" {return Err(Failure::Unsupported);}
+        Ok(())
+    }
+    async fn balance_value(&self)->Result<u64>{
+        self.paid_eligible()?;self.check().await?;
+        let params=AccountParams {account_id:self.target.thread.account_id.clone()};
+        let (reply,_)=self.call::<_,ReactionsPaidBalanceResult>("reactions.paid_balance",&params,false).await?;
+        self.check().await?;
+        if reply.currency.as_deref()!=Some("XTR"){return Err(Failure::Unsupported);}reply.balance.ok_or(Failure::Unavailable)
+    }
+    async fn balance(&self)->Result<Value>{Ok(json!({"balance":self.balance_value().await?.to_string(),"currency":"XTR"}))}
+    async fn paid_current(&self)->Result<Message>{
+        self.paid_eligible()?;self.check().await?;
+        let params=MessagesGetParams {account_id:self.target.thread.account_id.clone(),chat_id:self.target.thread.chat_id.clone(),message_id:self.target.id.clone()};
+        let (reply,raw)=self.call::<_,OptionalMessageResult>("messages.get",&params,false).await?;
+        wire_message(&raw)?;let mut message=reply.message.ok_or(Failure::Missing)?;self.match_message(&mut message)?;
+        if message.is_scheduled==Some(true)||message.action.is_some(){return Err(Failure::Conflict);}
+        self.check().await?;Ok(message)
+    }
+    async fn paid_refresh(&self,count:&str,anonymous:bool)->Result<Value>{
+        {let s=lock(&self.store);if s.unknown.contains(&paid_target(&self.target.thread,&self.target.id)){return Err(Failure::OutcomeUnknown);}if s.unknown.len()>=CONTEXTS{return Err(Failure::Conflict);}}
+        let count=paid_count(count)?;
+        let current=self.paid_current().await?;paid_personal(current.reactions.as_deref())?;
+        let baseline=self.apply(current).await?;let balance=self.balance_value().await?;
+        if count>balance{return Err(Failure::Conflict);}
+        let params=ReactionsPaidParams {account_id:self.target.thread.account_id.clone(),chat_id:self.target.thread.chat_id.clone(),message_id:self.target.id.clone(),count,anonymous:Some(anonymous)};
+        self.target.captured.original.require("reactions.paid",&serde_json::to_value(params).map_err(|_|Failure::Internal)?)?;
+        self.check().await?;let id=token()?;
+        let answer=bounded(json!({"sessionId":self.session,"confirmationToken":id,"expiresAt":expires_at(),"balance":balance.to_string(),"currency":"XTR","cost":count.to_string(),"count":count.to_string(),"anonymous":anonymous}))?;
+        let mut s=lock(&self.store);s.prune();if self.closed.load(Ordering::Acquire)||s.epoch!=self.epoch{return Err(Failure::Conflict);}
+        s.paid.retain(|_,p|p.target.thread!=self.target.thread||p.target.id!=self.target.id);
+        if s.paid.len()>=CONTEXTS||s.paid.contains_key(&id){return Err(Failure::Conflict);}
+        let mut target=self.target.clone();target.captured.target.reactions=Some(baseline.clone());
+        s.paid.insert(id,PaidProof{target,expires:Instant::now()+TTL,count,anonymous,balance,baseline});Ok(answer)
+    }
+    async fn paid_send(&self,session:&str,id:&str,count:&str,anonymous:bool)->Result<Value>{
+        // Consume before any await, including malformed/mismatched attempts. A
+        // network ambiguity can never replay the authorization or auto-retry.
+        let proof={let mut s=lock(&self.store);s.prune();if session!=self.session{return Err(Failure::Invalid);}s.paid.remove(id).ok_or(Failure::Conflict)?};
+        if lock(&self.store).unknown.contains(&paid_target(&self.target.thread,&self.target.id)){return Err(Failure::OutcomeUnknown);}
+        let count=paid_count(count)?;
+        if proof.target.thread!=self.target.thread||proof.target.id!=self.target.id||proof.target.row!=self.target.row||count!=proof.count||anonymous!=proof.anonymous||count>proof.balance{return Err(Failure::Conflict);}
+        self.paid_eligible()?;
+        if canonical(&self.check().await?)?!=canonical(&proof.baseline)?{return Err(Failure::Conflict);}
+        // Fresh original-owned read revalidates the post and exact personal
+        // baseline. Telegram independently validates channel paid eligibility.
+        let current=self.paid_current().await?;
+        let before=paid_personal(current.reactions.as_deref())?;
+        let expected=before.checked_add(count).ok_or(Failure::Invalid)?;
+        if count>self.balance_value().await?{return Err(Failure::Conflict);}
+        if proof.expires<=Instant::now()||lock(&self.store).epoch!=self.epoch{return Err(Failure::Conflict);}
+        if canonical(&self.check().await?)?!=canonical(&proof.baseline)?{return Err(Failure::Conflict);}
+        let params=ReactionsPaidParams {account_id:self.target.thread.account_id.clone(),chat_id:self.target.thread.chat_id.clone(),message_id:self.target.id.clone(),count,anonymous:Some(anonymous)};
+        let (reply,raw)=self.call::<_,OptionalMessageResult>("reactions.paid",&params,true).await?;
+        let finish:Result<Value>=async {
+            wire_message(&raw)?;let mut message=reply.message.ok_or(Failure::OutcomeUnknown)?;
+            self.match_message(&mut message)?;
+            if paid_personal(message.reactions.as_deref())?!=expected{return Err(Failure::OutcomeUnknown);}
+            let (snapshot,_)=fresh_snapshot(message.reactions.as_deref())?;
+            let answer=bounded(json!({"snapshot":snapshot,"receipt":{"count":count.to_string(),"anonymous":anonymous,"myCount":expected.to_string()}}))?;
+            self.apply(message).await?;self.caps()?;events::notify(&self.changes,&self.target.thread.account_id);Ok(answer)
+        }.await;
+        finish.map_err(|_|Failure::OutcomeUnknown)
+    }
+    async fn effect(&self,session:&str,id:&str,key:Key)->Result<Value>{
+        if !key.valid(){return Err(Failure::Invalid);}
+        if !matches!(&key,Key::Emoji {..}) {return Err(Failure::Unsupported);}
+        let context={let s=lock(&self.store);self.context(&s,id,session)?};
+        // Effects are issued only for a key actually observed on this post or
+        // in its original fresh availability, never arbitrary account lookup.
+        let observed=context.baseline.iter().any(|r|Key::from_protocol(&r.key_json).ok().flatten().as_ref()==Some(&key));
+        let offered=context.policy.as_ref().and_then(|p|p.keys.as_ref()).is_some_and(|keys|keys.contains(&key));
+        if !observed&&!offered{return Err(Failure::Invalid);}
+        self.check().await?;
+        let params=ReactionsEffectParams {account_id:self.target.thread.account_id.clone(),key:key.protocol()};
+        let (reply,raw)=self.call::<_,PathResult>("reactions.effect",&params,false).await?;
+        if serde_json::to_vec(&raw).map_err(|_|Failure::Internal)?.len()>16384{return Err(Failure::Unsupported);}
+        let path=reply.path.filter(|p|!p.is_empty()&&p.len()<=8192).ok_or(Failure::Unavailable)?;
+        self.check().await?;
+        let captured=self.target.captured.clone();let db_captured=captured.clone();let service=self.service.clone();let db_service=service.clone();
+        let store=self.store.clone();let closed=self.closed.clone();let context_id=id.to_owned();let epoch=self.epoch;
+        let check=Arc::new(move|| {
+            if closed.load(Ordering::Acquire){return Err(Failure::Unavailable);}
+            captured.original.live(&service)?;
+            let s=lock(&store);if s.epoch!=epoch||s.contexts.get(&context_id).is_none_or(|c|c.expires<=Instant::now()){return Err(Failure::Conflict);}Ok(())
+        });
+        let admission=check.clone();
+        let target=crate::cached_media::ReactionEffectTarget {owner:self.target.captured.original.owner.clone(),run:self.target.captured.original.run.clone(),scope:tokio_util::sync::CancellationToken::new(),check,admission,
+            db_check:Arc::new(move|db|{db_captured.original.live(&db_service)?;super::metadata_actions::checked(db,&db_captured)?;Ok(())})};
+        let descriptor=self.service.viewer.open_reaction_effect(target,std::path::PathBuf::from(path),self.life.clone()).await?;
+        if let Err(error)=self.check().await {if let Some(token)=descriptor["sessionId"].as_str(){let _=self.service.viewer.close_session(token);}return Err(error);}Ok(descriptor)
     }
     async fn refresh(&self)->Result<Value>{
         let caps=self.caps()?;if !caps.has("messages.get"){return Err(Failure::Unsupported);}self.check().await?;
@@ -282,3 +391,14 @@ fn cached_snapshot(db:&Db,row:&MessageRow)->Result<Value>{
 #[cfg(test)]
 #[path="reactions_tests.rs"]
 mod tests;
+
+fn paid_count(value:&str)->Result<u64>{
+    if value.is_empty()||value.len()>20||value.starts_with('0')||!value.bytes().all(|b|b.is_ascii_digit()){return Err(Failure::Invalid);}
+    value.parse::<u64>().ok().filter(|n|*n>0&&*n<=i32::MAX as u64).ok_or(Failure::Invalid)
+}
+fn paid_personal(rows:Option<&[Reaction]>)->Result<u64>{
+    let rows=rows.ok_or(Failure::Conflict)?;fresh_snapshot(Some(rows))?;
+    match rows.iter().find(|r|matches!(r.key,ReactionKey::Paid{paid:true})){
+        Some(row)=>{let own=row.my_count.ok_or(Failure::Conflict)?;if own>row.count||row.mine!=(own>0){return Err(Failure::Conflict);}Ok(own)},None=>Ok(0),
+    }
+}

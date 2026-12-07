@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createClient,isChange } from "../src/core/adapters/client";
+import { idleDelays,lockSupport,validLockParams,validLockState } from "../src/core/appLock";
+import type { CoreClient,CoreRequest } from "../src/core";
+const view={configured:true,locked:true,idleSeconds:300,retryAfterMs:0};
+test("lock contract is closed, bounded and optional only on CoreClient",()=>{
+  assert.equal(lockSupport({} as CoreClient),"absent");
+  assert.equal(lockSupport({getAppLock:async()=>view} as unknown as CoreClient),"incomplete");
+  assert.equal(validLockState(view),true);
+  assert.equal(isChange({kind:"appLockChanged"}),true);
+  for(const invalid of [{...view,passcode:"secret"},{...view,configured:false},{...view,idleSeconds:0},{...view,retryAfterMs:-1}])assert.equal(validLockState(invalid),false);
+  for(const idleSeconds of idleDelays)assert.equal(validLockParams("configureAppLock",{existingPasscode:null,passcode:"synthetic",idleSeconds}),true);
+  for(const passcode of ["", "abc", "x".repeat(257),true])assert.equal(validLockParams("unlockApp",{passcode}),false);
+  assert.equal(validLockParams("lockApp",{passcode:"unexpected"}),false);
+});
+test("lock calls make one request, clear their temporary secrets and reject malformed replies",async()=>{
+  const requests:CoreRequest[]=[];
+  const client=createClient(async request=>{requests.push(request);return {ok:true,value:{...view}};},async()=>()=>{});
+  assert.equal(lockSupport(client),"complete");
+  assert.deepEqual(await client.unlockApp!({passcode:"synthetic-passcode"}),view);
+  assert.equal(requests.length,1);
+  assert.equal((requests[0].params as {passcode:string}).passcode,"");
+  const count=requests.length;
+  await assert.rejects(client.configureAppLock!({existingPasscode:null,passcode:"x",idleSeconds:60}));
+  assert.equal(requests.length,count);
+  const invalid=createClient(async()=>({ok:true,value:{...view,verifier:"private"}}),async()=>()=>{});
+  await assert.rejects(invalid.getAppLock!({}));
+  let calls=0;
+  const unavailable=createClient(async()=>{++calls;throw Error("synthetic transport failure");},async()=>()=>{});
+  await assert.rejects(unavailable.unlockApp!({passcode:"synthetic-passcode"}));assert.equal(calls,1);
+});

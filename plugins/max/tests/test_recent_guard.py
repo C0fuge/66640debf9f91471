@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from contact_hub_sdk import PluginError, Unavailable, types as T
+from pymax.protocol import Opcode
 from pymax.types.domain.message import Message
 
 from max_plugin.adapter import PyMaxAdapter
@@ -24,11 +25,11 @@ def test_native_delayed_recent_preserves_captured_client_epoch_and_mapping_ident
         reached, release = asyncio.Event(), asyncio.Event()
         calls = []
 
-        async def fetch_history(chat_id, **params):
-            calls.append((chat_id, params))
+        async def invoke(opcode, params):
+            calls.append((opcode, params))
             reached.set()
             await release.wait()
-            return [native_message()]
+            return SimpleNamespace(payload={"messages": [native_message().model_dump(by_alias=True)]})
 
         async def close():
             pass
@@ -36,7 +37,7 @@ def test_native_delayed_recent_preserves_captured_client_epoch_and_mapping_ident
         adapter = PyMaxAdapter(None, None, Settings(30, None), None)
         adapter.me = 1
         adapter._profile_active = True
-        adapter.client = SimpleNamespace(fetch_history=fetch_history, close=close)
+        adapter.client = SimpleNamespace(_app=SimpleNamespace(invoke=invoke), close=close)
         request = asyncio.create_task(adapter.recent(10, 3))
         await asyncio.wait_for(reached.wait(), timeout=5)
         if change == "client":
@@ -58,7 +59,10 @@ def test_native_delayed_recent_preserves_captured_client_epoch_and_mapping_ident
         else:
             rows = await request
             assert len(rows) == 1 and rows[0].id == "20" and rows[0].direction == "out"
-        assert calls == [(10, {"backward": 3})]
+        assert len(calls) == 1
+        opcode, payload = calls[0]
+        assert opcode == Opcode.CHAT_HISTORY
+        assert payload["chatId"] == 10 and payload["backward"] == 3 and payload["forward"] == 0
     asyncio.run(run())
 
 
@@ -158,7 +162,7 @@ def test_actual_native_tasks_remain_bounded_until_cancellation_ignoring_reads_se
         reached, release, cancelled = asyncio.Event(), asyncio.Event(), asyncio.Event()
         active = calls = closes = 0
 
-        async def fetch_history(chat_id, **params):
+        async def invoke(opcode, params):
             nonlocal active, calls
             calls += 1
             active += 1
@@ -170,7 +174,7 @@ def test_actual_native_tasks_remain_bounded_until_cancellation_ignoring_reads_se
                         await release.wait()
                     except asyncio.CancelledError:
                         cancelled.set()
-                return [native_message()]
+                return SimpleNamespace(payload={"messages": [native_message().model_dump(by_alias=True)]})
             finally:
                 active -= 1
 
@@ -179,7 +183,7 @@ def test_actual_native_tasks_remain_bounded_until_cancellation_ignoring_reads_se
             closes += 1
 
         adapter = PyMaxAdapter(None, None, Settings(30, None), None)
-        adapter.client = SimpleNamespace(fetch_history=fetch_history, close=close)
+        adapter.client = SimpleNamespace(_app=SimpleNamespace(invoke=invoke), close=close)
         adapter.me, adapter._profile_active = 1, True
         # A shortened synthetic deadline exercises the same configured timeout.
         settings = Settings(0.05 if exit_kind == "timeout" else 30, None)

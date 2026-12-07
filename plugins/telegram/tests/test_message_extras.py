@@ -45,6 +45,45 @@ def forbidden_requests(native):
         ("ReadHistory", "ReadMessageContents", "ReadDiscussion", "Received", "Send", "Toggle", "Transcribe", "Compose", "SetGlobalPrivacy"))]
 
 
+def test_original_voice_transcription_observes_matching_update_without_second_transcription():
+    async def run():
+        plugin, owner, client, native = fixture()
+        voice = tl.Document(50, 60, b"fixture", NOW, "audio/ogg", 100, 2,
+                            [tl.DocumentAttributeAudio(5, voice=True)])
+        native.rows[30].media = tl.MessageMediaDocument(voice=True, document=voice)
+        initial = await plugin.transcribe_message(owner, seen())
+        assert to_wire(initial) == {"text": "Starting…", "pending": True}
+        reads.transcription_update(owner, client, tl.UpdateTranscribedAudio(tl.PeerChannel(8), 30, 78, "Wrong"))
+        assert to_wire(await plugin.transcribe_message(owner, seen())) == to_wire(initial)
+        reads.transcription_update(owner, client, tl.UpdateTranscribedAudio(tl.PeerChannel(8), 30, 77, "Final"))
+        assert to_wire(await plugin.transcribe_message(owner, seen())) == {"text": "Final", "pending": False}
+        assert sum(isinstance(req, functions.messages.TranscribeAudioRequest) for req in native.calls) == 1
+        native.rows[30].media = None
+        with pytest.raises(rpc.NotSupported):
+            await plugin.transcribe_message(owner, seen())
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_original_inline_callback_forwards_only_fresh_passwordless_button():
+    async def run():
+        plugin, owner, _, native = fixture()
+        native.rows[30].reply_markup = tl.ReplyInlineMarkup([tl.KeyboardInlineButtonRow([
+            tl.KeyboardInlineButton("Run", tl.InlineButtonTypeCallback(b"original")),
+            tl.KeyboardInlineButton("Password", tl.InlineButtonTypeCallback(b"private", requires_password=True)),
+        ])])
+        mapped = reads.inline_buttons(native.rows[30])[0]
+        params = dto.BotsPressButtonParams(account_id="a", chat_id=GROUP, message_id="30", button=mapped[0], row=0, column=0)
+        assert to_wire(await plugin.press_button(owner, params)) == {"text": "Accepted", "url": "https://example.invalid/result"}
+        request = next(req for req in native.calls if isinstance(req, functions.messages.GetBotCallbackAnswerRequest))
+        assert request.msg_id == 30 and request.data == b"original" and request.password is None
+        for rejected in (replace(params, button=replace(params.button, data="ZGlmZmVyZW50")),
+                         replace(params, column=1, button=mapped[1])):
+            with pytest.raises(rpc.InvalidParams):
+                await plugin.press_button(owner, rejected)
+        assert sum(isinstance(req, functions.messages.GetBotCallbackAnswerRequest) for req in native.calls) == 1
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
 @pytest.mark.parametrize("chat,mid", [("-7", "20"), (GROUP, "30")])
 def test_seen_groups_return_exact_ids_unknown_date_and_no_names_totals_or_receipts(chat, mid):
     async def run():

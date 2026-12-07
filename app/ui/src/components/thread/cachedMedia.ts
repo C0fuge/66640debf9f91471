@@ -1,4 +1,5 @@
 import { validProfilePhoto,profilePhotoSession,validProfilePhotoDescriptor } from "../../core/profilePhotos";
+import { type EmojiSource, validEmojiDescriptor } from "../../core/emojiMedia";
 import { validSavedGifDescriptor,type SavedGifSelection } from "../../core/savedGifs";
 import type { CachedMediaDescriptor,CachedMediaSource,CoreClient,Message,ReplyOwnerContext,ReplySelection,ThreadKey } from "../../core";
 import { isObject } from "../../core/adapters/client";
@@ -10,13 +11,15 @@ export interface CachedMediaTarget {thread:ThreadKey;selection:ReplySelection;fi
 export interface StickerThumbnailTarget {purpose:"stickerThumbnail";accountId:string;stickerId:string;previewContext:string}
 export interface ProfilePhotoTarget {purpose:"profilePhoto";accountId:string;userId:string;photoContext:string}
 export interface StickerClipTarget {purpose:"stickerClip";accountId:string;stickerId:string;clipContext:string}
-type CachedMediaPurpose = StickerThumbnailTarget | StickerClipTarget | ProfilePhotoTarget | (SavedGifSelection & {purpose:"savedGif"});
+export interface EmojiMediaTarget {purpose:"emoji";accountId:string;source:EmojiSource}
+type CachedMediaPurpose = EmojiMediaTarget | StickerThumbnailTarget | StickerClipTarget | ProfilePhotoTarget | (SavedGifSelection & {purpose:"savedGif"});
 function validPurposeDescriptor(target:CachedMediaPurpose,value:CachedMediaDescriptor){
   switch(target.purpose){
     case "profilePhoto": return validProfilePhotoDescriptor(value);
     case "stickerClip": return validStickerClip(value);
     case "stickerThumbnail": return validStickerThumbnail(value);
     case "savedGif": return validSavedGifDescriptor(value,target.mode);
+    case "emoji": return validEmojiDescriptor(value,target.source.kind==="animated");
   }
 }
 const id=(value:string)=>value.length>0&&new TextEncoder().encode(value).length<=256;
@@ -53,6 +56,8 @@ export function cachedMediaWork(client:CoreClient){
           opened=result.descriptor;
         }else if("purpose" in target&&target.purpose==="savedGif"){
           opened=await client.openSavedGif({accountId:target.accountId,context:target.context,gifId:target.gifId,mode:target.mode});
+        }else if("purpose" in target&&target.purpose==="emoji"){
+          opened=await client.openEmojiMedia?.({accountId:target.accountId,source:target.source});
         }else if("purpose" in target){
           opened=target.purpose==="stickerClip"
             ?await client.openStickerClip({accountId:target.accountId,stickerId:target.stickerId,clipContext:target.clipContext})

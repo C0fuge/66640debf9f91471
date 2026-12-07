@@ -11,11 +11,18 @@
   --rail: #171b1e;
   --selected: #30383b;
   --quiet: #8e999e;
+  --ui-motion-duration: var(--app-motion-duration, 150ms);
   font-family: Inter, "Segoe UI", system-ui, sans-serif;
   color: var(--text);
   background: var(--canvas);
   font-size: 14px;
 }
+@media (prefers-reduced-motion: reduce) { :root { --ui-motion-duration: 0ms; } }
+:root[data-avatar-shape="circle"] { --avatar-radius: 50%; }
+:root[data-avatar-shape="rounded"] { --avatar-radius: 28%; }
+:root[data-avatar-shape="square"] { --avatar-radius: 0; }
+@keyframes ui-dialog-opening { from { opacity: .8; } to { opacity: 1; } }
+dialog[open] { animation: ui-dialog-opening var(--ui-motion-duration) ease-out; }
 * { box-sizing: border-box; }
 body { margin: 0; }
 button, input, textarea, select { font: inherit; color: inherit; }
@@ -44,7 +51,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .account-button { display: flex; align-items: center; flex-direction: column; gap: 6px; min-width: 0; width: 100%; border: 0; border-left: 3px solid transparent; padding: 9px 5px 9px 2px; background: transparent; color: var(--muted); }
 .account-button[aria-pressed="true"] { border-left-color: var(--accent-text); color: var(--text); background: var(--rail-active); }
 .account-button:hover { background: var(--rail-hover); }
-.account-avatar { background: var(--avatar-surface); position: relative; display: grid; place-items: center; width: 37px; height: 37px; border: 1px solid var(--avatar-border); border-radius: 12px; font-size: 15px; font-weight: 700; }
+.account-avatar { background: var(--avatar-surface); position: relative; display: grid; place-items: center; width: 37px; height: 37px; border: 1px solid var(--avatar-border); border-radius: var(--avatar-radius, 12px); font-size: 15px; font-weight: 700; }
 .account-avatar .status-dot { position: absolute; right: -1px; bottom: -1px; box-shadow: 0 0 0 2px var(--rail); }
 .rail-account-name { font-size: 11px; max-width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .chat-column, .thread-column { display: flex; min-width: 0; min-height: 0; flex-direction: column; }
@@ -65,3 +72,9 @@ button { -webkit-tap-highlight-color: transparent; }
   .hub[data-thread-open="true"] .thread-column { display: flex; }
   .back-to-chats { display: flex; align-items: center; align-self: start; gap: 6px; padding: 9px 12px; background: none; border: 0; color: var(--accent-text); }
 }
+
+.reaction-effect {border:1px solid var(--border);padding:12px;max-width:100%;overflow:hidden}
+.reaction-effect canvas,.reaction-effect img,.reaction-effect video {display:block;max-width:min(100%,320px);max-height:320px;object-fit:contain}
+.paid-reaction-controls {border-top:1px solid var(--border);padding-top:12px}
+.paid-reaction-controls label {display:block;margin:8px 0}
+.paid-reaction-controls input:not([type=checkbox]) {max-width:12em}

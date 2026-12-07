@@ -26,6 +26,16 @@ enum Command {
         #[arg(long)]
         output: PathBuf,
     },
+    /// Restore a database snapshot to a new data directory with disabled accounts.
+    #[cfg(target_os = "linux")]
+    RestoreDb {
+        /// Explicit source snapshot path.
+        #[arg(long)]
+        source: PathBuf,
+        /// A new data directory outside the running application's state.
+        #[arg(long)]
+        data_dir: PathBuf,
+    },
     /// Import the legacy cache into a new offline database snapshot.
     #[cfg(target_os = "linux")]
     ImportLegacy {
@@ -83,6 +93,12 @@ async fn execute() -> Result<bool, Box<dyn Error>> {
         Command::BackupDb { source, output } => {
             tokio::task::spawn_blocking(move || ch_db::backup::create(&source, &output)).await??;
             println!("Database backup created.");
+            Ok(true)
+        }
+        #[cfg(target_os = "linux")]
+        Command::RestoreDb { source, data_dir } => {
+            tokio::task::spawn_blocking(move || ch_db::backup::restore(&source, &data_dir)).await??;
+            println!("Database restored with all accounts disabled.");
             Ok(true)
         }
         #[cfg(target_os = "linux")]

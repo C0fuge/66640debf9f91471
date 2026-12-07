@@ -820,3 +820,4 @@ try {
   await browser?.close();
   await server.close();
 }
+await import("./app-lock.mjs");

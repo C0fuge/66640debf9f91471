@@ -2,17 +2,30 @@
 use super::*;
 use super::group_metadata::{Original,bounded,scope,definite};
 use futures_util::{FutureExt, StreamExt};
+use sha2::{Digest,Sha256};
 use std::panic::AssertUnwindSafe;
 
 /// Conservative raw ASCII subset; preserve bytes and never navigate to validate.
-fn valid_link(link:&str)->bool {
+fn valid_link(plugin:&str,link:&str)->bool {
     if link.len()>2048 {return false;}
-    let hash=link.strip_prefix("https://t.me/+").or_else(||link.strip_prefix("https://t.me/joinchat/"));
+    let hash=if plugin=="max" {link.strip_prefix("https://max.ru/join/")}
+        else {link.strip_prefix("https://t.me/+").or_else(||link.strip_prefix("https://t.me/joinchat/"))};
     hash.is_some_and(|hash|!hash.is_empty()&&hash.bytes().all(|byte|byte.is_ascii_alphanumeric()||matches!(byte,b'_'|b'-')))
 }
-/// Remove before decoding/retaining a conversation, including in sibling readers.
-pub(super) fn take_namespace(raw:&mut Value)->Option<Value> {
-    raw.get_mut("conversation")?.get_mut("ext")?.get_mut("telegram")?.as_object_mut()?.remove("group_invite_link")
+fn link_digest(link:&str)->String {format!("{:x}",Sha256::digest(link.as_bytes()))}
+fn take_namespaces(raw:&mut Value)->(Option<Value>,Option<Value>) {
+    let Some(ext)=raw.get_mut("conversation").and_then(|row|row.get_mut("ext")) else {return (None,None);};
+    let telegram=ext.get_mut("telegram").and_then(Value::as_object_mut).and_then(|values|values.remove("group_invite_link"));
+    let max=ext.get_mut("max").and_then(Value::as_object_mut).and_then(|values|values.remove("group_invite_link"));
+    (telegram,max)
+}
+/// Remove bearer URLs before decoding or retaining a sibling observation.
+pub(super) fn strip_namespace(raw:&mut Value) {
+    let _=take_namespaces(raw);
+}
+fn take_namespace(raw:&mut Value,plugin:&str)->Option<Value> {
+    let (telegram,max)=take_namespaces(raw);
+    if plugin=="max" {max}else{telegram}
 }
 #[derive(Clone,Deserialize,serde::Serialize)]
 enum Kind {#[serde(rename="basicGroup")] BasicGroup,#[serde(rename="supergroup")] Supergroup,#[serde(rename="broadcast")] Broadcast}
@@ -31,7 +44,7 @@ impl Observation {
         let metadata:Metadata=serde_json::from_value(namespace?).ok()?;
         if !matches!((&metadata.kind,target.row.kind.as_str()),(Kind::BasicGroup|Kind::Supergroup,"group")|(Kind::Broadcast,"channel")) {return None;}
         if metadata.can_reuse!=metadata.can_rotate {return None;}
-        if metadata.link.as_ref().is_some_and(|link|!valid_link(link)) {return None;}
+        if metadata.link.as_ref().is_some_and(|link|!valid_link(&target.owner.plugin_id,link)) {return None;}
         if metadata.can_reuse&&metadata.link.is_none() {return None;}
         let title=obs.title.as_ref().filter(|title|title.len()<=32*1024&&!title.contains('\0')).cloned();
         let visible=title.is_some()&&target.caps.has("group.invite_link");
@@ -42,10 +55,10 @@ impl Observation {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ActionResult {link:String}
-fn action_result(raw:Value)->Result<Value> {
+fn action_result(raw:Value,plugin:&str)->Result<Value> {
     bounded(&raw,128*1024).map_err(|_|Failure::OutcomeUnknown)?;
     let result:ActionResult=serde_json::from_value(raw).map_err(|_|Failure::OutcomeUnknown)?;
-    if !valid_link(&result.link) {return Err(Failure::OutcomeUnknown);}
+    if !valid_link(plugin,&result.link) {return Err(Failure::OutcomeUnknown);}
     Ok(json!({"link":result.link}))
 }
 #[derive(Clone)]
@@ -56,7 +69,7 @@ impl Proof {
     pub(super) fn thread(&self)->&Thread {&self.original.target.thread}
     pub(super) fn retained(&self)->bool {self.expires>Instant::now()&&!self.original.target.original.is_revoked()&&!self.original.target.run.is_cancelled()}
 }
-struct Job {original:Original,write:Option<bool>,expires:Instant,deadline:tokio::time::Instant}
+struct Job {original:Original,write:Option<bool>,reviewed_digest:Option<String>,expires:Instant,deadline:tokio::time::Instant}
 impl Job {
     fn check(&self,core:&Core,cancel:&CancellationToken)->Result<()> {self.original.live(core)?;if self.expires<=Instant::now()||tokio::time::Instant::now()>=self.deadline||cancel.is_cancelled() {return Err(Failure::Unavailable);}Ok(())}
 }
@@ -135,13 +148,17 @@ impl App {
             if let Some((context,_))=&write {
                 let proof=state.invite.get(context).filter(|proof|proof.original.target.thread==thread).cloned().ok_or(Failure::Conflict)?;
                 proof.original.live(&self.core)?;
-                if proof.expires<=Instant::now()||!proof.original.target.caps.has("group.invite_link")||!proof.observed.allowed||proof.observed.link.as_ref().is_none_or(|link|!valid_link(link)) {return Err(Failure::Conflict);}Ok(Some(proof))
+                if proof.expires<=Instant::now()||!proof.original.target.caps.has("group.invite_link")||!proof.observed.allowed
+                    ||proof.observed.link.as_ref().is_none_or(|link|!valid_link(&proof.original.target.owner.plugin_id,link)) {return Err(Failure::Conflict);}Ok(Some(proof))
             }else{Ok(None)}
         })?;
         let original=if let Some(proof)=&proof {proof.original.clone()}else{Original::capture(&self.core,self.chat_settings_target(thread).await?)?};
         let expires=proof.as_ref().map_or(started+TTL,|proof|proof.expires);let remaining=expires.saturating_duration_since(Instant::now());
         let deadline=(started_async+TTL).min(tokio::time::Instant::now()+remaining);
-        let job=Job {original,write:write.map(|(_,change)|change),expires,deadline};
+        let reviewed_digest=if original.target.owner.plugin_id=="max" {
+            proof.as_ref().and_then(|proof|proof.observed.link.as_deref()).map(link_digest)
+        }else{None};
+        let job=Job {original,write:write.map(|(_,change)|change),reviewed_digest,expires,deadline};
         // Admission consumed the stored proof. Keep only the URL-free job while
         // native work drains; an original proof URL must not survive its expiry.
         drop(proof);
@@ -174,7 +191,14 @@ async fn execute(core:&Arc<Core>,svc:&Arc<Service>,job:&Job,cancel:CancellationT
     let _actual=actual.clone();
     check_db(core,job,&cancel,actual.clone()).await?;
     let target=&job.original.target;
-    let (method,params)=if let Some(revoke)=&job.write {if !target.caps.has("group.invite_link") {return Err(Failure::Unsupported);}("group.invite_link",json!({"account_id":target.thread.account_id,"chat_id":target.thread.chat_id,"revoke":revoke}))}else{("chats.get",json!({"account_id":target.thread.account_id,"chat_id":target.thread.chat_id}))};
+    let (method,params)=if let Some(revoke)=job.write {
+        if !target.caps.has("group.invite_link") {return Err(Failure::Unsupported);}
+        let mut params=json!({"account_id":target.thread.account_id,"chat_id":target.thread.chat_id,"revoke":revoke});
+        if revoke&&target.owner.plugin_id=="max" {
+            params["x-max-invite-proof"]=json!(job.reviewed_digest.as_ref().ok_or(Failure::Conflict)?);
+        }
+        ("group.invite_link",params)
+    }else{("chats.get",json!({"account_id":target.thread.account_id,"chat_id":target.thread.chat_id}))};
     job.check(core,&cancel)?;
     let call=core.host().call_raw_tracked(&target.owner.plugin_id,method,params,Some(cancel.clone()),Some(id.clone()));tokio::pin!(call);
     let raw=tokio::select! {biased;_=tokio::time::sleep_until(job.deadline)=>{cancel.cancel();call.as_mut().await},value=call.as_mut()=>value};
@@ -182,11 +206,15 @@ async fn execute(core:&Arc<Core>,svc:&Arc<Service>,job:&Job,cancel:CancellationT
     job.check(core,&cancel).map_err(|error|if is_write&&id.get().is_some() {Failure::OutcomeUnknown}else{error})?;
     let raw=raw.map_err(|error|if is_write&&id.get().is_some()&&!definite(&error) {Failure::OutcomeUnknown}else{Failure::from(&error)})?;
     if is_write {
-        let result=action_result(raw)?;
+        let result=action_result(raw,&target.owner.plugin_id)?;
+        if let Some(expected)=&job.reviewed_digest {
+            let link=result["link"].as_str().ok_or(Failure::OutcomeUnknown)?;
+            if (&link_digest(link)==expected)==job.write.unwrap_or(false) {return Err(Failure::OutcomeUnknown);}
+        }
         check_db(core,job,&cancel,actual).await.map_err(|_|Failure::OutcomeUnknown)?;return Ok(result);
     }
     bounded(&raw,128*1024)?;
-    let mut raw=raw;let namespace=take_namespace(&mut raw);
+    let mut raw=raw;let namespace=take_namespace(&mut raw,&target.owner.plugin_id);
     let obs=serde_json::from_value::<ChatsGetResult>(raw).map_err(|_|Failure::Internal)?.conversation;
     if obs.id!=target.thread.chat_id||obs.kind.as_str()!=target.row.kind {return Err(Failure::Conflict);}
     let observed=Observation::capture(&obs,target,namespace);

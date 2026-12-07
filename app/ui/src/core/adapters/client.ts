@@ -1,11 +1,16 @@
+import { validForwardReview, type ForwardSource } from "../messageForward";
+import { validPaidReceipt,validPaidReview,paidCount,starAmount,paidToken } from "../paidReactions";
+import { isReactionKey } from "../../components/thread/reactions";
+import { lockMethods,validLockParams,validLockState } from "../appLock";
 import { accountSignOutMethods,validAccountSignOutParams,validAccountSignOutView,validAccountSignOutReceipt,accountSignOutUnknown,invalidateAccountSignOutAuthority,type AccountSignOutMethod } from "../accountSignOut";
 import { folderRulesMethods,validFolderRulesParams,validFolderRulesView,validFolderRulesReceipt,folderRulesUnknown,invalidateFolderRulesAuthority,type FolderRulesMethod } from "../folderRules";
 import { validPinnedParams,validPinnedView,validPinnedReceipt,pinnedToken,pinnedAccount,pinnedUnknown,invalidatePinnedAuthority } from "../pinnedOrder";
 import { chatLeaveMethods,validLeaveParams,validLeaveReview,validLeaveReceipt,leaveUnknown,leaveToken,invalidateLeaveAuthority,type ChatLeaveMethod } from "../chatLeave";
 import { ownProfileMethods,validOwnProfileParams,validOwnProfileEdit,validOwnProfileReview,validOwnProfileReceipt,ownProfileUnknown,ownProfileUser,ownProfileToken,type OwnProfileMethod } from "../ownProfile";
 import { validProfilePhotoParams,validProfilePhoto,profilePhotoSession } from "../profilePhotos";
-import { validSavedGifDescriptor, validSavedGifSelection, validSavedGifs, validSavedGifsParams } from "../savedGifs";
-import { cachedMediaToken } from "../mediaSource";
+import { emojiId, mediaThread, validEmojiDescriptor, validEmojiPack, validEmojiPacks, validEmojiSource } from "../emojiMedia";
+import { validGifSearch, validGifSearchPage, validGifSend, validSavedGifDescriptor, validSavedGifSelection, validSavedGifs, validSavedGifsParams } from "../savedGifs";
+import { cachedMediaToken, validReactionEffectDescriptor } from "../mediaSource";
 import { newerHistoryGeneration,validHistoryGeneration,invalidateClearAuthority,clearHistoryMethods,validClearParams,validClearReceipt,validClearReview,type ClearHistoryMethod } from "../clearHistory";
 import { parseUniqueJson } from "./uniqueJson";
 import { groupJoinMethods,validGroupJoinParams,validGroupJoinReview,validJoinedGroup,groupJoinUnknown,decodeGroupJoinRefusal,isGroupJoinRefusal,type GroupJoinMethod } from "../groupJoin";
@@ -42,7 +47,7 @@ export function isChange(value: unknown): value is CoreChange {
   if(isObject(value)&&value.kind==="pinnedOrderInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="chatInvalidated")return closed(value,["kind","accountId","chatId"])&&typeof value.accountId==="string"&&value.accountId.length>0&&new TextEncoder().encode(value.accountId).length<=256&&typeof value.chatId==="string"&&value.chatId.length>0&&new TextEncoder().encode(value.chatId).length<=256;
   if(isObject(value)&&value.kind==="profileInvalidated")return closed(value,["kind","accountId","userId"])&&typeof value.accountId==="string"&&value.accountId.length>0&&new TextEncoder().encode(value.accountId).length<=256&&ownProfileUser(value.userId);
-  return isObject(value) && (value.kind === "preferences" || value.kind === "storageUnavailable" || value.kind === "reset" || value.kind === "inventory" ||
+  return isObject(value) && (value.kind === "preferences" || value.kind === "ghostMode" || value.kind === "storageUnavailable" || value.kind === "appLockChanged" || value.kind === "reset" || value.kind === "inventory" ||
     (value.kind === "account" && typeof value.accountId === "string") ||
     (value.kind === "folders" && typeof value.accountId === "string" && value.accountId.length > 0 && new TextEncoder().encode(value.accountId).length <= 256) ||
     ((value.kind === "topics" || value.kind === "historyClear") && typeof value.accountId === "string" && value.accountId.length > 0 && new TextEncoder().encode(value.accountId).length <= 256
@@ -51,11 +56,14 @@ export function isChange(value: unknown): value is CoreChange {
 
 // This object-returning action is separate from the literal-null setters.
 // Preserve exact bytes; validation must never resolve or open a bearer URL.
-export function validInviteLink(value:unknown):value is string {
-  return typeof value==="string"&&value.length<=2048&&!/\s/.test(value)&&/^https:\/\/t\.me\/(?:\+|joinchat\/)[A-Za-z0-9_-]+$/.test(value);
+export function validInviteLink(value:unknown,pluginId?:string):value is string {
+  if(typeof value!=="string"||value.length>2048||/\s/.test(value))return false;
+  const max=/^https:\/\/max\.ru\/join\/[A-Za-z0-9_-]+$/.test(value);
+  const telegram=/^https:\/\/t\.me\/(?:\+|joinchat\/)[A-Za-z0-9_-]+$/.test(value);
+  return pluginId===undefined?(telegram||max):pluginId==="max"?max:telegram;
 }
-export function validInviteResult(value:unknown):value is {link:string} {
-  return isObject(value)&&Object.keys(value).length===1&&Object.hasOwn(value,"link")&&validInviteLink(value.link);
+export function validInviteResult(value:unknown,pluginId?:string):value is {link:string} {
+  return isObject(value)&&Object.keys(value).length===1&&Object.hasOwn(value,"link")&&validInviteLink(value.link,pluginId);
 }
 // One-person addition has its own decoder; null setters and link objects keep their contracts.
 export function validMemberInviteResult(value:unknown):value is {added:boolean} {
@@ -80,11 +88,11 @@ function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite
   throw { ...failure("unavailable"), ...(mutation ? { outcomeUnknown: true, ...(nonreplayable ? { retrySafe: false } : {}) } : {}) };
 }
 
-const nonreplayableMetadata = new Set<keyof CoreOperations>(["joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
-const nonreplayable = (name:keyof CoreOperations)=>name==="answerGroupJoinRequest"||name==="setGroupMemberAdmin"||name==="setGroupMemberBan"||name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
-const messageMutations = new Set<keyof CoreOperations>(["joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
-  "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
-  "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
+const nonreplayableMetadata = new Set<keyof CoreOperations>(["createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
+const nonreplayable = (name:keyof CoreOperations)=>name==="forwardMessage"||name==="setAccountPrivacy"||name==="setAccountTwoFactor"||name==="answerGroupJoinRequest"||name==="setGroupMemberAdmin"||name==="setGroupMemberBan"||name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
+const messageMutations = new Set<keyof CoreOperations>(["forwardMessage", "createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
+  "sendMessagePaidReaction", "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
+  "setAccountPrivacy", "setAccountTwoFactor", "setGhostMode", "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats"]);
 
 export function createClient(send: Request, subscribe: CoreClient["subscribe"]): CoreClient {
   const photoWrapperOwner={};
@@ -115,9 +123,24 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   const clearReceipts=new Map<string,{thread:Parameters<CoreOperations["reviewClearHistory"]>[0]["thread"];status:"pending"|"acknowledged"|"unknown"}>();
   let clearOwner:object,leaveOwner:object,pinnedOwner:object,folderRulesOwner:object,signOutOwner:object;
   const leaveReceipts=new Map<string,{thread:Parameters<CoreOperations["reviewChatLeave"]>[0]["thread"];status:"pending"|"acknowledged"|"unknown"}>();
-  const authorityAdmissions=new Set<keyof CoreOperations>(["reviewAccountSignOut","signOutAccount","reviewFolderRules","setChatFolderRules","getOwnProfile","getSenderProfile","lookupUsername","lookupPhone","setUserBlocked","setContact","listAccountSessions","terminateAccountSessions","refreshChatFolders","readFolderManagement","createChatFolder","renameChatFolder","deleteChatFolder","setChatFolderChats","startGroupPhotoSelection","getGroupPhotoSelection","cancelGroupPhotoSelection","discardGroupPhotoSelection","reviewClearHistory","clearHistory","refreshChatFlags","setChatFlag","setChatAutoDelete","readGroupMetadata","setGroupTitle","setGroupAbout","readGroupSlowMode","setGroupSlowMode","readGroupPhoto","removeGroupPhoto","previewGroupPhotoUpload","uploadGroupPhoto","readGroupPermissions","setGroupPermissions","readGroupInviteLink","useGroupInviteLink","readGroupInviteChoices","readGroupMemberInvite","inviteGroupMember","readGroupMemberBan","setGroupMemberBan","readGroupMemberAdmin","setGroupMemberAdmin","readGroupJoinRequests","checkGroupJoinRequest","answerGroupJoinRequest","readGroupCreateChoices","reviewGroupCreate","createGroup","reviewGroupJoin","joinGroupByLink"]);
+  const authorityAdmissions=new Set<keyof CoreOperations>(["reviewMessageForward","forwardMessage","reviewAccountSignOut","signOutAccount","reviewFolderRules","setChatFolderRules","getOwnProfile","getSenderProfile","listProfileStories","openProfileStory","lookupUsername","lookupPhone","setUserBlocked","setContact","listAccountSessions","terminateAccountSessions","getAccountPrivacy","setAccountPrivacy","getAccountTwoFactor","setAccountTwoFactor","refreshChatFolders","readFolderManagement","createChatFolder","renameChatFolder","deleteChatFolder","setChatFolderChats","startGroupPhotoSelection","getGroupPhotoSelection","cancelGroupPhotoSelection","discardGroupPhotoSelection","reviewClearHistory","clearHistory","refreshChatFlags","setChatFlag","setChatAutoDelete","readGroupMetadata","setGroupTitle","setGroupAbout","readGroupSlowMode","setGroupSlowMode","readGroupPhoto","removeGroupPhoto","previewGroupPhotoUpload","uploadGroupPhoto","readGroupPermissions","setGroupPermissions","readGroupInviteLink","useGroupInviteLink","readGroupInviteChoices","readGroupMemberInvite","inviteGroupMember","readGroupMemberBan","setGroupMemberBan","readGroupMemberAdmin","setGroupMemberAdmin","readGroupJoinRequests","checkGroupJoinRequest","answerGroupJoinRequest","readGroupCreateChoices","reviewGroupCreate","createGroup","reviewGroupJoin","joinGroupByLink"]);
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
+      if(lockMethods.has(name)) {
+        if(!validLockParams(name,params))throw failure("invalid_request");
+        const input={...params};
+        try {
+          const reply:unknown=await send({method:name,params:input} as CoreRequest);
+          if(!isObject(reply)||reply.ok!==true||!validLockState(reply.value))throw failure("unavailable");
+          return reply.value as Awaited<ReturnType<CoreOperations[K]>>;
+        } catch {
+          throw failure("unavailable");
+        } finally {
+          // No receipt, retry cache, diagnostic or persistent store retains secrets.
+          if("passcode" in input)input.passcode="";
+          if("existingPasscode" in input)input.existingPasscode="";
+        }
+      }
       const admissionParams:unknown=params;
       if(authorityAdmissions.has(name)||name==="reviewPinnedOrder"||name==="reorderPinnedChats"||name==="openProfilePhoto"||name==="listCommonChats"||name==="listBlockedUsers"||name==="listChatMembers"||name==="reviewChatLeave"||name==="leaveChat"||ownProfileMethods.includes(name)&&name!=="ownProfileUpdateStatus"&&name!=="discardOwnProfileUpdate"||name==="saveSettings"||name==="getAuthStep"||name==="beginAuth"||name==="submitAuth"||name==="cancelAuth"||name==="history"&&isObject(admissionParams)&&isObject(admissionParams.window)&&admissionParams.window.kind==="refresh"){
         const account=isObject(admissionParams)?isObject(admissionParams.thread)?admissionParams.thread.accountId:admissionParams.accountId:null;
@@ -246,6 +269,77 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         }
         return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
       }
+      if (name === "exportChat") {
+        const input = admissionParams;
+        if (!closed(input, ["thread", "format"]) || !mediaThread(input.thread)
+          || input.thread.chatId.startsWith("local:") || (input.format !== "html" && input.format !== "json"))
+          throw failure("invalid_request");
+        const unknown = {...failure("unavailable"), outcomeUnknown:true, retrySafe:false};
+        let reply: unknown;
+        try {
+          reply = await send({method:"exportChat", params:structuredClone(input)} as CoreRequest);
+          if (typeof reply === "string") {
+            if (new TextEncoder().encode(reply).length > 4096) throw Error();
+            reply = parseUniqueJson(reply);
+          }
+        } catch { throw unknown; }
+        let value: unknown;
+        try { value = unpack(reply, true); }
+        catch (error) {
+          if (isObject(error) && error.outcomeUnknown === true) throw unknown;
+          throw error;
+        }
+        if (!closed(reply, ["ok", "value"]) || !closed(value, ["status", "messageCount"])
+          || !(value.status === "cancelled" && value.messageCount === null
+            || value.status === "saved" && typeof value.messageCount === "number" && Number.isInteger(value.messageCount)
+            && value.messageCount >= 0 && value.messageCount <= 250000)) throw unknown;
+        return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
+      }
+      if (name === "listThreadGifs" || name === "searchGifs" || name === "sendGif"
+        || name === "listEmojiPacks" || name === "openEmojiPack" || name === "openEmojiMedia") {
+        const input: Record<string, unknown> = isObject(params) ? params : {};
+        const valid = name === "listThreadGifs" ? closed(input, ["thread"]) && mediaThread(input.thread)
+          : name === "searchGifs" ? validGifSearch(params)
+          : name === "sendGif" ? validGifSend(params)
+          : name === "listEmojiPacks" ? validSavedGifsParams(params)
+          : name === "openEmojiPack" ? closed(input, ["accountId", "context", "packId"]) && pinnedAccount(input.accountId)
+            && cachedMediaToken(input.context) && cachedMediaToken(input.packId)
+          : closed(input, ["accountId", "source"]) && pinnedAccount(input.accountId) && validEmojiSource(input.source, input.accountId);
+        if (!valid) throw failure("invalid_request");
+
+        const sending = name === "sendGif";
+        const unknown = {...failure("unavailable"), outcomeUnknown:true, retrySafe:false};
+        let reply: unknown;
+        try {
+          reply = await send({method:name, params:structuredClone(params)} as CoreRequest);
+          if (typeof reply === "string") {
+            if (new TextEncoder().encode(reply).length > 192 * 1024) throw Error();
+            reply = parseUniqueJson(reply);
+          }
+        } catch { throw sending ? unknown : failure("unavailable"); }
+
+        let value: unknown;
+        try { value = unpack(reply, sending); }
+        catch (error) {
+          if (sending && isObject(error) && error.outcomeUnknown === true) throw unknown;
+          throw error;
+        }
+        const descriptor = name === "openEmojiMedia";
+        const validValue = name === "listThreadGifs" ? validSavedGifs(value)
+          : name === "searchGifs" ? validGifSearchPage(value)
+          : name === "sendGif" ? closed(value, ["messageId"]) && emojiId(value.messageId)
+          : name === "listEmojiPacks" ? validEmojiPacks(value)
+          : name === "openEmojiPack" ? validEmojiPack(value, input.packId)
+          : validEmojiDescriptor(value, isObject(input.source) && input.source.kind === "animated");
+        if (!closed(reply, ["ok", "value"]) || !validValue) {
+          if (descriptor && isObject(value) && cachedMediaToken(value.sessionId)) {
+            try { await send({method:"closeCachedMedia",params:{sessionId:value.sessionId}}); }
+            catch { /* The original native session expires independently. */ }
+          }
+          throw sending ? unknown : failure("unavailable");
+        }
+        return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
+      }
       if (name === "listSavedGifs" || name === "openSavedGif") {
         const mode = name === "openSavedGif" && validSavedGifSelection(params) ? params.mode : null;
         if (name === "openSavedGif" ? !mode : !validSavedGifsParams(params)) throw failure("invalid_request");
@@ -344,6 +438,15 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       const photoUpload=photoUploadMethods.includes(name as PhotoUploadMethod);
       if(photoUpload&&!validPhotoUploadParams(name as PhotoUploadMethod,params))throw failure("invalid_request");
       if(photoUpload){params=structuredClone(params);Object.freeze((params as {thread:object}).thread);Object.freeze(params);}
+      const reactionExtra=name==="getPaidReactionBalance"||name==="refreshMessagePaidReaction"||name==="sendMessagePaidReaction"||name==="openMessageReactionEffect";
+      if(reactionExtra){
+        const input:unknown=params;
+        if(!isObject(input)||!isObject(input.thread)||!paidToken(input.thread.accountId)||!paidToken(input.thread.chatId)||!(input.thread.topicId===null||paidToken(input.thread.topicId))||!paidToken(input.messageId))throw failure("invalid_request");
+        if((name==="refreshMessagePaidReaction"||name==="sendMessagePaidReaction")&&(!paidCount(input.count)||typeof input.anonymous!=="boolean"))throw failure("invalid_request");
+        if(name==="sendMessagePaidReaction"&&(!paidToken(input.sessionId)||!paidToken(input.confirmationToken)))throw failure("invalid_request");
+        if(name==="openMessageReactionEffect"&&(!paidToken(input.sessionId)||!paidToken(input.contextToken)||!isReactionKey(input.key)))throw failure("invalid_request");
+        params=structuredClone(params);
+      }
       const projectionParams:unknown=params;
       const projectedAccount=(name==="listChats"||name==="listFolderChats")&&isObject(projectionParams)&&typeof projectionParams.accountId==="string"?projectionParams.accountId:null;
       const admittedTransportEpoch=transportProjectionEpoch;
@@ -355,9 +458,28 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         // The call site's method and parameters share K.
         reply = await send({ method: name, params } as CoreRequest);
       } catch {
-        throw { ...failure("unavailable"), ...(messageMutations.has(name) ? { outcomeUnknown: true, ...(nonreplayable(name) ? { retrySafe: false } : {}) } : {}) };
+        throw { ...failure("unavailable"), ...(messageMutations.has(name) ? { outcomeUnknown: true, ...(nonreplayable(name)||name==="sendMessagePaidReaction" ? { retrySafe: false } : {}) } : {}) };
       }
-      const value=unpack(reply, messageMutations.has(name), nonreplayable(name), name==="useGroupInviteLink", name==="inviteGroupMember", name==="uploadGroupPhoto");
+      let value: unknown;
+      try {
+        value=unpack(reply, messageMutations.has(name), nonreplayable(name), name==="useGroupInviteLink", name==="inviteGroupMember", name==="uploadGroupPhoto");
+      } catch(error) {
+        if(name==="sendMessagePaidReaction"&&isObject(error)&&error.outcomeUnknown===true) throw {...error,retrySafe:false};
+        throw error;
+      }
+      if(reactionExtra){const input=params as unknown as {count:string;anonymous:boolean};
+        const valid=name==="getPaidReactionBalance"?isObject(value)&&Object.keys(value).length===2&&starAmount(value.balance)&&value.currency==="XTR"
+          :name==="refreshMessagePaidReaction"?validPaidReview(value,input.count,input.anonymous)
+          :name==="openMessageReactionEffect"?validReactionEffectDescriptor(value)
+          :validPaidReceipt(value,input.count,input.anonymous);
+        if(!valid) {
+          if(name==="openMessageReactionEffect"&&isObject(value)&&cachedMediaToken(value.sessionId)) {
+            try { await send({method:"closeCachedMedia",params:{sessionId:value.sessionId}}); }
+            catch { /* The original native session expires independently. */ }
+          }
+          throw {...failure("unavailable"),...(name==="sendMessagePaidReaction"?{outcomeUnknown:true,retrySafe:false}:{})};
+        }
+      }
       if((projectedAccount!==null||projection!==null)&&admittedTransportEpoch!==transportProjectionEpoch)throw failure("conflict");
       if(projectedAccount!==null&&admittedAccountEpoch!==(accountEpoch.get(projectedAccount)??0))throw failure("conflict");
       if(projection!==null){
@@ -367,6 +489,25 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         const previous=forbidden.get(projection);
         if(cleared.has(projection)&&(!validHistoryGeneration(token)||previous!==undefined&&!newerHistoryGeneration(token,previous)))throw failure("conflict");
         if(validHistoryGeneration(token))tokens.set(projection,token);
+      }
+      if (name === "reviewMessageForward" && !validForwardReview(value, params as ForwardSource)) throw failure("unavailable");
+      if (name === "getAccountPrivacy" || name === "getAccountTwoFactor") {
+        const input = params as {accountId:string};
+        if (!isObject(value) || value.accountId !== input.accountId) throw failure("unavailable");
+        if (name === "getAccountPrivacy" && (!Array.isArray(value.rules) || value.rules.length > 64 || !value.rules.every(rule =>
+          isObject(rule) && typeof rule.key === "string" && typeof rule.label === "string"
+          && typeof rule.value === "string" && ["everybody", "contacts", "nobody"].includes(rule.value)
+          && Array.isArray(rule.choices) && rule.choices.length > 0 && rule.choices.length <= 3
+          && rule.choices.includes(rule.value) && rule.choices.every(choice => ["everybody", "contacts", "nobody"].includes(choice))))) throw failure("unavailable");
+        if (name === "getAccountTwoFactor" && (typeof value.enabled !== "boolean"
+          || value.hint !== null && typeof value.hint !== "string"
+          || value.hasRecoveryEmail !== null && typeof value.hasRecoveryEmail !== "boolean"
+          || value.limit !== null && value.limit !== "passport" && value.limit !== "pendingEmail" && value.limit !== "algorithm")) throw failure("unavailable");
+      }
+      if ((name === "getGhostMode" || name === "setGhostMode") && (!isObject(value) || typeof value.enabled !== "boolean"
+        || typeof value.deliveryIncomplete !== "boolean" || !Array.isArray(value.limitedPlatforms)
+        || !value.limitedPlatforms.every(platform => typeof platform === "string"))) {
+        throw {...failure("unavailable"), ...(name === "setGhostMode" ? {outcomeUnknown:true} : {})};
       }
       if(name==="readGroupPhoto"){const input=params as Parameters<CoreOperations["readGroupPhoto"]>[0];if(!validGroupPhoto(value,input.thread))throw failure("unavailable");}
       if(name==="readGroupInviteChoices"||name==="readGroupMemberInvite"){
@@ -387,6 +528,8 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     return call;
   }
   const client:CoreClient={
+    getAppLock:method("getAppLock"),lockApp:method("lockApp"),appLockActivity:method("appLockActivity"),
+    unlockApp:method("unlockApp"),configureAppLock:method("configureAppLock"),
     reviewChatLeave:method("reviewChatLeave"),discardChatLeave:method("discardChatLeave"),leaveChat:method("leaveChat"),chatLeaveStatus:method("chatLeaveStatus"),
     reviewClearHistory:method("reviewClearHistory"),clearHistory:method("clearHistory"),clearHistoryStatus:method("clearHistoryStatus"),
     reviewAccountSignOut:method("reviewAccountSignOut"),
@@ -410,17 +553,29 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     getOwnProfile: method("getOwnProfile"),
     getSenderProfile: method("getSenderProfile"),
     listCommonChats: method("listCommonChats"),
+    listProfileStories: method("listProfileStories"),
+    openProfileStory: method("openProfileStory"),
     listBlockedUsers: method("listBlockedUsers"),
     setUserBlocked: method("setUserBlocked"),
     lookupUsername: method("lookupUsername"),
     lookupPhone: method("lookupPhone"),
     setContact: method("setContact"),
     listAccountSessions: method("listAccountSessions"),
+    getAccountPrivacy: method("getAccountPrivacy"),
+    setAccountPrivacy: method("setAccountPrivacy"),
+    getAccountTwoFactor: method("getAccountTwoFactor"),
+    setAccountTwoFactor: method("setAccountTwoFactor"),
+    getGhostMode: method("getGhostMode"),
+    setGhostMode: method("setGhostMode"),
     terminateAccountSessions: method("terminateAccountSessions"),
     listBotCommands: method("listBotCommands"),
     listMessageReplies: method("listMessageReplies"),
+    reviewMessageForward: method("reviewMessageForward"),
+    forwardMessage: method("forwardMessage"),
     listMessageReaders: method("listMessageReaders"),
     translateMessage: method("translateMessage"),
+    transcribeMessage: method("transcribeMessage"),
+    pressBotButton: method("pressBotButton"),
     listStickerChoices: method("listStickerChoices"),
     getStickerChoicePack: method("getStickerChoicePack"),
     setStickerPackInstalled: method("setStickerPackInstalled"),
@@ -433,6 +588,12 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     openStickerClip: method("openStickerClip"),
     openStickerThumbnail: method("openStickerThumbnail"),
     listSavedGifs: method("listSavedGifs"),
+    listThreadGifs: method("listThreadGifs"),
+    searchGifs: method("searchGifs"),
+    sendGif: method("sendGif"),
+    listEmojiPacks: method("listEmojiPacks"),
+    openEmojiPack: method("openEmojiPack"),
+    openEmojiMedia: method("openEmojiMedia"),
     openSavedGif: method("openSavedGif"),
     setStickerFavorite: method("setStickerFavorite"),
     getAppPreferences: method("getAppPreferences"),
@@ -450,6 +611,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     history: method("history"),
     openCachedMessage: method("openCachedMessage"),
     openCachedMedia: method("openCachedMedia"),
+    openChatAvatar: method("openChatAvatar"),
     closeCachedMedia: method("closeCachedMedia"),
     listChatTopics: method("listChatTopics"),
     getChatTopic: method("getChatTopic"),
@@ -469,6 +631,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     deleteMessages: method("deleteMessages"),
     pinMessage: method("pinMessage"),
     unpinMessage: method("unpinMessage"),
+    createPoll: method("createPoll"),
     votePoll: method("votePoll"),
     closePoll: method("closePoll"),
     refreshPoll: method("refreshPoll"),
@@ -510,11 +673,16 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     refreshChatFlags: method("refreshChatFlags"),
     setChatFlag: method("setChatFlag"),
     setChatAutoDelete: method("setChatAutoDelete"),
+    getPaidReactionBalance: method("getPaidReactionBalance"),
+    refreshMessagePaidReaction: method("refreshMessagePaidReaction"),
+    sendMessagePaidReaction: method("sendMessagePaidReaction"),
+    openMessageReactionEffect: method("openMessageReactionEffect"),
     refreshMessageReactions: method("refreshMessageReactions"),
     setMessageReactions: method("setMessageReactions"),
     listMessageReactors: method("listMessageReactors"),
     startMediaDownload: method("startMediaDownload"),
     startMediaSave: method("startMediaSave"),
+    exportChat: method("exportChat"),
     listMediaJobs: method("listMediaJobs"),
     cancelMediaJob: method("cancelMediaJob"),
     startFileSelection: method("startFileSelection"),

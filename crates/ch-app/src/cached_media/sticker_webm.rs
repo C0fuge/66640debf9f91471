@@ -34,7 +34,7 @@ fn uint(bytes:&[u8])->Option<u64> {if bytes.is_empty()||bytes.len()>8 {return No
 fn float(bytes:&[u8])->Option<f64> {let v=match bytes.len() {4=>f32::from_be_bytes(bytes.try_into().ok()?) as f64,8=>f64::from_be_bytes(bytes.try_into().ok()?),_=>return None};v.is_finite().then_some(v)}
 fn once<T>(slot:&mut Option<T>,value:T)->Option<()> {if slot.is_some() {return None;}*slot=Some(value);Some(())}
 struct Track {number:u64,frame_ns:Option<u64>}
-fn track(walk:&mut Walk,mut bytes:&[u8])->Option<Track> {
+fn track(walk:&mut Walk,mut bytes:&[u8],emoji:bool)->Option<Track> {
     let (mut number,mut kind,mut codec,mut video,mut frame)=(None,None,None,None,None);
     while !bytes.is_empty() {let e=walk.next(&mut bytes,false)?;match e.id {
         0xd7=>once(&mut number,uint(e.body)?)?,0x83=>once(&mut kind,uint(e.body)?)?,
@@ -50,7 +50,7 @@ fn track(walk:&mut Walk,mut bytes:&[u8])->Option<Track> {
                 0x9d|0x53b8|0x2eb524|0xec|0xbf=>{},
                 _=>return None,
             }}
-            let (w,h)=(width?,height?);if w==0||h==0||w>512||h>512||w!=512&&h!=512 {return None;}
+            let (w,h)=(width?,height?);if if emoji {w!=100||h!=100}else{w==0||h==0||w>512||h>512||w!=512&&h!=512} {return None;}
             once(&mut video,(w,h))?;
         },
         // These are scalar ordinary track attributes. ContentEncodings, audio,
@@ -92,7 +92,7 @@ fn cluster(walk:&mut Walk,mut bytes:&[u8],track:&Track,scale:u64,max:&mut f64,fr
         0xa7|0xab|0xec|0xbf=>{},_=>return None,
     }}timestamp?;Some(())
 }
-fn validate(bytes:&[u8])->Option<()> {
+fn validate(bytes:&[u8],emoji:bool)->Option<()> {
     if bytes.is_empty()||bytes.len()>LIMIT {return None;}
     let mut walk=Walk {count:0};let mut rest=bytes;let header=walk.next(&mut rest,false)?;if header.id!=0x1a45dfa3||header.body.len()>4096 {return None;}
     let mut body=header.body;let mut doctype=None;
@@ -118,7 +118,7 @@ fn validate(bytes:&[u8])->Option<()> {
     let scale=scale.unwrap_or(1_000_000);if scale==0||scale>1_000_000_000 {return None;}
     let duration=duration?*scale as f64;if !duration.is_finite()||duration<=0.0||duration>3_000_000_000.0 {return None;}
     let mut body=tracks?;let mut video=None;
-    while !body.is_empty() {let e=walk.next(&mut body,false)?;match e.id {0xae=>once(&mut video,track(&mut walk,e.body)?)?,0xec|0xbf=>{},_=>return None}}
+    while !body.is_empty() {let e=walk.next(&mut body,false)?;match e.id {0xae=>once(&mut video,track(&mut walk,e.body,emoji)?)?,0xec|0xbf=>{},_=>return None}}
     let video=video?;let (mut observed,mut frames)=(0.0,0);
     for bytes in clusters {cluster(&mut walk,bytes,&video,scale,&mut observed,&mut frames)?;}
     // A stated short Duration cannot conceal later packets. Packet timestamps
@@ -127,7 +127,11 @@ fn validate(bytes:&[u8])->Option<()> {
     Some(())
 }
 pub(super) fn recognize(bytes:&[u8])->Result<Format> {
-    validate(bytes).ok_or(Failure::Unsupported)?;Ok(Format {kind:"video",mime:"video/webm"})
+    validate(bytes,false).ok_or(Failure::Unsupported)?;Ok(Format {kind:"video",mime:"video/webm"})
+}
+
+pub(super) fn recognize_emoji(bytes:&[u8])->Result<Format> {
+    validate(bytes,true).ok_or(Failure::Unsupported)?;Ok(Format {kind:"video",mime:"video/webm"})
 }
 
 #[cfg(test)]

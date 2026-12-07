@@ -1,5 +1,5 @@
 use crate::{
-    App, events,
+    App, events, pinned::account_controls::Intent as AccountControl,
     projection::{self, blocking},
     wire::{Failure, Request, Result, Thread, Window},
 };
@@ -65,12 +65,18 @@ impl App {
             #[cfg(target_os="linux")] Request::ClearHistory {thread,context}=>self.clear_history(thread,context,caller).await,
             #[cfg(target_os="linux")] Request::ClearHistoryStatus {attempt}=>self.clear_history_status(attempt),
             #[cfg(not(target_os="linux"))] Request::ReviewClearHistory {..}|Request::ClearHistory {..}|Request::ClearHistoryStatus {..}=>Err(Failure::Unsupported),
+            #[cfg(target_os = "linux")]
+            Request::ExportChat {thread,format}=>self.pinned.export_chat(thread,format,caller,&self.media).await,
+            #[cfg(not(target_os = "linux"))]
+            Request::ExportChat {thread,format}=>{let _=(thread,format);Err(Failure::Unsupported)},
             Request::StartFileSelection {thread,session_id,request_key}=>self.ingress.start(thread,session_id,request_key).await,
             Request::ListFileStages {thread,request_key,cursor}=>self.ingress.list(thread,request_key,cursor).await,
             Request::CancelFileSelection {thread,session_id,stage_id}=>self.ingress.cancel(thread,session_id,stage_id).await,
             Request::EnqueueFile {thread,session_id,stage_id,caption,as_file,spoiler}=>self.ingress.send(thread,session_id,stage_id,caption,as_file,spoiler).await,
             Request::Inventory {} => self.inventory().await,
             Request::GetAppPreferences {} => self.preferences.get().await,
+            Request::GetGhostMode {} => self.ghost_mode().await,
+            Request::SetGhostMode { enabled } => self.set_ghost_mode(enabled).await,
             Request::SaveAppPreferences {expected_revision,preferences} => self.preferences.save(expected_revision,preferences).await,
             Request::ReadGroupJoinRequests {thread,limit,cursor}=>self.group_join_requests(thread,crate::chat_flags::GroupJoinRequestOperation::List {limit,cursor}).await,
             Request::CheckGroupJoin {thread,user_id,selection_context}=>self.group_join_requests(thread,crate::chat_flags::GroupJoinRequestOperation::Preview {user_id,context:selection_context}).await,
@@ -110,6 +116,10 @@ impl App {
             Request::RefreshChatFlags { thread } => self.chat_flags(thread, None).await,
             Request::SetChatFlag { thread, session_id, context_token, flag, value, mute_until } => self.chat_flags(thread, Some(crate::chat_flags::Set { session:session_id, token:context_token, change:crate::chat_flags::Change::Flag {flag,value,end:mute_until} })).await,
             Request::SetChatAutoDelete {thread,session_id,context_token,seconds}=>self.chat_flags(thread,Some(crate::chat_flags::Set {session:session_id,token:context_token,change:crate::chat_flags::Change::AutoDelete {seconds}})).await,
+            Request::GetPaidReactionBalance {thread,message_id}=>self.reaction_operation(thread,message_id,crate::reactions::Operation::Balance).await,
+            Request::RefreshMessagePaidReaction {thread,message_id,count,anonymous}=>self.reaction_operation(thread,message_id,crate::reactions::Operation::PaidRefresh {count,anonymous}).await,
+            Request::SendMessagePaidReaction {thread,message_id,session_id,confirmation_token,count,anonymous}=>self.reaction_operation(thread,message_id,crate::reactions::Operation::PaidSend {session:session_id,confirmation:confirmation_token,count,anonymous}).await,
+            Request::OpenMessageReactionEffect {thread,message_id,session_id,context_token,key}=>self.reaction_operation(thread,message_id,crate::reactions::Operation::Effect {session:session_id,context:context_token,key}).await,
             Request::RefreshMessageReactions { thread, message_id } => self.reaction_operation(thread,message_id,crate::reactions::Operation::Refresh).await,
             Request::SetMessageReactions { thread, message_id, session_id, context_token, keys } => self.reaction_operation(thread,message_id,crate::reactions::Operation::Set{session:session_id,context:context_token,keys}).await,
             Request::ListMessageReactors { thread, message_id, session_id, context_token, key, cursor } => self.reaction_operation(thread,message_id,crate::reactions::Operation::Who{session:session_id,context:context_token,key,cursor}).await,
@@ -117,6 +127,7 @@ impl App {
             Request::StartMediaSave { thread, message_id, session_id, request_key } => self.start_media(thread,message_id,session_id,request_key,crate::media::Kind::Save).await,
             Request::ListMediaJobs { thread, cursor, request_key } => self.list_media(thread,cursor,request_key).await,
             Request::CancelMediaJob { thread, session_id, job_id } => self.cancel_media(thread,session_id,job_id).await,
+            Request::CreatePoll { thread, question, options } => self.create_poll(thread, question, options).await,
             Request::VotePoll { thread, message_id, option_ids } => self.poll_action(thread, message_id, crate::polls::Operation::Vote(option_ids)).await,
             Request::ClosePoll { thread, message_id } => self.poll_action(thread, message_id, crate::polls::Operation::Close).await,
             Request::RefreshPoll { thread, message_id } => self.poll_action(thread, message_id, crate::polls::Operation::Refresh).await,
@@ -198,6 +209,10 @@ impl App {
                 self.cached_media.open(thread,selection,owner).await
             },
             Request::CloseCachedMedia {session_id}=>self.cached_media.close_session(&session_id),
+            Request::OpenChatAvatar {thread}=>{
+                let owner=self.core.accounts().storage_observation_for(&thread.account_id).await?;
+                self.pinned.open_chat_avatar(thread,owner).await
+            },
             Request::EnqueueText { thread, text, entities, reply_to } => self.enqueue_text(thread,text,entities,reply_to).await,
             Request::SearchMedia {thread,kind,query,limit,cursor}=>self.pinned.search_media(thread,kind,query,limit,cursor).await,
             Request::ListChatTopics {thread,source,limit,cursor}=>self.pinned.topics(thread,source,limit,cursor).await,
@@ -211,9 +226,17 @@ impl App {
             Request::PinChatTopic {thread,pinned,action_context}=>self.pinned.pin_topic(thread,pinned,action_context).await,
             Request::ListChatMembers {thread,filter,limit,cursor}=>self.pinned.list_members(thread,filter,limit,cursor).await,
             Request::ListCommonChats {account_id,user_context,limit}=>self.pinned.common_chats(account_id,user_context,limit).await,
+            Request::ListProfileStories {account_id,user_context}=>self.pinned.profile_stories(account_id,user_context,None).await,
+            Request::OpenProfileStory {account_id,user_context,story_id}=>self.pinned.profile_stories(account_id,user_context,Some(story_id)).await,
             Request::ListBlockedUsers {account_id,limit,cursor}=>self.pinned.blocked_users(account_id,limit,cursor).await,
             Request::SetUserBlocked {account_id,user_id,user_context,blocked}=>self.pinned.set_user_blocked(account_id,user_id,user_context,blocked).await,
             Request::ListSavedGifs {account_id}=>self.pinned.list_saved_gifs(account_id).await,
+            Request::ListThreadGifs {thread}=>self.pinned.list_thread_gifs(thread).await,
+            Request::SearchGifs {account_id,query,cursor,thread}=>self.pinned.search_gifs(account_id,query,cursor,thread).await,
+            Request::SendGif {thread,context,gif_id}=>self.pinned.send_gif(thread,context,gif_id).await,
+            Request::ListEmojiPacks {account_id}=>self.pinned.list_emoji_packs(account_id).await,
+            Request::OpenEmojiPack {account_id,context,pack_id}=>self.pinned.open_emoji_pack(account_id,context,pack_id).await,
+            Request::OpenEmojiMedia {account_id,source}=>self.pinned.open_emoji_media(account_id,source).await,
             Request::OpenSavedGif {account_id,context,gif_id,mode}=>self.pinned.open_saved_gif(account_id,context,gif_id,mode).await,
             Request::OpenStickerClip {account_id,sticker_id,clip_context}=>self.pinned.open_sticker_clip(account_id,sticker_id,clip_context,self.cached_media.clone()).await,
             Request::OpenProfilePhoto {account_id,photo_context}=>self.pinned.open_profile_photo(account_id,photo_context,self.cached_media.clone(),caller).await,
@@ -229,10 +252,17 @@ impl App {
             Request::GetStickerAdmission(intent)=>self.pinned.sticker_admission(intent,false).await,
             Request::SetStickerFavorite {account_id,sticker_id,action_context,favorite}=>self.pinned.set_sticker_favorite(account_id,sticker_id,action_context,favorite).await,
             Request::ListAccountSessions {account_id}=>self.pinned.list_account_sessions(account_id).await,
+            Request::GetAccountPrivacy {account_id}=>self.pinned.account_control(account_id,AccountControl::GetPrivacy,caller).await,
+            Request::SetAccountPrivacy {account_id,key,value}=>self.pinned.account_control(account_id,AccountControl::SetPrivacy {key,value},caller).await,
+            Request::GetAccountTwoFactor {account_id}=>self.pinned.account_control(account_id,AccountControl::GetTwoFactor,caller).await,
+            Request::SetAccountTwoFactor {account_id,current_password,new_password,hint,email}=>self.pinned.account_control(account_id.clone(),
+                AccountControl::SetTwoFactor(ch_protocol::methods::TwoFactorSetParams {account_id,current_password,new_password,hint,email}),caller).await,
             Request::TerminateAccountSessions {account_id,session_context,session_id}=>self.pinned.terminate_account_sessions(account_id,session_context,session_id).await,
             Request::LookupUsername {account_id,username}=>self.pinned.lookup_contact(account_id,username,false).await,
             Request::LookupPhone {account_id,phone}=>self.pinned.lookup_contact(account_id,phone,true).await,
             Request::SetContact {account_id,user_id,contact_context,change}=>self.pinned.set_contact(account_id,user_id,contact_context,change).await,
+            Request::ReviewMessageForward {thread,selection,query}=>self.pinned.review_message_forward(thread,selection,query).await,
+            Request::ForwardMessage {thread,context,target_chat_id}=>self.pinned.forward_message(thread,context,target_chat_id).await,
             Request::ListMessageReaders {thread,selection}=>{
                 let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
                 self.pinned.message_readers(thread,selection,owner).await
@@ -240,6 +270,14 @@ impl App {
             Request::TranslateMessage {thread,selection,to_language}=>{
                 let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
                 self.pinned.translate_message(thread,selection,owner,to_language).await
+            },
+            Request::TranscribeMessage {thread,selection}=>{
+                let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
+                self.pinned.transcribe_message(thread,selection,owner).await
+            },
+            Request::PressBotButton {thread,selection,button}=>{
+                let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
+                self.pinned.press_bot_button(thread,selection,owner,button).await
             },
             Request::ListBotCommands {source}=>{
                 let owner=match &source {crate::pinned::BotCommandSource::Sender {thread,selection,..}=>Some(self.text_admissions.replies.resolve(&thread.account_id,selection)?),_=>None};
@@ -354,6 +392,9 @@ impl App {
                 let a = self.account(&account_id).await?;
                 let _lock = self.lock_auth(&account_id).await;
                 self.check_step(&a, &flow, Some(&step_id))?;
+                if flow == "two_factor" && (value.is_empty() || value.len() > 256) {
+                    return Err(Failure::Invalid);
+                }
                 self.core
                     .host()
                     .call::<_, Empty>(

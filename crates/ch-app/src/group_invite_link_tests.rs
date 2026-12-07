@@ -38,14 +38,25 @@ fn exact_wire_required_boolean_and_strict_bounded_secret_result() {
         for field in params.as_object().unwrap().keys() {let mut missing=params.clone();missing.as_object_mut().unwrap().remove(field);assert!(serde_json::from_value::<Request>(json!({"method":method,"params":missing})).is_err());}
     }
     for revoke in [Value::Null,json!(0),json!(1),json!("true"),json!([])] {assert!(serde_json::from_value::<Request>(json!({"method":"useGroupInviteLink","params":{"thread":thread,"context":"c","revoke":revoke}})).is_err());}
-    for link in ["https://t.me/+FAKE_a-Z0_", "https://t.me/joinchat/FAKE_hash"] {assert!(valid_link(link));assert!(action_result(json!({"link":link})).is_ok());}
-    for link in ["", "https://t.me/+", "http://t.me/+FAKE", "HTTPS://t.me/+FAKE", "https://T.me/+FAKE", "https://t.me:443/+FAKE", "https://x@t.me/+FAKE", "https://t.me.evil/+FAKE", "https://t.me/username", "tg://join?invite=FAKE", "https://t.me/+FAKE/", "https://t.me/+FAKE?q=x", "https://t.me/+FAKE#x", "https://t.me/+FAKE%41", "https://t.me/+FAKE\\x", "https://t.me/+FAKE\n", "https://t.me/+FAKE\0", "https://t.me/+ФЕЙК"] {assert!(!valid_link(link));assert!(matches!(action_result(json!({"link":link})),Err(Failure::OutcomeUnknown)));}
-    assert!(valid_link(&format!("https://t.me/+{}","a".repeat(2034))));assert!(!valid_link(&format!("https://t.me/+{}","a".repeat(2035))));
+    for link in ["https://t.me/+FAKE_a-Z0_", "https://t.me/joinchat/FAKE_hash"] {assert!(valid_link("telegram",link));assert!(action_result(json!({"link":link}),"telegram").is_ok());}
+    for link in ["", "https://t.me/+", "http://t.me/+FAKE", "HTTPS://t.me/+FAKE", "https://T.me/+FAKE", "https://t.me:443/+FAKE", "https://x@t.me/+FAKE", "https://t.me.evil/+FAKE", "https://t.me/username", "tg://join?invite=FAKE", "https://t.me/+FAKE/", "https://t.me/+FAKE?q=x", "https://t.me/+FAKE#x", "https://t.me/+FAKE%41", "https://t.me/+FAKE\\x", "https://t.me/+FAKE\n", "https://t.me/+FAKE\0", "https://t.me/+ФЕЙК"] {assert!(!valid_link("telegram",link));assert!(matches!(action_result(json!({"link":link}),"telegram"),Err(Failure::OutcomeUnknown)));}
+    assert!(valid_link("telegram",&format!("https://t.me/+{}","a".repeat(2034))));assert!(!valid_link("telegram",&format!("https://t.me/+{}","a".repeat(2035))));
     let metadata=json!({"kind":"basicGroup","link":null,"can_reuse":false,"can_rotate":false});
     assert!(serde_json::from_value::<Metadata>(metadata.clone()).is_ok());
     for key in ["kind","link","can_reuse","can_rotate"] {let mut raw=metadata.clone();raw.as_object_mut().unwrap().remove(key);assert!(serde_json::from_value::<Metadata>(raw).is_err());}
-    for raw in [Value::Null,json!({}),json!({"link":null}),json!({"link":1}),json!({"link":"https://t.me/+FAKE","extra":true})] {assert!(matches!(action_result(raw),Err(Failure::OutcomeUnknown)));}
-    let mut raw=json!({"conversation":{"ext":{"telegram":{"group_invite_link":{"link":"https://t.me/+FAKE"},"group_metadata":{"kind":"basicGroup"}}}}});assert!(take_namespace(&mut raw).is_some());assert!(!raw.to_string().contains("FAKE"));assert!(raw["conversation"]["ext"]["telegram"]["group_metadata"].is_object());
+    for raw in [Value::Null,json!({}),json!({"link":null}),json!({"link":1}),json!({"link":"https://t.me/+FAKE","extra":true})] {assert!(matches!(action_result(raw,"telegram"),Err(Failure::OutcomeUnknown)));}
+    let mut raw=json!({"conversation":{"ext":{"telegram":{"group_invite_link":{"link":"https://t.me/+FAKE"},"group_metadata":{"kind":"basicGroup"}}}}});assert!(take_namespace(&mut raw,"telegram").is_some());assert!(!raw.to_string().contains("FAKE"));assert!(raw["conversation"]["ext"]["telegram"]["group_metadata"].is_object());
+    let link="https://max.ru/join/MAX_TEST";
+    assert!(valid_link("max",link));
+    assert!(!valid_link("telegram",link));
+    assert!(!valid_link("max","https://t.me/+FAKE"));
+    assert!(!valid_link("max","https://max.ru/join/MAX_TEST?extra=true"));
+    assert!(action_result(json!({"link":link}),"max").is_ok());
+    let mut raw=json!({"conversation":{"ext":{"telegram":{"group_invite_link":"other-test"},"max":{"group_invite_link":{"link":link},"group_metadata":{"kind":"basicGroup"}}}}});
+    assert_eq!(take_namespace(&mut raw,"max"),Some(json!({"link":link})));
+    assert!(!raw.to_string().contains("other-test"));
+    assert!(!raw.to_string().contains("MAX_TEST"));
+    assert!(raw["conversation"]["ext"]["max"]["group_metadata"].is_object());
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn fresh_direct_namespace_reuse_rotation_never_persist_link_or_upsert_conversation() {
@@ -83,7 +94,7 @@ async fn exact_original_scope_row_hash_deadline_and_three_family_capacity() {
     let page=read(&app,&thread).await;let context=page["value"]["context"].as_str().unwrap();app.chat_flags.state().invite.get_mut(context).unwrap().expires=Instant::now()-Duration::from_secs(1);refused(&change(&app,&thread,&json!(context),json!(false)).await);
     let metadata=call(&app,"readGroupMetadata",json!({"thread":thread})).await;assert_eq!(metadata["ok"],true);
     {let mut state=app.chat_flags.state();for index in 1..LIMIT {state.invite.insert(format!("fake-{index}"),proof.clone());}}
-    let job=Job {original:proof.original.clone(),write:None,expires:proof.expires,deadline:tokio::time::Instant::now()+TTL};let full=app.chat_flags.invite_review(&job,Some(proof.observed),&app.core).unwrap();assert!(full["context"].is_null());assert_eq!(full["canReuse"],false);assert_eq!(full["link"],"https://t.me/+FAKE_fixture_old");assert_eq!(app.chat_flags.state().group_proof_count(),LIMIT);
+    let job=Job {original:proof.original.clone(),write:None,reviewed_digest:None,expires:proof.expires,deadline:tokio::time::Instant::now()+TTL};let full=app.chat_flags.invite_review(&job,Some(proof.observed),&app.core).unwrap();assert!(full["context"].is_null());assert_eq!(full["canReuse"],false);assert_eq!(full["link"],"https://t.me/+FAKE_fixture_old");assert_eq!(app.chat_flags.state().group_proof_count(),LIMIT);
     let page=read(&app,&thread).await;control(&app,"new-self-hash").await;wait(||app.core.host().account("group_fixture","owner").unwrap().me.unwrap().ext.unwrap()["telegram"]["access_hash"]=="202").await;refused(&change(&app,&thread,&page["value"]["context"],json!(false)).await);assert_eq!(calls(&app,"group.invite_link"),0);app.shutdown().await;
 }
 #[tokio::test(flavor="multi_thread",worker_threads=3)]

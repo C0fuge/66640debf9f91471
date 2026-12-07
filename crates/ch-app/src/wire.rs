@@ -17,6 +17,7 @@ pub(crate) type Result<T> = std::result::Result<T, Failure>;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Failure {
+    Locked,
     Invalid,
     Missing,
     Unsupported,
@@ -38,6 +39,7 @@ pub(crate) enum Failure {
 impl Failure {
     pub(crate) fn reply(self) -> Value {
         let (code, message) = match self {
+            Self::Locked => ("unavailable", "Application is locked."),
             Self::GroupJoinUnknown => ("unavailable", "Joining may have occurred or a request may have been sent. This action is not retried."),
             Self::GroupJoinNotDispatched | Self::GroupJoinRejected => ("unavailable", "This action did not join the group."),
             Self::GroupCreateUnknown => ("unavailable", "A group may have been created. This action is not retried."),
@@ -56,6 +58,7 @@ impl Failure {
             Self::OutcomeUnknown => ("unavailable", "The action may have completed. Reload before trying again."),
         };
         let mut reply = json!({"ok":false,"error":{"code":code,"message":message}});
+        if matches!(self,Self::Locked) {reply["error"]["reason"]=json!("appLocked");}
         if matches!(self,Self::StorageUnavailable) {reply["error"]["reason"]=json!("storageUnavailable");}
         if matches!(self, Self::OutcomeUnknown | Self::GroupCreateUnknown | Self::GroupJoinUnknown) {
             reply["error"]["outcomeUnknown"] = json!(true);
@@ -249,6 +252,8 @@ pub(crate) enum Request {
     ClearHistoryStatus {attempt:String},
     Inventory {},
     GetAppPreferences {},
+    GetGhostMode {},
+    SetGhostMode {enabled:bool},
     SaveAppPreferences {expected_revision:String,preferences:crate::preferences::Preferences},
     ReadFolderManagement {account_id:String,query:String},
     CreateChatFolder {account_id:String,context:String,title:String,chat_choice_ids:Vec<String>},
@@ -269,6 +274,7 @@ pub(crate) enum Request {
     },
     OpenCachedMessage {thread:Thread,message_id:String,limit:u32,context:Option<String>},
     OpenCachedMedia {thread:Thread,selection:crate::replies::Selection},
+    OpenChatAvatar {thread:Thread},
     CloseCachedMedia {session_id:String},
     FillGap {
         thread: Thread,
@@ -300,10 +306,18 @@ pub(crate) enum Request {
     ListChatMembers {thread:Thread,filter:ch_protocol::methods::MemberFilter,limit:u32,
         #[serde(deserialize_with="Option::deserialize")] cursor:Option<String>},
     ListCommonChats {account_id:String,user_context:String,limit:u32},
+    ListProfileStories {account_id:String,user_context:String},
+    OpenProfileStory {account_id:String,user_context:String,story_id:String},
     ListBlockedUsers {account_id:String,limit:u32,#[serde(deserialize_with="Option::deserialize")] cursor:Option<String>},
     SetUserBlocked {account_id:String,user_id:String,user_context:String,blocked:bool},
     OpenStickerClip {account_id:String,sticker_id:String,clip_context:String},
     ListSavedGifs {account_id:String},
+    ListThreadGifs {thread:Thread},
+    SearchGifs {account_id:String,query:String,cursor:Option<String>,thread:Option<Thread>},
+    SendGif {thread:Thread,context:String,gif_id:String},
+    ListEmojiPacks {account_id:String},
+    OpenEmojiPack {account_id:String,context:String,pack_id:String},
+    OpenEmojiMedia {account_id:String,source:crate::pinned::EmojiMediaSource},
     OpenSavedGif {account_id:String,context:String,gif_id:String,mode:crate::pinned::SavedGifMode},
     OpenProfilePhoto {account_id:String,photo_context:String},
     OpenStickerThumbnail {account_id:String,sticker_id:String,preview_context:String},
@@ -318,12 +332,20 @@ pub(crate) enum Request {
     GetStickerAdmission(crate::pinned::StickerSendIntent),
     SetStickerFavorite {account_id:String,sticker_id:String,action_context:String,favorite:bool},
     ListAccountSessions {account_id:String},
+    GetAccountPrivacy {account_id:String},
+    SetAccountPrivacy {account_id:String,key:String,value:ch_protocol::dto::PrivacyValue},
+    GetAccountTwoFactor {account_id:String},
+    SetAccountTwoFactor {account_id:String,current_password:Option<String>,new_password:Option<String>,hint:Option<String>,email:Option<String>},
     TerminateAccountSessions {account_id:String,session_context:String,#[serde(deserialize_with="Option::deserialize")] session_id:Option<String>},
     LookupUsername {account_id:String,username:String},
     LookupPhone {account_id:String,phone:String},
     SetContact {account_id:String,user_id:String,contact_context:String,change:crate::pinned::ContactChange},
+    ReviewMessageForward {thread:Thread,selection:crate::replies::Selection,query:String},
+    ForwardMessage {thread:Thread,context:String,target_chat_id:String},
     ListMessageReaders {thread:Thread,selection:crate::replies::Selection},
     TranslateMessage {thread:Thread,selection:crate::replies::Selection,to_language:String},
+    TranscribeMessage {thread:Thread,selection:crate::replies::Selection},
+    PressBotButton {thread:Thread,selection:crate::replies::Selection,button:crate::pinned::BotButtonSelection},
     ListBotCommands {source:crate::pinned::BotCommandSource},
     ListMessageReplies {thread:Thread,selection:crate::replies::Selection,limit:u32,#[serde(deserialize_with="Option::deserialize")] cursor:Option<String>},
     GetOwnProfile {account_id:String},
@@ -373,11 +395,19 @@ pub(crate) enum Request {
     RefreshChatFlags { thread: Thread },
     SetChatFlag { thread: Thread, session_id: String, context_token: String, flag: crate::chat_flags::Flag, value: bool, #[serde(default)] mute_until:crate::chat_flags::End },
     SetChatAutoDelete {thread:Thread,session_id:String,context_token:String,seconds:u64},
+    GetPaidReactionBalance {thread:Thread,message_id:String},
+    RefreshMessagePaidReaction {thread:Thread,message_id:String,count:String,anonymous:bool},
+    SendMessagePaidReaction {thread:Thread,message_id:String,session_id:String,confirmation_token:String,count:String,anonymous:bool},
+    OpenMessageReactionEffect {thread:Thread,message_id:String,session_id:String,context_token:String,key:crate::reactions::Key},
     RefreshMessageReactions { thread: Thread, message_id: String },
     SetMessageReactions { thread: Thread, message_id: String, session_id: String, context_token: String, keys: Vec<crate::reactions::Key> },
     ListMessageReactors { thread: Thread, message_id: String, session_id: String, context_token: String,
         #[serde(deserialize_with = "Option::deserialize")] key: Option<crate::reactions::Key>,
         #[serde(deserialize_with = "Option::deserialize")] cursor: Option<String> },
+    #[cfg(target_os = "linux")]
+    ExportChat {thread:Thread, format:crate::pinned::ChatExportFormat},
+    #[cfg(not(target_os = "linux"))]
+    ExportChat {thread:Thread, format:String},
     StartFileSelection { thread: Thread, session_id: String, request_key: String },
     ListFileStages { thread: Thread, #[serde(deserialize_with = "Option::deserialize")] cursor: Option<String>,
         #[serde(deserialize_with = "Option::deserialize")] request_key: Option<String> },
@@ -387,6 +417,7 @@ pub(crate) enum Request {
     StartMediaSave { thread: Thread, message_id: String, session_id: String, request_key: String },
     ListMediaJobs { thread: Thread, #[serde(deserialize_with = "Option::deserialize")] cursor: Option<String>, #[serde(deserialize_with = "Option::deserialize")] request_key: Option<String> },
     CancelMediaJob { thread: Thread, session_id: String, job_id: String },
+    CreatePoll { thread: Thread, question: String, options: Vec<String> },
     VotePoll { thread: Thread, message_id: String, option_ids: Vec<String> },
     ClosePoll { thread: Thread, message_id: String },
     RefreshPoll { thread: Thread, message_id: String },
@@ -670,7 +701,7 @@ pub(crate) fn leave_lookup_raw(raw:&str)->bool {raw_methods_all(raw,pure_authori
 /// Only established retained lookups/exact unused-token cleanup are globally
 /// side-effect free on rejection. Managed file-selection cleanup is not one.
 pub(crate) fn retained_lookup_raw(raw:&str)->bool {
-    raw_methods_all(raw,|name|matches!(name,"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"|"accountSignOutStatus"|"discardAccountSignOut"))
+    raw_methods_all(raw,|name|matches!(name,"getGhostMode"|"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"|"accountSignOutStatus"|"discardAccountSignOut"))
 }
 fn raw_methods_all(raw:&str,predicate:impl Fn(&str)->bool)->bool {
     fn methods(raw:&str,found:&mut Vec<String>)->bool {

@@ -16,6 +16,7 @@ from telegram_plugin.mapping import entities_from_tl, entities_to_tl, message, r
 from telegram_plugin.send import random_id, send
 from telegram_plugin.session import disconnect, make_client, options, session_path
 from telegram_plugin.sync import bind_updates, raw_update
+from telegram_plugin import live_updates
 from telegram_plugin.plugin import TelegramPlugin
 
 
@@ -24,6 +25,8 @@ def test_real_telethon_session_without_connect(tmp_path):
         path = session_path(tmp_path / "state")
         client = make_client(path, 1, "0" * 32, None)
         assert isinstance(client.session, SQLiteSession) and not client.is_connected()
+        assert isinstance(client._message_box, live_updates.NotificationMessageBox)
+        assert client._catch_up is True
         assert client.session.auth_key is None
         await disconnect(client)
         assert path.read_bytes().startswith(b"SQLite format 3")
@@ -74,13 +77,25 @@ def test_live_updates_and_partial_payloads():
     async def exercise():
         account = AsyncMock()
         account.data = {}
+        account.state = "connected"
+        live_updates.activate(account)
         attached = []
         client = SimpleNamespace(add_event_handler=lambda handler, event: attached.append((handler, type(event))))
         bind_updates(account, client)
         handlers = {event: handler for handler, event in attached}
-        await handlers[events.NewMessage](SimpleNamespace(message=row(1)))
+        update = tl.UpdateNewMessage(row(1), 1, 1)
+        live_updates._mark([update], True)
+        await handlers[events.NewMessage](SimpleNamespace(message=update.message, original_update=update))
         await handlers[events.MessageEdited](SimpleNamespace(message=row(1, edit_date=NOW)))
         assert account.messages_upsert.await_args.args[0][0].id == "1"
+        assert account.messages_upsert.await_args.kwargs["live"] is True
+        live_updates._mark([update], False)
+        await handlers[events.NewMessage](SimpleNamespace(message=update.message, original_update=update))
+        assert account.messages_upsert.await_args.kwargs["live"] is False
+        live_updates._mark([update], True)
+        live_updates.pause(account)
+        await handlers[events.NewMessage](SimpleNamespace(message=update.message, original_update=update))
+        assert account.messages_upsert.await_args.kwargs["live"] is False
         assert account.message_edited.await_args.args[0].edited is True
         await raw_update(account, tl.UpdateDeleteMessages([1, 4], 1, 1))
         account.messages_deleted.assert_awaited_with(["1", "4"], chat_id=None)

@@ -6,12 +6,13 @@ import secrets
 from dataclasses import dataclass, field
 from time import monotonic
 
-from contact_hub_sdk import errors as rpc, types as dto
+from contact_hub_sdk import current_request, errors as rpc, types as dto
 from contact_hub_sdk.registry import METHODS
-from telethon import types as tl, utils
+from telethon import functions, types as tl, utils
 from telethon.tl.alltlobjects import tlobjects
 from telethon.tl.functions.messages import GetSavedGifsRequest
 
+from . import gif_search, gif_send
 from .cache import LimitedWriter
 from .downloads import DownloadQueue
 from .group_create import transport_refs
@@ -49,9 +50,19 @@ class Reference:
     thumb: Thumbnail | None
 
 
+@dataclass(frozen=True)
+class WebReference:
+    content: tl.WebDocument | tl.WebDocumentNoProxy
+    thumb: tl.WebDocument | None
+    dc_id: int
+
+
 @dataclass
 class Catalog:
     references: dict[str, Reference] = field(default_factory=dict)
+    search_references: dict[str, gif_search.Inline] = field(default_factory=dict)
+    cursor: gif_search.Cursor | None = None
+    emoji_packs: dict[str, tuple[int, int]] = field(default_factory=dict)
 
 
 def activate(account):
@@ -114,13 +125,72 @@ def animation(document):
             or any(kind not in (tl.DocumentAttributeAnimated, tl.DocumentAttributeVideo,
                                 tl.DocumentAttributeFilename) for kind in kinds)):
         return None
-    video = next(attribute for attribute in document.attributes if type(attribute) is tl.DocumentAttributeVideo)
+    video = video_attributes(document)
+    if video is not None:
+        return Reference(document.id, document.access_hash, document.file_reference, document.dc_id,
+                         document.size, thumbnail(document)), video
+
+
+def video_attributes(document):
+    videos = [attribute for attribute in document.attributes if type(attribute) is tl.DocumentAttributeVideo]
+    if len(videos) != 1:
+        return None
+    video = videos[0]
     if (video.round_message not in (False, None) or not bounded(video.w, 1, 4096)
             or not bounded(video.h, 1, 4096) or type(video.duration) not in (int, float)
             or not 0 <= video.duration <= 3600):
         return None
-    return Reference(document.id, document.access_hash, document.file_reference, document.dc_id,
-                     document.size, thumbnail(document)), video
+    return video
+
+
+def web_document(document, limit, mimes):
+    return (type(document) is tl.WebDocument and document.mime_type in mimes
+            and gif_search.text(document.url, 2048) and document.url.startswith(("https://", "http://"))
+            and bounded(document.access_hash, -2**63, 2**63 - 1) and document.access_hash != 0
+            and bounded(document.size, 1, limit) and type(document.attributes) is list
+            and len(document.attributes) <= 16)
+
+
+def web_animation(row, dc):
+    document = row.content
+    if not bounded(dc, 1, 1000):
+        return None
+    if type(document) is tl.WebDocumentNoProxy:
+        if (document.mime_type != "video/mp4" or not bounded(document.size, 1, CLIP_LIMIT)
+                or type(document.attributes) is not list or len(document.attributes) > 16):
+            return None
+    elif not web_document(document, CLIP_LIMIT, {"video/mp4"}):
+        return None
+    video = video_attributes(document)
+    if video is None:
+        return None
+    thumb = row.thumb if web_document(row.thumb, THUMB_LIMIT, {"image/jpeg", "image/png", "image/webp"}) else None
+    return WebReference(row.content, thumb, dc), video
+
+
+async def web_bytes(guard, reference, preview):
+    document = reference.thumb if preview else reference.content
+    if type(document) is not tl.WebDocument:
+        return None
+    location = tl.InputWebFileLocation(document.url, document.access_hash)
+    borrowed = reference.dc_id != guard.client.session.dc_id
+    sender = await guard.client._borrow_exported_sender(reference.dc_id) if borrowed else guard.sender
+    try:
+        data = bytearray()
+        while len(data) < document.size:
+            guard.check()
+            size = 128 * 1024
+            request = functions.upload.GetWebFileRequest(location, len(data), size)
+            result = await guard.awaited(guard.client._call, sender, request)
+            if (type(result) is not tl.upload.WebFile or result.size != document.size
+                    or result.mime_type != document.mime_type or type(result.bytes) is not bytes
+                    or len(result.bytes) != min(size, document.size - len(data))):
+                raise rpc.Unavailable("Telegram returned incomplete GIF media.")
+            data.extend(result.bytes)
+        return bytes(data)
+    finally:
+        if borrowed:
+            await guard.client._return_exported_sender(sender)
 
 
 def mp4(data):
@@ -158,7 +228,10 @@ class Guard:
         self.caps, self.connection = plugin.capabilities, plugin._conn
         self.sender, self.transport = getattr(client, "_sender", None), transport_refs(client)
         self.me = self.data.get("chat_settings_self_key")
-        self.state = {"cancelled": False}
+        self.request = current_request()
+        self.method = method
+        self.capability = METHODS[method].capability
+        self.state = {"cancelled": False, "dispatched": False}
         self.deadline = monotonic() + METHODS[method].timeout_seconds
 
     def check(self):
@@ -169,20 +242,35 @@ class Guard:
                 or self.data.get("sign_out_retiring") is not None
                 or self.data.get("chat_settings_self_key") != self.me or self.me is None
                 or self.plugin._conn is not self.connection or self.plugin.capabilities is not self.caps
-                or self.caps.get("gifs") is not True or getattr(self.client, "_sender", None) is not self.sender
+                or self.caps.get(self.capability) is not True or getattr(self.client, "_sender", None) is not self.sender
                 or not all(current is original for current, original in zip(transport_refs(self.client), self.transport))):
             raise rpc.Unavailable("The original Telegram GIF account run is unavailable.")
-        if self.state["cancelled"]:
+        if self.state["cancelled"] or self.request is not None and self.request.cancelled:
             raise rpc.Cancelled()
         if monotonic() >= self.deadline:
             raise rpc.RpcTimeout()
 
+    def __getattr__(self, name):
+        return getattr(self.client, name)
+
+    async def awaited(self, function, *args, **kwargs):
+        self.check()
+        result = await function(*args, **kwargs)
+        self.check()
+        return result
+
+    async def call(self, request):
+        return await self.awaited(self.client, request)
+
+    async def get_input_entity(self, peer):
+        value = await self.awaited(self.client.get_input_entity, peer)
+        return self.self_peer if isinstance(value, tl.InputPeerSelf) else value
+
     async def self_identity(self):
-        self.check()
-        peer = await fresh_self_peer(self.client)
-        self.check()
+        peer = await self.awaited(fresh_self_peer, self.client)
         if (peer.user_id, peer.access_hash) != self.me:
-            raise rpc.Unavailable("The original Telegram GIF account identity changed.")
+            raise rpc.Unavailable("The original Telegram media account identity changed.")
+        return peer
 
 
 async def list_saved(guard, limit):
@@ -207,14 +295,21 @@ async def list_saved(guard, limit):
                                 duration=math.ceil(video.duration), mime="video/mp4"))
     await guard.self_identity()
     guard.catalog.references = refs
+    guard.catalog.search_references.clear()
+    guard.catalog.cursor = None
     return dto.GifsResult(gifs=rows)
 
 
 async def media(guard, reference, preview):
+    limit = THUMB_LIMIT if preview else CLIP_LIMIT
+    if isinstance(reference, WebReference):
+        queue = guard.data.setdefault("download_queue", DownloadQueue())
+        async with queue.slot():
+            data = await web_bytes(guard, reference, preview)
+            return await publish_gif(guard, data, preview, limit)
     thumb = reference.thumb if preview else Thumbnail("", reference.size)
     if thumb is None:
         return dto.PathResult()
-    limit = THUMB_LIMIT if preview else CLIP_LIMIT
     queue = guard.data.setdefault("download_queue", DownloadQueue())
     async with queue.slot():
         guard.check()
@@ -228,14 +323,20 @@ async def media(guard, reference, preview):
             if sink.size != thumb.size:
                 raise rpc.Unavailable("Telegram returned incomplete GIF media.")
             data = sink.stream.getvalue()
-        if preview:
-            suffix = static_format(data, capability="gifs")
-        elif mp4(data):
-            suffix = ".mp4"
-        else:
-            raise rpc.NotSupported("Telegram did not return a supported MP4 animation.", capability="gifs")
-        await guard.self_identity()
-        return dto.PathResult(path=await _publish(guard, data, suffix, limit=limit))
+        return await publish_gif(guard, data, preview, limit)
+
+
+async def publish_gif(guard, data, preview, limit):
+    if data is None:
+        return dto.PathResult()
+    if preview:
+        suffix = static_format(data, capability="gifs")
+    elif mp4(data):
+        suffix = ".mp4"
+    else:
+        raise rpc.NotSupported("Telegram did not return a supported MP4 animation.", capability="gifs")
+    await guard.self_identity()
+    return dto.PathResult(path=await _publish(guard, data, suffix, limit=limit))
 
 
 async def invoke(plugin, account, client, params, method):
@@ -247,16 +348,25 @@ async def invoke(plugin, account, client, params, method):
     guard = Guard(plugin, account, client, catalog, method)
     guard.check()
     listing = method == "gifs.list"
+    searching = method == "gifs.search"
+    sending = method == "gifs.send"
     if listing:
         limit = 30 if params.limit is None else params.limit
         if not bounded(limit, 1, LIST_LIMIT):
             raise rpc.InvalidParams(field="limit")
+    elif searching:
+        search = gif_search.query(params, catalog)
+    elif method.startswith("emoji."):
+        from . import emoji_media
+        action = emoji_media.prepare(catalog, params, method)
     else:
         if type(params.gif_id) is not str:
             raise rpc.InvalidParams(field="gif_id")
-        reference = catalog.references.get(params.gif_id)
-        if reference is None:
+        reference = catalog.search_references.get(params.gif_id) or catalog.references.get(params.gif_id)
+        if reference is None or isinstance(reference, gif_search.Inline) and reference.expires <= monotonic():
             raise rpc.NotFound(kind="gif")
+        if sending:
+            gif_send.validate(params)
     pool = plugin._saved_gif_jobs
     if account.id in pool or len(pool) >= 4:
         raise rpc.Unavailable("Too many Telegram GIF operations are active.")
@@ -264,12 +374,20 @@ async def invoke(plugin, account, client, params, method):
 
     async def perform():
         try:
+            if sending:
+                return await gif_send.send(guard, params, reference)
             await guard.self_identity()
             if listing:
                 return await list_saved(guard, limit)
+            if searching:
+                return await gif_search.find(guard, params, search)
+            if method.startswith("emoji."):
+                return await emoji_media.execute(guard, params, action)
+            if isinstance(reference, gif_search.Inline):
+                return await media(guard, reference.animation, method == "gifs.thumb")
             return await media(guard, reference, method == "gifs.thumb")
         except Exception as error:
-            raise translated(error) from None
+            raise (gif_send.unknown() if guard.state["dispatched"] else translated(error)) from None
 
     task = asyncio.create_task(perform())
     pool[guard.account_id] = task
@@ -289,7 +407,7 @@ async def invoke(plugin, account, client, params, method):
             return await asyncio.shield(task)
     except TimeoutError:
         guard.state["cancelled"] = True
-        raise rpc.RpcTimeout() from None
+        raise (gif_send.unknown() if guard.state["dispatched"] else rpc.RpcTimeout()) from None
     except asyncio.CancelledError:
         guard.state["cancelled"] = True
-        raise rpc.Cancelled() from None
+        raise (gif_send.unknown() if guard.state["dispatched"] else rpc.Cancelled()) from None

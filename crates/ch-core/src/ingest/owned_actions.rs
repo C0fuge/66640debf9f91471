@@ -138,6 +138,53 @@ fn rows(conn: &Connection, target: &MessageActionTarget, effect: &MessageActionE
 }
 
 impl Ingest {
+    /// Adopt exactly one confirmed forwarded message for the original account and destination.
+    pub fn apply_confirmed_forward_owned(
+        &self,
+        owner: &AccountStorageObservation,
+        binding: &AccountStorageBinding,
+        message: &Message,
+        check_destination: impl Fn(&Connection) -> Result<()>,
+    ) -> Result<Applied> {
+        if !is_valid_id(&message.id) || message.id.starts_with("local:") || !is_valid_id(&message.chat_id)
+            || message.direction != Direction::Out || message.topic_id.is_some() || message.is_scheduled == Some(true)
+        {
+            return Err(refused());
+        }
+        let identity = owner.owner();
+        let tx = self.db.transaction()?;
+        let check = || -> Result<()> {
+            if binding.is_revoked() || binding.observation() != *owner {
+                return Err(refused());
+            }
+            owner.check(&tx).map_err(|error| match error {
+                crate::runtime::RuntimeError::Db(error) => IngestError::Db(error),
+                _ => refused(),
+            })?;
+            if !ch_db::get_account(&tx, &identity.account_id)?.is_some_and(|row| row.enabled) {
+                return Err(refused());
+            }
+            check_destination(&tx)
+        };
+        check()?;
+        let chat = ch_db::get_conversation(&tx, &identity.account_id, &message.chat_id)?
+            .filter(|chat| !chat.is_gone).ok_or_else(refused)?;
+        if ch_db::history_message_suppressed(&tx, chat.id, &message.id, false)? {
+            return Err(refused());
+        }
+        if ch_db::get_message(&tx, chat.id, &message.id)?.is_some_and(|row| row.is_deleted() || row.is_scheduled
+            || row.topic_id.is_some() || row.direction != "out" || row.sent_at != ts_to_millis(message.sent_at))
+        {
+            return Err(refused());
+        }
+        let mut applied = Applied::new(&identity.account_id, "local.message_forward");
+        self.upsert_messages(&tx, &identity.plugin_id, &identity.account_id,
+            std::slice::from_ref(message), ch_db::now_millis(), &mut applied)?;
+        check()?;
+        tx.commit()?;
+        Ok(applied)
+    }
+
     /// Apply one confirmed ordinary action in one actual writer transaction.
     /// The caller retains this original binding and its job/directory/thread guards
     /// through completion. `check` fences original run/capabilities/storage before

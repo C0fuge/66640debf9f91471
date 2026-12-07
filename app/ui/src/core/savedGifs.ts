@@ -1,7 +1,8 @@
 import { closed } from "./groupCreate";
 import { cachedMediaToken, validCachedMedia, validStickerThumbnail } from "./mediaSource";
 import { pinnedAccount } from "./pinnedOrder";
-import type { CachedMediaDescriptor, PluginSummary } from "./index";
+import { mediaThread } from "./emojiMedia";
+import type { CachedMediaDescriptor, PluginSummary, ThreadKey } from "./index";
 
 export const savedGifListLimit = 100;
 
@@ -16,6 +17,27 @@ export interface SavedGif {
 export interface SavedGifs {
   context: string;
   gifs: SavedGif[];
+}
+
+export interface GifSearch { accountId: string; query: string; cursor: string | null; thread: ThreadKey | null }
+export interface GifSearchPage extends SavedGifs { nextCursor: string | null }
+export interface GifSend { thread: ThreadKey; context: string; gifId: string }
+
+export function validGifSearch(value: unknown): value is GifSearch {
+  return closed(value, ["accountId", "query", "cursor", "thread"]) && pinnedAccount(value.accountId)
+    && typeof value.query === "string" && value.query.trim().length > 0 && !value.query.includes("\0")
+    && new TextEncoder().encode(value.query).length <= 512 && (value.cursor === null || cachedMediaToken(value.cursor))
+    && (value.thread === null || mediaThread(value.thread) && value.thread.accountId === value.accountId);
+}
+
+export function validGifSearchPage(value: unknown): value is GifSearchPage {
+  return closed(value, ["context", "gifs", "nextCursor"]) && validSavedGifs({context:value.context, gifs:value.gifs})
+    && (value.nextCursor === null || cachedMediaToken(value.nextCursor));
+}
+
+export function validGifSend(value: unknown): value is GifSend {
+  return closed(value, ["thread", "context", "gifId"]) && mediaThread(value.thread)
+    && cachedMediaToken(value.context) && cachedMediaToken(value.gifId);
 }
 
 export interface SavedGifSelection {

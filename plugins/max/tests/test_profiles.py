@@ -59,7 +59,7 @@ def test_native_profile_reads_exactly_one_fresh_contact_and_ignores_cached_or_cu
         result = to_wire(await value.profile(user))
         assert calls == [(Opcode.CONTACT_INFO, {"contactIds": [user]})]
         assert result == {"user_id": str(user), "display_name": "Original <name> 😀", "first_name": "Original",
-                          "last_name": "<name> 😀", "phone": "15550000001", "bio": "Literal <bio>"}
+                          "last_name": "<name> 😀", "phone": "15550000001", "bio": "Literal <bio>", "is_contact": False}
         assert "avatar_path" not in result and "username" not in result and "status" not in result
     asyncio.run(run())
 
@@ -203,8 +203,8 @@ def test_schema_checked_wire_profiles_are_fresh_typed_and_account_scoped(core_fa
     assert result == {"profile": {"user_id": params.get("user_id", "1"), "display_name": "Original <name> 😀",
                                    "first_name": "Original", "last_name": "<name> 😀", "bio": "Literal profile <bio>", "phone": "15550000001"}}
     assert len(core.all_events) == before
-    for method_name in ("profile.edit", "profile.photos"):
-        assert not core.capabilities.get(method_name)
+    assert core.capabilities.get("profile.edit") is True
+    assert core.capabilities.get("profile.photos") is True
     core.stop("max");core.shutdown()
 
 

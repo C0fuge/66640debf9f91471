@@ -48,6 +48,8 @@ pub use accounts::{
     validate_settings,
 };
 pub use bus::{AccountChange, ChangeBus, CoreChange};
+#[cfg(target_os = "linux")]
+pub use bus::DesktopIncoming;
 pub use error::{RuntimeError, SettingsProblem};
 pub use managed_proof::{ManagedProofError, ManagedProofTransaction, ManagedProofWriter};
 #[cfg(target_os="linux")]

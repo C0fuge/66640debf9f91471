@@ -2,6 +2,8 @@
 import asyncio
 import copy
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -43,6 +45,8 @@ def fixture(**changes):
         req=BinaryReader(bytes(request)).tgread_object();state["calls"].append(req)
         if isinstance(req,functions.messages.GetCommonChatsRequest):
             result=copy.deepcopy(state["common"]);result.chats=result.chats[:req.limit]
+        elif isinstance(req,functions.stories.GetPeerStoriesRequest):
+            result=BinaryReader(bytes(state["stories"])).tgread_object()
         elif isinstance(req,functions.contacts.GetBlockedRequest):
             ids=state["blocked"][req.offset:req.offset+req.limit]
             peers=[tl.PeerBlocked(tl.PeerUser(uid),NOW) for uid in ids]
@@ -69,6 +73,59 @@ def fixture(**changes):
 
 def writes(state):
     return [req for req in state["calls"] if isinstance(req,(functions.contacts.BlockRequest,functions.contacts.UnblockRequest))]
+
+
+def test_stories_list_uses_original_peer_and_skips_expired_and_unavailable_stories():
+    async def run():
+        now=datetime.now(UTC)
+        media=tl.MessageMediaPhoto(photo=tl.Photo(19,23,b"private-file-ref",now,[],2))
+        active=tl.StoryItem(1,now-timedelta(hours=1),now+timedelta(hours=1),media,caption="Literal <caption>")
+        expired=tl.StoryItem(2,now-timedelta(hours=2),now-timedelta(hours=1),media)
+        observed=tl.stories.PeerStories(tl.PeerStories(tl.PeerUser(17),[active,expired,tl.StoryItemDeleted(3)]),[],[])
+        plugin,account,_,state=fixture(stories=observed)
+        params=dto.StoriesListParams(account_id="a",user_id="17")
+        result=to_wire(await plugin.stories_list(account,params))
+        assert [(item["id"],item["user_id"],item["caption"],item["media"]["kind"]) for item in result["stories"]]==[
+            ("1","17","Literal <caption>","photo")]
+        assert "private-file-ref" not in repr(result)
+        (request,)=state["calls"]
+        assert type(request) is functions.stories.GetPeerStoriesRequest
+        assert (request.peer.user_id,request.peer.access_hash)==(17,2468)
+
+        observed.stories.peer=tl.PeerUser(18)
+        with pytest.raises(rpc.Internal):
+            await plugin.stories_list(account,params)
+        assert len(state["calls"])==2 and all(type(call) is type(request) for call in state["calls"])
+    asyncio.run(asyncio.wait_for(run(),5))
+
+
+def test_story_preview_only_downloads_explicit_current_unrestricted_story(tmp_path):
+    async def run():
+        now=datetime.now(UTC)
+        media=tl.MessageMediaPhoto(photo=tl.Photo(19,23,b"synthetic-ref",now,[],2))
+        item=tl.StoryItem(1,now-timedelta(hours=1),now+timedelta(hours=1),media)
+        observed=tl.stories.PeerStories(tl.PeerStories(tl.PeerUser(17),[item]),[],[])
+        plugin,account,client,state=fixture(stories=observed)
+        account.cache_dir=tmp_path
+        async def download(target, file):
+            assert target.photo.id==19
+            file.write(b"synthetic image payload")
+        client.download_media.side_effect=download
+        params=dto.StoriesListParams(account_id="a",user_id="17")
+        assert (await plugin.stories_list(account,params)).stories[0].media.path is None
+        client.download_media.assert_not_awaited()
+        assert not (await plugin.stories_list(account,replace(params,story_id="9"))).stories
+        client.download_media.assert_not_awaited()
+        response=await plugin.stories_list(account,replace(params,story_id="1"))
+        path=Path(response.stories[0].media.path)
+        assert path.is_relative_to(tmp_path)
+        assert path.read_bytes()==b"synthetic image payload"
+        item.noforwards=True
+        with pytest.raises(rpc.NotSupported):
+            await plugin.stories_list(account,replace(params,story_id="1"))
+        assert client.download_media.await_count==1
+        assert len(state["calls"])==4 and all(type(call) is functions.stories.GetPeerStoriesRequest for call in state["calls"])
+    asyncio.run(asyncio.wait_for(run(),5))
 
 
 def test_common_chats_are_one_literal_bounded_native_prefix_without_fake_dialog_state():

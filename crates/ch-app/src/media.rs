@@ -62,6 +62,36 @@ pub(crate) struct MediaJobs {
     closed:Arc<AtomicBool>, stop:CancellationToken, tasks:Mutex<Vec<JoinHandle<()>>>,
     directory:crate::DirectoryLifetime,
 }
+#[cfg(target_os = "linux")]
+pub(crate) struct ExportDestination {
+    manager: Arc<MediaJobs>,
+    provider: Arc<dyn SaveDialog>,
+    settled: AtomicBool,
+}
+
+#[cfg(target_os = "linux")]
+impl ExportDestination {
+    pub(crate) fn choose(self: Arc<Self>, name: String, callback: SaveDialogCallback) {
+        self.settled.store(false, Ordering::Release);
+        let owner = self.clone();
+        self.provider.choose(name, Box::new(move |result| {
+            if !matches!(result, Err(SaveDialogError::Uncertain)) {
+                owner.settled.store(true, Ordering::Release);
+            }
+            callback(result);
+        }));
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for ExportDestination {
+    fn drop(&mut self) {
+        if self.settled.load(Ordering::Acquire) {
+            lock(&self.manager.ledger).native_busy = false;
+        }
+    }
+}
+
 fn fingerprint(mut media:Media)->Media { media.path=None; media.thumb_path=None; media }
 fn valid_thread(thread:&Thread)->bool { is_valid_id(&thread.account_id) && is_valid_id(&thread.chat_id) && thread.topic_id.as_deref().is_none_or(is_valid_id) }
 fn valid_key(key:&str)->bool { !key.is_empty() && key.len()<=64 && key.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'||b==b'-') }
@@ -118,6 +148,17 @@ impl MediaJobs {
             downloads:Arc::new(Semaphore::new(2)),provider:Mutex::new(None),closed:Arc::new(AtomicBool::new(false)),stop:CancellationToken::new(),tasks:Mutex::new(Vec::new()),directory }))
     }
     pub(crate) fn save_available(&self)->bool { lock(&self.provider).is_some() && !self.closed.load(Ordering::Acquire) }
+    #[cfg(target_os = "linux")]
+    pub(crate) fn reserve_export_destination(self: &Arc<Self>) -> Result<Arc<ExportDestination>> {
+        let provider = lock(&self.provider).clone().ok_or(Failure::Unsupported)?;
+        let mut ledger = lock(&self.ledger);
+        if self.closed.load(Ordering::Acquire) { return Err(Failure::Unavailable); }
+        if ledger.native_busy { return Err(Failure::Conflict); }
+        ledger.native_busy = true;
+        Ok(Arc::new(ExportDestination {
+            manager: self.clone(), provider, settled: AtomicBool::new(true),
+        }))
+    }
     pub(crate) fn install(&self,provider:Arc<dyn SaveDialog>) { *lock(&self.provider)=Some(provider); }
     fn target(db:&Db,thread:&Thread,id:&str)->Result<Target> {
         let owner=ch_db::get_account(db.conn(),&thread.account_id)?.ok_or(Failure::Missing)?;

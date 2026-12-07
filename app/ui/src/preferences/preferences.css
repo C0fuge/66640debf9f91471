@@ -24,3 +24,16 @@
 .app-settings-button { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; padding: 5px; color: var(--accent-text); background: transparent; }
 .app-bar-tools { display: flex; align-items: center; gap: 14px; min-width: 0; }
 @media(max-width:500px) { .app-settings-button span { display: none; } .app-bar-tools { gap: 8px; } .preferences-dialog .preferences-colour { grid-template-columns: minmax(0,1fr) auto; } .preferences-colour span { grid-column: 1 / -1; } }
+
+.preferences-notifications { display: grid; gap: 12px; border-top: 1px solid var(--border); padding-top: 16px; }
+.preferences-notifications :is(h3,h4,p) { margin: 0; }
+.preferences-notifications h3 { font-size: 1rem; }
+.preferences-notifications h4 { font-size: .9rem; margin-top: 4px; }
+.preferences-notifications .preferences-check { min-height: 32px; overflow-wrap: anywhere; }
+.preferences-notifications input { flex-shrink: 0; }
+
+.preferences-dialog .preferences-chat-appearance { border-top: 1px solid var(--border); padding-top: 10px; }
+.preferences-chat-appearance legend { font-weight: 650; }
+.preferences-dialog .preferences-range { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; }
+.preferences-range input { grid-column: 1; grid-row: 2; width: 100%; margin: 0; accent-color: var(--accent); }
+.preferences-range output { grid-column: 2; grid-row: 2; font-variant-numeric: tabular-nums; color: var(--muted); }

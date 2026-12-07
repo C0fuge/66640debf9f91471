@@ -36,7 +36,7 @@ function matches(value: unknown, target: ThreadKey): value is ChatFlagContext {
     chatFlags.every(flag => value[flag] === null || typeof value[flag] === "boolean") &&
     typeof value.canSetMute === "boolean" && typeof value.canSetAutoDelete === "boolean" &&
     (value.autoDeleteSeconds === null || ttlSeconds(value.autoDeleteSeconds)) &&
-    (value.muteState === "explicit" ? typeof value.muted === "boolean" && millis(value.muteUntil) :
+    (value.muteState === "explicit" ? typeof value.muted === "boolean" && (millis(value.muteUntil) || value.muted === true && value.muteUntil === null) :
       (value.muteState === "inherited" || value.muteState === "unknown" && !value.canSetMute) && value.muted === null && value.muteUntil === null);
 }
 

@@ -4,6 +4,7 @@ import json
 import re
 from datetime import UTC, datetime
 from time import monotonic
+from urllib.parse import urlsplit
 
 from contact_hub_sdk import errors as rpc, types as dto
 from contact_hub_sdk.registry import METHODS
@@ -12,14 +13,15 @@ from telethon import functions, types as tl, utils
 
 from .self_identity import fresh_self_peer
 
-from .mapping import _ENTITY_NAMES, entities_from_tl, identifier, resolve_chat
+from .mapping import _ENTITY_NAMES, entities_from_tl, identifier, inline_buttons, resolve_chat
 from .session import translated
 
 TEXT_BYTES = 256 * 1024
 RESULT_BYTES = 1024 * 1024
 MAX_ENTITIES = 1024
 MAX_READERS = 4096
-CAPS = {"messages.seen_by": "seen_by", "messages.translate": "translate"}
+CAPS = {"messages.seen_by": "seen_by", "messages.translate": "translate", "messages.transcribe": "transcribe",
+        "bots.press_button": "bots.buttons"}
 
 
 def invalidate(account):
@@ -311,13 +313,108 @@ async def translate(guard, p):
     return value
 
 
+def voice_identity(raw):
+    media = raw.media
+    document = media.document if isinstance(media, tl.MessageMediaDocument) else None
+    if not isinstance(document, tl.Document) or media.ttl_seconds is not None or not any(
+        isinstance(attribute, tl.DocumentAttributeAudio) and attribute.voice is True
+        for attribute in document.attributes
+    ):
+        raise rpc.NotSupported("This message has no voice attachment.", capability="transcribe")
+    return identity(raw), number(document.id)
+
+
+def transcription_value(result):
+    return number(result.transcription_id), dto.MessagesTranscribeResult(
+        text=text(result.text), pending=flag(result.pending),
+    )
+
+
+def transcription_update(account, client, update):
+    work = account.data.get("message_extras_work")
+    if work is None or work["client"] is not client or account.state != "connected":
+        return
+    try:
+        key = str(utils.get_peer_id(update.peer)), str(number(update.msg_id, 32))
+        transcription_id, value = transcription_value(update)
+    except (rpc.PluginError, TypeError, ValueError):
+        return
+    known = work["transcriptions"].get(key)
+    if known is not None and known[1] == transcription_id and known[2].pending:
+        work["transcriptions"][key] = known[0], transcription_id, value
+    elif key in work["transcribing"]:
+        work["transcribing"][key] = transcription_id, value
+
+
+async def transcribe(guard, p):
+    peer = await resolve_chat(guard, p.chat_id)
+    raw = await addressed(guard, peer, p)
+    original = voice_identity(raw)
+    key = p.chat_id, p.message_id
+    results = guard.work["transcriptions"]
+    pending = guard.work["transcribing"]
+    cached = results.get(key)
+    if cached is not None and cached[0] == original:
+        return cached[2]
+    if key in pending:
+        raise rpc.Unavailable("This voice message already has an active transcription request.")
+    pending[key] = None
+    try:
+        result = await guard(functions.messages.TranscribeAudioRequest(peer=peer, msg_id=raw.id))
+        if not isinstance(result, tl.messages.TranscribedAudio):
+            raise fail()
+        transcription_id, value = transcription_value(result)
+        if voice_identity(await addressed(guard, peer, p)) != original:
+            raise rpc.Unavailable("The original voice attachment changed.")
+        update = pending[key]
+        if value.pending and update is not None and update[0] == transcription_id:
+            value = update[1]
+        if len(results) >= 128 and key not in results:
+            results.pop(next(iter(results)))
+        results[key] = original, transcription_id, value
+        return value
+    finally:
+        pending.pop(key, None)
+
+
+async def press_button(guard, p):
+    peer = await resolve_chat(guard, p.chat_id)
+    raw = await addressed(guard, peer, p)
+    buttons = inline_buttons(raw)
+    if (type(p.row) is not int or type(p.column) is not int or buttons is None
+            or not 0 <= p.row < len(buttons) or not 0 <= p.column < len(buttons[p.row])):
+        raise rpc.InvalidParams("The original button is unavailable.", field="button")
+    button = buttons[p.row][p.column]
+    if button.kind != "callback" or button != p.button:
+        raise rpc.InvalidParams("The original button changed.", field="button")
+    original = raw.reply_markup.rows[p.row].buttons[p.column]
+    result = await guard(functions.messages.GetBotCallbackAnswerRequest(peer=peer, msg_id=raw.id, data=original.type.data))
+    if not isinstance(result, tl.messages.BotCallbackAnswer):
+        raise fail()
+    body = None if result.message is None else text(result.message, 4096)
+    link = None
+    if result.url is not None:
+        url = text(result.url, 4096)
+        try:
+            target = urlsplit(url)
+            if target.scheme in ("http", "https") and target.hostname and target.username is None and not any(ord(ch) < 33 for ch in url):
+                link = url
+        except ValueError:
+            pass
+    return dto.BotsPressButtonResult(text=body, url=link)
+
+
+OPERATIONS = {"messages.seen_by": seen, "messages.translate": translate, "messages.transcribe": transcribe,
+              "bots.press_button": press_button}
+
+
 async def perform(plugin, account, client, work, pool, state, p, method):
     guard = Guard(plugin, account, client, work, state, method)
     try:
         async with asyncio.timeout(max(0, state["deadline"] - monotonic())):
             guard.check()
             await guard.self_identity()
-            result = await (seen(guard, p) if method == "messages.seen_by" else translate(guard, p))
+            result = await OPERATIONS[method](guard, p)
             await guard.self_identity()
             guard.check()
             return result
@@ -341,7 +438,8 @@ async def invoke(plugin, account, client, p, method):
     pool = account.data.setdefault("message_extras_pool", {"active": 0, "tasks": set()})
     work = account.data.get("message_extras_work")
     if work is None or work["client"] is not client or work["caps"] is not plugin.capabilities:
-        work = {"client": client, "caps": plugin.capabilities, "me": None}
+        work = {"client": client, "caps": plugin.capabilities, "me": None,
+                "transcriptions": {}, "transcribing": {}}
         account.data["message_extras_work"] = work
     state = {"cancelled": False, "deadline": monotonic() + METHODS[method].timeout_seconds}
     Guard(plugin, account, client, work, state, method).check()

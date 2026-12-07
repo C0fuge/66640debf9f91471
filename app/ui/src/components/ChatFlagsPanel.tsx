@@ -1,3 +1,4 @@
+import { ChatExportButton } from "./ChatExportButton";
 import { chatNoticeRead } from "./chatNoticeRead";
 import { ChatLeavePanel } from "./ChatLeavePanel";
 import { chatLeaveAccess,hasChatLeaveAttempts } from "./chatLeave";
@@ -19,8 +20,8 @@ import { groupMetadataAccess } from "./groups/groupMetadata";
 import { chatFlags, durationSeconds, finiteMuteUntil, flagPermissions, flagSession } from "./chatFlags";
 
 type Review = { kind: "mute"; until: string } | { kind: "unmute" } | { kind: "ttl"; seconds: number };
-export function ChatFlagsPanel({ client, row, account, plugin, close }: {
-  client: CoreClient; row: ChatSummary; account: AccountSummary; plugin: PluginSummary; close: () => void;
+export function ChatFlagsPanel({ client, row, account, plugin, close, exportAvailable = false }: {
+  client: CoreClient; row: ChatSummary; account: AccountSummary; plugin: PluginSummary; close: () => void; exportAvailable?:boolean;
 }) {
   const { t, renderNotice, formatDate, formatNumber } = useLocale();
   const { accountId, chatId, topicId } = row.thread;
@@ -77,6 +78,7 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
     <button type="button" ref={closeButton} onClick={close}>{t("Close")}</button>
     <strong>{row.title || t("Chat")}</strong>
     <p>{t("Whole-chat preferences, including all topics.")}</p>
+    <ChatExportButton client={client} row={row} available={exportAvailable}/>
     {groupMetadataAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{metadataOpener.current=event.currentTarget;setMetadataOpen(true);}}>{t("Group title and description")}</button>}
     {groupInviteLinkAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{inviteOpener.current=event.currentTarget;setInviteOpen(true);}}>{t("Group invite link")}</button>}
     {groupPhotoAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{photoOpener.current=event.currentTarget;setPhotoOpen(true);}}>{t("Group photo")}</button>}
@@ -100,7 +102,8 @@ export function ChatFlagsPanel({ client, row, account, plugin, close }: {
       <legend>{t("Notifications for the whole chat")}</legend>
       <p>{status("muted", context?.muteState === "inherited" ? t("Inherited setting; effective mute is unknown.") :
         context?.muteState === "explicit" && context.muteUntil !== null ? context.muted ?
-          t("Muted until {time}", { time: formatDate(Number(context.muteUntil), { dateStyle: "short", timeStyle: "short" }) }) : t("Explicitly unmuted") : t("Unknown"))}</p>
+          t("Muted until {time}", { time: formatDate(Number(context.muteUntil), { dateStyle: "short", timeStyle: "short" }) }) : t("Explicitly unmuted") :
+          context?.muteState === "explicit" && context.muted ? t("Muted") : t("Unknown"))}</p>
       <p>{t("Choose a positive whole duration or a future local end time. Mute is finite.")}</p>
       <div className="chat-setting-field"><label htmlFor={`${fieldId}-mute-mode`}>{t("Mute using")}</label>
         <select id={`${fieldId}-mute-mode`} value={muteMode} onChange={e => setMuteMode(e.target.value)}>

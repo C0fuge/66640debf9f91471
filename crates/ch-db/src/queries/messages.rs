@@ -296,6 +296,60 @@ pub fn list_messages(
     )
 }
 
+/// Public display data from one cached history row. No storage paths or extensions.
+pub struct ChatExportMessage {
+    pub message_id: String,
+    pub topic_id: Option<String>,
+    pub direction: String,
+    pub sent_at: Millis,
+    pub sender: Option<String>,
+    pub text: Option<String>,
+    pub media_kind: Option<String>,
+}
+
+/// Visit original, visible cached messages in chronological order. A caller supplies
+/// the observed conversation inside its own snapshot and can stop on budget or revocation.
+pub fn visit_chat_export<E>(
+    conn: &Connection,
+    conversation_id: i64,
+    topic_id: Option<&str>,
+    mut visit: impl FnMut(ChatExportMessage) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E>
+where
+    E: From<crate::Error>,
+{
+    let watermark = super::history_generation(conn, conversation_id)?.watermark;
+    let mut statement = conn.prepare(
+        "SELECT message_id, topic_id, direction, sent_at, coalesce(sender_name, sender_title), text, media_kind
+         FROM message
+         WHERE conversation_id = ?1 AND (?2 IS NULL OR topic_id = ?2)
+           AND deleted_at IS NULL AND is_scheduled = 0 AND direction IN ('in', 'out')
+           AND (delivery IS NULL OR delivery NOT IN ('sending', 'failed'))
+           AND substr(message_id, 1, 6) <> 'local:'
+         ORDER BY sent_at ASC, id ASC",
+    ).map_err(crate::Error::from)?;
+    let mut rows = statement.query(params![conversation_id, topic_id]).map_err(crate::Error::from)?;
+    while let Some(row) = rows.next().map_err(crate::Error::from)? {
+        let read = || -> rusqlite::Result<ChatExportMessage> {
+            Ok(ChatExportMessage {
+                message_id: row.get(0)?,
+                topic_id: row.get(1)?,
+                direction: row.get(2)?,
+                sent_at: row.get(3)?,
+                sender: row.get(4)?,
+                text: row.get(5)?,
+                media_kind: row.get(6)?,
+            })
+        };
+        let message = read().map_err(crate::Error::from)?;
+        if watermark > 0 && super::canonical_history_id(&message.message_id).is_none_or(|id| id <= watermark) {
+            continue;
+        }
+        visit(message)?;
+    }
+    Ok(())
+}
+
 /// Newest live message of a chat (for the chat-list preview).
 pub fn latest_message(conn: &Connection, conversation_id: i64) -> Result<Option<MessageRow>> {
     opt(

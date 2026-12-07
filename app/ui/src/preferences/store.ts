@@ -1,5 +1,6 @@
+import { defaultChatAppearance } from "./appearance";
 import type { CoreClient } from "../core";
-import { defaultPreferences,samePreferences,validPreferences,validPreferencesView,type AppPreferences,type PreferencesView } from "./model";
+import { defaultPreferences,samePreferences,validPreferences,normalizePreferencesView,type AppPreferences,type PreferencesView } from "./model";
 export type PreferencesNotice = "Could not read app preferences. Save is disabled." | "Read latest preferences before saving."
   | "Preferences changed elsewhere. Reread latest before saving." | "The save response was lost. Reread latest before saving."
   | "Latest preferences loaded. Review your draft before saving." | "Preferences saved." | "Could not watch app preferences. Close and reopen the app." | "";
@@ -23,10 +24,10 @@ export class PreferencesStore {
     const previous=newAuthority?null:this.state.committed;
     if(previous&&BigInt(value.revision)<BigInt(previous.revision))return;
     if(previous&&value.revision===previous.revision&&!samePreferences(value.preferences,previous.preferences))throw Error("inconsistent preferences revision");
-    const committed={revision:value.revision,preferences:{...value.preferences}};
+    const committed={revision:value.revision,preferences:structuredClone(value.preferences)};
     this.committedEpoch=this.authorityEpoch;
     const change:Partial<PreferencesState>={committed,ready:true};
-    if(!this.state.open||!this.state.edited){Object.assign(change,{draft:{...value.preferences},baseRevision:value.revision,needsReview:false,
+    if(!this.state.open||!this.state.edited){Object.assign(change,{draft:structuredClone(value.preferences),baseRevision:value.revision,needsReview:false,
       notice:acknowledge?"Latest preferences loaded. Review your draft before saving.":previous?.revision===value.revision?this.state.notice:""});}
     else if(acknowledge){Object.assign(change,{baseRevision:value.revision,needsReview:false,notice:"Latest preferences loaded. Review your draft before saving."});}
     else if(newAuthority||(this.state.baseRevision!==value.revision&&!samePreferences(this.state.draft,value.preferences))){
@@ -56,32 +57,33 @@ export class PreferencesStore {
     if(!this.active||!this.state.watching||this.running||!this.dirty)return;
     this.running=true;this.dirty=false;const run=this.run,generation=this.generation;this.update({reading:true});
     try{
-      const value=await this.client.getAppPreferences({});
+      const value=normalizePreferencesView(await this.client.getAppPreferences({}));
       if(!this.active||run!==this.run||generation!==this.generation)return;
-      if(!validPreferencesView(value))throw Error("invalid preferences");
+      if(!value)throw Error("invalid preferences");
       const acknowledge=this.reviewOnRead;this.reviewOnRead=false;this.accept(value,acknowledge);
     }catch{if(this.active&&run===this.run&&generation===this.generation)this.update({ready:false,notice:"Could not read app preferences. Save is disabled."});}
     finally{this.running=false;if(this.active){if(this.dirty)void this.drain();else this.update({reading:false});}}
   }
-  open=()=>{const committed=this.state.committed;this.update({open:true,draft:{...(committed?.preferences??defaultPreferences)},baseRevision:committed?.revision??null,
+  open=()=>{const committed=this.state.committed;this.update({open:true,draft:structuredClone(committed?.preferences??defaultPreferences),baseRevision:committed?.revision??null,
     edited:false,needsReview:false,notice:this.state.ready?"":this.state.notice});};
-  edit=(change:Partial<AppPreferences>)=>{if(this.state.saving)return;const draft={...this.state.draft,...change};if(validPreferences(draft))this.update({draft,edited:true});};
-  defaults=()=>this.edit({...defaultPreferences});
+  edit=(change:Partial<AppPreferences>)=>{if(this.state.saving)return;const draft={...this.state.draft,...change};if(validPreferences(draft))this.update({draft:structuredClone(draft),edited:true});};
+  defaults=()=>this.edit({...defaultPreferences,
+    ...(this.state.draft.appearance ? {appearance:{...defaultChatAppearance}} : {})});
   reread=()=>{if(!this.state.watching||this.state.saving)return;this.reviewOnRead=true;this.update({ready:false});this.requestRead();};
-  cancel=()=>{if(this.state.saving)return;this.update({open:false,draft:{...(this.state.committed?.preferences??defaultPreferences)},baseRevision:this.state.committed?.revision??null,
+  cancel=()=>{if(this.state.saving)return;this.update({open:false,draft:structuredClone(this.state.committed?.preferences??defaultPreferences),baseRevision:this.state.committed?.revision??null,
     edited:false,needsReview:false,notice:""});this.requestRead();};
   canSave=()=>{const state=this.state;return state.committed!==null&&state.watching&&state.ready&&!state.reading&&!state.saving&&!state.needsReview
     &&state.baseRevision!==null&&BigInt(state.baseRevision)<18446744073709551615n&&state.baseRevision===state.committed.revision
     &&!samePreferences(state.draft,state.committed.preferences);};
   save=async()=>{
-    if(!this.canSave())return;const expectedRevision=this.state.baseRevision!,preferences={...this.state.draft},run=this.run,authorityEpoch=this.authorityEpoch;
+    if(!this.canSave())return;const expectedRevision=this.state.baseRevision!,preferences=structuredClone(this.state.draft),run=this.run,authorityEpoch=this.authorityEpoch;
     this.update({saving:true,notice:""});
     try{
-      const result=await this.client.saveAppPreferences({expectedRevision,preferences});
+      const result=normalizePreferencesView(await this.client.saveAppPreferences({expectedRevision,preferences}));
       if(!this.active||run!==this.run||authorityEpoch!==this.authorityEpoch)return;
-      if(!validPreferencesView(result)||BigInt(result.revision)!==BigInt(expectedRevision)+1n||!samePreferences(result.preferences,preferences))throw Error("invalid save response");
+      if(!result||BigInt(result.revision)!==BigInt(expectedRevision)+1n||!samePreferences(result.preferences,preferences))throw Error("invalid save response");
       this.accept(result);
-      if(this.state.committed?.revision===result.revision){this.update({draft:{...result.preferences},baseRevision:result.revision,edited:false,needsReview:false,notice:"Preferences saved."});}
+      if(this.state.committed?.revision===result.revision){this.update({draft:structuredClone(result.preferences),baseRevision:result.revision,edited:false,needsReview:false,notice:"Preferences saved."});}
       else this.update({needsReview:true,notice:"Preferences changed elsewhere. Reread latest before saving."});
     }catch(cause){
       if(this.active&&run===this.run&&authorityEpoch===this.authorityEpoch){const conflict=cause!==null&&typeof cause==="object"&&"code" in cause&&cause.code==="conflict";

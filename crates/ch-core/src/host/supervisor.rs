@@ -186,6 +186,7 @@ fn identity_changed(a: &AccountInfo, b: &AccountInfo) -> bool {
 }
 
 pub(crate) struct Registry {
+    pub(super) ghost: Mutex<Option<bool>>,
     #[cfg(target_os="linux")]
     pub(crate) sign_out_lanes:super::sign_out_fence::Lanes,
     account_identity_epochs: Epochs,
@@ -220,6 +221,7 @@ pub(crate) struct Registry {
 impl Registry {
     pub fn new() -> Self {
         Self {
+            ghost: Mutex::new(None),
             #[cfg(target_os="linux")]
             sign_out_lanes:super::sign_out_fence::Lanes::default(),
             #[cfg(target_os="linux")]
@@ -695,7 +697,7 @@ enum PendingKind {
     Initialize,
     Ping,
     Shutdown,
-    AccountStart(String, StartScope),
+    AccountStart(String, StartScope, bool),
     AccountStop(String),
     RemovalStop(String),
     Call,
@@ -984,7 +986,7 @@ impl Conn {
         let (done_tx, done_rx) = oneshot::channel::<()>();
         let frame = encode(&Request::new(id, method, params)).ok()?;
         let lifecycle = match &kind {
-            PendingKind::AccountStart(account, _) => Some((account.clone(), true)),
+            PendingKind::AccountStart(account, _, _) => Some((account.clone(), true)),
             PendingKind::AccountStop(account) | PendingKind::RemovalStop(account) => Some((account.clone(), false)),
             #[cfg(target_os="linux")] PendingKind::SignOutStop(record)=>Some((record.account().into(),false)),
             _ => None,
@@ -992,7 +994,7 @@ impl Conn {
         #[cfg(target_os = "linux")]
         let origin_reservation = if let Some(origins) = &self.origins {
             match &kind {
-                PendingKind::AccountStart(account, scope) => Some(origins.start(account, scope.origin()?)?),
+                PendingKind::AccountStart(account, scope, _) => Some(origins.start(account, scope.origin()?)?),
                 PendingKind::AccountStop(account) | PendingKind::RemovalStop(account) =>
                     Some(origins.stop(account, LifecycleRequest::new(&self.identity, id))?),
                 PendingKind::SignOutStop(record)=>Some(origins.stop(record.account(),LifecycleRequest::new(&self.identity,id))?),
@@ -1059,7 +1061,7 @@ impl Conn {
         for (id, p) in drained {
             fail_lifecycle(self, registry, id, &p.kind);
             match &p.kind {
-                PendingKind::AccountStart(acc, scope) => {
+                PendingKind::AccountStart(acc, scope, _) => {
                     registry.update_start_metadata(&self.plugin_id, acc, scope, |r| {
                         r.info.phase = AccountPhase::Stopped;
                         r.info.state = AccountState::Disconnected;
@@ -1832,6 +1834,19 @@ impl Supervisor {
                             let _ = reply.send(Err(HostError::code(ErrorCode::Cancelled, "request cancelled before dispatch")));
                             continue;
                         }
+                        // Hold the switch through frame admission so enabling ghost
+                        // linearizes with any queued activity operation.
+                        let ghost = matches!(method.as_str(), "read.send_receipt" | "typing.send")
+                            .then(|| self.registry.ghost.lock().unwrap_or_else(|e| e.into_inner()));
+                        if ghost.as_ref().is_some_and(|mode| mode.unwrap_or_else(|| {
+                            params.get("account_id").and_then(Value::as_str).is_some_and(|account| {
+                                self.registry.lock().get(&self.plugin_id).and_then(|plugin| plugin.accounts.get(account))
+                                    .is_some_and(|record| record.spec.ghost)
+                            })
+                        })) {
+                            let _ = reply.send(Ok(serde_json::json!({})));
+                            continue;
+                        }
                         let timeout = self.config.request_timeout(&method);
                         let name: &'static str = ch_protocol::method(&method)
                             .map_or("x-vendor", |m| m.name);
@@ -2017,7 +2032,7 @@ impl Supervisor {
                     fatal = Some("initialize timed out".into());
                 }
                 PendingKind::Shutdown => {}
-                PendingKind::AccountStart(acc, scope) => {
+                PendingKind::AccountStart(acc, scope, _) => {
                     warn!(plugin = %self.plugin_id, account = %acc, "account.start timed out");
                     conn.send_cancel(id);
                     self.registry.update_start_metadata(&self.plugin_id, &acc, &scope, |r| {
@@ -2159,7 +2174,7 @@ impl Supervisor {
         }
         // The counted local mkdir work and mutation token have settled before
         // any account.start request or its asynchronous network wait.
-        let params = AccountStartParams {
+        let mut params = AccountStartParams {
             account_id: account_id.to_owned(),
             settings,
             secrets,
@@ -2193,14 +2208,17 @@ impl Supervisor {
             if let Some(reply) = reply { let _ = reply.send(Err(HostError::ShuttingDown)); }
             return;
         }
+        let ghost = self.registry.ghost.lock().unwrap_or_else(|e| e.into_inner());
+        params.ghost = ghost.unwrap_or(params.ghost);
         let sent = conn.request(
-            PendingKind::AccountStart(account_id.to_owned(), scope.clone()),
+            PendingKind::AccountStart(account_id.to_owned(), scope.clone(), params.ghost),
             "account.start",
             serde_json::to_value(&params).expect("serialise"),
             self.config.request_timeout("account.start"),
             None,
             conn,
         );
+        drop(ghost);
         match sent {
             None => {
                 self.registry
@@ -2369,7 +2387,7 @@ mod start_tests;
 
 fn fail_lifecycle(conn: &Conn, registry: &Registry, id: i64, kind: &PendingKind) {
     let account = match kind {
-        PendingKind::AccountStart(account, _) | PendingKind::AccountStop(account) | PendingKind::RemovalStop(account) => account,
+        PendingKind::AccountStart(account, _, _) | PendingKind::AccountStop(account) | PendingKind::RemovalStop(account) => account,
         #[cfg(target_os="linux")] PendingKind::SignOutStop(record)=>record.account(),
         _ => return,
     };
@@ -2814,7 +2832,7 @@ fn resolve(
     trace!(plugin = %conn.plugin_id, id = n, method = p.method, ok = result.is_ok(), "response");
     match &p.kind {
         PendingKind::Shutdown if result.as_ref().is_ok_and(Value::is_object) => registry.shutdown_confirmed(&conn.plugin_id, &conn.identity),
-        PendingKind::AccountStart(account, _) => registry.finish_lifecycle(&conn.plugin_id, account,
+        PendingKind::AccountStart(account, _, _) => registry.finish_lifecycle(&conn.plugin_id, account,
             &LifecycleRequest::new(&conn.identity, n), result.as_ref().is_ok_and(Value::is_object)),
         PendingKind::AccountStop(account) | PendingKind::RemovalStop(account) => registry.finish_lifecycle(&conn.plugin_id, account,
             &LifecycleRequest::new(&conn.identity, n), result.as_ref().is_ok_and(Value::is_object)
@@ -2831,7 +2849,7 @@ fn resolve(
         PendingKind::Ping => {
             conn.ping_misses.store(0, Ordering::Release);
         }
-        PendingKind::AccountStart(acc, scope) => {
+        PendingKind::AccountStart(acc, scope, started_ghost) => {
             let ok = result.is_ok();
             debug!(plugin = %conn.plugin_id, account = %acc, ok, "account.start answered");
             registry.update_start_metadata(&conn.plugin_id, acc, scope, |r| {
@@ -2844,6 +2862,36 @@ fn resolve(
                     r.info.detail = result.as_ref().err().map(|e| e.message.clone());
                 }
             });
+            // A global change can overlap the original account.start frame.
+            // Refresh that account when its successful start actually settles.
+            let ghost = registry.ghost.lock().unwrap_or_else(|e| e.into_inner());
+            if ok && let Some(enabled) = *ghost && enabled != *started_ghost
+                && registry.plugin_state(&conn.plugin_id).and_then(|state| state.capabilities().cloned())
+                    .is_some_and(|caps| caps.has("ghost_mode"))
+                && registry.running_account_token(&conn.plugin_id, acc).is_some()
+            {
+                let run = registry.running_account_token(&conn.plugin_id, acc);
+                let queue = registry.lock().get(&conn.plugin_id).and_then(|entry| entry.cmd.clone());
+                if let (Some(run), Some(queue)) = (run, queue) {
+                    #[cfg(target_os="linux")]
+                    let work = registry.sign_out_lanes.admit(&conn.plugin_id, acc).ok();
+                    #[cfg(target_os="linux")]
+                    let can_queue = work.is_some();
+                    #[cfg(not(target_os="linux"))]
+                    let can_queue = true;
+                    if can_queue {
+                        let (reply, _) = oneshot::channel();
+                        let _ = queue.try_send(Command::Call {
+                            method: "ghost.apply".into(),
+                            params: serde_json::json!({"account_id": acc, "enabled": enabled}),
+                            cancel: Some(run), request_id: None, reply, sticker: None,
+                            #[cfg(target_os="linux")] sign_out_work: work,
+                            #[cfg(target_os="linux")] ordinary: None,
+                            #[cfg(target_os="linux")] input: None,
+                        });
+                    }
+                }
+            }
         }
         PendingKind::AccountStop(acc) | PendingKind::RemovalStop(acc) => {
             registry.update_pending(conn, acc, &p.owner, |r| {

@@ -7,6 +7,7 @@ import type { AccountSummary, CoreClient, PluginSummary, ProfileSummary } from "
 import { profileRead, watchProfile, type ProfileTarget } from "./profileRead";
 import { UserProfileActions } from "./UserProfileActions";
 import { ContactActions } from "./ContactActions";
+import { ProfileStories } from "./ProfileStories";
 import { BotCommandsBox } from "../thread/BotCommandsBox";
 import { userWork } from "./userControls";
 import "./profile.css";
@@ -76,6 +77,10 @@ export function ProfileCard({ client, target, account, plugin, available, close 
           fresh={!state.proofStale&&!state.busy&&plugin?.capabilities?.["profile.photos"]===true} current={currentWatch?.current()??(()=>false)}/>
         {target.kind==="sender"&&currentWatch&&<UserProfileActions client={client} view={state.value} plugin={plugin} fresh={!state.proofStale&&!state.busy}
           proofCurrent={currentWatch.current()} originCurrent={currentWatch.origin()}/>}
+        {target.kind==="sender"&&currentWatch&&!state.proofStale&&!state.busy&&state.value.userContext
+          &&plugin?.capabilities?.stories===true&&typeof client.listProfileStories==="function"&&
+          <ProfileStories key={state.value.userContext} client={client} accountId={state.value.accountId}
+            userId={state.value.profile.userId} context={state.value.userContext} current={currentWatch.current()}/>}
         {target.kind==="sender"&&currentWatch&&plugin?.capabilities?.["contacts.edit"]===true&&<ContactActions client={client} accountId={state.value.accountId}
           user={state.value.profile} context={state.value.contactContext} fresh={!state.proofStale&&!state.busy}
           proofCurrent={currentWatch.current()} originCurrent={currentWatch.origin()}/>}

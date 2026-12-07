@@ -194,7 +194,7 @@ async fn execute(core:&Arc<Core>, svc:&Service, job:&Job, cancel:CancellationTok
         return Ok(Value::Null);
     }
     let mut raw = raw;
-    let _ = group_invite_link::take_namespace(&mut raw);
+    group_invite_link::strip_namespace(&mut raw);
     let obs = serde_json::from_value::<ChatsGetResult>(raw).map_err(|_| Failure::Internal)?.conversation;
     if obs.id != target.thread.chat_id || obs.kind.as_str() != target.row.kind {return Err(Failure::Conflict);}
     let observed = Observation::capture(&obs, target);

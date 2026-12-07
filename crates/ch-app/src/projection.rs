@@ -90,12 +90,32 @@ pub(crate) fn chat(c: ConversationRow) -> Value {
 
 pub(crate) fn generation(value:&ch_db::HistoryGeneration)->String {format!("{}:{}",value.incarnation,value.generation)}
 
+pub(crate) fn callback_revision(button:&ch_protocol::dto::InlineButton)->Option<String> {
+    use sha2::{Digest,Sha256};
+    if button.kind.as_str()!="callback" || button.text.is_empty() || button.text.len()>256
+        || button.url.is_some() || !button.data.as_ref().is_some_and(|data|!data.is_empty()&&data.len()<=88) {
+        return None;
+    }
+    Some(format!("{:x}",Sha256::digest(serde_json::to_vec(button).ok()?)))
+}
+
+fn inline_buttons(message:&MessageRow)->Vec<Value> {
+    let Some(rows)=message.buttons.as_ref().filter(|rows|rows.len()<=16) else {return Vec::new();};
+    if message.is_deleted() || message.is_scheduled || rows.iter().any(|row|row.len()>8) {
+        return Vec::new();
+    }
+    rows.iter().enumerate().flat_map(|(row,buttons)|buttons.iter().enumerate().filter_map(move |(column,button)| {
+        Some(json!({"row":row,"column":column,"label":button.text,"revision":callback_revision(button)?}))
+    })).collect()
+}
+
 pub(crate) fn history(page: Page) -> Value {
     let history_generation=page.history_generation().map(generation);
     let items=page.items.into_iter().map(|i|match i{
         Item::Gap(g)=>json!({"kind":"gap","gapId":g.gap_id.to_string()}),
         Item::Message(m)=>{
             let media=m.media_kind();
+            let buttons=inline_buttons(&m);
             let attachment=attachment(&m);
             let poll=poll(&m);
             let reply=m.reply_to.as_ref().filter(|reply|ch_protocol::common::is_valid_id(&reply.message_id)
@@ -103,10 +123,12 @@ pub(crate) fn history(page: Page) -> Value {
                 .map(|reply|json!({"messageId":reply.message_id,"chatId":reply.chat_id}));
             let entities:Vec<_>=m.entities.unwrap_or_default().into_iter()
                 .filter(|e|e.offset<=JS_MAX && e.length<=JS_MAX).map(Span::from).collect();
-            json!({"kind":"message","message":{"rowKey":m.id.to_string(),"messageId":m.message_id,
+            let mut item=json!({"kind":"message","message":{"rowKey":m.id.to_string(),"messageId":m.message_id,
                 "topicId":m.topic_id,"direction":m.direction,"sentAt":m.sent_at.to_string(),
                 "senderName":m.sender_name.or(m.sender_title),"text":m.text,"entities":entities,
-                "mediaKind":media,"attachment":attachment,"poll":poll,"reactions":null,"replyTo":reply,"edited":m.edited,"deleted":m.deleted_at.is_some(),"delivery":m.delivery,"isPinned":m.is_pinned.unwrap_or(false)}})
+                "mediaKind":media,"attachment":attachment,"poll":poll,"reactions":null,"replyTo":reply,"edited":m.edited,"deleted":m.deleted_at.is_some(),"delivery":m.delivery,"isPinned":m.is_pinned.unwrap_or(false)}});
+            if !buttons.is_empty() {item["message"]["inlineButtons"]=json!(buttons);}
+            item
         }
     }).collect::<Vec<_>>();
     json!({"historyGeneration":history_generation,"items":items,"moreOlder":page.more_older,"moreNewer":page.more_newer,"target":page.target})

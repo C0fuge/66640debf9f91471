@@ -74,6 +74,9 @@ pub struct ConversationsSyncedEvent {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct MessagesUpsertEvent {
+    /// A live platform callback, never a snapshot, history page or action result.
+    #[serde(default)]
+    pub live: bool,
     pub account_id: AccountId,
     pub messages: Vec<Message>,
 }
@@ -94,6 +97,9 @@ pub struct MessageEditedEvent {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ReactionChangedEvent {
+    /// A live platform callback, never a snapshot, history page or action result.
+    #[serde(default)]
+    pub live: bool,
     pub account_id: AccountId,
     pub chat_id: Id,
     pub message_id: Id,
@@ -374,3 +380,19 @@ pub const EVENT_NAMES: &[&str] = &[
     "transfer.progress",
     "auth.step",
 ];
+
+
+#[cfg(test)]
+mod live_origin_tests {
+    use super::*;
+
+    #[test]
+    fn historical_event_payloads_default_to_non_live() {
+        let messages: MessagesUpsertEvent = serde_json::from_value(serde_json::json!({"account_id":"owner","messages":[]})).unwrap();
+        let reaction: ReactionChangedEvent = serde_json::from_value(serde_json::json!({"account_id":"owner","chat_id":"chat","message_id":"1","reactions":[]})).unwrap();
+        assert!(!messages.live);
+        assert!(!reaction.live);
+        let live: MessagesUpsertEvent = serde_json::from_value(serde_json::json!({"account_id":"owner","messages":[],"live":true})).unwrap();
+        assert!(live.live);
+    }
+}

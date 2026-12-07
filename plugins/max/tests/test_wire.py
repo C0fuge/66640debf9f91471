@@ -26,7 +26,19 @@ def test_auth_order_accounts_events_send_and_pagination(core_factory, tmp_path):
     core = core_factory()
     core.start()
     assert core.capabilities == {"auth.interactive": True, "delete": True, "delete.for_me": True,
-                                 "edit": True, "send.entities": {"types": []}, "profile": True, "contacts.info": True}
+                                 "edit": True, "send.entities": {"types": []}, "profile": True, "contacts.info": True,
+                                 "messages.get": True, "media.download": True, "avatars": True, "send.as_file": True,
+                                 "send.file": {"max_bytes": 2 * 1024**3, "source_release": "on_success"},
+                                 "read_receipts": True, "profile.edit": True, "profile.photos": True, "privacy": True,
+                                 "lookup.phone": True, "contacts.edit": True,
+                                 "chat.get": True, "chat.flags": True, "chat.mute": True, "folders": True, "folders.manage": True, "folders.edit": True,
+                                 "group.edit": True,
+                                 "group.permissions": {"keys": ["invite_users", "pin_messages", "change_info"]},
+                                 "group.create": {"kinds": ["group"]}, "group.join_by_link": True,
+                                 "group.invite_link": True, "chat.leave": True, "members": True,
+                                 "members.search": True, "forward": True, "pin": True, "unpin": True, "pins.list": True,
+                                 "reactions.set": {"max": 1}, "polls.vote": True, "polls.close": True,
+                                 "polls.create": {"quiz": False, "multiple": True, "anonymous": True, "max_options": 10}}
     core.event("status", state="auth_required")
     frames = [json.loads(line) for line in core.raw]
     start_reply = next(i for i, frame in enumerate(frames) if "result" in frame and frame["result"] == {})
@@ -36,7 +48,7 @@ def test_auth_order_accounts_events_send_and_pagination(core_factory, tmp_path):
     sign_in(core)
     core.event("contacts.upsert")
     core.event("conversations.upsert")
-    core.event("messages.upsert")
+    assert core.event("messages.upsert")["live"] is False
     assert core.error("auth.begin", {**A, "method": "phone_code"})["data"]["code"] == "INVALID_PARAMS"
     assert core.call("auth.cancel", {**A, "flow": "sign_in"}) == {}
     sent = core.call("messages.send", {**A, "chat_id": "10", "text": "**literal**", "entities": [], "client_id": "send-1"})
@@ -45,6 +57,7 @@ def test_auth_order_accounts_events_send_and_pagination(core_factory, tmp_path):
         "message_type": "USER", "has_attachments": False, "client_id": "send-1"}
     emitted = core.event("messages.upsert", lambda p: p["messages"][0]["id"] == sent["message"]["id"])
     assert emitted["messages"][0] == sent["message"]
+    assert emitted["live"] is False
     replay = core.call("messages.send", {**A, "chat_id": "10", "text": "**literal**", "client_id": "send-1"})
     assert replay == sent
     err = core.error("messages.send", {**A, "chat_id": "10", "text": "different", "client_id": "send-1"})
@@ -52,7 +65,7 @@ def test_auth_order_accounts_events_send_and_pagination(core_factory, tmp_path):
     for optional in ({"silent": False}, {"entities": [{"type": "bold", "offset": 0, "length": 1}]}, {"topic_id": "1"}, {"no_webpage": False}):
         assert core.error("messages.send", {**A, "chat_id": "10", "text": "x", **optional})["data"]["code"] == "NOT_SUPPORTED"
     core.call("messages.send", {**A, "chat_id": "10", "text": "live"})
-    core.event("messages.upsert", lambda p: p["messages"][0]["id"] == "200")
+    assert core.event("messages.upsert", lambda p: p["messages"][0]["id"] == "200")["live"] is True
     core.event("messages.deleted", chat_id="10")
     core.event("conversations.upsert", lambda p: p["conversations"][0].get("title") == "Updated")
     page = core.call("messages.fetch_recent", {**A, "chat_id": "10", "limit": 3})

@@ -19,7 +19,12 @@ async def get(client, p, *, hydrate=None):
     peer = await resolve_chat(client, p.chat_id)
     raw, item = await fetch(client, peer, p.chat_id, identifier(p.message_id, "message_id"))
     if item is not None and hydrate is not None:
-        item = message(await hydrate(client, peer, raw))
+        observed = await hydrate(client, peer, raw)
+        item = message(observed)
+        # A targeted full message with no reaction object has an empty set.
+        # A minimal/incomplete reaction object still projects as unavailable.
+        if item is not None and type(observed) is tl.Message and observed.reactions is None:
+            item.reactions = []
     return dto.OptionalMessageResult(message=item)
 
 

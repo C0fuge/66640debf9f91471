@@ -77,6 +77,10 @@ impl Target {
             Ok(Reply {node:Node{id:m.id,birth:m.created_at,remote:m.message_id},sent:m.sent_at,sender:m.sender_id,direction:m.direction,topic:m.topic_id})}).transpose()?;
         Ok(Self {chat:Node{id:c.id,birth:c.created_at,remote:c.chat_id},kind:c.kind.as_str().into(),topic:t.map(|t|Node{id:t.id,birth:t.created_at,remote:t.topic_id}),reply})
     }
+    /// Revalidate the original captured destination at an immediate send boundary.
+    pub fn check_destination(&self, conn: &Connection, account: &str) -> Result<()> {
+        self.check(conn, account, true)
+    }
     fn check(&self,conn:&Connection,account:&str,posting:bool)->Result<()> {
         let c=ch_db::get_conversation(conn,account,&self.chat.remote)?.ok_or_else(conflict)?;
         if c.id!=self.chat.id||c.created_at!=self.chat.birth||c.kind.as_str()!=self.kind||c.is_gone||(posting&&c.can_post==Some(false)) {return Err(conflict());}
@@ -222,13 +226,30 @@ async fn settle(core:&Core,row:&StickerSendRow,authority:&Arc<Authority>,phase:&
 }
 impl Ingest {
     pub(crate) fn apply_sticker_sent_in(&self,conn:&Connection,owner:&AccountStorageObservation,binding:&AccountStorageBinding,target:&Target,message:&Message)->crate::ingest::Result<Applied> {
-        let fail=||ch_db::Error::Invalid("original sticker destination changed".into());
+        self.apply_catalog_media_sent_in(conn, owner, binding, target, message, &MediaKind::Sticker, "local.sticker_sent")
+    }
+    pub(crate) fn apply_catalog_media_sent_in(&self,conn:&Connection,owner:&AccountStorageObservation,binding:&AccountStorageBinding,
+        target:&Target,message:&Message,kind:&MediaKind,event:&str)->crate::ingest::Result<Applied> {
+        if message.media.as_ref().is_none_or(|media| &media.kind != kind) {
+            return Err(ch_db::Error::Invalid("confirmed media kind changed".into()).into());
+        }
+        self.apply_confirmed_send_in(conn, owner, binding, target, message, event, |existing| {
+            existing.media.as_ref().is_some_and(|media| &media.kind == kind)
+        })
+    }
+    pub(crate) fn apply_confirmed_send_in(&self,conn:&Connection,owner:&AccountStorageObservation,binding:&AccountStorageBinding,
+        target:&Target,message:&Message,event:&str,same_content:impl FnOnce(&ch_db::MessageRow)->bool)->crate::ingest::Result<Applied> {
+        let fail=||ch_db::Error::Invalid("original send destination changed".into());
+        if message.chat_id != target.chat.remote || message.topic_id.as_deref() != target.topic.as_ref().map(|node| node.remote.as_str())
+            || message.direction != Direction::Out {
+            return Err(fail().into());
+        }
         if binding.is_revoked()||binding.observation()!=*owner{return Err(fail().into());}owner.check(conn).map_err(|_|fail())?;target.check(conn,&owner.owner().account_id,true).map_err(|_|fail())?;
-        let mut applied=Applied {account_id:owner.owner().account_id.clone(),event:"local.sticker_sent".into(),..Default::default()};
+        let mut applied=Applied {account_id:owner.owner().account_id.clone(),event:event.into(),..Default::default()};
         // Existing parent and topic are fenced before merge, so canonical native-ID merge cannot create a replacement destination.
         if let Some(existing)=ch_db::get_message(conn,target.chat.id,&message.id)? {
             if existing.direction!="out"||existing.topic_id!=message.topic_id||existing.sent_at!=message.sent_at.unix_millis()
-                ||existing.deleted_at.is_some()||existing.media.as_ref().is_none_or(|m|m.kind!=MediaKind::Sticker)
+                ||existing.deleted_at.is_some()||!same_content(&existing)
                 ||existing.sender_id.as_ref().zip(message.sender_id.as_ref()).is_some_and(|(a,b)|a!=b) {return Err(fail().into());}
             return Ok(applied);
         }

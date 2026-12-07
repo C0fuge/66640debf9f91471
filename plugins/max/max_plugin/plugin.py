@@ -7,11 +7,12 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from contact_hub_sdk import (Account, AuthRequired, InvalidParams, NotSupported, Plugin,
-                             PluginError, Unavailable, method)
+from contact_hub_sdk import (Account, AuthRequired, InvalidParams, NotFound, NotSupported, Plugin,
+                             PluginError, Unavailable, current_request, method)
 from contact_hub_sdk import types as T
 from contact_hub_sdk.wire import from_wire, to_wire
 
+from . import folders, groups, media, message_actions, profiles, uploads
 from .adapter import PyMaxAdapter
 from .settings import Settings
 from .state import PrivateState
@@ -83,6 +84,7 @@ class Runtime:
     fatal_event: asyncio.Event = field(default_factory=asyncio.Event)
     profile_reads: int = 0
     recent_tasks: set[asyncio.Task] = field(default_factory=set)
+    media_tasks: set[asyncio.Task] = field(default_factory=set)
 
 
 class MaxPlugin(Plugin):
@@ -91,7 +93,19 @@ class MaxPlugin(Plugin):
     # cannot be promised from timestamp-only library pages; those caps stay absent.
     capabilities: dict[str, Any] = {"auth.interactive": True, "delete": True, "delete.for_me": True,
                                     "edit": True, "send.entities": {"types": []},
-                                    "profile": True, "contacts.info": True}
+                                    "profile": True, "contacts.info": True, "messages.get": True,
+                                    "media.download": True, "avatars": True, "send.as_file": True,
+                                    "read_receipts": True, "profile.edit": True, "profile.photos": True, "privacy": True,
+                                    "lookup.phone": True, "contacts.edit": True,
+                                    "chat.get": True, "chat.flags": True, "chat.mute": True, "folders": True, "folders.manage": True, "folders.edit": True,
+                                    "group.edit": True, "group.permissions": {"keys": list(groups.PERMISSIONS)},
+                                    "group.create": {"kinds": ["group"]}, "group.join_by_link": True,
+                                    "group.invite_link": True, "chat.leave": True, "members": True,
+                                    "members.search": True, "forward": True, "pin": True, "unpin": True, "pins.list": True,
+                                    "reactions.set": {"max": 1}, "polls.vote": True, "polls.close": True,
+                                    "polls.create": {"quiz": False, "multiple": True, "anonymous": True,
+                                                     "max_options": message_actions.MAX_POLL_OPTIONS},
+                                    "send.file": {"max_bytes": uploads.MAX_UPLOAD_BYTES, "source_release": "on_success"}}
 
     def __init__(self, adapter_factory: Callable = PyMaxAdapter, *, retry_delay: float = 1):
         self.adapter_factory = adapter_factory
@@ -119,7 +133,7 @@ class MaxPlugin(Plugin):
         state.live = False
         state.events.clear()
         state.generation += 1
-        for task in tuple(state.recent_tasks):
+        for task in state.recent_tasks | state.media_tasks:
             task.cancel()
         adapter, state.adapter = state.adapter, None
         if adapter is not None:
@@ -157,11 +171,11 @@ class MaxPlugin(Plugin):
                 return
             state.events.append((kind, data))
             return
-        await self._deliver_event(account, kind, data)
+        await self._deliver_event(account, kind, data, live=True)
 
-    async def _deliver_event(self, account: Account, kind: str, data: Any) -> None:
+    async def _deliver_event(self, account: Account, kind: str, data: Any, *, live: bool = False) -> None:
         if kind == "message":
-            await account.messages_upsert([data])
+            await account.messages_upsert([data], live=live)
         elif kind == "conversation":
             await account.conversations_upsert([data])
         elif kind == "deleted":
@@ -371,6 +385,577 @@ class MaxPlugin(Plugin):
             raise InvalidParams("MAX user identifiers must be positive", field="user_id")
         return await self._profile_read(account, user)
 
+    def _operation_owner(self, account: Account, state: Runtime):
+        adapter, generation = state.adapter, state.generation
+        me = getattr(adapter, "me", None)
+        if type(me) is not int or not 0 < me < 2**63:
+            raise AuthRequired("MAX account identity is unavailable")
+
+        def current():
+            if (account.data.get("max") is not state or not account.running or account.state != "connected"
+                    or not state.ready or state.revoked or state.fatal is not None
+                    or state.adapter is not adapter or state.generation != generation
+                    or type(getattr(adapter, "me", None)) is not int or adapter.me != me):
+                raise Unavailable("MAX account changed during the operation")
+
+        current()
+        return adapter, current
+
+    async def _media_read(self, account: Account, operation, *, timeout=None):
+        state = self._ready(account)
+        adapter, current = self._operation_owner(account, state)
+        if len(state.media_tasks) >= 4:
+            raise Unavailable("Too many MAX media or message reads are active")
+        abandoned = False
+
+        def active():
+            if abandoned:
+                raise Unavailable("MAX read was abandoned")
+            current()
+
+        task = asyncio.create_task(operation(adapter, active), name="max:media-read")
+        state.media_tasks.add(task)
+
+        def finished(done):
+            state.media_tasks.discard(done)
+            if not done.cancelled():
+                done.exception()
+
+        task.add_done_callback(finished)
+        try:
+            async with asyncio.timeout(timeout or state.settings.request_timeout):
+                result = await asyncio.shield(task)
+            current()
+            return result
+        except Exception as exc:
+            raise failure(exc) from None
+        finally:
+            abandoned = True
+            if not task.done():
+                task.cancel()
+
+    @method("messages.get")
+    async def get_message(self, account: Account, params: T.ChatMessageParams) -> dict:
+        chat = numeric_id(params.chat_id, "chat_id")
+        mid = numeric_id(params.message_id, "message_id")
+
+        async def read(adapter, current):
+            current()
+            result = await adapter.get_message(chat, mid)
+            if result is not None and (result.id != params.message_id or result.chat_id != params.chat_id):
+                raise PluginError("MAX returned another message")
+            return {"message": result}
+
+        return await self._media_read(account, read)
+
+    @method("media.download")
+    async def download(self, account: Account, params: T.MediaDownloadParams):
+        chat = numeric_id(params.chat_id, "chat_id")
+        mid = numeric_id(params.message_id, "message_id")
+        if params.what not in {"full", "thumb"}:
+            raise InvalidParams(field="what")
+
+        async def transfer(adapter, current):
+            current()
+            source = await adapter.media_source(chat, mid, params.what)
+            current()
+
+            async def progress(done, total):
+                await account.progress(done, total, direction="download")
+
+            result = await media.download(account.cache_dir, source, current, progress)
+            current()
+            # The App attaches a full download to its original target after
+            # verifying the held cache file and message revision itself.
+            if params.what == "thumb":
+                await account.media_ready(params.chat_id, params.message_id, thumb_path=result.path)
+            return result
+
+        return await self._media_read(account, transfer, timeout=360)
+
+    @method("avatars.download")
+    async def avatar(self, account: Account, params: T.AvatarsDownloadParams) -> T.PathResult:
+        ident = numeric_id(params.id, "id")
+        if params.kind not in {"chat", "user"} or params.kind == "user" and ident <= 0:
+            raise InvalidParams("Invalid MAX avatar target", field="id")
+        if params.size not in {None, "small", "big"}:
+            raise InvalidParams(field="size")
+
+        async def transfer(adapter, current):
+            current()
+            source = await adapter.avatar_source(params.kind, ident, params.size)
+            current()
+            if source is None:
+                return T.PathResult()
+            result = await media.download(account.cache_dir, source, current)
+            current()
+            await account.avatar_ready(params.kind, params.id, result.path)
+            return T.PathResult(path=result.path)
+
+        return await self._media_read(account, transfer)
+
+    @method("profile.photos")
+    async def profile_photos(self, account: Account, params: T.ProfilePhotosParams):
+        user = numeric_id(params.user_id, "user_id")
+        if user <= 0 or params.limit not in {None, 1}:
+            raise InvalidParams("MAX profile photo reads return the newest photo for one user")
+
+        async def transfer(adapter, current):
+            current()
+            source = await adapter.profile_photo_source(user)
+            current()
+            if source is None:
+                return {"paths": []}
+            result = await media.download(account.cache_dir, source, current)
+            current()
+            return {"paths": [result.path]}
+
+        return await self._media_read(account, transfer)
+
+    async def _confirmed_mutation(self, account: Account, operation):
+        state = self._ready(account)
+        adapter, current = self._operation_owner(account, state)
+        started = False
+
+        def dispatch():
+            nonlocal started
+            current()
+            if started:
+                raise PluginError("MAX mutation cannot be dispatched twice")
+            started = True
+
+        async with state.mutation_lock:
+            current()
+            try:
+                result = await operation(adapter, dispatch)
+                current()
+                return result
+            except (Exception, asyncio.CancelledError) as exc:
+                if started:
+                    raise PluginError("MAX mutation outcome is unknown; automatic retry is unsafe", code="NETWORK",
+                                      outcome="unknown", retry_safe=False) from None
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
+                error = failure(exc)
+                if error.code in {"NETWORK", "TIMEOUT", "INTERNAL"}:
+                    raise Unavailable("MAX mutation preflight could not be verified") from None
+                raise error from None
+
+    @method("lookup.phone")
+    async def lookup_phone(self, account: Account, params: T.LookupPhoneParams):
+        if not re.fullmatch(r"\+?[1-9][0-9]{0,14}", params.phone):
+            raise InvalidParams("Enter an international phone number", field="phone")
+
+        async def read(adapter, current):
+            current()
+            try:
+                return {"contact": await adapter.lookup_phone(params.phone)}
+            except NotFound:
+                return {"contact": None}
+
+        return await self._media_read(account, read)
+
+    @method("contacts.set")
+    async def set_contact(self, account: Account, params: T.ContactsSetParams) -> dict:
+        ident = numeric_id(params.user_id, "user_id")
+        if ident <= 0:
+            raise InvalidParams(field="user_id")
+        if params.phone is not None:
+            raise NotSupported("MAX contact changes cannot replace a phone number")
+        names = {wire: value for wire, value in (("firstName", params.first_name), ("lastName", params.last_name))
+                 if value is not None}
+        if any(len(value.encode()) > 256 or "\0" in value for value in names.values()):
+            raise InvalidParams("Invalid MAX contact name")
+
+        async def change(adapter, dispatch):
+            await adapter.set_contact(ident, params.add, names, dispatch)
+            return {}
+
+        return await self._confirmed_mutation(account, change)
+
+    @method("profile.update")
+    async def update_profile(self, account: Account, params: T.ProfileUpdateParams):
+        if params.username is not None or params.photo_path is not None or params.remove_photo is not None:
+            raise NotSupported("This MAX profile operation supports names and bio")
+        fields = {}
+        for name, value, limit in (("firstName", params.first_name, 64), ("lastName", params.last_name, 64),
+                                   ("description", params.bio, 255)):
+            if value is not None:
+                if len(value.encode("utf-16-le")) > limit * 2 or "\0" in value or name == "firstName" and not value.strip():
+                    raise InvalidParams("Invalid MAX profile text")
+                fields[name] = value
+        if not fields:
+            raise InvalidParams("No MAX profile fields to update")
+
+        async def change(adapter, dispatch):
+            return {"profile": await adapter.update_profile(fields, dispatch)}
+
+        return await self._confirmed_mutation(account, change)
+
+    @method("privacy.get")
+    async def privacy_rules(self, account: Account, params: T.AccountParams):
+        async def read(adapter, current):
+            current()
+            return {"rules": await adapter.privacy_rules()}
+
+        return await self._media_read(account, read)
+
+    @method("privacy.set")
+    async def set_privacy(self, account: Account, params: T.PrivacySetParams):
+        if params.key not in profiles.PRIVACY:
+            raise NotSupported("MAX does not expose this privacy rule")
+
+        async def change(adapter, dispatch):
+            await adapter.set_privacy(params.key, params.value, dispatch)
+            return {}
+
+        return await self._confirmed_mutation(account, change)
+
+    @method("read.send_receipt")
+    async def read_receipt(self, account: Account, params: T.ReadSendReceiptParams):
+        chat = numeric_id(params.chat_id, "chat_id")
+        mid = numeric_id(params.max_message_id, "max_message_id")
+        if params.topic_id is not None:
+            raise NotSupported("MAX topic read receipts are unavailable")
+
+        async def change(adapter, dispatch):
+            unread = await adapter.send_read_receipt(chat, mid, dispatch)
+            if unread is not None:
+                await account.read_inbox(params.chat_id, params.max_message_id, unread_count=unread)
+            return {}
+
+        return await self._confirmed_mutation(account, change)
+
+    @method("chats.get")
+    async def get_chat(self, account: Account, params: T.ChatParams):
+        chat = numeric_id(params.chat_id, "chat_id")
+
+        async def read(adapter, current):
+            current()
+            result = await adapter.get_chat(chat)
+            if result.id != params.chat_id:
+                raise PluginError("MAX returned another conversation")
+            return {"conversation": result}
+
+        return await self._media_read(account, read)
+
+    async def _edit_group(self, account, chat_id, field, value):
+        chat = numeric_id(chat_id, "chat_id")
+
+        async def change(adapter, dispatch):
+            result = await adapter.edit_group(chat, field, value, dispatch)
+            await account.conversations_upsert([result])
+            return {}
+
+        return await self._confirmed_mutation(account, change)
+
+    @method("group.edit_title")
+    async def edit_group_title(self, account: Account, params: T.GroupEditTitleParams):
+        if not params.title.strip() or "\0" in params.title or len(params.title.encode("utf-16-le")) > 256:
+            raise InvalidParams("Invalid MAX group title", field="title")
+        return await self._edit_group(account, params.chat_id, "title", params.title)
+
+    @method("group.edit_about")
+    async def edit_group_about(self, account: Account, params: T.GroupEditAboutParams):
+        if "\0" in params.about or len(params.about.encode("utf-16-le")) > 510:
+            raise InvalidParams("Invalid MAX group description", field="about")
+        return await self._edit_group(account, params.chat_id, "about", params.about)
+
+    @method("group.set_permissions")
+    async def edit_group_permissions(self, account: Account, params: T.GroupSetPermissionsParams):
+        if (not params.permissions or params.permissions.keys() - groups.PERMISSIONS.keys()
+                or any(type(value) is not bool for value in params.permissions.values())):
+            raise InvalidParams("Invalid MAX group permissions", field="permissions")
+        return await self._edit_group(account, params.chat_id, "permissions", params.permissions)
+
+    @method("group.create")
+    async def create_group(self, account: Account, params: T.GroupCreateParams):
+        if params.kind not in {None, "group"} or params.about is not None:
+            raise NotSupported("MAX group creation accepts a title and selected members")
+        if not params.title.strip() or "\0" in params.title or len(params.title.encode("utf-16-le")) > 256:
+            raise InvalidParams("Invalid MAX group title", field="title")
+        users = [numeric_id(value, "user_ids") for value in params.user_ids]
+        if len(users) > 100 or any(value <= 0 for value in users) or len(set(users)) != len(users):
+            raise InvalidParams("Invalid MAX group members", field="user_ids")
+
+        async def change(adapter, dispatch):
+            convo = await adapter.create_group(params.title, users, dispatch)
+            await account.conversations_upsert([convo])
+            return {"chat_id": convo.id}
+
+        return await self._confirmed_mutation(account, change)
+
+    @method("group.join_by_link")
+    async def join_group(self, account: Account, params: T.GroupJoinByLinkParams):
+        ident = groups.join_link(params.link)
+
+        async def change(adapter, dispatch):
+            convo, pending = await adapter.join_group(ident, dispatch)
+            if not pending:
+                await account.conversations_upsert([convo])
+            return {"chat_id": convo.id, "pending": pending}
+
+        return await self._confirmed_mutation(account, change)
+
+    @method("group.invite_link")
+    async def group_invite(self, account: Account, params: T.GroupInviteLinkParams):
+        chat = numeric_id(params.chat_id, "chat_id")
+        ctx = current_request()
+        digest = ctx.raw_params.get("x-max-invite-proof") if ctx is not None else None
+        if params.revoke is True and (not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+            raise InvalidParams("MAX invite rotation requires the current link review", field="revoke")
+
+        async def action(adapter, dispatch):
+            return {"link": await adapter.group_invite(chat, params.revoke is True, dispatch, digest)}
+
+        return await self._confirmed_mutation(account, action)
+
+    @method("chats.leave")
+    async def leave_group(self, account: Account, params: T.ChatsLeaveParams):
+        chat = numeric_id(params.chat_id, "chat_id")
+        if params.delete is True or params.review is not None:
+            raise NotSupported("MAX supports ordinary leave for an active membership")
+
+        async def change(adapter, dispatch):
+            await adapter.leave_group(chat, dispatch)
+            return {}
+
+        return await self._confirmed_mutation(account, change)
+
+    @method("members.list")
+    async def list_members(self, account: Account, params: T.MembersListParams):
+        chat = numeric_id(params.chat_id, "chat_id")
+        filter = {None: "MEMBER", "all": "MEMBER", "admins": "ADMIN", "banned": "BLOCKED_MEMBER"}.get(params.filter)
+        if filter is None:
+            raise NotSupported("MAX member listing does not expose this filter")
+        if type(params.limit) is not int or not 1 <= params.limit <= 200:
+            raise InvalidParams(field="limit")
+        if params.query is not None and (not params.query.strip() or len(params.query.encode()) > 256):
+            raise InvalidParams(field="query")
+
+        async def read(adapter, current):
+            current()
+            rows, cursor = await adapter.member_page(chat, filter, params.limit, params.cursor, params.query)
+            return {"members": rows, "next_cursor": cursor}
+
+        return await self._media_read(account, read)
+
+    @method("reactions.available")
+    async def available_reactions(self, account: Account, params: T.ReactionsAvailableParams):
+        if params.chat_id is None:
+            raise InvalidParams("MAX reaction permissions need a target conversation", field="chat_id")
+        chat = numeric_id(params.chat_id, "chat_id")
+
+        async def read(adapter, current):
+            invoke, _, check = adapter._session()
+            current()
+            rows = await message_actions.reaction_policy(adapter, invoke, check, chat)
+            return T.ReactionsAvailableResult(reactions=[T.ReactionKey(emoji=name) for name in rows],
+                                              allow_custom=False, max_per_message=1)
+
+        return await self._media_read(account, read)
+
+    @method("reactions.set")
+    async def set_reaction(self, account: Account, params: T.ReactionsSetParams):
+        chat = numeric_id(params.chat_id, "chat_id")
+        mid = numeric_id(params.message_id, "message_id")
+        if len(params.reactions) > 1 or params.big is True:
+            raise NotSupported("MAX supports setting one standard emoji reaction")
+        selected = None
+        if params.reactions:
+            key = params.reactions[0]
+            if key.custom_emoji_id is not None or key.paid is not None or not message_actions.emoji(key.emoji):
+                raise InvalidParams("MAX requires a standard emoji reaction", field="reactions")
+            selected = key.emoji
+
+        async def change(adapter, dispatch):
+            return {"message": await message_actions.set_reaction(adapter, chat, mid, selected, dispatch)}
+
+        return await self._confirmed_mutation(account, change)
+
+    @method("messages.forward")
+    async def forward(self, account: Account, params: T.MessagesForwardParams):
+        source = numeric_id(params.from_chat_id, "from_chat_id")
+        target = numeric_id(params.to_chat_id, "to_chat_id")
+        if (len(params.message_ids) != 1 or params.topic_id is not None or params.drop_author is True
+                or params.drop_captions is True or params.silent is True or params.schedule_at is not None):
+            raise NotSupported("MAX supports forwarding one message with original attribution")
+        mid = numeric_id(params.message_ids[0], "message_ids")
+
+        async def change(adapter, dispatch):
+            result = await message_actions.forward(adapter, source, target, mid, dispatch)
+            await account.messages_upsert([result])
+            return {"messages": [result]}
+
+        return await self._confirmed_mutation(account, change)
+
+    async def _change_pin(self, account, chat_id, message_id, pin, silent=False, for_me=False):
+        chat = numeric_id(chat_id, "chat_id")
+        mid = numeric_id(message_id, "message_id") if message_id is not None else None
+
+        async def change(adapter, dispatch):
+            await message_actions.change_pin(adapter, chat, mid, pin, silent, for_me, dispatch)
+            return {}
+
+        return await self._confirmed_mutation(account, change)
+
+    @method("messages.pin")
+    async def pin(self, account: Account, params: T.MessagesPinParams):
+        return await self._change_pin(account, params.chat_id, params.message_id, True,
+                                      params.silent is True, params.for_me_only is True)
+
+    @method("messages.unpin")
+    async def unpin(self, account: Account, params: T.MessagesUnpinParams):
+        return await self._change_pin(account, params.chat_id, params.message_id, False)
+
+    @method("pins.list")
+    async def list_pins(self, account: Account, params: T.ChatTopicPagedParams):
+        chat = numeric_id(params.chat_id, "chat_id")
+        if params.topic_id is not None:
+            raise NotSupported("MAX topic pins are unavailable")
+        if type(params.limit) is not int or not 1 <= params.limit <= 200:
+            raise InvalidParams(field="limit")
+        scope = hashlib.sha256((account.id + "\0" + params.chat_id).encode()).hexdigest()[:32]
+        cursor = "max-pins-v1:" + scope
+        if params.cursor is not None:
+            if params.cursor != cursor:
+                raise InvalidParams("Invalid MAX pin cursor", field="cursor")
+            raise NotSupported("MAX does not confirm an exact continuation for this pin page")
+
+        async def read(adapter, current):
+            current()
+            rows, complete = await message_actions.list_pins(adapter, chat, params.limit)
+            return {"messages": rows, "next_cursor": None if complete else cursor}
+
+        return await self._media_read(account, read)
+
+    @method("polls.create")
+    async def create_poll(self, account: Account, params: T.PollsCreateParams):
+        chat = numeric_id(params.chat_id, "chat_id")
+        if (params.quiz is True or params.correct_option is not None or params.solution is not None
+                or params.solution_entities or params.close_after_seconds is not None or params.topic_id is not None
+                or params.silent is True or params.schedule_at is not None):
+            raise NotSupported("MAX creation supports ordinary polls without an automatic close")
+        limits = [(params.question, 512), *((choice, 256) for choice in params.options)]
+        if (not 2 <= len(params.options) <= message_actions.MAX_POLL_OPTIONS
+                or any(not text.strip() or len(text.encode()) > limit or "\0" in text for text, limit in limits)):
+            raise InvalidParams("Enter a question and two to ten poll options", field="options")
+        reply = numeric_id(params.reply_to.message_id, "reply_to.message_id") if params.reply_to is not None else None
+
+        async def change(adapter, dispatch):
+            result = await message_actions.create_poll(adapter, chat, params, reply, dispatch)
+            await account.messages_upsert([result])
+            return {"message": result}
+
+        return await self._confirmed_mutation(account, change)
+
+    @method("polls.vote")
+    async def vote_poll(self, account: Account, params: T.PollsVoteParams):
+        chat = numeric_id(params.chat_id, "chat_id")
+        mid = numeric_id(params.message_id, "message_id")
+        if (len(params.option_ids) > 128 or len(set(params.option_ids)) != len(params.option_ids)
+                or any(not re.fullmatch(r"(?:0|[1-9][0-9]{0,2})", ident) or int(ident) > 127 for ident in params.option_ids)):
+            raise InvalidParams("Invalid MAX poll options", field="option_ids")
+
+        async def change(adapter, dispatch):
+            return {"message": await message_actions.vote_poll(adapter, chat, mid, params.option_ids, dispatch)}
+
+        return await self._confirmed_mutation(account, change)
+
+    @method("polls.close")
+    async def close_poll(self, account: Account, params: T.ChatMessageParams):
+        chat = numeric_id(params.chat_id, "chat_id")
+        mid = numeric_id(params.message_id, "message_id")
+
+        async def change(adapter, dispatch):
+            return {"message": await message_actions.close_poll(adapter, chat, mid, dispatch)}
+
+        return await self._confirmed_mutation(account, change)
+
+    @method("chats.set_flags")
+    async def set_chat_flags(self, account: Account, params: T.ChatsSetFlagsParams):
+        chat = numeric_id(params.chat_id, "chat_id")
+        if params.pinned is not None or params.archived is not None or params.marked_unread is not None:
+            raise NotSupported("MAX chat settings currently support changing mute")
+        if type(params.muted) is not bool or not params.muted and params.mute_until is not None:
+            raise InvalidParams("Invalid MAX mute setting", field="muted")
+        if params.muted:
+            if params.mute_until is None:
+                raise InvalidParams("Choose an end time for the MAX mute", field="mute_until")
+            end = int(params.mute_until.timestamp() * 1000)
+            if not 0 < end <= 253402300799999 or getattr(params.mute_until, "microsecond", 0) % 1000:
+                raise InvalidParams("Invalid MAX mute end time", field="mute_until")
+        else:
+            end = 0
+
+        async def change(adapter, dispatch):
+            await adapter.set_chat_mute(chat, end, dispatch)
+            return {}
+
+        return await self._confirmed_mutation(account, change)
+
+    @method("folders.list")
+    async def folders_list(self, account: Account, params: T.AccountParams):
+        async def read(adapter, current):
+            current()
+            return {"folders": await folders.list_folders(adapter)}
+
+        return await self._media_read(account, read)
+
+    @staticmethod
+    def _folder_title(title):
+        if (not isinstance(title, str) or title != title.strip() or not title or "\0" in title
+                or len(title.encode("utf-16-le")) > 40):
+            raise InvalidParams("Enter a MAX folder title of at most 20 characters", field="title")
+        return title
+
+    @staticmethod
+    def _folder_ids(values):
+        if len(values) > 128:
+            raise InvalidParams("Select at most 128 MAX conversations")
+        found = [numeric_id(value, "chat_ids") for value in values]
+        if len(set(found)) != len(found):
+            raise InvalidParams("Select distinct MAX conversations")
+        return found
+
+    async def _change_folder(self, account, ident, **fields):
+        if ident is not None and not folders.manual_id(ident):
+            raise InvalidParams("Select a manual MAX folder", field="folder_id")
+
+        async def change(adapter, dispatch):
+            result = await folders.write(adapter, ident, dispatch, **fields)
+            if ident is None:
+                return {"folder": result}
+            return {}
+
+        return await self._confirmed_mutation(account, change)
+
+    @method("folders.create")
+    async def create_folder(self, account: Account, params: T.FoldersCreateParams):
+        if params.emoticon is not None or params.rules is not None:
+            raise NotSupported("MAX supports creating a manual folder here")
+        chats = self._folder_ids(params.chat_ids)
+        if not chats:
+            raise InvalidParams("Select at least one conversation", field="chat_ids")
+        return await self._change_folder(account, None, title=self._folder_title(params.title), add=chats)
+
+    @method("folders.rename")
+    async def rename_folder(self, account: Account, params: T.FoldersRenameParams):
+        if params.emoticon is not None:
+            raise NotSupported("MAX folder emoji changes are unavailable")
+        return await self._change_folder(account, params.folder_id, title=self._folder_title(params.title))
+
+    @method("folders.delete")
+    async def delete_folder(self, account: Account, params: T.FoldersDeleteParams):
+        return await self._change_folder(account, params.folder_id, delete=True)
+
+    @method("folders.set_chats")
+    async def edit_folder_chats(self, account: Account, params: T.FoldersSetChatsParams):
+        add, remove = self._folder_ids(params.add), self._folder_ids(params.remove)
+        if not add and not remove or set(add).intersection(remove):
+            raise InvalidParams("Select nonoverlapping MAX folder changes")
+        return await self._change_folder(account, params.folder_id, add=add, remove=remove)
+
     @method("messages.edit")
     async def edit(self, account: Account, params: T.MessagesEditParams) -> dict:
         state = self._ready(account)
@@ -506,6 +1091,48 @@ class MaxPlugin(Plugin):
         # A short/empty server page does not establish exhaustion in this API.
         # This token always fails explicitly, including after a plugin restart.
         return {"messages": rows, "next_cursor": cursor}
+
+    @method("messages.send_file")
+    async def send_file(self, account: Account, params: T.MessagesSendFileParams) -> dict:
+        state = self._ready(account)
+        adapter, current = self._operation_owner(account, state)
+        chat = numeric_id(params.chat_id, "chat_id")
+        if (params.topic_id is not None or params.entities or params.spoiler is not None
+                or params.silent is not None or params.schedule_at is not None or params.ttl_seconds is not None
+                or params.mime is not None or params.duration is not None or params.waveform is not None):
+            raise NotSupported("MAX attachment options are unavailable for this request")
+        if params.reply_to is not None and (params.reply_to.quote_text is not None or params.reply_to.quote_offset is not None):
+            raise NotSupported("MAX attachment replies do not support quotes")
+        reply = numeric_id(params.reply_to.message_id, "reply_to.message_id") if params.reply_to is not None else None
+        text = params.caption or ""
+
+        async def progress(done, total):
+            await account.progress(done, total, direction="upload")
+
+        async with state.send_lock:
+            current()
+            try:
+                # No chat mutation takes place while the original file is open.
+                with uploads.upload_source(params) as source:
+                    attachment = await adapter.upload(source, progress, current)
+                current()
+            except Exception as exc:
+                error = failure(exc)
+                if error.code in {"NETWORK", "TIMEOUT", "INTERNAL"}:
+                    raise Unavailable("MAX upload did not finish before message dispatch") from None
+                raise error from None
+            try:
+                result = await adapter.send_attachment(chat, text, reply, attachment)
+                current()
+                if (result.chat_id != params.chat_id or result.direction != "out" or result.text != text
+                        or result.media is None or params.reply_to is not None
+                        and not reply_confirmation(to_wire(result), params.chat_id, params.reply_to.message_id)):
+                    raise PluginError("MAX did not confirm the requested attachment message")
+                await account.messages_upsert([result])
+            except (Exception, asyncio.CancelledError):
+                raise PluginError("MAX attachment send outcome is unknown; automatic retry is unsafe",
+                                  code="NETWORK", outcome="unknown", retry_safe=False) from None
+        return {"message": result}
 
     @method("messages.send")
     async def send(self, account: Account, params: T.MessagesSendParams) -> dict:

@@ -18,10 +18,12 @@ use tokio_util::sync::CancellationToken;
     rename_all_fields = "camelCase"
 )]
 pub enum Invalidation {
+    AppLockChanged,
     StorageUnavailable,
     Reset,
     Inventory,
     Preferences,
+    GhostMode,
     PinnedOrderInvalidated {account_id:String},
     FolderRulesInvalidated {account_id:String},
     AccountSignOutInvalidated {account_id:String},
@@ -66,8 +68,10 @@ fn applied(steps: &Steps, plugin: &str, a: &Applied) {
             Change::AuthStep(s) if s.kind.as_str() != "done" => {
                 cache.insert(a.account_id.clone(), (plugin.into(), s.clone()));
             }
-            Change::AuthStep(_) => {
-                cache.remove(&a.account_id);
+            Change::AuthStep(s) => {
+                if cache.get(&a.account_id).is_some_and(|(_, current)| current.flow == s.flow) {
+                    cache.remove(&a.account_id);
+                }
             }
             Change::AccountStatus { state, .. }
                 if matches!(
@@ -101,6 +105,8 @@ pub(crate) async fn pump(
             _=stop.cancelled()=>break,
             _=media_tick.tick()=>{media.flush_progress();ingress.flush();},
             event=core.recv()=>match event {
+                #[cfg(target_os="linux")]
+                Ok(CoreChange::DesktopIncoming(_))=>{},
                 Ok(CoreChange::StorageUnavailable)=>{
                     ingress.close();media.close();reactions.close();
                     let _=tx.send(Invalidation::StorageUnavailable);

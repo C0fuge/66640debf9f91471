@@ -19,3 +19,9 @@
 .sticker-video-preview video { display: block; width: 100%; max-width: 360px; max-height: min(45vh,360px); margin: 10px auto; object-fit: contain; }
 .sticker-loop { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-bottom: 8px; }
 .sticker-loop input { width: 20px; height: 20px; }
+
+.media-catalog-search { margin: 12px 0; display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.media-catalog-search label { display: flex; flex: 1 1 160px; flex-direction: column; min-width: 0; gap: 4px; }
+.emoji-pack-items { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; padding: 0; }
+.emoji-pack-items button { min-width: 44px; min-height: 44px; font-size: 1.3rem; }
+.emoji-animation { max-width: 160px; aspect-ratio: 1; margin: 10px auto; }

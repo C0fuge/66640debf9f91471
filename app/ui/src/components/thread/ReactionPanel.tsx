@@ -1,3 +1,5 @@
+import {PaidReactionControls} from "./PaidReactionControls";
+import {ReactionEffect,type EffectTarget} from "./ReactionEffect";
 import { useLocale } from "../../i18n";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AccountSummary, CoreClient, Message, OrdinaryReactionKey, PluginSummary, ReactionItem, ThreadKey } from "../../core";
@@ -16,7 +18,7 @@ export function ReactionSummary({ client, thread, message, plugin, disabled, sel
   if (message.deleted || message.messageId.startsWith("local:") || ["sending", "failed"].includes(message.delivery ?? "")) return null;
   const cached = message.reactions;
   const cap = plugin?.capabilities;
-  if (!cached && !(cap?.["reactions.set"] || cap?.["reactions.who"])) return null;
+  if (!cached && !(cap?.["reactions.set"] || cap?.["reactions.who"] || cap?.["paid.react"] || cap?.["reactions.effects"])) return null;
   const shown = cached?.items.filter(isReactionItem).slice(0, 8) ?? [];
   return <div className="reaction-summary">
     {cached && <>
@@ -43,6 +45,7 @@ export function ReactionPanel({ selection, client, plugin, account, unavailable,
   const session = useMemo(() => reactionSession(client, selection.thread, selection.message.messageId,
     selection.message.reactions ?? null, () => live.current), [client, selection]);
   const mounted = useRef(true);
+  const [effect,setEffect]=useState<EffectTarget|null>(null);
   const [choices, setChoices] = useState<OrdinaryReactionKey[]>([]);
   const [literal, setLiteral] = useState("");
   const [notice, setNotice] = useState("Refresh explicitly to obtain a scoped view before replacing choices or loading reactors.");
@@ -93,6 +96,9 @@ export function ReactionPanel({ selection, client, plugin, account, unavailable,
     setChoices(current => current.some(value => reactionKeyId(value) === reactionKeyId(key))
       ? current.filter(value => reactionKeyId(value) !== reactionKeyId(key)) : [...current, key]);
   }
+  const extrasActive=permissions.refresh&&account?.accountId===selection.thread.accountId;
+  const hasExtra=(cap:string)=>extrasActive&&(plugin?.capabilities?.[cap]===true||typeof plugin?.capabilities?.[cap]==="object"&&plugin.capabilities[cap]!==null);
+  useEffect(()=>{setEffect(null);},[session.generation,unavailable]);
   const context = session.context, policy = context?.availability ?? null, snapshot = session.snapshot;
   const maximum = Math.min(16, permissions.declaredMax ?? 16, policy?.maxPerMessage === null || policy?.maxPerMessage === undefined
     ? 16 : Number(BigInt(policy.maxPerMessage) < 16n ? BigInt(policy.maxPerMessage) : 16n));
@@ -147,6 +153,16 @@ export function ReactionPanel({ selection, client, plugin, account, unavailable,
       {confirmation.removed.length ? <ul>{confirmation.removed.map(key => <li key={reactionKeyId(key)}><bdi>{reactionKeyLabel(key, id => t("Custom emoji {id}", { id }))}</bdi></li>)}</ul> : <p>{t("No current ordinary choices will be removed.")}</p>}
       <div className="message-action-buttons"><button type="button" onClick={() => setConfirmation(null)}>{t("Back to choices")}</button>
         <button type="button" disabled={!session.canSet || session.busy} onClick={() => void replace(confirmation)}>{t("Confirm replacement")}</button></div>
+    </section>}
+    {hasExtra("paid.react")&&client.getPaidReactionBalance&&client.refreshMessagePaidReaction&&client.sendMessagePaidReaction&&<PaidReactionControls key={JSON.stringify([selection.thread,selection.message.messageId])} client={client} thread={selection.thread} messageId={selection.message.messageId} available={!!extrasActive&&!unavailable}/>}
+    {hasExtra("reactions.effects")&&client.openMessageReactionEffect&&client.cachedMediaSource&&<section aria-label={t("Reaction effects")}>
+      <h3>{t("Reaction effects")}</h3>
+      <p>{t("Refresh reactions, then choose a reported reaction to open its Telegram effect.")}</p>
+      {[...filterKeys].filter(([,key])=>key.kind==="emoji").slice(0,32).map(([id,key])=><button type="button" key={id} disabled={!session.fresh||session.busy||!!confirmation||!!effect} onClick={()=>{
+        const proof=session.context;if(!session.fresh||!proof?.contextToken)return;
+        setEffect({thread:{...selection.thread},messageId:selection.message.messageId,sessionId:proof.sessionId,contextToken:proof.contextToken,key:structuredClone(key)});
+      }}>{t("View effect")} <bdi>{reactionKeyLabel(key)}</bdi></button>)}
+      {effect&&<ReactionEffect client={client} target={effect} available={!!extrasActive&&!unavailable&&session.fresh} close={()=>setEffect(null)}/>}
     </section>}
     <section className="reaction-reactors" aria-label={t("Reactor metadata")}>
       <h3>{t("Reactor metadata")}</h3>

@@ -1,6 +1,6 @@
 //! The [`HostHandle`] the services use.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, atomic::{AtomicBool, Ordering}};
 
 use ch_protocol::{CallDirection, ErrorObject, REQUIRED_METHODS};
 use serde::Serialize;
@@ -69,6 +69,8 @@ struct Inner {
     owned_sink: Option<Arc<dyn super::OwnedEventSink>>,
     config: Arc<HostConfig>,
     registry: Arc<Registry>,
+    ghost_transition: tokio::sync::Mutex<()>,
+    ghost_delivery_incomplete: AtomicBool,
     sink: Arc<dyn EventSink>,
     secrets: Arc<dyn SecretStore>,
 }
@@ -320,6 +322,8 @@ impl HostHandle {
             owned_sink: None,
             config: Arc::new(config),
             registry: Arc::new(Registry::new()),
+            ghost_transition: tokio::sync::Mutex::new(()),
+            ghost_delivery_incomplete: AtomicBool::new(false),
             sink,
             secrets,
         }));
@@ -423,6 +427,45 @@ impl HostHandle {
     /// The state of one plugin.
     pub fn plugin_state(&self, plugin_id: &str) -> Option<PluginState> {
         self.0.registry.plugin_state(plugin_id)
+    }
+
+    /// Global receipt and typing suppression in this running host.
+    pub fn ghost_mode(&self) -> bool {
+        self.0.registry.ghost.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_default()
+    }
+
+    /// Some running plugins could not acknowledge the most recent toggle.
+    pub fn ghost_delivery_incomplete(&self) -> bool {
+        self.0.ghost_delivery_incomplete.load(Ordering::Acquire)
+    }
+
+    /// Set the host veto immediately and update every eligible original running
+    /// account. Failures never remove the host-side suppression.
+    pub async fn set_ghost_mode(&self, enabled: bool) {
+        let _transition = self.0.ghost_transition.lock().await;
+        *self.0.registry.ghost.lock().unwrap_or_else(|e| e.into_inner()) = Some(enabled);
+        let mut outcomes = tokio::task::JoinSet::new();
+        for plugin in self.plugins() {
+            if !plugin.state.capabilities().is_some_and(|caps| caps.has("ghost_mode")) {
+                continue;
+            }
+            for account in plugin.accounts {
+                let Some(run) = self.running_account_token(&plugin.info.id, &account.account_id) else { continue; };
+                let host = self.clone();
+                let plugin = plugin.info.id.clone();
+                outcomes.spawn(async move {
+                    let params = serde_json::json!({"account_id":account.account_id,"enabled":enabled});
+                    host.call_raw(&plugin, "ghost.apply", params, Some(run)).await.is_ok_and(|value| {
+                        value.as_object().is_some_and(|object| object.is_empty())
+                    })
+                });
+            }
+        }
+        let mut incomplete = false;
+        while let Some(outcome) = outcomes.join_next().await {
+            incomplete |= !matches!(outcome, Ok(true));
+        }
+        self.0.ghost_delivery_incomplete.store(incomplete, Ordering::Release);
     }
 
     /// Every account the host knows, across plugins.

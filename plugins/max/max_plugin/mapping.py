@@ -5,6 +5,8 @@ from typing import Any
 from contact_hub_sdk import PluginError
 from contact_hub_sdk import types as T
 
+from . import media
+
 
 def timestamp(milliseconds: int) -> datetime:
     return datetime.fromtimestamp(milliseconds / 1000, UTC)
@@ -33,6 +35,8 @@ def conversation(chat: Any, me: int) -> T.Conversation:
 
 
 def message(raw: Any, me: int, chat_id: int | None = None) -> T.Message:
+    from . import message_actions
+
     if chat_id is not None and raw.chat_id is not None and raw.chat_id != chat_id:
         raise PluginError("MAX message conversation contradicts its parent conversation")
     chat = raw.chat_id if raw.chat_id is not None else chat_id
@@ -44,7 +48,17 @@ def message(raw: Any, me: int, chat_id: int | None = None) -> T.Message:
     link = raw.link
     reply = (T.ReplyRef(message_id=str(link.message.id), chat_id=str(link.chat_id))
              if link is not None and link.type == "REPLY" else None)
+    forward = (T.ForwardInfo(message_id=str(link.message.id), chat_id=str(link.chat_id),
+                             sender_id=str(link.message.sender) if link.message.sender is not None else None,
+                             at=timestamp(link.message.time))
+               if link is not None and link.type == "FORWARD" else None)
+    reactions = (message_actions.reaction_rows(raw.reaction_info.model_dump(by_alias=True, exclude_none=True))
+                 if raw.reaction_info is not None else None)
+    att = message_actions.poll_attachment(raw)
+    poll = message_actions.project_poll(att) if att is not None else None
+    pinned = bool(raw.options & 24) if type(raw.options) is int else None
     return T.Message(id=str(raw.id), chat_id=str(chat), sender_id=str(raw.sender),
                      direction="out" if raw.sender == me else "in", sent_at=timestamp(raw.time),
-                     text=raw.text, edited=raw.status == "EDITED", reply_to=reply,
+                     text=raw.text, edited=raw.status == "EDITED", reply_to=reply, forward_from=forward,
+                     media=media.project(raw), reactions=reactions, poll=poll, is_pinned=pinned,
                      ext={"max": {"has_attachments": bool(raw.attaches), "message_type": raw.type}})

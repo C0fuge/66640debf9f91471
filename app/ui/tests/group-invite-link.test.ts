@@ -39,6 +39,14 @@ test("required nullable view rejects partial, oversized, malformed and cached-lo
 });
 test("raw bounded URL syntax never normalizes, resolves or accepts alternate link routes",()=>{
   assert.equal(validInviteLink(link),true);assert.equal(validInviteLink(replacement),true);
+  const max="https://max.ru/join/SYNTHETIC_2";
+  assert.equal(validInviteLink(max,"max"),true);
+  assert.equal(validInviteLink(link,"max"),false);
+  assert.equal(validInviteLink(max,"telegram"),false);
+  assert.equal(validGroupInviteLink(view({link:max}),thread,"max"),true);
+  assert.equal(validGroupInviteLink(view({link:max}),thread,"telegram"),false);
+  for(const value of ["https://max.ru/SYNTHETIC","https://max.ru/join/SYNTHETIC#foo","https://max.ru.evil.invalid/join/SYNTHETIC"])
+    assert.equal(validInviteLink(value),false);
   for(const value of ["https://t.me/username","http://t.me/+fake","https://T.ME/+fake","https://t.me:443/+fake","https://user@t.me/+fake","https://t.me/+fake/","https://t.me/+fake?x=1","https://t.me/+fake#x","https://t.me/+f%61ke","https://t.me/+fäke","https://t.me/+fake\n","https://t.me/+fake\0","https://t.me\\+fake","tg://join?invite=fake","https://t.me.evil.invalid/+fake","https://t.me/+"+"x".repeat(2048),null,true])assert.equal(validInviteLink(value),false);
 });
 test("mount is pure; explicit reuse/rotate carry literal intent and consume one original revision with no implicit read",async()=>{

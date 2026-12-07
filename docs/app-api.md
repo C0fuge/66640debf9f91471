@@ -427,16 +427,53 @@ disables it. Otherwise nullable parent canPost is retained. Existing full-thread
 text/reply/file drafts stay independent; selecting real topics uses ordinary
 History/composer. Opening picker issues no receipt/typing/draft sync or icon IO.
 
-## Global appearance and language preferences
+## Forward a message within an account
+
+`reviewMessageForward({thread,selection,query})` binds an original History
+selection to a list of eligible cached chats owned by that account. Up to 100
+results are returned per search. `more` indicates that a narrower search can
+find additional matches. The returned context authorizes one choice from that
+list and expires after three minutes.
+
+`forwardMessage({thread,context,targetChatId})` forwards the single original
+message to the selected whole chat. The request keeps the platform defaults for
+sender attribution and captions. Forum destinations require a topic selector
+and are omitted here, along with gone, restricted and explicitly read-only
+chats. A successful response saves the confirmed outgoing message against the
+original destination. After an uncertain response, check the recipient chat
+before trying again.
+
+## Global appearance, language and notification preferences
 
 [ADR0031](adr/0031-global-appearance-and-locale.md) adds exactly two operations,
 bringing `CoreOperations` to45: `getAppPreferences({})` and
 `saveAppPreferences({expectedRevision,preferences})`. Both return
 `{revision,preferences}`. Revision is a canonical u64 decimal string, never a JS
-number. Preferences has exactly five required fields: `theme` (the exact palette ID),
+number. Preferences has six required fields: `theme` (the exact palette ID),
 `accent` (six-digit RGB), nullable `incomingBubble`, nullable `outgoingBubble`, and
-`locale` (`en` or `ru`). Colours normalize to lowercase `#rrggbb`. Unknown fields,
+`locale` (`en` or `ru`), plus `notifications` with `enabled`, `reactions`,
+`sound` (booleans) and `excludedAccounts` (at most 64 unique valid account IDs).
+New saves require the notification subdocument; old appearance-only clients must
+reread and retain it before saving. Colours normalize to lowercase `#rrggbb`. Unknown fields,
 missing nullable fields, invalid values and revision overflow fail.
+
+The optional `appearance` object controls the application's chat layout. It has
+seven required fields when present.
+
+| Field | Values | Default |
+| --- | --- | --- |
+| `avatarShape` | `classic`, `circle`, `rounded`, `square` | `classic` |
+| `bubbleRadius` | 0–28 integer pixels | `13` |
+| `messageTextSize` | 12–24 integer pixels | `14` |
+| `bubbleWidth` | 55–100 integer percent | `84` |
+| `animationDuration` | 0–400 integer milliseconds | `150` |
+| `compactChatList` | Boolean | `false` |
+| `chatBackground` | `plain`, `dots`, `grid` | `plain` |
+
+A save that omits `appearance` keeps the prior stored value. Older stored
+records use the visual defaults. The background patterns use theme canvas and
+foreground colours. Reduced motion disables UI animation regardless of the
+stored duration.
 
 [ADR0035](adr/0035-named-palettes-and-accent-presets.md) expands theme IDs to
 `dark`, `light`, `day`, `day_blue`, `sakura`, `sunrise`, `lavender`, `night`,
@@ -449,10 +486,12 @@ palettes. Selecting a palette preserves the current accent and explicit bubble
 overrides. Eight suggestions persist only their exact RGB; custom colours remain
 custom. Using the palette's own accent is a separate explicit preview action.
 
-The global settings key `app.preferences.v1` stores a versioned document below1KiB.
+The global settings key `app.preferences.v1` stores a versioned document below 8192 UTF-8 bytes.
 An absent row reads revision0/dark/#9dd6c4/null/null/en without writing. Strict v1
 documents accept only the two classic IDs and remain byte-for-byte unchanged on
-reads. Strict v2 documents accept the fixed palette IDs and `system`. Only an explicit successful CAS
+reads. Historical v1/v2 records without notifications read enabled messages, reactions
+and sound with no account exclusions; reads never rewrite those records.
+Strict v2 documents accept the fixed palette IDs and `system`. Only an explicit successful CAS
 save writes v2, even for a classic palette. Neither is a database migration.
 Duplicate/unknown/missing fields and invalid or future-version documents are
 preserved and fail both Read and Save; they never downgrade to defaults.
@@ -653,6 +692,24 @@ text/reply/caption/Ready/unknown send/outbox state. Preferences relabel/restyle
 without issuing work. English/Russian and reachable375x667 keyboard/pointer
 controls are required; no cross-platform thread merge or new media IO is implied.
 
+## Local conversation export
+
+`exportChat({thread,format})` exports the originally selected chat, or its
+selected topic when `thread.topicId` is set. `format` is `html` or `json`.
+The original native save dialog supplies the destination. The renderer never
+receives the destination or the exported bytes. Success returns
+`{status:"saved",messageCount}`; cancelling the chooser returns
+`{status:"cancelled",messageCount:null}`. A destination may only be created
+once, and a publication with uncertain durability reports an unknown outcome.
+
+Exports contain locally cached, confirmed ordinary messages in chronological
+order, plus sender, timestamp, topic and attachment kind when available.
+The export excludes deleted, suppressed, scheduled and unresolved local
+messages. It makes no platform requests and carries no attachment bytes,
+storage paths, profile data, or plugin extension payloads. HTML is a standalone
+escaped document. JSON includes explicit `localCache` coverage and version 1.
+The feature refuses exports larger than 32 MiB or 250,000 messages.
+
 ## Bounded cached media viewer (ADR0039)
 
 Two additive operations bring the candidate App surface to54. This feature still
@@ -741,6 +798,32 @@ contact initialization semantics. Actual object Empty plus final original-bound
 source check confirms the method, not refreshed details. Possible-write uncertainty
 is unknown and authority remains consumed until an explicit fresh observation;
 there is no cache patch, invented change event, automatic lookup or replay.
+
+## Account privacy, two-step verification and ghost mode
+
+`getAccountPrivacy({accountId})` returns `{accountId,rules}` with literal `key`,
+`label`, `value` and `choices` for each observable rule. `setAccountPrivacy`
+accepts `{accountId,key,value}`. Telegram returns rules representable by the
+scalar audience contract and checks the current rule again before changing it.
+Manage Telegram's custom exception lists in Telegram.
+
+`getAccountTwoFactor({accountId})` returns `{accountId,enabled,hint,hasRecoveryEmail,limit}`.
+`setAccountTwoFactor` accepts `{accountId,currentPassword,newPassword,hint,email}`.
+An absent or empty new password requests removal. A recovery email can require an
+`email_code` step under the `two_factor` flow. Submit it through `submitAuth`.
+The original request waits for the confirmation and the native password status.
+The app keeps the password, email and code in transient request state. For
+Telegram, `limit` can indicate Passport data (`passport`), an existing email
+challenge (`pendingEmail`) or an unavailable password algorithm (`algorithm`).
+These settings can be managed in Telegram. A write with an uncertain result
+requires a fresh read before another attempt.
+
+`getGhostMode({})` and `setGhostMode({enabled})` return `{enabled,limitedPlatforms,deliveryIncomplete}`.
+The toggle is stored separately from appearance preferences. The host checks it
+before it queues any outgoing receipt or typing frame and includes it in future
+account starts. Eligible running plugins receive `ghost.apply`. The platform
+list identifies accounts whose plugins lack full offline support. Telegram can
+still show you online briefly after sending. [Telegram FAQ](https://telegram.org/faq#q-who-can-see-me-online)
 
 ## Original-owned account sessions (ADR0041)
 
@@ -1160,7 +1243,7 @@ Once adopted, the existing idle/hard session lifetimes and Close/drain rules
 apply, with original scope and lifecycle still required. This is explicit Video
 playback only; it makes no claim of general animated/TGS support.
 
-## Saved Telegram GIFs
+## Telegram GIFs and emoji
 
 `listSavedGifs({accountId})` explicitly reads the saved GIF catalog for the
 connected Telegram account. It returns `{context,gifs}` with up to 100 supported
@@ -1172,7 +1255,37 @@ catalog. Choose `thumbnail` for a static preview up to 2 MiB or `clip` for MP4
 playback up to 16 MiB. Both modes return the existing cached media descriptor.
 The App holds the private cache file and uses the existing byte range and close
 operations. Catalog replacement or connection loss revokes the original scope,
-including an open viewer. These operations provide viewing only.
+including an open viewer. `listSavedGifs` creates a viewing context.
+
+`listThreadGifs({thread})` creates a saved GIF catalog for the observed
+destination. `searchGifs({accountId,query,cursor,thread})` explicitly queries
+Telegram's configured GIF provider, where `thread` is nullable for a viewing-only
+catalog. It returns `{context,gifs,nextCursor}`. Both IDs and cursors are opaque.
+Continue with the original query and destination. Each response replaces the
+previous page, and the same preview operation opens its issued rows.
+
+`sendGif({thread,context,gifId})` immediately sends an explicit selection to the
+destination observed by the catalog. It consumes the context and reports
+`{messageId}` after a matching Telegram acknowledgement is committed to history.
+An uncertain result carries `outcomeUnknown` and `retrySafe:false`. There is no
+automatic retry. Provider media that can be fetched through Telegram can be
+previewed when it passes the supported container limits.
+
+`listEmojiPacks({accountId})` returns the installed custom emoji packs as
+`{context,packs}`. Each pack has `{id,title,count}`.
+`openEmojiPack({accountId,context,packId})` returns `{context,pack,items}` for an
+issued pack, with `{id,emoji,format,premium}` items. `openEmojiMedia({accountId,source})`
+opens an issued pack item, an emoji appearing in the original visible message
+selection, or an explicitly requested standard animated emoji. The corresponding
+source kinds are `pack`, `message`, and `animated`. Media handles use the existing
+guarded cached media routes. Statically decodable images, bounded VP9 WebM and
+bounded shape-only TGS animations are supported. TGS is expanded to a private
+bounded JSON file and played locally with an expression-free canvas renderer.
+
+Sources: [Telegram GIFs](https://core.telegram.org/api/gifs),
+[inline queries](https://core.telegram.org/api/bots/inline),
+[custom emoji](https://core.telegram.org/api/custom-emoji), and
+[animated emoji](https://core.telegram.org/api/animated-emojis).
 
 ## Original scheduled queue
 

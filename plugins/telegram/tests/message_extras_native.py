@@ -25,6 +25,7 @@ class Native(Base):
         self.private_date = NOW + timedelta(seconds=100)
         self.translated = tl.messages.TranslateResult([tl.TextWithEntities("😀 <translated> & literal", [tl.MessageEntityBold(0, 2),
             tl.MessageEntityTextUrl(3, 12, "https://example.invalid/literal")])])
+        self.transcribed = tl.messages.TranscribedAudio(77, "Starting…", pending=True)
 
     async def __call__(self, request):
         request = codec(request)
@@ -49,6 +50,10 @@ class Native(Base):
             result = tl.OutboxReadDate(self.private_date)
         elif isinstance(request, functions.messages.TranslateTextRequest):
             result = copy.deepcopy(self.translated)
+        elif isinstance(request, functions.messages.TranscribeAudioRequest):
+            result = copy.deepcopy(self.transcribed)
+        elif isinstance(request, functions.messages.GetBotCallbackAnswerRequest):
+            result = tl.messages.BotCallbackAnswer(0, message="Accepted", url="https://example.invalid/result")
         else:
             raise AssertionError(type(request))
         result = codec(result)

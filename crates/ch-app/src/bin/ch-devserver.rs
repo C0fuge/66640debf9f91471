@@ -177,7 +177,7 @@ async fn serve(
     if !serde_json::from_str::<Auth>(&msg).is_ok_and(|auth| verify(&auth.token, &token)) {
         return Ok(());
     }
-    let events = app.subscribe();
+    let events = app.subscribe_renderer();
     ws.send(Message::text(r#"{"ready":true}"#)).await?;
     let admission=app.clone();
     dispatch_frames_admitted(ws, events, operations, move|raw,previous|admission.admit_transport_frame_reused(raw,previous),move |request, caller, admission| {

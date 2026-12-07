@@ -1500,6 +1500,7 @@ class ConversationsSyncedEvent:
 class MessagesUpsertEvent:
     """messages.upsert (events.json)."""
 
+    live: bool = False
     account_id: str
     messages: list[Message]
 
@@ -1525,6 +1526,7 @@ class MessageEditedEvent:
 class ReactionChangedEvent:
     """reaction.changed (events.json)."""
 
+    live: bool = False
     account_id: str
     chat_id: str
     message_id: str
@@ -2300,6 +2302,15 @@ class ProfilePhotosResult:
     """profile.photos.result (methods/contacts.json)."""
 
     paths: list[str]
+
+
+@dataclass(kw_only=True, slots=True)
+class StoriesListParams:
+    """stories.list.params (methods/contacts.json)."""
+
+    account_id: str
+    user_id: str
+    story_id: str | None = None
 
 
 @dataclass(kw_only=True, slots=True)
@@ -3912,7 +3923,6 @@ BlockedSetResult = Empty
 ProfileGetParams = AccountParams
 ProfileGetResult = ProfileResult
 ProfileUpdateResult = ProfileResult
-StoriesListParams = UserParams
 PrivacyGetParams = AccountParams
 PrivacySetResult = Empty
 TwoFactorGetParams = AccountParams

@@ -92,7 +92,7 @@ async fn old_start_success_error_process_end_and_timeout_cannot_adopt_newer_reco
         assert!(registry.set_start("fixture", "owner", AccountSpec::default(), &old));
         registry.update_start("fixture", "owner", &old, true, |record| { record.info.phase = AccountPhase::Starting; });
         let (conn, mut frames) = connection(&registry);
-        let (id, result) = conn.request(PendingKind::AccountStart("owner".into(), old.clone()), "account.start",
+        let (id, result) = conn.request(PendingKind::AccountStart("owner".into(), old.clone(), false), "account.start",
             serde_json::json!({}), Duration::from_secs(1), None, &conn).unwrap();
         assert!(matches!(frames.try_recv(), Ok(Out::TrackedFrame(_,_))));
         let fresh = core.host().capture_start("fixture", "owner").await.unwrap();
@@ -115,7 +115,7 @@ async fn old_start_success_error_process_end_and_timeout_cannot_adopt_newer_reco
         assert!(matches!(core.accounts().remove("owner").await, Err(crate::runtime::RuntimeError::SourceInUse)));
         assert_eq!(core.accounts().get("owner").await.unwrap().unwrap().created_at, owner.owner().created_at);
         assert!(!old.live());
-        let (id, result) = conn.request(PendingKind::AccountStart("owner".into(), old.clone()), "account.start",
+        let (id, result) = conn.request(PendingKind::AccountStart("owner".into(), old.clone(), false), "account.start",
             serde_json::json!({}), Duration::from_secs(1), None, &conn).unwrap();
         // Fault-inject missing local metadata AFTER the real synthetic frame
         // was queued. The stale callback must not manufacture a replacement.
@@ -135,7 +135,7 @@ async fn known_active() -> (tempfile::TempDir, Core, Arc<Registry>, Arc<Conn>, m
     let scope = core.host().capture_start("fixture", "owner").await.unwrap();
     assert!(registry.set_start("fixture", "owner", AccountSpec::default(), &scope));
     let (conn, mut frames) = connection(&registry);
-    let (id, reply) = conn.request(PendingKind::AccountStart("owner".into(), scope), "account.start",
+    let (id, reply) = conn.request(PendingKind::AccountStart("owner".into(), scope, false), "account.start",
         serde_json::json!({}), Duration::from_secs(1), None, &conn).unwrap();
     assert!(matches!(frames.try_recv(), Ok(Out::TrackedFrame(_,_))));
     resolve(&conn, &registry, RequestId::Number(id), Ok(serde_json::json!({})));
@@ -156,7 +156,7 @@ async fn actual_external_frame_rejects_stale_catalog_and_original_native_run() {
         record.info.wanted=true;record.info.phase=AccountPhase::Starting;
     }).is_some());
     let (conn,mut frames)=connection(&registry);
-    let (id,reply)=conn.request(PendingKind::AccountStart("owner".into(),scope),"account.start",
+    let (id,reply)=conn.request(PendingKind::AccountStart("owner".into(), scope, false),"account.start",
         serde_json::json!({}),Duration::from_secs(1),None,&conn).unwrap();
     assert!(matches!(frames.try_recv(),Ok(Out::TrackedFrame(_,_))));
     resolve(&conn,&registry,RequestId::Number(id),Ok(serde_json::json!({})));
@@ -209,7 +209,7 @@ async fn native_stop_queue_and_response_channel_loss_never_become_confirmation()
         let newer = core.host().capture_start("fixture", "owner").await.unwrap();
         assert!(registry.set_start("fixture", "owner", AccountSpec::default(), &newer));
         let (next, _frames) = connection(&registry);
-        let (id, reply) = next.request(PendingKind::AccountStart("owner".into(), newer), "account.start",
+        let (id, reply) = next.request(PendingKind::AccountStart("owner".into(), newer, false), "account.start",
             serde_json::json!({}), Duration::from_secs(1), None, &next).unwrap();
         resolve(&next, &registry, RequestId::Number(id), Ok(serde_json::json!({})));
         reply.await.unwrap().unwrap();
@@ -272,7 +272,7 @@ async fn original_status_and_queued_delivery_survive_stop_only_as_the_old_logica
     let original = scope.origin().unwrap().clone();
     assert!(registry.set_start("fixture", "owner", AccountSpec::default(), &scope));
     let (conn, mut frames) = owned_connection(&registry);
-    let (id, response) = conn.request(PendingKind::AccountStart("owner".into(), scope), "account.start",
+    let (id, response) = conn.request(PendingKind::AccountStart("owner".into(), scope, false), "account.start",
         serde_json::json!({}), Duration::from_secs(1), None, &conn).unwrap();
     assert!(matches!(frames.try_recv(), Ok(Out::TrackedFrame(_,_))));
     resolve(&conn, &registry, RequestId::Number(id), Ok(serde_json::json!({})));
@@ -316,7 +316,7 @@ async fn original_status_and_queued_delivery_survive_stop_only_as_the_old_logica
     let new_origin = new_scope.origin().unwrap().clone();
     assert!(!new_origin.same(&original));
     assert!(registry.set_start("fixture", "owner", AccountSpec::default(), &new_scope));
-    let (start, response) = conn.request(PendingKind::AccountStart("owner".into(), new_scope), "account.start",
+    let (start, response) = conn.request(PendingKind::AccountStart("owner".into(), new_scope, false), "account.start",
         serde_json::json!({}), Duration::from_secs(1), None, &conn).unwrap();
     resolve(&conn, &registry, RequestId::Number(start), Ok(serde_json::json!({})));
     tokio::time::timeout(Duration::from_secs(5), response).await.unwrap().unwrap().unwrap();
@@ -339,7 +339,7 @@ async fn unknown_account_native_stop_ends_the_same_connection_origin_interval() 
     let scope = core.host().capture_start("fixture", "owner").await.unwrap();
     assert!(registry.set_start("fixture", "owner", AccountSpec::default(), &scope));
     let (conn, _frames) = owned_connection(&registry);
-    let (start, response) = conn.request(PendingKind::AccountStart("owner".into(), scope.clone()), "account.start",
+    let (start, response) = conn.request(PendingKind::AccountStart("owner".into(), scope.clone(), false), "account.start",
         serde_json::json!({}), Duration::from_secs(1), None, &conn).unwrap();
     resolve(&conn, &registry, RequestId::Number(start), Ok(serde_json::json!({})));
     tokio::time::timeout(Duration::from_secs(5), response).await.unwrap().unwrap().unwrap();
@@ -350,7 +350,7 @@ async fn unknown_account_native_stop_ends_the_same_connection_origin_interval() 
     assert!(conn.origins.as_ref().unwrap().freeze("owner").is_none());
     let next = scope.replay();
     assert!(registry.set_start("fixture", "owner", AccountSpec::default(), &next));
-    let (start, response) = conn.request(PendingKind::AccountStart("owner".into(), next), "account.start",
+    let (start, response) = conn.request(PendingKind::AccountStart("owner".into(), next, false), "account.start",
         serde_json::json!({}), Duration::from_secs(1), None, &conn).unwrap();
     resolve(&conn, &registry, RequestId::Number(start), Ok(serde_json::json!({})));
     tokio::time::timeout(Duration::from_secs(5), response).await.unwrap().unwrap().unwrap();
@@ -387,7 +387,7 @@ async fn bound_status_without_this_connections_start_origin_cannot_adopt_another
     let scope = core.host().capture_start("fixture", "owner").await.unwrap();
     assert!(registry.set_start("fixture", "owner", AccountSpec::default(), &scope));
     let (started, _frames) = owned_connection(&registry);
-    let (id, response) = started.request(PendingKind::AccountStart("owner".into(), scope), "account.start",
+    let (id, response) = started.request(PendingKind::AccountStart("owner".into(), scope, false), "account.start",
         serde_json::json!({}), Duration::from_secs(1), None, &started).unwrap();
     resolve(&started, &registry, RequestId::Number(id), Ok(serde_json::json!({})));
     tokio::time::timeout(Duration::from_secs(5), response).await.unwrap().unwrap().unwrap();

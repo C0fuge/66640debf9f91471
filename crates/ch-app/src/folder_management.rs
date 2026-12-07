@@ -83,7 +83,7 @@ impl Mutation {
         };
         if let Self::Create {title:new,choices}=self {if !title(new)||choices.is_empty() {return Err(Failure::Invalid);}return Ok(json!({"account_id":account,"title":new,"chat_ids":resolve(choices)?}));}
         let folder=match self {Self::Rename {folder,..}|Self::Delete {folder}|Self::Set {folder,..}=>folder,_=>unreachable!()};
-        let target=proof.definitions.iter().find(|f|&f.id==folder&&manual(f)).ok_or(Failure::Conflict)?;
+        let target=proof.definitions.iter().find(|f|&f.id==folder&&manual(f,&proof.original.flight.plugin)).ok_or(Failure::Conflict)?;
         match self {
             Self::Rename {title:new,..}=>{
                 if !title(new) {return Err(Failure::Invalid);}
@@ -103,8 +103,14 @@ impl Mutation {
         }
     }
 }
-fn manual(f:&Folder)->bool {folder_id(&f.id)&&f.kind==FolderKind::Custom&&f.matching==FolderMatching::Telegram&&f.is_shared==Some(false)
-    &&f.chat_ids.is_some()&&f.rules.as_ref().is_none_or(|r|r.include_kinds.as_ref().is_none_or(Vec::is_empty)&&!r.exclude_muted&&!r.exclude_read&&!r.exclude_archived)}
+fn manual(f:&Folder,plugin:&str)->bool {
+    let source=if plugin=="max" {
+        f.matching==FolderMatching::Generic && is_valid_id(&f.id)
+            && f.ext.as_ref().and_then(|ext|ext.get("max")).and_then(|max|max.get("manual")).and_then(Value::as_bool)==Some(true)
+    }else{folder_id(&f.id)&&f.matching==FolderMatching::Telegram};
+    source&&f.kind==FolderKind::Custom&&f.is_shared==Some(false)
+        &&f.chat_ids.is_some()&&f.rules.as_ref().is_none_or(|r|r.include_kinds.as_ref().is_none_or(Vec::is_empty)&&!r.exclude_muted&&!r.exclude_read&&!r.exclude_archived)
+}
 // Complete fresh explicit roster; excluded-only rows have identity but no removal authority.
 fn roster(f:&Folder)->Result<Vec<(String,bool,bool)>> {
     let explicit=f.chat_ids.as_ref().ok_or(Failure::Unsupported)?;let rules=f.rules.as_ref();
@@ -204,7 +210,7 @@ impl Service {
                     ch_core::ingest::validate_folder_definitions(std::slice::from_ref(&observed.folder)).map_err(|_|Failure::OutcomeUnknown)?;
                     let requested=choices.iter().map(|id|proof.choices[id].chat_id.clone()).collect::<BTreeSet<_>>();
                     let roster=roster(&observed.folder).map_err(|_|Failure::OutcomeUnknown)?;
-                    if !manual(&observed.folder)||observed.folder.title!=*new||proof.definitions.iter().any(|f|f.id==observed.folder.id)
+                    if !manual(&observed.folder,&original.flight.plugin)||observed.folder.title!=*new||proof.definitions.iter().any(|f|f.id==observed.folder.id)
                         ||roster.iter().any(|(_,pin,excluded)|*pin||*excluded)||roster.into_iter().map(|(id,_,_)|id).collect::<BTreeSet<_>>()!=requested {return Err(Failure::OutcomeUnknown);}
                 }else{let _:Empty=serde_json::from_value(raw).map_err(|_|Failure::OutcomeUnknown)?;}
                 job.check(self,original,true).map_err(|_|Failure::OutcomeUnknown)?;Ok(Value::Null)
@@ -216,7 +222,7 @@ fn project(db:&Db,original:Original,definitions:Vec<Folder>,query:&str,deadline:
     if definitions.len()>128 {return Err(Failure::Unsupported);}
     let account=&original.flight.account;let manage=original.flight.caps.has("folders.manage");let edit=original.flight.caps.has("folders.edit");
     let mut members=BTreeMap::new();let mut folders=Vec::new();let mut total=0usize;
-    for f in definitions.iter().filter(|f|manual(f)) {
+    for f in definitions.iter().filter(|f|manual(f,&original.flight.plugin)) {
         let refs=roster(f)?;total+=refs.len();if total>16384 {return Err(Failure::Unsupported);}
         let mut mapping=BTreeMap::new();let mut rows=Vec::new();
         for (chat,pinned,excluded) in refs {let id=opaque()?;let title=ch_db::get_conversation(db.conn(),account,&chat)?.filter(|r|!r.is_gone).and_then(|r|r.title);

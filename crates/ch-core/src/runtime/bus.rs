@@ -38,6 +38,32 @@ pub enum AccountChange {
     },
 }
 
+/// A committed live plugin change bound to its original logical owner.
+/// The observation only revokes eligibility; it grants no I/O or lifecycle authority.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone)]
+pub struct DesktopIncoming {
+    owner: super::LogicalOwnerObservation,
+    applied: Arc<Applied>,
+    observed_at: std::time::Instant,
+}
+
+#[cfg(target_os = "linux")]
+impl DesktopIncoming {
+    pub(super) fn new(owner: super::LogicalOwnerObservation, applied: Arc<Applied>, observed_at: std::time::Instant) -> Self {
+        Self { owner, applied, observed_at }
+    }
+
+    /// The persisted change that prompted notification consideration.
+    pub fn applied(&self) -> &Applied { &self.applied }
+    /// The plugin bound to the original owner.
+    pub fn plugin_id(&self) -> &str { self.owner.plugin_id() }
+    /// Arrival at the original owned ingest entry point, before queueing.
+    pub fn observed_at(&self) -> std::time::Instant { self.observed_at }
+    /// A negative revocation gate. True does not authorize network or file access.
+    pub fn is_current(&self) -> bool { !self.owner.is_revoked() }
+}
+
 /// Something changed in the core. Published after the change is persisted, so a subscriber
 /// that reads the database sees it. Explicit control failures below are not
 /// claims that any data or resource settlement was persisted.
@@ -46,6 +72,9 @@ pub enum AccountChange {
 // Same trade-off as `StateChange` itself: matching on the variant beats boxing it.
 #[allow(clippy::large_enum_variant)]
 pub enum CoreChange {
+    /// A live change from an original owner, for desktop notification consideration.
+    #[cfg(target_os = "linux")]
+    DesktopIncoming(DesktopIncoming),
     /// A possibly pending durable file window could not be safely persisted.
     /// Control signal only: no reader/Source/physical closure is certified.
     StorageUnavailable,

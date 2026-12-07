@@ -7,7 +7,9 @@ import { notifyLocalHistory } from "./thread/historySignal";
 import { useAccountReads } from "./thread/useAccountReads";
 import { uploadNotice } from "./composer/fileIngress";
 import { FileComposer } from "./composer/FileComposer";
+import { SavedGifsPanel, savedGifsAvailable } from "./accounts/SavedGifsPanel";
 import { StickerComposer } from "./composer/StickerComposer";
+import { PollComposer } from "./composer/PollComposer";
 import "./composer.css";
 
 const stateLabel: Record<OutboxItem["state"], string> = {
@@ -21,6 +23,7 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
   const draft = useSyncExternalStore(entry.subscribe, entry.snapshot);
   const [items, setItems] = useState<OutboxItem[]>([]);
   const [open, setOpen] = useState(false);
+  const [gifsOpen, setGifsOpen] = useState(false);
   const [confirmItem, setConfirmItem] = useState<string | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const outbox = useAccountReads(client, thread.accountId, async active => {
@@ -54,6 +57,9 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
   const recover = () => checkAcceptance(entry, client, thread);
 
   const restricted = chat.canPost === false;
+  const hasGifSend = account && plugin && plugin.capabilities?.["gifs.send"] === true
+    && typeof client.listThreadGifs === "function" && typeof client.sendGif === "function";
+  const canSendGif = !!(hasGifSend && !restricted && savedGifsAvailable(account, plugin));
   const outboxLocked = outbox.busy || !!outbox.error || draft.outboxPhase !== null;
   const canSend = !restricted && draft.outboxPhase !== "reconcile" && outbox.subscribed && !draft.pending && !!draft.text.trim();
   function send(duplicateConfirmed = false) {
@@ -76,6 +82,11 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
   return <section className="thread-composer" aria-label={t("Message composer")}>
     <div className="composer-auxiliary" role="region" tabIndex={0} aria-label={t("Composer details")}>
     <StickerComposer client={client} chat={chat} account={account} plugin={plugin} reply={draft.reply}/>
+    <PollComposer client={client} chat={chat} account={account} plugin={plugin}/>
+    {hasGifSend && <button type="button" className="composer-disclosure" disabled={!canSendGif} onClick={() => setGifsOpen(true)}>{t("GIFs")}</button>}
+    {gifsOpen && account && plugin && <SavedGifsPanel client={client} account={account} available={canSendGif}
+      close={() => setGifsOpen(false)} searchEnabled={plugin.capabilities?.["gifs.search"] === true}
+      target={{thread, title:chat.title || t("Conversation")}}/>}
     {(items.length > 0 || outbox.error || open) && <div className="composer-outbox">
       <button type="button" className="composer-disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>
         {t("Outbox")}{attention ? " · " + t("{count} pending or failed", { count: formatNumber(attention) }) : " · " + formatNumber(items.length)} {open ? "▴" : "▾"}

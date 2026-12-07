@@ -12,7 +12,9 @@ use tokio_util::sync::CancellationToken;
 mod format;
 mod static_image;
 mod sticker_webm;
+mod emoji_animation;
 mod ranges;
+mod reaction_effect;
 #[cfg(all(target_os="linux",any(test,feature="native-media-smoke")))]
 mod fixtures;
 #[cfg(all(target_os="linux",feature="native-media-smoke"))]
@@ -131,6 +133,16 @@ pub(crate) struct SavedGifTarget {
     pub(crate) check: Arc<dyn Fn() -> Result<()> + Send + Sync>,
     pub(crate) admission: Arc<dyn Fn() -> Result<()> + Send + Sync>,
 }
+/// Explicit original emoji selection. Custom message selections additionally bind the real row.
+pub(crate) struct EmojiTarget {
+    pub(crate) owner: AccountStorageObservation,
+    pub(crate) run: CancellationToken,
+    pub(crate) scope: CancellationToken,
+    pub(crate) animated_only: bool,
+    pub(crate) db_check: Option<Arc<ProfilePhotoDbCheck>>,
+    pub(crate) check: Arc<dyn Fn() -> Result<()> + Send + Sync>,
+    pub(crate) admission: Arc<dyn Fn() -> Result<()> + Send + Sync>,
+}
 pub(crate) type ProfilePhotoDbCheck = dyn Fn(&Db)->Result<()>+Send+Sync;
 /// Genuine original profile read purpose; metadata only after installation.
 pub(crate) struct ProfilePhotoTarget {
@@ -142,20 +154,47 @@ pub(crate) struct ProfilePhotoTarget {
     pub(crate) db_check:Arc<ProfilePhotoDbCheck>,
     pub(crate) admission:Arc<dyn Fn()->Result<()>+Send+Sync>,
 }
-enum Target {History(Box<HistoryTarget>),StickerThumbnail(Box<StickerThumbnailTarget>),StickerClip(Box<StickerClipTarget>),ProfilePhoto(Box<ProfilePhotoTarget>),SavedGif(Box<SavedGifTarget>)}
+/// Original reaction document authority, anchored to its message and context.
+/// The plugin supplies bounded decompressed TGS JSON; no wire path is accepted.
+pub(crate) struct ReactionEffectTarget {
+    pub(crate) owner:AccountStorageObservation,
+    pub(crate) run:CancellationToken,
+    pub(crate) scope:CancellationToken,
+    pub(crate) check:Arc<dyn Fn()->Result<()>+Send+Sync>,
+    pub(crate) db_check:Arc<ProfilePhotoDbCheck>,
+    pub(crate) admission:Arc<dyn Fn()->Result<()>+Send+Sync>,
+}
+pub(crate) struct ScopedPreviewTarget {
+    pub(crate) owner:AccountStorageObservation,
+    pub(crate) run:CancellationToken,
+    pub(crate) scope:CancellationToken,
+    pub(crate) video:bool,
+    pub(crate) check:Arc<dyn Fn()->Result<()>+Send+Sync>,
+    pub(crate) db_check:Arc<ProfilePhotoDbCheck>,
+}
+enum Target {ReactionEffect(Box<ReactionEffectTarget>),History(Box<HistoryTarget>),StickerThumbnail(Box<StickerThumbnailTarget>),StickerClip(Box<StickerClipTarget>),ProfilePhoto(Box<ProfilePhotoTarget>),SavedGif(Box<SavedGifTarget>),Emoji(Box<EmojiTarget>),ScopedPreview(Box<ScopedPreviewTarget>)}
 impl Target {
-    fn purpose_owner(&self)->Result<&AccountStorageObservation> {match self {Self::StickerThumbnail(t)=>Ok(&t.owner),Self::StickerClip(t)=>Ok(&t.owner),Self::ProfilePhoto(t)=>Ok(&t.owner),Self::SavedGif(t)=>Ok(&t.owner),_=>Err(Failure::Internal)}}
-    fn admission(&self)->Result<()> {match self {Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.admission)(),Self::StickerClip(target)=>(target.admission)(),Self::ProfilePhoto(target)=>(target.admission)(),Self::SavedGif(target)=>(target.admission)()}}
-    fn control(&self)->Result<()> {match self {Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.check)(),Self::StickerClip(target)=>(target.check)(),Self::ProfilePhoto(target)=>(target.check)(),Self::SavedGif(target)=>(target.check)()}}
+    fn uses_scoped_snapshot(&self)->bool {matches!(self,Self::ProfilePhoto(_)|Self::Emoji(_)|Self::ScopedPreview(_)|Self::ReactionEffect(_))}
+    fn purpose_owner(&self)->Result<&AccountStorageObservation> {match self {Self::ReactionEffect(t)=>Ok(&t.owner),Self::StickerThumbnail(t)=>Ok(&t.owner),Self::StickerClip(t)=>Ok(&t.owner),Self::ProfilePhoto(t)=>Ok(&t.owner),Self::SavedGif(t)=>Ok(&t.owner),Self::Emoji(t)=>Ok(&t.owner),Self::ScopedPreview(t)=>Ok(&t.owner),_=>Err(Failure::Internal)}}
+    fn admission(&self)->Result<()> {match self {Self::ReactionEffect(target)=>(target.admission)(),Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.admission)(),Self::StickerClip(target)=>(target.admission)(),Self::ProfilePhoto(target)=>(target.admission)(),Self::SavedGif(target)=>(target.admission)(),Self::Emoji(target)=>(target.admission)(),Self::ScopedPreview(_)=>Ok(())}}
+    fn control(&self)->Result<()> {match self {Self::ReactionEffect(target)=>(target.check)(),Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.check)(),Self::StickerClip(target)=>(target.check)(),Self::ProfilePhoto(target)=>(target.check)(),Self::SavedGif(target)=>(target.check)(),Self::Emoji(target)=>(target.check)(),Self::ScopedPreview(target)=>(target.check)()}}
     fn revocations(&self)->(CancellationToken,CancellationToken) {match self {
         Self::History(_)=>(CancellationToken::new(),CancellationToken::new()),
+        Self::ReactionEffect(target)=>(target.run.clone(),target.scope.clone()),
         Self::StickerThumbnail(target)=>(target.run.clone(),target.scope.clone()),
         Self::StickerClip(target)=>(target.run.clone(),target.scope.clone()),
         Self::ProfilePhoto(target)=>(target.run.clone(),target.scope.clone()),
         Self::SavedGif(target)=>(target.run.clone(),target.scope.clone()),
+        Self::Emoji(target)=>(target.run.clone(),target.scope.clone()),
+        Self::ScopedPreview(target)=>(target.run.clone(),target.scope.clone()),
     }}
     fn check(&self,db:&Db,binding:&AccountStorageBinding)->Result<()> {match self {
         Self::History(target)=>target.check(db,binding),
+        Self::ReactionEffect(target)=>{
+            owner_check(db,binding)?;
+            if target.owner.is_revoked()||target.owner!=binding.observation() {return Err(Failure::Conflict);}
+            (target.check)()?;(target.db_check)(db)
+        },
         Self::ProfilePhoto(target)=>{
             owner_check(db,binding)?;
             if target.owner.is_revoked()||target.owner!=binding.observation() {return Err(Failure::Conflict);}
@@ -170,6 +209,17 @@ impl Target {
             owner_check(db,binding)?;
             if target.owner.is_revoked()||target.owner!=binding.observation() {return Err(Failure::Conflict);}
             (target.check)()
+        },
+        Self::Emoji(target)=>{
+            owner_check(db,binding)?;
+            if target.owner.is_revoked()||target.owner!=binding.observation() {return Err(Failure::Conflict);}
+            (target.check)()?;
+            if let Some(check)=&target.db_check {check(db)?;}Ok(())
+        },
+        Self::ScopedPreview(target)=>{
+            owner_check(db,binding)?;
+            if target.owner.is_revoked()||target.owner!=binding.observation() {return Err(Failure::Conflict);}
+            (target.check)()?;(target.db_check)(db)
         },
         Self::SavedGif(target)=>{
             owner_check(db,binding)?;
@@ -235,7 +285,7 @@ impl Service {
                         if service.core.storage_failed() {service.close();break;}
                         #[cfg(test)] service.at("control_sweep");
                         let mut state=lock(&service.state);state.entries.retain(|_,session| {
-                            if matches!(session.target,Target::StickerThumbnail(_)|Target::StickerClip(_)|Target::ProfilePhoto(_)|Target::SavedGif(_))&&session.target.control().is_err() {session.cancel.cancel();false}else{true}
+                            if matches!(session.target,Target::ReactionEffect(_)|Target::StickerThumbnail(_)|Target::StickerClip(_)|Target::ProfilePhoto(_)|Target::SavedGif(_)|Target::Emoji(_)|Target::ScopedPreview(_))&&session.target.control().is_err() {session.cancel.cancel();false}else{true}
                         });
                     }},
                 },
@@ -252,6 +302,11 @@ impl Service {
         self.control()?;if state.closed {return Err(Failure::Unavailable);}
         let job=self.jobs.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;
         Ok(Arc::new(Life {_job:job,_directory:self.directory.clone()}))
+    }
+    pub(crate) fn invalidate_all(&self) {
+        let mut state=lock(&self.state);
+        for session in state.entries.values() {session.cancel.cancel();}
+        state.entries.clear();
     }
     pub(crate) fn close(&self) {
         let mut state=lock(&self.state);state.closed=true;self.stop.cancel();
@@ -312,6 +367,9 @@ impl Service {
         }).await.map_err(|_|Failure::Internal)??;
         self.control()?;session.control(self)?;self.install(session)
     }
+    pub(crate) async fn open_reaction_effect(self:&Arc<Self>,target:ReactionEffectTarget,path:PathBuf,actual:Arc<dyn Send+Sync>)->Result<Value> {
+        self.open_purpose(Target::ReactionEffect(Box::new(target)),path,Some(actual)).await
+    }
     pub(crate) async fn open_sticker_thumbnail(self:&Arc<Self>,target:StickerThumbnailTarget,path:PathBuf)->Result<Value> {
         self.open_purpose(Target::StickerThumbnail(Box::new(target)),path,None).await
     }
@@ -321,8 +379,14 @@ impl Service {
     pub(crate) async fn open_saved_gif_media(self: &Arc<Self>, target: SavedGifTarget, path: PathBuf, actual: Arc<dyn Send + Sync>) -> Result<Value> {
         self.open_purpose(Target::SavedGif(Box::new(target)), path, Some(actual)).await
     }
+    pub(crate) async fn open_emoji_media(self: &Arc<Self>, target: EmojiTarget, path: PathBuf, actual: Arc<dyn Send + Sync>) -> Result<Value> {
+        self.open_purpose(Target::Emoji(Box::new(target)), path, Some(actual)).await
+    }
     pub(crate) async fn open_profile_photo(self:&Arc<Self>,target:ProfilePhotoTarget,path:PathBuf,actual:Arc<dyn Send+Sync>)->Result<Value> {
         self.open_purpose(Target::ProfilePhoto(Box::new(target)),path,Some(actual)).await
+    }
+    pub(crate) async fn open_scoped_preview(self:&Arc<Self>,target:ScopedPreviewTarget,path:PathBuf,actual:Arc<dyn Send+Sync>)->Result<Value> {
+        self.open_purpose(Target::ScopedPreview(Box::new(target)),path,Some(actual)).await
     }
     async fn open_purpose(self:&Arc<Self>,target:Target,path:PathBuf,actual:Option<Arc<dyn Send+Sync>>)->Result<Value> {
         #[cfg(not(target_os="linux"))] {let _=(target,path,actual);return Err(Failure::Unsupported);}
@@ -357,14 +421,21 @@ impl Service {
             let length=source.file.metadata().byte_len;
             let clip=matches!(target,Target::StickerClip(_));
             let gif_clip=matches!(&target,Target::SavedGif(t) if matches!(t.mode,crate::pinned::SavedGifMode::Clip));
-            let limit=if gif_clip {16*1024*1024}else if clip {8*1024*1024}else{2*1024*1024};
+            let video_preview=matches!(&target,Target::ScopedPreview(t) if t.video);
+            let limit=if gif_clip||video_preview {16*1024*1024}else if clip {8*1024*1024}else{2*1024*1024};
             if length==0||length>limit {return Err(Failure::Unsupported);}
             let bytes=source.file.read_range(0,length as u32,|| {
                 #[cfg(test)] service.at(if clip {"clip_chunk"}else{"thumbnail_chunk"});
                 service.control().is_ok()&&!binding.is_revoked()&&target.control().is_ok()&&target.admission().is_ok()
-                    &&(!matches!(target,Target::ProfilePhoto(_))||service.check_target(&binding,&target).is_ok())
+                    &&(!target.uses_scoped_snapshot()||service.check_target(&binding,&target).is_ok())
             }).map_err(cache_error)?;
-            let format=if gif_clip {format::saved_gif_mp4(&bytes)?}else if clip {sticker_webm::recognize(&bytes)?}else{static_image::recognize(&bytes)?};
+            let format=if matches!(target,Target::ReactionEffect(_)) {reaction_effect::recognize(&bytes)?}else if gif_clip||video_preview {format::saved_gif_mp4(&bytes)?}else if clip {sticker_webm::recognize(&bytes)?}
+                else if let Target::Emoji(emoji)=&target {
+                    if bytes.starts_with(b"\x1a\x45\xdf\xa3") {sticker_webm::recognize_emoji(&bytes)?}
+                    else if let Ok(format)=emoji_animation::recognize(&bytes) {format}
+                    else if !emoji.animated_only {static_image::recognize(&bytes)?}
+                    else {return Err(Failure::Unsupported);}
+                }else{static_image::recognize(&bytes)?};
             let now=Instant::now();let session=Arc::new(Session {source,binding,_capacity:capacity,target,format,length,cancel:CancellationToken::new(),born:now,last:Mutex::new(now),wake:Arc::new(Notify::new()),_directory:service.directory.clone()});
             service.check_target(&session.binding,&session.target)?;
             session.source.file.check_unchanged().map_err(cache_error)?;session.io_control(&service)?;
@@ -374,8 +445,8 @@ impl Service {
         self.control()?;session.control(self)?;session.target.admission()?;self.install(session)
     }
     fn check_target(&self,binding:&AccountStorageBinding,target:&Target)->Result<()> {
-        if matches!(target,Target::ProfilePhoto(_)) {
-            // Every profile byte checkpoint sees one bound original-row snapshot;
+        if target.uses_scoped_snapshot() {
+            // Every scoped byte checkpoint sees one bound original-row snapshot;
             // the next checkpoint opens a fresh snapshot after concurrent clear.
             return self.snapshot(binding,|db|target.check(db,binding));
         }
@@ -440,7 +511,7 @@ impl Service {
             let body=if request.head {Vec::new()} else {
                 held.source.file.read_range(offset,length as u32,|| {
                     #[cfg(test)] service.at("range_chunk");
-                    held.io_control(&service).is_ok()&&(!matches!(held.target,Target::ProfilePhoto(_))||service.check_target(&held.binding,&held.target).is_ok())
+                    held.io_control(&service).is_ok()&&(!held.target.uses_scoped_snapshot()||service.check_target(&held.binding,&held.target).is_ok())
                 }).map_err(cache_error)?
             };
             service.check_target(&held.binding,&held.target)?;
@@ -456,7 +527,10 @@ impl Drop for Service {fn drop(&mut self) {self.stop.cancel();}}
 impl App {
     /// Read only bytes from a genuine opened cached-media session. The actual
     /// finite read survives loss of this caller; shutdown drains it before Core.
-    pub async fn cached_media_response(&self,request:CachedMediaRequest)->CachedMediaResponse {self.cached_media.response(request).await}
+    pub async fn cached_media_response(&self,request:CachedMediaRequest)->CachedMediaResponse {
+        let _privacy=match self.app_lock.access().await {Ok(lease)=>lease,Err(_)=>return CachedMediaResponse::error(423,request.head)};
+        self.cached_media.response(request).await
+    }
 }
 
 #[cfg(all(test,target_os="linux"))]

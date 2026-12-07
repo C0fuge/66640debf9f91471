@@ -22,6 +22,7 @@ pub(crate) struct Service {
     photo_contexts:Mutex<profile_photos::Contexts>,
     sticker_packs:Mutex<sticker_packs::Contexts>,
     saved_gifs:Arc<Mutex<saved_gifs::Contexts>>,
+    emoji_media:Mutex<emoji_media::Contexts>,
     sticker_history:Mutex<sticker_history::Cursors>,
     sticker_ready:bool,sticker_sends:Arc<Mutex<sticker_sends::Controls>>,
     core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,
@@ -32,14 +33,17 @@ pub(crate) struct Service {
     settings:std::sync::Weak<crate::chat_flags::Service>,
     user_controls:Arc<Mutex<contacts_controls::Registry>>,
     account_sessions:Arc<Mutex<account_sessions::Controls>>,
+    account_control_writes:Arc<Mutex<BTreeSet<String>>>,
     sticker_favorites:Arc<Mutex<sticker_favorites::Controls>>,
     bot_reads:Arc<Mutex<contacts_controls::bot_reads::Controls>>,
+    forward_reviews:Mutex<message_forward::Reviews>,
     topic_actions:Arc<Mutex<topic_management::Actions>>,
     scheduled:Arc<Mutex<scheduled::Controls>>,
     cache_sessions:Arc<Mutex<cache_search::Sessions>>,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,
     #[cfg(test)] checkpoint:Arc<Mutex<Option<Arc<Checkpoint>>>>,
 }
 enum Job {
+    ChatAvatar(Box<chat_avatar::Job>),
     OwnProfileEdit(Box<contacts_controls::own_profile::Job>),
     ProfilePhoto(Box<profile_photos::PhotoJob>),
     FolderManagement(Box<folder_management::Job>),
@@ -48,19 +52,25 @@ enum Job {
     StickerHistory(Box<sticker_history::Job>),
     StickerClip(Box<sticker_favorites::ClipJob>),
     SavedGifs(Box<saved_gifs::Job>),
+    EmojiMedia(Box<emoji_media::Job>),
     StickerThumbnail(Box<sticker_favorites::ThumbnailJob>),
     Folders(Box<chat_folders::FolderJob>),
     StickerFavorite(Box<sticker_favorites::Job>),
     MessageExtra(Box<contacts_controls::bot_reads::message_extras::Job>),
     BotRead(Box<contacts_controls::bot_reads::Job>),
     AccountSessions(Box<account_sessions::Job>),
+    AccountControl(Box<account_controls::Job>),
     ContactControl(Box<contacts_controls::contact_management::Job>),
     UserControl(Box<contacts_controls::Job>),
     OrdinaryAction(Box<ordinary_actions::Action>),
+    Forward(Box<message_forward::Job>),
     PollAction(Box<metadata_actions::PollAction>),
+    CreatePoll(Box<poll_creation::Job>),
     ReactionAction(Box<reaction_actions::Action>),
     TopicAction(Box<topic_management::Action>),
     CacheSearch(Box<cache_search::SearchJob>),
+    #[cfg(target_os = "linux")]
+    ExportChat(Box<chat_export::Job>),
     OpenCached {thread:Thread,message_id:String,limit:u32,context:Option<String>},
     Topics {thread:Thread,source:TopicSource,limit:u32,cursor:Option<String>},
     GetTopic {thread:Thread},
@@ -117,14 +127,15 @@ impl Service {
     }
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,sticker_ready:bool,profile_consumer:(tokio::sync::broadcast::Sender<crate::Invalidation>,Arc<crate::cached_media::Service>,&Arc<crate::chat_flags::Service>))->Arc<Self> {
         let (changes,viewer,settings)=profile_consumer;
-        Arc::new(Self {changes,viewer,settings:Arc::downgrade(settings),photo_contexts:Mutex::default(),saved_gifs:Arc::default(),core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),folder_management:Arc::default(),topic_actions:Arc::default(),
-            cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),sticker_favorites:Arc::default(),bot_reads:Arc::default(),scheduled:Arc::default(),history,replies,
+        Arc::new(Self {changes,viewer,settings:Arc::downgrade(settings),photo_contexts:Mutex::default(),saved_gifs:Arc::default(),emoji_media:Mutex::default(),core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),folder_management:Arc::default(),topic_actions:Arc::default(),
+            cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),account_control_writes:Arc::default(),sticker_favorites:Arc::default(),bot_reads:Arc::default(),forward_reviews:Mutex::default(),scheduled:Arc::default(),history,replies,
             #[cfg(test)] checkpoint:Arc::default()})
     }
     pub(crate) fn close(&self) {
         self.state.lock().unwrap_or_else(|e|e.into_inner()).closed=true;self.stop.cancel();
         self.photo_contexts.lock().unwrap_or_else(|e|e.into_inner()).close();
         self.saved_gifs.lock().unwrap_or_else(|e|e.into_inner()).close();
+        self.emoji_media.lock().unwrap_or_else(|e|e.into_inner()).close();
         self.sticker_packs.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.sticker_history.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.folder_management.lock().unwrap_or_else(|e|e.into_inner()).close();
@@ -137,6 +148,7 @@ impl Service {
         self.sticker_sends.lock().unwrap_or_else(|e|e.into_inner()).close();
         self.sticker_favorites.lock().unwrap_or_else(|e|e.into_inner()).close();
         self.bot_reads.lock().unwrap_or_else(|e|e.into_inner()).close();
+        self.forward_reviews.lock().unwrap_or_else(|e|e.into_inner()).clear();
         self.scheduled.lock().unwrap_or_else(|e|e.into_inner()).close();
     }
     pub(crate) async fn drain_jobs(&self) {
@@ -181,9 +193,10 @@ impl Service {
                 && let Job::OwnProfileEdit(job)=&job {job.caller_lost();}
             let life=Arc::new(Life {_slot:slot,_directory:self.directory.clone()});let service=self.clone();
             state.tasks.retain(|task|!task.is_finished());
-            let orphan=match &job {Job::ProfilePhoto(job)=>Some(job.viewer()),Job::StickerThumbnail(job)=>Some(job.viewer()),Job::StickerClip(job)=>Some(job.viewer()),Job::SavedGifs(job) if job.opens_media()=>Some(self.viewer.clone()),_=>None};
+            let orphan=match &job {Job::ProfilePhoto(job)=>Some(job.viewer()),Job::StickerThumbnail(job)=>Some(job.viewer()),Job::StickerClip(job)=>Some(job.viewer()),Job::SavedGifs(job) if job.opens_media()=>Some(self.viewer.clone()),Job::EmojiMedia(job) if job.opens_media()=>Some(self.viewer.clone()),Job::ReactionAction(job) if job.opens_media()=>Some(self.viewer.clone()),Job::ChatAvatar(_)=>Some(self.viewer.clone()),Job::UserControl(job) if job.opens_story()=>Some(self.viewer.clone()),_=>None};
             state.tasks.push(tokio::spawn(async move {
                 let work=async {match job {
+                    Job::ChatAvatar(job)=>service.chat_avatar_work(*job,life).await,
                     Job::OwnProfileEdit(job)=>service.own_profile_edit_work(*job,life).await,
                     Job::ProfilePhoto(job)=>service.profile_photo_work(*job,life).await,
                     Job::FolderManagement(job)=>service.folder_management_work(*job,life).await,
@@ -193,18 +206,24 @@ impl Service {
                     Job::StickerThumbnail(job)=>service.sticker_thumbnail_work(*job,life).await,
                     Job::StickerClip(job)=>service.sticker_clip_work(*job,life).await,
                     Job::SavedGifs(job)=>service.saved_gifs_work(*job,life).await,
+                    Job::EmojiMedia(job)=>service.emoji_media_work(*job,life).await,
                     Job::Folders(job)=>service.folders_work(*job,life).await,
                     Job::MessageExtra(job)=>service.message_extra_work(*job,life).await,
                     Job::BotRead(job)=>service.bot_read_work(*job,life).await,
                     Job::AccountSessions(job)=>service.account_sessions_work(*job,life).await,
+                    Job::AccountControl(job)=>service.account_control_work(*job,life).await,
                     Job::StickerFavorite(job)=>service.sticker_favorite_work(*job,life).await,
                     Job::ContactControl(job)=>service.contact_work(*job,life).await,
                     Job::UserControl(job)=>service.user_control_work(*job,life).await,
+                    Job::Forward(job)=>service.forward_work(*job,life).await,
                     Job::OrdinaryAction(action)=>service.ordinary_work(*action,life).await,
                     Job::PollAction(action)=>service.poll_work(*action,life).await,
+                    Job::CreatePoll(job)=>service.create_poll_work(*job,life).await,
                     Job::ReactionAction(action)=>service.reaction_work(*action,life).await,
                     Job::TopicAction(action)=>service.topic_action_work(*action,life).await,
                     Job::CacheSearch(job)=>service.cache_search_work(*job,life).await,
+                    #[cfg(target_os = "linux")]
+                    Job::ExportChat(job)=>service.export_chat_work(*job,life).await,
                     Job::OpenCached {thread,message_id,limit,context}=>service.open_cached_work(thread,message_id,limit,context,life).await,
                     Job::Topics {thread,source,limit,cursor}=>service.topics_work(thread,source,limit,cursor,life).await,
                     Job::GetTopic {thread}=>service.get_topic_work(thread,life).await,
@@ -332,6 +351,8 @@ mod profile_photos;
 
 #[path="profile_cards.rs"]
 mod profile_cards;
+#[path="chat_avatar.rs"]
+mod chat_avatar;
 
 #[path="shared_media.rs"]
 mod shared_media;
@@ -364,6 +385,8 @@ pub(crate) use ordinary_actions::Intent as OrdinaryIntent;
 
 #[path="metadata_actions.rs"]
 mod metadata_actions;
+#[path="poll_creation.rs"]
+mod poll_creation;
 #[path="reaction_actions.rs"]
 pub(crate) mod reaction_actions;
 
@@ -375,8 +398,11 @@ pub(crate) use contacts_controls::own_profile::Change as OwnProfileChange;
 
 #[path="account_sessions.rs"]
 mod account_sessions;
+#[path="account_controls.rs"]
+pub(crate) mod account_controls;
 
 pub(crate) use contacts_controls::bot_reads::CommandSource as BotCommandSource;
+pub(crate) use contacts_controls::bot_reads::message_extras::ButtonSelection as BotButtonSelection;
 
 #[path="sticker_favorites.rs"]
 mod sticker_favorites;
@@ -388,6 +414,9 @@ pub(crate) use sticker_sends::{SendTarget as StickerSendTarget,SendIntent as Sti
 
 #[path="saved_gifs.rs"]
 mod saved_gifs;
+#[path="emoji_media.rs"]
+mod emoji_media;
+pub(crate) use emoji_media::Source as EmojiMediaSource;
 pub(crate) use saved_gifs::Mode as SavedGifMode;
 
 #[path="sticker_history.rs"]
@@ -399,3 +428,12 @@ mod sticker_packs;
 #[path="folder_management.rs"]
 mod folder_management;
 pub(crate) use folder_management::Mutation as FolderMutation;
+
+#[cfg(target_os = "linux")]
+#[path = "chat_export.rs"]
+mod chat_export;
+#[cfg(target_os = "linux")]
+pub(crate) use chat_export::Format as ChatExportFormat;
+
+#[path="message_forward.rs"]
+mod message_forward;

@@ -5,15 +5,17 @@ use ch_db::types::{ConversationRow,TopicRow};
 use std::path::Path;
 
 async fn fixture(mode:&str)->(App,Thread){
+    let plugin=if mode.starts_with("paid-"){"telegram"}else{"reaction_fixture"};
+    let paid=mode.starts_with("paid-");
     let temp=tempfile::tempdir().unwrap();let dir=temp.path().join("plugins/reaction_fixture");std::fs::create_dir_all(&dir).unwrap();
     let script=Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/reactions_plugin.py");
-    std::fs::write(dir.join("plugin.json"),json!({"id":"reaction_fixture","name":"Reaction fixture","version":"0.0.1","api_version":"1.0.0","entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
+    std::fs::write(dir.join("plugin.json"),json!({"id":plugin,"name":"Reaction fixture","version":"0.0.1","api_version":"1.0.0","entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
     let mut config=CoreConfig::new(temp.path(),Arc::new(MemorySecretStore::new()));
     config.host.env.insert("CH_REACTION_TRACE".into(),temp.path().join("trace.jsonl").to_string_lossy().into_owned());config.host.env.insert("CH_DATA_DIR".into(),temp.path().to_string_lossy().into_owned());
     for key in ["XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_STATE_HOME","XDG_CACHE_HOME","XDG_RUNTIME_DIR"]{let path=temp.path().join(key);std::fs::create_dir(&path).unwrap();config.host.env.insert(key.into(),path.to_string_lossy().into_owned());}
-    let app=App::open(config,Some(temp)).await.unwrap();let account=app.core.accounts().add(NewAccount::new("reaction_fixture")).await.unwrap().account_id;
+    let app=App::open(config,Some(temp)).await.unwrap();let account=app.core.accounts().add(NewAccount::new(plugin)).await.unwrap().account_id;
     let thread=Thread{account_id:account.clone(),chat_id:"chat".into(),topic_id:None};
-    app.read(move|db|{for chat in ["chat","other","c0","c1","c2","c3","c4"]{let row=ch_db::insert_conversation(db.conn(),&ConversationRow{account_id:account.clone(),chat_id:chat.into(),kind:"group".into(),..Default::default()})?;
+    app.read(move|db|{for chat in ["chat","other","c0","c1","c2","c3","c4"]{let row=ch_db::insert_conversation(db.conn(),&ConversationRow{account_id:account.clone(),chat_id:chat.into(),kind:if paid {"channel"}else{"group"}.into(),..Default::default()})?;
         ch_db::insert_message(db.conn(),&MessageRow{conversation_id:row,message_id:"message".into(),direction:"in".into(),sent_at:1793491200000,..Default::default()})?;
         if chat=="chat"{ch_db::insert_topic(db.conn(),&TopicRow{conversation_id:row,topic_id:"topic".into(),title:"Topic".into(),..Default::default()})?;ch_db::insert_message(db.conn(),&MessageRow{conversation_id:row,message_id:"topic-message".into(),topic_id:Some("topic".into()),direction:"in".into(),sent_at:1793491200000,..Default::default()})?;}
     }Ok(())}).await.unwrap();(app,thread)
@@ -198,4 +200,41 @@ async fn foreign_session_and_recreated_message_cannot_reuse_an_old_read_proof(){
     let mut foreign=c.clone();foreign["sessionId"]=json!("old-session");assert_eq!(set(&app,&t,&foreign,json!([{"kind":"emoji","emoji":"❤️"}])).await["error"]["code"],"invalid_request");
     let target=t.clone();app.read(move|db|{let conv=ch_db::conversation_rowid(db.conn(),&target.account_id,&target.chat_id)?.unwrap();let mut row=ch_db::get_message(db.conn(),conv,"message")?.unwrap();ch_db::delete_message(db.conn(),row.id)?;row.id=0;ch_db::insert_message(db.conn(),&row)?;Ok(())}).await.unwrap();
     assert_eq!(set(&app,&t,&c,json!([{"kind":"emoji","emoji":"❤️"}])).await["error"]["code"],"not_found");assert_eq!(calls(&app,"reactions.set"),0);app.shutdown().await;
+}
+
+async fn paid_refresh(app:&App,t:&Thread)->Value {request(app,"refreshMessagePaidReaction",json!({"thread":t,"messageId":"message","count":"3","anonymous":true})).await}
+async fn paid_send(app:&App,t:&Thread,c:&Value,count:&str)->Value {request(app,"sendMessagePaidReaction",json!({"thread":t,"messageId":"message","sessionId":c["sessionId"],"confirmationToken":c["confirmationToken"],"count":count,"anonymous":true})).await}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn paid_cost_confirmation_is_separate_exact_and_one_use(){
+    let (app,t)=fixture("paid-good").await;
+    let c=paid_refresh(&app,&t).await;assert_eq!(c["ok"],true);let c=&c["value"];assert_eq!(c["cost"],"3");assert_eq!(c["balance"],"50");assert_eq!(calls(&app,"reactions.paid"),0);
+    assert_eq!(paid_send(&app,&t,c,"4").await["ok"],false);assert_eq!(paid_send(&app,&t,c,"3").await["ok"],false);assert_eq!(calls(&app,"reactions.paid"),0);
+    let c=paid_refresh(&app,&t).await["value"].clone();
+    let answer=paid_send(&app,&t,&c,"3").await;assert_eq!(answer["ok"],true);assert_eq!(answer["value"]["receipt"]["myCount"],"3");
+    assert_eq!(paid_send(&app,&t,&c,"3").await["ok"],false);assert_eq!(calls(&app,"reactions.paid"),1);
+    let sent=trace(&app).into_iter().find(|f|f["method"]=="reactions.paid").unwrap();assert_eq!(sent["params"]["anonymous"],true);assert_eq!(sent["params"]["count"],3);app.shutdown().await;
+}
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn paid_missing_receipt_is_unknown_without_retry_or_cache_success(){
+    let (app,t)=fixture("paid-missing").await;let c=paid_refresh(&app,&t).await["value"].clone();let before=baseline(&app,&t).await;
+    let answer=paid_send(&app,&t,&c,"3").await;assert_eq!(answer["ok"],false);assert_eq!(answer["error"]["outcomeUnknown"],true);
+    assert_eq!(paid_send(&app,&t,&c,"3").await["ok"],false);assert_eq!(calls(&app,"reactions.paid"),1);assert_eq!(baseline(&app,&t).await,before);assert_eq!(paid_refresh(&app,&t).await["error"]["outcomeUnknown"],true);let log=trace(&app);assert_eq!(log.last().unwrap()["method"],"reactions.paid","no followup reads can manufacture a receipt");app.shutdown().await;
+}
+#[test]
+fn paid_count_requires_explicit_canonical_positive_integer(){
+    for value in ["","0","01","-1","1.0"," 1","2147483648","18446744073709551616"]{assert!(paid_count(value).is_err());}
+    assert_eq!(paid_count("1").unwrap(),1);
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn paid_proof_is_bound_to_post_anonymity_and_expiry(){
+    let (app,t)=fixture("paid-good").await;
+    let c=paid_refresh(&app,&t).await["value"].clone();
+    let other=Thread {chat_id:"other".into(),..t.clone()};assert_eq!(paid_send(&app,&other,&c,"3").await["ok"],false);
+    let mut params=json!({"thread":t,"messageId":"message","sessionId":c["sessionId"],"confirmationToken":c["confirmationToken"],"count":"3","anonymous":false});
+    assert_eq!(request(&app,"sendMessagePaidReaction",params.clone()).await["ok"],false);
+    params["anonymous"]=json!(true);assert_eq!(request(&app,"sendMessagePaidReaction",params).await["ok"],false);
+    let c=paid_refresh(&app,&t).await["value"].clone();let id=c["confirmationToken"].as_str().unwrap();lock(&app.reactions.store).paid.get_mut(id).unwrap().expires=Instant::now()-Duration::from_secs(1);
+    assert_eq!(paid_send(&app,&t,&c,"3").await["ok"],false);assert_eq!(calls(&app,"reactions.paid"),0);app.shutdown().await;
 }

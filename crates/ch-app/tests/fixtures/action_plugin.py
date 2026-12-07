@@ -10,6 +10,9 @@ mode = sys.argv[1]
 caps = {key: True for key in ("edit", "delete", "delete.for_me", "pin", "unpin", "send.entities", "messages.get", "polls.vote", "polls.close")}
 if mode.startswith("without-"):
     caps[mode.removeprefix("without-")] = False
+if mode.startswith("create-poll-"):
+    caps["polls.create"] = {"max_options": 4}
+    caps["topics"] = True
 sequence = 0
 
 
@@ -41,12 +44,28 @@ def handle(frame):
         return
     if method in ("ping", "account.start", "account.stop", "shutdown"):
         write({"id": key, "result": {}})
+        if method == "account.start" and mode.startswith("create-poll-"):
+            write({"method": "status", "params": {"account_id": params["account_id"], "state": "connected",
+                  "me": {"id": "1", "display_name": "Fixture owner"}}})
         return
     with open(os.environ["CH_ACTION_TRACE"], "a", encoding="utf-8") as trace:
         trace.write(json.dumps({"method": method, "params": params}) + "\n")
     if mode in ("denied", "unknown"):
         write({"id": key, "error": {"code": -32000, "message": "sensitive fixture payload", "data": {
             "code": "FORBIDDEN" if mode == "denied" else "NETWORK", "reason": "sensitive fixture payload"}}})
+        return
+    if method == "polls.create" and mode.startswith("create-poll-"):
+        if mode == "create-poll-lost":
+            write({"id": key, "error": {"code": -32006, "message": "Fixture lost final response", "data": {"code": "NETWORK"}}})
+            return
+        question = "Foreign" if mode == "create-poll-foreign" else params["question"]
+        poll = {"id": "fixture-poll", "question": question, "anonymous": True,
+                "options": [{"id": str(index), "text": option} for index, option in enumerate(params["options"])]}
+        message = {"id": "created-poll", "chat_id": params["chat_id"], "direction": "out", "sender_id": "1",
+                   "sent_at": "2026-11-01T00:00:00.000Z", "poll": poll}
+        if "topic_id" in params:
+            message["topic_id"] = params["topic_id"]
+        write({"id": key, "result": {"message": message}})
         return
     if method in ("polls.vote", "polls.close", "messages.get"):
         poll = {"id": "poll", "question": "Literal <question>", "options": [

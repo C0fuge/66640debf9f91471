@@ -121,7 +121,7 @@ async fn execute(core:&Arc<Core>,svc:&Service,job:&Job,cancel:CancellationToken,
         if raw.as_object().is_none_or(|value|!value.is_empty()) {return Err(Failure::OutcomeUnknown);}
         check_db(core,job,&cancel,actual).await.map_err(|_|Failure::OutcomeUnknown)?;return Ok(Value::Null);
     }
-    let mut raw=raw;let _=group_invite_link::take_namespace(&mut raw);
+    let mut raw=raw;group_invite_link::strip_namespace(&mut raw);
     let obs=serde_json::from_value::<ChatsGetResult>(raw).map_err(|_|Failure::Internal)?.conversation;
     if obs.id!=target.thread.chat_id||obs.kind.as_str()!=target.row.kind {return Err(Failure::Conflict);}
     let observed=Observation::capture(&obs,target);

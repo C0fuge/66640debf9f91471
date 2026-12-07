@@ -134,7 +134,7 @@ export function createBrowserClient(token: string | null, openSocket = () => new
         // The server still counts the request until it replies or the socket closes.
         pending.set(key, null);
         reject(failure("unavailable"));
-      }, requestTimeout);
+      }, request.method === "setAccountTwoFactor" || request.method === "setGhostMode" || request.method === "forwardMessage" ? 65_000 : requestTimeout);
       pending.set(key, { resolve, reject, timer,boundedClear:["reviewClearHistory","clearHistory","clearHistoryStatus"].includes(request.method),boundedLeave:["reviewAccountSignOut","discardAccountSignOut","signOutAccount","accountSignOutStatus","reviewFolderRules","discardFolderRules","setChatFolderRules","folderRulesStatus","reviewPinnedOrder","discardPinnedOrder","reorderPinnedChats","pinnedOrderStatus","reviewChatLeave","discardChatLeave","leaveChat","chatLeaveStatus"].includes(request.method) });
       try {
         ws.send(JSON.stringify({ id: key, request }));

@@ -8,7 +8,7 @@ import "./group-metadata.css";
 export function GroupInviteLinkPanel({client,row,account,plugin,close}:{client:CoreClient;row:ChatSummary;account:AccountSummary;plugin:PluginSummary;close:()=>void}){
   const {t,renderNotice}=useLocale(),root=useRef<HTMLElement>(null),closeButton=useRef<HTMLButtonElement>(null),confirm=useRef<HTMLButtonElement>(null),newIntentInput=useRef<HTMLInputElement>(null);
   const permission=groupInviteLinkAccess(client,account,plugin,row),access=useRef(permission),watching=useRef(false);access.current=permission;
-  const session=useMemo(()=>groupInviteLinkSession(client,{...row.thread},()=>({...access.current,read:access.current.read&&watching.current})),[client,row.thread.accountId,row.thread.chatId,row.thread.topicId]);
+  const session=useMemo(()=>groupInviteLinkSession(client,{...row.thread},()=>({...access.current,read:access.current.read&&watching.current}),plugin.pluginId),[client,row.thread.accountId,row.thread.chatId,row.thread.topicId,plugin.pluginId]);
   const [,render]=useState(0),[watchFailed,setWatchFailed]=useState(false),[review,setReview]=useState<InviteAction|null>(null),reviewOpener=useRef<HTMLButtonElement|null>(null),restoreReview=useRef(false);
   useLayoutEffect(()=>{
     let active=true;session.activate();const noticeRead=chatNoticeRead(row.thread,()=>session.snapshot().reading,listener=>session.subscribe(listener));const stopState=session.subscribe(()=>render(value=>value+1));closeButton.current?.focus();let stop:(()=>void)|undefined;

@@ -1,16 +1,17 @@
-import { validSavedGifs, type SavedGif, type SavedGifs, type SavedGifSelection } from "../../core/savedGifs";
+import { validGifSearchPage, validSavedGifs, type SavedGif, type SavedGifs, type SavedGifSelection } from "../../core/savedGifs";
 import { disposeMediaResource } from "../../core/mediaSource";
-import type { CachedMediaDescriptor, CachedMediaSource, CoreClient } from "../../core";
+import type { CachedMediaDescriptor, CachedMediaSource, CoreClient, ThreadKey } from "../../core";
 import { cachedMediaWork } from "../thread/cachedMedia";
 
 type Preview = { descriptor: CachedMediaDescriptor; resource: CachedMediaSource; gif: SavedGif };
-type Notice = "Could not load saved GIFs." | "Could not open this saved GIF." | "This GIF could not be displayed.";
+type Notice = "Could not search Telegram GIFs." | "Could not load saved GIFs." | "Could not open this saved GIF." | "This GIF could not be displayed.";
 
 export function savedGifViewer(client: CoreClient, accountId: string, clearPlayer: () => void) {
   const work = cachedMediaWork(client);
   const listeners = new Set<() => void>();
   const changed = () => listeners.forEach(listener => listener());
   let list: SavedGifs | null = null;
+  let search: {query:string;nextCursor:string|null} | null = null;
   let preview: Preview | null = null;
   let close: (() => Promise<void>) | null = null;
   let notice: Notice | null = null;
@@ -32,11 +33,12 @@ export function savedGifViewer(client: CoreClient, accountId: string, clearPlaye
   function invalidate() {
     ++listEpoch;
     list = null;
+    search = null;
     closePreview();
   }
 
   return {
-    snapshot: () => ({list, preview, listing, opening, busyMedia: work.busy(), notice}),
+    snapshot: () => ({list, search, preview, listing, opening, busyMedia: work.busy(), notice}),
     source: () => preview?.resource.url ?? null,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -51,19 +53,29 @@ export function savedGifViewer(client: CoreClient, accountId: string, clearPlaye
       notice = "This GIF could not be displayed.";
       changed();
     },
-    async load(available: () => boolean) {
+    async load(available: () => boolean, thread: ThreadKey | null = null,
+      query: string | null = null, cursor: string | null = null) {
       if (listing || !available()) return;
       listing = true;
       invalidate();
       const epoch = listEpoch;
       const current = () => available() && epoch === listEpoch;
       try {
-        const result = await client.listSavedGifs({accountId});
-        if (!current()) return;
-        if (!validSavedGifs(result)) throw Error();
-        list = structuredClone(result);
+        if (query !== null) {
+          if (!client.searchGifs) throw Error();
+          const result = await client.searchGifs({accountId, query, cursor, thread});
+          if (!current()) return;
+          if (!validGifSearchPage(result)) throw Error();
+          list = {context:result.context, gifs:structuredClone(result.gifs)};
+          search = {query, nextCursor:result.nextCursor};
+        } else {
+          const result = thread ? await client.listThreadGifs?.({thread}) : await client.listSavedGifs({accountId});
+          if (!current()) return;
+          if (!validSavedGifs(result)) throw Error();
+          list = structuredClone(result);
+        }
       } catch {
-        if (current()) notice = "Could not load saved GIFs.";
+        if (current()) notice = query === null ? "Could not load saved GIFs." : "Could not search Telegram GIFs.";
       } finally {
         listing = false;
         changed();

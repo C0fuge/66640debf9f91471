@@ -1,3 +1,5 @@
+import { AccountPrivacyPanel, hasAccountControls, privacyAvailable } from "./components/accounts/AccountPrivacyPanel";
+import { AppLockBoundary,AppLockButton } from "./components/AppLock";
 import { AccountSignOutPanel,accountSignOutAvailable } from "./components/accounts/AccountSignOutPanel";
 import { accountSignOutHasAttempts } from "./components/accounts/accountSignOut";
 import { accountSignOutSupported } from "./core/accountSignOut";
@@ -5,8 +7,8 @@ import { PinnedOrderPanel,pinnedOrderAvailable } from "./components/accounts/Pin
 import { pinnedSupported } from "./core/pinnedOrder";
 import { prepareCreatedGroupNavigation } from "./components/groups/groupCreate";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, LogIn, MessagesSquare, PanelsTopLeft, Plus, Settings, Star, UserRound } from "lucide-react";
-import type { AccountSummary, ChatSummary, CoreChange, CoreClient, TopicSummary } from "./core";
+import { ArrowLeft, LogIn, MessagesSquare, PanelsTopLeft, Plus, Settings, Shield, Star, UserRound } from "lucide-react";
+import type { AccountSummary, ChatSummary, CoreChange, CoreClient, TopicSummary, ThreadKey } from "./core";
 import { ChatListPane, initials } from "./components/ChatListPane";
 import { ThreadPane } from "./components/ThreadPane";
 import { Composer } from "./components/Composer";
@@ -20,6 +22,8 @@ import { AccountSessionsPanel,sessionsAvailable } from "./components/accounts/Ac
 import { stickerCapability } from "./components/accounts/stickerChoices";
 import { StickerPacksPanel,packsAvailable } from "./components/accounts/StickerPacksPanel";
 import { SavedGifsPanel, savedGifsAvailable } from "./components/accounts/SavedGifsPanel";
+import { EmojiPacksPanel, emojiMediaAvailable } from "./components/accounts/EmojiMediaPanel";
+import { emojiSupported } from "./core/emojiMedia";
 import { savedGifsSupported } from "./core/savedGifs";
 import { StickerReceiptHistoryPanel } from "./components/accounts/StickerReceiptHistoryPanel";
 import { StickerChoicesPanel,stickersAvailable } from "./components/accounts/StickerChoicesPanel";
@@ -31,8 +35,8 @@ import { PreferencesProvider,useAppPreferences } from "./preferences/Preferences
 import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
-type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "accountSignOut" | "pinnedOrder" | "stickers" | "packs" | "savedGifs" | "stickerHistory"; id: string };
-const anyChange = (change: CoreChange) => change.kind !== "preferences" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated" && change.kind !== "folderRulesInvalidated" && change.kind !== "accountSignOutInvalidated";
+type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "privacy" | "accountSignOut" | "pinnedOrder" | "stickers" | "packs" | "savedGifs" | "emojiMedia" | "stickerHistory"; id: string };
+const anyChange = (change: CoreChange) => change.kind !== "preferences" && change.kind !== "ghostMode" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated" && change.kind !== "folderRulesInvalidated" && change.kind !== "accountSignOutInvalidated";
 
 function accountStatus(account: AccountSummary) {
   if (!account.enabled) return "Disabled";
@@ -46,7 +50,7 @@ function pluginColor(color: string | null | undefined) {
 }
 
 export function App(props: {client:CoreClient;missingToken?:boolean}) {
-  return <PreferencesProvider client={props.client}><Application {...props}/></PreferencesProvider>;
+  return <AppLockBoundary client={props.client}><PreferencesProvider client={props.client}><Application {...props}/></PreferencesProvider></AppLockBoundary>;
 }
 const statusKeys:Record<string,MessageKey>={Disabled:"Disabled",Reconnecting:"Reconnecting",connected:"connected",connecting:"connecting",disconnected:"disconnected",
   auth_required:"auth_required",unavailable:"unavailable",error:"error",stopped:"stopped",starting:"starting",stopping:"stopping",running:"running"};
@@ -78,6 +82,14 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     }).then(stop => { if (disposed) stop(); else unsubscribe = stop; }).catch(() => {});
     return () => { disposed = true; unsubscribe?.(); };
   }, [client]);
+  const [notificationTarget,setNotificationTarget]=useState<ThreadKey|null>(null);
+  useEffect(()=>{
+    let active=true;let stop:(()=>void)|undefined;
+    if(client.onNotificationOpen)void client.onNotificationOpen(thread=>{
+      if(active){setChosenAccount(thread.accountId);setNotificationTarget(thread);setPanel(null);}
+    }).then(unsubscribe=>{if(active)stop=unsubscribe;else unsubscribe();}).catch(()=>{});
+    return()=>{active=false;stop?.();};
+  },[client]);
   const closePanel = useCallback(() => setPanel(null), []);
   const account = inventory?.accounts.find(a => a.accountId === chosenAccount) ?? inventory?.accounts[0];
   const accountId = account?.accountId ?? null;
@@ -129,6 +141,25 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     setSelectedTopic(null); setTopicsOpen(false); setTopicNotice("");
     setShowThread(true);
   }, []);
+  useEffect(()=>{
+    const target=notificationTarget;
+    if(!target||accountId!==target.accountId||storageUnavailable)return;
+    let active=true;
+    void (async()=>{
+      try {
+        const rows=await client.listChats({accountId:target.accountId,archived:null});
+        const row=rows.find(item=>item.thread.accountId===target.accountId&&item.thread.chatId===target.chatId&&item.thread.topicId===null);
+        if(!active||!row)return;
+        let selected:TopicSummary|null=null;
+        if(target.topicId!==null&&client.getChatTopic)selected=await client.getChatTopic({thread:target});
+        if(!active)return;
+        selectChat(row);setSelectedTopic(selected);setTopicChecked(selected!==null);setShowThread(true);
+      } catch {}
+      finally {if(active)setNotificationTarget(null);}
+    })();
+    return()=>{active=false;};
+  },[client,notificationTarget,accountId,storageUnavailable,selectChat]);
+
 
   if (storageUnavailable) return <main className="hub">
     <header className="app-bar"><div className="app-name"><MessagesSquare size={23} aria-hidden="true" />{t("Contact Hub")}</div></header>
@@ -143,7 +174,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     <header className="app-bar">
       <div className="app-name"><MessagesSquare size={23} aria-hidden="true" />{t("Contact Hub")}</div>
       <div className="app-bar-tools">{account && <div className="bar-status" role="status"><span className="status-dot" data-online={!error && status.toLowerCase() === "connected"} />{error ? t("Core offline") : statusLabel(status)}</div>}
-        <button type="button" className="app-settings-button" aria-label={t("App settings")} onClick={preferences.open}><Settings size={18}/><span>{t("App settings")}</span></button></div>
+        <AppLockButton/><button type="button" className="app-settings-button" aria-label={t("App settings")} onClick={preferences.open}><Settings size={18}/><span>{t("App settings")}</span></button></div>
     </header>
     <div className="workspace">
       <nav className="account-rail" aria-label={t("Accounts")}>
@@ -183,6 +214,9 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
               onClick={()=>setPanel({kind:"lookup",id:account.accountId})} aria-label={t("Find a user or chat")}><UserRound size={17}/>{t("Find")}</button>}
             {(accountSignOutSupported(platform)||accountSignOutHasAttempts(client,account.accountId))&&<button disabled={!!error&&!accountSignOutHasAttempts(client,account.accountId)} onClick={()=>setPanel({kind:"accountSignOut",id:account.accountId})} aria-label={t("Sign out this Telegram session")}><UserRound size={17}/>{t("Sign out this Telegram session")}</button>}
             {pinnedSupported(platform)&&<button disabled={!!error||!pinnedOrderAvailable(account,platform)} onClick={()=>setPanel({kind:"pinnedOrder",id:account.accountId})} aria-label={t("Order Telegram pinned chats")}><Star size={17}/>{t("Order Telegram pinned chats")}</button>}
+            {hasAccountControls(client, platform) &&
+              <button disabled={!!error || !privacyAvailable(account, platform)} onClick={() => setPanel({kind:"privacy", id:account.accountId})}>
+                <Shield size={17}/>{t("Privacy and security")}</button>}
             {platform.capabilities?.sessions===true&&<button disabled={!!error||!sessionsAvailable(account,platform)}
               onClick={()=>setPanel({kind:"sessions",id:account.accountId})} aria-label={t("Sessions")}><UserRound size={17}/>{t("Sessions")}</button>}
             {(stickerCapability(platform,"stickers")||stickerCapability(platform,"stickers.favorites"))&&typeof client.listStickerChoices==="function"&&<button disabled={!!error||!stickersAvailable(account,platform)}
@@ -192,6 +226,10 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
             {savedGifsSupported(platform) && typeof client.listSavedGifs === "function" && typeof client.openSavedGif === "function" &&
               <button disabled={!!error || !savedGifsAvailable(account, platform)} onClick={() => setPanel({kind:"savedGifs", id:account.accountId})}>
                 <Star size={17}/>{t("Saved GIFs")}</button>}
+            {((emojiSupported(platform, "custom_emoji") && !!client.listEmojiPacks && !!client.openEmojiPack)
+              || (emojiSupported(platform, "emoji.animated") && !!client.openEmojiMedia && !!client.cachedMediaSource)) &&
+              <button disabled={!!error || !emojiMediaAvailable(account, platform)} onClick={() => setPanel({kind:"emojiMedia", id:account.accountId})}>
+                <Star size={17}/>{t("Telegram emoji")}</button>}
             {account.enabled && account.phase === "running" && account.state === "auth_required" && supportsSignIn(platform) &&
               <button disabled={!!error} onClick={() => setPanel({ kind: "auth", id: account.accountId })}><LogIn size={17} />{t("Sign in")}</button>}
           </>}
@@ -203,7 +241,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
           {!missingToken && <button onClick={retry}>{t("Retry")}</button>}</div>}
         {!inventory && !error ? <div className="pane-message" role="status">{t("Loading accounts…")}</div>
           : inventory && !inventory.accounts.length ? <div className="pane-message"><PanelsTopLeft /><p>{t("No accounts configured")}</p></div>
-          : <ChatListPane account={error ? null : account} plugin={platform} client={client} accountId={accountId} selectedThread={chat?.thread ?? null}
+          : <ChatListPane account={error ? null : account} plugin={platform} mediaAccess={inventory?.mediaAccess} client={client} accountId={accountId} selectedThread={chat?.thread ?? null}
               accountName={account?.label || accountId || undefined} platformName={platform?.name} platformColor={pluginColor(platform?.brandColor)}
               onSnapshot={reconcile} onSelectChat={selectChat} prepareOpenThread={thread=>prepareCreatedGroupNavigation(client,thread,()=>activeAccount.current===thread.accountId,selectChat)} />}
       </div>
@@ -220,7 +258,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
         <Composer client={client} chat={chat} account={account} plugin={platform} />
       </div>
     </div>
-    <AppSettings/>
+    <AppSettings client={client}/>
     {topicsOpen && hasTopics && parent && <TopicPicker key={threadId(parent.thread)} client={client} thread={{...parent.thread,topicId:null}}
       account={account} plugin={platform} title={parent.title} remoteAvailable={remoteTopics} close={()=>setTopicsOpen(false)}
       whole={()=>{setSelectedTopic(null);setTopicNotice("");setTopicsOpen(false);}}
@@ -238,6 +276,9 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
       available={!error} close={closePanel}/>}
     {account&&platform&&panel?.kind==="accountSignOut"&&panel.id===accountId&&<AccountSignOutPanel key={`accountSignOut:${accountId}`} client={client} account={account} available={!error&&accountSignOutAvailable(account,platform)} close={closePanel}/>}
     {account&&platform&&panel?.kind==="pinnedOrder"&&panel.id===accountId&&<PinnedOrderPanel key={`pinnedOrder:${accountId}`} client={client} account={account} available={!error&&pinnedOrderAvailable(account,platform)} close={closePanel}/>}
+    {account && platform && panel?.kind === "privacy" && panel.id === accountId &&
+      <AccountPrivacyPanel key={`privacy:${accountId}`} client={client} account={account} plugin={platform}
+        available={!error && privacyAvailable(account, platform)} close={closePanel}/>}
     {account&&platform&&panel?.kind==="sessions"&&panel.id===accountId&&<AccountSessionsPanel key={`sessions:${accountId}`} client={client} account={account} plugin={platform}
       available={!error&&sessionsAvailable(account,platform)} close={closePanel}/>}
     {account&&platform&&panel?.kind==="stickers"&&panel.id===accountId&&<StickerChoicesPanel key={`stickers:${accountId}`} client={client} account={account} plugin={platform}
@@ -246,7 +287,10 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
       available={!error&&packsAvailable(account,platform)} close={closePanel}/>}
     {account && platform && panel?.kind === "savedGifs" && panel.id === accountId &&
       <SavedGifsPanel key={`savedGifs:${accountId}`} client={client} account={account}
-        available={!error && savedGifsAvailable(account, platform)} close={closePanel}/>}
+        available={!error && savedGifsAvailable(account, platform)} searchEnabled={platform.capabilities?.["gifs.search"] === true} close={closePanel}/>}
+    {account && platform && panel?.kind === "emojiMedia" && panel.id === accountId &&
+      <EmojiPacksPanel key={`emojiMedia:${accountId}`} client={client} account={account} plugin={platform}
+        available={!error && emojiMediaAvailable(account, platform)} close={closePanel}/>}
     {account&&panel?.kind==="stickerHistory"&&panel.id===accountId&&<StickerReceiptHistoryPanel key={`stickerHistory:${accountId}`} client={client} account={account}
       available={!error} close={closePanel}/>}
     {account && platform && panel?.kind === "auth" && panel.id === accountId &&

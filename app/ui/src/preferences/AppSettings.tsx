@@ -1,18 +1,26 @@
-import { useId,useLayoutEffect,useRef } from "react";
+import { AppearanceFields } from "./AppearanceFields";
+import { defaultChatAppearance } from "./appearance";
+import type { CoreClient } from "../core";
+import { GhostModeControl, hasGhostMode } from "./GhostModeControl";
+import { useCallback,useId,useLayoutEffect,useRef } from "react";
 import { localeSelectionReady,useLocale } from "../i18n";
 import { useAppPreferences } from "./PreferencesProvider";
 import { themeTokens } from "./theme";
 import { accentNames,accentPresets,isThemeId,namedPaletteIds,namedPalettes,paletteAccent,resolvePalette } from "./palettes";
+import type { CoreChange } from "../core";
+import { useSnapshot } from "../components/useSnapshot";
+import type { NotificationPreferences } from "./model";
 import "./preferences.css";
-export function AppSettings(){const {state}=useAppPreferences();return state.open?<PreferencesDialog/>:null;}
-function PreferencesDialog(){
+const inventoryChanged=(change:CoreChange)=>change.kind==="inventory"||change.kind==="account"||change.kind==="reset";
+export function AppSettings({client}: {client?: CoreClient} = {}){const {state}=useAppPreferences();return state.open?<PreferencesDialog client={client}/>:null;}
+function PreferencesDialog({client}: {client?: CoreClient}){
   const {store,state,system}=useAppPreferences(),{t,renderNotice}=useLocale();const dialog=useRef<HTMLDialogElement>(null),heading=useId();
   const preferences=state.draft,defaults=themeTokens({...preferences,incomingBubble:null,outgoingBubble:null},system);
   const palette = resolvePalette(preferences.theme, system);
   const suggestions=accentPresets(palette),selectedAccent=suggestions.indexOf(preferences.accent);
   useLayoutEffect(()=>{const element=dialog.current!;element.showModal();return()=>element.close();},[]);
   return <dialog ref={dialog} className="preferences-dialog" aria-labelledby={heading} onCancel={event=>{event.preventDefault();store.cancel();}}>
-    <h2 id={heading}>{t("App settings")}</h2><p>{t("Live preview. Changes are saved only when you press Save.")}</p>
+    <h2 id={heading}>{t("App settings")}</h2><p>{t("Appearance changes are previewed live and stored when you press Save.")}</p>
     <fieldset disabled={state.saving}>
       <label>{t("Theme")}<select aria-label={t("Theme")} value={preferences.theme} onChange={event=>{if(isThemeId(event.target.value))store.edit({theme:event.target.value});}}>
         <option value="system">{t("Follow system theme")}</option>
@@ -35,9 +43,12 @@ function PreferencesDialog(){
         onChange={event=>store.edit({outgoingBubble:event.target.value.toLowerCase()})}/><span>{preferences.outgoingBubble??defaults["bubble-out"]}</span></label>
       <label className="preferences-check"><input type="checkbox" aria-label={t("Use default outgoing bubble")} checked={preferences.outgoingBubble===null}
         onChange={event=>store.edit({outgoingBubble:event.target.checked?null:defaults["bubble-out"]})}/>{t("Use theme default")}</label>
+      <AppearanceFields value={preferences.appearance ?? defaultChatAppearance} edit={appearance => store.edit({appearance})}/>
       {localeSelectionReady&&<label>{t("Language")}<select aria-label={t("Language")} value={preferences.locale} onChange={event=>store.edit({locale:event.target.value as "en"|"ru"})}>
         <option value="en">{t("English")}</option><option value="ru">{t("Русский")}</option></select></label>}
+      <NotificationSettings/>
     </fieldset>
+    {hasGhostMode(client) && <GhostModeControl client={client}/>}
     {state.notice&&<p className="preferences-notice" role="status">{renderNotice(state.notice)}</p>}
     {state.baseRevision==="18446744073709551615"&&<p role="status">{t("Preferences revision is exhausted. Save is disabled.")}</p>}
     <div className="preferences-actions"><button type="button" disabled={state.saving} onClick={store.defaults}>{t("Restore defaults")}</button>
@@ -45,4 +56,32 @@ function PreferencesDialog(){
       <button type="button" disabled={state.saving} onClick={store.cancel}>{t("Cancel")}</button>
       <button className="preferences-save" type="button" disabled={!store.canSave()} onClick={()=>void store.save()}>{t(state.saving?"Saving…":"Save preferences")}</button></div>
   </dialog>;
+}
+
+function NotificationSettings(){
+  const {client,store,state}=useAppPreferences(),{locale}=useLocale();
+  const read=useCallback(()=>client.inventory({}),[client]);
+  const {data:inventory,error,retry}=useSnapshot(client,read,inventoryChanged);
+  const settings=state.draft.notifications;
+  const text=(en:string,ru:string)=>locale==="ru"?ru:en;
+  const edit=(change:Partial<NotificationPreferences>)=>store.edit({notifications:{...settings,...change}});
+  return <section className="preferences-notifications" aria-labelledby="notification-settings-heading">
+    <h3 id="notification-settings-heading">{text("Desktop notifications","Уведомления на рабочем столе")}</h3>
+    <label className="preferences-check"><input type="checkbox" checked={settings.enabled} onChange={event=>edit({enabled:event.target.checked})}/>{text("Enable notifications","Включить уведомления")}</label>
+    <label className="preferences-check"><input type="checkbox" checked={settings.reactions} disabled={!settings.enabled} onChange={event=>edit({reactions:event.target.checked})}/>{text("Reaction notifications","Уведомления о реакциях")}</label>
+    <label className="preferences-check"><input type="checkbox" checked={settings.sound} disabled={!settings.enabled} onChange={event=>edit({sound:event.target.checked})}/>{text("Notification sound","Звук уведомлений")}</label>
+    <h4>{text("Notify for accounts","Уведомления для аккаунтов")}</h4>
+    {error?<p role="status">{text("Could not load accounts.","Не удалось загрузить аккаунты.")} <button type="button" onClick={retry}>{text("Retry","Повторить")}</button></p>
+      :!inventory?<p role="status">{text("Loading accounts…","Загрузка аккаунтов…")}</p>
+      :inventory.accounts.length===0?<p>{text("No accounts yet.","Аккаунтов пока нет.")}</p>
+      :inventory.accounts.map((account,index)=>{
+        const included=!settings.excludedAccounts.includes(account.accountId);
+        const platform=inventory.plugins.find(plugin=>plugin.pluginId===account.pluginId)?.name??text("Account","Аккаунт");
+        const label=account.label?.trim()||`${platform} ${index+1}`;
+        return <label className="preferences-check" key={account.accountId}><input type="checkbox" checked={included}
+          disabled={!settings.enabled||(included&&settings.excludedAccounts.length>=64)} onChange={event=>edit({excludedAccounts:event.target.checked
+            ?settings.excludedAccounts.filter(id=>id!==account.accountId):[...settings.excludedAccounts,account.accountId]})}/><span>{label}{account.label?.trim()?` · ${platform}`:""}</span></label>;
+      })}
+    {settings.excludedAccounts.length>=64&&<p role="status">{text("The limit is 64 excluded accounts. Enable an account to exclude another.","Можно исключить до 64 аккаунтов. Включите один аккаунт, чтобы исключить другой.")}</p>}
+  </section>;
 }

@@ -18,7 +18,7 @@ struct Metadata {kind:Kind,can_edit_title:bool,can_edit_about:bool}
 struct Observation {title:String,about:String,metadata:Metadata}
 impl Observation {
     fn capture(obs:&Conversation,target:&Target)->Option<Self> {
-        let metadata:Metadata=serde_json::from_value(obs.ext.as_ref()?.get("telegram")?.get("group_metadata")?.clone()).ok()?;
+        let metadata:Metadata=serde_json::from_value(obs.ext.as_ref()?.get(if target.owner.plugin_id == "max" { "max" } else { "telegram" })?.get("group_metadata")?.clone()).ok()?;
         if !matches!((&metadata.kind,target.row.kind.as_str()),(Kind::BasicGroup|Kind::Supergroup,"group")|(Kind::Broadcast,"channel")) {return None;}
         let title=obs.title.as_ref()?;let about=obs.about.as_ref()?;
         if title.len()>READ_TEXT||about.len()>READ_TEXT||title.contains('\0')||about.contains('\0') {return None;}
@@ -166,7 +166,7 @@ async fn execute(core:&Arc<Core>,svc:&Service,job:&Job,cancel:CancellationToken,
         if raw.as_object().is_none_or(|value|!value.is_empty()) {return Err(Failure::OutcomeUnknown);}
         check_db(core,job,&cancel,actual).await.map_err(|_|Failure::OutcomeUnknown)?;return Ok(Value::Null);
     }
-    let mut raw=raw;let _=group_invite_link::take_namespace(&mut raw);
+    let mut raw=raw;group_invite_link::strip_namespace(&mut raw);
     let obs=serde_json::from_value::<ChatsGetResult>(raw).map_err(|_|Failure::Internal)?.conversation;
     if obs.id!=target.thread.chat_id||obs.kind.as_str()!=target.row.kind {return Err(Failure::Conflict);}
     let observed=Observation::capture(&obs,target);

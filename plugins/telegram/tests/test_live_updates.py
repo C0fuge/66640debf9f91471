@@ -1,0 +1,86 @@
+"""Locked MessageBox socket/difference provenance without network or sessions."""
+import asyncio
+import logging
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+from telethon import types as tl
+from telethon._updates.entitycache import EntityCache
+from telethon._updates.messagebox import MessageBox, ENTRY_ACCOUNT
+from telethon._updates.session import SessionState, ChannelState
+from telegram_plugin import live_updates
+
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def box():
+    original = MessageBox(logging.getLogger("synthetic-messagebox"))
+    original.load(SessionState(1, 1, False, 1, 0, int(NOW.timestamp()), 0, None), [ChannelState(8, 1)])
+    return live_updates.NotificationMessageBox(original), EntityCache()
+
+
+def test_real_messagebox_distinguishes_socket_account_and_channel_differences():
+    async def run():
+        owner = SimpleNamespace(state="connected", data={})
+        live_updates.activate(owner)
+        updates, cache = box()
+        direct = tl.UpdateMessageReactions(tl.PeerUser(2), 1, tl.MessageReactions([]))
+        result = []
+        updates.process_updates(tl.UpdateShort(direct, NOW), cache, result)
+        assert result == [direct]
+        assert live_updates.observation(owner, direct) is not None
+        updates.try_begin_get_diff(ENTRY_ACCOUNT, "synthetic catch-up")
+        recovered = tl.UpdateMessageReactions(tl.PeerUser(2), 1, tl.MessageReactions([]))
+        message = tl.Message(2, tl.PeerUser(2), NOW, "Synthetic")
+        diff = tl.updates.Difference([message], [], [recovered], [], [], tl.updates.State(2, 0, NOW, 0, 0))
+        result, _, _ = updates.apply_difference(diff, cache)
+        assert recovered in result and any(isinstance(item, tl.UpdateNewMessage) for item in result)
+        assert all(live_updates.observation(owner, item) is None for item in result)
+        updates.try_begin_get_diff(8, "synthetic channel catch-up")
+        recovered_channel = tl.UpdateMessageReactions(tl.PeerChannel(8), 3, tl.MessageReactions([]))
+        channel_message = tl.Message(3, tl.PeerChannel(8), NOW, "Synthetic")
+        diff = tl.updates.ChannelDifference(2, [channel_message], [recovered_channel], [], [], final=True)
+        request = SimpleNamespace(channel=SimpleNamespace(channel_id=8))
+        result, _, _ = updates.apply_channel_difference(request, diff, cache)
+        assert recovered_channel in result and any(isinstance(item, tl.UpdateNewChannelMessage) for item in result)
+        assert all(live_updates.observation(owner, item) is None for item in result)
+        # Pausing and reactivating a connection cannot resurrect a captured hint.
+        original = live_updates.observation(owner, direct)
+        live_updates.pause(owner)
+        live_updates.activate(owner)
+        assert not live_updates.is_current(owner, original)
+    asyncio.run(run())
+
+
+def test_recovered_gap_keeps_historical_tag_when_socket_processing_later_flushes_it():
+    async def run():
+        updates, cache = box()
+        updates.try_begin_get_diff(ENTRY_ACCOUNT, "synthetic catch-up")
+        recovered = tl.UpdateNewChannelMessage(tl.Message(3, tl.PeerChannel(8), NOW, "Synthetic"), 3, 1)
+        diff = tl.updates.Difference([], [], [recovered], [], [], tl.updates.State(2, 0, NOW, 0, 0))
+        updates.apply_difference(diff, cache)
+        assert 8 in updates.possible_gaps
+        direct = tl.UpdateNewChannelMessage(tl.Message(2, tl.PeerChannel(8), NOW, "Synthetic"), 2, 1)
+        result = []
+        updates.process_updates(tl.UpdateShort(direct, NOW), cache, result)
+        assert recovered in result and direct in result
+        owner = SimpleNamespace(state="connected", data={})
+        live_updates.activate(owner)
+        assert live_updates.observation(owner, direct) is not None
+        assert live_updates.observation(owner, recovered) is None
+    asyncio.run(run())
+
+
+def test_unknown_telethon_version_preserves_ingestion_without_live_authority(monkeypatch):
+    async def run():
+        updates, _ = box()
+        original = updates._original
+        client = SimpleNamespace(_message_box=original)
+        monkeypatch.setattr(live_updates, "__version__", "unknown")
+        live_updates.install(client)
+        assert client._message_box is original
+        owner = SimpleNamespace(state="connected", data={})
+        live_updates.activate(owner)
+        unmarked = tl.UpdateMessageReactions(tl.PeerUser(2), 1, tl.MessageReactions([]))
+        assert live_updates.observation(owner, unmarked) is None
+    asyncio.run(run())

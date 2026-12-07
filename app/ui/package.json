@@ -16,6 +16,7 @@
     "@tanstack/react-virtual": "3.13.12",
     "@tauri-apps/api": "2.8.0",
     "@telegraf/entity": "0.7.0",
+    "lottie-web": "5.13.0",
     "lucide-react": "0.545.0",
     "qrcode.react": "4.2.0",
     "react": "19.2.0",

@@ -1,13 +1,21 @@
+import { forwardSupported, type ForwardSource } from "../core/messageForward";
+import { ForwardMessageDialog } from "./thread/ForwardMessageDialog";
+import { ChatExportButton } from "./ChatExportButton";
 import { groupActionLedger } from "./groups/groupActionLedger";
 import { GroupJoinRequestsPanel } from "./groups/GroupJoinRequestsPanel";
 import { groupJoinRequestsAccess } from "./groups/groupJoinRequests";
+import { EmojiPreview, emojiMediaAvailable } from "./accounts/EmojiMediaPanel";
+import { AccountDialog } from "./accounts/AccountDialog";
+import { emojiId, emojiSupported, type EmojiSource } from "../core/emojiMedia";
 import { useLocale } from "../i18n";
+import { hasGhostMode, ThreadGhostMode } from "../preferences/GhostModeControl";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import type { AccountSummary, ChatSummary, CoreClient, HistoryItem, HistoryPage, MediaAccess, Message, PluginSummary, ReplyOwnerContext, ReplySelection, ThreadKey, ThreadPaneProps } from "../core";
 import { draftFor, replySelection } from "./composer/drafts";
 import { distinctItems, historyKey, messageDate, pageSize, prependPage } from "./thread/history";
 import { RichText } from "./thread/RichText";
+import { ChatAvatar } from "./thread/ChatAvatar";
 import { watchLocalHistory } from "./thread/historySignal";
 import { failureCode, failureText, threadId } from "./thread/shared";
 import { useAccountReads } from "./thread/useAccountReads";
@@ -30,7 +38,7 @@ import { ProfileCard, profileAvailable } from "./profiles/ProfileCard";
 import { senderSelection } from "./profiles/profileRead";
 import { MessageRepliesPanel } from "./thread/MessageRepliesPanel";
 import { MessageExtrasPanel } from "./thread/MessageExtrasPanel";
-import { messageExtraTarget,type MessageExtraTarget } from "./thread/messageExtras";
+import { callbackButtons,messageExtraTarget,type MessageExtraTarget } from "./thread/messageExtras";
 import "./thread.css";
 
 function deliveryLabel(value: string, render: (value: string) => string) {
@@ -47,7 +55,26 @@ function chatKind(kind: string, render: (value: string) => string) {
   }
 }
 
-function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile,selectReplies,selectReaders,selectTranslation,selectViewer,viewerBusy }: {
+type MessageEmoji = {source:Extract<EmojiSource,{kind:"message"}>; label:string};
+
+function messageEmoji(thread: ThreadKey, message: Message, context: ReplyOwnerContext | null): MessageEmoji[] {
+  const reply = replySelection({...thread,topicId:message.topicId}, message, context);
+  if (!reply || !emojiId(reply.messageId) || !message.text || thread.topicId !== null && thread.topicId !== message.topicId) return [];
+  const {messageId, rowKey, ownerContext} = reply;
+  const seen = new Set<string>();
+  const spoilers = message.entities.filter(entity => entity.type === "spoiler");
+  return message.entities.flatMap(entity => {
+    const id = entity.customEmojiId;
+    if (entity.type !== "custom_emoji" || !emojiId(id) || seen.has(id) || entity.length < 1
+      || spoilers.some(spoiler => entity.offset < spoiler.offset + spoiler.length && spoiler.offset < entity.offset + entity.length)) return [];
+    const label = message.text!.slice(entity.offset, entity.offset + entity.length);
+    if (!label || label.length > 64 || seen.size >= 16) return [];
+    seen.add(id);
+    return [{source:{kind:"message", thread, selection:{messageId,rowKey,ownerContext}, emojiId:id}, label}];
+  });
+}
+
+function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile,selectReplies,selectReaders,selectTranslation,selectTranscription,selectBotButton,selectViewer,viewerBusy,selectEmoji,selectForward }: {
   thread: ThreadKey; message: Message; date: ReturnType<typeof messageDate>; showSender: boolean;
   client: CoreClient; plugin?: PluginSummary | null; disabled: boolean; select: (action: ActionSelection) => void; selectPoll: (poll: PollSelection) => void;
   mediaAccess?: MediaAccess; selectMedia: (media: MediaSelection) => void;
@@ -57,13 +84,24 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
   selectReplies?: (selection: ReplySelection) => void;
   selectReaders?: (target: MessageExtraTarget) => void;
   selectTranslation?: (target: MessageExtraTarget) => void;
+  selectTranscription?: (target: MessageExtraTarget) => void;
+  selectBotButton?: (target: MessageExtraTarget) => void;
   selectViewer:(target:CachedMediaTarget)=>void;viewerBusy:boolean;
+  selectEmoji?: (selection:MessageEmoji) => void;
+  selectForward?: (source: ForwardSource) => void;
 }) {
   const { t, renderNotice } = useLocale();
   const sender = message.direction === "out" ? t("You") : message.senderName;
   const profile = senderSelection(thread, message, profileOwnerContext);
+  const forwardThread = {...thread, topicId: message.topicId};
+  const forwarded = selectForward ? replySelection(forwardThread, message, profileOwnerContext) : null;
+  const forward = forwarded && selectForward ? () => selectForward({thread: forwardThread, selection: {
+    messageId:forwarded.messageId, rowKey:forwarded.rowKey, ownerContext:forwarded.ownerContext,
+  }}) : undefined;
   const readers=selectReaders?messageExtraTarget("readers",thread,message,profileOwnerContext):null;
   const translation=selectTranslation?messageExtraTarget("translation",thread,message,profileOwnerContext):null;
+  const transcription=selectTranscription?messageExtraTarget("transcription",thread,message,profileOwnerContext):null;
+  const buttons=selectBotButton&&profile&&!message.deleted?callbackButtons(message):[];
   const viewer=typeof client.cachedMediaSource==="function"&&typeof client.openCachedMedia==="function"&&typeof client.closeCachedMedia==="function"
     ?cachedMediaTarget(thread,message,profileOwnerContext):null;
   const reply = replySelection(thread, message, ownerContext);
@@ -80,24 +118,34 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
       {message.text && <div className="thread-message-body" dir="auto">
         <RichText text={message.text} entities={message.entities} />
       </div>}
+      {selectEmoji && messageEmoji(thread, message, profileOwnerContext).map(item =>
+        <button key={item.source.emojiId} type="button" className="thread-attachment-action" disabled={disabled || viewerBusy}
+          onClick={() => selectEmoji(item)}>{t("Preview custom emoji {emoji}", {emoji:item.label})}</button>)}
       <ReactionSummary client={client} thread={thread} message={message} plugin={plugin} disabled={disabled} select={selectReactions} />
-      {!message.mediaKind && !message.attachment && !message.poll && !message.text && <span className="thread-secondary">{t("Empty message")}</span>}
+      {!message.mediaKind && !message.attachment && !message.poll && !message.text && !buttons.length && <span className="thread-secondary">{t("Empty message")}</span>}
     </>}
+    {selectBotButton&&buttons.length>0&&<div className="thread-message-actions" aria-label={t("Inline bot buttons")}>
+      {buttons.map(button=><button type="button" key={`${button.row}:${button.column}`} dir="auto" disabled={disabled} onClick={()=>{
+        const target=messageExtraTarget("botButton",thread,message,profileOwnerContext,button);
+        if(target)selectBotButton(target);
+      }}>{button.label}</button>)}
+    </div>}
     <footer className="thread-message-meta">
       {message.isPinned && !message.deleted && <span>{t("Pinned")}</span>}
       {message.edited && !message.deleted && <span>{t("edited")}</span>}
       {date ? <time dateTime={date.iso}>{date.time}</time> : <span>{t("Unknown time")}</span>}
       {message.direction === "out" && message.delivery && <span>{deliveryLabel(message.delivery, renderNotice)}</span>}
     </footer>
-    <MessageActionButtons client={client} plugin={plugin} message={message} disabled={disabled} select={select}
+    <MessageActionButtons client={client} plugin={plugin} message={message} disabled={disabled} select={select} forward={forward}
       profile={profile && selectProfile ? () => selectProfile(profile) : undefined} reply={reply ? () => {
       const current = draft.snapshot();
       if (!current.pending && !current.uncertain) draft.update({ reply, error: null });
     } : undefined} />
     {profile&&selectReplies&&<div className="thread-message-actions"><button type="button" disabled={disabled} onClick={()=>selectReplies(profile)}>{t("Check replies")}</button></div>}
-    {(readers||translation)&&<div className="thread-message-actions">
+    {(readers||translation||transcription)&&<div className="thread-message-actions">
       {readers&&selectReaders&&<button type="button" disabled={disabled} onClick={()=>selectReaders(readers)}>{t("Check readers")}</button>}
       {translation&&selectTranslation&&<button type="button" disabled={disabled} onClick={()=>selectTranslation(translation)}>{t("Translate message")}</button>}
+      {transcription&&selectTranscription&&<button type="button" disabled={disabled} onClick={()=>selectTranscription(transcription)}>{t("Transcribe voice message")}</button>}
     </div>}
   </article>;
 }
@@ -114,6 +162,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   useEffect(()=>{const changed=()=>renderClearLedger(v=>v+1);clearLedger.listeners.add(changed);return()=>{clearLedger.listeners.delete(changed);};},[clearLedger]);
   const unknownClear=clearLedger.receipts.some(receipt=>receipt.field==="clearHistory"&&receipt.phase==="unknown"&&receipt.thread.accountId===thread.accountId&&receipt.thread.chatId===thread.chatId);
   const [page, setPage] = useState<HistoryPage | null>(null);
+  const [emojiPreview, setEmojiPreview] = useState<MessageEmoji | null>(null);
   const [profile, setProfile] = useState<ReplySelection | null>(null);
   const [replySource,setReplySource]=useState<ReplySelection|null>(null);
   const [extraSource,setExtraSource]=useState<MessageExtraTarget|null>(null);
@@ -137,6 +186,10 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const latestLimit = useRef(pageSize);
   const [notice, setNotice] = useState("");
   const [action, setAction] = useState<ActionSelection | null>(null);
+  const [forwardSource, setForwardSource] = useState<ForwardSource | null>(null);
+  const canForward = forwardSupported(client) && !!plugin?.capabilities?.forward && plugin.phase === "running"
+    && account?.accountId === thread.accountId && account.enabled && account.phase === "running"
+    && account.state === "connected" && !account.reconnecting;
   const [poll, setPoll] = useState<PollSelection | null>(null);
   const [media, setMedia] = useState<MediaSelection | null>(null);
   const [viewer,setViewer]=useState<CachedMediaTarget|null>(null);
@@ -220,7 +273,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   useEffect(()=>{let active=true,stop:(()=>void)|undefined;
     void client.subscribe(change=>{if(active&&(change.kind==="reset"||change.kind==="historyClear"&&change.accountId===thread.accountId&&change.chatId===thread.chatId)){
       ++navigationEpoch.current;previewNav.invalidate();focusRow.current=null;scrollTarget.current={bottom:true};latestLimit.current=pageSize;
-      setPage(null);setCachedFocus(false);setFocusedHistoryKey(null);setAction(null);setProfile(null);setReplySource(null);setExtraSource(null);setPoll(null);setReaction(null);setMedia(null);setViewer(null);setSearchOpen(false);setSharedMediaOpen(false);setPinned(false);setNotice("");reads.reload();
+      setPage(null);setCachedFocus(false);setFocusedHistoryKey(null);setAction(null);setForwardSource(null);setProfile(null);setReplySource(null);setExtraSource(null);setPoll(null);setReaction(null);setMedia(null);setViewer(null);setSearchOpen(false);setSharedMediaOpen(false);setPinned(false);setNotice("");reads.reload();
     }}).then(value=>{if(!active)value();else stop=value;},()=>{});
     return()=>{active=false;stop?.();};
   },[client,thread.accountId,thread.chatId,previewNav,reads.reload]);
@@ -280,7 +333,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   });
 
   function showCachedMessage(next: HistoryPage) {
-    setCachedFocus(true); setNotice(""); setAction(null); setProfile(null); setReplySource(null); setPoll(null); setReaction(null);
+    setCachedFocus(true); setNotice(""); setAction(null); setForwardSource(null); setProfile(null); setReplySource(null); setPoll(null); setReaction(null);
     focusRow.current = next.target ?? null; scrollTarget.current = null;
     latestLimit.current = pageSize;
     setPage(next);
@@ -383,10 +436,14 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const hasReplies=plugin?.capabilities?.["replies.list"]===true&&["group","channel"].includes(chat.kind);
   const canReadReplies=hasReplies&&plugin?.phase==="running"&&account?.enabled===true&&account.phase==="running"&&account.state==="connected"&&!account.reconnecting;
   const extrasReady=plugin?.phase==="running"&&account?.enabled===true&&account.phase==="running"&&account.state==="connected"&&!account.reconnecting;
+  const canReadEmoji = emojiSupported(plugin, "custom_emoji") && emojiMediaAvailable(account, plugin)
+    && !!client.openEmojiMedia && !!client.cachedMediaSource;
   const canReadReaders=extrasReady&&plugin?.capabilities?.seen_by===true&&typeof client.listMessageReaders==="function";
   const canTranslate=extrasReady&&plugin?.capabilities?.translate===true&&typeof client.translateMessage==="function";
+  const canTranscribe=extrasReady&&plugin?.capabilities?.transcribe===true&&typeof client.transcribeMessage==="function";
+  const canPressBotButton=extrasReady&&plugin?.capabilities?.["bots.buttons"]===true&&typeof client.pressBotButton==="function";
   const extraMessage=extraSource&&page?.items.find(item=>item.kind==="message"&&item.message.rowKey===extraSource.selection.rowKey&&item.message.messageId===extraSource.selection.messageId);
-  const currentExtra=extraSource&&extraMessage?.kind==="message"?messageExtraTarget(extraSource.kind,thread,extraMessage.message,page?.ownerContext??null):null;
+  const currentExtra=extraSource&&extraMessage?.kind==="message"?messageExtraTarget(extraSource.kind,thread,extraMessage.message,page?.ownerContext??null,extraSource.button):null;
   const extraCurrent=!!(extraSource&&currentExtra&&currentExtra.fingerprint===extraSource.fingerprint&&JSON.stringify(currentExtra.selection)===JSON.stringify(extraSource.selection));
   const observedViewerTarget=viewer&&page?.items.find(item=>item.kind==="message"&&item.message.messageId===viewer.selection.messageId);
   const viewerChanged=!!(viewer&&(cachedMediaOwnerChanged(viewer,page?.ownerContext)
@@ -417,11 +474,14 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const initials = title.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]).join("");
   return <section className={"thread-pane"+(cachedFocus?" thread-pane-cached-focus":"")} aria-label={t("Conversation")}>
     {unknownClear&&<p role="status" className="thread-notice">{t("Cached messages may be stale after an unknown history clear.")}</p>}
-    <header className={'thread-header' + (typeof client.openCachedMessage === "function" || requestsAccess.read || hasMembers || hasMediaSearch || plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" ? ' thread-header-with-pins' : '')}>
-      <span className="thread-avatar" aria-hidden="true">{initials || "#"}</span>
+    <header className={'thread-header' + (typeof client.openCachedMessage === "function" || requestsAccess.read || hasMembers || hasMediaSearch || thread.topicId !== null && mediaAccess?.saveCopy === true || plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" ? ' thread-header-with-pins' : '')}>
+      <ChatAvatar key={JSON.stringify([thread.accountId,thread.chatId])} client={client} thread={thread} initials={initials}
+        available={account?.enabled===true&&account.state==="connected"&&!account.reconnecting
+          &&plugin?.phase==="running"&&plugin.capabilities?.avatars===true} />
       <div className="thread-heading"><h2 dir="auto">{title}</h2>
         <span>{chatKind(chat.kind, renderNotice)}{thread.topicId !== null && <> · {t("Topic")}</>}</span>
       </div>
+      {hasGhostMode(client) && <ThreadGhostMode client={client}/>}
       {requestsAccess.read&&<button type="button" className="thread-action" onClick={()=>setRequestsOpen(true)}>{t("Requests")}</button>}
       {hasMembers && <button type="button" className="thread-action" disabled={!canReadMembers} onClick={() => setMembersOpen(true)}>{t("Members")}</button>}
       {hasMediaSearch && <button type="button" className="thread-action" disabled={!canSearchMedia} onClick={() => setSharedMediaOpen(true)}>{t("Shared media")}</button>}
@@ -432,6 +492,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
         <button type="button" className="thread-action" disabled={!canReadPins} onClick={() => setPinned(true)}>{t("Pinned messages")}</button>}
       {hasScheduled && <button type="button" className="thread-action" disabled={!canReadScheduled} onClick={() => setScheduledOpen(true)}>{t("Scheduled")}</button>}
       <button type="button" className="thread-action" onClick={refresh} disabled={reads.busy || !reads.subscribed}>{t("Refresh")}</button>
+      {thread.topicId !== null && <ChatExportButton client={client} row={chat} className="thread-action" available={mediaAccess?.saveCopy === true}/>}
     </header>
     {typeof client.search === "function" && typeof client.openCachedMessage === "function" && <CachedSearchPanel client={client} thread={thread}
       visible={searchOpen} historyBusy={reads.busy || !reads.subscribed || previewNav.busy()} beginNavigation={beginNavigation}
@@ -472,9 +533,13 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
                   <Bubble thread={thread} message={row.item.message} date={row.date} showSender={row.showSender} client={client} plugin={plugin} mediaAccess={mediaAccess}
                     profileOwnerContext={page?.ownerContext ?? null}
                     viewerBusy={viewerWork.busy()} selectViewer={setViewer}
+                    selectEmoji={canReadEmoji ? setEmojiPreview : undefined}
                     selectProfile={canReadProfile ? setProfile : undefined}
                     selectReplies={canReadReplies?setReplySource:undefined}
                     selectReaders={canReadReaders?setExtraSource:undefined} selectTranslation={canTranslate?setExtraSource:undefined}
+                    selectTranscription={canTranscribe?setExtraSource:undefined}
+                    selectBotButton={canPressBotButton?setExtraSource:undefined}
+                    selectForward={canForward?setForwardSource:undefined}
                     ownerContext={chat.canPost === false ? null : page?.ownerContext ?? null}
                     disabled={reads.busy || !reads.subscribed || actionBusy || reloadRequired} select={setAction} selectPoll={setPoll} selectMedia={setMedia} selectReactions={setReaction} /></>}
             </div>;
@@ -492,7 +557,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
       available={canReadProfile && profileCurrent && reads.subscribed} close={() => setProfile(null)} />}
     {replySource&&<MessageRepliesPanel client={client} thread={thread} selection={replySource} available={canReadReplies&&replyCurrent&&reads.subscribed}
       title={chat.title} context={`${account?.label||t("Selected account")} · ${plugin?.name||t("Messenger")}`} close={()=>setReplySource(null)}/>}
-    {extraSource&&<MessageExtrasPanel client={client} target={extraSource} available={extraCurrent&&reads.subscribed&&(extraSource.kind==="readers"?canReadReaders:canTranslate)}
+    {extraSource&&<MessageExtrasPanel client={client} target={extraSource} available={extraCurrent&&reads.subscribed&&(extraSource.kind==="readers"?canReadReaders:extraSource.kind==="translation"?canTranslate:extraSource.kind==="transcription"?canTranscribe:canPressBotButton)}
       title={chat.title} context={`${account?.label||t("Selected account")} · ${plugin?.name||t("Messenger")}`} close={()=>setExtraSource(null)}/>}
     {requestsOpen&&<GroupJoinRequestsPanel key={threadId(thread)} client={client} row={{...chat,thread:{...thread,topicId:null}}} account={account} plugin={plugin} close={()=>setRequestsOpen(false)}/>}
     {membersOpen && <MembersPanel client={client} row={{...chat,thread:{...thread,topicId:null}}} thread={{ ...thread, topicId: null }} account={account} plugin={plugin} title={chat.title}
@@ -508,8 +573,14 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
     {poll && <PollPanel selection={poll} client={client} plugin={plugin} close={() => setPoll(null)} />}
     {media && <MediaJobsPanel selection={media} client={client} plugin={plugin} account={account} mediaAccess={mediaAccess}
       changed={mediaChanged} close={() => setMedia(null)} />}
+    {emojiPreview && <AccountDialog title={t("Emoji preview")} close={() => setEmojiPreview(null)}>
+      <EmojiPreview client={client} accountId={thread.accountId} source={emojiPreview.source} label={emojiPreview.label}
+        available={canReadEmoji && reads.subscribed}/>
+    </AccountDialog>}
     {viewer&&<CachedMediaViewer client={client} target={viewer} available={!viewerChanged} close={()=>setViewer(null)}/>}
     {reaction && <ReactionPanel selection={reaction} client={client} plugin={plugin} account={account} unavailable={reactionUnavailable} close={() => setReaction(null)} />}
+    {forwardSource && forwardSupported(client) && <ForwardMessageDialog client={client} source={forwardSource}
+      available={canForward && reads.subscribed && !reloadRequired} close={() => setForwardSource(null)}/>}
     {action && <MessageActionDialog selection={action} busy={actionBusy} close={() => setAction(null)} submit={submitAction} />}
   </section>;
 }

@@ -2,7 +2,7 @@
 from telethon import events, functions, types as tl
 from contact_hub_sdk import types as dto
 
-from . import polls, reactions, scheduled, user_lists
+from . import live_updates, message_extras, polls, reactions, scheduled, user_lists
 
 from .mapping import contact, conversation, draft, message, peer_id, sid
 
@@ -60,6 +60,8 @@ async def raw_update(account, update, client=None):
         # Conservative invalidation only: never synthesize a profile/contact
         # update from a main/story bit or perform native reads from this event.
         user_lists.changed(account)
+    elif isinstance(update, tl.UpdateTranscribedAudio) and client is not None:
+        message_extras.transcription_update(account, client, update)
     elif isinstance(update, tl.UpdateMessagePoll) and client is not None:
         await polls.refresh_live(account, client, update)
     elif isinstance(update, tl.UpdateMessageReactions) and client is not None:
@@ -91,7 +93,8 @@ def bind_updates(account, client):
             return
         if item := message(event.message):
             polls.observe(account, [item])
-            await account.messages_upsert([item])
+            origin = live_updates.observation(account, getattr(event, "original_update", None))
+            await account.messages_upsert([item], live=live_updates.is_current(account, origin))
 
     async def edited(event):
         if account.data.get("sign_out_retiring") is not None:return

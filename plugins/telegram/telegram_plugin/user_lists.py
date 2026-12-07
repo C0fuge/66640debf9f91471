@@ -1,4 +1,4 @@
-"""Bounded mutual-chat reads and confirmed main user-blocklist operations."""
+"""Bounded profile reads and confirmed main user-blocklist operations."""
 import asyncio
 import base64
 import hmac
@@ -13,7 +13,10 @@ from telethon import errors as tg, functions, types as tl, utils
 
 from .self_identity import fresh_self_peer
 
-from .mapping import contact, identifier, resolve_chat
+from .mapping import contact, entities_from_tl, identifier, resolve_chat
+from .media_info import media_info
+from .cache import atomic_file
+from .downloads import DownloadQueue
 from .session import translated
 
 MAX_AUXILIARY = 1024
@@ -95,7 +98,7 @@ def limit(value):
 class Work:
     def __init__(self, plugin, account, client, work, state, method):
         self.plugin, self.account, self.client, self.work, self.state = plugin, account, client, work, state
-        self.capability = "common_chats" if method == "contacts.common_chats" else "blocked"
+        self.capability = {"contacts.common_chats": "common_chats", "stories.list": "stories"}.get(method, "blocked")
         self.epoch = work["epoch"] if method == "blocked.list" else None
 
     def __getattr__(self, name):
@@ -138,6 +141,70 @@ async def user_peer(guard, user_id):
     if not isinstance(peer, tl.InputPeerUser) or number(peer.user_id, positive=True, wide=True) != expected:
         raise rpc.NotFound(kind="user")
     return peer
+
+
+async def stories(guard, p):
+    desired = number(identifier(p.story_id, "story_id"), positive=True) if p.story_id is not None else None
+    peer = await user_peer(guard, p.user_id)
+    result = await guard(functions.stories.GetPeerStoriesRequest(peer))
+    if (type(result) is not tl.stories.PeerStories or type(result.stories) is not tl.PeerStories
+            or type(result.stories.peer) is not tl.PeerUser or result.stories.peer.user_id != peer.user_id
+            or not isinstance(result.stories.stories, list) or len(result.stories.stories) > 128):
+        raise rpc.Internal("Telegram returned stories for an invalid profile.")
+    seen = set()
+    for item in result.stories.stories:
+        if type(item) not in (tl.StoryItem, tl.StoryItemDeleted, tl.StoryItemSkipped):
+            raise rpc.Internal("Telegram returned an unknown story.")
+        story_id = number(item.id, positive=True)
+        if story_id in seen:
+            raise rpc.Internal("Telegram returned duplicate stories.")
+        seen.add(story_id)
+    now = datetime.now(UTC)
+    items = []
+    for item in result.stories.stories:
+        story_id = item.id
+        if desired is not None and story_id != desired:
+            continue
+        if type(item) is not tl.StoryItem or flag(item.min):
+            continue
+        if (not isinstance(item.date, datetime) or item.date.utcoffset() is None
+                or not isinstance(item.expire_date, datetime) or item.expire_date.utcoffset() is None
+                or item.expire_date <= item.date):
+            raise rpc.Internal("Telegram returned invalid story dates.")
+        if item.expire_date <= now:
+            continue
+        photo = type(item.media) is tl.MessageMediaPhoto and type(item.media.photo) is tl.Photo
+        document = type(item.media) is tl.MessageMediaDocument and type(item.media.document) is tl.Document
+        if not (photo or document):
+            continue
+        media = media_info(item.media)
+        if media is None or media.kind not in ("photo", "video"):
+            continue
+        if item.entities is not None and (not isinstance(item.entities, list) or len(item.entities) > 128):
+            raise rpc.Internal("Telegram returned excessive story caption formatting.")
+        if desired is not None:
+            if flag(item.noforwards) or getattr(item.media, "ttl_seconds", None) is not None:
+                raise rpc.NotSupported("This story restricts local previews.", capability="stories")
+            limit_bytes = 16 * 1024**2 if media.kind == "video" else 2 * 1024**2
+            if (media.kind == "video" and media.mime != "video/mp4"
+                    or media.bytes is not None and media.bytes > limit_bytes):
+                raise rpc.NotSupported("The story format or size is unavailable.", capability="stories")
+            queue = guard.account.data.setdefault("download_queue", DownloadQueue())
+            async with queue.slot():
+                guard.check()
+                suffix = ".mp4" if media.kind == "video" else ".jpg"
+                with atomic_file(guard.account.cache_dir, suffix, limit=limit_bytes) as (stream, publish):
+                    await guard._await(guard.client.download_media, item.media, file=stream)
+                    if not stream.size or item.expire_date <= datetime.now(UTC):
+                        raise rpc.Unavailable("The story preview is no longer available.")
+                    if media.kind == "video" and stream.size != media.bytes:
+                        raise rpc.Unavailable("Telegram returned an incomplete story video.")
+                    media.path = publish(check=guard.check)
+        items.append(dto.Story(id=str(story_id), user_id=p.user_id, media=media, caption=text(item.caption),
+                               entities=entities_from_tl(item.entities or []), posted_at=item.date, expires_at=item.expire_date))
+    answer = dto.StoriesListResult(stories=items)
+    encoded(answer)
+    return answer
 
 
 def mutual_chat(raw):
@@ -340,6 +407,8 @@ async def perform(plugin, account, client, work, pool, state, p, method):
             guard.check()
             if method == "contacts.common_chats":
                 result = await common(guard, p)
+            elif method == "stories.list":
+                result = await stories(guard, p)
             elif method == "blocked.list":
                 result = await blocked(guard, p)
             else:
@@ -367,7 +436,7 @@ async def invoke(plugin, account, client, p, method):
     if method == "blocked.set":
         if type(p.blocked) is not bool:
             raise rpc.InvalidParams(field="blocked")
-    else:
+    elif method != "stories.list":
         limit(p.limit)
     if method != "blocked.list" and identifier(p.user_id, "user_id", peer=True) <= 0:
         raise rpc.InvalidParams(field="user_id")

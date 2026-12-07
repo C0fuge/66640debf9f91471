@@ -1,4 +1,6 @@
 """Telegram TL values to and from the public plugin DTOs."""
+from base64 import b64encode
+
 from contact_hub_sdk import errors as rpc
 from contact_hub_sdk import types as dto
 from telethon import types as tl, utils
@@ -173,6 +175,29 @@ def service_action(raw, sender, reply_id):
                              text=getattr(action, "message", None) or (type(action).__name__ if kind == "other" else None))
 
 
+def inline_buttons(raw):
+    markup = getattr(raw, "reply_markup", None)
+    if not isinstance(markup, tl.ReplyInlineMarkup) or len(markup.rows) > 16:
+        return None
+    rows = []
+    for row in markup.rows:
+        if not isinstance(row, tl.KeyboardInlineButtonRow) or len(row.buttons) > 8:
+            return None
+        buttons = []
+        for button in row.buttons:
+            label = getattr(button, "text", "")
+            action = button.type if isinstance(button, tl.KeyboardInlineButton) else None
+            if (isinstance(action, tl.InlineButtonTypeCallback) and not action.requires_password
+                    and type(label) is str and 0 < len(label.encode()) <= 256
+                    and type(action.data) is bytes and 0 < len(action.data) <= 64):
+                buttons.append(dto.InlineButton(text=label, kind="callback", data=b64encode(action.data).decode("ascii")))
+            else:
+                # Keep the original coordinates without granting unsupported actions.
+                buttons.append(dto.InlineButton(text="", kind="other"))
+        rows.append(buttons)
+    return rows or None
+
+
 def message(raw):
     if not getattr(raw, "date", None) or not getattr(raw, "peer_id", None) or isinstance(raw, tl.MessageEmpty):
         return None
@@ -204,6 +229,7 @@ def message(raw):
                        entities=entities_from_tl(getattr(raw, "entities", None)) if text is not None else None,
                        media=media_info(getattr(raw, "media", None)),
                        poll=poll_info(getattr(raw, "media", None), entities_from_tl),
+                       buttons=inline_buttons(raw),
                        reactions=reaction_info(getattr(raw, "reactions", None)),
                        reactors=recent_reactors(getattr(raw, "reactions", None)),
                        reply_to=reply, forward_from=forward,

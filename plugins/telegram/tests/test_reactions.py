@@ -1,3 +1,4 @@
+from telegram_plugin import live_updates
 import asyncio
 import copy
 from datetime import timedelta
@@ -242,10 +243,14 @@ def test_live_minimum_refetch_validates_message_and_both_topic_envelopes():
         value, account = client(raw), owner()
         value.get_input_entity.return_value = tl.InputPeerChannel(8, 0)
         event = tl.UpdateMessageReactions(raw.peer_id, raw.id, raw.reactions, top_msg_id=42)
+        account.state = "connected"
+        live_updates.activate(account)
+        live_updates._mark([event], True)
         value.return_value = response(raw, state(), topic=42)
         await raw_update(account, event, value)
         account.reaction_changed.assert_awaited_once()
         args = account.reaction_changed.await_args
+        assert args.kwargs["live"] is True
         assert args.args[:2] == ("-1000000000008", "4") and args.args[2][0].mine
         assert [item.user_id for item in args.kwargs["reactors"]] == ["-1000000000008", "18"]
         for outer, inner in [(43, 42), (42, 43)]:
@@ -254,6 +259,23 @@ def test_live_minimum_refetch_validates_message_and_both_topic_envelopes():
             await raw_update(account, event, value)
         assert account.reaction_changed.await_count == 1
         assert raw.reactions.min, "a rejected or combined update never mutates the original envelope"
+        event.top_msg_id = 42
+        value.return_value = response(raw, state(), topic=42)
+        live_updates._mark([event], False)
+        await raw_update(account, event, value)
+        assert account.reaction_changed.await_args.kwargs["live"] is False
+        live_updates._mark([event], True)
+        # A hydration that straddles a reconnect must retain the old readiness
+        # observation rather than attaching itself to the replacement connection.
+        async def reconnect(*args, **kwargs):
+            live_updates.pause(account)
+            live_updates.activate(account)
+            return response(raw, state(), topic=42)
+        value.side_effect = reconnect
+        await raw_update(account, event, value)
+        assert account.reaction_changed.await_args.kwargs["live"] is False
+        value.side_effect = None
+
         value.reset_mock()
         value.return_value = response(raw, state(), topic=43)
         with pytest.raises(rpc.Internal):

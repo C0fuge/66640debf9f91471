@@ -1,4 +1,4 @@
-# MAX plugin foundation (partial)
+# MAX connector
 
 This is an **offline-testable foundation, not a complete API 1.0 plugin or MAX
 parity implementation**. In particular, required `messages.fetch_recent` supports
@@ -40,20 +40,24 @@ host; pytest execution belongs to CI. No real-server behavior has been verified.
 | Device identity | Persist device ID, instance ID, selected phone/QR transport and generated user agent before connection; preserve session sync markers and rotated token | No device/transport migration UI |
 | Auth | Generic SDK phone, code, optional server-requested password challenge (three attempts), QR link/expiry/poll/confirmation; cancel/restart and rejected-input steps; no console providers | Existing accounts only; no registration, logout/settings for 2FA, email recovery or imported sessions |
 | Initial data | Emit login contacts/chats/messages and additional validated chat pages seeded by a present LOGIN `chatMarker`; buffer live events until discovery finishes | Absent login marker remains unknown/partial; no `conversations.synced` deletion/reconciliation signal or claim of exhaustive membership |
-| Live data | New/edited message upserts, chat updates, scoped message deletions | No durable event replay, read/presence/reaction/contact-change projection or gap closing |
-| Text send | One literal-text request using pinned payload models; basic same-chat reply; confirm only the returned outgoing platform message; emit the confirmed upsert | Only absent/empty entities are accepted; the advertised entity-type list is empty. Media, formatting, silent/scheduled/topic/comment/effect sends are unsupported |
+| Live data | New/edited message upserts, chat updates, scoped message deletions | No durable event replay, presence projection or gap closing |
+| Text send | One literal-text request using pinned payload models; basic same-chat reply; confirm only the returned outgoing platform message; emit the confirmed upsert | Only absent/empty entities are accepted; the advertised entity-type list is empty. Formatting, silent/scheduled/topic/comment/effect sends are unsupported |
 | Local send journal | A supplied `client_id` binds to the exact chat/text/reply payload. Confirmed retries return and re-emit the stored message. Authoritative results/upserts preserve the exact ID in `ext.max.client_id`, including an empty ID. Pending/unknown retries fail without sending again, across restart | Does **not** claim server deduplication or exactly-once delivery. No `client_id` means no durable local replay protection. Journal is capped at 10,000 entries; every private state file has a 64 MiB limit. New keyed sends are refused when full |
 | Delete | Fresh chat-scoped message preflight, one delete request, exact chat/ID acknowledgment, then scoped `messages.deleted` and `{}` success. `revoke=false` supports incoming messages; `revoke=true` requires outgoing sender identity | At most 100 input IDs, duplicates normalized; regular `USER` messages only. Comments, scheduled/service messages, admin deletion of others' messages and automatic replay are unsupported. Server permissions still apply |
 | Edit | Fresh single-message and single-chat preflight; literal plain text; one request with unchanged attachments omitted; required exact returned edited message | Saved Messages and explicitly writable ordinary member groups only. Observed per-run server timeout, strict message age and no-edit flags are required; no media/formatting/links, channels, other DMs, scheduled/comments/service messages or replay |
-| Profiles | Fresh single-user `CONTACT_INFO` read for `profile.get` and `contacts.info`; exact current owner/runtime and original `ONEME` names | No cached login/custom-name fallback, avatar download/path, inferred username/status/flags/birthday or profile mutations; verified in combined cloud run46316723398 |
-| Recent history | Request a newest page, deduplicate IDs and sort by timestamp/numeric ID descending; bounded limit 1–200 and four actual native tasks per Runtime, with configured caller timeout | Continuation is unsupported; even short/empty pages cannot falsely close history. Caller cancellation/timeout and stop cancel native work; a cancellation-ignoring task retains admission until it actually finishes |
+| Profiles | Fresh single-user `CONTACT_INFO` read for `profile.get` and `contacts.info`; exact current owner/runtime and original `ONEME` names | No cached login/custom-name fallback, avatar path, inferred username/status/birthday, or photo/username mutation |
+| File delivery | Send one JPEG/PNG photo, MP4 video or document with an optional literal caption and same-chat reply. Download a single photo/video/voice/document into the account cache; read fresh user/chat avatars and the latest profile photo | The application picker classifies JPEG/PNG as photos and other files as documents. The explicit `video` protocol kind sends MP4 as video. Albums, voice/video-note uploads, unsafe files and external/HLS-only playback remain unavailable |
+| Message actions | One native forward with attribution, standard emoji reactions, scoped pin/unpin and ordinary polls | The app supports reactions, pin/unpin and poll voting/closing. Pin lists return one bounded page and claim completion only at a stable observed count. Poll quizzes and batch forwarding remain unavailable |
+| Group operations | Exact chat reads, account-scoped member pagination, title/about and supported permission flags, ordinary create/join/leave and private invite link reads/rotation | The App consumes group metadata/permission edits and member lists. Its reviewed create/join/leave and invite-link flows require separate native evidence contracts |
+| Manual folders | Read native custom folder order; create, rename, delete, and change explicit chat membership through the App folder manager | Dynamic folder composition and native built-in folders have platform-specific behavior; the manual editor leaves them unchanged |
+| Chat notifications | Review the observed group/channel notification setting and apply timed mute or explicit unmute through the chat settings panel | Requires the exact server setting in this run. Other chat flags and chats without a reported setting remain unavailable |
+| Account operations | Fresh phone lookup, contact membership and custom names, original profile text, observed privacy settings and scoped read receipts | Profile writes, privacy and read receipts are exposed through the frozen protocol. The existing App profile editor requires an additional reviewed-write contract |
+| Recent history | Request a newest page, validate its raw bounded envelope, deduplicate IDs and sort by timestamp/numeric ID descending; bounded limit 1–200 and four actual native tasks per Runtime, with configured caller timeout | Continuation is unsupported; even short/empty pages cannot falsely close history. Caller cancellation/timeout and stop cancel native work; a cancellation-ignoring task retains admission until it actually finishes |
 
-Only `auth.interactive`, `delete`, `delete.for_me`, `edit`, `send.entities:{types:[]}`,
-`profile` and `contacts.info` are advertised. Optional `chat.sync`, `contacts.list`,
-`history.fill_gap`, `history.jump_to_date`, attachments, search and other
-capabilities remain absent. Account ghost mode and unsupported request parameters
-are rejected explicitly. Auto-download has no effect while media is unsupported.
-Full chat/contact reconciliation needs a separately proven enumeration strategy.
+See `MaxPlugin.capabilities` for the declared contracts and parameter bounds.
+`chat.sync`, `contacts.list`, `history.fill_gap`, `history.jump_to_date` and
+shared-media search remain absent. Account ghost mode and unsupported request
+parameters are rejected explicitly.
 
 `request_timeout` is a validated integer (5–60 seconds). Optional `proxy` is typed
 and marked `x-secret`; no credentials are accepted through environment discovery.
@@ -247,3 +251,106 @@ stop/reconnect/replacement or cancellation cannot return an older owner's card.
 No receipt, send, profile/contact mutation or cache upsert is emitted. Name and
 bio output sizes are bounded. This addition awaits the shared cloud gate; no
 live-server profile/account was read during development.
+
+
+## Attachment and avatar evidence
+
+The pinned first-party bundle binds single-message reads to command 71 and
+scoped file, video and audio source requests to 88, 83 and 301. Its file action
+passes the actual attachment ID and original message and conversation, and
+receives `{url, unsafe}`. This adapter refuses server-flagged unsafe files while
+there is no approved override in the frozen contract. Downloads take their
+source from a fresh native read. Media and avatar URLs remain internal to the
+plugin. HTTPS uses a bounded stream and credential-free public-address resolver,
+including revalidation at redirects. The account cache receives a private
+regular file only after the complete body and exact declared length, if present,
+have been checked. The existing App media job owns publication of full attachments
+against its original message revision. Avatar downloads have a plugin method and Core event. The guarded App profile
+viewer uses the latest photo returned by command 39 for the observed user. The
+chat list still draws initials.
+
+The first-party upload flows use commands 80/82/87 and the optional failure in
+notification 136 before a single command 64 sends the prepared attachment. A
+photo uses the returned token and photo identity, and a document/video uses the
+identity reserved by MAX. A sent message has to match that exact identity,
+conversation, authenticated sender and caption. The selected file is held through
+its upload and closed before message dispatch. Timeouts or malformed responses
+after dispatch have an unknown outcome and never replay automatically. One MAX
+message can hold several attachments. The current message and download contracts
+address only one, so this adapter does not pick or silently discard attachments
+from a multi-attachment message.
+
+
+## Group and account evidence
+
+The pinned first-party web client uses chat information 48, chat updates 55,
+join/leave 57/58, member pages 59, contact mutation 34 and phone lookup 46.
+The ordinary group creation uses command 64 with a `CONTROL` attachment carrying
+its requested title and member identities. `chats.get` returns current metadata
+and permission observations. The app binds the metadata to the owning MAX plugin
+before issuing existing reviewed group edits. Private invite rotation consumes a
+bounded per-run review digest and verifies it against the current native link
+before dispatch. The link only appears in a direct reviewed observation and is
+excluded from chat upserts. Member cursors use the exact
+native continuation marker, scoped to the adapter run and observed query.
+This native marker is a separate mechanism from timestamp-only message history.
+
+First-party commands 16 and 22 return profile and privacy fields, respectively.
+A profile text change preserves the fresh original name for omitted name fields
+and verifies the returned original profile. Privacy reads use actual LOGIN/config
+observations. Only exact enum-backed rules which were present are returned, and a
+lost setting write invalidates the previously observed value. MAX has not yet
+established stable device session IDs for the frozen sessions contract.
+
+Command 50 marks the actual target message time obtained by a fresh read, never
+local wall time. It requires the authenticated user's current server marker and
+validates the returned marker and unread count. Only an exact target marker can
+produce a local read event for this message. Commands are issued once after
+preflight and uncertain writes are never replayed.
+
+
+## Reactions, polls, forwarding and pins
+
+MAX's own reaction policy reads the synchronized `POPULAR` catalogue (commands
+27 and 28) and chat restrictions (258). Message reads expose current reactions
+returned by the message or the scoped command 180. An add/clear uses command
+178/179 once, then verifies the caller's reaction in the native acknowledgment
+or fresh scoped read. Standard emoji selection is bounded to one.
+
+Ordinary polls use command 64 with returned poll and answer identifiers. Voting
+uses 304 and validates the server's chosen-answer bits. Closing uses command 67
+with the original poll ID, flags, and unchanged options. The avatar, photo and
+video URL paths are separate from these mutation acknowledgments. Forwarding
+checks the nested source message and conversation in the command-64 reply.
+
+Typed-chat pin operations use 242 and require an exact action, conversation and
+message match in `pinnedMessagesState`. A read uses 241 for the actual message
+page. A separately matched observation of 240 before and after the page can
+identify a whole pin list when the reported count equals its unique rows.
+Pin continuation remains explicit and unsupported when those conditions fail.
+
+
+## Manual folders
+
+The first-party client reads folder order with 272 and resolves any missing
+folder records with 273. Every referenced custom row is accounted for. The
+app shows the names of dynamic MAX folders and reports unsupported membership
+for them instead of representing them as empty. Native built-in folders are
+outside the custom folder manager. App create, rename, membership changes and
+delete use the original account proof with the normal folder lane. The native
+connector checks a fresh editable manual definition and preserves observed
+fields in command 274. The exact returned definition must agree before
+success. Deletion (276) requires the returned folder order to match the fresh
+original order with that exact folder removed. Mutations are serialized per
+account. MAX has not established a cross-device conditional-write marker.
+
+
+Chat mute uses the native notification setting `dontDisturbUntil` from LOGIN,
+configuration notifications and command 22. MAX's original indefinite mute
+sentinel stays visible as muted, while the app offers timed mute and explicit
+unmute. The connector requires a fresh active group/channel membership and an
+actual scoped configuration observation. It sends one exact chat setting and
+requires the result to confirm that chat and value. Missing, foreign or lost
+acknowledgments invalidate the prior value. Forcing a chat unread can change
+its message read watermark in the first-party client. The adapter leaves the
+frozen manual unread flag unavailable while a mark-only clear is unproved.

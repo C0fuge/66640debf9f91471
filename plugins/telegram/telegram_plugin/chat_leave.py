@@ -23,7 +23,7 @@ from .group_member_ban import date as valid_date
 
 READ, METHOD, FAMILY = "chats.get", "chats.leave", "chat_leave_view"
 CAPABILITY = {"review_profile": 1, "delete": False, "kinds": ["basicGroup", "supergroup", "broadcast"]}
-SIBLINGS = frozenset(("profile.get", "profile.update", "profile.photos", "contacts.info", "contacts.common_chats", "contacts.set", "blocked.list", "blocked.set", "lookup.username", "lookup.phone"))
+SIBLINGS = frozenset(("profile.get", "profile.update", "profile.photos", "contacts.info", "contacts.common_chats", "stories.list", "contacts.set", "blocked.list", "blocked.set", "lookup.username", "lookup.phone"))
 _HANDLERS = None
 _METHODS = tuple(METHODS[n] for n in (READ, METHOD))
 _METHOD_SHAPES = tuple((n.name,n.direction,n.capability,n.timeout_seconds,n.progress,n.params,n.result) for n in _METHODS)

@@ -10,7 +10,7 @@ use tokio::sync::{OwnedMutexGuard,broadcast};
 #[derive(Clone)]
 pub(super) struct Original {
     pub(super) owner:AccountStorageObservation,pub(super) run:CancellationToken,pub(super) caps:Arc<Capabilities>,
-    required:Vec<(&'static str,Value)>,
+    pub(super) required:Vec<(&'static str,Value)>,
 }
 impl Original {
     pub(super) fn live(&self,service:&Service)->Result<()> {
@@ -63,7 +63,7 @@ pub(super) fn canonical(rows:&[ReactionRow])->Result<Canonical> {
         set.insert((row.key.clone(),serde_json::to_string(&row.key_json).map_err(|_|Failure::Internal)?,row.count,row.mine,row.my_count));
     }Ok(set)
 }
-fn checked(db:&Db,captured:&Captured)->Result<(MessageRow,Option<Vec<ReactionRow>>)> {
+pub(super) fn checked(db:&Db,captured:&Captured)->Result<(MessageRow,Option<Vec<ReactionRow>>)> {
     let expected=&captured.target.message;
     Target {chat:expected.chat.clone(),topic:expected.topic.clone(),generation:captured.generation.clone()}.check(db,&captured.thread)?;
     let row=ch_db::get_message(db.conn(),expected.chat.id,&captured.id)?.ok_or(Failure::Missing)?;
