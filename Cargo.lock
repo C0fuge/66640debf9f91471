@@ -630,6 +630,7 @@ name = "ch-cli"
 version = "0.1.0"
 dependencies = [
  "ch-conformance",
+ "ch-db",
  "ch-protocol",
  "clap",
  "serde_json",
@@ -812,6 +813,7 @@ name = "contact-hub"
 version = "0.1.0"
 dependencies = [
  "ch-app",
+ "libloading",
  "serde_json",
  "tauri",
  "tauri-build",

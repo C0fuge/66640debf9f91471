@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+umask 077
+
+if [ "$#" -gt 1 ]; then
+    printf '%s\n' 'Usage: setup-plugins [python-interpreter]' >&2
+    exit 2
+fi
+script=$(readlink -f -- "$0")
+prefix=$(dirname -- "$script")
+python=${1:-python3}
+if ! command -v uv >/dev/null 2>&1; then
+    printf '%s\n' 'uv is required to install the bundled plugins.' >&2
+    exit 1
+fi
+for plugin in telegram max; do
+    environment="$prefix/plugins/$plugin/.venv"
+    if [ -e "$environment" ] || [ -L "$environment" ]; then
+        printf '%s\n' 'Plugin environment already exists. Use a fresh extraction.' >&2
+        exit 1
+    fi
+done
+for plugin in telegram max; do
+    (
+        cd -- "$prefix/plugins/$plugin"
+        UV_PROJECT_ENVIRONMENT="$PWD/.venv" uv sync --locked --no-dev \
+            --python "$python" --no-python-downloads --no-cache --no-config
+        test -x .venv/bin/python
+    )
+done

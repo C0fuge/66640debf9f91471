@@ -128,7 +128,9 @@ def test_isolated_sessions_and_stop(core):
 def test_invalid_settings(core):
     core.initialize()
     for settings, secrets, field in [({}, SECRETS, "api_id"), (CONFIG, {}, "api_hash"),
-                                     ({**CONFIG, "api_hash": SECRETS["api_hash"]}, {}, "api_hash"),
+                                     ({**CONFIG, "api_hash": "invalid"}, SECRETS, "api_hash"),
+                                     ({**CONFIG, "api_hash": None}, SECRETS, "api_hash"),
+                                     ({**CONFIG, "proxy_username": 123}, SECRETS, "proxy_username"),
                                      ({**CONFIG, "proxy_host": "auth@host"}, SECRETS, "proxy_host")]:
         assert core.error("account.start", core.start_params("a", settings, secrets))["data"]["field"] == field
     assert SECRETS["api_hash"] not in core.stderr_text

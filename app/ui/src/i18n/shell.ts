@@ -29,6 +29,7 @@ export const shellMessages = {
   "stopping": {en:"stopping",ru:"останавливается"}, "running": {en:"running",ru:"работает"},
   "Status unavailable": {en:"Status unavailable",ru:"Статус недоступен"},
   "Theme": {en:"Theme",ru:"Тема оформления"}, "Dark": {en:"Dark",ru:"Тёмная"}, "Light": {en:"Light",ru:"Светлая"},
+  "Follow system theme": {en:"Follow system theme",ru:"Как в системе"},
   "Classic palettes": {en:"Classic palettes",ru:"Классические палитры"},
   "Classic dark": {en:"Classic dark",ru:"Классическая тёмная"}, "Classic light": {en:"Classic light",ru:"Классическая светлая"},
   "Light palettes": {en:"Light palettes",ru:"Светлые палитры"}, "Dark palettes": {en:"Dark palettes",ru:"Тёмные палитры"},

@@ -8,6 +8,9 @@ use tokio::sync::broadcast::error::RecvError;
 mod save_dialog;
 #[cfg(target_os = "linux")]
 mod cached_media;
+mod launch;
+#[cfg(target_os = "linux")]
+mod tray;
 
 #[tauri::command]
 async fn core_request(raw:String, app: tauri::State<'_, Arc<App>>) -> Result<Value, ()> {
@@ -20,14 +23,14 @@ async fn clear_history_request(raw:String,app:tauri::State<'_ ,Arc<App>>)->Resul
 }
 
 fn main() {
-    let mut args = std::env::args_os().skip(1);
-    let demo = match (args.next(), args.next(), args.next()) {
-        (None, None, None) => None,
-        (Some(flag), Some(root), None) if flag == "--demo" => Some(std::path::PathBuf::from(root)),
-        _ => {
-            eprintln!("usage: contact-hub [--demo <rebuild-root>]");
-            std::process::exit(2);
-        }
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args == ["--help"] {
+        println!("{}", launch::USAGE);
+        return;
+    }
+    let Some(options) = launch::Options::parse(args) else {
+        eprintln!("{}", launch::USAGE);
+        std::process::exit(2);
     };
     let builder=tauri::Builder::default();
     #[cfg(target_os = "linux")]
@@ -36,20 +39,30 @@ fn main() {
     let builder=builder.invoke_handler(tauri::generate_handler![core_request,clear_history_request,cached_media::cached_media_bytes]);
     #[cfg(not(target_os = "linux"))]
     let builder=builder.invoke_handler(tauri::generate_handler![core_request,clear_history_request]);
+    #[cfg(target_os = "linux")]
+    let builder = builder.on_window_event(tray::window_event);
     let app=builder
         .setup(move|tauri_app|{
-            let plugins=tauri_app.path().resource_dir()?.join("plugins");
+            let plugins = match &options.plugins_dir {
+                Some(path) if path.is_dir() => path.clone(),
+                Some(_) => return Err(std::io::Error::other("The selected plugins directory is unavailable.").into()),
+                None => tauri_app.path().resource_dir()?.join("plugins"),
+            };
             #[cfg(target_os = "linux")]
-            let is_demo = demo.is_some();
+            let is_demo = options.demo.is_some();
             #[allow(unused_mut)] // Provider injection is Linux-only.
             let mut app=tauri::async_runtime::block_on(async{
-                match demo{Some(root)=>App::demo(&root).await,None=>App::desktop(plugins).await}
+                match &options.demo{Some(root)=>App::demo(root).await,None=>App::desktop(plugins).await}
             }).map_err(|_|std::io::Error::other("Could not open Contact Hub. Check the data directory, running instance, plugin installation and secret service."))?;
             #[cfg(target_os = "linux")]
             if !is_demo {
                 let provider = Arc::new(save_dialog::PortalSaveDialog::with_locale(app.dialog_locale()));
                 app.set_save_dialog(provider.clone());
                 app.set_open_file_dialog(provider);
+            }
+            #[cfg(target_os = "linux")]
+            if options.close_to_tray && tray::install(tauri_app, &app).is_err() {
+                eprintln!("Contact Hub could not create a tray icon. Closing the window will exit.");
             }
             let mut rx=app.subscribe();
             let stop=app.shutdown_signal();
@@ -62,6 +75,9 @@ fn main() {
                 }
             });
             tauri_app.manage(Arc::new(app));
+            if options.start_minimized && let Some(window) = tauri_app.get_webview_window("main") {
+                let _ = window.minimize();
+            }
             Ok(())
         })
         .build(tauri::generate_context!());

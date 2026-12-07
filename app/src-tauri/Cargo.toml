@@ -9,7 +9,7 @@ rust-version.workspace = true
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
-native-media-smoke = ["ch-app/native-media-smoke", "dep:tempfile"]
+native-media-smoke = ["ch-app/native-media-smoke"]
 
 [[bin]]
 name = "cached-media-native-smoke"
@@ -24,8 +24,10 @@ tauri = "2.12"
 ch-app = { path = "../../crates/ch-app" }
 serde_json.workspace = true
 tokio.workspace = true
-tempfile = { workspace = true, optional = true }
+tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+tauri = { version = "2.12", features = ["tray-icon"] }
+libloading = "=0.7.4"
 zbus = "=4.4.0"
 url = "=2.5.9"

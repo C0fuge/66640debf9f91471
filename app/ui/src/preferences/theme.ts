@@ -1,5 +1,5 @@
 import type { AppPreferences } from "./model";
-import { namedPalettes,namedPaletteIds,paletteMode,type NamedPaletteId } from "./palettes";
+import { namedPalettes,namedPaletteIds,paletteMode,resolvePalette,type NamedPaletteId,type PaletteMode } from "./palettes";
 const dark={surface:"#20252a",text:"#e9edef",muted:"#abb3b8",border:"#343a40",canvas:"#191d21",rail:"#171b1e",selected:"#30383b",quiet:"#8e999e",
   "avatar-tone-0":"#3d4856","avatar-tone-0-ink":"#c2d4ed","avatar-tone-1":"#46414e","avatar-tone-1-ink":"#dbcae7","avatar-tone-2":"#4b423b","avatar-tone-2-ink":"#e5cbb7","avatar-tone-3":"#364a47","avatar-tone-3-ink":"#c0dfd5","avatar-tone-4":"#4c3e43","avatar-tone-4-ink":"#edccd6",
   "rail-active":"#22282c","rail-hover":"#2a3034","avatar-surface":"#30383d","avatar-border":"#424b50","thread-avatar-surface":"#292f35",
@@ -38,9 +38,10 @@ function namedMap(id:NamedPaletteId):BaseTokens {
 // Each named entry is complete; semantic status/overlay/avatar roles are independent
 // of both the palette's suggested accent and the user's chosen accent.
 const namedMaps=Object.fromEntries(namedPaletteIds.map(id=>[id,namedMap(id)])) as Record<NamedPaletteId,BaseTokens>;
-export function themeTokens(preferences:AppPreferences):Record<string,string>{
-  const source=preferences.theme==="dark"||preferences.theme==="light"?null:namedPalettes[preferences.theme];
-  const base=preferences.theme==="light"?light:preferences.theme==="dark"?dark:namedMaps[preferences.theme];
+export function themeTokens(preferences: AppPreferences, system: PaletteMode = "dark"): Record<string, string> {
+  const palette = resolvePalette(preferences.theme, system);
+  const source = palette === "dark" || palette === "light" ? null : namedPalettes[palette];
+  const base = palette === "light" ? light : palette === "dark" ? dark : namedMaps[palette];
   const incoming=preferences.incomingBubble??base["bubble-in"],outgoing=preferences.outgoingBubble??base["bubble-out"];
   return {...base,"bubble-in":incoming,"bubble-out":outgoing,accent:preferences.accent,"accent-ink":foreground(preferences.accent),
     "accent-text":readableAccent(preferences.accent,[base.surface,base.canvas,base.rail,base.selected]),
@@ -49,8 +50,15 @@ export function themeTokens(preferences:AppPreferences):Record<string,string>{
     "bubble-in-muted":readableAccent(source?.incomingDate??base.muted,[incoming]),"bubble-out-muted":readableAccent(source?.outgoingDate??base.muted,[outgoing]),
     "bubble-in-accent":readableAccent(preferences.accent,[incoming]),"bubble-out-accent":readableAccent(preferences.accent,[outgoing])};
 }
-export function applyTheme(preferences:AppPreferences){
-  const root=document.documentElement;for(const [key,value] of Object.entries(themeTokens(preferences)))root.style.setProperty(`--${key}`,value);
-  root.dataset.theme=paletteMode(preferences.theme);root.dataset.palette=preferences.theme;
-  root.style.colorScheme=paletteMode(preferences.theme);root.lang=preferences.locale;
+export function applyTheme(preferences: AppPreferences, system: PaletteMode) {
+  const root = document.documentElement;
+  const palette = resolvePalette(preferences.theme, system);
+  const mode = paletteMode(palette);
+  for (const [key, value] of Object.entries(themeTokens(preferences, system))) {
+    root.style.setProperty(`--${key}`, value);
+  }
+  root.dataset.theme = mode;
+  root.dataset.palette = palette;
+  root.style.colorScheme = mode;
+  root.lang = preferences.locale;
 }

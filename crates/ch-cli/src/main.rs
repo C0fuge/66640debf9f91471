@@ -5,7 +5,7 @@ use clap::{Args, Parser, Subcommand};
 use std::{error::Error, path::PathBuf, process::ExitCode, time::Duration};
 
 #[derive(Parser)]
-#[command(name = "ch", version, about = "Contact Hub plugin tools")]
+#[command(name = "ch", version, about = "Contact Hub command-line tools")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -15,6 +15,26 @@ enum Command {
     Plugin {
         #[command(subcommand)]
         command: PluginCommand,
+    },
+    /// Create a private standalone snapshot of an existing Contact Hub database.
+    #[cfg(target_os = "linux")]
+    BackupDb {
+        /// Explicit source database path, usually hub.db.
+        #[arg(long)]
+        source: PathBuf,
+        /// New backup file in an existing directory.
+        #[arg(long)]
+        output: PathBuf,
+    },
+    /// Import the legacy cache into a new offline database snapshot.
+    #[cfg(target_os = "linux")]
+    ImportLegacy {
+        /// Explicit path of the legacy Contact Hub database.
+        #[arg(long)]
+        source: PathBuf,
+        /// New SQLite snapshot in an existing directory.
+        #[arg(long)]
+        output: PathBuf,
     },
 }
 #[derive(Subcommand)]
@@ -57,7 +77,26 @@ fn pair(raw: &str) -> Result<(String, String), String> {
 }
 
 async fn execute() -> Result<bool, Box<dyn Error>> {
-    let Command::Plugin { command } = Cli::parse().command;
+    match Cli::parse().command {
+        Command::Plugin { command } => execute_plugin(command).await,
+        #[cfg(target_os = "linux")]
+        Command::BackupDb { source, output } => {
+            tokio::task::spawn_blocking(move || ch_db::backup::create(&source, &output)).await??;
+            println!("Database backup created.");
+            Ok(true)
+        }
+        #[cfg(target_os = "linux")]
+        Command::ImportLegacy { source, output } => {
+            let report =
+                tokio::task::spawn_blocking(move || ch_db::legacy_import::create(&source, &output))
+                    .await??;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(true)
+        }
+    }
+}
+
+async fn execute_plugin(command: PluginCommand) -> Result<bool, Box<dyn Error>> {
     match command {
         PluginCommand::New(args) => {
             scaffold::create(args)?;

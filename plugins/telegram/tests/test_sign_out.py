@@ -63,6 +63,7 @@ def test_original_start_self_logout_close_exact_cleanup_and_auth_required_before
     run(case())
 
 @pytest.mark.parametrize('runtime',[
+    {},
     {'api_hash':'a'*32},
     {'api_hash':'a'*32,'proxy_username':'synthetic-user'},
     {'api_hash':'a'*32,'proxy_password':'synthetic-pass'},
@@ -71,7 +72,9 @@ def test_original_start_self_logout_close_exact_cleanup_and_auth_required_before
 def test_original_runtime_key_subset_deleted_while_core_settings_and_unrelated_files_remain(runtime):
     async def case():
         h=await Harness.create(runtime=runtime);sentinel=h.state/'unrelated.cache';sentinel.write_bytes(b'preserve')
-        settings=copy.deepcopy(h.account.params.settings);await read(h)
+        settings=copy.deepcopy(h.account.params.settings)
+        assert h.client.api_hash==settings['api_hash'] and h.account.params.secrets==runtime
+        await read(h)
         assert 'result' in await h.call(own.METHOD)
         assert {p['key'] for p in h.callbacks}==set(runtime)
         assert not h.secrets and sentinel.read_bytes()==b'preserve'

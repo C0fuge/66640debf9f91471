@@ -6,7 +6,7 @@ import re
 import stat
 from contextlib import contextmanager
 
-from contact_hub_sdk import errors as rpc
+from contact_hub_sdk import current_request, errors as rpc
 from telethon import TelegramClient, errors as tg
 
 from python_socks import ProxyError, ProxyType
@@ -47,15 +47,36 @@ def platform_errors():
         raise translated(exc) from None
 
 
+def _credential(account, key):
+    # Core supplies secret settings separately from the mutable runtime bundle.
+    # An explicit setting takes precedence, including an invalid supplied value.
+    ctx = current_request()
+    raw_settings = (ctx.raw_params["settings"]
+                    if ctx is not None and ctx.method == "account.start" and ctx.account is account
+                    else {})
+    if key in raw_settings:
+        # The SDK drops null dictionary entries when decoding account.start.
+        value = raw_settings[key]
+    elif key in account.settings:
+        value = account.settings[key]
+    elif key in account.secrets:
+        value = account.secrets[key]
+    else:
+        return None
+    if type(value) is not str:
+        raise rpc.InvalidParams("Enter a text credential.", field=key)
+    return value
+
+
 def options(account):
     api_id = account.setting("api_id")
-    api_hash = account.secrets.get("api_hash", "")
     if type(api_id) is not int or not 0 < api_id < 2**31:
         raise rpc.InvalidParams("Enter the numeric Telegram API ID.", field="api_id")
-    if not re.fullmatch("[0-9a-fA-F]{32}", api_hash):
+    api_hash = _credential(account, "api_hash")
+    if api_hash is None or not re.fullmatch("[0-9a-fA-F]{32}", api_hash):
         raise rpc.InvalidParams("Enter the Telegram API hash.", field="api_hash")
     host = account.setting("proxy_host")
-    credentials = [account.secrets.get(key) for key in ("proxy_username", "proxy_password")]
+    credentials = [_credential(account, key) for key in ("proxy_username", "proxy_password")]
     proxy = None
     if host:
         if not isinstance(host, str) or any(c in host for c in "@/\\?#") or any(c.isspace() for c in host):

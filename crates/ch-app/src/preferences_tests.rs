@@ -202,10 +202,10 @@ async fn legacy_palette_reads_are_unchanged_and_only_explicit_cas_save_upgrades_
 }
 
 #[tokio::test]
-async fn all_fourteen_palette_ids_roundtrip_version_two_without_aliasing_legacy_ids() {
+async fn fixed_palettes_and_system_roundtrip_version_two_without_aliasing_legacy_ids() {
     let (_temp,app)=fixture().await;
     let themes=["dark","light","day","day_blue","sakura","sunrise","lavender","night","night_green",
-        "midnight_violet","deep_forest","ocean","rose_night","amoled"];
+        "midnight_violet","deep_forest","ocean","rose_night","amoled","system"];
     for (index,theme) in themes.iter().enumerate() {
         let mut preferences=defaults();preferences["theme"]=json!(theme);
         preferences["incomingBubble"]=json!("#123456");preferences["outgoingBubble"]=json!("#654321");
