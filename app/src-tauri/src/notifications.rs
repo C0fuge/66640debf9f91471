@@ -149,11 +149,10 @@ async fn serve(
                 if stop.is_cancelled() { break 'session; }
                 if !session.owns_name().await { break 'session; }
                 if !app.notification_allowed(&candidate).await { continue; }
-                if !displayed.contains_key(&candidate.thread) && displayed.len() >= MAX_DISPLAYED {
+                if !displayed.contains_key(&candidate.thread) && displayed.len() >= MAX_DISPLAYED
+                    && let Some((_, entry)) = displayed.pop_first() {
                     // Eviction is deterministic and closes only our own ID.
-                    if let Some((_, entry)) = displayed.pop_first() {
-                        close_all(&session.proxy, [entry.id]).await;
-                    }
+                    close_all(&session.proxy, [entry.id]).await;
                 }
                 let replaces = displayed.get(&candidate.thread).map_or(0, |entry| entry.id);
                 // Recheck after any asynchronous eviction/owner lookup.
@@ -233,7 +232,7 @@ async fn notify(
 ) -> Result<u32, ()> {
     let mut hints = std::collections::HashMap::<&str, Value<'_>>::new();
     hints.insert("suppress-sound", Value::from(!sound));
-    if candidate.sound {
+    if sound {
         hints.insert("sound-name", Value::from("message-new-instant"));
     }
     let body = if candidate.reaction {

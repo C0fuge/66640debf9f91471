@@ -16,8 +16,8 @@ mod notifications;
 
 #[cfg(target_os = "linux")]
 #[tauri::command]
-async fn take_notification_open(app:tauri::State<'_ ,Arc<App>>)->Option<ch_app::NotificationThread> {
-    app.take_notification_open().await
+async fn take_notification_open(app: tauri::State<'_, Arc<App>>) -> Result<Option<ch_app::NotificationThread>, ()> {
+    Ok(app.take_notification_open().await)
 }
 
 #[tauri::command]
