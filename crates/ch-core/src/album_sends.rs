@@ -1,9 +1,7 @@
 //! One native MAX album from originally managed photo/video sources.
 use crate::{
     host::{NativeProducer, PluginState},
-    managed_stage::{
-        Error as StageError, PublicationIdentity, VerifiedStageBinding, manifest::Format,
-    },
+    managed_stage::{PublicationIdentity, VerifiedStageBinding, manifest::Format},
     runtime::{AccountStorageBinding, Core, ManagedProofError},
     sticker_sends::Target,
 };
@@ -84,9 +82,6 @@ pub enum Error {
     /// Failure reading or writing durable evidence.
     #[error(transparent)]
     Storage(#[from] ch_db::Error),
-    /// Exact source proof could not be established.
-    #[error(transparent)]
-    Stage(#[from] StageError),
 }
 
 type Result<T> = std::result::Result<T, Error>;
@@ -178,7 +173,7 @@ impl Frame {
     }
 
     fn check_receipt(&self, db: &Connection) -> Result<()> {
-        let matched: usize = db
+        let matched: i64 = db
             .query_row(
                 "SELECT count(*) FROM managed_album_member AS member
              JOIN managed_album_attempt AS attempt ON attempt.id=member.attempt_id
@@ -187,7 +182,7 @@ impl Frame {
                 |row| row.get(0),
             )
             .map_err(ch_db::Error::from)?;
-        if matched != self.stages.len() {
+        if usize::try_from(matched) != Ok(self.stages.len()) {
             return Err(Error::Conflict);
         }
         let mut query = db
@@ -289,13 +284,13 @@ fn preparation(
     let mut originals = Vec::with_capacity(stages.len());
     let mut items = Vec::with_capacity(stages.len());
     for proof in stages {
-        proof.recheck_ready()?;
+        proof.recheck_ready().map_err(|_| Error::Conflict)?;
         let manifest = proof.manifest();
         let kind = item_kind(manifest.format, manifest.size).ok_or(Error::Conflict)?;
         if !ids.insert(&manifest.stage_id) {
             return Err(Error::Conflict);
         }
-        let original = proof.original_publication()?;
+        let original = proof.original_publication().map_err(|_| Error::Conflict)?;
         items.push(AlbumItem {
             path: original.path().to_str().ok_or(Error::Conflict)?.into(),
             kind: Some(kind),
@@ -377,7 +372,9 @@ pub async fn execute(
             };
             frame.check(tx)?;
             for original in &originals {
-                original.require_unlinked_in(tx)?;
+                original
+                    .require_unlinked_in(tx)
+                    .map_err(|_| Error::Conflict)?;
             }
             tx.execute(
                 "INSERT INTO managed_album_attempt(id, account_id) VALUES(?1, ?2)",
