@@ -1385,10 +1385,16 @@ async fn album_adopts_original_stages_together_and_never_replays_a_lost_reply() 
         ]})]);
         drop(db);
         app.shutdown().await;
+        drop(app);
         let reopened = f.reopen().await;
         let stages = f.page(&reopened, None).await["items"].as_array().unwrap().clone();
         assert_eq!(stages.len(), 2);
         assert!(stages.iter().all(|stage| stage["state"] == if lose_reply { "albumUnknown" } else { "albumSent" }));
+        let mut after_restart = f.scope(&reopened);
+        after_restart["stageIds"] = json!([ids[1], ids[0]]);
+        after_restart["caption"] = json!("Album caption");
+        assert_eq!(call(&reopened, "sendStagedAlbum", after_restart).await["ok"], false);
+        assert_eq!(f.calls().len(), 1);
         reopened.shutdown().await;
     }
 }

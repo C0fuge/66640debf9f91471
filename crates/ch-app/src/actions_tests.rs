@@ -232,18 +232,22 @@ async fn mutation_locks_reject_overlap_and_prune_invalid_thread_keys() {
 
 async fn seed_poll(app: &App, thread: &Thread, quiz: bool, chosen: Option<bool>) {
     let thread = thread.clone();
-    app.read(move |db| {
-        let chat = ch_db::conversation_rowid(db.conn(), &thread.account_id, &thread.chat_id)?.unwrap();
-        let mut row = ch_db::get_message(db.conn(), chat, "message")?.unwrap();
+    app.core.ingest().with_ingest(move |ingest| {
+        let db = ingest.db().conn();
+        let chat = seed_step("poll_chat", ch_db::conversation_rowid(db, &thread.account_id, &thread.chat_id))?
+            .expect("poll fixture conversation");
+        let mut row = seed_step("poll_message", ch_db::get_message(db, chat, "message"))?
+            .expect("poll fixture message");
         row.poll = Some(ch_protocol::dto::Poll {
             id: Some("poll".into()), question: "Literal <question>".into(), quiz,
             options: vec![ch_protocol::dto::PollOption { id: "a".into(), text: "First".into(), chosen, correct: Some(true), ..Default::default() },
                 ch_protocol::dto::PollOption { id: "b".into(), text: "Second".into(), chosen, ..Default::default() }],
             solution: Some("hidden answer".into()), ..Default::default()
         });
-        ch_db::update_message(db.conn(), &row)?;
-        Ok(())
-    }).await.unwrap();
+        let changed = seed_step("update_poll", ch_db::update_message(db, &row))?;
+        assert!(changed);
+        Ok::<(), String>(())
+    }).await.expect("poll fixture writer boundary failed").unwrap_or_else(|error| panic!("{error}"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
