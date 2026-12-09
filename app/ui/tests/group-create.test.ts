@@ -26,6 +26,19 @@ test("account gate requires live actual inventory API1.9 and literal caps + all 
  for(const changed of [{...account,reconnecting:true},{...account,enabled:false},{...account,label:null},{...account,state:"disconnected"}])assert.equal(groupCreateAccess(client,changed,plugin).read,false);
  assert.equal(groupCreateAccess(core({}),account,plugin).read,false);
 });
+test("MAX creation uses the exact API 1.18 review profile with saved contacts",()=>{
+ const client=core({readGroupCreateChoices:async()=>choices(),reviewGroupCreate:async()=>review(),createGroup:async()=>({thread,openContext:"open"}),openCreatedGroup:async()=>({thread})});
+ const maxAccount={...account,pluginId:"max"};
+ const maxPlugin:PluginSummary={...plugin,pluginId:"max",negotiatedApi:{major:1,minor:18},
+  capabilities:{"chat.get":true,"group.create.preview":true,"group.create":{kinds:["group"],review_profile:2}}};
+ assert.equal(groupCreateAccess(client,maxAccount,maxPlugin).read,true);
+ assert.equal(groupCreateAccess(client,maxAccount,{...maxPlugin,negotiatedApi:{major:1,minor:17}}).read,false);
+ const invalid:NonNullable<PluginSummary["capabilities"]>[string][]=[
+  true,{kinds:["group"]},{kinds:["group","channel"],review_profile:2},{kinds:["group"],review_profile:1},
+ ];
+ for(const create of invalid)assert.equal(groupCreateAccess(client,maxAccount,{...maxPlugin,
+  capabilities:{...maxPlugin.capabilities,"group.create":create}}).read,false);
+});
 test("literal title UTF16/control/bidi and closed required-null DTO validation",()=>{
  assert.equal(creationTitle("😀".repeat(64)),true);assert.equal(creationTitle("😀".repeat(65)),false);
  for(const title of ["","   ","x\u0085","x\u061c","x\u200e","x\u202e","x\u2066","x\n","x\ud800"])assert.equal(creationTitle(title),false);

@@ -88,6 +88,12 @@
 .thread-attachment-reveal { border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; background: transparent; color: var(--accent-text); font: inherit; font-size: .82rem; cursor: pointer; }
 .thread-attachment-reveal:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .thread-attachment-action { justify-self: start; border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; color: var(--accent-text); background: transparent; font: inherit; }
+.thread-album { display: grid; gap: 6px; list-style: none; margin: 3px 0 6px; padding: 0; }
+.thread-album > li { min-width: 0; }
+.thread-album > li + li { border-top: 1px solid var(--border); padding-top: 6px; }
+.thread-album-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.thread-album-actions:empty { display: none; }
+.thread-album button { min-height: 44px; }
 .media-jobs-panel { max-height: 85dvh; overflow-y: auto; }
 .media-jobs-panel > label { display: grid; gap: 5px; }
 .media-job-caption { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -228,6 +234,9 @@
 .cached-search-form input { min-width: 100px; flex: 1; }
 .cached-search-date-form { margin-top: 8px; }
 .cached-search-date-form input { max-width: 100%; }
+.cached-search-sample { margin-block: 12px; padding-block-start: 10px; border-top: 1px solid var(--border); }
+.cached-search-sample h4 { margin: 0; }
+.cached-search-sample-item { display: flex; flex-direction: column; gap: 4px; padding-block: 6px; overflow-wrap: anywhere; }
 .cached-search-results { list-style: none; margin: 10px 0; padding: 0; }
 .cached-search-results button { width: 100%; text-align: start; display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; overflow-wrap: anywhere; }
 .cached-search-results button > :first-child { flex: 1 1 100%; }

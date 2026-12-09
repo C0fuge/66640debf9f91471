@@ -28,6 +28,7 @@ pub use cached_media::{CachedMediaRequest,CachedMediaResponse};
 pub use cached_media::CachedMediaSmokeAsset;
 mod save_file;
 mod media;
+mod album;
 pub use media::{SaveDialog, SaveDialogCallback, SaveDialogError};
 #[cfg(target_os = "linux")]
 mod ingress_fs;

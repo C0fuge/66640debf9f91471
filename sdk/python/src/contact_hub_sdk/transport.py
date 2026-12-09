@@ -69,6 +69,7 @@ class RequestContext:
         self.raw_params = params
         self.account: Any = None  # set by the plugin layer for account-scoped methods
         self.max_join_exact = False
+        self.max_create_exact = False
         self._cancel = threading.Event()
         self._after: list[Callable[[], Awaitable[None]]] = []
         self._timeout: asyncio.Timeout | None = None
@@ -356,6 +357,13 @@ class Connection:
                     # Preserve broad legacy routing; the reviewed MAX handler
                     # consumes any old credential but refuses this publication.
                     pass
+        elif method == "group.create" and "x-max-create-review-id" in params:
+            from .group_create import decode_max_create_request
+            try:
+                decode_max_create_request(text)
+                ctx.max_create_exact = True
+            except (DecodeError, ValueError, RecursionError):
+                pass  # The MAX handler refuses this attempt and consumes its review.
         task = asyncio.ensure_future(self._serve(ctx), )
         self._inflight[rid] = (task, ctx)
 

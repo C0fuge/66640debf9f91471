@@ -46,9 +46,9 @@ host; pytest execution belongs to CI. No real-server behavior has been verified.
 | Delete | Fresh chat-scoped message preflight, one delete request, exact chat/ID acknowledgment, then scoped `messages.deleted` and `{}` success. `revoke=false` supports incoming messages; `revoke=true` requires outgoing sender identity | At most 100 input IDs, duplicates normalized; regular `USER` messages only. Comments, scheduled/service messages, admin deletion of others' messages and automatic replay are unsupported. Server permissions still apply |
 | Edit | Fresh single-message and single-chat preflight; literal plain text; one request with unchanged attachments omitted; required exact returned edited message | Saved Messages and explicitly writable ordinary member groups only. Observed per-run server timeout, strict message age and no-edit flags are required; no media/formatting/links, channels, other DMs, scheduled/comments/service messages or replay |
 | Profiles | Fresh single-user `CONTACT_INFO` read for `profile.get` and `contacts.info`; exact current owner/runtime and original `ONEME` names | No cached login/custom-name fallback, avatar path, inferred username/status/birthday, or photo/username mutation |
-| File delivery | Send one JPEG/PNG photo, supported MP4 video or document from the application picker with an optional literal caption. The native seam also accepts same-chat replies for these attachments. Download a single photo/video/voice/document into the account cache; read fresh user/chat avatars and the latest profile photo | Albums, voice/video-note uploads, unsafe files and external/HLS-only playback remain unavailable |
+| File delivery | Send one JPEG/PNG photo, supported MP4 video or document with an optional literal caption. On API 1.18, send two to ten photos or supported MP4 videos as one album with one caption. Download individual album items or a single photo/video/voice/document into the account cache. Read fresh user/chat avatars and the latest profile photo | Album download requires all items to be photos or ordinary videos. Voice/video-note uploads, unsafe files and external/HLS-only playback remain unavailable |
 | Message actions | One native forward with attribution, standard emoji reactions, scoped pin/unpin and ordinary polls | The app supports one reviewed forward within the original account, reactions, pin/unpin, anonymous single-choice poll creation, voting and closing. Pin lists return one bounded page and claim completion only at a stable observed count. Poll quizzes and batch forwarding remain unavailable |
-| Group operations | Exact chat reads, account-scoped member pagination, title/about and supported permission flags, ordinary create/join/leave and private invite link reads/rotation | The App supports metadata/permission edits, member lists, reviewed invite link use/rotation, reviewed private-link join, and reviewed non-destructive leave. Reviewed create still requires a MAX preview and completion contract |
+| Group operations | Exact chat reads, account-scoped member pagination, title/about and supported permission flags, ordinary create/join/leave and private invite link reads/rotation | The App supports metadata/permission edits, member lists, reviewed invite link use/rotation, reviewed private-link join, reviewed non-destructive leave, and reviewed creation with one saved contact |
 | Folders | Read native custom folder order, show observed dynamic membership, edit ordinary MAX rules, and manage manual folders through the App | Dynamic membership uses cached evidence. Organization filters and native built-ins remain unsupported |
 | Chat notifications | Review the observed group/channel notification setting and apply timed mute or explicit unmute through the chat settings panel | Requires the exact server setting in this run. Other chat flags and chats without a reported setting remain unavailable |
 | Account operations | Fresh phone lookup, contact membership and custom names, reviewed original profile name and bio, observed privacy settings and scoped read receipts | Reviewed profile editing requires API 1.17 and a complete native own-account observation. Username and profile photo edits remain unavailable |
@@ -220,6 +220,12 @@ The saved-message search in a conversation can find and open the newest cached
 matches through a chosen local date. It reads the account and chat cache and
 leaves native history gaps open.
 
+On API 1.18 or later, **Check server history** in the date form also makes one
+bounded opcode 49 request using the end of the selected local date, up to 100
+rows. MAX discards replies at or after the cutoff and omits removed messages.
+The results are a separate preview without actions or attachments opening. The
+request leaves saved messages, gap tracking and cursor state unchanged.
+
 Future timestamp/ID pagination must first prove the server boundary semantics and
 count cap, preserve overlaps, and fail while keeping the gap open when same-ms
 saturation cannot progress. It must never turn an ambiguous/repeated page into
@@ -301,10 +307,16 @@ photo uses the returned token and photo identity, and a document/video uses the
 identity reserved by MAX. A sent message has to match that exact identity,
 conversation, authenticated sender and caption. The selected file is held through
 its upload and closed before message dispatch. Timeouts or malformed responses
-after dispatch have an unknown outcome and never replay automatically. One MAX
-message can hold several attachments. The current message and download contracts
-address only one, so this adapter does not pick or silently discard attachments
-from a multi-attachment message.
+after dispatch have an unknown outcome and never replay automatically.
+
+In the pinned MAX Web bundle `D0OzoqHp.js`, `eN` maps the ordered attachment list
+to the native send payload. Album send holds every staged file before any upload
+and closes all files before dispatching one command 64 with all prepared items in
+order. The returned message must confirm the same order and exact attachment
+identities. API 1.18 album downloads reread that message in its original chat and
+select the exact kind and attachment ID. The cache uses a new private file for
+each download. A message with unsupported album items retains its original text
+and attachment count.
 
 
 ## Group and account evidence

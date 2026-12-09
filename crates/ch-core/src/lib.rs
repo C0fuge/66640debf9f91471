@@ -3,6 +3,8 @@
 pub(crate) mod group_photo_image;
 pub mod clear_history;
 pub mod chat_leave;
+#[cfg(target_os = "linux")]
+pub mod album_sends;
 pub mod history;
 pub mod host;
 pub mod ingest;

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CoreClient, FileStage, FileStagePage, Inventory } from "../src/core";
-import { changeFile, fileAccess, fileAction, fileDraft, isFileStage, isFileStagePage, learnFilePage, pendingFileStarts,
+import { changeFile, fileAccess, fileAction, fileDraft, isAlbumStage, isFileStage, isFileStagePage, learnFilePage, pendingFileStarts,
   rememberFileDraft, reviewOldFileIntent, selectFile, stageNotice, uploadNotice, validCaption } from "../src/components/composer/fileIngress";
+import { createClient } from "../src/core/adapters/client";
 import { changeOutbox, draftFor } from "../src/components/composer/drafts";
 
 const thread = { accountId: "account", chatId: "chat", topicId: "topic" };
@@ -163,4 +164,25 @@ test("draft capacity refuses an edit visibly and sending uses the displayed capt
   assert.equal(rememberFileDraft(client, ready, { caption: "new", asFile: false, spoiler: false }), false);
   await changeFile(client, ready, "send", { caption: "exact displayed value", asFile: false, spoiler: false });
   assert.equal(caption, "exact displayed value");
+});
+
+
+test("MAX albums require the exact negotiated capability, cap photo size, and surface lost delivery", async () => {
+  const albumThread = { ...thread, topicId: null };
+  const inventory: Inventory = { mediaAccess: { saveCopy: false }, composerAccess: { chooseFile: true },
+    accounts: [{ accountId: thread.accountId, pluginId: "max", enabled: true, label: null, phase: "running", state: "connected", reconnecting: false }],
+    plugins: [{ pluginId: "max", name: "MAX", phase: "running", negotiatedApi: { major: 1, minor: 18 },
+      capabilities: { "send.file": true, "send.album": { max: 10, layout: "single_message" } }, brandColor: null, authMethods: [], settingsSchema: null }] };
+  assert.equal(fileAccess(inventory, albumThread).albumMax, 10);
+  assert.equal(fileAccess(inventory, thread).albumMax, null);
+  inventory.plugins[0].negotiatedApi = { major: 1, minor: 17 };
+  assert.equal(fileAccess(inventory, albumThread).albumMax, null);
+  assert.equal(isAlbumStage({ ...ready, format: "png", bytes: "16777216" }), true);
+  assert.equal(isAlbumStage({ ...ready, format: "jpeg", bytes: "16777217" }), false);
+  assert.equal(isAlbumStage({ ...ready, format: "mp4", bytes: "16777217" }), true);
+  let calls = 0;
+  const client = createClient(async () => { calls++; throw Error("disconnected"); }, async () => () => {});
+  await assert.rejects(client.sendStagedAlbum!({ thread: albumThread, sessionId, stageIds: [stageId, "3".repeat(32)], caption: "" }),
+    { code: "unavailable", outcomeUnknown: true, retrySafe: false });
+  assert.equal(calls, 1);
 });

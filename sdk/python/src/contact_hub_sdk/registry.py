@@ -8,7 +8,7 @@ from typing import Any
 
 from . import types as T
 
-API_VERSION = '1.17.0'
+API_VERSION = '1.18.0'
 CANCEL_METHOD = '$/cancelRequest'
 #: Timeout for requests without their own, both directions (spec 4.6, 12).
 DEFAULT_TIMEOUT_SECONDS = 60
@@ -91,8 +91,9 @@ METHODS: dict[str, MethodInfo] = {
     'messages.translate': MethodInfo('messages.translate', 'core_to_plugin', 'translate', 60, False, T.MessagesTranslateParams, T.MessagesTranslateResult, 'messages.json', ()),
     'messages.transcribe': MethodInfo('messages.transcribe', 'core_to_plugin', 'transcribe', 60, False, T.MessagesTranscribeParams, T.MessagesTranscribeResult, 'messages.json', ()),
     'history.around': MethodInfo('history.around', 'core_to_plugin', 'history.jump_to_date', 120, False, T.HistoryAroundParams, T.HistoryAroundResult, 'history.json', ()),
+    'history.sample_before': MethodInfo('history.sample_before', 'core_to_plugin', 'history.sample_before', 120, False, T.HistorySampleBeforeParams, T.HistorySampleBeforeResult, 'history.json', ()),
     'history.fill_gap': MethodInfo('history.fill_gap', 'core_to_plugin', 'history.fill_gap', 120, False, T.HistoryFillGapParams, T.HistoryFillGapResult, 'history.json', ()),
-    'media.download': MethodInfo('media.download', 'core_to_plugin', 'media.download', 600, True, T.MediaDownloadParams, T.MediaDownloadResult, 'media.json', ()),
+    'media.download': MethodInfo('media.download', 'core_to_plugin', 'media.download', 600, True, T.MediaDownloadParams, T.MediaDownloadResult, 'media.json', (GatedParam('attachment_id', 'media.attachments'),)),
     'media.search': MethodInfo('media.search', 'core_to_plugin', 'media.search', 120, False, T.MediaSearchParams, T.MediaSearchResult, 'media.json', ()),
     'avatars.download': MethodInfo('avatars.download', 'core_to_plugin', 'avatars', 60, False, T.AvatarsDownloadParams, T.AvatarsDownloadResult, 'media.json', ()),
     'reactions.available': MethodInfo('reactions.available', 'core_to_plugin', 'reactions.set', 60, False, T.ReactionsAvailableParams, T.ReactionsAvailableResult, 'reactions.json', ()),

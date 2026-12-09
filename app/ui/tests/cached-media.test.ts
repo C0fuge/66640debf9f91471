@@ -58,6 +58,19 @@ test("open is one exact read, source is adapter-local, and invalidation requests
   const viewer=cachedMediaView(client,target());await viewer.open(()=>true);assert.deepEqual(calls,[{thread,selection:target().selection}]);
   assert.equal(viewer.snapshot().source,"ch-media://localhost/"+"c".repeat(32));viewer.invalidate();assert.equal(viewer.snapshot().source,null);assert.equal(closed.length,1);viewer.invalidate();assert.equal(closed.length,1);
 });
+test("album preview carries original scoped History selection and exact member",async()=>{
+  const photo={...message.attachment!,attachmentId:"photo:2"},video={...photo,kind:"video",attachmentId:"video:2",mime:"video/webm"};
+  const album={...message,attachment:null,attachments:[photo,video]};
+  const target=cachedMediaTarget(thread,album,owner,photo.attachmentId)!;
+  assert.equal(cachedMediaTarget(thread,album,owner,"photo:3"),null);
+  assert.notEqual(target.fingerprint,cachedMediaFingerprint(album,video.attachmentId));
+  assert.equal(target.fingerprint,cachedMediaFingerprint({...album,attachments:[photo,{...video,bytes:"9"}]},photo.attachmentId));
+  const calls:unknown[]=[];
+  const client=core({openCachedMedia:async params=>{calls.push(params);return descriptor();},closeCachedMedia:async()=>null});
+  const viewer=cachedMediaView(client,target);await viewer.open(()=>true);
+  assert.deepEqual(calls,[{thread,selection:target.selection,attachmentId:photo.attachmentId}]);
+  assert.ok(viewer.snapshot().source);viewer.invalidate();
+});
 test("close/account switch cannot release a held actual open; late descriptor is closed instead of displayed",async()=>{
   let complete!:(value:CachedMediaDescriptor)=>void,calls=0;const closed:string[]=[];
   const client=core({openCachedMedia:()=>{++calls;return new Promise(resolve=>{complete=resolve;});},closeCachedMedia:async({sessionId})=>{closed.push(sessionId);return null;}});

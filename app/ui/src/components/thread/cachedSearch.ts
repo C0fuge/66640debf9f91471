@@ -1,4 +1,4 @@
-import type { CoreClient, HistoryPage, SearchHit, SearchPage, SearchSessionRequest, ThreadKey, Utf16Span } from "../../core";
+import type { CoreClient, HistoryPage, HistorySample, SearchHit, SearchPage, SearchSessionRequest, ThreadKey, Utf16Span } from "../../core";
 import { isObject } from "../../core/adapters/client";
 import { isReactionSnapshot } from "./reactions";
 import { failureText } from "./shared";
@@ -122,18 +122,35 @@ export function cachedDateCutoff(date: string) {
   return { query: `before:${next.toISOString().slice(0, 10)}`, utcOffsetMinutes };
 }
 
+function validSample(value: unknown, scope: ThreadKey, beforeAt: string): value is HistorySample {
+  if (!isObject(value) || !isObject(value.thread) || !inScope(value.thread, scope) || value.thread.topicId !== null
+    || value.beforeAt !== beforeAt || !Array.isArray(value.items) || value.items.length > 100) return false;
+  const boundary = BigInt(Date.parse(beforeAt));
+  const ids = new Set<string>();
+  return value.items.every(item => {
+    if (!isObject(item) || !opaque(item.messageId) || ids.has(item.messageId)
+      || !millis(item.sentAt) || BigInt(item.sentAt) >= boundary || !text(item.text) || !text(item.senderName)
+      || typeof item.hasAttachment !== "boolean") return false;
+    ids.add(item.messageId);
+    return true;
+  });
+}
+
 export function cachedSearch(client: CoreClient, scope: ThreadKey) {
   let epoch = 0, pages = 0, query = "", zone = 0, context: string | null = null, offset: number | null = null;
   let dateZone: number | undefined;
   let items: SearchHit[] = [], invalidFilters: string[] = [], busy = false, loaded = false, stale = false, notice = "";
-  const snapshot = () => ({ query, dateFiltered: dateZone !== undefined, items, invalidFilters, busy, loaded, stale, notice, pages,
+  let sampleEpoch = 0, sample: HistorySample | null = null, sampleNotice = "", sampling = false;
+  function invalidateSample() { ++sampleEpoch; sample = null; sampleNotice = ""; }
+  const snapshot = () => ({ sample, sampleNotice, sampling, query, dateFiltered: dateZone !== undefined, items, invalidFilters, busy, loaded, stale, notice, pages,
     capped: pages >= 8, more: offset !== null && pages < 8, canOpen: loaded && !stale && !busy });
   function invalidate(reason = "Saved messages changed. Search again.") {
+    invalidateSample();
     ++epoch; pages = 0; items = []; invalidFilters = []; context = null; offset = null; loaded = false; stale = true; notice = reason;
     // Do not release admission while a superseded actual request is pending.
   }
   return {
-    snapshot, invalidate,
+    snapshot, invalidate, invalidateSample,
     configure(value: string, utcOffsetMinutes?: number) {
       if (value !== query || utcOffsetMinutes !== dateZone) {
         query = value;
@@ -158,6 +175,25 @@ export function cachedSearch(client: CoreClient, scope: ThreadKey) {
         ++pages; context = page.context; offset = pages >= 8 ? null : page.nextOffset; invalidFilters = page.invalidFilters; loaded = true; stale = false;
       } catch (cause) { if (original === epoch) { stale = true; notice = failureText(cause); } }
       finally { busy = false; }
+    },
+    async sampleBefore(beforeAt: string) {
+      if (busy || scope.topicId !== null || !client.sampleHistoryBefore
+        || !Number.isSafeInteger(Date.parse(beforeAt)) || Date.parse(beforeAt) <= 0) return;
+      invalidateSample();
+      const original = sampleEpoch;
+      busy = true;
+      sampling = true;
+      try {
+        const value = await client.sampleHistoryBefore({ thread: scope, beforeAt });
+        if (original !== sampleEpoch) return;
+        if (!validSample(value, scope, beforeAt)) throw { code: "internal" };
+        sample = value;
+      } catch (cause) {
+        if (original === sampleEpoch) sampleNotice = failureText(cause);
+      } finally {
+        busy = false;
+        sampling = false;
+      }
     },
     async open(hit: SearchHit): Promise<HistoryPage | null> {
       if (!snapshot().canOpen || !context || !items.includes(hit)) return null;
@@ -195,6 +231,7 @@ export function watchCachedSearch(client: CoreClient, scope: ThreadKey, session:
     // the watcher that admitted the old request has since been disposed.
     async read(reset: boolean) { if (disposed || !watching) return; const pending = session.read(reset); changed(); await pending; changed(); },
     async open(hit: SearchHit) { if (disposed || !watching) return null; const pending = session.open(hit); changed(); const page = await pending; changed(); return disposed ? null : page; },
+    async sampleBefore(beforeAt: string) { if (disposed || !watching) return; const pending = session.sampleBefore(beforeAt); changed(); await pending; changed(); },
     dispose() { disposed = true; watching = false; session.invalidate(); stop?.(); },
   };
 }

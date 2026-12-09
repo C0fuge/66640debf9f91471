@@ -1,6 +1,7 @@
 """Normalize reviewed sign-out, story selection and live-event fields for earlier snapshots."""
 import ast
 import copy
+import max_desktop_frozen
 
 NEW_CLASSES={"SignOutReadParams","SignOutSelf","SignOutReview","SignOutAck","SignOutProfileParams","SignOutPreviewResult","SignOutCapabilityParams","SignOutProfileResult","SignOutCleanup","SignOutSecretsDeleteParams","AccountSignOutParams","AccountSignOutResult"}
 
@@ -41,6 +42,7 @@ MAX_JOIN_KIND_FIELD = ast.dump(ast.parse("kind: Literal['supergroup', 'basicGrou
 
 def method_defs(defs):
     defs=copy.deepcopy(defs)
+    max_desktop_frozen.strip_defs(defs)
     join_params = defs.get("group.preview_join_by_link.params")
     join_result = defs.get("group.preview_join_by_link.result")
     if join_params and join_params["properties"]["link"]["pattern"] == r"^https://(?:t\.me/(?:\+|joinchat/)|max\.ru/join/)[A-Za-z0-9_-]+$":
@@ -68,6 +70,8 @@ def class_node(node):
     if node.name == "StoriesListParams" and ast.dump(node, include_attributes=False) == STORIES_PARAMS_CLASS:
         return None  # The historical alias had no ClassDef in the snapshot.
     node=copy.deepcopy(node)
+    node=max_desktop_frozen.strip_class(node)
+    if node is None:return None
     if node.name == "SendFileParams":
         node.body = [field for field in node.body if ast.dump(field, include_attributes=False) != MP4_FIELD]
     if node.name == "ChatLeaveCapabilityParams":
@@ -87,6 +91,7 @@ def class_node(node):
 
 
 def rust_view(text,name):
+    text=max_desktop_frozen.rust_view(text,name)
     if name=="methods":
         text = text.replace(STORIES_PARAMS_RUST, "pub type StoriesListParams = UserParams;", 1)
         text=text.replace('#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]\npub struct AccountSignOutParams {\n    pub account_id: AccountId,\n    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub review: Option<crate::sign_out::SignOutReview>,\n}', 'pub type AccountSignOutParams = AccountParams;\n')

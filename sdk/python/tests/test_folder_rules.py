@@ -101,8 +101,8 @@ def test_original_signed64_correlation_and_original_expression_facts():
 
 
 def test_exact_declarations_and_registry_candidate_only():
-    assert API_VERSION == "1.17.0" and len(METHODS) == 133
-    assert sum(m.direction == "core_to_plugin" for m in METHODS.values()) == 130
+    assert API_VERSION == "1.18.0" and len(METHODS) == 134
+    assert sum(m.direction == "core_to_plugin" for m in METHODS.values()) == 131
     info = METHODS["folders.preview_rules"]
     assert info.params is T.FolderRulesReadParams and info.result is T.FolderRulesPreviewResult
     assert info.capability == "folders.rules.preview" and info.timeout_seconds == 60
@@ -205,8 +205,9 @@ def test_frozen_sources_are_additive_without_changing_original_baseline():
     root = Path(__file__).resolve().parents[3]
     frozen = json.loads((Path(__file__).parent / "fixtures/folder_rules_frozen.json").read_text())
     digest = lambda value: hashlib.sha256(json.dumps(value,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    from max_desktop_frozen import registry_view
     registry = json.loads((root / "schemas/methods/registry.json").read_text())["methods"]
-    assert digest([r for r in registry if r["name"] not in {"folders.preview_rules", "account.preview_sign_out"}]) == frozen["registry"]
+    assert digest([r for r in registry_view(registry) if r["name"] not in {"folders.preview_rules", "account.preview_sign_out"}]) == frozen["registry"]
     assert digest({p.name:method_defs(json.loads(p.read_text())["$defs"]) for p in (root / "schemas/methods").glob("*.json")}) == frozen["method_defs"]
     classes = {}
     for node in ast.parse((root / "sdk/python/src/contact_hub_sdk/types.py").read_text()).body:

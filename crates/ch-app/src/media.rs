@@ -1,8 +1,8 @@
 //! Bounded, ephemeral attachment jobs. Paths never cross the application wire.
-use crate::{App, cache_file::{CacheFileError, MAX_CACHE_FILE_BYTES}, cache_read::CacheRead, events,
+use crate::{App, album, cache_file::{CacheFileError, MAX_CACHE_FILE_BYTES}, cache_read::CacheRead, events,
     save_file::{self, SaveFileError}, wire::{Failure, Result, Thread}};
 use ch_core::{host::{AccountPhase, HostError}, ingest::{Applied, Change}, runtime::Core};
-use ch_db::{Db, types::{AccountRow, MessageRow}};
+use ch_db::{Db, types::{AccountRow, MediaFileRow, MessageRow}};
 use ch_protocol::{ErrorCode, common::is_valid_id, dto::Media, events::{Event, MediaReadyEvent, TransferDirection, TransferProgressEvent},
     jsonrpc::RequestId, methods::{MediaDownloadParams, MediaDownloadResult, MediaWhat}};
 use serde::Serialize;
@@ -43,13 +43,15 @@ impl JobError {
 #[serde(rename_all="camelCase")]
 struct Snapshot {
     id:String, session_id:String, request_key:String, thread:Thread, message_id:String, kind:Kind,
+    #[serde(skip_serializing_if="Option::is_none")]
+    attachment_id:Option<String>,
     state:State, cancel_requested:bool, done_bytes:Option<String>, total_bytes:Option<String>, error:Option<JobError>,
 }
 struct Ledger {
     entries:BTreeMap<u64,Arc<Job>>, keys:BTreeMap<String,u64>, active:BTreeSet<u64>, native_busy:bool,
     progress_dirty:BTreeSet<String>, progress_last:BTreeMap<String,Instant>,
 }
-struct Target { owner:AccountRow, row:MessageRow, media:Media }
+struct Target { owner:AccountRow, row:MessageRow, media:Media, attachment_kind:Option<String> }
 struct Job {
     seq:u64, plugin:String, conversation:i64, row:i64, fingerprint:Mutex<Option<Media>>,
     snapshot:Mutex<Snapshot>, cancel:CancellationToken, wire:Arc<OnceLock<i64>>,
@@ -160,7 +162,7 @@ impl MediaJobs {
         }))
     }
     pub(crate) fn install(&self,provider:Arc<dyn SaveDialog>) { *lock(&self.provider)=Some(provider); }
-    fn target(db:&Db,thread:&Thread,id:&str)->Result<Target> {
+    fn target(db:&Db,thread:&Thread,id:&str,attachment_id:Option<&str>)->Result<Target> {
         let owner=ch_db::get_account(db.conn(),&thread.account_id)?.ok_or(Failure::Missing)?;
         if !owner.enabled { return Err(Failure::Unavailable); }
         let conv=ch_db::get_conversation(db.conn(),&thread.account_id,&thread.chat_id)?.filter(|c|!c.is_gone).ok_or(Failure::Missing)?;
@@ -168,19 +170,28 @@ impl MediaJobs {
         let row=ch_db::get_message(db.conn(),conv.id,id)?.ok_or(Failure::Missing)?;
         if row.topic_id!=thread.topic_id { return Err(Failure::Missing); }
         if row.deleted_at.is_some() || row.is_scheduled || id.starts_with("local:") || matches!(row.delivery.as_deref(),Some("sending"|"failed")) { return Err(Failure::Conflict); }
-        let media=row.media.clone().ok_or(Failure::Conflict)?;
+        let (media, attachment_kind) = if let Some(attachment_id) = attachment_id {
+            if owner.plugin_id != "max" { return Err(Failure::Unsupported); }
+            let (media, kind) = album::selected(db, &thread.account_id, &row, attachment_id)?;
+            (media, Some(kind))
+        } else {
+            (row.media.clone().ok_or(Failure::Conflict)?, None)
+        };
         if media.bytes.is_some_and(|b|b>MAX_CACHE_FILE_BYTES) { return Err(Failure::Conflict); }
-        Ok(Target {owner,row,media})
+        Ok(Target {owner,row,media,attachment_kind})
     }
     fn checked(db:&Db,job:&Job)->Result<Target> {
-        let s=job.snapshot(); let target=Self::target(db,&s.thread,&s.message_id)?;
+        let s=job.snapshot(); let target=Self::target(db,&s.thread,&s.message_id,s.attachment_id.as_deref())?;
         if target.owner.plugin_id!=job.plugin || target.row.id!=job.row || target.row.conversation_id!=job.conversation || lock(&job.fingerprint).as_ref()!=Some(&fingerprint(target.media.clone())) { return Err(Failure::Conflict); }
         Ok(target)
     }
     fn recheck(&self,job:&Job)->Result<Target> { Self::checked(&lock(&self.db),job) }
     fn live(&self,target:&Target)->Result<()> {
         if !self.core.host().account(&target.owner.plugin_id,&target.owner.account_id).is_some_and(|a|matches!(a.phase,AccountPhase::Running)) { return Err(Failure::Unavailable); }
-        if !self.core.host().plugin_state(&target.owner.plugin_id).and_then(|p|p.capabilities().cloned()).is_some_and(|c|c.has("media.download")) { return Err(Failure::Unsupported); }
+        if !self.core.host().plugin_state(&target.owner.plugin_id).and_then(|p|p.capabilities().cloned())
+            .is_some_and(|c|c.has("media.download") && (target.attachment_kind.is_none() || c.has("media.attachments"))) {
+            return Err(Failure::Unsupported);
+        }
         Ok(())
     }
     pub(crate) fn close(&self) {
@@ -218,15 +229,17 @@ impl MediaJobs {
 impl App {
     /// Setup-only native injection. Never exposed as an application operation.
     pub fn set_save_dialog(&mut self,provider:Arc<dyn SaveDialog>) { self.media.install(provider); }
-    pub(crate) async fn start_media(&self,thread:Thread,message_id:String,session_id:String,request_key:String,kind:Kind)->Result<Value> {
-        if !valid_thread(&thread)||!is_valid_id(&message_id)||!valid_key(&request_key)||session_id!=self.media.session { return Err(Failure::Invalid); }
+    pub(crate) async fn start_media(&self,thread:Thread,message_id:String,attachment_id:Option<String>,session_id:String,request_key:String,kind:Kind)->Result<Value> {
+        if !valid_thread(&thread)||!is_valid_id(&message_id)||!valid_key(&request_key)||session_id!=self.media.session
+            || attachment_id.as_deref().is_some_and(|id| !album::valid_id(id)) { return Err(Failure::Invalid); }
         let owner=self.account(&thread.account_id).await?;
         { let l=lock(&self.media.ledger); if let Some(seq)=l.keys.get(&request_key) {
             let job=l.entries.get(seq).ok_or(Failure::Internal)?; let s=job.snapshot();
-            if s.thread!=thread||s.message_id!=message_id||s.kind!=kind||job.plugin!=owner.plugin_id { return Err(Failure::Invalid); }
+            if s.thread!=thread||s.message_id!=message_id||s.attachment_id!=attachment_id||s.kind!=kind||job.plugin!=owner.plugin_id { return Err(Failure::Invalid); }
             return Ok(json!(s));
         } }
-        let t=thread.clone(); let id=message_id.clone(); let target=self.read(move|db|MediaJobs::target(db,&t,&id)).await;
+        let t=thread.clone(); let id=message_id.clone(); let selected=attachment_id.clone();
+        let target=self.read(move|db|MediaJobs::target(db,&t,&id,selected.as_deref())).await;
         let provider=lock(&self.media.provider).clone();
         let target=target.and_then(|target|{
             if kind==Kind::Download {self.media.live(&target)?;}else if provider.is_none(){return Err(Failure::Unsupported);}
@@ -234,12 +247,12 @@ impl App {
         });
         let job={ let mut l=lock(&self.media.ledger);
             // A duplicate may have arrived during the asynchronous DB read.
-            if let Some(seq)=l.keys.get(&request_key) { let j=l.entries.get(seq).ok_or(Failure::Internal)?; let s=j.snapshot(); if s.thread!=thread||s.message_id!=message_id||s.kind!=kind||j.plugin!=owner.plugin_id { return Err(Failure::Invalid); } return Ok(json!(s)); }
+            if let Some(seq)=l.keys.get(&request_key) { let j=l.entries.get(seq).ok_or(Failure::Internal)?; let s=j.snapshot(); if s.thread!=thread||s.message_id!=message_id||s.attachment_id!=attachment_id||s.kind!=kind||j.plugin!=owner.plugin_id { return Err(Failure::Invalid); } return Ok(json!(s)); }
             let target=target?;
             if self.media.closed.load(Ordering::Acquire) { return Err(Failure::Unavailable); }
             if l.keys.len()>=MAX_KEYS || l.active.len()>=MAX_ACTIVE || kind==Kind::Save&&l.native_busy { return Err(Failure::Conflict); }
-            if l.active.iter().filter_map(|id|l.entries.get(id)).any(|j|{let s=j.snapshot();s.thread==thread&&s.message_id==message_id&&s.kind==kind}) { return Err(Failure::Conflict); }
-            let seq=l.entries.len() as u64+1; let snapshot=Snapshot {id:format!("{}-{seq}",self.media.session),session_id:session_id.clone(),request_key:request_key.clone(),thread,message_id,kind,state:State::Queued,cancel_requested:false,done_bytes:None,total_bytes:None,error:None};
+            if l.active.iter().filter_map(|id|l.entries.get(id)).any(|j|{let s=j.snapshot();s.thread==thread&&s.message_id==message_id&&s.attachment_id==attachment_id&&s.kind==kind}) { return Err(Failure::Conflict); }
+            let seq=l.entries.len() as u64+1; let snapshot=Snapshot {id:format!("{}-{seq}",self.media.session),session_id:session_id.clone(),request_key:request_key.clone(),thread,message_id,attachment_id,kind,state:State::Queued,cancel_requested:false,done_bytes:None,total_bytes:None,error:None};
             let job=Arc::new(Job {seq,plugin:target.owner.plugin_id,conversation:target.row.conversation_id,row:target.row.id,fingerprint:Mutex::new(Some(fingerprint(target.media))),snapshot:Mutex::new(snapshot),cancel:self.media.stop.child_token(),wire:Arc::new(OnceLock::new()),phase:AtomicU8::new(0),manager:Arc::downgrade(&self.media)});
             l.keys.insert(request_key,seq); l.entries.insert(seq,job.clone()); l.active.insert(seq); if kind==Kind::Save { l.native_busy=true; } job
         };
@@ -290,7 +303,7 @@ impl Worker {
         let target=match self.check(&job).await {Ok(t)=>t,Err(_)=>{job.finish(State::Failed,Some(JobError::new("conflict","changed")),true);return;}};
         if let Some(manager)=job.manager.upgrade() { if manager.live(&target).is_err(){job.finish(State::Failed,Some(JobError::new("unavailable","unavailable")),true);return;} }
         else { return; }
-        let s=job.snapshot();let params=MediaDownloadParams{account_id:s.thread.account_id.clone(),chat_id:s.thread.chat_id.clone(),message_id:s.message_id.clone(),what:MediaWhat::Full,priority:None};
+        let s=job.snapshot();let params=MediaDownloadParams{account_id:s.thread.account_id.clone(),chat_id:s.thread.chat_id.clone(),message_id:s.message_id.clone(),attachment_id:s.attachment_id.clone(),what:MediaWhat::Full,priority:None};
         let Ok(params)=serde_json::to_value(params) else {job.finish(State::Failed,Some(JobError::new("internal","internal")),true);return;};
         if !job.set_state(State::Running){job.finish(State::Cancelled,None,true);return;}job.notify();
         let call=self.core.host().call_raw_tracked(&job.plugin,"media.download",params,Some(job.cancel.clone()),Some(job.wire.clone()));
@@ -299,6 +312,10 @@ impl Worker {
         let raw=match raw {Ok(v)=>v,Err(error)=>{let cancelled=matches!(&error,HostError::Rpc(e) if e.code()==ErrorCode::Cancelled);let definite=matches!(&error,HostError::Rpc(e) if matches!(e.code(),ErrorCode::NotFound|ErrorCode::NotSupported|ErrorCode::Forbidden|ErrorCode::AuthRequired|ErrorCode::InvalidParams));
             job.finish(if cancelled{State::Cancelled}else if definite{State::Failed}else{State::Unknown},if cancelled{None}else if definite{Some(JobError::new("unavailable","unavailable"))}else{Some(JobError::unknown())},true);return;}};
         let result=match serde_json::from_value::<MediaDownloadResult>(raw){Ok(r)=>r,Err(_)=>{job.finish(State::Unknown,Some(JobError::unknown()),true);return;}};
+        if result.attachment_id != s.attachment_id {
+            job.finish(State::Unknown, Some(JobError::unknown()), true);
+            return;
+        }
         let root=self.core.host().config().cache_dir(&s.thread.account_id);let path=PathBuf::from(&result.path);
         let core=self.core.clone();
         let directory=self.directory.clone();
@@ -308,10 +325,30 @@ impl Worker {
         if job.snapshot().done_bytes.as_deref().and_then(|v|v.parse::<u64>().ok()).is_some_and(|done|done>bytes) {
             job.finish(State::Failed,Some(JobError::new("conflict","changed")),true);return;
         }
-        let j=job.clone();let event=Event::MediaReady(MediaReadyEvent{account_id:s.thread.account_id,chat_id:s.thread.chat_id,message_id:s.message_id,path:Some(result.path),thumb_path:None});
-        let applied=self.core.ingest().with_ingest(move|ing|->Result<_>{MediaJobs::checked(ing.db(),&j)?;ing.apply(&j.plugin,event).map_err(|_|Failure::Internal)}).await;
-        drop(file);
-        match applied {Ok(Ok(applied))=>{self.core.bus().publish_local("media-jobs",applied);let mut snapshot=lock(&job.snapshot);snapshot.done_bytes=Some(bytes.to_string());snapshot.total_bytes=Some(bytes.to_string());drop(snapshot);job.finish(State::Succeeded,None,true);},_=>job.finish(State::Unknown,Some(JobError::unknown()),true)}
+        if s.attachment_id.is_some() && result.bytes.is_some_and(|expected| expected != bytes) {
+            job.finish(State::Unknown, Some(JobError::unknown()), true);
+            return;
+        }
+        let j=job.clone();
+        let applied=self.core.ingest().with_ingest(move|ing|->Result<Option<Applied>> {
+            let original = MediaJobs::checked(ing.db(),&j)?;
+            if let Some(kind) = original.attachment_kind {
+                if j.cancel.is_cancelled() { return Err(Failure::Conflict); }
+                file.file.check_unchanged().map_err(|_|Failure::Conflict)?;
+                let now = ch_db::now_millis();
+                album::save_cache_index(ing.db(), &MediaFileRow {
+                    path: result.path, account_id: s.thread.account_id, kind,
+                    message_id: Some(original.row.id), media_kind: Some(original.media.kind.as_str().to_owned()),
+                    bytes: i64::try_from(bytes).ok(), created_at: now, last_access_at: now,
+                })?;
+                return Ok(None);
+            }
+            let event=Event::MediaReady(MediaReadyEvent{account_id:s.thread.account_id,chat_id:s.thread.chat_id,message_id:s.message_id,path:Some(result.path),thumb_path:None});
+            let result = ing.apply(&j.plugin,event).map(Some).map_err(|_|Failure::Internal);
+            drop(file);
+            result
+        }).await;
+        match applied {Ok(Ok(applied))=>{if let Some(applied)=applied {self.core.bus().publish_local("media-jobs",applied);}let mut snapshot=lock(&job.snapshot);snapshot.done_bytes=Some(bytes.to_string());snapshot.total_bytes=Some(bytes.to_string());drop(snapshot);job.finish(State::Succeeded,None,true);},_=>job.finish(State::Unknown,Some(JobError::unknown()),true)}
     }
     async fn save(self,job:Arc<Job>) {
         if job.cancel.is_cancelled(){job.finish(State::Cancelled,None,true);return;}

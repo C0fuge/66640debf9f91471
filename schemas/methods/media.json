@@ -11,6 +11,7 @@
         "account_id": { "$ref": "../common.json#/$defs/AccountId" },
         "chat_id": { "$ref": "../common.json#/$defs/Id" },
         "message_id": { "$ref": "../common.json#/$defs/Id" },
+        "attachment_id": { "$ref": "../common.json#/$defs/Id" },
         "what": { "$ref": "#/$defs/MediaWhat" },
         "priority": { "type": ["integer", "null"] }
       },
@@ -21,6 +22,7 @@
       "required": ["path"],
       "properties": {
         "path": { "$ref": "../common.json#/$defs/Path" },
+        "attachment_id": { "$ref": "../common.json#/$defs/Id" },
         "mime": { "type": ["string", "null"] },
         "bytes": { "type": ["integer", "null"], "minimum": 0 }
       },

@@ -14,7 +14,12 @@ struct Fixture {
 impl Fixture {
     async fn new(mode: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let plugin = dir.path().join("plugins/fixture");
+        let (plugin_id, api) = if mode.starts_with("max_") {
+            ("max", "1.18.0")
+        } else {
+            ("fixture", "1.9.0")
+        };
+        let plugin = dir.path().join("plugins").join(plugin_id);
         fs::create_dir_all(&plugin).unwrap();
         // Reuse the reviewed stdlib-only raw peer, not the Native SDK or Telethon.
         let peer=include_str!("../../ch-core/tests/fixtures/group_creation.py").replace(
@@ -32,7 +37,7 @@ impl Fixture {
                 held = None
             elif action == "generic":"#);
         fs::write(plugin.join("peer.py"), peer).unwrap();
-        fs::write(plugin.join("plugin.json"),json!({"id":"fixture","name":"Synthetic","version":"0.0.1","api_version":"1.9.0","entry":["python3","-I","./peer.py"],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
+        fs::write(plugin.join("plugin.json"),json!({"id":plugin_id,"name":"Synthetic","version":"0.0.1","api_version":api,"entry":["python3","-I","./peer.py"],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
         let mut config = CoreConfig::new(dir.path(), Arc::new(MemorySecretStore::new()));
         config.autostart = false;
         config.host.plugin_log_dir = None;
@@ -74,7 +79,7 @@ impl Fixture {
         app.core
             .accounts()
             .add(
-                NewAccount::new("fixture")
+                NewAccount::new(plugin_id)
                     .id("owner")
                     .label("Synthetic account")
                     .no_start(),
@@ -209,6 +214,39 @@ fn closed(value: &Value, keys: &[&str]) {
     assert_eq!(object.len(), keys.len(), "{value}");
     for key in keys {
         assert!(object.contains_key(*key), "{key}: {value}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn max_creation_uses_saved_contact_and_requires_exact_fresh_membership() {
+    for mode in ["max_valid", "max_mismatch"] {
+        let f = Fixture::new(mode).await;
+        let choices = f.choices().await;
+        assert_eq!(choices["items"], json!([{"userId":"2","label":"Saved Person","username":null}]));
+        assert_eq!(f.count("contacts.list"), 0);
+        let review = f.call("reviewGroupCreate", json!({
+            "accountId": "owner", "choiceContext": choices["choiceContext"],
+            "userId": "2", "title": "Synthetic",
+        })).await;
+        assert_eq!(review["ok"], true, "{review}");
+        assert_eq!(review["value"]["userLabel"], "Synthetic Person");
+        let result = f.create(&review["value"]).await;
+        if mode == "max_valid" {
+            assert_eq!(result["ok"], true, "{result}");
+            assert_eq!(f.open(&result).await["value"]["thread"]["chatId"], "-42");
+        } else {
+            assert_eq!(result, unknown());
+            assert!(
+                f.app.core.ingest().with_ingest(|ing| {
+                    ch_db::get_conversation(ing.db().conn(), "owner", "-42").unwrap().is_none()
+                }).await.unwrap()
+            );
+        }
+        assert_eq!(f.create(&review["value"]).await["ok"], false);
+        assert_eq!(f.count("group.preview_create"), 1);
+        assert_eq!(f.count("group.create"), 1);
+        assert_eq!(f.count("chats.get"), 1);
+        f.stop().await;
     }
 }
 

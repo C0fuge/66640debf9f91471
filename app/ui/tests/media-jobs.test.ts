@@ -39,6 +39,27 @@ test("unknown starts keep their exact key/session across remount and account/top
   assert.equal(calls.length, 1, "recovery is a read, never a second start");
 });
 
+test("album starts, recovery, and cancellation bind the exact member of the original message", async () => {
+  const received = { ...receipt, attachmentId: "photo:7" };
+  const sibling = { ...receipt, attachmentId: "video:7" };
+  const client = core({
+    startMediaDownload: async params => params.attachmentId === sibling.attachmentId ? { ...sibling, requestKey: params.requestKey } : sibling,
+    cancelMediaJob: async () => sibling,
+  });
+  await assert.rejects(startMediaIntent(client, thread, message.messageId, "download", page, () => "intent", received.attachmentId),
+    { outcomeUnknown: true });
+  assert.equal((await startMediaIntent(client, thread, message.messageId, "download", page, () => "other", sibling.attachmentId)).attachmentId, sibling.attachmentId);
+  learnMediaPage(client, thread, { ...page, jobs: [sibling] });
+  assert.equal(pendingMediaIntents(client, thread, message.messageId, received.attachmentId).length, 1);
+  assert.equal(pendingMediaIntents(client, thread, message.messageId, sibling.attachmentId).length, 0);
+  await assert.rejects(cancelMediaReceipt(client, received), { outcomeUnknown: true });
+  learnMediaPage(client, thread, { ...page, jobs: [sibling] });
+  assert.equal(mediaCancelNeedsRead(client, received), true);
+  learnMediaPage(client, thread, { ...page, jobs: [received] });
+  assert.equal(mediaCancelNeedsRead(client, received), false);
+  assert.equal(pendingMediaIntents(client, thread).length, 0);
+});
+
 test("a new app session requires explicit old-request review and cannot claim a prior Save did not publish", async () => {
   let calls = 0;
   const client = core({ startMediaSave: async () => { calls++; throw { outcomeUnknown: true }; } });

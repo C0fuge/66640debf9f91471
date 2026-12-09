@@ -85,6 +85,8 @@ class OfflineClient:
 
         if self.scenario.startswith("join-"):
             return self.invoke_join(opcode, payload)
+        if self.scenario.startswith("create-"):
+            return self.invoke_create(opcode, payload)
         row = {"id": -10, "type": "CHAT", "status": "ACTIVE", "owner": 2,
                "participants": {"1": 0, "2": 0}, "title": "Reviewed MAX group", "restrictions": 0}
         if opcode == Opcode.CHAT_INFO:
@@ -132,6 +134,47 @@ class OfflineClient:
 
     async def preview_group_join(self, link):
         return await self.leave_adapter().preview_group_join(link)
+
+    def invoke_create(self, opcode, payload):
+        from pymax.protocol import Opcode
+
+        identity = self.store.identity
+        if opcode == Opcode.CONTACT_INFO:
+            assert payload == {"contactIds": [2]}
+            identity["create_reads"] = identity.get("create_reads", 0) + 1
+            changed = self.scenario == "create-changed" and identity["create_reads"] > 1
+            result = {"contacts": [{"id": 2, "updateTime": 2 if changed else 1, "flags": 512,
+                                    "accountStatus": 0, "names": [{"type": "ONEME", "firstName": "Peer"}]}]}
+        else:
+            row = {"id": -10, "type": "CHAT", "status": "ACTIVE", "owner": 1,
+                   "participants": {"1": 0, "2": 0}, "participantsCount": 2,
+                   "title": "Reviewed MAX group", "restrictions": 0}
+            if opcode == Opcode.MSG_SEND:
+                message = payload["message"]
+                assert type(message["cid"]) is int and message["cid"] > 0
+                assert message["attaches"] == [{"_type": "CONTROL", "event": "new", "chatType": "CHAT",
+                                               "title": row["title"], "userIds": [2]}]
+                identity["create_writes"] = identity.get("create_writes", 0) + 1
+                if self.scenario == "create-ack-mismatch":
+                    row["participants"] = {"1": 0, "3": 0}
+                result = {"chat": row}
+            else:
+                assert opcode == Opcode.CHAT_INFO and payload == {"chatIds": [-10]}
+                identity["create_gets"] = identity.get("create_gets", 0) + 1
+                if self.scenario == "create-read-mismatch":
+                    row["participants"] = {"1": 0, "3": 0}
+                result = {"chats": [row]}
+        self.store.save_identity()
+        return SimpleNamespace(payload=result)
+
+    async def preview_group_creation(self, user_id):
+        return await self.leave_adapter().preview_group_creation(user_id)
+
+    async def create_group(self, title, users, dispatch, *, reviewed=None):
+        return await self.leave_adapter().create_group(title, users, dispatch, reviewed=reviewed)
+
+    async def get_created_group(self, chat_id, selected):
+        return await self.leave_adapter().get_created_group(chat_id, selected)
 
     async def join_group(self, link, dispatch, *, reviewed=None):
         return await self.leave_adapter().join_group(link, dispatch, reviewed=reviewed)

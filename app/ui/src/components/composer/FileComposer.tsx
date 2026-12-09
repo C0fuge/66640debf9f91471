@@ -3,19 +3,21 @@ import { useRef, useState } from "react";
 import type { ChatSummary, CoreClient, FileStage, FileStagePage, Inventory } from "../../core";
 import { failureText, threadId } from "../thread/shared";
 import { useAccountReads } from "../thread/useAccountReads";
-import { changeFile, fileAccess, fileAction, fileDraft, fileInProgress, isFileStagePage, learnFilePage,
+import { changeFile, fileAccess, fileAction, fileDraft, fileInProgress, isAlbumStage, isFileStagePage, learnFilePage,
   pendingFileStarts, rememberFileDraft, reviewOldFileIntent, selectFile, stageNotice, validCaption, type FileSend } from "./fileIngress";
 
 const labels: Record<FileStage["state"], string> = { choosing: "Choosing file…", copying: "Copying file…", ready: "Ready to send",
   verifying: "Checking saved file…", enqueuing: "Adding to outbox…", enqueued: "Added to outbox", admissionUnknown: "Admission unconfirmed",
-  cancelling: "Cancelling…", cancelled: "Cancelled", failed: "File preparation failed" };
+  cancelling: "Cancelling…", cancelled: "Cancelled", failed: "File preparation failed",
+  albumSending: "Sending album…", albumSent: "Album sent", albumUnknown: "Album delivery unconfirmed" };
 function size(n: string | null, locale: Locale) {
   return n === null ? translate(locale, "Size unknown") : translate(locale, "{count} bytes", { count: new Intl.NumberFormat(locale === "ru" ? "ru-RU" : "en-US").format(BigInt(n)) });
 }
 type Access = ReturnType<typeof fileAccess>;
 
-function StageRow({ client, stage, access, restricted, busy, mutate }: {
+function StageRow({ client, stage, access, restricted, busy, mutate, album }: {
   client: CoreClient; stage: FileStage; access: Access; restricted: boolean; busy: boolean;
+  album?: { checked: boolean; full: boolean; toggle(): void };
   mutate: (stage: FileStage, kind: "send" | "cancel", intent?: FileSend) => void;
 }) {
   const { t, renderNotice, locale } = useLocale();
@@ -27,11 +29,11 @@ function StageRow({ client, stage, access, restricted, busy, mutate }: {
     if (!rememberFileDraft(client, stage, next)) { setDraftError("File draft storage is full. Reopen the app before editing another file caption."); return; }
     setDraftError(null); setDraft(next);
   }
-  const editable = stage.state === "ready" && !action;
+  const editable = stage.state === "ready" && !action && !album?.checked;
   const tooLarge = access.maxBytes !== null && stage.bytes !== null && BigInt(stage.bytes) > BigInt(access.maxBytes);
   const send = editable && !busy && !restricted && access.canSend && !tooLarge && validCaption(draft.caption)
     && (!draft.asFile || access.asFile) && (!draft.spoiler || access.spoiler);
-  const canCancel = ["choosing", "copying", "ready", "verifying"].includes(stage.state) && !action?.pending && action?.kind !== "cancel";
+  const canCancel = ["choosing", "copying", "ready", "verifying", "albumSent"].includes(stage.state) && !action?.pending && action?.kind !== "cancel";
   const notice = stageNotice(stage);
   return <li className="composer-file-stage">
     <div className="composer-outbox-row"><strong>{stage.name ?? t("Selected file")}</strong><span>{renderNotice(labels[stage.state])}</span></div>
@@ -43,7 +45,10 @@ function StageRow({ client, stage, access, restricted, busy, mutate }: {
       {action.kind === "send" ? t("The send request could not be confirmed. Reload file status; it will not be repeated automatically.") : t("The cancel request could not be confirmed. Reload file status; it will not be repeated automatically.")}
     </div>}
     {draftError && <div className="composer-warning" role="alert">{renderNotice(draftError)}</div>}
-    {stage.state === "ready" && <div className="composer-file-review">
+    {album && stage.state === "ready" && <label><input type="checkbox" checked={album.checked}
+      disabled={busy || restricted || tooLarge || !!action || album.full && !album.checked}
+      onChange={album.toggle} /> {t("Add to album")}</label>}
+    {stage.state === "ready" && !album?.checked && <div className="composer-file-review">
       <label>{t("File caption")}<textarea rows={2} aria-label={t("File caption")} value={draft.caption} readOnly={!editable}
         onChange={e => update({ caption: e.target.value })} /></label>
       {!validCaption(draft.caption) && <span role="status">{t("Caption is too long (up to 1,024 characters).")}</span>}
@@ -52,7 +57,7 @@ function StageRow({ client, stage, access, restricted, busy, mutate }: {
       {tooLarge && <span role="status">{t("This file exceeds the current account limit.")}</span>}
       <button type="button" disabled={!send} onClick={() => mutate(stage, "send", { ...draft })}>{t("Send file")}</button>
     </div>}
-    {canCancel && <button type="button" disabled={busy} onClick={() => mutate(stage, "cancel")}>{stage.state === "ready" ? t("Remove unsent file") : t("Cancel file preparation")}</button>}
+    {canCancel && <button type="button" disabled={busy} onClick={() => mutate(stage, "cancel")}>{stage.state === "albumSent" ? t("Remove temporary copy") : stage.state === "ready" ? t("Remove unsent file") : t("Cancel file preparation")}</button>}
   </li>;
 }
 
@@ -63,6 +68,8 @@ export function FileComposer({ client, chat }: { client: CoreClient; chat: ChatS
   const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [, changed] = useState(0);
+  const [album, setAlbum] = useState<{ pageKey: string; ids: string[]; caption: string } | null>(null);
+  const sending = useRef(false);
   const cursor = useRef<string | null>(null);
   const { thread } = chat;
   async function read(active: () => boolean) {
@@ -85,6 +92,39 @@ export function FileComposer({ client, chat }: { client: CoreClient; chat: ChatS
   const reads = useAccountReads(client, thread.accountId, read);
   const access = fileAccess(inventory, thread);
   const starts = pendingFileStarts(client, thread);
+  const pageKey = page ? JSON.stringify([page.sessionId, threadId(thread), cursor.current]) : "";
+  const albumDraft = album?.pageKey === pageKey ? album : null;
+  const albumIds = (albumDraft?.ids ?? []).filter(id => page?.items.some(stage => stage.stageId === id && stage.state === "ready" && isAlbumStage(stage)));
+  const albumAvailable = !!client.sendStagedAlbum && page !== null && access.canChoose && access.canSend && access.albumMax !== null;
+  function toggleAlbum(id: string) {
+    const next = albumIds.includes(id) ? albumIds.filter(item => item !== id) : [...albumIds, id];
+    setAlbum({ pageKey, ids: next, caption: albumDraft?.caption ?? "" });
+  }
+  function sendAlbum() {
+    const send = client.sendStagedAlbum;
+    if (!page || !send || !albumAvailable || sending.current || albumIds.length < 2
+      || albumIds.length > (access.albumMax ?? 0) || !validCaption(albumDraft?.caption ?? "")) return;
+    sending.current = true;
+    const input = { thread, sessionId: page.sessionId, stageIds: [...albumIds], caption: albumDraft?.caption ?? "" };
+    setNotice(null);
+    const started = reads.run(async active => {
+      try {
+        await send(input);
+        if (active()) { setAlbum(null); setNotice("Album sent"); }
+      } catch (cause) {
+        if (active()) {
+          if (cause && typeof cause === "object" && "outcomeUnknown" in cause && cause.outcomeUnknown === true) {
+            setAlbum(null);
+            setNotice("Could not confirm album delivery. Check the conversation before sending again.");
+          } else setNotice(failureText(cause));
+        }
+      } finally {
+        sending.current = false;
+        if (active()) reads.reload();
+      }
+    });
+    if (!started) sending.current = false;
+  }
   const hasActive = page?.items.some(fileInProgress) ?? false;
   const unsettled = page?.items.some(s => s.state === "failed" && s.error?.reason === "storage" && s.error.outcomeUnknown) ?? false;
   const choose = access.canChoose && access.canSend && chat.canPost !== false && page !== null && page.remainingRequestKeys > 0
@@ -123,8 +163,19 @@ export function FileComposer({ client, chat }: { client: CoreClient; chat: ChatS
         {intent.pending ? t("Waiting for the selection request…") : t("Selection could not be confirmed. Reload to find the original request; choosing again may open another dialog.")}
         {page && intent.sessionId !== page.sessionId && !intent.pending && <button type="button" onClick={() => { reviewOldFileIntent(client, intent, page.sessionId); changed(n => n + 1); }}>{t("Review complete; allow a new selection")}</button>}
       </div>)}
+      {albumAvailable && albumIds.length > 0 && <div className="composer-file-review">
+        <p className="composer-file-meta">{t("Photos and videos will be sent in the order you select them.")}</p>
+        <label>{t("Album caption")}<textarea rows={2} value={albumDraft?.caption ?? ""} disabled={reads.busy}
+          onChange={event => setAlbum({ pageKey, ids: albumIds, caption: event.target.value })} /></label>
+        {!validCaption(albumDraft?.caption ?? "") && <span role="status">{t("Caption is too long (up to 1,024 characters).")}</span>}
+        <button type="button" disabled={albumIds.length < 2 || reads.busy || chat.canPost === false || !reads.subscribed
+          || !validCaption(albumDraft?.caption ?? "")} onClick={sendAlbum}>{t("Send album")}</button>
+      </div>}
       <ul className="composer-file-list">{page?.items.map(stage => <StageRow key={JSON.stringify([stage.sessionId, stage.stageId])}
-        client={client} stage={stage} access={access} restricted={chat.canPost === false} busy={reads.busy || !reads.subscribed} mutate={mutate} />)}</ul>
+        client={client} stage={stage} access={access} restricted={chat.canPost === false} busy={reads.busy || !reads.subscribed} mutate={mutate}
+        album={albumAvailable && isAlbumStage(stage) ? {
+          checked: albumIds.includes(stage.stageId), full: albumIds.length >= (access.albumMax ?? 0), toggle: () => toggleAlbum(stage.stageId),
+        } : undefined} />)}</ul>
       {page?.items.length === 0 && !starts.length && <p className="composer-status">{t("No prepared files for this conversation.")}</p>}
       <div className="composer-file-toolbar">
         <button type="button" disabled={reads.busy} onClick={reads.reload}>{t("Reload file status")}</button>

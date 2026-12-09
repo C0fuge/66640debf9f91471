@@ -5,7 +5,9 @@ import hashlib
 import json
 import re
 import secrets
+from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 from time import monotonic
 from typing import Any, Callable
 
@@ -104,6 +106,16 @@ class JoinProof:
     native_current: Callable[[], None]
 
 
+@dataclass(frozen=True)
+class CreationProof:
+    connection: Connection
+    read_id: int
+    deadline: float
+    title: str
+    contact: groups.CreateContact
+    native_current: Callable[[], None]
+
+
 @dataclass
 class Runtime:
     store: PrivateState
@@ -130,6 +142,8 @@ class Runtime:
     leave_proof: LeaveProof | None = None
     join_generation: int = 0
     join_proof: JoinProof | None = None
+    creation_generation: int = 0
+    creation_proof: CreationProof | None = None
 
     def invalidate_leave(self) -> None:
         self.leave_generation += 1
@@ -139,10 +153,14 @@ class Runtime:
         self.join_generation += 1
         self.join_proof = None
 
+    def invalidate_creation(self) -> None:
+        self.creation_generation += 1
+        self.creation_proof = None
+
 
 class MaxPlugin(Plugin):
     version = "0.1.0"
-    api_version = "1.17.0"
+    api_version = "1.18.0"
     # Required send/recent/auth have handlers. Full chat/history reconciliation
     # cannot be promised from timestamp-only library pages; those caps stay absent.
     capabilities: dict[str, Any] = {"auth.interactive": True, "delete": True, "delete.for_me": True,
@@ -171,21 +189,43 @@ class MaxPlugin(Plugin):
     def _reviewed_groups_enabled(self) -> bool:
         return (self.core_api_version is not None and self.core_api_version[0] == 1
                 and self.core_api_version[1] >= 17 and self.manifest is not None
-                and self.manifest.id == "max" and self.manifest.api_version == "1.17.0")
+                and self.manifest.id == "max" and self.manifest.api_version == self.api_version)
+
+    def _reviewed_creation_enabled(self) -> bool:
+        return (self.core_api_version is not None and self.core_api_version[0] == 1
+                and self.core_api_version[1] >= 18 and self.manifest is not None
+                and self.manifest.id == "max" and self.manifest.api_version == self.api_version)
 
     def get_capabilities(self) -> dict[str, Any]:
         capabilities = super().get_capabilities()
+        if self._albums_enabled():
+            capabilities["send.album"] = {"max": media.MAX_ALBUM_ITEMS, "layout": "single_message"}
+            capabilities["media.attachments"] = True
         if self._reviewed_groups_enabled():
             capabilities["chat.leave"] = {"review_profile": 2, "delete": False,
                                          "kinds": ["basicGroup", "broadcast"]}
             capabilities["group.join_by_link"] = {"review_profile": 2}
             capabilities["group.join_by_link.preview"] = True
+        if self._reviewed_creation_enabled():
+            capabilities["group.create"] = {"kinds": ["group"], "review_profile": 2}
+            capabilities["group.create.preview"] = True
         core = self.core_api_version
         if (core is not None and core[0] == 1 and core[1] >= 17
                 and self.manifest is not None and self.manifest.api_version == self.api_version
                 and self.adapter_factory is PyMaxAdapter):
             capabilities["profile.edit"] = {"review_profile": 1, "fields": ["first_name", "last_name", "bio"]}
+        if (core is not None and core[0] == 1 and core[1] >= 18
+                and self.manifest is not None and self.manifest.id == "max"
+                and self.manifest.api_version == self.api_version
+                and self.adapter_factory is PyMaxAdapter):
+            capabilities["history.sample_before"] = True
         return capabilities
+
+    def _albums_enabled(self) -> bool:
+        core = self.core_api_version
+        return (core is not None and core[0] == 1 and core[1] >= 18
+                and self.manifest is not None and self.manifest.id == "max"
+                and self.manifest.api_version == self.api_version and self.adapter_factory is PyMaxAdapter)
 
     @staticmethod
     def _invalidate_profile(account: Account) -> None:
@@ -197,17 +237,24 @@ class MaxPlugin(Plugin):
     async def _on_request(self, ctx: RequestContext) -> dict[str, Any]:
         ident = ctx.raw_params.get("account_id")
         account = self.accounts.get(ident) if isinstance(ident, str) else None
-        if self._reviewed_groups_enabled() and ctx.method not in {"initialize", "ping"}:
+        groups_reviewed = self._reviewed_groups_enabled()
+        creation_reviewed = self._reviewed_creation_enabled()
+        if (groups_reviewed or creation_reviewed) and ctx.method not in {"initialize", "ping"}:
             scoped = account is not None
             accounts = (account,) if scoped else self.accounts.values()
             for owner in accounts:
                 state = owner.data.get("max")
                 if state is None:
                     continue
-                if not (scoped and ctx.method == "chats.leave" and ctx.raw_params.get("review") is not None):
+                if groups_reviewed and not (scoped and ctx.method == "chats.leave" and ctx.raw_params.get("review") is not None):
                     state.invalidate_leave()
-                if not (scoped and ctx.method == "group.join_by_link"):
+                if groups_reviewed and not (scoped and ctx.method == "group.join_by_link"):
                     state.invalidate_join()
+                if creation_reviewed and (
+                    ctx.method in {"account.start", "account.stop", "contacts.set", "group.preview_create"}
+                    or ctx.method == "group.create" and not (scoped and ctx.max_create_exact)
+                ):
+                    state.invalidate_creation()
         if account is not None and ctx.method in {"contacts.info", "contacts.set", "lookup.phone", "chats.leave"}:
             self._invalidate_profile(account)
         return await super()._on_request(ctx)
@@ -229,6 +276,7 @@ class MaxPlugin(Plugin):
     async def _close(self, state: Runtime) -> None:
         state.invalidate_leave()
         state.invalidate_join()
+        state.invalidate_creation()
         state.ready = False
         state.live = False
         state.events.clear()
@@ -577,10 +625,22 @@ class MaxPlugin(Plugin):
         mid = numeric_id(params.message_id, "message_id")
         if params.what not in {"full", "thumb"}:
             raise InvalidParams(field="what")
+        attachment = params.attachment_id
+        if attachment is not None:
+            kind, separator, ident = attachment.partition(":")
+            if not separator or kind not in {"photo", "video"}:
+                raise InvalidParams("Select an original MAX album item", field="attachment_id")
+            if numeric_id(ident, "attachment_id") == 0:
+                raise InvalidParams("Select an original MAX album item", field="attachment_id")
+            if not self._albums_enabled():
+                raise NotSupported("MAX album downloads require API 1.18")
 
         async def transfer(adapter, current):
             current()
-            source = await adapter.media_source(chat, mid, params.what)
+            if attachment is None:
+                source = await adapter.media_source(chat, mid, params.what)
+            else:
+                source = await adapter.media_source(chat, mid, params.what, attachment_id=attachment)
             current()
 
             async def progress(done, total):
@@ -590,6 +650,8 @@ class MaxPlugin(Plugin):
             current()
             # The App attaches a full download to its original target after
             # verifying the held cache file and message revision itself.
+            if attachment is not None:
+                return replace(result, attachment_id=attachment)
             if params.what == "thumb":
                 await account.media_ready(params.chat_id, params.message_id, thumb_path=result.path)
             return result
@@ -831,6 +893,21 @@ class MaxPlugin(Plugin):
         generation = state.leave_generation
         deadline = monotonic() + 60
         chat = numeric_id(params.chat_id, "chat_id")
+        if ctx is not None and "x-max-created-group-member" in ctx.raw_params:
+            member = ctx.raw_params["x-max-created-group-member"]
+            if (not self._reviewed_creation_enabled() or ctx.conn is not self._conn or ctx.account is not account
+                    or ctx.method != "chats.get" or type(ctx.id) is not int or not 0 < ctx.id < 2**63
+                    or not isinstance(member, str)
+                    or ctx.raw_params != {"account_id": account.id, "chat_id": params.chat_id,
+                                          "x-max-created-group-member": member}):
+                raise Unavailable("The original MAX group read is unavailable")
+            selected = numeric_id(member, "user_id")
+
+            async def read_created(adapter, current):
+                current()
+                return await adapter.get_created_group(chat, selected)
+
+            return {"conversation": await self._media_read(account, read_created)}
         review = (self._reviewed_groups_enabled() and ctx is not None and ctx.conn is self._conn
                   and ctx.account is account and ctx.method == "chats.get"
                   and type(ctx.id) is int and 0 < ctx.id < 2**63
@@ -891,8 +968,64 @@ class MaxPlugin(Plugin):
             raise InvalidParams("Invalid MAX group permissions", field="permissions")
         return await self._edit_group(account, params.chat_id, "permissions", params.permissions)
 
+    @method("group.preview_create")
+    async def preview_create(self, account: Account, params: T.GroupPreviewCreateParams):
+        state = account.data.get("max")
+        if state is not None:
+            state.invalidate_creation()
+        state = self._ready(account)
+        generation = state.creation_generation
+        deadline = monotonic() + 60
+        ctx = current_request()
+        if (not self._reviewed_creation_enabled() or ctx is None or ctx.conn is not self._conn
+                or ctx.account is not account or ctx.method != "group.preview_create"
+                or type(ctx.id) is not int or not 0 < ctx.id < 2**63
+                or ctx.raw_params != {"account_id": account.id, "title": params.title, "user_id": params.user_id}):
+            raise Unavailable("The original MAX creation review is unavailable")
+        selected = numeric_id(params.user_id, "user_id")
+        if selected <= 0:
+            raise InvalidParams("Invalid MAX contact", field="user_id")
+
+        async def read(adapter, current):
+            current()
+            return await adapter.preview_group_creation(selected)
+
+        contact, native_current = await self._media_read(account, read)
+        if ctx.cancelled or state.creation_generation != generation or monotonic() >= deadline:
+            raise Unavailable("The original MAX creation review changed")
+        if contact is not None:
+            proof = CreationProof(ctx.conn, ctx.id, deadline, params.title, contact, native_current)
+
+            async def publish():
+                if (not ctx.cancelled and account.data.get("max") is state
+                        and state.creation_generation == generation and monotonic() < deadline):
+                    state.creation_proof = proof
+
+            ctx.after_response(publish)
+        return {"title": params.title, "user_id": params.user_id, "user_label": contact.label if contact else None,
+                "kind": "basicGroup" if contact else None, "auto_delete_seconds": 0 if contact else None,
+                "can_create": contact is not None}
+
     @method("group.create")
     async def create_group(self, account: Account, params: T.GroupCreateParams):
+        ctx = current_request()
+        reviewed = self._reviewed_creation_enabled()
+        if reviewed:
+            state = account.data.get("max")
+            proof = state.creation_proof if state is not None else None
+            if state is not None:
+                state.invalidate_creation()
+            state = self._ready(account)
+            generation = state.creation_generation
+            if (proof is None or ctx is None or ctx.conn is not self._conn or ctx.account is not account
+                    or not ctx.max_create_exact or ctx.method != "group.create"
+                    or proof.connection is not ctx.conn or type(ctx.id) is not int or ctx.id == proof.read_id
+                    or ctx.raw_params != {"account_id": account.id, "kind": "group", "title": proof.title,
+                                          "user_ids": [str(proof.contact.user_id)],
+                                          "x-max-create-review-id": proof.read_id}):
+                raise Unavailable("Review the current MAX contact before creating the group")
+        elif ctx is not None and "x-max-create-review-id" in ctx.raw_params:
+            raise Unavailable("The original MAX creation review is unavailable")
         if params.kind not in {None, "group"} or params.about is not None:
             raise NotSupported("MAX group creation accepts a title and selected members")
         if not params.title.strip() or "\0" in params.title or len(params.title.encode("utf-16-le")) > 256:
@@ -902,6 +1035,23 @@ class MaxPlugin(Plugin):
             raise InvalidParams("Invalid MAX group members", field="user_ids")
 
         async def change(adapter, dispatch):
+            if reviewed:
+                assert proof is not None and ctx is not None
+
+                def check_review():
+                    if (state.creation_generation != generation or ctx.cancelled
+                            or monotonic() >= proof.deadline):
+                        raise Unavailable("The MAX creation review expired or changed")
+                    proof.native_current()
+
+                def publish():
+                    check_review()
+                    dispatch()
+
+                check_review()
+                convo = await adapter.create_group(params.title, users, publish, reviewed=proof.contact)
+                check_review()
+                return {"chat_id": convo.id}
             convo = await adapter.create_group(params.title, users, dispatch)
             await account.conversations_upsert([convo])
             return {"chat_id": convo.id}
@@ -1380,8 +1530,6 @@ class MaxPlugin(Plugin):
     @method("messages.fetch_recent")
     async def recent(self, account: Account, params: T.MessagesFetchRecentParams) -> dict:
         state = self._ready(account)
-        adapter, generation = state.adapter, state.generation
-        me = getattr(adapter, "me", None)
         chat = numeric_id(params.chat_id, "chat_id")
         if params.topic_id is not None:
             raise NotSupported("MAX topic history is not implemented")
@@ -1393,6 +1541,30 @@ class MaxPlugin(Plugin):
             if params.cursor != cursor:
                 raise InvalidParams("Cursor does not belong to this MAX account and chat", field="cursor")
             raise NotSupported("MAX history continuation cannot be proven from timestamp-only pages; gap remains open")
+        rows = await self._read_history(account, state, params.chat_id, chat, params.limit)
+        # A short/empty server page does not establish exhaustion in this API.
+        # This token always fails explicitly, including after a plugin restart.
+        return {"messages": rows, "next_cursor": cursor}
+
+    @method("history.sample_before")
+    async def sample_history_before(self, account: Account, params: T.HistorySampleBeforeParams) -> dict:
+        if self.get_capabilities().get("history.sample_before") is not True:
+            raise NotSupported("MAX server history sampling is unavailable")
+        state = self._ready(account)
+        chat = numeric_id(params.chat_id, "chat_id")
+        if type(params.limit) is not int or not 1 <= params.limit <= 100:
+            raise InvalidParams("Limit must be 1–100", field="limit")
+        delta = params.before_at - datetime(1970, 1, 1, tzinfo=timezone.utc)
+        before_ms = (delta.days * 86400 + delta.seconds) * 1000 + delta.microseconds // 1000
+        if before_ms <= 0:
+            raise InvalidParams("Date must follow the Unix epoch", field="before_at")
+        rows = await self._read_history(account, state, params.chat_id, chat, params.limit, before_ms=before_ms)
+        return {"messages": rows}
+
+    async def _read_history(self, account: Account, state: Runtime, chat_id: str, chat: int, limit: int,
+                            *, before_ms: int | None = None) -> list:
+        adapter, generation = state.adapter, state.generation
+        me = getattr(adapter, "me", None)
         if type(me) is not int or not 0 < me < 2**63:
             raise AuthRequired("MAX history owner is unavailable")
 
@@ -1405,7 +1577,9 @@ class MaxPlugin(Plugin):
 
         async def read() -> list:
             current()
-            return await adapter.recent(chat, params.limit)
+            if before_ms is None:
+                return await adapter.recent(chat, limit)
+            return await adapter.recent(chat, limit, before_ms=before_ms)
 
         def finished(task: asyncio.Task) -> None:
             state.recent_tasks.discard(task)
@@ -1431,13 +1605,10 @@ class MaxPlugin(Plugin):
         finally:
             if not task.done():
                 task.cancel()
-        if any(row.chat_id != params.chat_id for row in rows):
+        if any(row.chat_id != chat_id or row.topic_id is not None for row in rows):
             raise PluginError("MAX history returned a different conversation")
         unique = {row.id: row for row in rows}
-        rows = sorted(unique.values(), key=lambda m: (m.sent_at, int(m.id)), reverse=True)[:params.limit]
-        # A short/empty server page does not establish exhaustion in this API.
-        # This token always fails explicitly, including after a plugin restart.
-        return {"messages": rows, "next_cursor": cursor}
+        return sorted(unique.values(), key=lambda m: (m.sent_at, int(m.id)), reverse=True)[:limit]
 
     @method("messages.send_file")
     async def send_file(self, account: Account, params: T.MessagesSendFileParams) -> dict:
@@ -1480,6 +1651,77 @@ class MaxPlugin(Plugin):
                 raise PluginError("MAX attachment send outcome is unknown; automatic retry is unsafe",
                                   code="NETWORK", outcome="unknown", retry_safe=False) from None
         return {"message": result}
+
+    @method("messages.send_album")
+    async def send_album(self, account: Account, params: T.MessagesSendAlbumParams) -> dict:
+        if not self._albums_enabled():
+            raise NotSupported("MAX albums require API 1.18")
+        if not 2 <= len(params.items) <= media.MAX_ALBUM_ITEMS:
+            raise InvalidParams("Select two to ten MAX album items", field="items")
+        if params.topic_id is not None or params.silent is not None or params.schedule_at is not None or params.entities:
+            raise NotSupported("MAX albums accept one plain caption and no scheduling or topic options")
+        if any(item.entities or item.spoiler is not None or item.as_file or item.kind not in {None, "auto", "photo", "video"}
+               for item in params.items):
+            raise NotSupported("MAX albums accept plain photos and videos")
+        first = params.items[0].caption
+        if (first is not None and params.caption is not None) or any(item.caption is not None for item in params.items[1:]):
+            raise InvalidParams("MAX albums accept one shared caption", field="caption")
+        if params.reply_to is not None and (params.reply_to.quote_text is not None or params.reply_to.quote_offset is not None):
+            raise NotSupported("MAX album replies do not support quotes")
+        state = self._ready(account)
+        adapter, current = self._operation_owner(account, state)
+        chat = numeric_id(params.chat_id, "chat_id")
+        reply = numeric_id(params.reply_to.message_id, "reply_to.message_id") if params.reply_to is not None else None
+        text = params.caption if params.caption is not None else first or ""
+        async with state.send_lock:
+            current()
+            attachments = []
+            try:
+                with ExitStack() as opened:
+                    sources = [opened.enter_context(uploads.upload_source(T.MessagesSendFileParams(
+                        account_id=params.account_id, chat_id=params.chat_id, path=item.path, kind=item.kind,
+                    ), album=True)) for item in params.items]
+                    total = sum(source[1].st_size for source in sources)
+                    offset = 0
+
+                    async def progress(done, _):
+                        await account.progress(offset + done, total, direction="upload")
+
+                    for source in sources:
+                        attachments.append(await adapter.upload(source, progress, current))
+                        offset += source[1].st_size
+                current()
+                expected = [f"{item.kind.lower()}:{item.id}" for item in attachments]
+                if len(set(expected)) != len(attachments):
+                    raise Unavailable("MAX returned duplicate uploaded album identities")
+            except Exception as exc:
+                error = failure(exc)
+                if error.code in {"NETWORK", "TIMEOUT", "INTERNAL"}:
+                    raise Unavailable("MAX album upload did not finish before message dispatch") from None
+                raise error from None
+            sent = False
+
+            def dispatch():
+                nonlocal sent
+                current()
+                sent = True
+
+            try:
+                result = await adapter.send_attachments(chat, text, reply, attachments, dispatch=dispatch)
+                current()
+                album = (result.ext or {}).get("max", {}).get("attachments", [])
+                if (result.chat_id != params.chat_id or result.direction != "out" or result.text != text
+                        or result.media is not None or [item.get("id") for item in album] != expected):
+                    raise PluginError("MAX did not confirm the requested album message")
+                await account.messages_upsert([result])
+            except (Exception, asyncio.CancelledError) as exc:
+                if sent:
+                    raise PluginError("MAX album send outcome is unknown; automatic retry is unsafe",
+                                      code="NETWORK", outcome="unknown", retry_safe=False) from None
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
+                raise failure(exc) from None
+        return {"messages": [result]}
 
     @method("messages.send")
     async def send(self, account: Account, params: T.MessagesSendParams) -> dict:

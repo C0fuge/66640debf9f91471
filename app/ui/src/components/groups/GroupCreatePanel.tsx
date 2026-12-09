@@ -16,6 +16,7 @@ export function creationDuration(seconds:number,locale:"en"|"ru"){
 export function GroupCreatePanel({client,account,plugin,close,prepareOpenThread}:{client:CoreClient;account:AccountSummary;plugin:PluginSummary;close:()=>void;prepareOpenThread:PrepareCreationNavigation}){
  const {t,renderNotice,locale}=useLocale(),root=useRef<HTMLDialogElement>(null),reviewRoot=useRef<HTMLDialogElement>(null),closeButton=useRef<HTMLButtonElement>(null),cancelButton=useRef<HTMLButtonElement>(null),reviewOpener=useRef<HTMLButtonElement|null>(null),restore=useRef(false),watching=useRef(false);
  const permission=groupCreateAccess(client,account,plugin),access=useRef(permission);access.current=permission;
+ const max=plugin.pluginId==="max";
  const session=useMemo(()=>groupCreateSession(client,account.accountId,()=>({...access.current,read:access.current.read&&watching.current})),[client,account.accountId]);
  const [,render]=useState(0),[review,setReview]=useState<CreationAction|null>(null),[filter,setFilter]=useState(""),[watchFailed,setWatchFailed]=useState(false),[opening,setOpening]=useState(false);
  useLayoutEffect(()=>{const dialog=root.current!;dialog.showModal();closeButton.current?.focus();return()=>dialog.close();},[]);
@@ -41,6 +42,7 @@ export function GroupCreatePanel({client,account,plugin,close,prepareOpenThread}
    <label>{t("Group title")}<input aria-label={t("Group title")} value={state.draft.title} onChange={event=>session.setTitle(event.target.value)} onKeyDown={event=>{if(event.key==="Enter")event.preventDefault();}} autoComplete="off"/></label>
    <p>{t("Choose a short, nonblank title. Review the exact text before creating the group.")}</p>
    <button type="button" disabled={!session.canChoose()} onClick={()=>{setFilter("");void session.choose();}}>{t("Choose contact")}</button>
+   {max&&state.choices&&<p>{t("Choose from contacts saved on this device for this MAX account.")}</p>}
    {state.draft.userLabel&&!state.selected&&<p className="group-create-literal">{t("Saved contact choice")}: <span dir="auto">{state.draft.userLabel}</span></p>}
    {state.choices&&<fieldset><legend>{t("Choose one contact")}</legend>
     <label>{t("Filter contacts")}<input type="search" value={filter} onChange={event=>setFilter(event.target.value)} aria-label={t("Filter contacts")}/></label>
@@ -63,8 +65,9 @@ export function GroupCreatePanel({client,account,plugin,close,prepareOpenThread}
    <dt>{t("Group title")}</dt><dd className="group-create-literal" dir="auto">{review.title}</dd>
    <dt>{t("Contact")}</dt><dd className="group-create-literal" dir="auto">{review.userLabel}</dd>
    <dt>{t("Group type")}</dt><dd>{t("Private group")}</dd>
-   <dt>{t("Auto-delete")}</dt><dd>{creationDuration(review.autoDeleteSeconds,locale)}</dd>
-  </dl><p>{t("This group starts with you and this one person, with no description or photo.")}</p><p>{t("Auto-delete is inherited from this account for this group.")}</p><p>{t("Telegram privacy may prevent adding this person. A group may still be created without them.")}</p>
+   {!max&&<><dt>{t("Auto-delete")}</dt><dd>{creationDuration(review.autoDeleteSeconds,locale)}</dd></>}
+  </dl><p>{t("This group starts with you and this one person, with no description or photo.")}</p>
+  {!max&&<><p>{t("Auto-delete is inherited from this account for this group.")}</p><p>{t("Telegram privacy may prevent adding this person. A group may still be created without them.")}</p></>}
   {session.unknown()&&<><p>{t("A separate new creation can produce a duplicate group. The earlier outcome stays unknown.")}</p><label className="group-new-intent"><input type="checkbox" checked={review.newIntent} onChange={event=>setReview(Object.freeze({...review,newIntent:event.target.checked}))}/><span>{t("I reviewed the earlier unknown outcome and want a separate new action.")}</span></label></>}
   <button ref={cancelButton} type="button" onClick={cancel}>{t("Cancel")}</button><button type="button" disabled={!session.canSubmit(review)} onClick={()=>{const action=review;setReview(null);void session.perform(action).then(receipt=>{if(receipt?.phase==="acknowledged")void open(receipt);});closeButton.current?.focus();}}>{t("Create group")}</button>
  </dialog>,document.body)}

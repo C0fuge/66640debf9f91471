@@ -253,3 +253,52 @@ def test_wire_pending_recent_cancellation_stop_and_caller_loss_cancel_actual_rea
     assert identity["recent_calls"] == identity["recent_cancelled"] == 1
     assert identity["close_count"] == 1
     assert "synthetic-private" not in core.stderr_text
+
+
+@pytest.mark.parametrize("foreign", [False, True])
+def test_max_date_sample_uses_original_bounded_opcode_and_strict_boundary(foreign):
+    async def run():
+        instant = datetime(2026, 1, 1, 0, 0, 0, 123000, tzinfo=UTC)
+        cutoff = 1767225600123
+        row = native_message().model_dump(by_alias=True)
+        allowed = {**row, "id": 19, "time": cutoff - 1}
+        calls = []
+
+        async def invoke(opcode, params):
+            calls.append((opcode, params))
+            return SimpleNamespace(payload={"messages": [
+                {**allowed, "chatId": 99} if foreign else allowed,
+                allowed,
+                row,
+                {**row, "id": 21, "time": cutoff + 1},
+                {**allowed, "id": 18, "status": "REMOVED"},
+                {**allowed, "id": 17},
+            ]})
+
+        adapter = PyMaxAdapter(None, None, Settings(30, None), None)
+        adapter.client = SimpleNamespace(_app=SimpleNamespace(invoke=invoke))
+        adapter.me, adapter._profile_active = 1, True
+        state = Runtime(None, Settings(30, None), adapter=adapter, ready=True)
+        owner = SimpleNamespace(id="owner", data={"max": state}, running=True, state="connected")
+        plugin = MaxPlugin()
+        plugin.manifest = SimpleNamespace(api_version=plugin.api_version, id="max")
+        plugin.core_api_version = (1, 17)
+        assert "history.sample_before" not in plugin.get_capabilities()
+        plugin.core_api_version = (1, 18)
+        assert plugin.get_capabilities()["history.sample_before"] is True
+        params = T.HistorySampleBeforeParams(account_id=owner.id, chat_id="10", before_at=instant, limit=6)
+        if foreign:
+            with pytest.raises(PluginError, match="scope"):
+                await plugin.sample_history_before(owner, params)
+        else:
+            page = await plugin.sample_history_before(owner, params)
+            assert set(page) == {"messages"}
+            assert [message.id for message in page["messages"]] == ["19", "17"]
+            assert all(message.chat_id == "10" and message.sent_at < instant for message in page["messages"])
+        assert calls == [(Opcode.CHAT_HISTORY, {
+            "chatId": 10, "from": cutoff, "backward": 6, "forward": 0,
+            "backwardTime": 0, "forwardTime": 0, "getChat": False,
+            "itemType": "REGULAR", "getMessages": True, "interactive": False,
+        })]
+
+    asyncio.run(run())

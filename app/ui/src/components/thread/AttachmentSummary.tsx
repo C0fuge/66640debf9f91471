@@ -1,6 +1,7 @@
 import { useLocale, translate, type Locale } from "../../i18n";
 import { useState, type ReactNode } from "react";
-import type { Attachment, Message, ThreadKey } from "../../core";
+import type { AlbumAttachment, Attachment, Message, ThreadKey } from "../../core";
+import { selectAlbumAttachment } from "./albumAttachments";
 
 const labels: Record<string, string> = {
   photo: "Photo", video: "Video", gif: "GIF", sticker: "Sticker", voice: "Voice message",
@@ -39,29 +40,21 @@ export function attachmentFacts(attachment: Attachment, locale: Locale = "en"): 
   return facts;
 }
 
-export function attachmentRevealKey(thread: ThreadKey, message: Message): string {
-  const a = message.attachment;
-  return JSON.stringify([thread.accountId, thread.chatId, thread.topicId, message.topicId, message.rowKey, message.messageId,
-    a?.kind, a?.name, a?.mime, a?.bytes, a?.width, a?.height, a?.durationSeconds, a?.hasSpoiler]);
+export function attachmentRevealKey(thread: ThreadKey, message: Message, attachmentId?: string): string {
+  const a = attachmentId === undefined ? message.attachment : selectAlbumAttachment(message, attachmentId);
+  const fields = [thread.accountId, thread.chatId, thread.topicId, message.topicId, message.rowKey, message.messageId,
+    a?.kind, a?.name, a?.mime, a?.bytes, a?.width, a?.height, a?.durationSeconds, a?.hasSpoiler];
+  if (attachmentId !== undefined) fields.push(attachmentId);
+  return JSON.stringify(fields);
 }
 
 function focusDetails(element: HTMLDivElement | null) {
   element?.focus({ preventScroll: true });
 }
 
-export function AttachmentSummary({ thread, message, children }: { thread: ThreadKey; message: Message; children?: ReactNode }) {
+function AttachmentDetails({ attachment, identity, children }: { attachment: Attachment; identity: string; children?: ReactNode }) {
   const { t, renderNotice, locale } = useLocale();
   const [revealed, setRevealed] = useState<string | null>(null);
-  if (message.deleted) return null;
-  if (message.messageId.startsWith("local:") || message.delivery === "sending" || message.delivery === "failed") {
-    return message.mediaKind || message.attachment ? <div className="thread-media">{t("Attachment")}</div> : null;
-  }
-  const attachment = message.attachment;
-  if (!attachment) {
-    const kind = message.mediaKind ? label(message.mediaKind) : null;
-    return kind ? <div className="thread-media">{kind === "Attachment" ? t("Attachment") : t("{kind} attachment", { kind: renderNotice(kind) })}{children}</div> : null;
-  }
-  const identity = attachmentRevealKey(thread, message);
   if (attachment.hasSpoiler && revealed !== identity) {
     return <button type="button" className="thread-attachment-reveal" onClick={() => setRevealed(identity)}>{t("Reveal attachment details")}</button>;
   }
@@ -73,4 +66,36 @@ export function AttachmentSummary({ thread, message, children }: { thread: Threa
     {facts.length > 0 && <span className="thread-attachment-facts" dir="auto">{facts.join(" · ")}</span>}
     {children}
   </div>;
+}
+
+function isUnconfirmed(message: Message) {
+  return message.messageId.startsWith("local:") || message.delivery === "sending" || message.delivery === "failed";
+}
+
+export function AttachmentSummary({ thread, message, children }: { thread: ThreadKey; message: Message; children?: ReactNode }) {
+  const { t, renderNotice } = useLocale();
+  if (message.deleted) return null;
+  if (isUnconfirmed(message)) {
+    return message.mediaKind || message.attachment ? <div className="thread-media">{t("Attachment")}</div> : null;
+  }
+  if (!message.attachment) {
+    const kind = message.mediaKind ? label(message.mediaKind) : null;
+    return kind ? <div className="thread-media">{kind === "Attachment" ? t("Attachment") : t("{kind} attachment", { kind: renderNotice(kind) })}{children}</div> : null;
+  }
+  return <AttachmentDetails attachment={message.attachment} identity={attachmentRevealKey(thread, message)}>{children}</AttachmentDetails>;
+}
+
+export function AlbumAttachments({ thread, message, items, actions }: {
+  thread: ThreadKey; message: Message; items: readonly AlbumAttachment[]; actions: (attachmentId: string) => ReactNode;
+}) {
+  const { t } = useLocale();
+  if (message.deleted) return null;
+  if (isUnconfirmed(message)) return <div className="thread-media">{t("Attachment")}</div>;
+  return <ul className="thread-album" role="list" aria-label={t("Album attachments")}>
+    {items.map((item, index) => <li key={item.attachmentId} aria-label={t("Attachment {number}", { number: index + 1 })}>
+      <AttachmentDetails attachment={item} identity={attachmentRevealKey(thread, message, item.attachmentId)}>
+        {actions(item.attachmentId)}
+      </AttachmentDetails>
+    </li>)}
+  </ul>;
 }

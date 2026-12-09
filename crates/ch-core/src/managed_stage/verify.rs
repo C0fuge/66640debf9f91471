@@ -197,6 +197,14 @@ impl VerifiedStageBinding {
 
     pub fn manifest(&self) -> &Manifest { &self.manifest }
 
+    pub(crate) fn original_publication(&self) -> Result<super::PublicationIdentity> {
+        super::PublicationIdentity::capture(&self.owner, &self.dir, &self.manifest)
+    }
+
+    pub(crate) fn original_owner(&self) -> AccountStorageBinding {
+        self.owner.retain_binding()
+    }
+
     /// Revalidate an App phase publisher's held directory against this exact proof.
     /// No byte descriptor can escape into a ledger/source registry.
     pub fn check_directory(&self, directory: BorrowedFd<'_>) -> Result<()> {

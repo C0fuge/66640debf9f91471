@@ -89,9 +89,9 @@ function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite
 }
 
 const nonreplayableMetadata = new Set<keyof CoreOperations>(["createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats", "setMaxChatFolderRules"]);
-const nonreplayable = (name:keyof CoreOperations)=>name==="forwardMessage"||name==="setAccountPrivacy"||name==="setAccountTwoFactor"||name==="answerGroupJoinRequest"||name==="setGroupMemberAdmin"||name==="setGroupMemberBan"||name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
+const nonreplayable = (name:keyof CoreOperations)=>name==="sendStagedAlbum"||name==="forwardMessage"||name==="setAccountPrivacy"||name==="setAccountTwoFactor"||name==="answerGroupJoinRequest"||name==="setGroupMemberAdmin"||name==="setGroupMemberBan"||name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
 const messageMutations = new Set<keyof CoreOperations>(["forwardMessage", "createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
-  "sendMessagePaidReaction", "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile",
+  "sendMessagePaidReaction", "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile", "sendStagedAlbum",
   "setAccountPrivacy", "setAccountTwoFactor", "setGhostMode", "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats", "setMaxChatFolderRules"]);
 
 export function createClient(send: Request, subscribe: CoreClient["subscribe"]): CoreClient {
@@ -100,7 +100,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   const accountEpoch=new Map<string,number>();
   const projectionEpoch=new Map<string,number>(),tokens=new Map<string,string>(),forbidden=new Map<string,string>(),cleared=new Set<string>();
   const projectionKey=(thread:{accountId:string;chatId:string})=>JSON.stringify([thread.accountId,thread.chatId]);
-  const projectionMethods=new Set<keyof CoreOperations>(["history","openCachedMessage","search","listPinnedMessages","searchMedia","openCachedMedia"]);
+  const projectionMethods=new Set<keyof CoreOperations>(["history","sampleHistoryBefore","openCachedMessage","search","listPinnedMessages","searchMedia","openCachedMedia"]);
   // Observe each transport event once before fanout. Some listeners start cached
   // replacement reads synchronously; another subscriber must not fence those
   // fresh reads a second time for the very same reset/clear notification.
@@ -540,6 +540,10 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         const valid=name==="uploadGroupPhoto"?value===null:name==="getGroupPhotoSelection"&&value===null?true:name==="readGroupPhotoSelection"?validPhotoChunk(value,input.selection!,input.offset!,input.length!):name==="previewGroupPhotoUpload"?validPhotoUploadView(value,input.thread,input.selection!):validPhotoSelection(value,input.thread,input.selection);
         if(!valid)throw failure("unavailable");
       }
+      if (name === "sendStagedAlbum" && (!closed(value, ["status", "messageId"]) || value.status !== "sent"
+        || typeof value.messageId !== "string" || value.messageId.length === 0 || value.messageId.length > 256)) {
+        throw { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
+      }
       return value as Awaited<ReturnType<CoreOperations[K]>>;
     };
     if(photoUploadMethods.includes(name as PhotoUploadMethod))registerPhotoWrapper(name as PhotoUploadMethod,call,photoWrapperOwner);
@@ -628,6 +632,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     setChatFolderChats: method("setChatFolderChats"),
     setMaxChatFolderRules: method("setMaxChatFolderRules"),
     history: method("history"),
+    sampleHistoryBefore: method("sampleHistoryBefore"),
     openCachedMessage: method("openCachedMessage"),
     openCachedMedia: method("openCachedMedia"),
     openChatAvatar: method("openChatAvatar"),
@@ -708,6 +713,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     listFileStages: method("listFileStages"),
     cancelFileSelection: method("cancelFileSelection"),
     enqueueFile: method("enqueueFile"),
+    sendStagedAlbum: method("sendStagedAlbum"),
     listOutbox: method("listOutbox"),
     cancelOutbox: method("cancelOutbox"),
     retryOutbox: method("retryOutbox"),

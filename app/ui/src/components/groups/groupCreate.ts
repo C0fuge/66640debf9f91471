@@ -1,12 +1,20 @@
 import type { AccountSummary,ChatSummary,CoreClient,GroupCreateChoices,GroupCreateReview,PluginSummary,ThreadKey } from "../../core";
-import { creationAccount,creationTitle,creationLabel,validGroupCreateChoices,validGroupCreateReview,validCreatedGroup,isGroupCreateRefusal } from "../../core/groupCreate";
+import { closed,creationAccount,creationTitle,creationLabel,validGroupCreateChoices,validGroupCreateReview,validCreatedGroup,isGroupCreateRefusal } from "../../core/groupCreate";
 import { chatSettingsWork } from "../chatSettingsWork";
 import { groupActionLedger,type GroupCreationReceipt } from "./groupActionLedger";
 
 export function groupCreateAccess(client:CoreClient,account:AccountSummary|null|undefined,plugin:PluginSummary|null|undefined){
  const api=plugin?.negotiatedApi;
  const live=!!account&&creationAccount(account.accountId)&&account.enabled&&account.phase==="running"&&account.state==="connected"&&!account.reconnecting&&plugin?.pluginId===account.pluginId&&plugin.phase==="running";
- const supported=live&&!!api&&Number.isSafeInteger(api.major)&&Number.isSafeInteger(api.minor)&&api.major===1&&api.minor>=9&&["contacts.list","chat.get","group.create","group.create.preview"].every(key=>plugin?.capabilities?.[key]===true)&&[client.readGroupCreateChoices,client.reviewGroupCreate,client.createGroup,client.openCreatedGroup].every(method=>typeof method==="function");
+ const capabilities=plugin?.capabilities;
+ const create=capabilities?.["group.create"];
+ const profile=plugin?.pluginId==="max"
+  ? !!api&&api.minor>=18&&closed(create,["kinds","review_profile"])&&create.review_profile===2
+    &&Array.isArray(create.kinds)&&create.kinds.length===1&&create.kinds[0]==="group"
+  : !!api&&api.minor>=9&&capabilities?.["contacts.list"]===true&&create===true;
+ const supported=live&&!!api&&Number.isSafeInteger(api.major)&&Number.isSafeInteger(api.minor)&&api.major===1
+  &&profile&&capabilities?.["chat.get"]===true&&capabilities?.["group.create.preview"]===true
+  &&[client.readGroupCreateChoices,client.reviewGroupCreate,client.createGroup,client.openCreatedGroup].every(method=>typeof method==="function");
  return {read:!!supported&&creationLabel(account?.label),accountLabel:creationLabel(account?.label)?account!.label!:"Selected account",scope:JSON.stringify([account,plugin?.pluginId,plugin?.phase,api,plugin?.capabilities])};
 }
 // Preparation may await ordinary cached rows. Its returned navigation is
@@ -27,7 +35,7 @@ export type CreationAccess=ReturnType<typeof groupCreateAccess>;
 export type CreationAction=Readonly<{accountId:string;accountLabel:string;title:string;userId:string;userLabel:string;autoDeleteSeconds:number;kind:"basicGroup";context:string;revision:number;scope:string;newIntent:boolean}>;
 const openings=new WeakMap<GroupCreationReceipt,Readonly<{thread:ThreadKey;openContext:string;scope:string}>>();
 const UNKNOWN="A group may have been created and the person may be missing. This outcome remains unknown. This action is not retried.";
-const ACK="Telegram acknowledged creation; a fresh group read confirmed you and this person.";
+const ACK="The group was created. A fresh check confirmed both members.";
 let revision=0;
 export function groupCreateSession(client:CoreClient,accountId:string,access:()=>CreationAccess){
  const ledger=groupActionLedger(client),work=chatSettingsWork(client),listeners=new Set<()=>void>();

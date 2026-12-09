@@ -40,6 +40,26 @@
       },
       "additionalProperties": true
     },
-    "history.fill_gap.result": { "$ref": "common.json#/$defs/PagedMessagesResult" }
+    "history.fill_gap.result": { "$ref": "common.json#/$defs/PagedMessagesResult" },
+    "history.sample_before.params": {
+      "description": "Bounded observation of messages strictly before a timestamp, without a cursor, adjacency or completion guarantee.",
+      "type": "object",
+      "required": ["account_id", "chat_id", "before_at", "limit"],
+      "properties": {
+        "account_id": { "$ref": "../common.json#/$defs/AccountId" },
+        "chat_id": { "$ref": "../common.json#/$defs/Id" },
+        "before_at": { "$ref": "../common.json#/$defs/Timestamp" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100 }
+      },
+      "additionalProperties": false
+    },
+    "history.sample_before.result": {
+      "type": "object",
+      "required": ["messages"],
+      "properties": {
+        "messages": { "type": "array", "maxItems": 100, "items": { "$ref": "../dto/message.json#/$defs/Message" } }
+      },
+      "additionalProperties": false
+    }
   }
 }

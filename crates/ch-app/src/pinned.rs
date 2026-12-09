@@ -71,6 +71,7 @@ enum Job {
     CacheSearch(Box<cache_search::SearchJob>),
     #[cfg(target_os = "linux")]
     ExportChat(Box<chat_export::Job>),
+    HistorySample { thread: Thread, before_at: ch_protocol::Timestamp },
     OpenCached {thread:Thread,message_id:String,limit:u32,context:Option<String>},
     Topics {thread:Thread,source:TopicSource,limit:u32,cursor:Option<String>},
     GetTopic {thread:Thread},
@@ -224,6 +225,7 @@ impl Service {
                     Job::CacheSearch(job)=>service.cache_search_work(*job,life).await,
                     #[cfg(target_os = "linux")]
                     Job::ExportChat(job)=>service.export_chat_work(*job,life).await,
+                    Job::HistorySample { thread, before_at } => service.history_sample_work(thread, before_at, life).await,
                     Job::OpenCached {thread,message_id,limit,context}=>service.open_cached_work(thread,message_id,limit,context,life).await,
                     Job::Topics {thread,source,limit,cursor}=>service.topics_work(thread,source,limit,cursor,life).await,
                     Job::GetTopic {thread}=>service.get_topic_work(thread,life).await,
@@ -369,6 +371,9 @@ pub(crate) use topic_picker::Source as TopicSource;
 
 #[path="cache_search.rs"]
 mod cache_search;
+
+#[path = "history_sample.rs"]
+mod history_sample;
 pub(crate) use cache_search::SearchContext;
 
 #[path="topic_management.rs"]

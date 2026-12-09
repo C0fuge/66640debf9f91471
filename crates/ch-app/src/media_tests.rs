@@ -5,15 +5,18 @@ use ch_db::types::{ConversationRow,MessageRow,TopicRow};
 use std::{path::Path,sync::atomic::AtomicUsize};
 
 async fn fixture(mode:&str)->(App,Thread) {
-    let temp=tempfile::tempdir().unwrap();let dir=temp.path().join("plugins/media_fixture");std::fs::create_dir_all(&dir).unwrap();
+    let album=mode=="album";
+    let plugin=if album {"max"} else {"media_fixture"};
+    let version=if album {ch_protocol::API_VERSION} else {"1.0.0"};
+    let temp=tempfile::tempdir().unwrap();let dir=temp.path().join("plugins").join(plugin);std::fs::create_dir_all(&dir).unwrap();
     let script=Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/media_plugin.py");
-    std::fs::write(dir.join("plugin.json"),json!({"id":"media_fixture","name":"Media fixture","version":"0.0.1","api_version":"1.0.0","entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
+    std::fs::write(dir.join("plugin.json"),json!({"id":plugin,"name":"Media fixture","version":"0.0.1","api_version":version,"entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
     let mut config=CoreConfig::new(temp.path(),Arc::new(MemorySecretStore::new()));
     config.host.env.insert("CH_MEDIA_TRACE".into(),temp.path().join("trace.jsonl").to_string_lossy().into_owned());
     config.host.env.insert("CH_DATA_DIR".into(),temp.path().to_string_lossy().into_owned());
     for key in ["XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_STATE_HOME","XDG_CACHE_HOME","XDG_RUNTIME_DIR"] { let p=temp.path().join(key);std::fs::create_dir(&p).unwrap();config.host.env.insert(key.into(),p.to_string_lossy().into_owned()); }
     let app=App::open(config,Some(temp)).await.unwrap();
-    let account=app.core.accounts().add(NewAccount::new("media_fixture")).await.unwrap().account_id;
+    let account=app.core.accounts().add(NewAccount::new(plugin)).await.unwrap().account_id;
     let thread=Thread{account_id:account.clone(),chat_id:"chat".into(),topic_id:None};
     let root=app.core.host().config().cache_dir(&account);let cached=root.join("cached.bin");std::fs::write(&cached,b"isolated attachment").unwrap();
     app.read(move|db|{let c=ch_db::insert_conversation(db.conn(),&ConversationRow{account_id:account.clone(),chat_id:"chat".into(),kind:"group".into(),..Default::default()})?;
@@ -22,7 +25,16 @@ async fn fixture(mode:&str)->(App,Thread) {
         for (id,topic) in [("message",None),("second",None),("topic-message",Some("topic")),("local:pending",None)] {
             let media:Media=serde_json::from_value(json!({"kind":"document","filename":"fixture.bin","path":cached,"bytes":19})).unwrap();
             ch_db::insert_message(db.conn(),&MessageRow{conversation_id:c,message_id:id.into(),topic_id:topic.map(str::to_owned),direction:"in".into(),sent_at:1,media:Some(media),..Default::default()})?;
-        } Ok(())}).await.unwrap();
+        }
+        if album {
+            let ext=serde_json::from_value(json!({"max":{"attachments":[
+                {"id":"photo:17","media":{"kind":"photo"}},
+                {"id":"video:17","media":{"kind":"video"}},
+                {"id":"photo:18","media":{"kind":"photo"}}
+            ]}})).map_err(|_|Failure::Internal)?;
+            ch_db::insert_message(db.conn(),&MessageRow{conversation_id:c,message_id:"album".into(),direction:"in".into(),sent_at:2,ext:Some(ext),..Default::default()})?;
+        }
+        Ok(())}).await.unwrap();
     (app,thread)
 }
 async fn call(app:&App,method:&str,params:Value)->Value {app.request(json!({"method":method,"params":params})).await}
@@ -57,6 +69,38 @@ async fn download_receipt_is_recoverable_idempotent_and_scoped() {
     assert_eq!(final_job["doneBytes"],"19");
     assert!(!final_job.to_string().contains(".bin"));assert!(!final_job.to_string().contains(&app.core.data_dir().to_string_lossy().into_owned()));
     assert_eq!(trace(&app).iter().filter(|r|r["method"]=="media.download").count(),1);
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn album_jobs_use_original_message_and_cache_only_exact_acknowledged_members() {
+    let (app,thread)=fixture("album").await;
+    for (selector,key,state) in [("photo:17","photo","succeeded"),("video:17","video","succeeded"),("photo:18","wrong","unknown")] {
+        let start=call(&app,"startMediaDownload",json!({
+            "thread":thread,"messageId":"album","attachmentId":selector,
+            "sessionId":app.media.session,"requestKey":key,
+        })).await;
+        assert_eq!(start["ok"],true,"{start}");
+        let receipt=wait_state(&app,&thread,key,state).await;
+        assert_eq!(receipt["attachmentId"],selector);
+        assert_eq!(receipt["messageId"],"album");
+    }
+    let calls=trace(&app);
+    assert_eq!(calls.len(),3);
+    for (call,selector) in calls.iter().zip(["photo:17","video:17","photo:18"]) {
+        assert_eq!(call["params"]["message_id"],"album");
+        assert_eq!(call["params"]["attachment_id"],selector);
+    }
+    app.read(move |db| {
+        let chat=ch_db::conversation_rowid(db.conn(),&thread.account_id,&thread.chat_id)?.unwrap();
+        let row=ch_db::get_message(db.conn(),chat,"album")?.unwrap();
+        assert!(row.media.is_none());
+        let photo=album::selected(db,&thread.account_id,&row,"photo:17")?.0.path.unwrap();
+        let video=album::selected(db,&thread.account_id,&row,"video:17")?.0.path.unwrap();
+        assert_ne!(photo,video);
+        assert!(album::selected(db,&thread.account_id,&row,"photo:18")?.0.path.is_none());
+        Ok(())
+    }).await.unwrap();
     app.shutdown().await;
 }
 
@@ -124,7 +168,7 @@ async fn cancelled_chooser_keeps_native_slot_and_late_selection_never_saves() {
 fn receipt(manager:&Arc<MediaJobs>,thread:Thread,seq:u64,state:State,kind:Kind)->Arc<Job> {
     let mut media:Media=serde_json::from_value(json!({"kind":"document"})).unwrap();media.path=None;
     Arc::new(Job{seq,plugin:"media_fixture".into(),conversation:0,row:0,fingerprint:Mutex::new(Some(media)),
-        snapshot:Mutex::new(Snapshot{id:format!("{}-{seq}",manager.session),session_id:manager.session.clone(),request_key:format!("key-{seq}"),thread,message_id:"deleted-message".into(),kind,state,cancel_requested:false,done_bytes:None,total_bytes:None,error:None}),
+        snapshot:Mutex::new(Snapshot{id:format!("{}-{seq}",manager.session),session_id:manager.session.clone(),request_key:format!("key-{seq}"),thread,message_id:"deleted-message".into(),attachment_id:None,kind,state,cancel_requested:false,done_bytes:None,total_bytes:None,error:None}),
         cancel:manager.stop.child_token(),wire:Arc::new(OnceLock::new()),phase:AtomicU8::new(0),manager:Arc::downgrade(manager)})
 }
 #[tokio::test(flavor="multi_thread",worker_threads=2)]

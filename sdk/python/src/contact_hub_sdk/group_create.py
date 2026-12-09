@@ -228,6 +228,25 @@ def decode_preview_response(text: str) -> dict[str, Any]:
     return value
 
 
+def decode_max_create_request(text: str) -> None:
+    """Validate the original reviewed MAX final frame before duplicate keys are lost."""
+    value = _raw(text, MAX_PREVIEW_FRAME_BYTES)
+    _closed(value, {"jsonrpc", "id", "method", "params"})
+    params = value["params"]
+    _closed(params, {"account_id", "title", "user_ids", "kind", "x-max-create-review-id"})
+    if value["jsonrpc"] != "2.0" or value["method"] != "group.create" or params["kind"] != "group":
+        _fail("", "wrong creation request identity")
+    read_id = params["x-max-create-review-id"]
+    if (type(value["id"]) is not int or not 0 < value["id"] < 2**63
+            or type(read_id) is not int or not 0 < read_id < 2**63 or read_id == value["id"]):
+        _fail("id", "invalid original preview or final request ID")
+    users = params["user_ids"]
+    if not isinstance(users, list) or len(users) != 1:
+        _fail("user_ids", "expected one contact")
+    validate_wire("GroupPreviewCreateParams",
+                  {"account_id": params["account_id"], "title": params["title"], "user_id": users[0]})
+
+
 def validate_refusal_response(value: Any) -> GroupCreateRefusalResponse:
     """Pure typed/dict envelope matcher. No pending-ID or settlement authority."""
     from .wire import from_wire, to_wire

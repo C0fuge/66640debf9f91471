@@ -1,6 +1,7 @@
 //! Local selection and one-shot admission. Only the owned claim task can enter the outbox.
 mod storage;
 mod work;
+mod album;
 pub(crate) mod photo;
 
 use crate::{
@@ -67,6 +68,9 @@ enum State {
     Enqueuing,
     Enqueued,
     AdmissionUnknown,
+    AlbumSending,
+    AlbumSent,
+    AlbumUnknown,
     Cancelling,
     Cancelled,
     Failed,

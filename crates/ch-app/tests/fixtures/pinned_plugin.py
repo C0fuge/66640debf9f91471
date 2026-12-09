@@ -49,6 +49,12 @@ def finish(frame):
         result["next_cursor"] = ""
     elif mode == "unknown-direction":
         message["direction"] = "future-direction"
+    if frame["method"] == "history.sample_before":
+        del result["next_cursor"]
+        if mode == "sample-boundary":
+            message["sent_at"] = params["before_at"]
+        if mode == "sample-foreign":
+            message["chat_id"] = "foreign"
     write({"id": key, "result": result})
 
 
@@ -67,7 +73,8 @@ def handle(frame):
         return
     if method == "initialize":
         write({"id": key, "result": {"api_version": "1.0.0", "plugin_version": "0.0.1",
-                "capabilities": {"pins.list": mode != "unsupported", "media.search": mode.startswith("navigation")}}})
+                "capabilities": {"pins.list": mode != "unsupported", "media.search": mode.startswith("navigation"),
+                                 "history.sample_before": mode.startswith("sample-")}}})
     elif method == "account.start":
         record({"start": params["account_id"], "ghost": params["ghost"]})
         write({"id": key, "result": {}})
@@ -78,7 +85,7 @@ def handle(frame):
             pending.pop(request["id"], None)
             finish(request)
         write({"id": key, "result": {"messages": []}})
-    elif method == "pins.list" or method == "media.search" and mode.startswith("navigation"):
+    elif method in ("pins.list", "history.sample_before") or method == "media.search" and mode.startswith("navigation"):
         record({"method": method, "id": key, "params": params})
         if mode in ("hold", "hold-ignore-cancel"):
             pending[key] = frame

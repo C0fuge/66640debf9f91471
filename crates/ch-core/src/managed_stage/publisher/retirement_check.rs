@@ -33,7 +33,7 @@ impl StagePublisher {
             let identity=PublicationIdentity::capture(&owner,&proof.dir,proof.manifest())?;
             let observed=owner.observation();
             writer.with_transaction(|scope|->Result<()> {
-                check_unadmitted(scope.transaction(),&publisher.issuer,&observed,&publisher.jobs.stopped(),&identity)?;
+                check_unadmitted(scope.transaction(),&publisher.issuer,&observed,&publisher.jobs.stopped(),&identity,true)?;
                 check_indexed_veto(scope.transaction(),&identity)
             }).map_err(super::aliases::proof_error)??;
             publisher.check_aliases_excluded(&writer,owner,identity,&excluded)?;

@@ -194,6 +194,8 @@ __all__ = [
     'HistoryAroundResult',
     'HistoryFillGapParams',
     'HistoryFillGapResult',
+    'HistorySampleBeforeParams',
+    'HistorySampleBeforeResult',
     'InitializeParams',
     'InitializeResult',
     'InlineButton',
@@ -2906,6 +2908,27 @@ class HistoryFillGapParams:
 
 
 @dataclass(kw_only=True, slots=True)
+class HistorySampleBeforeParams:
+    """Bounded observation of messages strictly before a timestamp, without a cursor, adjacency or completion guarantee."""
+
+    __wire_strict__ = True
+
+    account_id: str
+    chat_id: str
+    before_at: datetime
+    limit: int
+
+
+@dataclass(kw_only=True, slots=True)
+class HistorySampleBeforeResult:
+    """history.sample_before.result (methods/history.json)."""
+
+    __wire_strict__ = True
+
+    messages: list[Message]
+
+
+@dataclass(kw_only=True, slots=True)
 class InitializeParams:
     """initialize.params (methods/lifecycle.json)."""
 
@@ -2962,6 +2985,7 @@ class MediaDownloadParams:
     account_id: str
     chat_id: str
     message_id: str
+    attachment_id: str | None = None
     what: MediaWhat | str
     priority: int | None = None
 
@@ -2971,6 +2995,7 @@ class MediaDownloadResult:
     """media.download.result (methods/media.json)."""
 
     path: str
+    attachment_id: str | None = None
     mime: str | None = None
     bytes: int | None = None
 

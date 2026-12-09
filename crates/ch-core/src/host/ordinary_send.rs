@@ -5,6 +5,7 @@ use super::*;
 pub(super) struct Owners {
     pub(super) lease: Arc<crate::clear_history::SendLease>,
     pub(super) sign_out_work: Option<Arc<super::super::sign_out_fence::Work>>,
+    pub(super) album: Option<Arc<crate::album_sends::Frame>>,
 }
 
 pub(super) struct Record {
@@ -16,6 +17,8 @@ pub(super) struct Record {
     cancel: CancellationToken,
     lease: Arc<crate::clear_history::SendLease>,
     _sign_out_work:Option<Arc<super::super::sign_out_fence::Work>>,
+    album: Option<Arc<crate::album_sends::Frame>>,
+    album_publication: Mutex<()>,
     published: AtomicBool,
     retained: AtomicBool,
     unknown: AtomicBool,
@@ -30,7 +33,7 @@ impl Record {
         cancel: Option<&CancellationToken>,
         owners: Owners,
     ) -> Arc<Self> {
-        let Owners { lease, sign_out_work } = owners;
+        let Owners { lease, sign_out_work, album } = owners;
         Arc::new(Self {
             conn,
             id,
@@ -47,6 +50,8 @@ impl Record {
             cancel: cancel.map_or_else(CancellationToken::new, CancellationToken::child_token),
             lease,
             _sign_out_work:sign_out_work,
+            album,
+            album_publication: Mutex::new(()),
             published: AtomicBool::new(false),
             retained: AtomicBool::new(false),
             unknown: AtomicBool::new(false),
@@ -57,15 +62,23 @@ impl Record {
         self.cancel.cancel();
     }
     pub(super) fn queue(self: &Arc<Self>, frame: Vec<u8>) -> bool {
-        self.conn
-            .send_owned_frame(frame, self.lease.clone(), self.clone())
+        // The publication observer drops after the first positive write. The
+        // actual writer must independently retain all album sources to flush/drop.
+        let actual: Arc<dyn Send + Sync> = if self.album.is_some() { self.clone() } else { self.lease.clone() };
+        self.conn.send_owned_frame(frame, actual, self.clone())
     }
 }
 impl FramePublication for Record {
+    fn publication_gate(&self) -> Option<&Mutex<()>> {
+        self.album.as_ref().map(|_| &self.album_publication)
+    }
+
     fn admit(&self) -> bool {
         let mut pending = self.conn.pending();
         let same=pending.get(&self.id).is_some_and(|p|p.method==self.method && matches!(&p.kind,PendingKind::OrdinarySend(record) if std::ptr::eq(record.as_ref(),self)));
-        if same && !self.cancel.is_cancelled() && Instant::now() < self.deadline {
+        if same && !self.cancel.is_cancelled() && Instant::now() < self.deadline
+            && self.album.as_ref().is_none_or(|album| album.can_publish())
+        {
             return true;
         }
         let old = if same { pending.remove(&self.id) } else { None };
@@ -86,6 +99,7 @@ impl FramePublication for Record {
 /// Validate the original method before the generic raw/typed projection can
 /// release its actual holder. An echoed message must belong to its retained chat.
 fn success(record: &Record, raw: &[u8]) -> bool {
+    if let Some(album) = &record.album { return album.confirmed(raw); }
     use ch_protocol::methods::{MessageResult, MessagesResult, ScheduledSendNowResult};
     let Some(chat) = record.chat.as_deref() else {
         return false;
@@ -125,6 +139,9 @@ pub(super) fn observe_response(conn: &Arc<Conn>, raw: &[u8]) -> bool {
     }
     let mut handled = false;
     for record in records {
+        let _publication = record.publication_gate().map(|gate| {
+            gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
         let checked = (|| {
             if !photo_raw::unique(raw) || fields.len() != 3 {
                 return None;

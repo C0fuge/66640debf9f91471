@@ -58,6 +58,7 @@ export interface MediaJob {
   requestKey: string;
   thread: ThreadKey;
   messageId: string;
+  attachmentId?: string;
   kind: "download" | "save";
   state: "queued" | "running" | "choosing" | "committing" | "cancelling"
     | "succeeded" | "failed" | "cancelled" | "unknown";
@@ -75,12 +76,14 @@ export interface MediaJobPage {
 export interface MediaStart {
   thread: ThreadKey;
   messageId: string;
+  attachmentId?: string;
   sessionId: string;
   requestKey: string;
 }
 
 export type IngressState = "choosing" | "copying" | "ready" | "verifying" | "enqueuing"
-  | "enqueued" | "admissionUnknown" | "cancelling" | "cancelled" | "failed";
+  | "enqueued" | "admissionUnknown" | "cancelling" | "cancelled" | "failed"
+  | "albumSending" | "albumSent" | "albumUnknown";
 export interface FileStage {
   stageId: string;
   sessionId: string;
@@ -184,6 +187,8 @@ export interface Attachment {
   hasSpoiler: boolean;
 }
 
+export interface AlbumAttachment extends Attachment { attachmentId: string }
+
 export interface PollOptionSnapshot {
   id: string; text: string; votes: string | null; chosen: boolean | null; correct: boolean | null;
 }
@@ -226,6 +231,8 @@ export interface Message {
   entities: TextEntity[];
   mediaKind: string | null;
   attachment?: Attachment | null;
+  attachments?: AlbumAttachment[];
+  attachmentCount?: number;
   poll?: PollSnapshot | null;
   reactions?: ReactionSnapshot | null;
   edited: boolean;
@@ -238,6 +245,13 @@ export interface Message {
 export type HistoryItem =
   | { kind: "message"; message: Message }
   | { kind: "gap"; gapId: string };
+
+export interface HistorySample {
+  thread: ThreadKey;
+  beforeAt: string;
+  historyGeneration: string;
+  items: { messageId: string; sentAt: string; text: string | null; senderName: string | null; hasAttachment: boolean }[];
+}
 
 export interface HistoryPage {
   historyGeneration?:string|null;
@@ -609,8 +623,9 @@ export interface CoreOperations {
   refreshChatFolders(params:Account & {context:string}):Promise<FolderCacheView>;
   listFolderChats(params:Account & {folderId:string;context:string;query:string}):Promise<FolderChatsView>;
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;
+  sampleHistoryBefore(params: InThread & { beforeAt: string }): Promise<HistorySample>;
   openCachedMessage(params: InThread & { messageId: string; limit: number; context?: string | null }): Promise<HistoryPage>;
-  openCachedMedia(params:InThread&{selection:ReplySelection}):Promise<CachedMediaDescriptor>;
+  openCachedMedia(params:InThread&{selection:ReplySelection;attachmentId?:string}):Promise<CachedMediaDescriptor>;
   openChatAvatar(params:InThread):Promise<CachedMediaDescriptor|null>;
   closeCachedMedia(params:{sessionId:string}):Promise<null>;
   listChatTopics(params: InThread & { source: TopicSource; limit: number; cursor: string | null }): Promise<TopicPage>;
@@ -653,6 +668,7 @@ export interface CoreOperations {
   listFileStages(params: InThread & { requestKey: string | null; cursor: string | null }): Promise<FileStagePage>;
   cancelFileSelection(params: InThread & { sessionId: string; stageId: string }): Promise<FileStage>;
   enqueueFile(params: InThread & { sessionId: string; stageId: string; caption: string; asFile: boolean; spoiler: boolean }): Promise<FileStage>;
+  sendStagedAlbum(params: InThread & { sessionId: string; stageIds: string[]; caption: string }): Promise<{ status: "sent"; messageId: string }>;
   listOutbox(params: InThread): Promise<OutboxItem[]>;
   cancelOutbox(params: OutboxTarget): Promise<OutboxItem>;
   retryOutbox(params: OutboxTarget): Promise<OutboxItem>;
@@ -671,7 +687,7 @@ export type ProfileStoriesView = {
   accountId:string; userId:string;
   items:{storyId:string;kind:"photo"|"video";caption:string|null;postedAt:number;expiresAt:number}[];
 };
-type OptionalOperation = "reviewMessageForward" | "forwardMessage" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
+type OptionalOperation = "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
 export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
   Partial<Pick<CoreOperations, OptionalOperation>> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;

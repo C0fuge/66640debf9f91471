@@ -208,3 +208,40 @@ async fn held_pin_projection_snapshot_cannot_adopt_after_committed_history_gener
     let scope=thread.clone();app.core.ingest().with_ingest(move|ingest| {let chat=ch_db::get_conversation(ingest.db().conn(),&scope.account_id,&scope.chat_id).unwrap().unwrap();ingest.db().conn().execute("UPDATE conversation_clear_state SET generation=generation+1 WHERE conversation_id=?1",[chat.id]).unwrap();}).await.unwrap();
     gate.release();assert_eq!(request.await.unwrap()["ok"],false);clear_checkpoint(&app);assert_eq!(list(&app,&thread).await["ok"],true);app.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn server_date_sample_never_ingests_or_exposes_authority_and_checks_scope() {
+    for mode in ["sample-original", "sample-boundary", "sample-foreign", "unsupported"] {
+        let (_root, app, mut thread) = fixture(mode).await;
+        thread.topic_id = None;
+        let before = footprint(&app).await;
+        let before_at = "2026-11-02T00:00:00.000Z";
+        let request = json!({"method":"sampleHistoryBefore","params":{"thread":thread,"beforeAt":before_at}});
+        let result = app.request(request).await;
+        let calls: Vec<_> = trace(&app).into_iter().filter(|row| row["method"] == "history.sample_before").collect();
+        if mode == "unsupported" {
+            assert!(calls.is_empty());
+            assert_eq!(result["error"]["code"], "unsupported", "{result}");
+        } else {
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0]["params"], json!({
+                "account_id":"owner", "chat_id":"chat", "before_at":before_at, "limit":100,
+            }));
+        }
+        if mode == "sample-original" {
+            assert_eq!(result["ok"], true, "{result}");
+            assert_eq!(result["value"]["beforeAt"], before_at);
+            assert_eq!(result["value"]["thread"], json!(thread));
+            assert_eq!(result["value"]["items"], json!([{
+                "messageId":"remote-pin", "sentAt":"1793491200000", "text":"Literal <pin> 😀",
+                "senderName":"Remote sender", "hasAttachment":true,
+            }]));
+            assert!(result["value"].get("cursor").is_none());
+        } else {
+            assert_eq!(result["ok"], false, "{mode}: {result}");
+            assert!(result.get("value").is_none());
+        }
+        assert_eq!(footprint(&app).await, before);
+        app.shutdown().await;
+    }
+}

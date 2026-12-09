@@ -3,7 +3,8 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Attachment, Message, ThreadKey } from "../src/core";
-import { AttachmentSummary, attachmentBytes, attachmentFacts, attachmentRevealKey } from "../src/components/thread/AttachmentSummary";
+import { AlbumAttachments, AttachmentSummary, attachmentBytes, attachmentFacts, attachmentRevealKey } from "../src/components/thread/AttachmentSummary";
+import { albumAttachments, isAttachmentId } from "../src/components/thread/albumAttachments";
 import { RichText } from "../src/components/thread/RichText";
 
 const thread: ThreadKey = { accountId: "first", chatId: "chat", topicId: null };
@@ -15,6 +16,23 @@ const message: Message = { rowKey: "1", messageId: "same-id", topicId: null, dir
 function render(value: Message) {
   return renderToStaticMarkup(createElement(AttachmentSummary, { thread, message: value }));
 }
+
+test("album metadata stays ordered within the original row and spoilers hide just their own actions and details", () => {
+  const photo = { ...attachment, kind: "photo", attachmentId: "photo:8", name: "open.jpg" };
+  const video = { ...attachment, kind: "video", attachmentId: "video:8", name: "hidden.mp4", hasSpoiler: true };
+  const album = { ...message, attachment: null, mediaKind: null, attachments: [photo, video] };
+  const markup = renderToStaticMarkup(createElement(AlbumAttachments, { thread, message: album, items: albumAttachments(album),
+    actions: attachmentId => createElement("button", null, `Action for ${attachmentId}`) }));
+  assert.match(markup, /Album attachments.*Attachment 1.*open\.jpg.*Action for photo:8.*Attachment 2.*Reveal attachment details/);
+  assert.doesNotMatch(markup, /hidden\.mp4|video:8|href=|src=/);
+  const changed = { ...album, attachments: [photo, { ...video, name: "another.mp4" }] };
+  assert.equal(attachmentRevealKey(thread, album, photo.attachmentId), attachmentRevealKey(thread, changed, photo.attachmentId));
+  assert.notEqual(attachmentRevealKey(thread, album, video.attachmentId), attachmentRevealKey(thread, changed, video.attachmentId));
+  assert.deepEqual(albumAttachments({ ...album, attachments: [photo, photo] }), []);
+  assert.deepEqual(albumAttachments({ ...album, attachments: [photo, { ...video, attachmentId: "photo:9" }] }), []);
+  for (const id of ["photo:0", "photo:-0", "video:01", "video:9223372036854775808", "photo:-9223372036854775809", "file:2"]) assert.equal(isAttachmentId(id), false);
+  assert.equal(isAttachmentId("photo:-9223372036854775808"), true);
+});
 
 test("attachment metadata remains inert text and captions stay alongside the summary", () => {
   const value = { ...message, attachment: { ...attachment, kind: "<script>kind</script>", name: '<img src=x onerror="fixture">', mime: "<svg/onload=fixture>" } };

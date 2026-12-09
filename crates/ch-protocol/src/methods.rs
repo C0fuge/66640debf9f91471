@@ -1103,6 +1103,21 @@ pub struct HistoryFillGapParams {
 
 pub type HistoryFillGapResult = PagedMessagesResult;
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistorySampleBeforeParams {
+    pub account_id: AccountId,
+    pub chat_id: Id,
+    pub before_at: Timestamp,
+    pub limit: Limit,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct HistorySampleBeforeResult {
+    pub messages: Vec<Message>,
+}
+
 // ---- methods/lifecycle.json ----
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1181,12 +1196,16 @@ pub struct MediaDownloadParams {
     pub message_id: Id,
     pub what: MediaWhat,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct MediaDownloadResult {
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment_id: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mime: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

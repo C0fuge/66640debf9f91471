@@ -25,7 +25,7 @@
     }
   },
   "properties": {
-    "api_version": { "const": "1.17.0" },
+    "api_version": { "const": "1.18.0" },
     "methods": {
       "type": "array",
       "items": {
@@ -57,7 +57,7 @@
     "events": { "type": "array", "items": { "$ref": "../events.json#/$defs/EventName" } },
     "cancel": { "const": "$/cancelRequest" }
   },
-  "api_version": "1.17.0",
+  "api_version": "1.18.0",
   "default_timeout_seconds": 60,
   "cancel": "$/cancelRequest",
   "events": [
@@ -140,9 +140,11 @@
     { "name": "messages.transcribe", "direction": "core_to_plugin", "schema": "messages.json", "capability": "transcribe" },
 
     { "name": "history.around", "direction": "core_to_plugin", "schema": "history.json", "capability": "history.jump_to_date", "timeout_seconds": 120 },
+    { "name": "history.sample_before", "direction": "core_to_plugin", "schema": "history.json", "capability": "history.sample_before", "timeout_seconds": 120 },
     { "name": "history.fill_gap", "direction": "core_to_plugin", "schema": "history.json", "capability": "history.fill_gap", "timeout_seconds": 120 },
 
-    { "name": "media.download", "direction": "core_to_plugin", "schema": "media.json", "capability": "media.download", "timeout_seconds": 600, "progress": true },
+    { "name": "media.download", "direction": "core_to_plugin", "schema": "media.json", "capability": "media.download", "timeout_seconds": 600, "progress": true,
+      "gated_params": [{"param": "attachment_id", "capability": "media.attachments"}] },
     { "name": "media.search", "direction": "core_to_plugin", "schema": "media.json", "capability": "media.search", "timeout_seconds": 120 },
     { "name": "avatars.download", "direction": "core_to_plugin", "schema": "media.json", "capability": "avatars" },
 

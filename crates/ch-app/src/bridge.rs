@@ -73,6 +73,10 @@ impl App {
             Request::ListFileStages {thread,request_key,cursor}=>self.ingress.list(thread,request_key,cursor).await,
             Request::CancelFileSelection {thread,session_id,stage_id}=>self.ingress.cancel(thread,session_id,stage_id).await,
             Request::EnqueueFile {thread,session_id,stage_id,caption,as_file,spoiler}=>self.ingress.send(thread,session_id,stage_id,caption,as_file,spoiler).await,
+            #[cfg(target_os = "linux")]
+            Request::SendStagedAlbum {thread,session_id,stage_ids,caption}=>self.ingress.send_album(thread,session_id,stage_ids,caption).await,
+            #[cfg(not(target_os = "linux"))]
+            Request::SendStagedAlbum {thread,session_id,stage_ids,caption}=>{let _=(thread,session_id,stage_ids,caption);Err(Failure::Unsupported)},
             Request::Inventory {} => self.inventory().await,
             Request::GetAppPreferences {} => self.preferences.get().await,
             Request::GetGhostMode {} => self.ghost_mode().await,
@@ -123,8 +127,8 @@ impl App {
             Request::RefreshMessageReactions { thread, message_id } => self.reaction_operation(thread,message_id,crate::reactions::Operation::Refresh).await,
             Request::SetMessageReactions { thread, message_id, session_id, context_token, keys } => self.reaction_operation(thread,message_id,crate::reactions::Operation::Set{session:session_id,context:context_token,keys}).await,
             Request::ListMessageReactors { thread, message_id, session_id, context_token, key, cursor } => self.reaction_operation(thread,message_id,crate::reactions::Operation::Who{session:session_id,context:context_token,key,cursor}).await,
-            Request::StartMediaDownload { thread, message_id, session_id, request_key } => self.start_media(thread,message_id,session_id,request_key,crate::media::Kind::Download).await,
-            Request::StartMediaSave { thread, message_id, session_id, request_key } => self.start_media(thread,message_id,session_id,request_key,crate::media::Kind::Save).await,
+            Request::StartMediaDownload { thread, message_id, session_id, request_key, attachment_id } => self.start_media(thread,message_id,attachment_id,session_id,request_key,crate::media::Kind::Download).await,
+            Request::StartMediaSave { thread, message_id, session_id, request_key, attachment_id } => self.start_media(thread,message_id,attachment_id,session_id,request_key,crate::media::Kind::Save).await,
             Request::ListMediaJobs { thread, cursor, request_key } => self.list_media(thread,cursor,request_key).await,
             Request::CancelMediaJob { thread, session_id, job_id } => self.cancel_media(thread,session_id,job_id).await,
             Request::CreatePoll { thread, question, options } => self.create_poll(thread, question, options).await,
@@ -159,6 +163,7 @@ impl App {
                 })
                 .await
             }
+            Request::SampleHistoryBefore { thread, before_at } => self.pinned.sample_history_before(thread, before_at).await,
             Request::History {
                 thread,
                 limit,
@@ -205,9 +210,9 @@ impl App {
                 context,
             } => self.pinned.search_cache(thread,query,offset,limit,utc_offset_minutes,context).await,
             Request::OpenCachedMessage {thread,message_id,limit,context}=>self.pinned.open_cached(thread,message_id,limit,context).await,
-            Request::OpenCachedMedia {thread,selection}=>{
+            Request::OpenCachedMedia {thread,selection,attachment_id}=>{
                 let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
-                self.cached_media.open(thread,selection,owner).await
+                self.cached_media.open(thread,selection,attachment_id,owner).await
             },
             Request::CloseCachedMedia {session_id}=>self.cached_media.close_session(&session_id),
             Request::OpenChatAvatar {thread}=>{

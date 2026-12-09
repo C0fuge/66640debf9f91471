@@ -138,8 +138,8 @@ fn max_profile_metadata_is_private_read_authority_and_cannot_mix_with_telegram()
 }
 #[test]
 fn capability_and_error_detail_never_supply_actual_owner_or_refusal() {
-    assert_eq!(API_VERSION, "1.17.0");
-    assert_eq!(METHODS.len(), 133);
+    assert_eq!(API_VERSION, "1.18.0");
+    assert_eq!(METHODS.len(), 134);
     let methods = ["profile.get", "profile.update"];
     let mut caps = Capabilities::new();
     caps.enable("profile");

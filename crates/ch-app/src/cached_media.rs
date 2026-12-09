@@ -75,13 +75,13 @@ struct Identity {
     parent:(i64,i64,String),topic:Option<(i64,i64)>,row:i64,birth:i64,conversation:i64,
     message:String,message_topic:Option<String>,sent:i64,direction:String,sender:Option<String>,
 }
-struct HistoryTarget {generation:ch_db::HistoryGeneration,lease:Arc<ch_core::history::HistoryReadLease>,thread:Thread,id:String,row_key:i64,identity:Identity,media:Media,path:PathBuf}
+struct HistoryTarget {generation:ch_db::HistoryGeneration,lease:Arc<ch_core::history::HistoryReadLease>,thread:Thread,id:String,row_key:i64,attachment_id:Option<String>,identity:Identity,media:Media,path:PathBuf}
 fn owner_check(db:&Db,binding:&AccountStorageBinding)->Result<()> {
     let owner=binding.owner();
     if binding.is_revoked() || !ch_db::get_account(db.conn(),&owner.account_id)?.is_some_and(|current|current.plugin_id==owner.plugin_id&&current.created_at==owner.created_at) {return Err(Failure::Conflict);}Ok(())
 }
 impl HistoryTarget {
-    fn capture(db:&Db,binding:&AccountStorageBinding,thread:Thread,id:String,row_key:i64,lease:Arc<ch_core::history::HistoryReadLease>)->Result<Self> {
+    fn capture(db:&Db,binding:&AccountStorageBinding,thread:Thread,id:String,row_key:i64,lease:Arc<ch_core::history::HistoryReadLease>,attachment_id:Option<&str>)->Result<Self> {
         owner_check(db,binding)?;
         let chat=ch_db::get_conversation(db.conn(),&thread.account_id,&thread.chat_id)?.filter(|row|!row.is_gone).ok_or(Failure::Missing)?;
         let row=ch_db::get_message(db.conn(),chat.id,&id)?.ok_or(Failure::Missing)?;
@@ -89,13 +89,17 @@ impl HistoryTarget {
         if row.topic_id.is_some()&&topic.as_ref().is_none_or(|row|row.is_gone) {return Err(Failure::Missing);}
         if row.id!=row_key || thread.topic_id.is_some()&&row.topic_id!=thread.topic_id || row.is_deleted() || row.is_scheduled || id.starts_with("local:")
             || !matches!(row.direction.as_str(),"in"|"out") || matches!(row.delivery.as_deref(),Some("sending"|"failed")) {return Err(Failure::Conflict);}
-        let mut media=row.media.clone().ok_or(Failure::Missing)?;
+        let mut media=match attachment_id {
+            Some(id) if binding.owner().plugin_id=="max" => crate::album::selected(db,&thread.account_id,&row,id)?.0,
+            Some(_) => return Err(Failure::Unsupported),
+            None => row.media.clone().ok_or(Failure::Missing)?,
+        };
         if serde_json::to_vec(&media).map_err(|_|Failure::Internal)?.len()>16384 {return Err(Failure::Unsupported);}
         let path=media.path.take().filter(|path|!path.is_empty()&&path.len()<=8192).ok_or(Failure::Missing)?;
         media.thumb_path=None;
         let identity=Self::identity((chat.id,chat.created_at,chat.kind),topic.map(|row|(row.id,row.created_at)),&row);
         let generation=ch_db::history_generation(db.conn(),chat.id)?;lease.check_generation(db.conn(),&generation)?;
-        Ok(Self {generation,lease,thread,id,row_key,identity,media,path:PathBuf::from(path)})
+        Ok(Self {generation,lease,thread,id,row_key,attachment_id:attachment_id.map(str::to_owned),identity,media,path:PathBuf::from(path)})
     }
     fn identity(parent:(i64,i64,String),topic:Option<(i64,i64)>,row:&MessageRow)->Identity {
         Identity {parent,topic,row:row.id,birth:row.created_at,conversation:row.conversation_id,message:row.message_id.clone(),
@@ -103,7 +107,7 @@ impl HistoryTarget {
     }
     fn check(&self,db:&Db,binding:&AccountStorageBinding)->Result<()> {
         self.lease.check_generation(db.conn(),&self.generation)?;
-        let current=Self::capture(db,binding,self.thread.clone(),self.id.clone(),self.row_key,self.lease.clone())?;
+        let current=Self::capture(db,binding,self.thread.clone(),self.id.clone(),self.row_key,self.lease.clone(),self.attachment_id.as_deref())?;
         if current.generation!=self.generation||current.identity!=self.identity || current.media!=self.media || current.path!=self.path {return Err(Failure::Conflict);}Ok(())
     }
 }
@@ -325,9 +329,10 @@ impl Service {
         if !valid_token(id) {return Err(Failure::Invalid);}
         if let Some(session)=lock(&self.state).entries.remove(id) {session.cancel.cancel();}Ok(Value::Null)
     }
-    pub(crate) async fn open(self:&Arc<Self>,thread:Thread,selection:Selection,owner:AccountStorageObservation)->Result<Value> {
+    pub(crate) async fn open(self:&Arc<Self>,thread:Thread,selection:Selection,attachment_id:Option<String>,owner:AccountStorageObservation)->Result<Value> {
         if !is_valid_id(&thread.account_id)||!is_valid_id(&thread.chat_id)||thread.topic_id.as_deref().is_some_and(|id|!is_valid_id(id))||owner.owner().account_id!=thread.account_id {return Err(Failure::Invalid);}
-        #[cfg(not(target_os="linux"))] {let _=(selection,owner);return Err(Failure::Unsupported);}
+        if attachment_id.as_deref().is_some_and(|id|!crate::album::valid_id(id)) {return Err(Failure::Invalid);}
+        #[cfg(not(target_os="linux"))] {let _=(selection,owner,attachment_id);return Err(Failure::Unsupported);}
         #[cfg(target_os="linux")]
         {
             let (send,receive)=oneshot::channel();
@@ -336,14 +341,14 @@ impl Service {
                 let capacity=self.capacity.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;let service=self.clone();
                 state.tasks.retain(|task|!task.is_finished());
                 state.tasks.push(tokio::spawn(async move {
-                    let result=AssertUnwindSafe(service.open_work(thread,selection,owner,capacity,life)).catch_unwind().await.unwrap_or(Err(Failure::Internal));let _=send.send(result);
+                    let result=AssertUnwindSafe(service.open_work(thread,selection,attachment_id,owner,capacity,life)).catch_unwind().await.unwrap_or(Err(Failure::Internal));let _=send.send(result);
                 }));
             }
             receive.await.map_err(|_|Failure::Unavailable)?
         }
     }
     #[cfg(target_os="linux")]
-    async fn open_work(self:&Arc<Self>,thread:Thread,selection:Selection,owner:AccountStorageObservation,capacity:OwnedSemaphorePermit,life:Arc<Life>)->Result<Value> {
+    async fn open_work(self:&Arc<Self>,thread:Thread,selection:Selection,attachment_id:Option<String>,owner:AccountStorageObservation,capacity:OwnedSemaphorePermit,life:Arc<Life>)->Result<Value> {
         self.control()?;
         let binding=Arc::new(self.core.accounts().storage_binding_for_observation(&owner).await?);
         self.control()?;if owner.is_revoked() {return Err(Failure::Conflict);}
@@ -352,7 +357,7 @@ impl Service {
         let service=self.clone();let actual=life.clone();let _life=life;let session=tokio::task::spawn_blocking(move|| {
             let _actual=actual;service.control()?;
             service.core.stage_mutations().check_binding(&binding).map_err(|_|Failure::Conflict)?;
-            let target=service.snapshot(&binding,|db|HistoryTarget::capture(db,&binding,thread,selection.message_id,row_key,lease))?;
+            let target=service.snapshot(&binding,|db|HistoryTarget::capture(db,&binding,thread,selection.message_id,row_key,lease,attachment_id.as_deref()))?;
             let root=service.core.host().config().cache_dir(&binding.owner().account_id);
             let source=CacheRead::open(&service.core,service.directory.clone(),&root,&target.path).map_err(cache_error)?;
             let length=source.file.metadata().byte_len;

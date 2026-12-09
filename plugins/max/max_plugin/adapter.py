@@ -250,6 +250,8 @@ class PyMaxAdapter:
     async def snapshot(self) -> tuple[Any, list, list, list]:
         me = mapping.contact(self.client.me.contact)
         contacts = [mapping.contact(u) for u in self.client.contacts if u is not None]
+        for contact in contacts:
+            contact.is_contact = True
         raw_chats = await drain_chat_pages(self.client._app.invoke, list(self.client.chats or []),
                                            self._chat_marker, sleep=self._sleep)
         if self._fatal is not None:
@@ -302,6 +304,13 @@ class PyMaxAdapter:
             raise PluginError("MAX profile identity is invalid")
         invoke, _, check = self._session()
         return profiles.project(await self._contact_row(invoke, check, user_id), user_id)
+
+    async def preview_group_creation(self, user_id):
+        invoke, me, check = self._session()
+        if me == user_id:
+            raise InvalidParams("The selected contact is the account owner", field="user_id")
+        observed = groups.creation_contact(await self._contact_row(invoke, check, user_id), user_id)
+        return observed, check
 
     async def own_profile_observation(self):
         invoke, me, check = self._session()
@@ -622,27 +631,32 @@ class PyMaxAdapter:
         check()
         return client._app.invoke, me, check
 
-    async def recent(self, chat_id: int, limit: int) -> list:
+    async def recent(self, chat_id: int, limit: int, *, before_ms: int | None = None) -> list:
         from pymax.api.messages.payloads import ChatHistoryPayload
         from pymax.api.response import require_payload_dict
         from pymax.protocol import Opcode
 
         invoke, me, check = self._session()
-        request = ChatHistoryPayload(chat_id=chat_id, forward=0, backward=limit,
-                                     from_=int(time.time() * 1000)).to_payload()
+        boundary = int(time.time() * 1000) if before_ms is None else before_ms
+        request = ChatHistoryPayload(chat_id=chat_id, forward=0, backward=limit, from_=boundary).to_payload()
         response = await invoke(Opcode.CHAT_HISTORY, request)
         check()
         envelope = require_payload_dict(response)
         rows = scoped_rows(envelope, chat_id, limit)
-        seen = {}
+        originals, messages = {}, []
         for row in rows:
             raw = native_message(row, chat_id)
-            if raw.id in seen and row != seen[raw.id]:
-                raise PluginError("MAX returned conflicting copies of a history message")
-            seen[raw.id] = row
-        return [mapping.message(native_message(row, chat_id), me, chat_id) for row in seen.values()]
+            if raw.id in originals:
+                if row != originals[raw.id]:
+                    raise PluginError("MAX returned conflicting copies of a history message")
+                continue
+            originals[raw.id] = row
+            if before_ms is not None and (raw.time >= before_ms or raw.status == "REMOVED"):
+                continue
+            messages.append(mapping.message(raw, me, chat_id))
+        return messages
 
-    async def _one_message(self, invoke, check, chat_id: int, message_id: int):
+    async def _one_message(self, invoke, check, chat_id: int, message_id: int, *, album=False):
         from pymax.api.messages.payloads import GetMessagesPayload
         from pymax.api.response import require_payload_dict
         from pymax.protocol import Opcode
@@ -655,6 +669,10 @@ class PyMaxAdapter:
         raw = native_message(rows[0], chat_id)
         if raw.id != message_id:
             raise PluginError("MAX returned another message")
+        if album and raw.status != "REMOVED":
+            expected = media.raw_album_ids(rows[0].get("attaches"), response_id)
+            if [key for key, _ in media.album_items(raw)] != expected:
+                raise PluginError("MAX did not confirm the requested album membership")
         return None if raw.status == "REMOVED" else raw
 
     async def get_message(self, chat_id: int, message_id: int):
@@ -671,19 +689,24 @@ class PyMaxAdapter:
                 check()
         return item
 
-    async def media_source(self, chat_id: int, message_id: int, what: str) -> media.Source:
+    async def media_source(self, chat_id: int, message_id: int, what: str, *, attachment_id=None) -> media.Source:
         from pymax.api.messages.payloads import GetFilePayload, GetVideoPayload
         from pymax.api.response import require_payload_dict
         from pymax.protocol import Opcode
         from urllib.parse import urlsplit, urlunsplit
 
         invoke, _, check = self._session()
-        raw = await self._one_message(invoke, check, chat_id, message_id)
+        raw = await self._one_message(invoke, check, chat_id, message_id, album=attachment_id is not None)
         if raw is None:
             raise NotFound(kind="message")
-        att = media.selected_attachment(raw)
-        if att is None:
-            raise NotSupported("MAX download requires one photo, video, audio or file attachment")
+        if attachment_id is None:
+            att = media.selected_attachment(raw)
+            if att is None:
+                raise NotSupported("Select an attachment when downloading a MAX album")
+        else:
+            att = dict(media.album_items(raw)).get(attachment_id)
+            if att is None:
+                raise NotFound(kind="attachment")
         if what == "thumb":
             if att.type == "VIDEO" and att.thumbnail:
                 return media.Source(att.thumbnail, "image")
@@ -767,6 +790,17 @@ class PyMaxAdapter:
             invite["can_rotate"] = False
         return (result, groups.leave_observation(row, me), check) if review_leave else result
 
+    async def get_created_group(self, chat_id, selected_user):
+        invoke, me, check = self._session()
+        row = await self._one_chat(invoke, check, chat_id)
+        if not groups.creation_members(row, me, selected_user):
+            raise PluginError("MAX did not confirm both members of the created group")
+        result = groups.project(row, me)
+        result.member_count = 2
+        result.is_forum = False
+        result.ext["max"]["group_create_members"] = [str(me), str(selected_user)]
+        return result
+
     async def _chat_update(self, invoke, check, chat_id, request):
         from pymax.api.response import require_payload_dict
         from pymax.protocol import Opcode
@@ -833,7 +867,7 @@ class PyMaxAdapter:
             raise PluginError("MAX member page did not advance")
         return rows, groups.page_cursor(key, scope, next_marker) if next_marker else None
 
-    async def create_group(self, title, users, dispatch):
+    async def create_group(self, title, users, dispatch, *, reviewed=None):
         from pymax.api.chats.payloads import CreateGroupAttach, CreateGroupMessage, CreateGroupPayload
         from pymax.api.response import require_payload_dict
         from pymax.protocol import Opcode
@@ -841,6 +875,12 @@ class PyMaxAdapter:
         invoke, me, check = self._session()
         if me in users:
             raise InvalidParams("The active account is already the group owner", field="user_ids")
+        if reviewed is not None:
+            if users != [reviewed.user_id]:
+                raise Unavailable("The selected MAX contact has changed")
+            fresh = await self._contact_row(invoke, check, reviewed.user_id)
+            if groups.creation_contact(fresh, reviewed.user_id) != reviewed:
+                raise Unavailable("The selected MAX contact has changed")
         cid = self._next_cid()
         request = CreateGroupPayload(message=CreateGroupMessage(cid=cid,
                     attaches=[CreateGroupAttach(title=title, user_ids=users)])).to_payload()
@@ -854,6 +894,8 @@ class PyMaxAdapter:
                 or chat.type != "CHAT" or chat.title != title or chat.owner != me or chat.status not in groups.ACTIVE
                 or me not in chat.participants or not set(users).issubset(chat.participants)):
             raise PluginError("MAX did not confirm the requested group and members")
+        if reviewed is not None and not groups.creation_members(row, me, reviewed.user_id):
+            raise PluginError("MAX did not confirm the reviewed group members")
         return groups.project(row, me)
 
     async def preview_group_join(self, link):
@@ -1001,17 +1043,23 @@ class PyMaxAdapter:
         return await uploads.upload(self, invoke, check, source, progress, response_id)
 
     async def send_attachment(self, chat_id: int, text: str, reply_to: int | None, attachment: uploads.Uploaded):
+        return await self.send_attachments(chat_id, text, reply_to, [attachment])
+
+    async def send_attachments(self, chat_id: int, text: str, reply_to: int | None, attachments, *, dispatch=None):
         from pymax.api.response import require_payload_dict
         from pymax.protocol import Opcode
 
         invoke, me, check = self._session()
         cid = self._next_cid()
-        message = {"text": text, "cid": cid, "elements": [], "attaches": [attachment.payload]}
+        message = {"text": text, "cid": cid, "elements": [], "attaches": [item.payload for item in attachments]}
         if reply_to is not None:
             message["link"] = {"type": "REPLY", "messageId": reply_to}
+        if dispatch is not None:
+            dispatch()
         response = await invoke(Opcode.MSG_SEND, {"chatId": chat_id, "notify": True, "message": message})
         check()
-        payload = require_payload_dict(response)
+        envelope = require_payload_dict(response)
+        payload = envelope
         if "message" in payload:
             if response_id(payload.get("chatId")) != chat_id or payload.get("postId") is not None:
                 raise PluginError("MAX returned an attachment confirmation for another conversation")
@@ -1019,17 +1067,26 @@ class PyMaxAdapter:
         if reply_to is not None:
             validate_reply_ack(payload, chat_id, reply_to, me, cid)
         raw = native_message(payload, chat_id)
-        kind = attachment.kind
-        identity = {"PHOTO": "photoId", "FILE": "fileId", "VIDEO": "videoId"}[kind]
         parts = payload.get("attaches")
         if (raw.sender != me or raw.type != "USER" or raw.status == "REMOVED" or raw.text != text
-                or raw.cid not in {None, cid} or not isinstance(parts, list) or len(parts) != 1
-                or not isinstance(parts[0], dict) or parts[0].get("_type") != kind
-                or response_id(parts[0].get(identity)) != attachment.id):
+                or raw.cid not in {None, cid} or not isinstance(parts, list) or len(parts) != len(attachments)):
             raise PluginError("MAX did not confirm the requested attachment")
         result = mapping.message(raw, me, chat_id)
-        if result.media is None:
-            raise PluginError("MAX did not return usable attachment metadata")
+        if len(attachments) == 1:
+            attachment = attachments[0]
+            kind = attachment.kind
+            identity = {"PHOTO": "photoId", "FILE": "fileId", "VIDEO": "videoId"}[kind]
+            if (not isinstance(parts[0], dict) or parts[0].get("_type") != kind
+                    or response_id(parts[0].get(identity)) != attachment.id or result.media is None):
+                raise PluginError("MAX did not confirm the requested attachment")
+        else:
+            expected = [f"{item.kind.lower()}:{item.id}" for item in attachments]
+            if (reply_to is None and raw.link is not None or not (
+                    "message" in envelope or payload.get("chatId") is not None)
+                    or payload.get("cid") is not None and response_id(payload["cid"]) != cid
+                    or media.raw_album_ids(parts, response_id) != expected
+                    or [item["id"] for item in result.ext["max"].get("attachments", [])] != expected):
+                raise PluginError("MAX did not confirm the exact requested album")
         return result
 
     def _next_cid(self):

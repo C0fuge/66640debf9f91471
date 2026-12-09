@@ -48,7 +48,7 @@ pub(super) struct Journal {stage:String,nonce:String,birth:String,json:String,cr
 impl Journal {
     pub(super) fn intent(tx:&Connection,issuer:&HostStorageView,owner:&AccountStorageBinding,
         stopped:&tokio_util::sync::CancellationToken,identity:PublicationIdentity,nonce:String)->Result<Self> {
-        super::super::publisher::check_unadmitted(tx,issuer,&owner.observation(),stopped,&identity)?;
+        super::super::publisher::check_unadmitted(tx,issuer,&owner.observation(),stopped,&identity,true)?;
         super::super::publisher::check_indexed_veto(tx,&identity)?;
         let coverage=ch_db::managed_reference_coverage(tx).map_err(|_|Error::Storage)?;
         if !coverage.complete || coverage.dirty || coverage.blocked {return Err(Error::Busy);}

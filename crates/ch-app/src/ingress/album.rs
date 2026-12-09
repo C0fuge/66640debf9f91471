@@ -1,0 +1,196 @@
+//! The desktop accepts only existing stage IDs for the same exact conversation.
+use super::*;
+use ch_core::{
+    album_sends::{self, StageStatus},
+    managed_stage::VerifiedStageBinding,
+    runtime::AccountStorageBinding,
+};
+use futures_util::FutureExt;
+use std::panic::AssertUnwindSafe;
+
+impl Service {
+    pub(crate) async fn send_album(
+        self: &Arc<Self>,
+        thread: Thread,
+        session: String,
+        stage_ids: Vec<String>,
+        caption: String,
+    ) -> Result<Value> {
+        self.session(&session)?;
+        let count = stage_ids.len();
+        if !(2..=album_sends::MAX_ITEMS).contains(&count)
+            || stage_ids.iter().collect::<BTreeSet<_>>().len() != count
+            || caption.len() > 4096
+            || caption.chars().count() > 1024
+        {
+            return Err(Failure::Invalid);
+        }
+        if thread.topic_id.is_some() || !self.available() {
+            return Err(Failure::Unsupported);
+        }
+        let owner = self.owner(&thread).await?;
+        let host = self.core.host();
+        let run = host
+            .running_account_token(&owner.plugin_id, &owner.account_id)
+            .ok_or(Failure::Unavailable)?;
+        if !host
+            .plugin_state(&owner.plugin_id)
+            .as_ref()
+            .and_then(|state| album_sends::album_limit(&owner.plugin_id, state))
+            .is_some_and(|max| count <= max)
+        {
+            return Err(Failure::Unsupported);
+        }
+        let binding = self
+            .core
+            .accounts()
+            .storage_binding_for(&owner.account_id)
+            .await?;
+        if binding.owner().created_at != owner.created_at
+            || binding.owner().plugin_id != owner.plugin_id
+        {
+            return Err(Failure::Conflict);
+        }
+        let (reply, result) = tokio::sync::oneshot::channel();
+        {
+            let mut ledger = lock(&self.ledger);
+            ledger.capacity()?;
+            let entries = stage_ids
+                .iter()
+                .map(|id| {
+                    let seq = Self::sequence(&ledger, id, &thread, &owner)?;
+                    let entry = &ledger.entries[&seq];
+                    if entry.state != State::Ready
+                        || entry.active.is_some()
+                        || entry.intent.is_some()
+                        || !matches!(
+                            entry.format,
+                            Some(fs::Format::Jpeg | fs::Format::Png | fs::Format::Mp4)
+                        )
+                    {
+                        return Err(Failure::Conflict);
+                    }
+                    let staged = entry.bound.clone().ok_or(Failure::Conflict)?;
+                    if album_sends::item_kind(staged.manifest.format, staged.manifest.size)
+                        .is_none()
+                    {
+                        return Err(Failure::Unsupported);
+                    }
+                    Ok((seq, staged))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let active = self.stop.child_token();
+            for (seq, _) in &entries {
+                let entry = ledger.entries.get_mut(seq).ok_or(Failure::Conflict)?;
+                entry.active = Some(active.clone());
+                entry.state = State::AlbumSending;
+                entry.problem = None;
+            }
+            events::notify(&self.changes, &owner.account_id);
+            let service = self.clone();
+            ledger.tasks.push(tokio::spawn(async move {
+                let work = service.run_album(&thread, binding, &entries, caption, run, active);
+                let resolved = AssertUnwindSafe(work)
+                    .catch_unwind()
+                    .await
+                    .unwrap_or(Err(Failure::OutcomeUnknown));
+                let state = match resolved {
+                    Ok(_) => State::AlbumSent,
+                    Err(Failure::OutcomeUnknown) => State::AlbumUnknown,
+                    Err(_) => State::Ready,
+                };
+                {
+                    let mut ledger = lock(&service.ledger);
+                    for (seq, _) in &entries {
+                        if let Some(entry) = ledger.entries.get_mut(seq) {
+                            entry.state = state;
+                            entry.active = None;
+                        }
+                    }
+                }
+                events::notify(&service.changes, &owner.account_id);
+                let _ = reply.send(
+                    resolved.map(|message_id| json!({"status":"sent","messageId":message_id})),
+                );
+            }));
+        }
+        result.await.map_err(|_| Failure::OutcomeUnknown)?
+    }
+
+    async fn run_album(
+        self: &Arc<Self>,
+        thread: &Thread,
+        binding: AccountStorageBinding,
+        entries: &[(u64, Binding)],
+        caption: String,
+        run: CancellationToken,
+        active: CancellationToken,
+    ) -> Result<String> {
+        let slot = self
+            .scan
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Failure::Conflict)?;
+        let reader = self
+            .readers
+            .clone()
+            .try_read_owned()
+            .map_err(|_| Failure::Unavailable)?;
+        let service = self.clone();
+        let captures: Vec<_> = entries.iter().map(|(_, binding)| binding.clone()).collect();
+        let owner = binding.owner().clone();
+        let thread = thread.clone();
+        let scan_run = run.clone();
+        let scan_active = active.clone();
+        let proofs = blocking(move || {
+            let (_slot, _reader) = (slot, reader);
+            let (limit, caps) = service.eligible(&owner, &thread, None)?;
+            let check = || {
+                if binding.is_revoked() || scan_run.is_cancelled() || scan_active.is_cancelled() {
+                    Err(fs::Error::Cancelled)
+                } else {
+                    Ok(())
+                }
+            };
+            let store = service.store().map_err(|_| Failure::Unavailable)?;
+            let fs_owner = service.fs_owner(&owner);
+            captures
+                .iter()
+                .map(|capture| {
+                    if capture.manifest.format == fs::Format::Mp4 && !caps.file_picker_mp4_video() {
+                        return Err(Failure::Unsupported);
+                    }
+                    let stage = store
+                        .recover(&fs_owner, &capture.manifest.stage_id)
+                        .map_err(|_| Failure::Conflict)?;
+                    if stage.manifest() != &capture.manifest || stage.managed_path() != capture.path
+                    {
+                        return Err(Failure::Conflict);
+                    }
+                    stage
+                        .verify_bound(&binding, limit, |_| check())
+                        .and_then(fs::Verified::into_core)
+                        .map_err(|_| Failure::Conflict)
+                })
+                .collect::<Result<Vec<VerifiedStageBinding>>>()
+        })
+        .await?;
+        album_sends::execute(self.core.clone(), proofs, caption, run, active)
+            .await
+            .map_err(|error| match error {
+                album_sends::Error::Unknown => Failure::OutcomeUnknown,
+                album_sends::Error::Unavailable | album_sends::Error::Storage(_) => {
+                    Failure::Unavailable
+                }
+                _ => Failure::Conflict,
+            })
+    }
+
+    pub(super) fn album_stage_status(
+        &self,
+        owner: &AccountRow,
+        stage: &str,
+    ) -> ch_db::Result<StageStatus> {
+        album_sends::stage_status(lock(&self.db).conn(), &owner.account_id, stage)
+    }
+}

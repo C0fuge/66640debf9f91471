@@ -121,7 +121,11 @@ impl PublicationIdentity {
     // A historical DB fact is necessary, never sufficient: the caller supplies
     // identity captured from its actual held, independently verified live claim.
     // Bounded metadata only, inside the same FULL transaction as source linkage.
-    pub(crate) fn require_unlinked_in(&self,conn:&rusqlite::Connection)->Result<()> {
+    pub(crate) fn require_unlinked_in(&self, conn: &rusqlite::Connection) -> Result<()> {
+        self.require_unused_in(conn, false)
+    }
+
+    pub(super) fn require_unused_in(&self, conn: &rusqlite::Connection, settled_album_disposal: bool) -> Result<()> {
         use rusqlite::OptionalExtension;
         let m=self.manifest();
         let recorded:Option<Option<String>>=conn.query_row("SELECT CASE
@@ -130,9 +134,12 @@ impl PublicationIdentity {
             AND account_id=?3 AND plugin_id=?4 AND account_created_at=?5 AND path=?6 AND source_id IS NULL
             AND NOT EXISTS(SELECT 1 FROM managed_ready_retirement WHERE stage_id=?1 OR client_id=?2 OR path=?6)
             AND NOT EXISTS(SELECT 1 FROM managed_ready_receipt WHERE stage_id=?1 OR client_id=?2 OR path=?6)
-            AND NOT EXISTS(SELECT 1 FROM managed_ready_retained WHERE stage_id=?1 OR client_id=?2 OR path=?6)",
+            AND NOT EXISTS(SELECT 1 FROM managed_ready_retained WHERE stage_id=?1 OR client_id=?2 OR path=?6)
+            AND NOT EXISTS(SELECT 1 FROM managed_album_member AS member
+                JOIN managed_album_attempt AS album ON album.id=member.attempt_id
+                WHERE member.stage_id=?1 AND NOT (?7 AND album.account_id=?3 AND album.message_id IS NOT NULL))",
             rusqlite::params![m.stage_id,m.client_id,m.scope.account,m.scope.plugin,
-                m.scope.account_created,self.path().to_str()],|row|row.get(0))
+                m.scope.account_created,self.path().to_str(),settled_album_disposal],|row|row.get(0))
             .optional().map_err(|_|Error::Storage)?;
         let recorded=recorded.flatten().ok_or(Error::Integrity)?;
         if Self::from_persisted_json(&recorded)?!=*self {return Err(Error::Integrity);}

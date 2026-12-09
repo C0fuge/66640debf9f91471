@@ -7,22 +7,29 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
 import { defaultPreferencesView } from "../../src/preferences/model";
+import { blobMediaSource } from "../../src/core/mediaSource";
 import type { ChatSummary, CoreChange, CoreClient, CoreRequest, MediaJob, MediaStart, Message, ThreadKey } from "../../src/core";
 import "../../src/styles.css";
 
 // Synthetic receipts only: no native chooser, local file, bytes or account access.
+const albumMode = new URLSearchParams(location.search).has("album");
 const plugin = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running" as const,
-  capabilities: { "media.download": true }, authMethods: [], settingsSchema: null };
+  capabilities: { "media.download": true, ...(albumMode ? { "media.attachments": true } : {}) }, authMethods: [], settingsSchema: null };
 const accounts = ["Alpha", "Beta"].map(accountId => ({ accountId, pluginId: "fixture", label: accountId,
   enabled: true, phase: "running" as "running" | "stopped", state: "connected", reconnecting: false }));
 const listeners = new Set<(change: CoreChange) => void>();
 const requests: CoreRequest[] = [];
 const jobs: MediaJob[] = [];
-let saveCopy = false, serial = 0, copies = 0;
+let saveCopy = albumMode, serial = 0, copies = 0;
 let first: { params: MediaStart; reject: (cause: unknown) => void } | null = null;
-let firstUsed = false;
+let firstUsed = albumMode;
+let changeAlbum = false;
 const deleted = new Set<string>();
 const sessionId = "fixture-session";
+const previewSession = "c".repeat(32);
+const previewImage = new Blob([Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0BsAAAAASUVORK5CYII="),
+  char => char.charCodeAt(0))], { type: "image/png" });
+const ownerContext = (accountId: string) => ({ accountId, sessionId: "a".repeat(32), contextToken: "b".repeat(32) });
 const topic = (accountId: string): ThreadKey => ({ accountId, chatId: "same-chat", topicId: "42" });
 const equalThread = (a: ThreadKey, b: ThreadKey) => a.accountId === b.accountId && a.chatId === b.chatId && a.topicId === b.topicId;
 const emit = (accountId: string) => listeners.forEach(listener => listener({ kind: "account", accountId }));
@@ -36,6 +43,14 @@ function records(accountId: string): Message[] {
     sentAt: "0", text: `${accountId} download caption`, entities: [], mediaKind: "document", edited: false, deleted: deleted.has(accountId), delivery: null, replyTo: null,
     attachment: { kind: "document", name: "spoiler-fixture.bin", mime: "application/octet-stream", bytes: "7",
       width: null, height: null, durationSeconds: null, hasSpoiler: true } };
+  if (albumMode) {
+    const photo = { ...message.attachment!, kind: "photo", attachmentId: "photo:14", name: "Album photo.png", mime: "image/png",
+      bytes: String(previewImage.size), hasSpoiler: false };
+    const video = { ...message.attachment!, kind: "video", attachmentId: "video:14", name: "Album video.mp4", mime: "video/mp4", durationSeconds: 11 };
+    const album = { ...message, rowKey: "5", messageId: "album", direction: "in" as const, senderName: "Fixture sender",
+      text: "Album caption", mediaKind: null, attachment: null, attachments: [photo, changeAlbum ? { ...video, name: "Edited video.mp4" } : video] };
+    return [{ ...album, rowKey: "6", messageId: "mixed", text: "Mixed album caption", attachments: undefined, attachmentCount: 3 }, album];
+  }
   return [message, { ...message, rowKey: "2", messageId: "local:pending", topicId: null, text: "Pending attachment", deleted: false, delivery: "sending", replyTo: null },
     { ...message, rowKey: "3", messageId: "deleted-id", topicId: "42", deleted: true, text: "Deleted attachment" },
     { ...message, rowKey: "4", messageId: "last", topicId: null, direction: "in", senderName: "Fixture sender", deleted: false,
@@ -78,8 +93,18 @@ const client: CoreClient = {
   readGroupMetadata: async () => { throw Error("Unexpected group metadata read"); },
   setGroupTitle: async () => { throw Error("Unexpected group title change"); },
   setGroupAbout: async () => { throw Error("Unexpected group description change"); },
-  openCachedMedia: async () => { throw Error("Unexpected cached-media fixture read"); },
-  closeCachedMedia: async () => { throw Error("Unexpected cached-media fixture close"); },
+  ...(albumMode ? { cachedMediaSource: async descriptor => blobMediaSource(descriptor, previewImage) } : {}),
+  openCachedMedia: async params => {
+    requests.push({ method: "openCachedMedia", params: structuredClone(params) });
+    if (!albumMode || params.attachmentId !== "photo:14" || !jobs.some(job => job.state === "succeeded" && job.attachmentId === params.attachmentId)) {
+      throw { code: "not_found" };
+    }
+    return { sessionId: previewSession, kind: "image", mime: previewImage.type, byteLength: String(previewImage.size) };
+  },
+  closeCachedMedia: async params => {
+    requests.push({ method: "closeCachedMedia", params: structuredClone(params) });
+    return null;
+  },
   listCommonChats: async () => { throw Error("Unexpected common-chat fixture read"); },
   listBlockedUsers: async () => { throw Error("Unexpected blocked-user fixture read"); },
   listBotCommands: async () => { throw Error("Unexpected bot command read"); },
@@ -136,7 +161,8 @@ const client: CoreClient = {
   subscribe: async listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   inventory: async () => structuredClone({ plugins: [plugin], accounts, composerAccess: { chooseFile: false }, mediaAccess: { saveCopy } }),
   listChats: async ({ accountId }) => [chat(accountId)],
-  history: async ({ thread }) => ({ items: records(thread.accountId).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false, ownerContext: null }),
+  history: async ({ thread }) => ({ items: records(thread.accountId).map(message => ({ kind: "message" as const, message })),
+    moreOlder: false, moreNewer: false, ownerContext: albumMode ? ownerContext(thread.accountId) : null }),
   listOutbox: async () => [],
   listMediaJobs: async params => {
     requests.push(structuredClone({ method: "listMediaJobs", params }));
@@ -181,6 +207,10 @@ const fixture = {
   loseFirst() { first!.reject({ code: "unavailable", outcomeUnknown: true }); },
   admitFirst() { reserve(first!.params, "download"); }, // No notification: explicit key recovery must find it.
   finishDownload() { const job = jobs.find(job => job.requestKey === first!.params.requestKey)!; job.state = "succeeded"; job.doneBytes = "7"; emit("Alpha"); },
+  finishAlbumDownload(attachmentId: string) {
+    const job = jobs.find(job => job.kind === "download" && job.attachmentId === attachmentId)!;
+    job.state = "succeeded"; job.doneBytes = "7"; emit(job.thread.accountId);
+  },
   provider(value: boolean) { saveCopy = value; listeners.forEach(listener => listener({ kind: "inventory" })); },
   settleChooser() {
     const job = jobs.find(job => job.kind === "save" && (job.state === "choosing" || job.state === "cancelling"))!;
@@ -190,6 +220,7 @@ const fixture = {
   },
   offline() { accounts[0].phase = "stopped"; accounts[0].state = "disconnected"; emit("Alpha"); },
   deleteTarget() { deleted.add("Alpha"); emit("Alpha"); },
+  editAlbum() { changeAlbum = true; emit("Alpha"); },
   reset() { listeners.forEach(listener => listener({ kind: "reset" })); },
 };
 declare global { interface Window { mediaJobsFixture: typeof fixture } }

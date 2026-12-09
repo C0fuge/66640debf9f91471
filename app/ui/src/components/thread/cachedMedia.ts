@@ -4,10 +4,11 @@ import { validSavedGifDescriptor,type SavedGifSelection } from "../../core/saved
 import type { CachedMediaDescriptor,CachedMediaSource,CoreClient,Message,ReplyOwnerContext,ReplySelection,ThreadKey } from "../../core";
 import { isObject } from "../../core/adapters/client";
 import { failureCode } from "./shared";
+import { selectAlbumAttachment } from "./albumAttachments";
 import { cachedMediaToken,validCachedMedia,validStickerThumbnail,validStickerClip,validMediaResource,disposeMediaResource } from "../../core/mediaSource";
 export { cachedMediaToken,validCachedMedia } from "../../core/mediaSource";
 
-export interface CachedMediaTarget {thread:ThreadKey;selection:ReplySelection;fingerprint:string;name:string|null}
+export interface CachedMediaTarget {thread:ThreadKey;selection:ReplySelection;fingerprint:string;name:string|null;attachmentId?:string}
 export interface StickerThumbnailTarget {purpose:"stickerThumbnail";accountId:string;stickerId:string;previewContext:string}
 export interface ProfilePhotoTarget {purpose:"profilePhoto";accountId:string;userId:string;photoContext:string}
 export interface StickerClipTarget {purpose:"stickerClip";accountId:string;stickerId:string;clipContext:string}
@@ -23,15 +24,21 @@ function validPurposeDescriptor(target:CachedMediaPurpose,value:CachedMediaDescr
   }
 }
 const id=(value:string)=>value.length>0&&new TextEncoder().encode(value).length<=256;
-export function cachedMediaFingerprint(message:Message){const a=message.attachment;return JSON.stringify([message.rowKey,message.messageId,message.topicId,message.direction,message.sentAt,
-  message.deleted,message.mediaKind,a?[a.kind,a.name,a.mime,a.bytes,a.width,a.height,a.durationSeconds,a.hasSpoiler]:null]);}
-export function cachedMediaTarget(thread:ThreadKey,message:Message,owner:ReplyOwnerContext|null):CachedMediaTarget|null{
+export function cachedMediaFingerprint(message:Message,attachmentId?:string){
+  const a=attachmentId===undefined?message.attachment:selectAlbumAttachment(message,attachmentId);
+  const fingerprint=[message.rowKey,message.messageId,message.topicId,message.direction,message.sentAt,message.deleted,message.mediaKind,
+    a?[a.kind,a.name,a.mime,a.bytes,a.width,a.height,a.durationSeconds,a.hasSpoiler]:null];
+  if(attachmentId!==undefined)fingerprint.push(attachmentId);
+  return JSON.stringify(fingerprint);
+}
+export function cachedMediaTarget(thread:ThreadKey,message:Message,owner:ReplyOwnerContext|null,attachmentId?:string):CachedMediaTarget|null{
+  const attachment=attachmentId===undefined?message.attachment:selectAlbumAttachment(message,attachmentId);
   if(!owner||owner.accountId!==thread.accountId||!cachedMediaToken(owner.sessionId)||!cachedMediaToken(owner.contextToken)
     ||message.deleted||message.messageId.startsWith("local:")||!id(message.messageId)||["sending","failed"].includes(message.delivery??"")
     ||!(/^[1-9]\d{0,18}$/.test(message.rowKey))||BigInt(message.rowKey)>9223372036854775807n
-    ||thread.topicId!==null&&thread.topicId!==message.topicId||!(message.attachment||message.mediaKind))return null;
+    ||thread.topicId!==null&&thread.topicId!==message.topicId||!(attachment||attachmentId===undefined&&message.mediaKind))return null;
   return {thread:{...thread},selection:{messageId:message.messageId,rowKey:message.rowKey,ownerContext:{...owner}},
-    fingerprint:cachedMediaFingerprint(message),name:message.attachment?.name??null};
+    fingerprint:cachedMediaFingerprint(message,attachmentId),name:attachment?.name??null,attachmentId};
 }
 // A new non-null History observation can prove owner replacement even when all
 // visible row fields match. A missing/out-of-window proof proves no replacement.
@@ -62,7 +69,8 @@ export function cachedMediaWork(client:CoreClient){
           opened=target.purpose==="stickerClip"
             ?await client.openStickerClip({accountId:target.accountId,stickerId:target.stickerId,clipContext:target.clipContext})
             :await client.openStickerThumbnail({accountId:target.accountId,stickerId:target.stickerId,previewContext:target.previewContext});
-        }else opened=await client.openCachedMedia({thread:{...target.thread},selection:{...target.selection,ownerContext:{...target.selection.ownerContext}}});
+        }else opened=await client.openCachedMedia({thread:{...target.thread},selection:{...target.selection,ownerContext:{...target.selection.ownerContext}},
+          ...(target.attachmentId===undefined?{}:{attachmentId:target.attachmentId})});
         if(isObject(opened)&&cachedMediaToken(opened.sessionId))nativeId=opened.sessionId;
         if(!validCachedMedia(opened)||"purpose" in target&&!validPurposeDescriptor(target,opened))throw {code:"internal"};
         const descriptor=Object.freeze({...opened});if(!current()){await close();return null;}onDescriptor(close);

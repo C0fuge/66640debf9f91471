@@ -1,6 +1,6 @@
 # contact-hub-sdk
 
-Python SDK for Contact Hub plugins (plugin API v1.17.0, `docs/plugin-api.md`). It speaks the
+Python SDK for Contact Hub plugins (plugin API v1.18.0, `docs/plugin-api.md`). It speaks the
 NDJSON JSON-RPC transport and answers `initialize`, `ping` and `shutdown`. It also manages
 `account.start`/`account.stop`, checks capabilities, and turns exceptions into spec errors.
 You write the handlers.

@@ -1,6 +1,7 @@
 """Synthetic native media and file transfer checks with no real network."""
 import asyncio
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -10,12 +11,17 @@ from pymax.protocol import Opcode
 
 from max_plugin import media, uploads
 from max_plugin.adapter import PyMaxAdapter
+from max_plugin.plugin import MaxPlugin, Runtime
 from max_plugin.settings import Settings
 
 
 FILE = {"_type": "FILE", "fileId": 44, "name": "fixture.bin", "size": 3, "token": "synthetic"}
 ROW = {"id": 20, "chatId": 10, "sender": 1, "time": 1767225600123, "type": "USER", "text": "literal",
        "attaches": [FILE]}
+PHOTO = {"_type": "PHOTO", "photoId": 44, "photoToken": "synthetic-photo", "width": 32, "height": 16,
+         "baseUrl": "https://cdn.example.invalid/photo?token=synthetic"}
+VIDEO = {"_type": "VIDEO", "videoId": 44, "token": "synthetic-video", "videoType": 0, "width": 16, "height": 32,
+         "thumbnail": "https://cdn.example.invalid/preview?token=synthetic"}
 
 
 def adapter(invoke, store=None):
@@ -98,6 +104,178 @@ def test_send_requires_exact_attachment_receipt_and_one_write(variant):
                 await owner.send_attachment(*args)
         assert len(calls) == 1 and calls[0][0] == Opcode.MSG_SEND
         assert calls[0][1]["message"]["attaches"] == [attachment.payload]
+
+    asyncio.run(run())
+
+
+def test_native_album_requires_original_attachment_kind_and_id():
+    async def run():
+        calls = []
+        row = dict(ROW, attaches=[PHOTO, VIDEO])
+
+        async def invoke(opcode, payload):
+            calls.append((opcode, payload))
+            if opcode == Opcode.MSG_GET:
+                return SimpleNamespace(payload={"messages": [row]})
+            if opcode == Opcode.MSG_GET_REACTIONS:
+                return SimpleNamespace(payload={"messagesReactions": {}})
+            assert opcode == Opcode.VIDEO_PLAY
+            return SimpleNamespace(payload={"MP4_720": "https://cdn.example.invalid/video"})
+
+        owner = adapter(invoke)
+        result = await owner.get_message(10, 20)
+        assert result.media is None
+        assert result.ext["max"]["attachments"] == [
+            {"id": "photo:44", "media": {"kind": "photo", "width": 32, "height": 16, "has_spoiler": False}},
+            {"id": "video:44", "media": {"kind": "video", "width": 16, "height": 32, "has_spoiler": False}},
+        ]
+        calls.clear()
+        with pytest.raises(PluginError, match="Select an attachment"):
+            await owner.media_source(10, 20, "full")
+        with pytest.raises(PluginError):
+            await owner.media_source(10, 20, "full", attachment_id="video:999")
+        assert all(method == Opcode.MSG_GET for method, _ in calls)
+        assert (await owner.media_source(10, 20, "full", attachment_id="photo:44")).url == PHOTO["baseUrl"]
+        assert (await owner.media_source(10, 20, "full", attachment_id="video:44")).url.endswith("/video")
+        assert calls[-1] == (Opcode.VIDEO_PLAY, {"chatId": 10, "messageId": 20, "videoId": 44, "token": VIDEO["token"]})
+        for unsupported in (FILE, dict(VIDEO, videoId=0)):
+            row["attaches"] = [PHOTO, unsupported]
+            result = await owner.get_message(10, 20)
+            assert result.ext["max"]["attachment_count"] == 2
+            assert "attachments" not in result.ext["max"]
+            with pytest.raises(PluginError):
+                await owner.media_source(10, 20, "full", attachment_id="photo:44")
+
+    asyncio.run(run())
+
+
+def test_selected_download_echoes_identity_and_preserves_distinct_cache_files(tmp_path, monkeypatch):
+    async def run():
+        notices = []
+        row = dict(ROW, attaches=[PHOTO, VIDEO])
+
+        async def invoke(opcode, payload):
+            assert opcode == Opcode.MSG_GET and payload == {"chatId": 10, "messageIds": [20]}
+            return SimpleNamespace(payload={"messages": [row]})
+
+        async def ready(*args, **kwargs):
+            notices.append((args, kwargs))
+
+        async def progress(done, total, **kwargs):
+            assert done == total == 3 and kwargs == {"direction": "download"}
+
+        class Content:
+            def __init__(self, value):
+                self.value = value
+
+            async def iter_chunked(self, size):
+                yield self.value
+
+        @asynccontextmanager
+        async def get(url, allow_redirects):
+            photos = PHOTO["baseUrl"] + "&fn=w_320"
+            values = {photos: b"pic", VIDEO["thumbnail"]: b"vid"}
+            assert not allow_redirects and url in values
+            yield SimpleNamespace(status=200, headers={}, content_type="image/jpeg",
+                                  content_length=3, content=Content(values[url]))
+
+        @asynccontextmanager
+        async def session():
+            yield SimpleNamespace(get=get)
+
+        monkeypatch.setattr(media, "session", session)
+        owner = adapter(invoke)
+        plugin = MaxPlugin()
+        plugin.manifest = SimpleNamespace(id="max", api_version=plugin.api_version)
+        plugin.core_api_version = (1, 18, 0)
+        state = Runtime(owner.store, Settings(30, None), adapter=owner, ready=True)
+        account = SimpleNamespace(running=True, state="connected", data={"max": state}, cache_dir=tmp_path,
+                                  progress=progress, media_ready=ready)
+        target = {"account_id": "max", "chat_id": "10", "message_id": "20", "what": "thumb"}
+        first = await plugin.download(account, T.MediaDownloadParams(**target, attachment_id="photo:44"))
+        second = await plugin.download(account, T.MediaDownloadParams(**target, attachment_id="video:44"))
+        assert first.attachment_id == "photo:44" and second.attachment_id == "video:44"
+        assert first.path != second.path and not notices
+        assert Path(first.path).read_bytes() == b"pic" and Path(second.path).read_bytes() == b"vid"
+        with monkeypatch.context() as collision:
+            collision.setattr(media.uuid, "uuid4", lambda: SimpleNamespace(hex=Path(first.path).stem))
+            with pytest.raises(PluginError, match="MAX connection unavailable"):
+                await plugin.download(account, T.MediaDownloadParams(**target, attachment_id="video:44"))
+        assert Path(first.path).read_bytes() == b"pic" and not notices
+
+        row["attaches"] = [PHOTO]
+        legacy = await plugin.download(account, T.MediaDownloadParams(**target))
+        assert legacy.attachment_id is None
+        assert notices == [(("10", "20"), {"thumb_path": legacy.path})]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("variant", ["ok", "reordered", "partial", "duplicate", "bad-source"])
+def test_album_sends_one_ordered_message_after_all_sources_close(tmp_path, variant):
+    async def run():
+        held = []
+        writes = []
+        events = []
+        uploaded = (uploads.Uploaded("PHOTO", 44, {"_type": "PHOTO", "photoToken": PHOTO["photoToken"]}),
+                    uploads.Uploaded("VIDEO", 44, {"_type": "VIDEO", "videoId": 44, "token": VIDEO["token"], "videoType": 0}))
+
+        async def invoke(opcode, payload):
+            assert opcode == Opcode.MSG_SEND and all(handle.closed for handle in held)
+            writes.append(payload)
+            row = dict(ROW, cid=payload["message"]["cid"])
+            row["attaches"] = {"reordered": [VIDEO, PHOTO], "partial": [PHOTO],
+                               "duplicate": [PHOTO, PHOTO]}.get(variant, [PHOTO, VIDEO])
+            return SimpleNamespace(payload={"chatId": 10, "message": row})
+
+        owner = adapter(invoke, SimpleNamespace(identity={}, save_identity=lambda: None))
+
+        async def upload(source, progress, current):
+            index = len(held)
+            held.append(source[0])
+            assert source[3] == ("photo", "video")[index]
+            current()
+            await progress(source[1].st_size, source[1].st_size)
+            return uploaded[index]
+
+        async def progress(done, total, **_):
+            assert 0 < done <= total
+
+        async def upsert(rows):
+            events.extend(rows)
+
+        owner.upload = upload
+        plugin = MaxPlugin()
+        plugin.manifest = SimpleNamespace(id="max", api_version=plugin.api_version)
+        plugin.core_api_version = (1, 17, 0)
+        assert "send.album" not in plugin.get_capabilities()
+        assert "media.attachments" not in plugin.get_capabilities()
+        plugin.core_api_version = (1, 18, 0)
+        assert plugin.get_capabilities()["send.album"] == {"max": 10, "layout": "single_message"}
+        assert plugin.get_capabilities()["media.attachments"] is True
+        state = Runtime(owner.store, Settings(30, None), adapter=owner, ready=True)
+        account = SimpleNamespace(running=True, state="connected", data={"max": state},
+                                  progress=progress, messages_upsert=upsert)
+        photo = tmp_path / "photo"
+        photo.write_bytes(b"\xff\xd8\xffx")
+        video = tmp_path / "video"
+        video.write_bytes(b"bad" if variant == "bad-source" else b"\x00\x00\x00\x18ftypisom")
+        params = T.MessagesSendAlbumParams(account_id="max", chat_id="10", caption="literal",
+                                          items=[T.AlbumItem(path=str(photo)), T.AlbumItem(path=str(video))])
+        if variant == "ok":
+            result = await plugin.send_album(account, params)
+            assert [message.id for message in result["messages"]] == ["20"]
+            assert events == result["messages"]
+        else:
+            with pytest.raises(PluginError) as error:
+                await plugin.send_album(account, params)
+            assert not events
+            if variant == "bad-source":
+                assert error.value.code == "INVALID_PARAMS" and not held and not writes
+                return
+            assert error.value.code == "NETWORK" and error.value.data == {"outcome": "unknown", "retry_safe": False}
+        assert len(writes) == 1
+        assert writes[0]["message"]["attaches"] == [item.payload for item in uploaded]
 
     asyncio.run(run())
 

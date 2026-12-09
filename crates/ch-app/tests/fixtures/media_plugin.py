@@ -35,12 +35,17 @@ def event(method, params):
 def finish(frame):
     params, key = frame["params"], frame["id"]
     cache, state = accounts[params["account_id"]]
-    path = (state if mode == "state-path" else cache) / (params["message_id"] + ".bin")
+    attachment = params.get("attachment_id")
+    suffix = "-" + attachment.replace(":", "-") if attachment else ""
+    path = (state if mode == "state-path" else cache) / (params["message_id"] + suffix + ".bin")
     path.write_bytes(b"isolated attachment")
     ready = {"account_id": params["account_id"], "chat_id": params["chat_id"], "message_id": params["message_id"], "path": str(path)}
     if mode == "before":
         event("media.ready", ready)
-    write({"id": key, "result": {"path": 42} if mode == "malformed" else {"path": str(path), "bytes": 19}})
+    result = {"path": str(path), "bytes": 19}
+    if attachment:
+        result["attachment_id"] = "photo:17" if attachment == "photo:18" else attachment
+    write({"id": key, "result": {"path": 42} if mode == "malformed" else result})
     if mode == "after":
         event("media.ready", ready)
 
@@ -61,7 +66,10 @@ def handle(frame):
     if method is None or key is None:
         return
     if method == "initialize":
-        write({"id": key, "result": {"api_version": "1.0.0", "plugin_version": "0.0.1", "capabilities": {"media.download": mode != "unsupported"}}})
+        capabilities = {"media.download": mode != "unsupported"}
+        if mode == "album":
+            capabilities["media.attachments"] = True
+        write({"id": key, "result": {"api_version": "1.18.0" if mode == "album" else "1.0.0", "plugin_version": "0.0.1", "capabilities": capabilities}})
     elif method == "account.start":
         accounts[params["account_id"]] = (Path(params["cache_dir"]), Path(params["state_dir"]))
         write({"id": key, "result": {}})

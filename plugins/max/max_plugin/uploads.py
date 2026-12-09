@@ -1,4 +1,4 @@
-"""One uploaded MAX attachment, correlated before the final message is confirmed."""
+"""MAX attachment upload and correlation before final message dispatch."""
 from __future__ import annotations
 
 import asyncio
@@ -31,7 +31,7 @@ def same_source(handle, original):
 
 
 @contextmanager
-def upload_source(params):
+def upload_source(params, *, album=False):
     path = Path(params.path)
     if not path.is_absolute() or ".." in path.parts:
         raise InvalidParams("Select an absolute local file", field="path")
@@ -61,7 +61,12 @@ def upload_source(params):
         if kind not in {"auto", "photo", "document", "video"}:
             raise NotSupported("MAX upload supports photos, videos and documents")
         if params.as_file or kind == "auto":
-            kind = "photo" if image and not params.as_file and info.st_size <= media.MAX_IMAGE_BYTES else "document"
+            if album and not params.as_file and prefix[4:8] == b"ftyp":
+                kind = "video"
+            else:
+                kind = "photo" if image and not params.as_file and info.st_size <= media.MAX_IMAGE_BYTES else "document"
+        if album and kind not in {"photo", "video"}:
+            raise InvalidParams("Select JPEG or PNG photos and MP4 videos for a MAX album", field="items")
         if kind == "photo" and (image is None or info.st_size > media.MAX_IMAGE_BYTES):
             raise InvalidParams("Select a JPEG or PNG of at most 16 MiB", field="path")
         if kind == "video" and prefix[4:8] != b"ftyp":

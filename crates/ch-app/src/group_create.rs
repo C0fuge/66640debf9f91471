@@ -640,16 +640,38 @@ async fn choices(
     cancel: CancellationToken,
     actual: Arc<Actual>,
 ) -> Result<Value> {
-    let items = core
-        .host()
-        .read_group_creation_choices(
-            &job.original.origin,
-            cancel.clone(),
-            actual.clone(),
-            job.expires,
-        )
-        .await
-        .map_err(|e| Failure::from(&e))?;
+    let items = if job.original.origin.uses_cached_choices() {
+        job.check(core, &cancel)?;
+        let account = job.original.account().to_owned();
+        let me = job.original.origin.self_id().to_owned();
+        let read_owner = actual.clone();
+        core.ingest().with_ingest(move |ingest| -> Result<_> {
+            let _actual = read_owner;
+            let mut rows = ingest.db().conn().prepare(
+                "SELECT user_id, coalesce(nullif(display_name,''), trim(coalesce(first_name,'') || ' ' || coalesce(last_name,''))) \
+                 FROM platform_handle WHERE account_id=?1 AND user_id<>?2 AND is_contact=1 \
+                 AND is_bot IS NOT 1 AND is_deleted IS NOT 1 \
+                 ORDER BY display_name COLLATE NOCASE, user_id LIMIT 128",
+            ).map_err(ch_db::Error::from)?;
+            let rows = rows.query_map([account, me], |row| Ok(CreationCandidate {
+                user_id: row.get(0)?, label: row.get(1)?, username: None,
+            })).map_err(ch_db::Error::from)?;
+            let mut items = Vec::new();
+            for row in rows {
+                let item = row.map_err(ch_db::Error::from)?;
+                if positive(&item.user_id) && item.label != item.user_id
+                    && item.label.len() <= 256 && safe_label(&item.label)
+                {
+                    items.push(item);
+                }
+            }
+            Ok(items)
+        }).await??
+    } else {
+        core.host().read_group_creation_choices(
+            &job.original.origin, cancel.clone(), actual.clone(), job.expires,
+        ).await.map_err(|e| Failure::from(&e))?
+    };
     check_db(core, job, &cancel, actual).await?;
     let projected: Vec<Value> = items
         .iter()

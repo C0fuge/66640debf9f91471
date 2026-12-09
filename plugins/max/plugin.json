@@ -2,7 +2,7 @@
   "id": "max",
   "name": "MAX",
   "version": "0.1.0",
-  "api_version": "1.17.0",
+  "api_version": "1.18.0",
   "entry": ["./.venv/bin/python", "-m", "max_plugin"],
   "brand_color": "#3478F6",
   "multi_account": true,

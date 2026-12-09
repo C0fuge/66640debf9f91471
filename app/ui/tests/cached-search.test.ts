@@ -125,3 +125,36 @@ test("adapter preserves optional context presence and cache read transport failu
     assert.equal((cause as { outcomeUnknown?: boolean }).outcomeUnknown, undefined); return true;
   });
 });
+
+test("MAX date sample is detached, bounded by the selected cutoff, and remains stale after invalidation", async () => {
+  const cutoff = cachedDateCutoff("2024-02-29")!;
+  const end = Date.parse(cutoff.query.slice("before:".length)) - cutoff.utcOffsetMinutes * 60_000;
+  const beforeAt = new Date(end).toISOString();
+  const requests: unknown[] = [];
+  const preview = { thread, beforeAt, historyGeneration: "1:0",
+    items: [{ messageId: "max:1", sentAt: String(end - 1), text: "<script>", senderName: null, hasAttachment: false }] };
+  let release!: (value: typeof preview) => void;
+  const session = cachedSearch(core({ sampleHistoryBefore: async params => {
+    requests.push(params);
+    return new Promise(resolve => { release = resolve; });
+  } }), thread);
+  const old = session.sampleBefore(beforeAt);
+  session.invalidateSample();
+  assert.equal(session.snapshot().busy, true);
+  await session.sampleBefore(beforeAt);
+  release(preview);
+  await old;
+  assert.equal(session.snapshot().sample, null);
+  const current = session.sampleBefore(beforeAt);
+  release(preview);
+  await current;
+  assert.deepEqual(session.snapshot().sample, preview);
+  assert.deepEqual(session.snapshot().items, []);
+  assert.equal(session.snapshot().canOpen, false);
+  assert.equal(session.snapshot().more, false);
+  const equalBoundary = session.sampleBefore(beforeAt);
+  release({ ...preview, items: [{ ...preview.items[0], sentAt: String(end) }] });
+  await equalBoundary;
+  assert.equal(session.snapshot().sample, null);
+  assert.deepEqual(requests, [{ thread, beforeAt }, { thread, beforeAt }, { thread, beforeAt }]);
+});

@@ -267,12 +267,12 @@ impl Service {
                 events::notify(&self.changes, &t.account_id);
                 Ok(e.render(&self.session))
             }
-            State::Ready if e.active.is_none() => {
+            State::Ready | State::AlbumSent if e.active.is_none() => {
                 l.capacity()?;
                 l.entries.get_mut(&n).ok_or(Failure::Missing)?.state = State::Cancelling;
                 Ok(self.launch(&mut l, n, owner, Action::Discard, None))
             }
-            State::Enqueuing | State::Enqueued | State::AdmissionUnknown => Err(Failure::Conflict),
+            State::Enqueuing | State::Enqueued | State::AdmissionUnknown | State::AlbumSending | State::AlbumUnknown => Err(Failure::Conflict),
             _ => Ok(e.render(&self.session)),
         }
     }
@@ -563,6 +563,11 @@ impl Job {
             return Err(fs::Error::Integrity.into());
         }
         let verified: fs::Verified = stage.verify_bound(binding, limit, |_| self.check(life))?;
+        if self.s.album_stage_status(&self.owner, &m.stage_id).map_err(|_| fs::Error::Storage)?
+            != ch_core::album_sends::StageStatus::Unused
+        {
+            return Err(fs::Error::Integrity.into());
+        }
         if m.size > self.effective(Some(i))? {
             return Err(fs::Error::TooLarge.into());
         }
@@ -661,6 +666,10 @@ impl Job {
         Ok(())
     }
     fn finish(&self, res: Work<()>) {
+        let album_sent = res.as_ref().is_err_and(|problem| !problem.outcome_unknown)
+            && self.entry().state == State::Cancelling
+            && self.s.album_stage_status(&self.owner, &self.stage)
+                .is_ok_and(|status| status == ch_core::album_sends::StageStatus::Sent);
         self.update(|e| {
             if let Err(mut problem) = res {
                 if matches!(e.state, State::Enqueuing | State::AdmissionUnknown) {
@@ -670,7 +679,9 @@ impl Job {
                 } else if e.proven {
                     e.state = State::Enqueued;
                 } else if e.bound.is_some() {
-                    if matches!(
+                    if album_sent {
+                        e.state = State::AlbumSent;
+                    } else if matches!(
                         problem.reason,
                         "sourceChanged" | "stageChanged" | "integrity" | "storage"
                     ) {

@@ -178,8 +178,8 @@ def test_raw_envelopes_strict_ids_body_bounds_and_foreign_methods():
 
 
 def test_api_arithmetic_literal_capability_and_old_declaration_preservation():
-    assert API_VERSION == "1.17.0" and len(METHODS) == 133
-    assert sum(m.direction == "core_to_plugin" for m in METHODS.values()) == 130
+    assert API_VERSION == "1.18.0" and len(METHODS) == 134
+    assert sum(m.direction == "core_to_plugin" for m in METHODS.values()) == 131
     row = METHODS["group.preview_join_by_link"]
     assert (row.direction, row.capability, row.timeout_seconds, row.progress) == ("core_to_plugin", "group.join_by_link.preview", 60, False)
     methods = ("chats.get", "group.join_by_link", "group.preview_join_by_link")
@@ -221,8 +221,9 @@ def test_frozen_sources_remain_unchanged():
     root = Path(__file__).resolve().parents[3]
     fixture = json.loads((Path(__file__).parent / "fixtures/group_join_frozen.json").read_text())
     digest = lambda value: hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    from max_desktop_frozen import registry_view
     registry = json.loads((root / "schemas/methods/registry.json").read_text())
-    assert digest([r for r in registry["methods"] if r["name"] not in {"group.preview_join_by_link", "chats.preview_pinned_order", "folders.preview_rules", "account.preview_sign_out"}]) == fixture["registry"]
+    assert digest([r for r in registry_view(registry["methods"]) if r["name"] not in {"group.preview_join_by_link", "chats.preview_pinned_order", "folders.preview_rules", "account.preview_sign_out"}]) == fixture["registry"]
     schemas = {}
     for file in sorted((root / "schemas/methods").glob("*.json")):
         if file.name == "registry.json": continue

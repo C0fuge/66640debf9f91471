@@ -312,6 +312,19 @@ impl Service {
             return;
         };
         if matches!(b.manifest.phase, fs::Phase::Ready) && e.outbox_row.is_none() {
+            use ch_core::album_sends::StageStatus;
+            let status = match self.album_stage_status(owner, &e.stage) {
+                Ok(StageStatus::Unused) => None,
+                Ok(StageStatus::Sent) => Some(State::AlbumSent),
+                Ok(StageStatus::Unknown) | Err(_) => Some(State::AlbumUnknown),
+            };
+            if let Some(state) = status {
+                let mut ledger = lock(&self.ledger);
+                if let Some(current) = ledger.entries.get_mut(&n).filter(|r| r.active.is_none() && r.state == State::Ready) {
+                    current.state = state;
+                }
+                return;
+            }
             let problem = match self.outbox.get_by_client_id(&b.manifest.client_id) {
                 Ok(None) => return,
                 Ok(Some(_)) => Problem::new("conflict", "integrity"),

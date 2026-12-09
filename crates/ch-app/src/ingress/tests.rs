@@ -151,11 +151,13 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let source = tempfile::tempdir().unwrap();
         std::fs::write(source.path().join("report.txt"), b"reviewed bytes").unwrap();
-        let dir = root.path().join("plugins/ingress_fixture");
+        let album = caps["send.album"]["layout"] == "single_message";
+        let plugin = if album { "max" } else { "ingress_fixture" };
+        let dir = root.path().join("plugins").join(plugin);
         std::fs::create_dir_all(&dir).unwrap();
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ingress_plugin.py");
-        let api=if caps["send.file"]["source_release"]=="on_success" {"1.2.0"} else {"1.0.0"};
-        std::fs::write(dir.join("plugin.json"),json!({"id":"ingress_fixture","name":"Ingress fixture","version":"0.0.1","api_version":api,"entry":["python3","-B","-s",script],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
+        let api = if album { "1.18.0" } else if caps["send.file"]["source_release"] == "on_success" { "1.2.0" } else { "1.0.0" };
+        std::fs::write(dir.join("plugin.json"),json!({"id":plugin,"name":"Ingress fixture","version":"0.0.1","api_version":api,"entry":["python3","-B","-s",script],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
         std::fs::write(root.path().join("caps"), caps.to_string()).unwrap();
         let mut f = Self {
             root,
@@ -163,14 +165,14 @@ impl Fixture {
             thread: Thread {
                 account_id: "fixture".into(),
                 chat_id: "chat".into(),
-                topic_id: Some("topic".into()),
+                topic_id: (!album).then(|| "topic".into()),
             },
         };
         let app = f.reopen().await;
         let account = app
             .core
             .accounts()
-            .add(NewAccount::new("ingress_fixture").id("fixture"))
+            .add(NewAccount::new(plugin).id("fixture"))
             .await
             .unwrap();
         f.thread.account_id = account.account_id.clone();
@@ -1325,4 +1327,68 @@ async fn application_file_composer_keeps_exact_history_and_caption_while_real_gc
     assert_eq!(f.calls().len(),17);
     assert!(f.calls().iter().all(|call|call["caption"]==" literal  " && call["body"]=="reviewed bytes"));
     app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn album_adopts_original_stages_together_and_never_replays_a_lost_reply() {
+    for lose_reply in [false, true] {
+        let (f, app) = Fixture::new(json!({
+            "send.file": {"mp4_video":true},
+            "send.album": {"max":10,"layout":"single_message"},
+        })).await;
+        let source = f.source.path().join("report.txt");
+        let mut ids = Vec::new();
+        for (key, bytes) in [
+            ("photo", &b"\xff\xd8\xffalbum fixture"[..]),
+            ("video", &b"\0\0\0\x10ftypmp42\0\0\0\0"[..]),
+        ] {
+            std::fs::write(&source, bytes).unwrap();
+            assert_eq!(f.start(&app, key).await["ok"], true);
+            let ready = f.state(&app, key, "ready").await;
+            let id = ready["stageId"].as_str().unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while {
+                    let ledger = lock(&app.ingress.ledger);
+                    ledger.entries[&ledger.ids[id]].active.is_some()
+                } {
+                    tokio::task::yield_now().await;
+                }
+            }).await.unwrap();
+            ids.push(id.to_owned());
+        }
+        let mut request = f.scope(&app);
+        request["caption"] = json!("Album caption");
+        request["stageIds"] = json!([ids[1], "f".repeat(32)]);
+        assert_eq!(call(&app, "sendStagedAlbum", request.clone()).await["ok"], false);
+        assert!(f.calls().is_empty());
+        let db = app.core.open_db().unwrap();
+        let count = |table| db.conn().query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("managed_album_member"), 0);
+        for key in ["photo", "video"] { assert_eq!(f.page(&app, Some(key)).await["items"][0]["state"], "ready"); }
+        request["stageIds"] = json!([ids[1], ids[0]]);
+        if lose_reply { std::fs::write(f.root.path().join("lose-reply"), b"").unwrap(); }
+        let first = call(&app, "sendStagedAlbum", request.clone()).await;
+        if lose_reply {
+            assert_eq!(first["error"]["outcomeUnknown"], true, "{first}");
+        } else {
+            assert_eq!(first["value"], json!({"status":"sent","messageId":"100"}), "{first}");
+        }
+        assert_eq!(count("managed_album_attempt"), 1);
+        assert_eq!(count("managed_album_member"), 2);
+        let stages = f.page(&app, None).await["items"].as_array().unwrap().clone();
+        assert!(stages.iter().all(|stage| stage["state"] == if lose_reply { "albumUnknown" } else { "albumSent" }));
+        assert_eq!(call(&app, "sendStagedAlbum", request).await["ok"], false);
+        for id in &ids { assert_eq!(call(&app, "enqueueFile", f.enqueue(&app, id)).await["ok"], false); }
+        assert_eq!(f.calls(), vec![json!({"caption":"Album caption","files":[
+            {"kind":"video","bytes":"00000010667479706d70343200000000"},
+            {"kind":"photo","bytes":"ffd8ff616c62756d2066697874757265"},
+        ]})]);
+        drop(db);
+        app.shutdown().await;
+        let reopened = f.reopen().await;
+        let stages = f.page(&reopened, None).await["items"].as_array().unwrap().clone();
+        assert_eq!(stages.len(), 2);
+        assert!(stages.iter().all(|stage| stage["state"] == if lose_reply { "albumUnknown" } else { "albumSent" }));
+        reopened.shutdown().await;
+    }
 }

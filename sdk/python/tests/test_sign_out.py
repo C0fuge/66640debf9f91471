@@ -99,8 +99,8 @@ def test_original_request_ids_and_scalar_correlation():
 
 
 def test_exact_declarations_registry_and_typed_profile():
-    assert API_VERSION=="1.17.0" and len(METHODS)==133
-    assert sum(m.direction=="core_to_plugin" for m in METHODS.values())==130
+    assert API_VERSION=="1.18.0" and len(METHODS)==134
+    assert sum(m.direction=="core_to_plugin" for m in METHODS.values())==131
     info=METHODS["account.preview_sign_out"]
     assert info.params is T.SignOutReadParams and info.result is T.SignOutPreviewResult
     assert info.capability=="sign_out.preview" and info.timeout_seconds==60
@@ -233,8 +233,9 @@ def test_frozen_sources_add_only_the_reviewed_sign_out_seam():
     root=Path(__file__).resolve().parents[3]
     frozen=json.loads((Path(__file__).parent/"fixtures/sign_out_frozen.json").read_text())
     digest=lambda v:hashlib.sha256(json.dumps(v,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    from max_desktop_frozen import registry_view
     registry=json.loads((root/"schemas/methods/registry.json").read_text())["methods"]
-    assert digest([r for r in registry if r["name"]!="account.preview_sign_out"])==frozen["registry"]
+    assert digest([r for r in registry_view(registry) if r["name"]!="account.preview_sign_out"])==frozen["registry"]
     assert digest({p.name:method_defs(json.loads(p.read_text())["$defs"]) for p in (root/"schemas/methods").glob("*.json") if p.name!="registry.json"})==frozen["method_defs"]
     classes={}
     for node in ast.parse((root/"sdk/python/src/contact_hub_sdk/types.py").read_text()).body:

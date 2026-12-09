@@ -21,7 +21,8 @@ import { failureCode, failureText, threadId } from "./thread/shared";
 import { useAccountReads } from "./thread/useAccountReads";
 import { actionSession, type MessageAction } from "./thread/actions";
 import { MessageActionButtons, MessageActionDialog, type ActionSelection } from "./thread/MessageActionDialog";
-import { AttachmentSummary, attachmentRevealKey } from "./thread/AttachmentSummary";
+import { AlbumAttachments, AttachmentSummary, attachmentRevealKey } from "./thread/AttachmentSummary";
+import { albumAttachments } from "./thread/albumAttachments";
 import { PollPanel, PollSummary, type PollSelection } from "./thread/PollCard";
 import { AttachmentActions, MediaJobsPanel, type MediaSelection } from "./thread/MediaJobsPanel";
 import { ReactionPanel, ReactionSummary, type ReactionSelection } from "./thread/ReactionPanel";
@@ -102,18 +103,30 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
   const translation=selectTranslation?messageExtraTarget("translation",thread,message,profileOwnerContext):null;
   const transcription=selectTranscription?messageExtraTarget("transcription",thread,message,profileOwnerContext):null;
   const buttons=selectBotButton&&profile&&!message.deleted?callbackButtons(message):[];
-  const viewer=typeof client.cachedMediaSource==="function"&&typeof client.openCachedMedia==="function"&&typeof client.closeCachedMedia==="function"
-    ?cachedMediaTarget(thread,message,profileOwnerContext):null;
+  const album = albumAttachments(message);
+  const albumCount = message.attachmentCount;
+  const hasAlbumCount = !message.attachment && typeof albumCount === "number" && Number.isSafeInteger(albumCount)
+    && albumCount >= 2 && albumCount <= 1000;
+  function openSavedMedia(attachmentId?: string) {
+    const viewer = typeof client.cachedMediaSource === "function" && typeof client.openCachedMedia === "function" && typeof client.closeCachedMedia === "function"
+      ? cachedMediaTarget(thread, message, profileOwnerContext, attachmentId) : null;
+    return viewer && <button type="button" className="thread-attachment-action" disabled={disabled || viewerBusy} onClick={() => selectViewer(viewer)}>{t("Open saved media")}</button>;
+  }
   const reply = replySelection(thread, message, ownerContext);
   const draft = draftFor(client, thread);
   return <article className={'thread-bubble thread-bubble-' + message.direction} aria-label={sender || t("Incoming message")}>
     {showSender && sender && <div className="thread-sender" dir="auto">{sender}</div>}
     {message.deleted ? <span className="thread-secondary">{t("Deleted message")}</span> : <>
       {message.replyTo && <div className="thread-secondary">{t("Reply to message {id}", { id: message.replyTo.messageId })}</div>}
-      <AttachmentSummary thread={thread} message={message}>
+      {album.length > 0 ? <AlbumAttachments thread={thread} message={message} items={album} actions={attachmentId => <div className="thread-album-actions">
+        <AttachmentActions thread={thread} message={message} attachmentId={attachmentId} client={client} plugin={plugin}
+          mediaAccess={mediaAccess} disabled={disabled} select={selectMedia} />
+        {openSavedMedia(attachmentId)}
+      </div>} /> : hasAlbumCount ? <div className="thread-media">{t("{count} attachments", { count: albumCount })}</div>
+      : <AttachmentSummary thread={thread} message={message}>
         <AttachmentActions thread={thread} message={message} client={client} plugin={plugin} mediaAccess={mediaAccess} disabled={disabled} select={selectMedia} />
-        {viewer&&<button type="button" className="thread-attachment-action" disabled={disabled||viewerBusy} onClick={()=>selectViewer(viewer)}>{t("Open saved media")}</button>}
-      </AttachmentSummary>
+        {openSavedMedia()}
+      </AttachmentSummary>}
       <PollSummary thread={thread} message={message} disabled={disabled} select={selectPoll} />
       {message.text && <div className="thread-message-body" dir="auto">
         <RichText text={message.text} entities={message.entities} />
@@ -122,7 +135,7 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
         <button key={item.source.emojiId} type="button" className="thread-attachment-action" disabled={disabled || viewerBusy}
           onClick={() => selectEmoji(item)}>{t("Preview custom emoji {emoji}", {emoji:item.label})}</button>)}
       <ReactionSummary client={client} thread={thread} message={message} plugin={plugin} disabled={disabled} select={selectReactions} />
-      {!message.mediaKind && !message.attachment && !message.poll && !message.text && !buttons.length && <span className="thread-secondary">{t("Empty message")}</span>}
+      {!album.length && !hasAlbumCount && !message.mediaKind && !message.attachment && !message.poll && !message.text && !buttons.length && <span className="thread-secondary">{t("Empty message")}</span>}
     </>}
     {selectBotButton&&buttons.length>0&&<div className="thread-message-actions" aria-label={t("Inline bot buttons")}>
       {buttons.map(button=><button type="button" key={`${button.row}:${button.column}`} dir="auto" disabled={disabled} onClick={()=>{
@@ -447,7 +460,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const extraCurrent=!!(extraSource&&currentExtra&&currentExtra.fingerprint===extraSource.fingerprint&&JSON.stringify(currentExtra.selection)===JSON.stringify(extraSource.selection));
   const observedViewerTarget=viewer&&page?.items.find(item=>item.kind==="message"&&item.message.messageId===viewer.selection.messageId);
   const viewerChanged=!!(viewer&&(cachedMediaOwnerChanged(viewer,page?.ownerContext)
-    ||observedViewerTarget?.kind==="message"&&cachedMediaFingerprint(observedViewerTarget.message)!==viewer.fingerprint));
+    ||observedViewerTarget?.kind==="message"&&cachedMediaFingerprint(observedViewerTarget.message,viewer.attachmentId)!==viewer.fingerprint));
   const requestsAccess=groupJoinRequestsAccess(client,account,plugin,{...chat,thread:{...thread,topicId:null}});
   const hasMembers = typeof client.listChatMembers === "function" && plugin?.capabilities?.members === true
     && ["group", "supergroup", "channel"].includes(chat.kind);
@@ -466,7 +479,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
     && item.message.topicId === media.thread.topicId);
   const mediaChanged = !!(media?.message && currentMedia?.kind === "message" &&
     (currentMedia.message.deleted || ["sending", "failed"].includes(currentMedia.message.delivery ?? "") ||
-      attachmentRevealKey(media.thread, currentMedia.message) !== attachmentRevealKey(media.thread, media.message)));
+      attachmentRevealKey(media.thread, currentMedia.message, media.attachmentId)
+      !== attachmentRevealKey(media.thread, media.message, media.attachmentId)));
   const currentReaction = reaction && page?.items.find(item => item.kind === "message" && item.message.messageId === reaction.message.messageId
     && item.message.topicId === reaction.thread.topicId);
   const reactionUnavailable = !!(currentReaction?.kind === "message" && (currentReaction.message.deleted
@@ -495,6 +509,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
       {thread.topicId !== null && <ChatExportButton client={client} row={chat} className="thread-action" available={mediaAccess?.saveCopy === true}/>}
     </header>
     {typeof client.search === "function" && typeof client.openCachedMessage === "function" && <CachedSearchPanel client={client} thread={thread}
+      serverHistory={extrasReady && thread.topicId === null && plugin?.capabilities?.["history.sample_before"] === true
+        && typeof client.sampleHistoryBefore === "function"}
       visible={searchOpen} historyBusy={reads.busy || !reads.subscribed || previewNav.busy()} beginNavigation={beginNavigation}
       opened={showCachedMessage} clearHighlight={clearSearchHighlight} close={() => setSearchOpen(false)} />}
     {cachedFocus && <div className="thread-status" role="status"><span>{t("Viewing a saved message. History gaps may remain.")}</span>

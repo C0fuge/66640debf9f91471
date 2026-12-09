@@ -59,8 +59,14 @@ def message(raw: Any, me: int, chat_id: int | None = None) -> T.Message:
     att = message_actions.poll_attachment(raw)
     poll = message_actions.project_poll(att) if att is not None else None
     pinned = bool(raw.options & 24) if type(raw.options) is int else None
+    native = {"has_attachments": bool(raw.attaches), "message_type": raw.type}
+    if len(raw.attaches) > 1:
+        native["attachment_count"] = len(raw.attaches)
+    album = media.project_album(raw)
+    if album:
+        native["attachments"] = album
     return T.Message(id=str(raw.id), chat_id=str(chat), sender_id=str(raw.sender),
                      direction="out" if raw.sender == me else "in", sent_at=timestamp(raw.time),
                      text=raw.text, edited=raw.status == "EDITED", reply_to=reply, forward_from=forward,
                      media=media.project(raw), reactions=reactions, poll=poll, is_pinned=pinned,
-                     ext={"max": {"has_attachments": bool(raw.attaches), "message_type": raw.type}})
+                     ext={"max": native})

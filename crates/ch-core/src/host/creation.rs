@@ -24,6 +24,8 @@ impl CreationOrigin {
     pub fn account_id(&self) -> &str { self.producer.account() }
     pub fn self_id(&self) -> &str { &self.self_id }
     pub fn storage(&self) -> &AccountStorageObservation { &self.storage }
+    /// The reviewed MAX profile takes bounded account-local cached candidates.
+    pub fn uses_cached_choices(&self) -> bool { self.support.manifest.id == "max" }
     fn detached(&self) -> Self {
         Self {connection:self.connection.clone(),producer:self.producer.clone(),storage:self.storage.clone(),self_id:self.self_id.clone(),support:self.support.clone()}
     }
@@ -51,6 +53,7 @@ pub struct CreationReview {
     origin: CreationOrigin,
     intent: GroupPreviewCreateParams,
     native: GroupPreviewCreateResult,
+    read_id: i64,
     pub(crate) deadline: Instant,
 }
 impl CreationReview {
@@ -82,6 +85,7 @@ pub struct CreationAck {
     origin: CreationOrigin,
     chat_id: String,
     title: String,
+    selected_user: String,
     ttl: i32,
     deadline: Instant,
     pub(crate) actual: CreationWorkOwner,
@@ -125,8 +129,8 @@ impl Support {
         if !conn.initialized.load(Ordering::Acquire) || !conn.creation_support_raw.load(Ordering::Acquire) {return None;}
         let manifest=supervisor.info.manifest.as_ref()?;
         let PluginState::Running {api_version,plugin_version,capabilities}=supervisor.registry.plugin_state(&conn.plugin_id)? else {return None;};
-        if !group_create::declarations_supported(ch_protocol::API_VERSION,&manifest.api_version,&capabilities,&METHODS)
-            || !group_create::declarations_supported(ch_protocol::API_VERSION,&api_version,&capabilities,&METHODS) {return None;}
+        if !profile_supported(&manifest.id,&manifest.api_version,&capabilities)
+            || !profile_supported(&manifest.id,&api_version,&capabilities) {return None;}
         let methods=[*ch_protocol::method(METHODS[0])?,*ch_protocol::method(METHODS[1])?,*ch_protocol::method(METHODS[2])?,*ch_protocol::method(METHODS[3])?];
         for (m,cap,schema) in methods.iter().zip(["contacts.list","group.create.preview","group.create","chat.get"]).map(|(m,c)|(m,c,if m.name=="contacts.list" {"contacts.json"} else if m.name=="chats.get" {"chats.json"} else {"groups.json"})) {
             if m.direction!=ch_protocol::CallDirection::CoreToPlugin || m.capability!=Some(cap)
@@ -138,6 +142,20 @@ impl Support {
         matches!(state,PluginState::Running {api_version,plugin_version,capabilities}
             if api_version==&self.api && plugin_version==&self.version && capabilities.as_ref()==&self.capabilities)
     }
+}
+
+fn profile_supported(plugin: &str, api: &str, caps: &ch_protocol::Capabilities) -> bool {
+    if plugin != "max" {
+        return group_create::declarations_supported(ch_protocol::API_VERSION,api,caps,&METHODS);
+    }
+    use ch_protocol::capabilities::Flag;
+    [ch_protocol::API_VERSION, api].iter()
+        .all(|v| ch_protocol::ApiVersion::parse(v).is_ok_and(|v| v.major == 1 && v.minor >= 18))
+        && matches!(caps.get("chat.get"), Some(Flag::Bool(true)))
+        && matches!(caps.get("group.create.preview"), Some(Flag::Bool(true)))
+        && matches!(caps.get("group.create"), Some(Flag::Params(params))
+            if params.len() == 2 && params.get("review_profile") == Some(&serde_json::json!(2))
+                && params.get("kinds") == Some(&serde_json::json!(["group"])))
 }
 
 pub(crate) enum Input {
@@ -210,12 +228,12 @@ impl Record {
                 Input::Preview {origin,intent,deadline}=>{
                     let native=group_create::decode_preview_result(std::str::from_utf8(body).map_err(|_|unavailable())?)?;
                     native.validate_intent(&intent).map_err(|_|unavailable())?;
-                    Ok(Output::Preview(Box::new(CreationReview {origin,intent,native,deadline})))
+                    Ok(Output::Preview(Box::new(CreationReview {origin,intent,native,read_id:self.id,deadline})))
                 },
                 Input::Create(review)=>{
                     let value:Value=serde_json::from_slice(body)?;
                     let chat_id=value["chat_id"].as_str().ok_or_else(unavailable)?.to_owned();
-                    Ok(Output::Create(Box::new(CreationOutcome::Acknowledged(CreationAck {_wire_id:self.id,origin:review.origin,chat_id,title:review.intent.title,ttl:review.native.auto_delete_seconds.ok_or_else(unavailable)?,deadline:self.deadline,actual,thread:None}))))
+                    Ok(Output::Create(Box::new(CreationOutcome::Acknowledged(CreationAck {_wire_id:self.id,origin:review.origin,chat_id,title:review.intent.title,selected_user:review.intent.user_id,ttl:review.native.auto_delete_seconds.ok_or_else(unavailable)?,deadline:self.deadline,actual,thread:None}))))
                 },
                 Input::Get(ack)=>{
                     let value:Value=serde_json::from_slice(body)?;
@@ -226,7 +244,16 @@ impl Record {
                     if conversation.draft.is_some() || conversation.about.as_ref().is_some_and(|v|!v.is_empty())
                         || conversation.avatar_path.is_some() || conversation.peer_user_id.is_some() || conversation.parent_chat_id.is_some() || conversation.username.is_some()
                         || conversation.is_forum!=Some(false) || conversation.is_self_chat==Some(true) || conversation.member_count!=Some(2)
-                        || conversation.auto_delete_seconds!=Some(ack.ttl as u64) {return Err(unavailable());}
+                        {return Err(unavailable());}
+                    if ack.origin.uses_cached_choices() {
+                        let evidence = conversation.ext.as_ref().and_then(|ext| ext.get("max"))
+                            .and_then(|fields| fields.get("group_create_members"));
+                        if evidence != Some(&serde_json::json!([ack.origin.self_id, ack.selected_user])) {
+                            return Err(unavailable());
+                        }
+                    } else if conversation.auto_delete_seconds != Some(ack.ttl as u64) {
+                        return Err(unavailable());
+                    }
                     conversation.ext=None;
                     Ok(Output::Get(Box::new(NewGroupObservation {_create_wire_id:ack._wire_id,_read_wire_id:self.id,origin:ack.origin,conversation,deadline:self.deadline,actual,cancel:self.cancel.clone(),thread:ack.thread.ok_or_else(unavailable)?})))
                 },
@@ -244,7 +271,7 @@ fn unavailable()->HostError {HostError::code(ErrorCode::Unavailable,"original gr
 
 fn request(input:&Input)->Result<(&CreationOrigin,Instant,Value),HostError> {
     match input {
-        Input::Choices {origin,deadline}=>Ok((origin,*deadline,serde_json::json!({"account_id":origin.account_id()}))),
+        Input::Choices {origin,deadline} if !origin.uses_cached_choices()=>Ok((origin,*deadline,serde_json::json!({"account_id":origin.account_id()}))),
         Input::Preview {origin,intent,deadline}=>{
             intent.validate().map_err(|_|unavailable())?;
             if intent.account_id!=origin.account_id() || !positive(&intent.user_id) || intent.user_id==origin.self_id {return Err(unavailable());}
@@ -252,10 +279,20 @@ fn request(input:&Input)->Result<(&CreationOrigin,Instant,Value),HostError> {
         },
         Input::Create(review)=>{
             if !review.native.can_create {return Err(unavailable());}
-            Ok((&review.origin,review.deadline,serde_json::json!({"account_id":review.origin.account_id(),"title":review.intent.title,"user_ids":[review.intent.user_id],"kind":"group"})))
+            let mut params=serde_json::json!({"account_id":review.origin.account_id(),"title":review.intent.title,"user_ids":[review.intent.user_id],"kind":"group"});
+            if review.origin.uses_cached_choices() {
+                params["x-max-create-review-id"] = serde_json::json!(review.read_id);
+            }
+            Ok((&review.origin,review.deadline,params))
         },
-        Input::Get(ack)=>Ok((&ack.origin,ack.deadline,serde_json::json!({"account_id":ack.origin.account_id(),"chat_id":ack.chat_id}))),
-        Input::Capture {..}=>Err(unavailable()),
+        Input::Get(ack)=>{
+            let mut params=serde_json::json!({"account_id":ack.origin.account_id(),"chat_id":ack.chat_id});
+            if ack.origin.uses_cached_choices() {
+                params["x-max-created-group-member"] = serde_json::json!(ack.selected_user);
+            }
+            Ok((&ack.origin,ack.deadline,params))
+        },
+        Input::Capture {..}|Input::Choices {..}=>Err(unavailable()),
     }
 }
 fn positive(id:&str)->bool {id.parse::<i64>().is_ok_and(|n|n>0 && n.to_string()==id)}
@@ -339,7 +376,7 @@ pub(super) fn observe_initialize(conn:&Conn,raw:&[u8]) {
         let result:Value=serde_json::from_slice(get("result")?).ok()?;
         let api=result.get("api_version")?.as_str()?;
         let caps:ch_protocol::Capabilities=serde_json::from_value(result.get("capabilities")?.clone()).ok()?;
-        group_create::declarations_supported(ch_protocol::API_VERSION,api,&caps,&METHODS).then_some(())
+        profile_supported(&conn.plugin_id,api,&caps).then_some(())
     })().is_some();
     if valid {conn.creation_support_raw.store(true,Ordering::Release);}
 }

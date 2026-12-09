@@ -6,6 +6,7 @@ import sys
 MODE = os.environ.get("CH_TEST_CREATE_MODE", "valid")
 LOG = os.environ["CH_TEST_CREATE_LOG"]
 held = None
+last_preview = None
 
 
 def send(rid, result):
@@ -72,11 +73,24 @@ for line in sys.stdin:
         target.write(json.dumps({"method": method, "id": rid}) + "\n")
     if method == "initialize":
         caps = {name: True for name in ("contacts.list", "chat.get", "group.create", "group.create.preview")}
+        api = "1.8.0" if MODE == "old" else "1.9.0"
+        if MODE.startswith("max_"):
+            del caps["contacts.list"]
+            caps["group.create"] = {"kinds": ["group"], "review_profile": 2}
+            api = "1.18.0"
         if MODE == "truthy":
             caps["group.create.preview"] = {"supported": True}
-        send(rid, {"api_version": "1.8.0" if MODE == "old" else "1.9.0", "capabilities": caps})
+        send(rid, {"api_version": api, "capabilities": caps})
     elif method == "account.start":
         send(rid, {})
+        if MODE.startswith("max_"):
+            print(json.dumps({"jsonrpc": "2.0", "method": "contacts.upsert", "params": {
+                "account_id": "owner", "contacts": [
+                    {"id": "2", "display_name": "Saved Person", "is_contact": True},
+                    {"id": "3", "display_name": "Noncontact", "is_contact": False},
+                    {"id": "4", "display_name": "Bot", "is_contact": True, "is_bot": True},
+                    {"id": "5", "display_name": "Deleted", "is_contact": True, "is_deleted": True},
+                ]}}), flush=True)
         print(json.dumps({"jsonrpc": "2.0", "method": "status", "params": {
             "account_id": "owner", "state": "connected", "me": {"id": "1", "display_name": "Synthetic Self"}}}), flush=True)
     elif method == "contacts.list":
@@ -88,6 +102,7 @@ for line in sys.stdin:
         if MODE == "hold_preview":
             held = (rid, method)
         else:
+            last_preview = rid
             send(rid, {"title": params["title"], "user_id": params["user_id"], "user_label": "Synthetic Person", "kind": "basicGroup", "auto_delete_seconds": 0, "can_create": True})
     elif method == "group.create":
         if MODE in ("refusal", "rejected"):
@@ -102,6 +117,9 @@ for line in sys.stdin:
         elif MODE == "hold" or MODE.startswith("malformed"):
             held = (rid, method)
         else:
+            if MODE.startswith("max_"):
+                assert params == {"account_id": "owner", "title": "Synthetic", "kind": "group",
+                                  "user_ids": ["2"], "x-max-create-review-id": last_preview}
             send(rid, {"chat_id": "-42"})
     elif method == "chats.get":
         action = params.get("fixture_response")
@@ -146,6 +164,10 @@ for line in sys.stdin:
             held = (rid, method)
         else:
             conversation = {"id": "-42", "kind": "group", "title": "Synthetic", "is_forum": False, "member_count": 2, "auto_delete_seconds": 0, "ext": {"unsafe": "discarded"}}
+            if MODE.startswith("max_"):
+                assert params == {"account_id": "owner", "chat_id": "-42", "x-max-created-group-member": "2"}
+                del conversation["auto_delete_seconds"]
+                conversation["ext"] = {"max": {"group_create_members": ["1", "3" if MODE == "max_mismatch" else "2"]}}
             if MODE == "wrong_title":
                 conversation["title"] = "Different"
             elif MODE == "wrong_ttl":

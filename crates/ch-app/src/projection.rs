@@ -117,6 +117,8 @@ pub(crate) fn history(page: Page) -> Value {
             let media=m.media_kind();
             let buttons=inline_buttons(&m);
             let attachment=attachment(&m);
+            let album=crate::album::members(&m);
+            let attachment_count=crate::album::count(&m);
             let poll=poll(&m);
             let reply=m.reply_to.as_ref().filter(|reply|ch_protocol::common::is_valid_id(&reply.message_id)
                 && reply.chat_id.as_deref().is_none_or(ch_protocol::common::is_valid_id))
@@ -128,6 +130,15 @@ pub(crate) fn history(page: Page) -> Value {
                 "senderName":m.sender_name.or(m.sender_title),"text":m.text,"entities":entities,
                 "mediaKind":media,"attachment":attachment,"poll":poll,"reactions":null,"replyTo":reply,"edited":m.edited,"deleted":m.deleted_at.is_some(),"delivery":m.delivery,"isPinned":m.is_pinned.unwrap_or(false)}});
             if !buttons.is_empty() {item["message"]["inlineButtons"]=json!(buttons);}
+            if let Some(members) = album {
+                item["message"]["attachments"] = json!(members.into_iter().map(|member| {
+                    let mut view = attachment_view(&member.media);
+                    view["attachmentId"] = json!(member.id);
+                    view
+                }).collect::<Vec<_>>());
+            } else if let Some(count) = attachment_count {
+                item["message"]["attachmentCount"] = json!(count);
+            }
             item
         }
     }).collect::<Vec<_>>();
@@ -159,8 +170,11 @@ fn attachment(message: &MessageRow) -> Option<Value> {
     {
         return None;
     }
-    let media = message.media.as_ref()?;
-    Some(json!({
+    message.media.as_ref().map(attachment_view)
+}
+
+fn attachment_view(media: &ch_protocol::dto::Media) -> Value {
+    json!({
         "kind": media.kind.as_str(),
         "name": media.filename.as_deref(),
         "mime": media.mime.as_deref(),
@@ -169,7 +183,7 @@ fn attachment(message: &MessageRow) -> Option<Value> {
         "height": media.height.filter(|n| *n <= JS_MAX),
         "durationSeconds": media.duration.filter(|n| *n <= JS_MAX),
         "hasSpoiler": media.has_spoiler,
-    }))
+    })
 }
 
 pub(crate) fn outbox(i: OutboxItem) -> Value {

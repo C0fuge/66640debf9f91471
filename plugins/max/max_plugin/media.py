@@ -12,10 +12,12 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 from contact_hub_sdk import NotFound, NotSupported, PluginError
-from contact_hub_sdk import types as T
+from contact_hub_sdk import types as T, to_wire
 
 MAX_DOWNLOAD_BYTES = 2 * 1024**3
 MAX_IMAGE_BYTES = 16 * 1024**2
+MAX_ALBUM_ITEMS = 10
+ALBUM_FIELDS = {"PHOTO": ("photo_id", "photoId"), "VIDEO": ("video_id", "videoId")}
 CHUNK_BYTES = 256 * 1024
 IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
 AUDIO_TYPES = {"audio/ogg": ".ogg", "audio/opus": ".ogg", "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a"}
@@ -29,8 +31,6 @@ class Source:
 
 
 def selected_attachment(message):
-    # The frozen media DTO and download request address one attachment per
-    # message. Multiple items cannot be selected by the caller in this API.
     if len(message.attaches) != 1:
         return None
     attachment = message.attaches[0]
@@ -39,8 +39,10 @@ def selected_attachment(message):
 
 def project(message) -> T.Media | None:
     att = selected_attachment(message)
-    if att is None:
-        return None
+    return project_attachment(att) if att is not None else None
+
+
+def project_attachment(att) -> T.Media:
     if att.type == "FILE":
         return T.Media(kind="document", filename=att.name, bytes=max(0, att.size))
     if att.type == "AUDIO":
@@ -48,6 +50,49 @@ def project(message) -> T.Media | None:
     kind = "photo" if att.type == "PHOTO" else "video_note" if att.video_type == 1 else "video"
     return T.Media(kind=kind, width=att.width if att.width > 0 else None,
                    height=att.height if att.height > 0 else None)
+
+
+def album_items(message):
+    if not 2 <= len(message.attaches) <= MAX_ALBUM_ITEMS:
+        return []
+    items = []
+    seen = set()
+    for attachment in message.attaches:
+        fields = ALBUM_FIELDS.get(attachment.type)
+        if fields is None or attachment.type == "VIDEO" and attachment.video_type != 0:
+            return []
+        ident = getattr(attachment, fields[0])
+        if type(ident) is not int or not -(2**63) <= ident < 2**63 or ident == 0:
+            return []
+        key = f"{attachment.type.lower()}:{ident}"
+        if key in seen:
+            return []
+        seen.add(key)
+        items.append((key, attachment))
+    return items
+
+
+def project_album(message):
+    return [{"id": key, "media": to_wire(project_attachment(attachment))}
+            for key, attachment in album_items(message)]
+
+
+def raw_album_ids(parts, read_id):
+    if not isinstance(parts, list) or not 2 <= len(parts) <= MAX_ALBUM_ITEMS:
+        raise PluginError("MAX did not return a bounded attachment album")
+    keys = []
+    for part in parts:
+        kind = part.get("_type") if isinstance(part, dict) else None
+        fields = ALBUM_FIELDS.get(kind) if isinstance(kind, str) else None
+        if fields is None or kind == "VIDEO" and (type(part.get("videoType")) is not int or part["videoType"] != 0):
+            raise PluginError("MAX returned an unsupported album item")
+        ident = read_id(part.get(fields[1]))
+        if ident == 0:
+            raise PluginError("MAX returned an invalid album item ID")
+        keys.append(f"{kind.lower()}:{ident}")
+    if len(set(keys)) != len(keys):
+        raise PluginError("MAX returned duplicate album attachments")
+    return keys
 
 
 def https_url(url: str) -> str:
@@ -153,7 +198,8 @@ def cache_file(root: Path, suffix: str):
                 finally:
                     os.close(current)
                 check()
-                os.replace(temporary, final, src_dir_fd=parent, dst_dir_fd=parent)
+                os.link(temporary, final, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+                os.unlink(temporary, dir_fd=parent)
                 os.fsync(parent)
                 return str(directory / final)
 

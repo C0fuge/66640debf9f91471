@@ -352,6 +352,15 @@ pub const METHODS: &[MethodInfo] = &[
         gated_params: &[],
     },
     MethodInfo {
+        name: "history.sample_before",
+        direction: CallDirection::CoreToPlugin,
+        schema: "history.json",
+        capability: Some("history.sample_before"),
+        timeout_seconds: 120,
+        progress: false,
+        gated_params: &[],
+    },
+    MethodInfo {
         name: "history.fill_gap",
         direction: CallDirection::CoreToPlugin,
         schema: "history.json",
@@ -367,7 +376,7 @@ pub const METHODS: &[MethodInfo] = &[
         capability: Some("media.download"),
         timeout_seconds: 600,
         progress: true,
-        gated_params: &[],
+        gated_params: &[GatedParam { param: "attachment_id", capability: "media.attachments", equals: None }],
     },
     MethodInfo {
         name: "media.search",

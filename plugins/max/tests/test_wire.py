@@ -82,6 +82,63 @@ def test_max_reviewed_leave_loses_authority_at_next_account_admission(core_facto
     assert core.call("chats.leave", second) == {"chat_leave": {"version": 1, **second["review"]}}
 
 
+@pytest.mark.parametrize("scenario", ["create-active", "create-changed", "create-ack-mismatch",
+                                      "create-read-mismatch"])
+def test_reviewed_max_creation_requires_original_contact_and_exact_membership(core_factory, tmp_path, scenario):
+    core = core_factory(scenario)
+    core.initialize(api_version="1.18.0")
+    assert core.capabilities["group.create"] == {"kinds": ["group"], "review_profile": 2}
+    assert core.capabilities["group.create.preview"] is True
+    assert "contacts.list" not in core.capabilities
+    core.start()
+    sign_in(core)
+    title = "Reviewed MAX group"
+    params = {**A, "title": title, "kind": "group", "user_ids": ["2"]}
+    assert core.error("group.create", params)["data"]["code"] == "UNAVAILABLE"
+    preview = core.send_request("group.preview_create", {**A, "title": title, "user_id": "2"})
+    assert core.response(preview)["result"] == {"title": title, "user_id": "2", "user_label": "Peer",
+                                               "kind": "basicGroup", "can_create": True, "auto_delete_seconds": 0}
+    final = {**params, "x-max-create-review-id": preview}
+    if scenario == "create-changed":
+        assert core.error("group.create", final)["data"]["code"] == "UNAVAILABLE"
+    elif scenario == "create-ack-mismatch":
+        assert core.error("group.create", final)["data"] == {"code": "NETWORK", "outcome": "unknown",
+                                                            "retry_safe": False}
+    else:
+        assert core.call("group.create", final) == {"chat_id": "-10"}
+        request = {**A, "chat_id": "-10", "x-max-created-group-member": "2"}
+        if scenario == "create-active":
+            result = core.call("chats.get", request)["conversation"]
+            assert result["ext"]["max"]["group_create_members"] == ["1", "2"]
+            assert result["title"] == title and result["kind"] == "group" and result["member_count"] == 2
+        else:
+            assert core.error("chats.get", request)["data"]["code"] != "NETWORK"
+    assert core.error("group.create", final)["data"]["code"] == "UNAVAILABLE"
+    observed = json.loads((tmp_path / "accounts/max/state/identity.json").read_text(encoding="utf-8"))
+    assert observed["create_reads"] == 2
+    assert observed.get("create_writes", 0) == int(scenario != "create-changed")
+    assert observed.get("create_gets", 0) == int(scenario in {"create-active", "create-read-mismatch"})
+
+
+def test_reviewed_max_creation_rejects_duplicate_original_id_and_consumes_review(core_factory, tmp_path):
+    core = core_factory("create-active")
+    core.initialize(api_version="1.18.0")
+    core.start()
+    sign_in(core)
+    title = "Reviewed MAX group"
+    preview = core.send_request("group.preview_create", {**A, "title": title, "user_id": "2"})
+    assert core.response(preview)["result"]["can_create"] is True
+    final = {**A, "kind": "group", "title": title, "user_ids": ["2"], "x-max-create-review-id": preview}
+    envelope = json.dumps({"jsonrpc": "2.0", "id": 1001, "method": "group.create", "params": final})
+    marker = f'"x-max-create-review-id": {preview}'
+    core.send((envelope.replace(marker, f"{marker}, {marker}") + "\n").encode())
+    assert core.response(1001)["error"]["data"]["code"] == "UNAVAILABLE"
+    assert core.error("group.create", final)["data"]["code"] == "UNAVAILABLE"
+    observed = json.loads((tmp_path / "accounts/max/state/identity.json").read_text(encoding="utf-8"))
+    assert observed["create_reads"] == 1
+    assert "create_writes" not in observed
+
+
 @pytest.mark.parametrize("scenario", ["join-active", "join-pending", "join-changed", "join-foreign"])
 def test_max_reviewed_join_preserves_native_target_and_approval_status(core_factory, tmp_path, scenario):
     core = core_factory(scenario)

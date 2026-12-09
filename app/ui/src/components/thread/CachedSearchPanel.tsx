@@ -5,8 +5,8 @@ import { cachedDateCutoff, cachedSearch, snippetParts, watchCachedSearch } from 
 import { messageDate } from "./history";
 import { threadId } from "./shared";
 
-export function CachedSearchPanel({ client, thread, visible, historyBusy, beginNavigation, opened, clearHighlight, close }: {
-  client: CoreClient; thread: ThreadKey; visible: boolean; historyBusy: boolean;
+export function CachedSearchPanel({ client, thread, visible, historyBusy, serverHistory, beginNavigation, opened, clearHighlight, close }: {
+  client: CoreClient; thread: ThreadKey; visible: boolean; historyBusy: boolean; serverHistory?: boolean;
   beginNavigation: () => () => boolean;
   opened: (page: HistoryPage) => void; clearHighlight: () => void; close: () => void;
 }) {
@@ -24,11 +24,16 @@ export function CachedSearchPanel({ client, thread, visible, historyBusy, beginN
     return () => { controller.dispose(); if (watch.current?.controller === controller) watch.current = null; };
   }, [session, visible]);
   useLayoutEffect(() => { if (!visible) { session.invalidate(""); render(value => value + 1); } }, [visible, session]);
+  useLayoutEffect(() => {
+    if (!serverHistory) { session.invalidateSample(); render(value => value + 1); }
+  }, [serverHistory, session]);
   // Remain mounted while hidden: closing/reopening cannot admit another request
   // before a superseded actual call has settled.
   if (!visible) return null;
   const disabled = historyBusy || state.busy || !watching?.watching;
   const cutoff = cachedDateCutoff(date);
+  const before = cutoff ? Date.parse(cutoff.query.slice("before:".length)) - cutoff.utcOffsetMinutes * 60_000 : 0;
+  const beforeAt = before > 0 ? new Date(before).toISOString() : null;
   const searchText = state.dateFiltered ? "" : state.query;
   const oversized = new TextEncoder().encode(searchText).length > 4096;
   async function open(hit: SearchHit) {
@@ -60,13 +65,29 @@ export function CachedSearchPanel({ client, thread, visible, historyBusy, beginN
       void current?.read(true);
     }}>
       <label htmlFor={dateId}>{t("Messages through date")}</label>
-      <input id={dateId} type="date" lang={locale} min="1970-01-01" max="9999-12-30" value={date} onChange={event => setDate(event.target.value)} />
+      <input id={dateId} type="date" lang={locale} min="1970-01-01" max="9999-12-30" value={date} onChange={event => { session.invalidateSample(); setDate(event.target.value); }} />
       <button type="submit" disabled={disabled || !cutoff}>{t("Find by date")}</button>
+      {serverHistory && <button type="button" disabled={disabled || beforeAt === null} onClick={() => {
+        if (!disabled && beforeAt) void current?.sampleBefore(beforeAt);
+      }}>{t("Check server history")}</button>}
     </form>
+    {serverHistory && (state.sample || state.sampleNotice) && <section className="cached-search-sample" aria-label={t("Messages returned by MAX")}>
+      <h4>{t("Messages returned by MAX")}</h4>
+      <p className="thread-secondary">{t("The server may return only part of the history.")}</p>
+      {state.sampleNotice && <p role="status">{renderNotice(state.sampleNotice)}</p>}
+      {state.sample?.items.length === 0 && <p>{t("No messages in this server sample.")}</p>}
+      <ul className="cached-search-results">{state.sample?.items.map(item => <li key={item.messageId}>
+        <div className="cached-search-sample-item">
+          {item.senderName && <b dir="auto">{item.senderName}</b>}
+          <span dir="auto">{item.text || t(item.hasAttachment ? "Attachment" : "Message without text")}</span>
+          <span className="thread-secondary">{messageDate(item.sentAt, locale)?.day ?? t("Unknown date")}</span>
+        </div>
+      </li>)}</ul>
+    </section>}
     {!watching?.watching && !watching?.failed && <p role="status">{t("Watching account changes…")}</p>}
     {watching?.failed && <p role="status">{t("Could not watch account changes. Close and reopen search.")}</p>}
     {oversized && <p role="status">{t("Use a shorter search query.")}</p>}
-    {state.busy && <p role="status">{t("Reading saved messages…")}</p>}
+    {state.busy && <p role="status">{t(state.sampling ? "Checking server history…" : "Reading saved messages…")}</p>}
     {state.notice && !watching?.failed && <p role="status">{renderNotice(state.notice)} {t("Search again before opening or loading more results.")}</p>}
     {state.invalidFilters.length > 0 && <p role="status">{t("Ignored filters:")} <span dir="auto">{state.invalidFilters.join(", ")}</span></p>}
     {state.loaded && !state.stale && !state.busy && state.items.length === 0 && <p>{t("No matching saved messages.")}</p>}

@@ -36,6 +36,9 @@ pub struct SendAlbumParams {
     /// Default: 10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<u64>,
+    /// `single_message` sends all attachments in one native message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<String>,
 }
 
 /// edit / delete: how long after sending the action is still allowed. null = no limit.
@@ -145,8 +148,10 @@ str_enum! {
         Translate = "translate",
         Transcribe = "transcribe",
         HistoryJumpToDate = "history.jump_to_date",
+        HistorySampleBefore = "history.sample_before",
         HistoryFillGap = "history.fill_gap",
         MediaDownload = "media.download",
+        MediaAttachments = "media.attachments",
         MediaSearch = "media.search",
         Avatars = "avatars",
         ReactionsSet = "reactions.set",

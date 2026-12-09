@@ -345,14 +345,14 @@ fn max_preview_and_terminal_request_require_their_own_dialect() {
 }
 #[test]
 fn api110_arithmetic_and_literal_bool_without_changing_old_flags() {
-    assert_eq!(API_VERSION, "1.17.0");
-    assert_eq!(METHODS.len(), 133);
+    assert_eq!(API_VERSION, "1.18.0");
+    assert_eq!(METHODS.len(), 134);
     assert_eq!(
         METHODS
             .iter()
             .filter(|m| m.direction == CallDirection::CoreToPlugin)
             .count(),
-        130
+        131
     );
     let row = method("group.preview_join_by_link").unwrap();
     assert_eq!(

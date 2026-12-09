@@ -1,4 +1,4 @@
-# Contact Hub plugin API, version 1.17.0
+# Contact Hub plugin API, version 1.18.0
 
 This is the public contract between the Contact Hub core (the "host") and a
 messenger plugin. It is self-contained: with this document and the JSON Schemas in
@@ -315,7 +315,7 @@ this same mechanism, with no private shortcuts.
 | `id` | string, `^[a-z][a-z0-9_]{1,31}$` | yes | The platform id. Appears in `account_id`s, log names and `ext` namespaces. Immutable once published. |
 | `name` | string | yes | Human name of the platform ("Discord"). |
 | `version` | semver string | yes | The plugin's own version. |
-| `api_version` | semver string | yes | The API this plugin implements (this document: `1.17.0`). Compared by major version (§18). |
+| `api_version` | semver string | yes | The API this plugin implements (this document: `1.18.0`). Compared by major version (§18). |
 | `entry` | array of strings, ≥1 | yes | argv to spawn. `entry[0]` that starts with `./` is resolved against the plugin directory; otherwise it is looked up on `PATH`. The working directory is the plugin directory. |
 | `icon` | string | no | Path, relative to the plugin directory, of an SVG or PNG. |
 | `brand_color` | `#RRGGBB` | yes | Used for the platform badge. |
@@ -1262,6 +1262,12 @@ on; call again later). errors: `FORBIDDEN` (needs a paid tier).
 page containing or nearest to `at`), `older_cursor?`, `newer_cursor?` (for
 `messages.fetch_recent` and `history.fill_gap` respectively).
 
+**`history.sample_before`** (`history.sample_before`, since 1.18) takes
+`account_id`, `chat_id`, an exclusive `before_at` timestamp and a limit of 1–100.
+The reply contains only `messages`. The client can show these rows separately
+from saved history. A sample may be incomplete, and carries no cursor, gap,
+navigation or action authority.
+
 **`history.fill_gap`** (`history.fill_gap`) — messages *newer* than a known point.
 params: `account_id`, `chat_id`, `topic_id?`, `after_message_id: id`,
 `before_message_id?: id`, `limit`, `cursor?` (the `next_cursor` of the previous
@@ -1281,6 +1287,15 @@ minor version may add platform search for history the core has not fetched.
 `message_id`, `what: full | thumb`, `priority?: integer`. result: `path: string`,
 `mime?`, `bytes?`. Progress via `transfer.progress`; cancellable (§11.0). errors:
 `NOT_FOUND` (media gone), `FLOOD_WAIT`.
+
+With API 1.18 and `media.attachments`, a MAX album has an ordered
+`ext.max.attachments` list of two to ten `{id, media}` entries. The selector
+combines the media kind and canonical native ID. The entry carries media
+metadata only. The caller passes `attachment_id` with the original account,
+chat and message IDs. The plugin checks membership on a fresh native read and
+echoes that selector in the result. Single-attachment calls omit the selector
+on both sides. The plugin uses `ext.max.attachment_count` when only the count
+of a multi-attachment message is supported.
 
 **`media.search`** (`media.search`) — params: `account_id`, `chat_id`, `topic_id?`,
 `kind: photo | video | music | voice | document | link | gif | round`, `query?:
@@ -1686,6 +1701,20 @@ consumer requirement. Frozen open group.create params/result and optional null
 semantics remain unchanged in schemas and generic SDKs. Rust RawMembers/member_span
 and Python group_create.raw_members permit future opt-in raw
 presence/duplicate inspection before optional decoding. They create no authority.
+
+**MAX reviewed creation (API 1.18).** MAX advertises `group.create` with
+`{kinds:["group"],review_profile:2}` and `group.create.preview` with literal
+`true`. Core presents a bounded choice of saved contacts for the selected
+account. The plugin checks the selected contact through a fresh account-scoped
+read. Its preview uses the existing result shape with `auto_delete_seconds:0`
+as a fixed value for this profile. The MAX review UI omits the auto-delete row.
+
+The final adds `x-max-create-review-id` to the closed ordinary creation params.
+MAX consumes the original preview once, verifies the same contact again and
+sends one creation request. The targeted `chats.get` with
+`x-max-created-group-member` then checks the exact two members on a fresh chat
+read before Core saves the group. Ambiguous results remain unknown and are
+never retried automatically.
 
 **`group.join_by_link`** (`group.join_by_link`) — params: `account_id`, `link:
 string`. result: `chat_id?: id`, `pending: bool` (a join request was filed
@@ -2363,6 +2392,7 @@ conformance suite calls each one.
 | `translate` | `messages.translate` | |
 | `transcribe` | `messages.transcribe` | |
 | `history.jump_to_date` | `history.around` | |
+| `history.sample_before` | `history.sample_before` | Bounded timestamp preview |
 | `history.fill_gap` | `history.fill_gap` | |
 | `media.download` | `media.download` | |
 | `media.search` | `media.search` | `{kinds: [photo, video, music, voice, document, link]}` |
@@ -2589,7 +2619,7 @@ the same visibility warning.
 
 ## 18. Versioning and stability
 
-- `api_version` is **semver**. This document is `1.17.0`. The core and the plugin
+- `api_version` is **semver**. This document is `1.18.0`. The core and the plugin
   each state theirs in `initialize`; they are compatible when the **major** versions
   are equal. (The amendments listed under "Changes since the first draft" were made
   before anything shipped and did not bump the version.)

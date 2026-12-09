@@ -65,7 +65,7 @@ impl StagePublisher {
         if proof.manifest()!=&manifest {return Err(Error::StageChanged);}
         let identity=PublicationIdentity::capture(&owner,&proof.dir,proof.manifest())?;
         let coverage=writer.with_transaction(|scope|->Result<_> {
-            super::publisher::check_unadmitted(scope.transaction(),&self.issuer,&owner.observation(),&self.jobs.stopped(),&identity)?;
+            super::publisher::check_unadmitted(scope.transaction(),&self.issuer,&owner.observation(),&self.jobs.stopped(),&identity,true)?;
             ch_db::managed_reference_coverage(scope.transaction()).map_err(|_|Error::Storage)
         }).map_err(proof_error)??;
         let coverage=if !coverage.complete || coverage.dirty {writer.backfill_step().map_err(proof_error)?.coverage} else {coverage};

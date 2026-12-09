@@ -863,6 +863,7 @@ impl HostHandle {
             sticker:None,
             #[cfg(target_os="linux")]
             ordinary,
+            #[cfg(target_os="linux")] album: None,
             #[cfg(target_os = "linux")]
             input,
             method: method.to_owned(),
@@ -889,10 +890,29 @@ impl HostHandle {
             #[cfg(target_os="linux")] sign_out_work,
             #[cfg(target_os="linux")]
             ordinary:None,
+            #[cfg(target_os="linux")] album:None,
             #[cfg(target_os="linux")] input:None,
             request_id:None,method:"stickers.send".into(),params,cancel:Some(cancel),reply,
         }).await.map_err(|_|HostError::ShuttingDown)?;
         receive.await.map_err(|_|HostError::ShuttingDown)?
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn call_album_once(&self, album: Arc<crate::album_sends::Frame>,
+        send: Arc<crate::clear_history::SendLease>) -> Result<Value, HostError> {
+        let plugin = album.producer().plugin();
+        let account = album.producer().account();
+        let sign_out_work = self.0.registry.sign_out_lanes.admit(plugin, account)?;
+        let cmd = self.0.registry.lock().get(plugin).and_then(|entry| entry.cmd.clone())
+            .ok_or(HostError::ShuttingDown)?;
+        let params = serde_json::to_value(album.params())?;
+        let (reply, receive) = oneshot::channel();
+        cmd.send(Command::Call {
+            sign_out_work: Some(sign_out_work), ordinary: Some(send), album: Some(album),
+            sticker: None, input: None, request_id: None, method: "messages.send_album".into(),
+            params, cancel: None, reply,
+        }).await.map_err(|_| HostError::ShuttingDown)?;
+        receive.await.map_err(|_| HostError::ShuttingDown)?
     }
 
     /// Typed [`call_raw`](Self::call_raw): params from `ch_protocol::methods`, result decoded.

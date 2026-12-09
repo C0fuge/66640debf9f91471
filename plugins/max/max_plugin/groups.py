@@ -24,6 +24,31 @@ def safe_text(value, *, blank=True):
     return isinstance(value, str) and (blank or bool(value.strip())) and len(value.encode()) <= 32768 and not UNSAFE_TEXT.search(value)
 
 
+@dataclass(frozen=True)
+class CreateContact:
+    user_id: int
+    label: str
+    revision: int
+    flags: int
+    deleted: bool | None
+
+
+def creation_contact(row, user_id):
+    observed = profiles.as_contact(row, user_id)
+    if (observed.is_contact is not True or observed.is_bot is not False or observed.is_deleted is True
+            or not safe_text(observed.display_name, blank=False) or observed.display_name == str(user_id)):
+        return None
+    return CreateContact(user_id, observed.display_name, row["updateTime"], row["flags"], observed.is_deleted)
+
+
+def creation_members(row, me, user_id):
+    chat_id, chat = chat_fields(row)
+    count = row.get("participantsCount", 2)
+    return (chat_id < 0 and chat.type == "CHAT" and chat.owner == me and chat.status in ACTIVE
+            and me != user_id and set(chat.participants) == {me, user_id}
+            and type(count) is int and count == 2)
+
+
 def chat_fields(row):
     from .adapter import response_id
     from pymax.types.domain.chat import Chat

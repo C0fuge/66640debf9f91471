@@ -160,7 +160,7 @@ impl StagePublisher {
         let observed=proof.owner.observation();let issuer=self.issuer.clone();let stopped=self.jobs.stopped();
         self.proofs.with_transaction(move|scope|->Result<()> {
             let tx=scope.transaction();
-            check_unadmitted(tx,&issuer,&observed,&stopped,&identity)?;
+            check_unadmitted(tx,&issuer,&observed,&stopped,&identity,false)?;
             // Include pre-admission NULL-source slots and every consumer/column
             // extracted by the existing general ledger. Even a stale or dirty
             // hit is a negative veto, never a positive alias/read/cleanup grant.
@@ -176,7 +176,7 @@ impl StagePublisher {
         self.protection.check(binding)?;
         let observed=binding.observation();let issuer=self.issuer.clone();let stopped=self.jobs.stopped();
         let result=tokio::runtime::Handle::current().block_on(self.proofs.with_transaction(move|scope|
-            check_unadmitted(scope.transaction(),&issuer,&observed,&stopped,&identity)));
+            check_unadmitted(scope.transaction(),&issuer,&observed,&stopped,&identity,false)));
         match result {Ok(result)=>result,Err(_)=>Err(Error::Unknown)}?;
         Ok(())
     }
@@ -225,10 +225,10 @@ impl StagePublisher {
 
 pub(super) fn check_unadmitted(tx:&rusqlite::Connection,issuer:&HostStorageView,
     observed:&crate::runtime::AccountStorageObservation,stopped:&tokio_util::sync::CancellationToken,
-    identity:&super::PublicationIdentity)->Result<()> {
+    identity:&super::PublicationIdentity, settled_album_disposal:bool)->Result<()> {
     issuer.check_in(tx,observed).map_err(|_|Error::TargetChanged)?;
     if stopped.is_cancelled() {return Err(Error::Cancelled);}
-    identity.require_unlinked_in(tx)?;
+    identity.require_unused_in(tx,settled_album_disposal)?;
     let m=identity.manifest();
     let referenced:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM managed_source
         WHERE stage_id=?1 OR client_id=?2 OR path=?3)

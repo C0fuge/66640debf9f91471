@@ -317,6 +317,15 @@ pub(crate) struct Verified {
     handles: Verification,
     stage: Stage,
 }
+impl Verified {
+    pub(crate) fn into_core(self) -> Result<ch_core::managed_stage::VerifiedStageBinding> {
+        match self.handles {
+            Verification::Core(proof) => Ok(*proof),
+            #[cfg(test)]
+            Verification::Local { .. } => Err(Error::Integrity),
+        }
+    }
+}
 enum Verification {
     #[cfg(test)]
     Local { held: File, _lease: File },

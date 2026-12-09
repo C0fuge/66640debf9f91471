@@ -36,8 +36,10 @@
         "translate",
         "transcribe",
         "history.jump_to_date",
+        "history.sample_before",
         "history.fill_gap",
         "media.download",
+        "media.attachments",
         "media.search",
         "avatars",
         "reactions.set",
@@ -164,7 +166,10 @@
     },
     "SendAlbumParams": {
       "type": "object",
-      "properties": { "max": { "type": "integer", "minimum": 2, "default": 10 } },
+      "properties": {
+        "max": { "type": "integer", "minimum": 2, "default": 10 },
+        "layout": { "type": "string" }
+      },
       "additionalProperties": true
     },
     "WindowParams": {

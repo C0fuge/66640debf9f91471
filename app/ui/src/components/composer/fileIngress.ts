@@ -3,7 +3,7 @@ import type { CoreClient, FileStage, FileStagePage, Inventory, OutboxItem, Threa
 import { isObject } from "../../core/adapters/client";
 import { failureCode, threadId } from "../thread/shared";
 
-const states = new Set(["choosing", "copying", "ready", "verifying", "enqueuing", "enqueued", "admissionUnknown", "cancelling", "cancelled", "failed"]);
+const states = new Set(["choosing", "copying", "ready", "verifying", "enqueuing", "enqueued", "admissionUnknown", "cancelling", "cancelled", "failed", "albumSending", "albumSent", "albumUnknown"]);
 const reasons = new Set(["unavailable", "chooserUncertain", "unsafeSource", "sourceChanged", "stageChanged", "tooLarge", "capacity", "targetChanged", "interrupted", "storage", "admissionUnknown", "integrity"]);
 const hex = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{32}$/.test(v);
 const key = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v);
@@ -22,7 +22,7 @@ function ledger(client: CoreClient) {
   return l;
 }
 const actionKey = (s: Pick<FileStage, "sessionId" | "thread" | "stageId">) => JSON.stringify([s.sessionId, threadId(s.thread), s.stageId]);
-export const fileInProgress = (s: FileStage) => ["choosing", "copying", "verifying", "enqueuing", "cancelling"].includes(s.state);
+export const fileInProgress = (s: FileStage) => ["choosing", "copying", "verifying", "enqueuing", "cancelling", "albumSending"].includes(s.state);
 
 export function isFileStage(v: unknown): v is FileStage {
   if (!isObject(v) || !isObject(v.thread) || !hex(v.stageId) || !hex(v.sessionId)
@@ -35,7 +35,7 @@ export function isFileStage(v: unknown): v is FileStage {
     || v.bytes !== null && v.copiedBytes !== null && BigInt(v.copiedBytes as string) > BigInt(v.bytes as string)
     || !(v.format === null || typeof v.format === "string" && ["jpeg", "png", "mp4", "other"].includes(v.format))
     || !(v.outboxId === null || hex(v.outboxId)) || ![null, "present", "missing", "unchecked"].includes(v.outboxRow as string | null)) return false;
-  if (["ready", "verifying", "enqueuing", "enqueued", "admissionUnknown"].includes(String(v.state))
+  if (["ready", "verifying", "enqueuing", "enqueued", "admissionUnknown", "albumSending", "albumSent", "albumUnknown"].includes(String(v.state))
     && (v.name === null || v.bytes === null || v.format === null)) return false;
   if (["enqueued", "admissionUnknown"].includes(String(v.state)) && (v.outboxId === null || v.outboxRow === null)) return false;
   return v.error === null || isObject(v.error) && failureCode(v.error) !== undefined && typeof v.error.reason === "string" && reasons.has(v.error.reason) && typeof v.error.outcomeUnknown === "boolean";
@@ -115,10 +115,20 @@ export function fileAccess(inventory: Inventory | null, thread: ThreadKey) {
   else if (isObject(cap) && typeof cap.max_bytes === "number" && Number.isInteger(cap.max_bytes) && cap.max_bytes > 0
     && BigInt(cap.max_bytes) <= 18446744073709551615n) maxBytes = Math.min(cap.max_bytes, 2147483648);
   const enabled = (k: string) => p?.capabilities?.[k] === true || isObject(p?.capabilities?.[k]);
-  return { canSend: !!a?.enabled && a.phase === "running" && p?.phase === "running" && maxBytes !== null,
+  const album = p?.capabilities?.["send.album"];
+  const albumMax = a?.pluginId === "max" && p?.phase === "running" && p.negotiatedApi?.major === 1
+    && p.negotiatedApi.minor >= 18 && thread.topicId === null && isObject(album) && Object.keys(album).length === 2
+    && album.layout === "single_message" && typeof album.max === "number" && Number.isInteger(album.max)
+    && album.max >= 2 && album.max <= 10 ? album.max : null;
+  return { albumMax, canSend: !!a?.enabled && a.phase === "running" && p?.phase === "running" && maxBytes !== null,
     canChoose: inventory?.composerAccess?.chooseFile === true, maxBytes, asFile: enabled("send.as_file"), spoiler: enabled("send.spoiler") };
 }
+export function isAlbumStage(stage: FileStage) {
+  return stage.format === "mp4" || (stage.format === "jpeg" || stage.format === "png")
+    && stage.bytes !== null && BigInt(stage.bytes) <= 16n * 1024n * 1024n;
+}
 export function stageNotice(s: FileStage) {
+  if (s.state === "albumUnknown") return "Could not confirm album delivery. Check the conversation before sending again.";
   if (s.state === "failed" && s.error?.reason === "storage" && s.error.outcomeUnknown)
     return "File storage changes could not be confirmed. This copy remains counted. Reload file status; another selection is unavailable.";
   if (s.state === "admissionUnknown") return "Could not confirm whether this file was added to the outbox. Check its status; sending again could duplicate it.";

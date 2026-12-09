@@ -94,21 +94,21 @@ impl StagePublisher {
         }
         self.protection.check(&owner)?;
         let pinned=Pinned::open(owner,identity)?;
-        self.alias_walk_pinned(&writer,pinned)
+        self.alias_walk_pinned(&writer,pinned,false)
     }
     pub(in crate::managed_stage) fn check_aliases_excluded(&self,writer:&crate::runtime::ExclusiveProof<'_>,
         owner:AccountStorageBinding,identity:PublicationIdentity,excluded:&Arc<stage::readers::StageExclusion>)->Result<()> {
         let readers=owner.stage_mutations()?.catalog.read_excluded(excluded)?;
-        self.alias_walk_pinned(writer,Pinned::open_counted(owner,identity,readers)?)
+        self.alias_walk_pinned(writer,Pinned::open_counted(owner,identity,readers)?,true)
     }
-    fn alias_walk_pinned(&self,writer:&crate::runtime::ExclusiveProof<'_>,pinned:Pinned)->Result<()> {
+    fn alias_walk_pinned(&self,writer:&crate::runtime::ExclusiveProof<'_>,pinned:Pinned,settled_album_disposal:bool)->Result<()> {
         self.alias_at("pinned");
         let mut revision=None;let mut cursor=None;
         loop {
             if self.jobs.stopped().is_cancelled() {return Err(Error::Cancelled);}
             if !self.issuer.current(&pinned.owner.observation()) {return Err(Error::TargetChanged);}
             pinned.check()?;
-            let page=self.alias_page(writer,&pinned,revision,cursor.take())?;
+            let page=self.alias_page(writer,&pinned,revision,cursor.take(),settled_album_disposal)?;
             revision=Some(page.revision);
             if page.entries.is_empty() {break;}
             self.alias_at("page");
@@ -135,12 +135,12 @@ impl StagePublisher {
         Ok(())
     }
     fn alias_page(&self,writer:&crate::runtime::ExclusiveProof<'_>,pinned:&Pinned,
-        revision:Option<i64>,cursor:Option<Cursor>)->Result<Page> {
+        revision:Option<i64>,cursor:Option<Cursor>,settled_album_disposal:bool)->Result<Page> {
         let observed=pinned.owner.observation();let identity=pinned.expected.clone();
         let issuer=self.issuer.clone();let stopped=self.jobs.stopped();
         writer.with_transaction(move|scope|->Result<Page> {
             let tx=scope.transaction();
-            check_unadmitted(tx,&issuer,&observed,&stopped,&identity)?;
+            check_unadmitted(tx,&issuer,&observed,&stopped,&identity,settled_album_disposal)?;
             check_indexed_veto(tx,&identity)?;
             let current:i64=tx.query_row("SELECT revision FROM managed_ref_clock WHERE singleton=1",[],|r|r.get(0))
                 .map_err(|_|Error::Storage)?;

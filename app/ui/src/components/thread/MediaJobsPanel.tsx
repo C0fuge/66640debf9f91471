@@ -3,29 +3,33 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { AccountSummary, CoreClient, MediaAccess, MediaJob, MediaJobPage, Message, PluginSummary, ThreadKey } from "../../core";
 import { attachmentBytes } from "./AttachmentSummary";
 import { outcomeUnknown } from "./actions";
+import { albumAttachments, selectAlbumAttachment } from "./albumAttachments";
 import { acknowledgeOldMediaIntent, cancelMediaReceipt, isMediaJobPage, learnMediaPage, mediaCancelNeedsRead, mediaJobError,
-  mediaPermissions, observedMediaScopes, pendingMediaIntents, startMediaIntent, terminalMediaStates, type MediaIntent } from "./mediaJobs";
+  mediaPermissions, observedMediaScopes, pendingMediaIntents, sameMediaTarget, startMediaIntent, terminalMediaStates, type MediaIntent } from "./mediaJobs";
 import { failureText, threadId } from "./shared";
 import { useAccountReads } from "./useAccountReads";
 
-export interface MediaSelection { thread: ThreadKey; message: Message | null }
+export interface MediaSelection { thread: ThreadKey; message: Message | null; attachmentId?: string }
 interface Props {
   selection: MediaSelection; client: CoreClient; plugin?: PluginSummary | null; account?: AccountSummary | null;
   mediaAccess?: MediaAccess; changed: boolean; close: () => void;
 }
 
-export function AttachmentActions({ thread, message, client, plugin, mediaAccess, disabled, select }: {
-  thread: ThreadKey; message: Message; client: CoreClient; plugin?: PluginSummary | null; mediaAccess?: MediaAccess;
+export function AttachmentActions({ thread, message, attachmentId, client, plugin, mediaAccess, disabled, select }: {
+  thread: ThreadKey; message: Message; attachmentId?: string; client: CoreClient; plugin?: PluginSummary | null; mediaAccess?: MediaAccess;
   disabled: boolean; select: (selection: MediaSelection) => void;
 }) {
   const { t } = useLocale();
   const exact = { ...thread, topicId: message.topicId };
   const cap = plugin?.capabilities?.["media.download"];
+  const downloadable = (cap === true || typeof cap === "object" && cap !== null)
+    && (attachmentId === undefined || plugin?.capabilities?.["media.attachments"] === true);
+  const attachment = attachmentId === undefined ? message.attachment || message.mediaKind : selectAlbumAttachment(message, attachmentId);
   if (typeof client.listMediaJobs !== "function" || message.deleted || message.messageId.startsWith("local:")
-    || ["sending", "failed"].includes(message.delivery ?? "") || !(message.attachment || message.mediaKind)
-    || !(cap === true || typeof cap === "object" && cap !== null || mediaAccess?.saveCopy || pendingMediaIntents(client, exact, message.messageId).length)) return null;
+    || ["sending", "failed"].includes(message.delivery ?? "") || !attachment
+    || !(downloadable || mediaAccess?.saveCopy || pendingMediaIntents(client, exact, message.messageId, attachmentId).length)) return null;
   return <button type="button" className="thread-attachment-action" disabled={disabled}
-    onClick={() => select({ thread: exact, message })}>{t("Attachment actions")}</button>;
+    onClick={() => select({ thread: exact, message, attachmentId })}>{t("Attachment actions")}</button>;
 }
 
 export function MediaJobsPanel(props: Props) {
@@ -35,8 +39,8 @@ export function MediaJobsPanel(props: Props) {
     scopes={observedMediaScopes(props.client, props.selection.thread)} chooseScope={setScope} />;
 }
 
-function JobRow({ job, client, disabled, cancel, check }: {
-  job: MediaJob; client: CoreClient; disabled: boolean; cancel: () => void; check: () => void;
+function JobRow({ job, client, disabled, showMember, cancel, check }: {
+  job: MediaJob; client: CoreClient; disabled: boolean; showMember: boolean; cancel: () => void; check: () => void;
 }) {
   const { t, renderNotice, locale } = useLocale();
   const done = attachmentBytes(job.doneBytes, locale), total = attachmentBytes(job.totalBytes, locale);
@@ -47,7 +51,8 @@ function JobRow({ job, client, disabled, cancel, check }: {
     succeeded: job.kind === "download" ? "Download completed" : "Saved a new copy", failed: "Failed", cancelled: "Cancelled", unknown: "Outcome unknown" };
   const error = mediaJobError(job);
   return <li className="media-job" data-job-id={job.id}>
-    <strong>{job.kind === "download" ? t("Download") : t("Save copy")} · {t("Message")} <span dir="auto">{job.messageId}</span></strong>
+    <strong>{job.kind === "download" ? t("Download") : t("Save copy")} · {t("Message")} <span dir="auto">{job.messageId}</span>
+      {showMember && job.attachmentId && <> · <span dir="auto">{t("Attachment {number}", { number: job.attachmentId })}</span></>}</strong>
     <span role="status">{renderNotice(labels[job.state])}</span>
     {(done !== null || total !== null) && <span>{done ?? t("Progress unknown")}{total !== null && ` / ${total}`}</span>}
     {!terminalMediaStates.has(job.state) && <progress max={1000} value={progress} aria-label={job.kind === "download" ? t("Download progress") : t("Save copy progress")} />}
@@ -64,7 +69,10 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
   scopes: ThreadKey[]; chooseScope: (scope: ThreadKey) => void;
 }) {
   const { t, renderNotice } = useLocale();
-  const { thread, message } = selection;
+  const { thread, message, attachmentId } = selection;
+  const albumNumber = message && attachmentId !== undefined
+    ? albumAttachments(message).findIndex(item => item.attachmentId === attachmentId) + 1 : 0;
+  const selectedTarget = message ? { thread, messageId: message.messageId, attachmentId } : null;
   const dialog = useRef<HTMLDialogElement>(null), heading = useId();
   const cursor = useRef<string | null>(null);
   const focus = useRef<MediaJob | null>(null);
@@ -72,13 +80,17 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
   const [focused, setFocused] = useState<MediaJob | null>(null);
   const [notice, setNotice] = useState("");
 
-  async function lookup(requestKey: string, active: () => boolean) {
+  async function lookup(expected: MediaJob | MediaIntent, active: () => boolean) {
+    const { requestKey } = expected;
     const next = await client.listMediaJobs({ thread, cursor: null, requestKey });
     if (!active()) return null;
     if (!isMediaJobPage(next, thread, requestKey)) throw { code: "unavailable" };
+    const job = next.jobs[0];
+    if (job && (job.sessionId !== expected.sessionId || job.kind !== expected.kind
+      || !sameMediaTarget(job, expected) || "id" in expected && job.id !== expected.id)) throw { code: "unavailable" };
     learnMediaPage(client, thread, next);
     setPage(current => current?.sessionId === next.sessionId ? { ...current, remainingRequestKeys: next.remainingRequestKeys } : { ...next, jobs: [], nextCursor: null });
-    if (next.jobs[0]) { focus.current = next.jobs[0]; setFocused(next.jobs[0]); }
+    if (job) { focus.current = job; setFocused(job); }
     else if (focus.current?.requestKey === requestKey) { focus.current = null; setFocused(null); }
     return next;
   }
@@ -91,41 +103,43 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
     setPage(next);
     const current = focus.current;
     if (current) {
-      const job = next.jobs.find(job => job.id === current.id);
+      const job = next.jobs.find(job => job.id === current.id && job.sessionId === current.sessionId
+        && job.kind === current.kind && job.requestKey === current.requestKey && sameMediaTarget(job, current));
       if (job) { focus.current = job; setFocused(job); }
-      else if (current.sessionId === next.sessionId) await lookup(current.requestKey, active);
+      else if (current.sessionId === next.sessionId) await lookup(current, active);
       else { focus.current = null; setFocused(null); }
     }
   }
   const reads = useAccountReads(client, thread.accountId, read);
   useLayoutEffect(() => { const element = dialog.current!; element.showModal(); return () => element.close(); }, []);
-  const pending = pendingMediaIntents(client, thread, message?.messageId);
-  const jobs = [...(focused && !page?.jobs.some(job => job.id === focused.id) ? [focused] : []), ...(page?.jobs ?? [])];
-  const permissions = message ? mediaPermissions(client, plugin, account, mediaAccess, message) : { download: false, save: false };
+  const pending = pendingMediaIntents(client, thread, message?.messageId, attachmentId);
+  const scopedJobs = attachmentId === undefined ? page?.jobs ?? [] : page?.jobs.filter(job => selectedTarget && sameMediaTarget(job, selectedTarget)) ?? [];
+  const jobs = [...(focused && !scopedJobs.some(job => job.id === focused.id) ? [focused] : []), ...scopedJobs];
+  const permissions = message ? mediaPermissions(client, plugin, account, mediaAccess, message, attachmentId) : { download: false, save: false };
   const blocked = reads.busy || !reads.subscribed || !!reads.error;
   const unresolved = message && pending.length > 0;
-  const activeTarget = message && jobs.some(job => job.messageId === message.messageId && !terminalMediaStates.has(job.state));
+  const activeTarget = selectedTarget && jobs.some(job => sameMediaTarget(job, selectedTarget) && !terminalMediaStates.has(job.state));
   const startsBlocked = blocked || !page || page.remainingRequestKeys === 0 || !!unresolved || !!activeTarget || changed;
 
   function start(kind: "download" | "save") {
     if (!message || !page || startsBlocked) return;
     reads.run(async active => {
       try {
-        const job = await startMediaIntent(client, thread, message.messageId, kind, page);
+        const job = await startMediaIntent(client, thread, message.messageId, kind, page, undefined, attachmentId);
         if (!active()) return;
         focus.current = job; setFocused(job); cursor.current = null;
         setNotice("The job was accepted. Review its reported state below.");
         await read(active);
       } catch (cause) {
         if (!active()) return;
-        setNotice(pendingMediaIntents(client, thread, message.messageId).length ?
+        setNotice(pendingMediaIntents(client, thread, message.messageId, attachmentId).length ?
           "The start result is unknown. Recover this request before another action." : failureText(cause));
       }
     });
   }
   function recover(intent: MediaIntent) {
     reads.run(async active => {
-      const next = await lookup(intent.requestKey, active);
+      const next = await lookup(intent, active);
       if (!next) return;
       setNotice(next.sessionId !== intent.sessionId ? "The app session changed. An earlier saved copy may exist; review before acknowledging this request."
         : next.jobs.length ? "Recovered the existing job. No operation was restarted."
@@ -134,7 +148,7 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
   }
   function check(job: MediaJob) {
     reads.run(async active => {
-      const next = await lookup(job.requestKey, active);
+      const next = await lookup(job, active);
       if (next) setNotice(next.jobs.length ? "Review the job's reported state." : "This job was not returned in the current app session.");
     });
   }
@@ -156,6 +170,7 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
   return <dialog ref={dialog} className="message-action-dialog media-jobs-panel" aria-labelledby={heading}
     onCancel={event => { event.preventDefault(); close(); }}>
     <h2 id={heading}>{message ? t("Attachment actions") : t("Attachment jobs")}</h2>
+    {albumNumber > 0 && !changed && <p>{t("Attachment {number}", { number: albumNumber })}</p>}
     {!message && scopes.length > 1 && <label>{t("Job scope")} <select value={threadId(thread)} disabled={reads.busy}
       onChange={event => { const scope = scopes.find(scope => threadId(scope) === event.target.value); if (scope) chooseScope(scope); }}>
       {scopes.map(scope => <option key={threadId(scope)} value={threadId(scope)}>{scope.topicId === null ? t("Main chat") : t("Topic {id}", { id: scope.topicId })}</option>)}
@@ -171,14 +186,16 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
     </div>}
     {page?.remainingRequestKeys === 0 && <p>{t("Session request limit reached. Existing jobs can still be checked and cancelled.")}</p>}
     {pending.map(intent => <div key={intent.requestKey} className="media-job-recovery">
-      <p>{intent.kind === "download" ? t("Download") : t("Save-copy")} · {intent.phase === "starting" ? t("Awaiting a receipt") : t("Start outcome unknown")} · {t("Message")} <span dir="auto">{intent.messageId}</span></p>
+      <p>{intent.kind === "download" ? t("Download") : t("Save-copy")} · {intent.phase === "starting" ? t("Awaiting a receipt") : t("Start outcome unknown")} · {t("Message")} <span dir="auto">{intent.messageId}</span>
+        {attachmentId === undefined && intent.attachmentId && <> · <span dir="auto">{t("Attachment {number}", { number: intent.attachmentId })}</span></>}</p>
       {page && page.sessionId !== intent.sessionId ? <>
         <p>{t("An earlier saved copy may already exist. This previous-session request cannot be recovered here.")}</p>
         <button type="button" disabled={blocked} onClick={() => { acknowledgeOldMediaIntent(client, intent, page.sessionId); setNotice("Previous-session warning acknowledged. Another operation requires a new explicit action."); }}>{t("Acknowledge previous session")}</button>
       </> : <button type="button" disabled={blocked} onClick={() => recover(intent)}>{t("Recover request")}</button>}
     </div>)}
     {(reads.error || notice) && <p role="status">{renderNotice(reads.error || notice)}</p>}
-    <ul className="media-job-list">{jobs.map(job => <JobRow key={job.id} job={job} client={client} disabled={blocked} cancel={() => cancel(job)} check={() => check(job)} />)}</ul>
+    <ul className="media-job-list">{jobs.map(job => <JobRow key={job.id} job={job} client={client} disabled={blocked} showMember={attachmentId === undefined}
+      cancel={() => cancel(job)} check={() => check(job)} />)}</ul>
     {page && !jobs.length && <p>{t("No jobs in this page.")}</p>}
     <div className="message-action-buttons">
       <button type="button" onClick={close}>{t("Close panel")}</button>

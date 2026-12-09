@@ -138,6 +138,65 @@ try {
   const left = await page.locator(".thread-bubble").evaluateAll(rows => rows.map(row => Math.round(row.getBoundingClientRect().left)));
   assert.equal(new Set(left).size, 1, "incoming and outgoing bubbles stay left aligned");
   assert.equal(await page.locator("a[href^='file:'], img, iframe").count(), 0);
+
+  await page.goto(new URL("?album=1", server.resolvedUrls.local[0]).href);
+  await page.getByRole("button", { name: "Alpha, Fixture, connected", exact: true }).click();
+  await page.getByRole("button").filter({ hasText: "Alpha attachments" }).click();
+  const album = page.getByRole("list", { name: "Album attachments" });
+  const photo = album.getByRole("listitem", { name: "Attachment 1" });
+  const video = album.getByRole("listitem", { name: "Attachment 2" });
+  const mixed = page.getByRole("article").filter({ hasText: "Mixed album caption" });
+  await mixed.getByText("3 attachments", { exact: true }).waitFor();
+  assert.equal(await mixed.getByRole("button", { name: "Attachment actions" }).count(), 0);
+  await photo.getByText("Album photo.png").waitFor();
+  assert.equal(await video.getByRole("button", { name: "Attachment actions" }).count(), 0);
+  assert.equal(await video.getByRole("button", { name: "Open saved media" }).count(), 0);
+  assert.equal(await video.getByText("Album video.mp4").count(), 0);
+  assert.equal(await album.locator("a, img, video").count(), 0);
+  assert.deepEqual(await starts(), []);
+  await photo.getByRole("button", { name: "Attachment actions" }).click();
+  await panel().getByRole("button", { name: "Download attachment" }).click();
+  await panel().getByText("Downloading", { exact: true }).waitFor();
+  await close();
+  await video.getByRole("button", { name: "Reveal attachment details" }).click();
+  await video.getByText("Album video.mp4").waitFor();
+  assert.equal(await video.locator(".thread-attachment:focus").count(), 1);
+  if (process.env.CH_SCREENSHOT_DIR) await album.screenshot({ path: join(process.env.CH_SCREENSHOT_DIR, "max-album-attachments.png") });
+  await video.getByRole("button", { name: "Attachment actions" }).click();
+  await panel().getByText("No jobs in this page.", { exact: true }).waitFor();
+  await panel().getByRole("button", { name: "Download attachment" }).click();
+  await panel().getByText("Downloading", { exact: true }).waitFor();
+  const downloadRequests = (await starts()).map(({ params }) => [params.thread, params.messageId, params.attachmentId]);
+  const originalThread = { accountId: "Alpha", chatId: "same-chat", topicId: "42" };
+  assert.deepEqual(downloadRequests, [[originalThread, "album", "photo:14"], [originalThread, "album", "video:14"]]);
+  await page.evaluate(() => window.mediaJobsFixture.finishAlbumDownload("video:14"));
+  await panel().getByText("Download completed", { exact: true }).waitFor();
+  await panel().getByRole("button", { name: "Save a new copy", exact: true }).click();
+  await panel().getByText("Choosing destination", { exact: true }).waitFor();
+  const [saved] = (await starts()).filter(request => request.method === "startMediaSave");
+  assert.deepEqual([saved.params.thread, saved.params.messageId, saved.params.attachmentId], [originalThread, "album", "video:14"]);
+  await page.evaluate(() => window.mediaJobsFixture.editAlbum());
+  await panel().getByText(/The attachment changed/).waitFor();
+  assert.equal(await panel().getByRole("button", { name: "Download attachment" }).isDisabled(), true);
+  await close();
+  await video.getByRole("button", { name: "Reveal attachment details" }).waitFor();
+  assert.equal(await video.getByText("Edited video.mp4").count(), 0);
+  const previewRequests = () => page.evaluate(() => window.mediaJobsFixture.requests().filter(request => request.method.endsWith("CachedMedia")));
+  assert.deepEqual(await previewRequests(), []);
+  await page.evaluate(() => window.mediaJobsFixture.finishAlbumDownload("photo:14"));
+  await photo.getByRole("button", { name: "Open saved media" }).click();
+  await panel().getByRole("heading", { name: "Saved attachment" }).waitFor();
+  const preview = panel().getByRole("img", { name: "Saved image" });
+  await preview.waitFor();
+  assert.equal(await preview.evaluate(async image => { await image.decode(); return image.naturalWidth; }), 1);
+  await panel().getByRole("button", { name: "Close viewer" }).click();
+  assert.deepEqual(await previewRequests(), [
+    { method: "openCachedMedia", params: { thread: { ...originalThread, topicId: null }, attachmentId: "photo:14",
+      selection: { messageId: "album", rowKey: "5", ownerContext: { accountId: "Alpha", sessionId: "a".repeat(32), contextToken: "b".repeat(32) } } } },
+    { method: "closeCachedMedia", params: { sessionId: "c".repeat(32) } },
+  ]);
+  assert.equal(await page.locator("a[href^='file:'], img, video, iframe").count(), 0);
+  assert.equal((await starts()).length, 3);
   assert.deepEqual(errors, []);
-  console.log("Explicit attachment jobs, scoped recovery, native-provider gate and late cancellation passed Chromium checks.");
+  console.log("Explicit attachment jobs, scoped recovery, native-provider gate, late cancellation and per-member album actions passed Chromium checks.");
 } finally { await browser?.close(); await server.close(); }

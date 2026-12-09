@@ -4,7 +4,30 @@ Status: in progress. The continuous delivery goal remains active until the agree
 Telegram/MAX application is ready or the owner explicitly stops it. A green
 intermediate CI run closes a checkpoint, not this goal.
 
-Latest verified production source `e9aeb625125c6c0e76759dbbe2397409f9ba4298`,
+Latest verified production source `cc10c7aa0754deadafe8edfb8c2fb0dac42235fa`,
+public `f5f627bc9f2a1f4a214854815b63c31eb348480c`. All 1316 committed build
+files and modes matched. UI 718, SDK 722, fake 9, MAX 338 and Telegram 5151
+tests passed, along with browser actions, the Rust workspace, Clippy, Core
+without default features, native Host and WebKit checks, and conformance. The
+report verifies both Linux x86-64 executables. [Verify run 47912474785](https://github.com/C0fuge/66640debf9f91471/actions/runs/47912474785).
+
+API 1.17 adds a bounded Telegram ghost status profile. Contact Hub requests
+offline once at enable or authenticated reconnect and suppresses outgoing
+read, typing, reaction-read and mention-read actions while ghost mode is active.
+Telegram controls the status shown to recipients. MAX accounts can connect
+while the global read and typing suppression is active.
+
+MAX adds cached date navigation, dynamic folder display and ordinary rule
+editing, MP4 video upload from the composer, confirmed own name and bio edits,
+and reviewed group or channel join and leave. A confirmed approval request
+appears as a distinct terminal receipt without creating a local chat. An immediate
+join opens only after fresh membership confirmation. Precise native history
+continuation still needs a cursor that distinguishes equal timestamps and confirms
+completion. Native group creation needs a reviewed contact-selection path in the
+desktop. Albums require a message model and download path with several attachments.
+Live accounts and server effects remain unverified.
+
+Previously verified production source `e9aeb625125c6c0e76759dbbe2397409f9ba4298`,
 public `877bc0d6e794f094869587da35780231a010379b`. All 1314 committed build
 files and modes matched. UI 714, SDK 719, fake 9, MAX 312 and Telegram 5146
 tests passed, along with browser actions, the Rust workspace, Clippy, Core

@@ -647,6 +647,8 @@ pub(crate) enum Command {
         sign_out_work:Option<Arc<super::sign_out_fence::Work>>,
         #[cfg(target_os="linux")]
         ordinary:Option<Arc<crate::clear_history::SendLease>>,
+        #[cfg(target_os="linux")]
+        album: Option<Arc<crate::album_sends::Frame>>,
         sticker: Option<Box<crate::sticker_sends::StickerFramePermit>>,
         #[cfg(target_os = "linux")]
         input: Option<super::inputs::InputScope>,
@@ -1826,6 +1828,7 @@ impl Supervisor {
                         self.handle_removal_stop(&conn, account_id, queued, reply);
                     }
                     Some(Command::Call { method, params, cancel, request_id, reply, sticker,
+                        #[cfg(target_os="linux")] album,
                         #[cfg(target_os="linux")] sign_out_work,
                         #[cfg(target_os="linux")] ordinary,
                         #[cfg(target_os = "linux")] input }) => {
@@ -1869,7 +1872,7 @@ impl Supervisor {
                             Err(e) => { let _ = reply.send(Err(HostError::Json(e))); }
                             Ok(frame) => {
                                 #[cfg(target_os="linux")]
-                                let ordinary=ordinary.map(|lease|ordinary_send::Record::new(conn.clone(),id,name,&params,Instant::now()+timeout,cancel.as_ref(),ordinary_send::Owners {lease,sign_out_work:sign_out_work.clone()}));
+                                let ordinary=ordinary.map(|lease|ordinary_send::Record::new(conn.clone(),id,name,&params,Instant::now()+timeout,cancel.as_ref(),ordinary_send::Owners {lease,sign_out_work:sign_out_work.clone(),album:album.clone()}));
                                 #[cfg(target_os="linux")]
                                 if let Some(record)=&ordinary {conn.ordinary_sends().insert(id,record.clone());}
                                 #[cfg(target_os="linux")]
@@ -1888,11 +1891,20 @@ impl Supervisor {
                                     deadline: Instant::now() + timeout, timeout,
                                     reply: tx, _done: Some(done_tx),
                                 });
-                                let queued = match if let Some(permit)=sticker {
+                                #[cfg(target_os="linux")]
+                                let owned_album = album.map(|album| {
+                                    if !album.producer().same_connection(&conn.producer) || !album.can_publish() {
+                                        return Err(HostError::ShuttingDown);
+                                    }
+                                    Ok(ordinary.as_ref().is_some_and(|record| record.queue(frame.clone())))
+                                });
+                                #[cfg(not(target_os="linux"))]
+                                let owned_album: Option<Result<bool, HostError>> = None;
+                                let queued = match owned_album.unwrap_or_else(|| if let Some(permit)=sticker {
                                     permit.publish(||conn.send_frame(frame))
                                 } else {self.queue_call_retained(&conn, &frame_method, &params, frame,
                                     #[cfg(target_os = "linux")] input.as_ref(),
-                                    #[cfg(target_os="linux")] ordinary.as_ref())} {
+                                    #[cfg(target_os="linux")] ordinary.as_ref())}) {
                                     Ok(queued) => queued,
                                     Err(error) => {
                                         conn.pending().remove(&id);
@@ -2893,6 +2905,7 @@ fn resolve(
                             cancel: Some(run), request_id: None, reply, sticker: None,
                             #[cfg(target_os="linux")] sign_out_work: work,
                             #[cfg(target_os="linux")] ordinary: None,
+                            #[cfg(target_os="linux")] album: None,
                             #[cfg(target_os="linux")] input: None,
                         });
                     }

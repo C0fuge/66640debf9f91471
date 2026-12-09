@@ -162,14 +162,14 @@ fn raw_body_budget_includes_original_whitespace_and_escapes() {
 }
 #[test]
 fn exact_support_is_additive_candidate_syntax_without_cleanup_grants() {
-    assert_eq!(API_VERSION, "1.17.0");
-    assert_eq!(METHODS.len(), 133);
+    assert_eq!(API_VERSION, "1.18.0");
+    assert_eq!(METHODS.len(), 134);
     assert_eq!(
         METHODS
             .iter()
             .filter(|m| m.direction == ch_protocol::CallDirection::CoreToPlugin)
             .count(),
-        130
+        131
     );
     let row = ch_protocol::method("account.preview_sign_out").unwrap();
     assert_eq!(row.capability, Some("sign_out.preview"));
