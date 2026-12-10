@@ -35,9 +35,7 @@ async fn genuine_cached_raster_opens_offline_disabled_and_reads_without_host_or_
     assert_eq!(close(&app,&session).await["ok"],true);assert_eq!(bytes(&app,&session,None,false).await.status,404);assert_eq!(close(&app,&session).await["ok"],true);app.shutdown().await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-async fn gallery_fingerprint_checks_actual_spoiler_before_open_without_a_notification() {
-    let (app, params) = fixture().await;
+async fn gallery_request(app: &App, params: &Value) -> Value {
     let history = app.request(json!({"method":"history","params":{
         "thread":params["thread"],"window":{"kind":"latest"},"limit":32
     }})).await;
@@ -52,12 +50,19 @@ async fn gallery_fingerprint_checks_actual_spoiler_before_open_without_a_notific
         [attachment["kind"], attachment["name"], attachment["mime"], attachment["bytes"], attachment["width"],
             attachment["height"], attachment["durationSeconds"], attachment["hasSpoiler"]]
     ]).to_string());
+    gallery
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn gallery_fingerprint_checks_actual_spoiler_before_open_without_a_notification() {
+    let (app, params) = fixture().await;
+    let gallery = gallery_request(&app, &params).await;
     let admitted = id(&open(&app, &gallery).await);
     close(&app, &admitted).await;
 
     // Commit the new spoiler under the same row and account proof without
     // dispatching an account event or obtaining another History projection.
-    let original_row = row["rowKey"].as_str().unwrap().parse::<i64>().unwrap();
+    let original_row = params["selection"]["rowKey"].as_str().unwrap().parse::<i64>().unwrap();
     app.read(move |db| {
         let chat = ch_db::conversation_rowid(db.conn(), "owner", "chat")?.unwrap();
         let mut row = ch_db::get_message(db.conn(), chat, "media-0")?.unwrap();
@@ -238,6 +243,35 @@ fn wave_asset()->Vec<u8> {
     let data=[0u8;32];let mut bytes=b"RIFF".to_vec();bytes.extend((36+data.len() as u32).to_le_bytes());bytes.extend(b"WAVEfmt ");bytes.extend(16u32.to_le_bytes());
     bytes.extend(1u16.to_le_bytes());bytes.extend(1u16.to_le_bytes());bytes.extend(8000u32.to_le_bytes());bytes.extend(16000u32.to_le_bytes());bytes.extend(2u16.to_le_bytes());bytes.extend(16u16.to_le_bytes());bytes.extend(b"data");bytes.extend((data.len() as u32).to_le_bytes());bytes.extend(data);bytes
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn audio_gallery_admits_original_voice_and_music_fingerprints_and_refuses_a_kind_change() {
+    let wave = wave_asset();
+    let (app, params) = fixtures::build(&[("audio", &wave)]).await.unwrap();
+    let selection = &params[0];
+    let music = gallery_request(&app, selection).await;
+    let descriptor = open(&app, &music).await;
+    assert_eq!(descriptor["value"]["kind"], "audio");
+    let session = id(&descriptor);
+    assert_eq!(bytes(&app, &session, None, false).await.body, wave);
+    close(&app, &session).await;
+
+    app.read(|db| {
+        let chat = ch_db::conversation_rowid(db.conn(), "owner", "chat")?.unwrap();
+        let mut row = ch_db::get_message(db.conn(), chat, "media-0")?.unwrap();
+        row.media.as_mut().unwrap().kind = serde_json::from_value(json!("voice")).unwrap();
+        ch_db::update_message(db.conn(), &row)?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(open(&app, &music).await["error"]["code"], "conflict");
+    let voice = gallery_request(&app, selection).await;
+    let descriptor = open(&app, &voice).await;
+    assert_eq!(descriptor["value"]["kind"], "audio");
+    let session = id(&descriptor);
+    assert_eq!(bytes(&app, &session, None, false).await.body, wave);
+    close(&app, &session).await;
+    app.shutdown().await;
+}
+
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn actual_audio_video_headers_are_classified_and_real_files_read_without_decode_claims() {
     let audio=wave_asset();

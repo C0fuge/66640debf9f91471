@@ -17,7 +17,8 @@ export async function checkPreferences({page,screenshotDir,chooseTopic,showFiles
     return {rail:fill('.account-rail'),surface:fill('.chat-column'),canvas:fill('.thread-column'),header:fill('.thread-header'),avatar:fill('.thread-avatar'),
       incoming:fill('.thread-bubble-in'),outgoing:fill('.thread-bubble-out')};
   });
-  await button("App settings").click();assert.equal(await save().isDisabled(),true);
+  await page.keyboard.press("Control+,");
+  await dialog().getByRole("heading",{name:"App settings",exact:true}).waitFor();assert.equal(await save().isDisabled(),true);
   const base=await colours();await colour("Accent colour","#000000");assert.deepEqual(await colours(),base,"changing accent cannot tint neutral surfaces, bubbles or avatars");
   await colour("Incoming bubble","#ffffff");const incoming=await colours();
   for(const key of Object.keys(base))if(key!=="incoming")assert.equal(incoming[key],base[key]);

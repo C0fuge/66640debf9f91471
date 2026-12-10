@@ -8,7 +8,8 @@ import { albumAttachments, selectAlbumAttachment } from "./albumAttachments";
 import { cachedMediaToken,validCachedMedia,validStickerThumbnail,validStickerClip,validMediaResource,disposeMediaResource } from "../../core/mediaSource";
 export { cachedMediaToken,validCachedMedia } from "../../core/mediaSource";
 
-export interface CachedMediaTarget {thread:ThreadKey;selection:ReplySelection;fingerprint:string;name:string|null;attachmentId?:string}
+type CachedAudioKind = "voice" | "music";
+export interface CachedMediaTarget {thread:ThreadKey;selection:ReplySelection;fingerprint:string;name:string|null;attachmentId?:string;audioKind?:CachedAudioKind}
 export interface StickerThumbnailTarget {purpose:"stickerThumbnail";accountId:string;stickerId:string;previewContext:string}
 export interface ProfilePhotoTarget {purpose:"profilePhoto";accountId:string;userId:string;photoContext:string}
 export interface StickerClipTarget {purpose:"stickerClip";accountId:string;stickerId:string;clipContext:string}
@@ -39,8 +40,10 @@ export function cachedMediaTarget(thread:ThreadKey,message:Message,owner:ReplyOw
     ||message.deleted||message.messageId.startsWith("local:")||!id(message.messageId)||["sending","failed"].includes(message.delivery??"")
     ||!(/^[1-9]\d{0,18}$/.test(message.rowKey))||BigInt(message.rowKey)>9223372036854775807n
     ||thread.topicId!==null&&thread.topicId!==message.topicId||!(attachment||attachmentId===undefined&&message.mediaKind))return null;
+  const audioKind = attachment?.kind;
   return {thread:{...thread},selection:{messageId:message.messageId,rowKey:message.rowKey,ownerContext:{...owner}},
-    fingerprint:cachedMediaFingerprint(message,attachmentId),name:attachment?.name??null,attachmentId};
+    fingerprint:cachedMediaFingerprint(message,attachmentId),name:attachment?.name??null,attachmentId,
+    ...(audioKind === "voice" || audioKind === "music" ? {audioKind} : {})};
 }
 // A new non-null History observation can prove owner replacement even when all
 // visible row fields match. A missing/out-of-window proof proves no replacement.
@@ -97,12 +100,37 @@ function galleryRow(target: CachedMediaTarget, page: HistoryPage) {
     && item.message.messageId === target.selection.messageId && item.message.rowKey === target.selection.rowKey);
 }
 
+function audioNeighbors(original: CachedMediaTarget, page: HistoryPage, index: number, step: -1 | 1) {
+  const row = page.items[index];
+  if (!original.audioKind || row?.kind !== "message") return [];
+  const neighbors: CachedMediaTarget[] = [];
+  for (let at = index + step; at >= 0 && at < page.items.length; at += step) {
+    const item = page.items[at];
+    if (item.kind === "gap" || item.message.topicId !== row.message.topicId) break;
+    const { message } = item;
+    const attachment = message.attachment;
+    if (message.deleted || (attachment?.kind ?? message.mediaKind) !== original.audioKind) continue;
+    // A hidden or unobserved track of the same kind ends this run. Other
+    // kinds can sit between tracks without becoming part of the playlist.
+    if (attachment?.hasSpoiler !== false) break;
+    const target = cachedMediaTarget(original.thread, message, page.ownerContext);
+    if (target?.audioKind !== original.audioKind) break;
+    neighbors.push(target);
+  }
+  return neighbors;
+}
+
 export function cachedMediaMoveObserved(from: CachedMediaTarget, to: CachedMediaTarget, page: HistoryPage | null) {
   if (!page || threadId(from.thread) !== threadId(to.thread)
     || !cachedMediaObserved(from, page, true) || !cachedMediaObserved(to, page, true)) return false;
   const first = galleryRow(from, page), last = galleryRow(to, page);
   const start = page.items[first], end = page.items[last];
   if (start?.kind !== "message" || end?.kind !== "message" || start.message.topicId !== end.message.topicId) return false;
+  if (from.audioKind || to.audioKind) {
+    if (from.audioKind !== to.audioKind || first === last) return false;
+    const [neighbor] = audioNeighbors(from, page, first, last > first ? 1 : -1);
+    return neighbor?.fingerprint === to.fingerprint;
+  }
   return !page.items.slice(Math.min(first, last), Math.max(first, last)).some(item => item.kind === "gap");
 }
 
@@ -113,6 +141,9 @@ export function cachedMediaGallery(original: CachedMediaTarget, page: HistoryPag
   const row = page.items[originalIndex];
   if (row?.kind !== "message") return [];
   const attachment = original.attachmentId === undefined ? row.message.attachment : selectAlbumAttachment(row.message, original.attachmentId);
+  if (original.audioKind) {
+    return [...audioNeighbors(original, page, originalIndex, -1).reverse(), original, ...audioNeighbors(original, page, originalIndex, 1)];
+  }
   if (!isGalleryMedia(attachment?.kind ?? row.message.mediaKind)) return [];
   // Use only the observed run containing the clicked row. A gap requires an
   // explicit History load outside the viewer and cannot connect two runs.

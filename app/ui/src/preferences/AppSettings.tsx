@@ -51,6 +51,8 @@ function PreferencesDialog({client}: {client?: CoreClient}){
         <option value="en">{t("English")}</option><option value="ru">{t("Русский")}</option></select></label>}
       <label className="preferences-check"><input type="checkbox" checked={preferences.streamerMode===true}
         onChange={event=>store.edit({streamerMode:event.target.checked})}/>{t("Streamer mode")}</label>
+      <label className="preferences-check"><input type="checkbox" checked={preferences.sendWithCtrlEnter===true}
+        onChange={event=>store.edit({sendWithCtrlEnter:event.target.checked})}/>{t("Send messages with Ctrl+Enter")}</label>
       {client?.listRelationshipCategories && client.saveRelationshipCategories && <button className="preferences-palette-accent" type="button"
         ref={categoryOpener} aria-haspopup="dialog" onClick={() => setCategoriesOpen(true)}>{t("Manage relationship categories")}</button>}
       <NotificationSettings/>

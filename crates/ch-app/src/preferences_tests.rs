@@ -63,22 +63,34 @@ async fn defaults_are_global_read_only_and_save_is_canonical_atomic_and_evented(
 }
 
 #[tokio::test]
-async fn streamer_mode_can_be_cleared_after_legacy_saves_and_reopen() {
+async fn optional_boolean_preferences_survive_legacy_saves_and_reopen() {
     let (temp, app) = fixture().await;
+    let fields = ["streamerMode", "sendWithCtrlEnter"];
+    for field in fields {
+        let mut input = defaults();
+        input[field] = Value::Null;
+        assert_eq!(save(&app, "0", input).await["error"]["code"], "invalid_request");
+    }
     let mut input = defaults();
-    input["streamerMode"] = Value::Null;
-    assert_eq!(save(&app, "0", input.clone()).await["error"]["code"], "invalid_request");
-    input["streamerMode"] = json!(true);
-    assert_eq!(save(&app, "0", input).await["value"]["preferences"]["streamerMode"], true);
-    assert_eq!(save(&app, "1", chosen()).await["value"]["preferences"]["streamerMode"], true);
+    for field in fields { input[field] = json!(true); }
+    let saved = save(&app, "0", input).await;
+    let from_older_client = save(&app, "1", chosen()).await;
+    for field in fields {
+        assert_eq!(saved["value"]["preferences"][field], true);
+        assert_eq!(from_older_client["value"]["preferences"][field], true);
+    }
     app.shutdown().await;
     drop(app);
 
     let reopened = App::open(config(temp.path()), None).await.unwrap();
-    assert_eq!(get(&reopened).await["value"]["preferences"]["streamerMode"], true);
+    let reopened_view = get(&reopened).await;
     let mut input = defaults();
-    input["streamerMode"] = json!(false);
-    assert_eq!(save(&reopened, "2", input).await["value"]["preferences"]["streamerMode"], false);
+    for field in fields {
+        assert_eq!(reopened_view["value"]["preferences"][field], true);
+        input[field] = json!(false);
+    }
+    let reset = save(&reopened, "2", input).await;
+    for field in fields { assert_eq!(reset["value"]["preferences"][field], false); }
     reopened.shutdown().await;
 }
 

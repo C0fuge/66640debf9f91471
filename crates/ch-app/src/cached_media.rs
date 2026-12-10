@@ -125,7 +125,7 @@ impl HistoryTarget {
     }
     #[cfg(target_os="linux")]
     fn check_gallery_fingerprint(&self, expected: &Value) -> Result<()> {
-        if !matches!(self.media.kind.as_str(), "photo" | "video") {
+        if !matches!(self.media.kind.as_str(), "photo" | "video" | "voice" | "music") {
             return Err(Failure::Conflict);
         }
         // Match the exact redacted History fields. Paths and file identities

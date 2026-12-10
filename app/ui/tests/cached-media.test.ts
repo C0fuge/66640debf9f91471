@@ -213,7 +213,34 @@ test("gallery keeps exact rows and album members within the original observed to
   assert.equal(cachedMediaMoveObserved(entries[1], entries[2], { ...page, items: [messageItem(telegramVideo), messageItem({ ...album, attachments: [{ ...photo, name: "changed" }, video] })] }), false);
   assert.equal(cachedMediaObserved(original, { ...page, items: [] }), true, "losing the viewport alone keeps an already installed source");
   assert.equal(cachedMediaObserved(original, { ...page, items: [] }, true), false, "movement requires full current row evidence");
-  assert.deepEqual(cachedMediaGallery(cachedMediaTarget(thread, audio, owner)!, page), []);
+  assert.deepEqual(cachedMediaGallery(cachedMediaTarget(thread, audio, owner)!, page).map(item => item.selection.messageId), ["audio"]);
+});
+
+test("audio playlist follows only immediate observed same-kind tracks inside the original run", () => {
+  const track = (rowKey: string, messageId: string, kind: "voice" | "music", spoiler = false): Message => ({
+    ...message, rowKey, messageId, mediaKind: kind, attachment: { ...message.attachment!, kind, hasSpoiler: spoiler },
+  });
+  const item = (value: Message) => ({ kind: "message" as const, message: value });
+  const first = track("2", "first", "voice"), second = track("4", "second", "voice");
+  const music = track("3", "music", "music"), spoiler = track("5", "spoiler", "voice", true);
+  const later = track("6", "later", "voice"), otherTopic = { ...later, rowKey: "7", messageId: "another-topic", topicId: "other" };
+  const after = track("8", "after-other", "voice");
+  const page: HistoryPage = { ownerContext: owner, moreOlder: true, moreNewer: true,
+    items: [first, music, second, spoiler, later, otherTopic, after].map(item) };
+  const original = cachedMediaTarget(thread, first, owner)!;
+  const [start, next] = cachedMediaGallery(original, page);
+  assert.deepEqual(cachedMediaGallery(original, page).map(entry => entry.selection.messageId), ["first", "second"]);
+  assert.equal(next.audioKind, "voice");
+  assert.equal(cachedMediaMoveObserved(start, next, page), true);
+  assert.equal(cachedMediaMoveObserved(next, start, page), true);
+  assert.equal(cachedMediaMoveObserved(next, cachedMediaTarget(thread, spoiler, owner)!, page), false);
+  assert.deepEqual(cachedMediaGallery(cachedMediaTarget(thread, music, owner)!, page).map(entry => entry.selection.messageId), ["music"]);
+  assert.deepEqual(cachedMediaGallery(cachedMediaTarget(thread, later, owner)!, page).map(entry => entry.selection.messageId), ["later"]);
+  for (const boundary of [item(otherTopic), {kind:"gap" as const,gapId:"gap"}, item(track("9", "newly-observed", "voice")),
+    item({ ...track("9", "unknown", "voice"), attachment: null }), item({ ...track("9", "local:pending", "voice"), delivery: "sending" })]) {
+    assert.equal(cachedMediaMoveObserved(start, next, { ...page, items: [item(first), boundary, item(second)] }), false);
+  }
+  assert.equal(cachedMediaMoveObserved(start, next, { ...page, items: [item(first)] }), false);
 });
 
 test("gallery navigation reserves the actual lane through close and rejects missing close acknowledgement", async () => {

@@ -155,6 +155,27 @@ impl Fixture {
             .collect()
     }
 
+    async fn control(&self, chat_id: &str) {
+        use ch_protocol::methods::{MessagesFetchRecentParams, MessagesFetchRecentResult};
+        let reply: MessagesFetchRecentResult = self
+            .app
+            .core
+            .host()
+            .call(
+                "max",
+                "messages.fetch_recent",
+                &MessagesFetchRecentParams {
+                    account_id: self.thread.account_id.clone(),
+                    chat_id: chat_id.into(),
+                    limit: 1,
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("isolated receipt peer control");
+        assert!(reply.messages.is_empty() && reply.next_cursor.is_none());
+    }
+
     async fn conversation(&self) -> ConversationRow {
         self.app
             .read(|db| Ok(ch_db::get_conversation(db.conn(), "owner", "chat")?.unwrap()))
@@ -299,13 +320,7 @@ async fn original_native_ack_and_its_stale_inbox_event_cannot_clear_a_newer_unre
         })
         .await
         .unwrap();
-    fixture
-        .app
-        .core
-        .host()
-        .call_raw("max", "x-max.release", json!({"account_id":"owner"}), None)
-        .await
-        .unwrap();
+    fixture.control("fixture-release").await;
     let reply = tokio::time::timeout(Duration::from_secs(8), request)
         .await
         .unwrap()
@@ -391,13 +406,7 @@ async fn delayed_positive_max_delivery_stays_authoritative_without_local_zero() 
         .await
         .unwrap()
         .unwrap();
-    fixture
-        .app
-        .core
-        .host()
-        .call_raw("max", "x-max.release", json!({"account_id":"owner"}), None)
-        .await
-        .unwrap();
+    fixture.control("fixture-release").await;
     assert!(!request.is_finished());
     let chat = fixture.conversation().await;
     assert_eq!(
@@ -444,14 +453,7 @@ async fn staged_max_zero_keeps_original_cache_until_the_exact_empty_final() {
     let request = tokio::spawn(async move { mark(&app, &thread, exact).await });
     wait_for(|| fixture.trace().len() == 1 || request.is_finished()).await;
     assert_eq!(fixture.trace().len(), 1);
-    let params = json!({"account_id":"owner"});
-    fixture
-        .app
-        .core
-        .host()
-        .call_raw("max", "x-max.release", params.clone(), None)
-        .await
-        .unwrap();
+    fixture.control("fixture-release").await;
     let marker = fixture.app.core.data_dir().join("read.jsonl.staged");
     wait_for(|| marker.is_file() || request.is_finished()).await;
     assert!(
@@ -468,13 +470,7 @@ async fn staged_max_zero_keeps_original_cache_until_the_exact_empty_final() {
         ),
         (2, Some(true), None, None),
     );
-    fixture
-        .app
-        .core
-        .host()
-        .call_raw("max", "x-max.final", params, None)
-        .await
-        .unwrap();
+    fixture.control("fixture-final").await;
     let reply = tokio::time::timeout(Duration::from_secs(8), request)
         .await
         .unwrap()

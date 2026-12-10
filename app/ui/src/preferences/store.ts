@@ -75,7 +75,8 @@ export class PreferencesStore {
         ...(draft.notifications.quietHours || saved?.quietHours ? {quietHours:defaultQuietHours} : {}),
         ...(draft.notifications.mentionMuted !== undefined || saved?.mentionMuted !== undefined ? {mentionMuted:false} : {})},
       ...(draft.appearance ? {appearance:{...defaultChatAppearance}} : {}),
-      ...(draft.streamerMode === undefined ? {} : {streamerMode:false})});
+      ...(draft.streamerMode === undefined ? {} : {streamerMode:false}),
+      ...(draft.sendWithCtrlEnter === undefined ? {} : {sendWithCtrlEnter:false})});
   };
   toggleStreamer=()=>{
     const state=this.state;

@@ -34,6 +34,7 @@ import { topicChat, validTopic, watchSelectedTopic } from "./components/thread/t
 import { failureCode, threadId } from "./components/thread/shared";
 import { useLocale,type MessageKey } from "./i18n";
 import { PreferencesProvider,useAppPreferences,useStreamerMode } from "./preferences/PreferencesProvider";
+import { GhostModeShortcut, hasGhostMode } from "./preferences/GhostModeControl";
 import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
@@ -141,6 +142,11 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
         setTopicNotice("");
         setGlobalFocus(null);
         setShowThread(false);
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key === ",") {
+        event.preventDefault();
+        if (!event.repeat) preferences.open();
         return;
       }
       if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === "s") {
@@ -304,6 +310,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     </div>
     {globalSearchOpen && <GlobalSearchPanel client={client} accounts={inventory?.accounts ?? []} masked={streamerMode} select={showGlobalHit}
       close={() => { setGlobalSearchOpen(false); requestAnimationFrame(() => searchButton.current?.focus()); }} />}
+    {hasGhostMode(client) && <GhostModeShortcut client={client}/>}
     <AppSettings client={client}/>
     {topicsOpen && hasTopics && parent && <TopicPicker key={threadId(parent.thread)} client={client} thread={{...parent.thread,topicId:null}}
       account={account} plugin={platform} title={parent.title} remoteAvailable={remoteTopics} close={()=>setTopicsOpen(false)}

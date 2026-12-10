@@ -4,6 +4,7 @@ import type { AccountSummary,ChatSummary, ComposerProps, CoreClient, OutboxItem,
 import { changeOutbox, checkAcceptance, draftFor, editDraftEntities, sendDraft } from "./composer/drafts";
 import { draftBoundary } from "../core/composerDraft";
 import { RichText } from "./thread/RichText";
+import { useSendWithCtrlEnter } from "../preferences/PreferencesProvider";
 import { MessagePreview } from "../preferences/MessagePreview";
 import { threadId } from "./thread/shared";
 import { notifyLocalHistory } from "./thread/historySignal";
@@ -26,6 +27,7 @@ const formatting = [
 function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient; chat: ChatSummary;account?:AccountSummary|null;plugin?:PluginSummary|null }) {
   const { t, renderNotice, locale, formatNumber } = useLocale();
   const { thread } = chat;
+  const sendWithCtrlEnter = useSendWithCtrlEnter();
   const entry = draftFor(client, thread);
   const draft = useSyncExternalStore(entry.subscribe, entry.snapshot);
   const [items, setItems] = useState<OutboxItem[]>([]);
@@ -221,6 +223,7 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
             if (style) { event.preventDefault(); if (!event.repeat) format(style[0]); return; }
           }
           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (sendWithCtrlEnter && !event.ctrlKey) return;
           event.preventDefault();
           if (!event.repeat) send();
         }} />

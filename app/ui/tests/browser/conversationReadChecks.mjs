@@ -140,7 +140,9 @@ export async function checkConversationRead({ browser, url, screenshotDir }) {
     await button("Load missing messages").waitFor({ state: "hidden" });
     await ready();
 
-    await button("Ghost mode").click();
+    await page.waitForFunction(() => [...document.querySelectorAll(".thread-header button")].some(
+      candidate => candidate.textContent === "Ghost mode" && !candidate.disabled));
+    await page.keyboard.press("Control+Shift+g");
     await page.getByRole("button", { name: "Ghost mode", pressed: true, exact: true }).waitFor();
     const topicProof = await page.evaluate(thread => window.actionFixture.conversationReadProof(thread), scope);
     await mark.click(); await ack.waitFor();

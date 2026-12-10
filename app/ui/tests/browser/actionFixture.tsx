@@ -486,13 +486,13 @@ const client: CoreClient = {
     viewerCalls.push(structuredClone({method:"openCachedMedia",params}));const row=cachedRows(params.thread).find(item=>item.messageId===params.selection.messageId&&item.rowKey===params.selection.rowKey);
     if(!viewerEnabled||!row||row.deleted||row.messageId.startsWith("local:")||params.selection.ownerContext.accountId!==params.thread.accountId||params.selection.ownerContext.sessionId!=="a".repeat(32)
       ||params.selection.ownerContext.contextToken!==historyOwner(params.thread.accountId).contextToken)throw {code:"conflict"};
-    const mode=nextViewer;nextViewer="normal";if(mode==="missing"||row.messageId==="viewer-uncached")throw {code:"not_found",reason:"notCached"};if(mode==="unsupported")throw {code:"unsupported"};
+    const mode=nextViewer;nextViewer="normal";if(mode==="missing"||(row.messageId==="viewer-uncached"||row.messageId==="viewer-voice-missing"))throw {code:"not_found",reason:"notCached"};if(mode==="unsupported")throw {code:"unsupported"};
     if(viewerSources.size>=2)throw {code:"conflict"};
     const member=row.attachments?.find(item=>item.attachmentId===params.attachmentId);
     if(row.attachments && !member || params.attachmentId!==undefined && !member)throw {code:"conflict"};
     if(params.galleryFingerprint!==undefined&&params.galleryFingerprint!==cachedMediaFingerprint(row,params.attachmentId))throw {code:"conflict"};
     const mediaKind=member?.kind??row.mediaKind;
-    const kind:CachedMediaDescriptor["kind"]=mediaKind==="voice"?"audio":mediaKind==="video"?"video":"image";
+    const kind:CachedMediaDescriptor["kind"]=mediaKind==="voice"||mediaKind==="music"?"audio":mediaKind==="video"?"video":"image";
     const blob=mode==="decode"?new Blob([new Uint8Array([137,80,78,71,13,10,26,10])],{type:"image/png"}):await syntheticViewerAsset(kind);
     const sessionId=(++viewerSerial).toString(16).padStart(32,"0");viewerSources.set(sessionId,{blob,kind});
     const value:CachedMediaDescriptor={sessionId,kind,mime:kind==="image"?"image/png":kind==="audio"?"audio/wav":"video/webm",byteLength:String(blob.size)};
@@ -1137,6 +1137,16 @@ Object.assign(window, { actionFixture: {
     if(!enabled){delete client.cachedMediaSource;viewerOwnerTokens.clear();if(viewerOriginal){for(const [id,rows] of viewerOriginal)records.set(id,rows);viewerOriginal=null;}
       for(const value of viewerResources)disposeMediaResource(value.resource);viewerResources.length=0;viewerSources.clear();restoreViewerRevoke?.();restoreViewerRevoke=undefined;}
     publish("Alpha");publish("Beta");
+  },
+  seedViewerAudioPlaylist(thread:ThreadKey){
+    for(const [index,id] of ["voice-first","music-first","voice-second","music-second","voice-spoiler","voice-after","voice-missing","voice-later"].entries()){
+      const kind=id.startsWith("voice")?"voice":"music";
+      records.get(thread.accountId)!.push({rowKey:String(30000+index),messageId:"viewer-"+id,topicId:thread.topicId,direction:"in",
+        sentAt:String(3000+index),senderName:"Synthetic playlist sender",text:"Synthetic track "+id,entities:[],
+        mediaKind:kind,attachment:{kind,name:"Synthetic audio "+id+".wav",mime:"audio/wav",bytes:"16044",width:null,height:null,
+          durationSeconds:1,hasSpoiler:id==="voice-spoiler"}, edited:false,deleted:false,delivery:null,replyTo:null});
+    }
+    publish(thread.accountId);
   },
   viewerCalls:()=>viewerCalls,viewerCloses:()=>viewerCloses,viewerLive:()=>viewerSources.size,
   viewerResourceStats:()=>({created:viewerResources.length,disposed:viewerResources.filter(value=>!validMediaResource(value.resource,value.descriptor)).length,forgedDisposals,sourceCalls:viewerSourceCalls,unsafeRevocations:viewerUnsafeRevocations}),

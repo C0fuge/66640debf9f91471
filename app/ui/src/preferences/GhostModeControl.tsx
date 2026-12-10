@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CoreChange, CoreClient, CoreOperations, GhostModeView } from "../core";
 import { useLocale } from "../i18n";
 import { useSnapshot } from "../components/useSnapshot";
@@ -6,6 +6,7 @@ import { useSnapshot } from "../components/useSnapshot";
 const relevant = (event: CoreChange) => event.kind === "ghostMode" || event.kind === "inventory" || event.kind === "reset" || event.kind === "account";
 
 type GhostClient = CoreClient & Pick<CoreOperations, "getGhostMode" | "setGhostMode">;
+const pendingToggles = new WeakSet<GhostClient>();
 export function hasGhostMode(client: CoreClient | undefined): client is GhostClient {
   return typeof client?.getGhostMode === "function" && typeof client?.setGhostMode === "function";
 }
@@ -22,15 +23,32 @@ function useGhostMode(client: GhostClient) {
   const { data, error, retry } = useSnapshot(client, read, relevant);
   const value = settled.current ?? data;
   async function toggle(enabled: boolean) {
-    if (!value || error || pending.current) return;
+    if (!value || error || pendingToggles.has(client)) return;
+    pendingToggles.add(client);
     pending.current = true;
     setBusy(true);
     setFailed(false);
     try { settled.current = await client.setGhostMode({enabled}); }
     catch { setFailed(true); }
-    finally { pending.current = false; setBusy(false); retry(); }
+    finally { pendingToggles.delete(client); pending.current = false; setBusy(false); retry(); }
   }
   return {value, error, failed, busy, toggle, retry};
+}
+
+export function GhostModeShortcut({ client }: {client: GhostClient}) {
+  const {value, error, toggle} = useGhostMode(client);
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.repeat || !event.ctrlKey || !event.shiftKey
+        || event.altKey || event.metaKey || event.key.toLowerCase() !== "g" || !value || error
+        || document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      void toggle(!value.enabled);
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [value, error, toggle]);
+  return null;
 }
 
 export function GhostModeControl({ client }: {client: GhostClient}) {

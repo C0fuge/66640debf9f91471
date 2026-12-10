@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { checkCachedAudioPlaylist } from "./cachedAudioPlaylistChecks.mjs";
+import { checkCachedImageControls } from "./cachedImageControlsChecks.mjs";
 
 // Explicitly synthetic Blob transport. App FD containment/native scheme/CSP and
 // native WebKit seeking have a separate actual native verification gate.
@@ -47,7 +49,17 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
       const request=(await calls()).at(-1).params;assert.equal(request.thread.topicId,"forum-remote");assert.equal(request.selection.messageId,"viewer-"+kind);assert.match(request.selection.rowKey,/^2000[0-2]$/);
       assert.equal(request.selection.ownerContext.accountId,"Alpha");assert.match(request.selection.ownerContext.contextToken,/^[a-f0-9]{32}$/);
       assert.equal((await dialog().textContent()).includes("ch-media:"),false);assert.equal((await dialog().textContent()).includes("blob:"),false);assert.equal(await dialog().locator('script,iframe,a').count(),0);
-      if(kind!=="image"){assert.equal(await dialog().locator(tag).getAttribute('autoplay'),null);assert.equal(await dialog().locator(tag).evaluate(element=>element.controls&&element.paused),true,"native player controls do not autoplay");}
+      if(kind==="image"){
+        await checkCachedImageControls({page,dialog:dialog(),screenshotDir});
+        assert.equal(await dialog().locator('img').getAttribute('src'),source);
+        assert.deepEqual(await resources(),afterPlayer,"local image transforms use the same decoded source");
+        assert.equal((await calls()).length,beforeOpen+1);
+        assert.equal((await closes()).length,beforeClose);
+      }else{
+        assert.equal(await dialog().getByRole("group",{name:"Image controls",exact:true}).count(),0);
+        assert.equal(await dialog().locator(tag).getAttribute('autoplay'),null);
+        assert.equal(await dialog().locator(tag).evaluate(element=>element.controls&&element.paused),true,"native player controls do not autoplay");
+      }
       if(kind==="video"){
         const video=dialog().locator('video');
         assert.equal(await video.evaluate(element=>{const box=element.getBoundingClientRect();return box.width>=240&&box.height>=160;}),true,
@@ -90,13 +102,16 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
     await dialog().getByText("Nested cached photo.fixture",{exact:true}).waitFor();
     await dialog().locator('img').waitFor();
     assert.equal((await calls()).at(-1).params.attachmentId,"photo:4");
+    await galleryButton("Zoom in").click();await galleryButton("Rotate left").click();
+    assert.match(await dialog().locator('img').getAttribute('style'), /rotate\(-90deg\) scale\(1\.5\)/);
     await galleryButton("Close viewer").focus();await page.keyboard.press("ArrowLeft");
     await dialog().getByText("Literal <cached> video.fixture",{exact:true}).waitFor();
-    const video=dialog().locator('video');await video.focus();await page.keyboard.press("ArrowLeft");
+    const video=dialog().locator('video');await video.focus();await page.keyboard.press("r");await page.keyboard.press("ArrowLeft");
     assert.equal((await calls()).length,galleryBaseline+3,"arrows on video remain available for native controls");
     await galleryButton("Close viewer").focus();await page.keyboard.press("ArrowLeft");
     await dialog().getByText("Literal <cached> image.fixture",{exact:true}).waitFor();
     await dialog().locator('img').waitFor();
+    assert.match(await dialog().locator('img').getAttribute('style'), /rotate\(0deg\) scale\(1\)/,"another exact attachment starts upright at fit");
     assert.equal(await galleryButton("Previous attachment").isDisabled(),true);
     await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"ru"}));await page.setViewportSize({width:375,height:667});
     const narrowNext=galleryButton("Следующее вложение");await narrowNext.waitFor();
@@ -224,6 +239,8 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
     await page.evaluate(()=>window.actionFixture.releaseViewer());await page.waitForFunction(()=>window.actionFixture.viewerLive()===0);assert.equal(await dialog().count(),0);assert.equal((await calls()).length,oldAccount);
     await button("Alpha, Fixture, connected").click();await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await ready();await files();
     const finalResources=await resources();assert.equal(finalResources.created,finalResources.disposed);assert.equal(finalResources.unsafeRevocations,0);assert.deepEqual(await snapshot(),original);
+    await checkCachedAudioPlaylist({page,scope,ready});
+    assert.deepEqual(await snapshot(),original);
   }finally{
     if(await dialog().count())await close();await page.evaluate(({scope,preferences})=>{window.actionFixture.releaseViewer();window.actionFixture.releaseViewerSource();window.actionFixture.releaseViewerClose();window.actionFixture.releaseViewerHistory();window.actionFixture.releaseSubscriptions();window.actionFixture.subscriptionMode("normal");
       window.actionFixture.crowdedComposer(scope,false);window.actionFixture.cachedViewer(false);window.actionFixture.externalPreferences(preferences);},{scope,preferences});

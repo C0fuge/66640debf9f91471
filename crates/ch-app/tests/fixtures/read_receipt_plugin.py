@@ -57,14 +57,15 @@ for line in sys.stdin:
         else:
             result = {} if mode == "no-event" else {"unexpected": True}
             write({"id": request_id, "result": result})
-    elif method == "x-max.release":
-        assert pending is not None
-        emit_read(3 if mode == "hold-positive" else 0)
-        write({"id": request_id, "result": {}})
-    elif method == "x-max.final":
-        assert pending is not None and mode == "hold-zero-final"
-        finish({})
-        write({"id": request_id, "result": {}})
+    elif method == "messages.fetch_recent":
+        assert pending is not None and params["account_id"] == pending["params"]["account_id"]
+        assert params["limit"] == 1
+        if params["chat_id"] == "fixture-release":
+            emit_read(3 if mode == "hold-positive" else 0)
+        else:
+            assert params["chat_id"] == "fixture-final" and mode == "hold-zero-final"
+            finish({})
+        write({"id": request_id, "result": {"messages": []}})
     elif method is None and request_id == echo_id:
         assert pending is not None
         if mode == "overlap":
