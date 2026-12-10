@@ -30,7 +30,7 @@ import { cachedMediaFingerprint } from "../../src/components/thread/cachedMedia"
 import { stickerSends } from "../../src/components/composer/stickerSends";
 import { draftFor, replySelection } from "../../src/components/composer/drafts";
 import { binaryMediaSource,blobMediaSource,disposeMediaResource,validMediaResource } from "../../src/core/mediaSource";
-import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor,LookupContact,LookupView,AccountSessionsView,SessionSummary,BotCommandsView,MessageRepliesView } from "../../src/core";
+import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ReplySelection, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor,LookupContact,LookupView,AccountSessionsView,SessionSummary,BotCommandsView,MessageRepliesView } from "../../src/core";
 import "../../src/styles.css";
 import type { MessageReadersView,MessageTranslationView } from "../../src/core";
 import type { InstalledStickerPacks,StickerPackSummary,StickerPackChoices,StickerPackSearch,PastStickerReceipt,PastStickerReceiptPage,StickerSendIntent,StickerSendReceipt,StickerSendTarget,FolderCacheView,FolderChatsView,FolderSummary,StickerChoice,StickerChoicesView,StickerSource } from "../../src/core";
@@ -313,6 +313,16 @@ function actualHistory(thread:ThreadKey,rows:Message[],target:string|null=null):
     ownerContext:historyOwner(thread.accountId)};
 }
 const records = new Map<string, Message[]>();
+let conversationReadEnabled = false, readGhost = false, readSerial = 0, readCompleted = 0, readProofSerial = 0;
+const conversationReadProofs = new Map<string, ReplySelection>();
+const conversationUnreadMarks = new Set<string>();
+const conversationUnreadCounts = new Map<string, number>();
+let holdReadChatSummary = false, releaseReadChatSummary: (() => void) | undefined;
+let nextConversationRead: "ack" | "hold" | "stale" | "unknown" = "ack";
+let releaseConversationRead: (() => void) | undefined;
+const conversationReadCalls: CoreRequest[] = [], nativeReadCalls: CoreRequest[] = [];
+let readHistoryShape: { thread: ThreadKey; shape: "earlierGap" | "tailGap" | "targeted" } | null = null;
+
 let viewerEnabled=false,viewerSerial=0,nextViewer:"normal"|"hold"|"missing"|"unsupported"|"malformed"|"decode"="normal",releaseViewer:(()=>void)|undefined;
 let viewerOriginal:Map<string,Message[]>|null=null;
 let holdViewerClose=false,releaseViewerClose:(()=>void)|undefined;
@@ -360,9 +370,17 @@ for (const account of accounts) {
   ]);
 }
 function publish(accountId: string) { listeners.forEach(listener => listener({ kind: "account", accountId })); }
+function setConversationUnreadCount(thread:ThreadKey,count:number) {
+  if(thread.topicId===null)conversationUnreadCounts.set(thread.accountId,count);
+  else {
+    const topic=topicCache.get(thread.accountId)?.find(item=>item.thread.topicId===thread.topicId);
+    if(!topic)throw Error("Expected a cached topic for the read receipt fixture");
+    topic.unreadCount=String(count);
+  }
+}
 function chat(accountId: string): ChatSummary {
   return { thread: { accountId, chatId: "chat", topicId: chatScopes.get(accountId)?.topicId??null }, title: accountId + " chat", kind: chatScopes.get(accountId)?.kind??"group", archived: false, pinned: false, muted: false,
-    isForum: forums.has(accountId)?true:null, canPost: forumPosting.has(accountId)?forumPosting.get(accountId)!:true, unreadCount: 0, markedUnread: false, lastMessageAt: "0", lastMessagePreview: "Synthetic conversation", lastMessageKind: null };
+    isForum: forums.has(accountId)?true:null, canPost: forumPosting.has(accountId)?forumPosting.get(accountId)!:true, unreadCount: conversationUnreadCounts.get(accountId)??0, markedUnread: conversationUnreadMarks.has(accountId), lastMessageAt: "0", lastMessagePreview: "Synthetic conversation", lastMessageKind: null };
 }
 async function mutate(request: CoreRequest, effect: () => void) {
   calls.push(structuredClone(request));
@@ -914,8 +932,22 @@ const client: CoreClient = {
     if(mode === "error") throw Error("sensitive subscription fixture");
     listeners.add(listener); return () => { listeners.delete(listener); };
   },
-  inventory: async () => {++pinnedIsolationInventoryReads;const value=structuredClone({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts:accountsVisible?accounts:[] });if(stickerPreviewsEnabled)thumbnailInventories.add(value.plugins[0]);return value;},
-  listChats: async ({ accountId }) => {++pinnedIsolationChatReads;return joining.listRows(accountId,await creation.listRows(accountId,foldersEnabled?folderRows(accountId):[chat(accountId)]));},
+  inventory: async () => {++pinnedIsolationInventoryReads;const value=structuredClone({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts:accountsVisible?accounts:[] });
+    if(conversationReadEnabled){
+      value.plugins[0].pluginId="telegram";
+      Object.assign(value.plugins[0].capabilities!, { read_receipts: true, "chat.get": true, "chat.flags": true, "chat.mark_unread": true });
+      value.accounts.forEach(account=>{account.pluginId="telegram";});
+    }
+    if(stickerPreviewsEnabled)thumbnailInventories.add(value.plugins[0]);return value;},
+  listChats: async ({ accountId }) => {
+    ++pinnedIsolationChatReads;
+    const rows=await joining.listRows(accountId,await creation.listRows(accountId,foldersEnabled?folderRows(accountId):[chat(accountId)]));
+    if(holdReadChatSummary&&accountId==="Alpha") {
+      holdReadChatSummary=false;
+      await new Promise<void>(resolve=>{releaseReadChatSummary=resolve;});
+    }
+    return rows;
+  },
   history: async params => {
     const {thread}=params;
     if(cachedSearchEnabled)cachedHistoryCalls.push(structuredClone({method:"history",params}));
@@ -925,9 +957,23 @@ const client: CoreClient = {
       if(thread.topicId!==null&&!topicCache.get(thread.accountId)?.some(row=>row.thread.topicId===thread.topicId))throw {code:"not_found"};
     }
     const rows = cachedSearchEnabled || forums.has(thread.accountId) ? cachedRows(thread) : records.get(thread.accountId)!;
-    const page = cachedSearchEnabled ? actualHistory(thread, rows.slice(-params.limit))
+    const page: HistoryPage = cachedSearchEnabled ? actualHistory(thread, rows.slice(-params.limit))
       : { items: structuredClone(rows).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false,
         ownerContext:historyOwner(thread.accountId) };
+    if(readHistoryShape && JSON.stringify(thread)===JSON.stringify(readHistoryShape.thread)) {
+      const marker={kind:"gap" as const,gapId:"9"};
+      if(readHistoryShape.shape==="earlierGap")page.items.unshift(marker);
+      if(readHistoryShape.shape==="tailGap")page.items.push(marker);
+      if(readHistoryShape.shape==="targeted")page.target=rows.at(-1)?.messageId??null;
+    }
+    if(conversationReadEnabled && (params.window.kind==="latest"||params.window.kind==="refresh")) {
+      const row=[...rows].reverse().find(item=>item.direction==="in"&&!item.deleted&&item.topicId===thread.topicId);
+      if(row&&page.ownerContext) {
+        page.readSelection={messageId:row.messageId,rowKey:row.rowKey,ownerContext:{...page.ownerContext,
+          contextToken:(++readProofSerial).toString(16).padStart(32,"0")}};
+        conversationReadProofs.set(JSON.stringify(thread),page.readSelection);
+      }
+    }
     // Cached search remains enabled when the media checks run in the full suite.
     // Both projection modes must reach the same held History reply checkpoint.
     const hold = heldViewerHistory;
@@ -1004,6 +1050,62 @@ Object.assign(window, { actionFixture: {
     release:savedGifs.release, state:savedGifs.state},
   ...clearReset,
   ...scheduled.controls,
+  enableConversationRead(){
+    conversationReadEnabled=true;
+    client.getGhostMode=async()=>({enabled:readGhost,limitedPlatforms:[],deliveryIncomplete:false});
+    client.setGhostMode=async({enabled})=>{
+      readGhost=enabled;listeners.forEach(listener=>listener({kind:"ghostMode"}));
+      return {enabled,limitedPlatforms:[],deliveryIncomplete:false};
+    };
+    client.refreshChatFlags=async({thread})=>({thread,sessionId:"read-fixture",contextToken:"unread-flag",pinned:null,archived:null,
+      markedUnread:conversationUnreadMarks.has(thread.accountId),muted:null,muteUntil:null,muteState:"inherited",autoDeleteSeconds:null,
+      canSetMute:false,canSetAutoDelete:false});
+    client.setChatFlag=async({thread,sessionId,contextToken,flag,value})=>{
+      if(thread.chatId!=="chat"||thread.topicId!==null||sessionId!=="read-fixture"||contextToken!=="unread-flag"||flag!=="markedUnread")throw {code:"conflict"};
+      if(value)conversationUnreadMarks.add(thread.accountId);
+      else conversationUnreadMarks.delete(thread.accountId);
+      publish(thread.accountId);
+      return null;
+    };
+    client.markConversationRead=async params=>{
+      const request={method:"markConversationRead" as const,params:structuredClone(params)};
+      conversationReadCalls.push(request);
+      const {thread,selection}=params;
+      const expected=conversationReadProofs.get(JSON.stringify(thread));
+      if(JSON.stringify(expected)!==JSON.stringify(selection))throw {code:"conflict"};
+      const mode=nextConversationRead;nextConversationRead="ack";
+      if(mode==="hold")await new Promise<void>(resolve=>{releaseConversationRead=resolve;});
+      if(mode==="stale")throw {code:"conflict"};
+      if(!readGhost)nativeReadCalls.push(request);
+      if(mode==="unknown")throw {code:"unavailable",outcomeUnknown:true,retrySafe:false};
+      setConversationUnreadCount(thread,0);
+      if(thread.topicId===null)conversationUnreadMarks.delete(thread.accountId);
+      ++readCompleted;publish(thread.accountId);
+      return null;
+    };
+    listeners.forEach(listener=>listener({kind:"inventory"}));
+  },
+  seedConversationRead(thread:ThreadKey){
+    const index=++readSerial;
+    const rows=records.get(thread.accountId)!;
+    const message={rowKey:String(40000+index*2),messageId:"read-in-"+index,topicId:thread.topicId,direction:"in" as const,senderName:"Read receipt fixture",
+      sentAt:String(40000+index*2),text:"Incoming receipt anchor "+index,entities:[],mediaKind:null,edited:false,deleted:false,delivery:null,replyTo:null};
+    rows.push(message,{...message,rowKey:String(40001+index*2),messageId:"read-out-"+index,direction:"out",text:"Outgoing after receipt anchor "+index});
+    setConversationUnreadCount(thread,1);
+    publish(thread.accountId);
+    return {messageId:message.messageId,rowKey:message.rowKey};
+  },
+  shapeConversationReadHistory(thread:ThreadKey,shape:NonNullable<typeof readHistoryShape>["shape"]|null){
+    readHistoryShape=shape===null?null:{thread,shape};publish(thread.accountId);
+  },
+  nextConversationRead(mode:typeof nextConversationRead){nextConversationRead=mode;},
+  pendingConversationRead:()=>!!releaseConversationRead,
+  releaseConversationRead(){const resolve=releaseConversationRead;releaseConversationRead=undefined;resolve?.();},
+  holdReadChatSummary(){holdReadChatSummary=true;},
+  readChatSummaryHeld:()=>!!releaseReadChatSummary,
+  releaseReadChatSummary(){const resolve=releaseReadChatSummary;releaseReadChatSummary=undefined;resolve?.();},
+  conversationReadProof:(thread:ThreadKey)=>conversationReadProofs.get(JSON.stringify(thread)),
+  conversationReadCalls:()=>conversationReadCalls,nativeReadCalls:()=>nativeReadCalls,completedConversationRead:()=>readCompleted,
   cachedViewer(enabled:boolean){viewerEnabled=enabled;
     if(enabled&&!viewerOriginal){viewerOriginal=new Map([...records].map(([id,rows])=>[id,structuredClone(rows)]));
       const originalRevoke=URL.revokeObjectURL;URL.revokeObjectURL=url=>{if([...document.querySelectorAll('img,audio,video')].some(element=>element.getAttribute('src')===url))++viewerUnsafeRevocations;originalRevoke.call(URL,url);};restoreViewerRevoke=()=>{URL.revokeObjectURL=originalRevoke;};

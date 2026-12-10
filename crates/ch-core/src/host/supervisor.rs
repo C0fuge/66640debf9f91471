@@ -219,6 +219,13 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
+    fn suppresses_activity(&self, mode: Option<bool>, plugin: &str, account: Option<&str>) -> bool {
+        mode.unwrap_or_else(|| account.is_some_and(|account| {
+            self.lock().get(plugin).and_then(|plugin| plugin.accounts.get(account))
+                .is_some_and(|record| record.spec.ghost)
+        }))
+    }
+
     pub fn new() -> Self {
         Self {
             ghost: Mutex::new(None),
@@ -649,6 +656,8 @@ pub(crate) enum Command {
         ordinary:Option<Arc<crate::clear_history::SendLease>>,
         #[cfg(target_os="linux")]
         album: Option<Arc<crate::album_sends::Frame>>,
+        #[cfg(target_os="linux")]
+        receipt: Option<Arc<crate::runtime::read_receipts::ReadFrame>>,
         sticker: Option<Box<crate::sticker_sends::StickerFramePermit>>,
         #[cfg(target_os = "linux")]
         input: Option<super::inputs::InputScope>,
@@ -730,6 +739,10 @@ trait FramePublication: Send + Sync {
     fn publication_gate(&self)->Option<&Mutex<()>> {None}
     fn admit(&self)->bool;
     fn published(&self);
+    fn read_receipt(&self) -> Option<(&crate::runtime::read_receipts::ReadFrame, &Registry)> {
+        None
+    }
+    fn refuse_read_receipt(&self) {}
 }
 
 enum Out {
@@ -1119,6 +1132,8 @@ struct Delivery {
     #[cfg(target_os = "linux")]
     origin: Option<LogicalOwnerObservation>,
     event: Event,
+    #[cfg(target_os = "linux")]
+    receipt_echo: Option<ordinary_send::InboxEcho>,
     /// Answer this id after delivery (the event was sent as a request).
     ack: Option<(RequestId, Arc<Conn>)>,
 }
@@ -1829,6 +1844,7 @@ impl Supervisor {
                     }
                     Some(Command::Call { method, params, cancel, request_id, reply, sticker,
                         #[cfg(target_os="linux")] album,
+                        #[cfg(target_os="linux")] receipt,
                         #[cfg(target_os="linux")] sign_out_work,
                         #[cfg(target_os="linux")] ordinary,
                         #[cfg(target_os = "linux")] input }) => {
@@ -1837,17 +1853,27 @@ impl Supervisor {
                             let _ = reply.send(Err(HostError::code(ErrorCode::Cancelled, "request cancelled before dispatch")));
                             continue;
                         }
+                        #[cfg(target_os="linux")]
+                        if let Some(receipt) = &receipt
+                            && !self.registry.plugin_state(&self.plugin_id)
+                                .and_then(|state| state.capabilities().cloned())
+                                .is_some_and(|caps| receipt.matches_run(&caps))
+                        {
+                            let _ = reply.send(Err(HostError::ShuttingDown));
+                            continue;
+                        }
                         // Hold the switch through frame admission so enabling ghost
                         // linearizes with any queued activity operation.
                         let manual_read = matches!(method.as_str(), "mentions.read" | "reactions.read");
                         let ghost = (manual_read || matches!(method.as_str(), "read.send_receipt" | "typing.send"))
                             .then(|| self.registry.ghost.lock().unwrap_or_else(|e| e.into_inner()));
-                        if ghost.as_ref().is_some_and(|mode| mode.unwrap_or_else(|| {
-                            params.get("account_id").and_then(Value::as_str).is_some_and(|account| {
-                                self.registry.lock().get(&self.plugin_id).and_then(|plugin| plugin.accounts.get(account))
-                                    .is_some_and(|record| record.spec.ghost)
-                            })
-                        })) {
+                        if ghost.as_ref().is_some_and(|mode| self.registry.suppresses_activity(
+                            **mode, &self.plugin_id, params.get("account_id").and_then(Value::as_str))) {
+                            #[cfg(target_os="linux")]
+                            if let Some(receipt) = &receipt && !receipt.note_ghost_local() {
+                                let _ = reply.send(Err(HostError::ShuttingDown));
+                                continue;
+                            }
                             let result = if manual_read {
                                 Err(HostError::code(ErrorCode::NotSupported, "marking as read is disabled in ghost mode"))
                             } else {
@@ -1872,7 +1898,10 @@ impl Supervisor {
                             Err(e) => { let _ = reply.send(Err(HostError::Json(e))); }
                             Ok(frame) => {
                                 #[cfg(target_os="linux")]
-                                let ordinary=ordinary.map(|lease|ordinary_send::Record::new(conn.clone(),id,name,&params,Instant::now()+timeout,cancel.as_ref(),ordinary_send::Owners {lease,sign_out_work:sign_out_work.clone(),album:album.clone()}));
+                                let ordinary=ordinary.map(|lease|ordinary_send::Record::new(conn.clone(),id,name,&params,Instant::now()+timeout,cancel.as_ref(),ordinary_send::Owners {
+                                    lease, sign_out_work: sign_out_work.clone(), album: album.clone(),
+                                    receipt: receipt.map(|receipt|(receipt, self.registry.clone())),
+                                }));
                                 #[cfg(target_os="linux")]
                                 if let Some(record)=&ordinary {conn.ordinary_sends().insert(id,record.clone());}
                                 #[cfg(target_os="linux")]
@@ -2605,16 +2634,29 @@ async fn writer_loop<W:tokio::io::AsyncWrite+Unpin>(mut stdin: W, mut rx: mpsc::
                     use std::task::Poll;
                     let _publication=publication.publication_gate().map(|gate|
                         gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-                    if !publication.admit() {return Poll::Ready(Ok(None));}
-                    match std::pin::Pin::new(&mut stdin).poll_write(cx,&frame) {
-                        Poll::Ready(Ok(0))=>Poll::Ready(Err(std::io::Error::from(std::io::ErrorKind::WriteZero))),
-                        Poll::Ready(Ok(n))=>{
-                            publication.published();
-                            Poll::Ready(Ok(Some(n)))
-                        },
-                        Poll::Ready(Err(error))=>Poll::Ready(Err(error)),
-                        Poll::Pending=>Poll::Pending,
+                    let mut write = || {
+                        if !publication.admit() {return Poll::Ready(Ok(None));}
+                        match std::pin::Pin::new(&mut stdin).poll_write(cx,&frame) {
+                            Poll::Ready(Ok(0))=>Poll::Ready(Err(std::io::Error::from(std::io::ErrorKind::WriteZero))),
+                            Poll::Ready(Ok(n))=>{
+                                publication.published();
+                                Poll::Ready(Ok(Some(n)))
+                            },
+                            Poll::Ready(Err(error))=>Poll::Ready(Err(error)),
+                            Poll::Pending=>Poll::Pending,
+                        }
+                    };
+                    if let Some((receipt, registry)) = publication.read_receipt() {
+                        let ghost = registry.ghost.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if !registry.suppresses_activity(*ghost, receipt.plugin(), Some(receipt.account()))
+                            && let Some(result) = receipt.with_frontier(write)
+                        {
+                            return result;
+                        }
+                        publication.refuse_read_receipt();
+                        return Poll::Ready(Ok(None));
                     }
+                    write()
                 }).await;
                 let written=match first {Ok(Some(n))=>n,Ok(None)=>continue,Err(error)=>return Some(error)};
                 (frame,Some(actual),written)
@@ -2906,6 +2948,7 @@ fn resolve(
                             #[cfg(target_os="linux")] sign_out_work: work,
                             #[cfg(target_os="linux")] ordinary: None,
                             #[cfg(target_os="linux")] album: None,
+                            #[cfg(target_os="linux")] receipt: None,
                             #[cfg(target_os="linux")] input: None,
                         });
                     }
@@ -3136,11 +3179,25 @@ async fn handle_incoming(
                     #[cfg(not(target_os = "linux"))]
                     registry.update_account(pid, account_id, change);
                 }
+                #[cfg(target_os = "linux")]
+                let receipt_echo = if id.is_some() {
+                    match ordinary_send::acknowledged_inbox_echo(conn, &event) {
+                        Ok(echo) => echo,
+                        Err(error) => {
+                            respond(id, Err(error));
+                            return;
+                        }
+                    }
+                } else {
+                    None
+                };
                 let item = Delivery {
                     #[cfg(target_os="linux")]
                     actual,
                     #[cfg(target_os = "linux")]
                     origin,
+                    #[cfg(target_os = "linux")]
+                    receipt_echo,
                     event,
                     ack: id.map(|id| (id, Arc::clone(conn))),
                 };
@@ -3173,7 +3230,9 @@ async fn delivery_loop(
     while let Some(item) = rx.recv().await {
         let name = item.event.name();
         #[cfg(target_os = "linux")]
-        let r = if let Some(sink) = &target.owned {
+        let r = if let Some(echo) = item.receipt_echo.filter(|echo| echo.stage_only()) {
+            echo.stage(item.origin.as_ref())
+        } else if let Some(sink) = &target.owned {
             match item.origin {
                 Some(origin) => sink.deliver_owned(&plugin_id, origin, item.event).await,
                 None => Err("account event has no original owner context".into()),

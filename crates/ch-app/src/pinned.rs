@@ -73,6 +73,8 @@ enum Job {
     GlobalSearch(Box<cache_search::GlobalJob>),
     #[cfg(target_os = "linux")]
     ExportChat(Box<chat_export::Job>),
+    #[cfg(target_os = "linux")]
+    MarkRead(Box<read_receipts::Job>),
     HistorySample { thread: Thread, before_at: ch_protocol::Timestamp },
     OpenCached {thread:Thread,message_id:String,limit:u32,context:Option<String>},
     Topics {thread:Thread,source:TopicSource,limit:u32,cursor:Option<String>},
@@ -169,6 +171,9 @@ impl Service {
         self.admit(Job::Pinned {thread,limit,cursor}).await
     }
     async fn admit(self:&Arc<Self>,job:Job)->Result<Value> {
+        self.admit_with(|| Ok(job)).await
+    }
+    async fn admit_with(self: &Arc<Self>, job: impl FnOnce() -> Result<Job>) -> Result<Value> {
         let (send,receive)=oneshot::channel();
         {
             let mut state=self.state.lock().unwrap_or_else(|e|e.into_inner());
@@ -176,7 +181,7 @@ impl Service {
             let slot=self.slots.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;
             // Both actual admissions precede one-use proof consumption. Failed
             // global/forum admission leaves the page's proof untouched.
-            let job=match job {
+            let job=match job()? {
                 Job::OwnProfileEdit(job)=>Job::OwnProfileEdit(Box::new(job.admit(self)?)),
                 Job::FolderManagement(job)=>Job::FolderManagement(Box::new(job.admit(self)?)),
                 Job::Folders(job)=>Job::Folders(Box::new(job.admit(self)?)),
@@ -229,6 +234,8 @@ impl Service {
                     Job::GlobalSearch(job)=>service.search_global_work(*job,life).await,
                     #[cfg(target_os = "linux")]
                     Job::ExportChat(job)=>service.export_chat_work(*job,life).await,
+                    #[cfg(target_os = "linux")]
+                    Job::MarkRead(job)=>service.mark_read_work(*job,life).await,
                     Job::HistorySample { thread, before_at } => service.history_sample_work(thread, before_at, life).await,
                     Job::OpenCached {thread,message_id,limit,context}=>service.open_cached_work(thread,message_id,limit,context,life).await,
                     Job::Topics {thread,source,limit,cursor}=>service.topics_work(thread,source,limit,cursor,life).await,
@@ -376,6 +383,8 @@ pub(crate) use topic_picker::Source as TopicSource;
 #[path="cache_search.rs"]
 mod cache_search;
 
+#[path = "read_receipts.rs"]
+pub(crate) mod read_receipts;
 #[path = "history_sample.rs"]
 mod history_sample;
 #[path = "edit_history.rs"]

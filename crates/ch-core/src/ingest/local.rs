@@ -284,6 +284,32 @@ impl Ingest {
             .0)
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn apply_original_read(
+        &self,
+        account_id: &str,
+        chat_id: &str,
+        topic_id: Option<&str>,
+        max_message_id: &str,
+        check: impl FnOnce(&Connection) -> bool,
+    ) -> Result<Option<Applied>> {
+        let (applied, changed) = self.local_tx(account_id, "local.read", |conn, out, now| {
+            if !check(conn) {
+                return Ok(false);
+            }
+            self.on_read_inbox(conn, account_id, chat_id, topic_id, max_message_id, Some(0), now, out)?;
+            if topic_id.is_none()
+                && let Some(mut chat) = ch_db::get_conversation(conn, account_id, chat_id)?
+            {
+                chat.local_read_at = Some(now);
+                chat.updated_at = now;
+                ch_db::update_conversation(conn, &chat)?;
+            }
+            Ok(true)
+        })?;
+        Ok(changed.then_some(applied))
+    }
+
     /// `messages.pin` / `messages.unpin` succeeded. `message_id: None` with `pinned: false` unpins all.
     pub fn apply_pinned(
         &self,

@@ -132,7 +132,17 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   }, [accountId]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (document.querySelector("dialog[open]")) return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
+      if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === "w" && chat) {
+        event.preventDefault();
+        setSelection(null);
+        setSelectedTopic(null);
+        setTopicsOpen(false);
+        setTopicNotice("");
+        setGlobalFocus(null);
+        setShowThread(false);
+        return;
+      }
       if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === "s") {
         event.preventDefault();
         if (!event.repeat) preferences.toggleStreamer();
@@ -146,7 +156,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [client, preferences]);
+  }, [client, preferences, chat]);
   const reconcile = useCallback((rows: ChatSummary[]) => {
     setSelection(prev => {
       if (!prev || prev.thread.accountId !== accountId) return prev;

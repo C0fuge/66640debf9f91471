@@ -181,13 +181,22 @@ impl App {
                 self.thread(&thread).await?;
                 let h = self.history.clone();
                 let ck = thread.chat_key();
+                #[cfg(target_os = "linux")]
+                let remember_read_anchor = matches!(window, Window::Latest | Window::Refresh);
                 let page = match window {
                     Window::Latest => h.open(&ck, limit).await?,
                     Window::Refresh => h.refresh(&ck, limit).await?,
                     Window::Older { before } => h.older(&ck, before.as_deref(), limit).await?,
                     Window::Newer { after } => h.newer(&ck, &after, limit).await?,
                 };
+                #[cfg(target_os = "linux")]
+                if remember_read_anchor {
+                    return self.project_original_read_history(page, thread).await;
+                }
                 self.project_reaction_history(page).await
+            }
+            Request::MarkConversationRead { thread, selection } => {
+                self.mark_conversation_read(thread, selection).await
             }
             Request::FillGap { thread, gap_id } => {
                 let (c, _) = self.thread(&thread).await?;

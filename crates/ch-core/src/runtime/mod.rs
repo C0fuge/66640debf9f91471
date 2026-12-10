@@ -39,6 +39,10 @@ pub(crate) mod reference_queue;
 #[cfg(target_os="linux")]
 mod reference_backfill;
 mod root;
+#[cfg(target_os = "linux")]
+pub(crate) mod read_receipts;
+#[cfg(target_os = "linux")]
+pub use read_receipts::{MarkReadError, ReadObservation, incoming_receipt_anchor};
 mod sink;
 
 #[cfg(target_os="linux")]

@@ -1,3 +1,4 @@
+import type { ConversationRead } from "./conversationRead";
 import type { ForwardReview } from "./messageForward";
 import type { AppPreferences, PreferencesView } from "../preferences/model";
 import type { GifSearch, GifSearchPage, GifSend, SavedGifSelection, SavedGifs } from "./savedGifs";
@@ -261,6 +262,7 @@ export interface HistorySample {
 }
 
 export interface HistoryPage {
+  readSelection?: ReplySelection;
   historyGeneration?:string|null;
   timestampHistory?: "partial" | "noProgress";
   target?: string | null;
@@ -658,6 +660,7 @@ export interface CoreOperations {
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;
   sampleHistoryBefore(params: InThread & { beforeAt: string }): Promise<HistorySample>;
   openCachedMessage(params: InThread & { messageId: string; limit: number; context?: string | null }): Promise<HistoryPage>;
+  markConversationRead(params: ConversationRead): Promise<null>;
   openCachedMedia(params:InThread&{selection:ReplySelection;attachmentId?:string;galleryFingerprint?:string}):Promise<CachedMediaDescriptor>;
   openChatAvatar(params:InThread):Promise<CachedMediaDescriptor|null>;
   closeCachedMedia(params:{sessionId:string}):Promise<null>;
@@ -730,7 +733,7 @@ export type ProfileStoriesView = {
   accountId:string; userId:string;
   items:{storyId:string;kind:"photo"|"video";caption:string|null;postedAt:number;expiresAt:number}[];
 };
-type OptionalOperation = RelationshipMethod | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
+type OptionalOperation = RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
 export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
   Partial<Pick<CoreOperations, OptionalOperation>> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;

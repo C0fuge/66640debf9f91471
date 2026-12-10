@@ -80,6 +80,48 @@ impl std::fmt::Debug for IngestOptions {
     }
 }
 
+/// Whether an observed inbound anchor has a later confirmed cached inbound row.
+pub(crate) fn cached_inbox_after(
+    conn: &Connection,
+    message: &MessageRow,
+    topic: Option<&str>,
+    compare_numeric_ids: bool,
+) -> ch_db::Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM message
+            WHERE conversation_id=?1 AND (?2 IS NULL OR topic_id=?2)
+              AND direction='in' AND deleted_at IS NULL AND is_scheduled=0
+              AND message_id NOT LIKE 'local:%'
+              AND (delivery IS NULL OR delivery NOT IN ('sending','failed'))
+              AND ((sent_at,id)>(?3,?4)
+                OR (?5 AND CAST(message_id AS INTEGER)>CAST(?6 AS INTEGER))))",
+        rusqlite::params![message.conversation_id, topic, message.sent_at, message.id,
+            compare_numeric_ids, message.message_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// A server activity timestamp beyond the latest materialized confirmed row.
+pub(crate) fn missing_cached_tail(
+    conn: &Connection,
+    conversation_id: i64,
+    topic: Option<&str>,
+    last_message_at: Option<Millis>,
+) -> ch_db::Result<bool> {
+    let Some(last_message_at) = last_message_at else {
+        return Ok(false);
+    };
+    Ok(conn.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM message
+            WHERE conversation_id=?1 AND (?2 IS NULL OR topic_id=?2)
+              AND sent_at>=?3 AND is_scheduled=0 AND deleted_at IS NULL
+              AND message_id NOT LIKE 'local:%'
+              AND (delivery IS NULL OR delivery NOT IN ('sending','failed')))",
+        rusqlite::params![conversation_id, topic, last_message_at],
+        |row| row.get(0),
+    )?)
+}
+
 /// Ingest errors. Anything else is a bug or a broken database.
 #[derive(Debug, thiserror::Error)]
 pub enum IngestError {
@@ -1268,6 +1310,25 @@ impl Ingest {
             out.ignore(format!("read.inbox for unknown chat {chat_id}"));
             return Ok(());
         };
+        let mut unread_count = unread_count;
+        if unread_count == Some(0)
+            && let Some(account) = ch_db::get_account(conn, account_id)?
+            && matches!(account.plugin_id.as_str(), "telegram" | "max")
+            && let Some(anchor) = ch_db::get_message(conn, conv_id, max_id)?
+            && anchor.topic_id.as_deref() == topic_id
+        {
+            let last_message_at = match topic_id {
+                Some(topic) => ch_db::get_topic(conn, conv_id, topic)?.and_then(|row| row.last_message_at),
+                None => ch_db::get_conversation_by_id(conn, conv_id)?.and_then(|row| row.last_message_at),
+            };
+            if cached_inbox_after(conn, &anchor, topic_id, account.plugin_id == "telegram")?
+                || missing_cached_tail(conn, conv_id, topic_id, last_message_at)?
+            {
+                // A receipt at an older cached frontier is evidence only of its
+                // own watermark. It cannot say the current conversation is empty.
+                unread_count = None;
+            }
+        }
         let mut changed = false;
         match topic_id {
             Some(tid) => {

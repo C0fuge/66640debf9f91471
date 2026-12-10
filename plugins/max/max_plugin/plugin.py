@@ -880,7 +880,9 @@ class MaxPlugin(Plugin):
         async def change(adapter, dispatch):
             unread = await adapter.send_read_receipt(chat, mid, dispatch)
             if unread is not None:
-                await account.read_inbox(params.chat_id, params.max_message_id, unread_count=unread)
+                await account.read_inbox(
+                    params.chat_id, params.max_message_id, unread_count=unread, ack=True
+                )
             return {}
 
         return await self._confirmed_mutation(account, change)

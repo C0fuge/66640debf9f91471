@@ -190,6 +190,11 @@ class OfflineClient:
         self.store.save_identity()
         self.closed.set()
 
+    async def send_read_receipt(self, chat_id, message_id, dispatch):
+        assert (chat_id, message_id) == (10, 20)
+        dispatch()
+        return 2
+
     async def recent(self, chat_id, limit):
         if self.scenario == "recent-pending":
             self.store.identity["recent_calls"] = self.store.identity.get("recent_calls", 0) + 1

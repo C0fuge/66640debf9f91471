@@ -464,3 +464,97 @@ async fn same_owner_actual_restart_and_replay_require_fresh_native_self_identity
         conn.fail_all(&registry,"synthetic test ended");core.shutdown().await;
     }
 }
+
+#[tokio::test]
+async fn read_receipt_ghost_toggle_vetoes_a_queued_actual_writer_before_first_byte() {
+    use crate::{history::ChatKey, runtime::MarkReadError};
+    use std::{future::Future, pin::Pin, task::{Context, Poll}};
+
+    struct HeldWrite {
+        entered: Option<oneshot::Sender<()>>,
+        release: oneshot::Receiver<()>,
+    }
+
+    impl tokio::io::AsyncWrite for HeldWrite {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            _: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            assert!(Pin::new(&mut self.release).poll(cx).is_pending(), "late ghost must veto before polling stdin again");
+            self.entered.take().unwrap().send(()).unwrap();
+            Poll::Pending
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    let (_temp, core) = fixture().await;
+    core.drain_initial_references_for_test().await;
+    let registry = core.host().test_registry();
+    let mut capabilities = ch_protocol::Capabilities::new();
+    capabilities.enable("read_receipts");
+    registry.set_plugin_state("fixture", PluginState::Running {
+        api_version: "1.2.0".into(), plugin_version: None, capabilities: Arc::new(capabilities),
+    });
+    let started = core.host().capture_start("fixture", "owner").await.unwrap();
+    assert!(registry.set_start("fixture", "owner", AccountSpec::default(), &started));
+    registry.update_start("fixture", "owner", &started, true, |record| {
+        record.info.wanted = true;
+        record.info.phase = AccountPhase::Running;
+        record.info.state = AccountState::Connected;
+    });
+    let (generation, row) = core.ingest().with_ingest(|ingest| {
+        let conn = ingest.db().conn();
+        let id = ch_db::insert_conversation(conn, &ch_db::ConversationRow {
+            account_id: "owner".into(), chat_id: "chat".into(), kind: "group".into(),
+            unread_count: 2, ..Default::default()
+        }).unwrap();
+        let row_id = ch_db::insert_message(conn, &ch_db::MessageRow {
+            conversation_id: id, message_id: "10".into(), direction: "in".into(),
+            ..Default::default()
+        }).unwrap();
+        let row = ch_db::get_message(conn, id, "10").unwrap().unwrap();
+        assert_eq!(row.id, row_id);
+        (ch_db::history_generation(conn, id).unwrap(), row)
+    }).await.unwrap();
+    let owner = core.accounts().storage_observation_for("owner").await.unwrap();
+    let proof = core.observe_conversation_read(owner, ChatKey::new("owner", "chat"), generation, &row).await.unwrap();
+    let receipt = core.original_read_frame(proof).await.unwrap();
+    assert_eq!(receipt.accept_result(true), Err(MarkReadError::Conflict));
+    let params = serde_json::to_value(receipt.params()).unwrap();
+    let lease = Arc::new(core.ingest().shared_ingest().lock().unwrap().ordinary_send_fence()
+        .send("owner", "chat").unwrap());
+    let (conn, queued) = connection(&registry);
+    let id = 19;
+    let method = "read.send_receipt";
+    let timeout = Duration::from_secs(8);
+    let expires = Instant::now() + timeout;
+    let (reply, result) = oneshot::channel();
+    let record = ordinary_send::Record::new(conn.clone(), id, method, &params, expires, None,
+        ordinary_send::Owners {lease, sign_out_work: None, album: None, receipt: Some((receipt.clone(), registry.clone()))});
+    conn.ordinary_sends().insert(id, record.clone());
+    conn.pending().insert(id, Pending {owner: PendingOwner::default(), kind: PendingKind::OrdinarySend(record.clone()),
+        method, deadline: expires, timeout, reply, _done: None});
+    assert!(record.queue(encode(&Request::new(id, method, &params)).unwrap()));
+    let (entered, first_poll) = oneshot::channel();
+    let (release, blocked) = oneshot::channel();
+    let writer = tokio::spawn(writer_loop(HeldWrite {entered: Some(entered), release: blocked}, queued));
+    tokio::time::timeout(timeout, first_poll).await.unwrap().unwrap();
+    core.host().set_ghost_mode(true).await;
+    conn.writer.try_send(Out::Close).unwrap_or_else(|_| panic!("fixture writer closed"));
+    release.send(()).unwrap();
+    assert!(tokio::time::timeout(timeout, writer).await.unwrap().unwrap().is_none());
+    assert_eq!(result.await.unwrap().unwrap_err().code(), ErrorCode::Cancelled);
+    assert_eq!(receipt.accept_result(true), Err(MarkReadError::Conflict));
+    assert!(!conn.ordinary_sends().contains_key(&id));
+    drop(record);
+    drop(receipt);
+    core.shutdown().await;
+}

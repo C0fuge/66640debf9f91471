@@ -1,11 +1,13 @@
 //! The canonical ordinary-send fence at the last generic Host ingress.
 //! Original actual holders survive timeout, caller loss and malformed late frames.
 use super::*;
+use crate::runtime::read_receipts::ReadFrame;
 
 pub(super) struct Owners {
     pub(super) lease: Arc<crate::clear_history::SendLease>,
     pub(super) sign_out_work: Option<Arc<super::super::sign_out_fence::Work>>,
     pub(super) album: Option<Arc<crate::album_sends::Frame>>,
+    pub(super) receipt: Option<(Arc<ReadFrame>, Arc<Registry>)>,
 }
 
 pub(super) struct Record {
@@ -18,7 +20,8 @@ pub(super) struct Record {
     lease: Arc<crate::clear_history::SendLease>,
     _sign_out_work:Option<Arc<super::super::sign_out_fence::Work>>,
     album: Option<Arc<crate::album_sends::Frame>>,
-    album_publication: Mutex<()>,
+    receipt: Option<(Arc<ReadFrame>, Arc<Registry>)>,
+    publication: Mutex<()>,
     published: AtomicBool,
     retained: AtomicBool,
     unknown: AtomicBool,
@@ -33,7 +36,7 @@ impl Record {
         cancel: Option<&CancellationToken>,
         owners: Owners,
     ) -> Arc<Self> {
-        let Owners { lease, sign_out_work, album } = owners;
+        let Owners { lease, sign_out_work, album, receipt } = owners;
         Arc::new(Self {
             conn,
             id,
@@ -51,31 +54,48 @@ impl Record {
             lease,
             _sign_out_work:sign_out_work,
             album,
-            album_publication: Mutex::new(()),
+            receipt,
+            publication: Mutex::new(()),
             published: AtomicBool::new(false),
             retained: AtomicBool::new(false),
             unknown: AtomicBool::new(false),
         })
     }
+    fn is_pending(&self, pending: &HashMap<i64, Pending>) -> bool {
+        pending.get(&self.id).is_some_and(|p| {
+            p.method == self.method
+                && matches!(&p.kind, PendingKind::OrdinarySend(record) if std::ptr::eq(record.as_ref(), self))
+        })
+    }
+
     pub(super) fn retain(&self) {
         self.retained.store(true, Ordering::Release);
         self.cancel.cancel();
     }
     pub(super) fn queue(self: &Arc<Self>, frame: Vec<u8>) -> bool {
         // The publication observer drops after the first positive write. The
-        // actual writer must independently retain all album sources to flush/drop.
-        let actual: Arc<dyn Send + Sync> = if self.album.is_some() { self.clone() } else { self.lease.clone() };
+        // actual writer retains album sources or the receipt owner through flush/drop.
+        let actual: Arc<dyn Send + Sync> = if self.album.is_some() || self.receipt.is_some() { self.clone() } else { self.lease.clone() };
         self.conn.send_owned_frame(frame, actual, self.clone())
     }
 }
 impl FramePublication for Record {
     fn publication_gate(&self) -> Option<&Mutex<()>> {
-        self.album.as_ref().map(|_| &self.album_publication)
+        (self.album.is_some() || self.receipt.is_some()).then_some(&self.publication)
+    }
+
+    fn read_receipt(&self) -> Option<(&ReadFrame, &Registry)> {
+        self.receipt.as_ref().map(|(receipt, registry)| (receipt.as_ref(), registry.as_ref()))
+    }
+
+    fn refuse_read_receipt(&self) {
+        self.cancel.cancel();
+        self.admit();
     }
 
     fn admit(&self) -> bool {
         let mut pending = self.conn.pending();
-        let same=pending.get(&self.id).is_some_and(|p|p.method==self.method && matches!(&p.kind,PendingKind::OrdinarySend(record) if std::ptr::eq(record.as_ref(),self)));
+        let same = self.is_pending(&pending);
         if same && !self.cancel.is_cancelled() && Instant::now() < self.deadline
             && self.album.as_ref().is_none_or(|album| album.can_publish())
         {
@@ -93,9 +113,83 @@ impl FramePublication for Record {
         false
     }
     fn published(&self) {
+        if let Some((receipt, _)) = &self.receipt {
+            receipt.note_publication();
+        }
         self.published.store(true, Ordering::Release);
     }
 }
+/// An exact acknowledged MAX event read on the original connection.
+pub(super) struct InboxEcho {
+    record: Arc<Record>,
+    stage_only: bool,
+    first_zero: bool,
+}
+
+impl InboxEcho {
+    pub(super) fn stage_only(&self) -> bool {
+        self.stage_only
+    }
+
+    pub(super) fn stage(self, origin: Option<&LogicalOwnerObservation>) -> Result<(), String> {
+        let Some((receipt, _)) = &self.record.receipt else {
+            return Err("original read receipt is unavailable".into());
+        };
+        let same_origin = origin.is_some_and(|origin| {
+            !origin.is_revoked() && self.record.conn.origins.as_ref()
+                .and_then(|origins| origins.freeze(receipt.account()))
+                .is_some_and(|current| current.same(origin))
+        });
+        let pending = self.record.conn.pending();
+        if !same_origin || !self.record.is_pending(&pending) || !receipt.can_stage_inbox_echo() {
+            return Err("original read receipt is unavailable".into());
+        }
+        if self.first_zero {
+            receipt.stage_inbox_zero();
+        }
+        // Zero stays strictly local to the original pending receipt. Replying
+        // to the MAX callback must not yet change the cache or the manual dot.
+        Ok(())
+    }
+}
+
+pub(super) fn acknowledged_inbox_echo(
+    conn: &Conn,
+    event: &Event,
+) -> Result<Option<InboxEcho>, ErrorObject> {
+    let Event::ReadInbox(event) = event else { return Ok(None); };
+    let conflict = || ErrorObject::new(ErrorCode::Unavailable, "original read receipt is unavailable");
+    let record = {
+        let records = conn.ordinary_sends();
+        let mut candidates = records.values().filter(|record| {
+            record.receipt.as_ref().is_some_and(|(receipt, _)| receipt.matches_inbox_echo(event))
+        });
+        let Some(record) = candidates.next().cloned() else { return Ok(None); };
+        if candidates.next().is_some() {
+            return Err(conflict());
+        }
+        record
+    };
+    // Match before enqueuing the event, never against a newer request after
+    // delayed delivery. Retained old publications make the tuple ambiguous.
+    let gate = record.publication.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let pending = conn.pending();
+    let (receipt, _) = record.receipt.as_ref().ok_or_else(conflict)?;
+    if !record.published.load(Ordering::Acquire) || !record.is_pending(&pending)
+        || !receipt.can_stage_inbox_echo()
+    {
+        return Err(conflict());
+    }
+    let first_zero = receipt.register_inbox_echo(event.unread_count);
+    drop(pending);
+    drop(gate);
+    Ok(Some(InboxEcho {
+        record,
+        stage_only: event.unread_count.is_none_or(|unread| unread == 0),
+        first_zero,
+    }))
+}
+
 /// Validate the original method before the generic raw/typed projection can
 /// release its actual holder. An echoed message must belong to its retained chat.
 fn success(record: &Record, raw: &[u8]) -> bool {
@@ -115,6 +209,7 @@ fn success(record: &Record, raw: &[u8]) -> bool {
         // This frozen method returns Empty, with no echoed target. Correlation
         // to the original request retains its original dispatch target.
         "scheduled.send_now" => serde_json::from_slice::<ScheduledSendNowResult>(raw).is_ok(),
+        "read.send_receipt" => photo_raw::members(raw).is_some_and(|fields| fields.is_empty()),
         _ => false,
     }
 }
@@ -179,7 +274,7 @@ pub(super) fn observe_response(conn: &Arc<Conn>, raw: &[u8]) -> bool {
             }
         })();
         let mut pending = conn.pending();
-        let same=pending.get(&record.id).is_some_and(|p|p.method==record.method && matches!(&p.kind,PendingKind::OrdinarySend(actual) if Arc::ptr_eq(actual,&record)));
+        let same = record.is_pending(&pending);
         let correlated = record.published.load(Ordering::Acquire)
             && (same
                 || (!pending.contains_key(&record.id) && record.retained.load(Ordering::Acquire)));

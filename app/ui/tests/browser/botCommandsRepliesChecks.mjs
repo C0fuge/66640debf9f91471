@@ -13,20 +13,30 @@ export async function checkBotCommandsReplies({page,screenshotDir,chooseTopic}){
   const composerReady=()=>page.waitForFunction(()=>{const element=document.querySelector('.composer-form textarea');return element&&!element.disabled;});
   async function files(){const disclosure=page.locator('.composer-files .composer-disclosure');if(await disclosure.getAttribute('aria-expanded')!=="true")await disclosure.click();await caption().waitFor();}
   async function latestTopicHistoryReady(){
-    // Composer readiness and the History read finish before the virtualizer's
-    // latest-page scroll/row measurements. After remounting and opening files,
-    // wait for the intended DOM tail at the actual bottom before choosing a row.
-    await page.waitForFunction(scope=>{
+    // A re-opened topic can land on unread history. Wait for this topic's
+    // latest-page read, then use the ordinary Latest control before choosing
+    // a virtualized row at the measured bottom.
+    const position=allowLatest=>page.waitForFunction(({scope,allowLatest})=>{
       const history=document.querySelector('.thread-scroll'),heading=document.querySelector('.thread-heading h2');
       const call=window.actionFixture.cachedHistoryCalls().at(-1),thread=call?.params.thread;
       const tail=window.actionFixture.cachedHistoryTail(scope);
       if(!history||history.getAttribute('aria-busy')!=="false"||heading?.textContent!=="Alpha Remote <topic>"
-        ||thread?.accountId!==scope.accountId||thread.chatId!==scope.chatId||thread.topicId!==scope.topicId||call.params.window.kind!=="latest"||!tail)return false;
+        ||thread?.accountId!==scope.accountId||thread.chatId!==scope.chatId||thread.topicId!==scope.topicId||call.params.window.kind!=="latest"
+        ||!tail||history.clientHeight<=0)return false;
       const row=[...history.querySelectorAll('[data-message-id]')].find(element=>element.dataset.messageId===tail);
-      if(!row||history.clientHeight<=0)return false;
-      const clip=history.getBoundingClientRect(),box=row.getBoundingClientRect();
-      return box.height>0&&Math.abs(history.scrollHeight-history.scrollTop-history.clientHeight)<=1&&Math.abs(box.bottom-clip.bottom)<=1;
-    },scope,{timeout:30_000});
+      if(row){
+        const clip=history.getBoundingClientRect(),box=row.getBoundingClientRect();
+        if(box.height>0&&Math.abs(history.scrollHeight-history.scrollTop-history.clientHeight)<=1&&Math.abs(box.bottom-clip.bottom)<=1)return "bottom";
+      }
+      return allowLatest&&history.parentElement?.querySelector('.thread-latest')?"above":false;
+    },{scope,allowLatest},{timeout:30_000});
+    const settled=await position(true);
+    const above=await settled.jsonValue()==="above";
+    await settled.dispose();
+    if(above){
+      await button("Latest ↓").click();
+      await (await position(false)).dispose();
+    }
   }
   const snapshot=()=>page.evaluate(()=>({draft:document.querySelector('.composer-form textarea').value,caption:document.querySelector('.composer-file-review textarea').value,
     heading:document.querySelector('.thread-heading h2').textContent,reply:document.querySelector('.composer-reply')?.textContent??null,outbox:document.querySelectorAll('.composer-outbox-list > li').length,

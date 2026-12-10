@@ -33,6 +33,15 @@ impl HostHandle {
         ) {
             return Ok(None);
         }
+        self.original_chat_work_lease(plugin, method, params)
+    }
+
+    pub(super) fn original_chat_work_lease(
+        &self,
+        plugin: &str,
+        method: &str,
+        params: &Value,
+    ) -> Result<Option<Arc<crate::clear_history::SendLease>>, HostError> {
         let Some(domain) = self.0.ordinary_sends.get() else {
             return Ok(None);
         };

@@ -20,14 +20,16 @@ tags belong to the person linked to those chats.
 | Telegram albums | Group adjacent observed photo/video messages and preserve actions and cached navigation for each member. Send staged photo and MP4 files immediately as one ordered group with a single caption. Adopt the returned group atomically, and leave the stages reusable when local validation fails before dispatch. |
 | Cached gallery | Move between the observed photo/video attachments in the same contiguous topic interval. Require the exact attachment owner and close the previous file before opening another. Use the existing explicit download action when the bytes are missing. |
 | Chat-list activity | Show separately cached unread message, mention and reaction counts for each chat. |
+| Keyboard chat navigation | Move within the visible chat list with Ctrl+Tab, Ctrl+Page Up/Down, or the focused row's arrow keys. Use Alt+Up/Down for unread chats, Ctrl+digits for folder tabs, and Ctrl+W to close the selected chat. |
+| Explicit read receipt | Mark the latest displayed incoming message read with the original history selection. In ghost mode apply the choice locally. With MAX, preserve unread counters until the matching staged zero and final acknowledgement settle. |
 | Desktop bundle | Install a verified Linux bundle into the user menu, update without replacing the active release before setup succeeds, opt into autostart, and uninstall while preserving application data. |
 
 ## Remaining legacy workflows
 
 | Area | Work to verify or complete from the old UI |
 |---|---|
-| Timeline | Mention and reaction jumps, sending read receipts, direct channel comments and custom service-message rows. |
-| Chat list and navigation | Last sender and media thumbnail, draft and typing indicators, full keyboard navigation, and shared local folders. |
+| Timeline | Mention and reaction jumps, optional automatic read receipts, direct channel comments and custom service-message rows. |
+| Chat list and navigation | Last sender and media thumbnail, draft and typing indicators, and shared local folders. |
 | Composer and message actions | Clipboard and drag-and-drop file input, voice and round-video recording, scheduled and silent send controls and album replies, mention and emoji completion, multi-target forwarding, and media caption edits. |
 | Media | Gallery zoom, pan, rotate and attachment actions, uncached media loading, continuous voice and music playback, and per-chat-kind download policies. |
 | Desktop and privacy | Global quiet hours, mention overrides, per-chat notification exceptions and notification reply and mark-read actions. Review passcode, tray, activity history and cache controls against the old workflows. |

@@ -293,6 +293,7 @@ pub(crate) enum Request {
         window: Window,
         limit: u32,
     },
+    MarkConversationRead { thread: Thread, selection: crate::replies::Selection },
     SampleHistoryBefore { thread: Thread, before_at: ch_protocol::Timestamp },
     OpenCachedMessage {thread:Thread,message_id:String,limit:u32,context:Option<String>},
     OpenCachedMedia {

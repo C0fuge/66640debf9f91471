@@ -11,6 +11,7 @@ import { Archive, AtSign, ChevronRight, Heart, MessageCircle, MoreHorizontal, Pi
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ChatListPaneProps, ChatSummary, CoreChange, PluginSummary, AccountSummary, MediaAccess } from "../core";
 import { useSnapshot } from "./useSnapshot";
+import { chatFolderKey, chatStep, chatStepKey } from "./chatNavigation";
 import { ChatFlagsPanel } from "./ChatFlagsPanel";
 import { folderContext,nativeInbox,supportedFolder } from "./folders/folderReads";
 import { ManualFoldersPanel } from "./folders/ManualFoldersPanel";
@@ -116,6 +117,8 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
   const archive=filter.kind==="archive",scoped=filter.kind==="folder";
   const scroller = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  const folderControls = useRef<HTMLDivElement>(null);
+  const focusChat = useRef<string | null>(null);
   useEffect(() => { if (data) onSnapshot?.(data); }, [data, onSnapshot]);
   const term = query.trim().toLocaleLowerCase();
   const memberView=scoped&&!folders.state.cacheStale&&folders.state.members?.folderId===folderId
@@ -137,6 +140,42 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
     estimateSize: () => rowHeight,
     getItemKey: index => rows[index].thread.chatId,
     overscan: 5,
+  });
+  function stepChat(current: string | null, direction: 1 | -1, unreadOnly: boolean, moveFocus: boolean) {
+    const index = chatStep(rows, current, direction, unreadOnly);
+    if (index < 0) return;
+    const row = rows[index];
+    setMenu(null);
+    if (moveFocus) {
+      const button = Array.from(scroller.current?.querySelectorAll<HTMLButtonElement>(".chat-row") ?? [])
+        .find(node => node.dataset.chatId === row.thread.chatId);
+      if (button) button.focus({ preventScroll: true });
+      else focusChat.current = row.thread.chatId;
+    }
+    virtual.scrollToIndex(index, { align: "auto" });
+    onSelectChat(row);
+  }
+  useEffect(() => {
+    function keyboard(event: KeyboardEvent) {
+      if (error || document.querySelector("dialog[open]")) return;
+      const folderNumber = chatFolderKey(event);
+      if (folderNumber !== null) {
+        const button = folderNumber === 0
+          ? folderControls.current?.querySelector<HTMLButtonElement>("[data-default-folder]")
+          : folderControls.current?.querySelectorAll<HTMLButtonElement>("button:not([data-default-folder])")[folderNumber - 1];
+        if (button && !button.disabled) {
+          event.preventDefault();
+          button.click();
+        }
+        return;
+      }
+      const step = chatStepKey(event);
+      if (!step || !rows.length) return;
+      event.preventDefault();
+      stepChat(selectedThread?.chatId ?? null, step.direction, step.unreadOnly, false);
+    }
+    window.addEventListener("keydown", keyboard);
+    return () => window.removeEventListener("keydown", keyboard);
   });
   useLayoutEffect(() => { virtual.measure(); }, [virtual, rowHeight]);
   useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [filter, query, categoryId]);
@@ -168,9 +207,9 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
       </label>}
       {hasCategories && categories.error && <p className="pane-error" role="status">{t("Could not load categories.")}
         <button type="button" onClick={categories.retry}>{t("Retry")}</button></p>}
-      <div className="chat-folders" aria-label={t("Chat folders")}>
-        {!defaultInbox&&<button type="button" aria-pressed={filter.kind==="inbox"} onClick={()=>{setMenu(null);setFilter({kind:"inbox"});}}><MessageCircle size={14}/>{t("Inbox")}</button>}
-        {definitions.map(folder=>nativeInbox(folder)?<button key={folder.folderId} type="button" aria-pressed={filter.kind==="inbox"} onClick={()=>{setMenu(null);setFilter({kind:"inbox"});}}><MessageCircle size={14}/>{t("Inbox")}</button>
+      <div className="chat-folders" ref={folderControls} aria-label={t("Chat folders")}>
+        {!defaultInbox&&<button type="button" data-default-folder aria-pressed={filter.kind==="inbox"} onClick={()=>{setMenu(null);setFilter({kind:"inbox"});}}><MessageCircle size={14}/>{t("Inbox")}</button>}
+        {definitions.map(folder=>nativeInbox(folder)?<button key={folder.folderId} type="button" data-default-folder aria-pressed={filter.kind==="inbox"} onClick={()=>{setMenu(null);setFilter({kind:"inbox"});}}><MessageCircle size={14}/>{t("Inbox")}</button>
           :<button key={folder.folderId} type="button" aria-label={t("Folder {title}",{title:folder.title||t("Unnamed folder")})} title={supportedFolder(folder)?folder.title||t("Unnamed folder"):t("This folder uses unsupported matching rules.")} aria-pressed={folderId===folder.folderId}
             disabled={folders.state.cacheStale||!folderContext(folders.state.cache?.context)||!supportedFolder(folder)||typeof client.listFolderChats!=="function"}
             onClick={()=>{setMenu(null);setFilter({kind:"folder",folderId:folder.folderId});}}>{folder.title||t("Unnamed folder")}</button>)}
@@ -224,7 +263,20 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
           const preview = loadingPreview ? t("Loading history…") : row.lastMessagePreview
             ? <MessagePreview>{row.lastMessagePreview}</MessagePreview> : row.lastMessageKind || t("No messages");
           return <li key={item.key} style={{ height: item.size, transform: `translateY(${item.start}px)` }} aria-posinset={item.index + 1} aria-setsize={rows.length}>
-            <button className="chat-row" aria-current={active ? "true" : undefined} onClick={() => { setMenu(null); onSelectChat(row); }}>
+            <button className="chat-row" data-chat-id={row.thread.chatId} aria-current={active ? "true" : undefined}
+              ref={button => {
+                if (button && focusChat.current === row.thread.chatId) {
+                  focusChat.current = null;
+                  button.focus({ preventScroll: true });
+                }
+              }}
+              onKeyDown={event => {
+                if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                event.preventDefault();
+                stepChat(row.thread.chatId, event.key === "ArrowDown" ? 1 : -1, false, true);
+              }}
+              onClick={() => { setMenu(null); onSelectChat(row); }}>
               <span className={`row-avatar tone-${avatarTone(row.thread.chatId)}`} aria-hidden="true">{initials(title)}
                 {platformName && <i title={platformName} className="platform-mark" style={{ color: platformColor }}>{Array.from(platformName)[0]}</i>}
               </span>

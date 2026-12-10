@@ -31,6 +31,27 @@ def test_global_ghost_preference_does_not_prevent_max_account_start(core_factory
     core.stop()
 
 
+@pytest.mark.parametrize("auto_answer", [True, False])
+def test_max_read_receipt_waits_for_exact_inbox_delivery(core_factory, auto_answer):
+    core = core_factory()
+    core.start()
+    sign_in(core)
+    core.auto_answer = auto_answer
+    params = {**A, "chat_id": "10", "max_message_id": "20"}
+    rid = core.send_request("read.send_receipt", params)
+    expected = {**params, "unread_count": 2}
+    assert core.event("read.inbox") == expected
+    if not auto_answer:
+        echo = core.request("read.inbox")
+        assert echo["params"] == expected
+        assert core.call("ping") == {}
+        assert all(json.loads(frame).get("id") != rid for frame in core.raw)
+        core.answer(echo)
+    assert core.response(rid)["result"] == {}
+    core.auto_answer = True
+    core.stop()
+
+
 def reviewed_leave_params(core):
     scope = {**A, "chat_id": "-10"}
     read_id = core.send_request("chats.get", scope)

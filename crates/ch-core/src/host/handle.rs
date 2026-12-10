@@ -732,6 +732,30 @@ impl HostHandle {
         cancel: Option<CancellationToken>,
         request_id: Option<Arc<OnceLock<i64>>>,
     ) -> Result<Value, HostError> {
+        self.call_raw_owned(plugin_id, method, params, cancel, request_id,
+            #[cfg(target_os="linux")] None).await
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn call_read_receipt(
+        &self,
+        receipt: Arc<crate::runtime::read_receipts::ReadFrame>,
+    ) -> Result<Value, HostError> {
+        let plugin = receipt.plugin().to_owned();
+        let params = serde_json::to_value(receipt.params())?;
+        self.call_raw_owned(&plugin, "read.send_receipt", params, None, None, Some(receipt)).await
+    }
+
+    async fn call_raw_owned(
+        &self,
+        plugin_id: &str,
+        method: &str,
+        params: Value,
+        cancel: Option<CancellationToken>,
+        request_id: Option<Arc<OnceLock<i64>>>,
+        #[cfg(target_os="linux")]
+        receipt: Option<Arc<crate::runtime::read_receipts::ReadFrame>>,
+    ) -> Result<Value, HostError> {
         #[cfg(target_os="linux")]
         let sign_out_work=Some(self.0.registry.sign_out_lanes.admit(plugin_id,params.get("account_id").and_then(Value::as_str).unwrap_or(""))?);
         #[cfg(target_os="linux")]
@@ -841,7 +865,12 @@ impl HostHandle {
         }
         let _ = REQUIRED_METHODS; // documented in ch-protocol; every plugin has them
         #[cfg(target_os="linux")]
-        let ordinary=self.ordinary_send_lease(plugin_id,method,&params)?;
+        let ordinary = if receipt.is_some() {
+            Some(self.original_chat_work_lease(plugin_id, method, &params)?
+                .ok_or(HostError::ShuttingDown)?)
+        } else {
+            self.ordinary_send_lease(plugin_id, method, &params)?
+        };
         #[cfg(target_os = "linux")]
         let input = if let Some((barriers,jobs))=&self.0.source_inputs {
             // Capture BEFORE bounded filesystem work. An account/process restart
@@ -864,6 +893,7 @@ impl HostHandle {
             #[cfg(target_os="linux")]
             ordinary,
             #[cfg(target_os="linux")] album: None,
+            #[cfg(target_os="linux")] receipt,
             #[cfg(target_os = "linux")]
             input,
             method: method.to_owned(),
@@ -891,6 +921,7 @@ impl HostHandle {
             #[cfg(target_os="linux")]
             ordinary:None,
             #[cfg(target_os="linux")] album:None,
+            #[cfg(target_os="linux")] receipt:None,
             #[cfg(target_os="linux")] input:None,
             request_id:None,method:"stickers.send".into(),params,cancel:Some(cancel),reply,
         }).await.map_err(|_|HostError::ShuttingDown)?;
@@ -909,7 +940,7 @@ impl HostHandle {
         let (reply, receive) = oneshot::channel();
         cmd.send(Command::Call {
             sign_out_work: Some(sign_out_work), ordinary: Some(send), album: Some(album),
-            sticker: None, input: None, request_id: None, method: "messages.send_album".into(),
+            receipt: None, sticker: None, input: None, request_id: None, method: "messages.send_album".into(),
             params, cancel: None, reply,
         }).await.map_err(|_| HostError::ShuttingDown)?;
         receive.await.map_err(|_| HostError::ShuttingDown)?
