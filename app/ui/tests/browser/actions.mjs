@@ -824,3 +824,5 @@ try {
 }
 await import("./app-lock.mjs");
 await import("./relationship-categories.mjs");
+await import("./chat-row-previews.mjs");
+await import("./chat-activity.mjs");

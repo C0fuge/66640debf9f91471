@@ -2,7 +2,8 @@
 from contact_hub_sdk import errors as rpc
 from telethon import functions, types as tl, utils
 
-from .mapping import entities_to_tl, identifier, resolve_chat
+from . import live_updates
+from .mapping import entities_to_tl, identifier, peer_id, resolve_chat
 
 
 TYPING = {
@@ -13,6 +14,71 @@ TYPING = {
     "playing": tl.SendMessageGamePlayAction,
     "cancel": tl.SendMessageCancelAction,
 }
+
+
+INCOMING_ACTIONS = {
+    tl.SendMessageTypingAction: "typing",
+    tl.SendMessageCancelAction: "cancel",
+    tl.SendMessageRecordAudioAction: "recording_voice",
+    tl.SendMessageRecordRoundAction: "recording_video",
+    tl.SendMessageRecordVideoAction: "recording_video",
+    tl.SendMessageChooseStickerAction: "choosing_sticker",
+    tl.SendMessageGamePlayAction: "playing",
+    tl.SpeakingInGroupCallAction: "speaking",
+}
+UPLOAD_ACTIONS = (
+    tl.SendMessageUploadAudioAction, tl.SendMessageUploadDocumentAction, tl.SendMessageUploadPhotoAction,
+    tl.SendMessageUploadRoundAction, tl.SendMessageUploadVideoAction,
+)
+
+
+def typing_scope(update):
+    if type(update) is tl.UpdateUserTyping:
+        sender = update.user_id
+        peer = tl.PeerUser(sender)
+        topic = update.top_msg_id
+    else:
+        if type(update.from_id) is not tl.PeerUser:
+            return None
+        sender = update.from_id.user_id
+        if type(update) is tl.UpdateChatUserTyping:
+            if type(update.chat_id) is not int or not 0 < update.chat_id < 10**12:
+                return None
+            peer, topic = tl.PeerChat(update.chat_id), None
+        else:
+            if type(update.channel_id) is not int or not 0 < update.channel_id <= 2**63 - 10**12:
+                return None
+            peer, topic = tl.PeerChannel(update.channel_id), update.top_msg_id
+    if type(sender) is not int or not 0 < sender < 2**63:
+        return None
+    if topic is not None and (type(topic) is not int or not 0 < topic < 2**31):
+        return None
+    return sender, peer_id(peer), str(topic) if topic is not None else None
+
+
+async def received_typing(account, client, update):
+    if (client is None or account.data.get("client") is not client or not account.running
+            or account.plugin.accounts.get(account.id) is not account or not client.is_connected()):
+        return
+    expires_at = live_updates.typing_expiry(account, update)
+    own = account.data.get("chat_settings_self_key")
+    if expires_at is None or type(own) is not tuple or len(own) != 2 or type(own[0]) is not int or not 0 < own[0] < 2**63:
+        return
+    scope = typing_scope(update)
+    if scope is None:
+        return
+    sender, chat, topic = scope
+    if sender == own[0]:
+        return
+    action = update.action
+    if type(action) in UPLOAD_ACTIONS:
+        if type(action.progress) is not int or not 0 <= action.progress <= 100:
+            return
+        label = "uploading"
+    else:
+        label = INCOMING_ACTIONS.get(type(action))
+    if label is not None:
+        await account.presence(str(sender), chat_id=chat, topic_id=topic, action=label, expires_at=expires_at)
 
 
 async def read(account, client, p):

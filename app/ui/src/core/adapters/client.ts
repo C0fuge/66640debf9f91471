@@ -1,3 +1,5 @@
+import { validChatActivityChange } from "../chatActivity";
+import { validChatPreviewFields } from "../chatPreview";
 import { validConversationRead } from "../conversationRead";
 import { validForwardReview, type ForwardSource } from "../messageForward";
 import { validPaidReceipt,validPaidReview,paidCount,starAmount,paidToken } from "../paidReactions";
@@ -48,6 +50,8 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 export function isChange(value: unknown): value is CoreChange {
+  if (isObject(value) && value.kind === "chatActivity") return validChatActivityChange(value);
+  if (isObject(value) && value.kind === "accountActivityReset") return closed(value, ["kind", "accountId"]) && pinnedAccount(value.accountId);
   if (isObject(value) && value.kind === "composerDraft") return closed(value, ["kind", "accountId", "chatId", "topicId"])
     && pinnedAccount(value.accountId) && pinnedAccount(value.chatId)
     && (value.topicId === null || pinnedAccount(value.topicId));
@@ -549,6 +553,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         if(cleared.has(projection)&&(!validHistoryGeneration(token)||previous!==undefined&&!newerHistoryGeneration(token,previous)))throw failure("conflict");
         if(validHistoryGeneration(token))tokens.set(projection,token);
       }
+      if (name === "listChats" && (!Array.isArray(value) || !value.every(row => isObject(row) && validChatPreviewFields(row)))) throw failure("unavailable");
       if (name === "reviewMessageForward" && !validForwardReview(value, params as ForwardSource)) throw failure("unavailable");
       if (name === "getAccountPrivacy" || name === "getAccountTwoFactor") {
         const input = params as {accountId:string};

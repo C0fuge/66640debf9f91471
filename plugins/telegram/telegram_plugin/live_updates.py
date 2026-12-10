@@ -5,11 +5,15 @@ callbacks. Tag their original update objects first, including buffered gap
 objects, so a later socket flush cannot promote recovered history to live data.
 This changes no Telegram state, catch-up, update ordering or ingestion behavior.
 """
+from datetime import UTC, datetime, timedelta
+
 from telethon import __version__, types as tl
 from telethon._updates.messagebox import MessageBox
 
 _MARK = "_contact_hub_socket_update"
 _READY = "desktop_updates_ready"
+_TYPING_ORIGIN = "_contact_hub_typing_origin"
+TYPING_UPDATES = (tl.UpdateUserTyping, tl.UpdateChatUserTyping, tl.UpdateChannelUserTyping)
 
 
 def _mark(updates, live):
@@ -22,6 +26,7 @@ class NotificationMessageBox:
 
     def __init__(self, original):
         self._original = original
+        self.typing_owner = None
 
     def __getattr__(self, name):
         return getattr(self._original, name)
@@ -29,6 +34,14 @@ class NotificationMessageBox:
     def process_updates(self, updates, chat_hashes, result):
         values = getattr(updates, "updates", None) or [updates.update if isinstance(updates, tl.UpdateShort) else updates]
         _mark(values, True)
+        account = self.typing_owner
+        for update in values:
+            if type(update) in TYPING_UPDATES:
+                origin = None
+                if (account is not None and account.running and account.state == "connected"
+                        and account.data.get("sign_out_retiring") is None):
+                    origin = account.data.get(_READY)
+                setattr(update, _TYPING_ORIGIN, (origin, datetime.now(UTC) + timedelta(seconds=6)))
         # Do not mark the result list: it can contain a recovered update buffered
         # by an earlier difference, whose original False tag must survive.
         return self._original.process_updates(updates, chat_hashes, result)
@@ -50,6 +63,22 @@ def install(client):
     # Unknown versions preserve synchronization but cannot assert live origin.
     if __version__ == "1.46.0" and type(getattr(client, "_message_box", None)) is MessageBox:
         client._message_box = NotificationMessageBox(client._message_box)
+
+
+
+def bind_typing_owner(account, client):
+    box = getattr(client, "_message_box", None)
+    if type(box) is NotificationMessageBox and box.typing_owner is None:
+        box.typing_owner = account
+
+
+def typing_expiry(account, update):
+    observed = getattr(update, _TYPING_ORIGIN, None)
+    if observed is not None:
+        origin, expires_at = observed
+        if observation(account, update) is origin and is_current(account, origin) and datetime.now(UTC) < expires_at:
+            return expires_at
+    return None
 
 
 def pause(account):

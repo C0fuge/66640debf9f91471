@@ -317,3 +317,27 @@ async fn observed_native_default_middle_position_survives_refresh_and_cached_rea
     }
     assert_eq!(calls(&app),1);app.shutdown().await;
 }
+
+#[tokio::test]
+async fn cached_folder_members_use_the_same_chat_row_without_searching_drafts() {
+    let (_root, app) = fixture("good", false).await;
+    seed(&app, json!([{"id":"f","title":"Explicit","matching":"telegram","chat_ids":["include"]}])).await;
+    app.read(|db| {
+        let chat = ch_db::get_conversation(db.conn(), "owner", "include")?.unwrap();
+        ch_db::set_draft(db.conn(), &ch_db::DraftRow {
+            conversation_id: chat.id, topic_id: String::new(), text: "Some  cached\n draft".into(),
+            updated_at: 1, entities: None, reply_to: None, ext: None,
+        })?;
+        Ok(())
+    }).await.unwrap();
+    let view = list(&app).await;
+    let context = &view["value"]["context"];
+    let result = chats(&app, "f", context, "").await;
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["value"]["items"][0]["chat"]["draftPreview"], "Some cached draft");
+    let filtered = chats(&app, "f", context, "Some cached draft").await;
+    assert_eq!(filtered["value"]["items"], json!([]));
+    assert_eq!(filtered["value"]["stats"], result["value"]["stats"]);
+    assert_eq!(calls(&app), 0);
+    app.shutdown().await;
+}

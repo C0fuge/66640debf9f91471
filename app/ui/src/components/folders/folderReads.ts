@@ -1,3 +1,4 @@
+import { validChatPreviewFields } from "../../core/chatPreview";
 import type { ChatSummary,CoreClient,FolderCacheView,FolderChatsView,FolderSummary,PluginSummary } from "../../core";
 import { isObject } from "../../core/adapters/client";
 import { failureCode,failureText } from "../thread/shared";
@@ -32,7 +33,7 @@ function chat(value:unknown,accountId:string):value is ChatSummary{
     &&[value.pinned,value.muted,value.canPost,value.isForum,value.markedUnread].every(nullableBool)
     &&typeof value.unreadCount==="number"&&Number.isSafeInteger(value.unreadCount)&&value.unreadCount>=0
     &&[value.unreadMentions,value.unreadReactions].every(count=>count===undefined||typeof count==="number"&&Number.isSafeInteger(count)&&count>=0)
-    &&(value.lastMessageAt===null||millis(value.lastMessageAt))&&[value.lastMessagePreview,value.lastMessageKind].every(value=>value===null||text(value,1024*1024));
+    &&validChatPreviewFields(value)&&(value.lastMessageAt===null||millis(value.lastMessageAt))&&[value.lastMessagePreview,value.lastMessageKind].every(value=>value===null||text(value,1024*1024));
 }
 export function validFolderChats(value:unknown,accountId:string,folderId:string,context:string,query:string):value is FolderChatsView{
   if(!isObject(value)||Object.keys(value).length!==7||value.accountId!==accountId||value.folderId!==folderId||value.context!==context||value.query!==query
@@ -76,6 +77,7 @@ export function folderSession(client:CoreClient,accountId:string){
     folderChanged(){++cacheEpoch;cacheStale=true;cacheNeeded=true;clearMembers();changed();},
     scope(folderId:string|null,nextQuery:string){if(folderId!==selected||nextQuery!==query){selected=folderId;query=nextQuery;clearMembers();changed();}},
     reloadCached(){cacheNeeded=true;changed();},
+    membersChanged(){if(selected!==null){clearMembers();changed();}},
     async readCache(){
       if(work.busy(accountId,"cache")||work.busy(accountId,"refresh")||refreshing)return;
       cacheNeeded=false;const epoch=++cacheEpoch,original=hard;cacheNotice="";changed();
@@ -115,6 +117,7 @@ export function watchFolders(client:CoreClient,accountId:string,session:ReturnTy
   const unwatch=folderWork(client).subscribe(id=>{if(!disposed&&id===accountId){changed();pump();}}),unstate=session.subscribe(()=>{if(!disposed){changed();pump();}});
   void(async()=>{try{const unsubscribe=await client.subscribe(change=>{
     if(disposed)return;if(change.kind==="folders"&&change.accountId===accountId)session.folderChanged();
+    else if(change.kind==="composerDraft"&&change.accountId===accountId&&change.topicId===null)session.membersChanged();
     else if(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||(change.kind==="account"||change.kind==="historyClear")&&change.accountId===accountId)session.invalidate();
   });if(disposed){unsubscribe();return;}stop=unsubscribe;watching=true;changed();pump();}
   catch{if(!disposed){failed=true;watching=false;session.invalidate();changed();}}})();

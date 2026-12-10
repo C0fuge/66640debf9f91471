@@ -1,3 +1,5 @@
+import { chatActivityFor } from "../core/chatActivity";
+import { ChatActivityLabel, useChatActivities } from "./ChatActivity";
 import { forwardSupported, type ForwardSource } from "../core/messageForward";
 import { ForwardMessageDialog } from "./thread/ForwardMessageDialog";
 import { ChatExportButton } from "./ChatExportButton";
@@ -181,6 +183,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
 }) {
   const { t, renderNotice, locale } = useLocale();
   const { thread } = chat;
+  const activity = chatActivityFor(useChatActivities(), thread, false, performance.now());
   const clearLedger=useMemo(()=>groupActionLedger(client),[client]);
   const [,renderClearLedger]=useState(0);
   useEffect(()=>{const changed=()=>renderClearLedger(v=>v+1);clearLedger.listeners.add(changed);return()=>{clearLedger.listeners.delete(changed);};},[clearLedger]);
@@ -694,7 +697,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
         available={account?.enabled===true&&account.state==="connected"&&!account.reconnecting
           &&plugin?.phase==="running"&&plugin.capabilities?.avatars===true} />
       <div className="thread-heading"><h2 dir="auto">{title}</h2>
-        <span>{chatKind(chat.kind, renderNotice)}{thread.topicId !== null && <> · {t("Topic")}</>}</span>
+        <span aria-live="polite">{activity ? <ChatActivityLabel action={activity} /> : <>
+          {chatKind(chat.kind, renderNotice)}{thread.topicId !== null && <> · {t("Topic")}</>}
+        </>}</span>
       </div>
       {hasGhostMode(client) && <ThreadGhostMode client={client}/>}
       {readSupported && <button type="button" className="thread-action" disabled={!canMarkRead} onClick={markRead}>{t("Mark conversation read")}</button>}

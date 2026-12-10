@@ -163,12 +163,9 @@ impl App {
             } => {
                 self.account(&account_id).await?;
                 self.read(move |db| {
-                    Ok(Value::Array(
-                        ch_db::list_conversations(db.conn(), &account_id, archived)?
-                            .into_iter()
-                            .map(projection::chat)
-                            .collect(),
-                    ))
+                    let snapshot = db.conn().unchecked_transaction().map_err(ch_db::Error::from)?;
+                    let chats = ch_db::list_conversations(&snapshot, &account_id, archived)?;
+                    Ok(Value::Array(projection::cached_chats(&snapshot, chats)?))
                 })
                 .await
             }

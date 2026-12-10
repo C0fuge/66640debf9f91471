@@ -46,7 +46,7 @@ async fn migrated_labels_join_only_original_peer_handles_and_offline_edits_are_a
             let person = ch_db::create_person(db, Some("Synthetic contact"))?;
             for (account, peer) in [("tg", "one"), ("max", "two"), ("foreign", "one")] {
                 ch_db::create_account(db, account, "fixture", None, &Default::default())?;
-                ch_db::insert_conversation(
+                let conversation = ch_db::insert_conversation(
                     db,
                     &ConversationRow {
                         account_id: account.into(),
@@ -56,6 +56,11 @@ async fn migrated_labels_join_only_original_peer_handles_and_offline_edits_are_a
                         ..Default::default()
                     },
                 )?;
+                ch_db::set_draft(db, &ch_db::DraftRow {
+                    conversation_id: conversation, topic_id: String::new(),
+                    text: format!("{account} draft"), updated_at: 1,
+                    entities: None, reply_to: None, ext: None,
+                })?;
                 ch_db::insert_handle(
                     db,
                     &HandleRow {
@@ -172,6 +177,7 @@ async fn migrated_labels_join_only_original_peer_handles_and_offline_edits_are_a
         if count == 1 {
             assert_eq!(chats[0]["thread"]["accountId"], account);
             assert_eq!(chats[0]["thread"]["chatId"], "same");
+            assert_eq!(chats[0]["draftPreview"], format!("{account} draft"));
         }
     }
 

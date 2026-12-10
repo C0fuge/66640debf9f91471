@@ -80,6 +80,10 @@ impl App {
     }
 }
 
+#[path = "chat_rows.rs"]
+mod chat_rows;
+pub(crate) use chat_rows::{cached_chat, cached_chats};
+
 pub(crate) fn chat(c: ConversationRow) -> Value {
     let mut row = json!({"thread":Thread{account_id:c.account_id,chat_id:c.chat_id,topic_id:None},
         "title":c.title,"kind":c.kind,"archived":c.archived,"pinned":c.pinned,

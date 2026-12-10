@@ -84,3 +84,100 @@ def test_unknown_telethon_version_preserves_ingestion_without_live_authority(mon
         unmarked = tl.UpdateMessageReactions(tl.PeerUser(2), 1, tl.MessageReactions([]))
         assert live_updates.observation(owner, unmarked) is None
     asyncio.run(run())
+
+
+def test_typing_uses_original_socket_scope_and_never_adopts_another_ready_interval(monkeypatch):
+    from datetime import timedelta
+    from unittest.mock import AsyncMock
+
+    from telethon import events
+    from telegram_plugin import sync
+
+    class Clock(datetime):
+        observed = NOW
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.observed
+
+    monkeypatch.setattr(live_updates, "datetime", Clock)
+
+    async def run():
+        updates, cache = box()
+        attached = {}
+        client = SimpleNamespace(
+            _message_box=updates, is_connected=lambda: True,
+            add_event_handler=lambda handler, event: attached.update({type(event): handler}),
+        )
+        owner = SimpleNamespace(
+            id="fixture", running=True, state="connected",
+            data={"client": client, "chat_settings_self_key": (1, 0)},
+            plugin=SimpleNamespace(accounts={}), presence=AsyncMock(),
+        )
+        owner.plugin.accounts[owner.id] = owner
+        live_updates.activate(owner)
+        sync.bind_updates(owner, client)
+
+        def observed(update):
+            result = []
+            updates.process_updates(tl.UpdateShort(update, NOW), cache, result)
+            assert result == [update]
+            return update
+
+        async def receive(update):
+            await attached[events.Raw](observed(update))
+
+        cases = [
+            (tl.UpdateUserTyping(17, tl.SendMessageTypingAction()), ("17", "17", None, "typing")),
+            (tl.UpdateUserTyping(17, tl.SendMessageCancelAction(), 6), ("17", "17", "6", "cancel")),
+            (tl.UpdateChatUserTyping(8, tl.PeerUser(17), tl.SendMessageRecordAudioAction()),
+             ("17", "-8", None, "recording_voice")),
+            (tl.UpdateChannelUserTyping(8, tl.PeerUser(17), tl.SendMessageRecordRoundAction(), 13),
+             ("17", "-1000000000008", "13", "recording_video")),
+            (tl.UpdateChannelUserTyping(8, tl.PeerUser(17), tl.SendMessageUploadPhotoAction(20), 13),
+             ("17", "-1000000000008", "13", "uploading")),
+            (tl.UpdateChannelUserTyping(8, tl.PeerUser(17), tl.SendMessageChooseStickerAction(), 13),
+             ("17", "-1000000000008", "13", "choosing_sticker")),
+            (tl.UpdateChatUserTyping(8, tl.PeerUser(17), tl.SendMessageGamePlayAction()),
+             ("17", "-8", None, "playing")),
+            (tl.UpdateChatUserTyping(8, tl.PeerUser(17), tl.SpeakingInGroupCallAction()),
+             ("17", "-8", None, "speaking")),
+        ]
+        for update, (sender, chat, topic, action) in cases:
+            await receive(update)
+            owner.presence.assert_awaited_with(
+                sender, chat_id=chat, topic_id=topic, action=action, expires_at=NOW + timedelta(seconds=6)
+            )
+        owner.presence.reset_mock()
+        for update in [
+            tl.UpdateUserTyping(1, tl.SendMessageTypingAction()),
+            tl.UpdateUserTyping(True, tl.SendMessageTypingAction()),
+            tl.UpdateUserTyping(17, tl.SendMessageTypingAction(), -1),
+            tl.UpdateUserTyping(17, tl.SendMessageChooseContactAction()),
+            tl.UpdateChatUserTyping(-8, tl.PeerUser(17), tl.SendMessageTypingAction()),
+            tl.UpdateChannelUserTyping(8, tl.PeerChannel(17), tl.SendMessageTypingAction()),
+            tl.UpdateChannelUserTyping(8, tl.PeerUser(17), tl.SendMessageUploadPhotoAction(-1)),
+        ]:
+            await receive(update)
+        unsourced = tl.UpdateUserTyping(17, tl.SendMessageTypingAction())
+        await attached[events.Raw](unsourced)
+        rejected = observed(tl.UpdateUserTyping(17, tl.SendMessageTypingAction()))
+        live_updates.pause(owner)
+        live_updates.activate(owner)
+        await attached[events.Raw](rejected)
+        expired = observed(tl.UpdateUserTyping(17, tl.SendMessageTypingAction()))
+        Clock.observed = NOW + timedelta(seconds=7)
+        await attached[events.Raw](expired)
+        Clock.observed = NOW
+        client.is_connected = lambda: False
+        await receive(tl.UpdateUserTyping(17, tl.SendMessageTypingAction()))
+        client.is_connected = lambda: True
+        owner.data["sign_out_retiring"] = object()
+        retired = observed(tl.UpdateUserTyping(17, tl.SendMessageTypingAction()))
+        owner.data.pop("sign_out_retiring")
+        await attached[events.Raw](retired)
+        owner.plugin.accounts[owner.id] = object()
+        await receive(tl.UpdateUserTyping(17, tl.SendMessageTypingAction()))
+        owner.presence.assert_not_awaited()
+
+    asyncio.run(run())

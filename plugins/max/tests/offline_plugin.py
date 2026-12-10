@@ -2,7 +2,7 @@
 import asyncio
 import os
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from contact_hub_sdk import Forbidden, NotFound, NotSupported, PluginError, types as T
@@ -42,6 +42,9 @@ class OfflineClient:
             await self.store.save_session(SimpleNamespace(model_dump=lambda **_: session))
 
     async def snapshot(self):
+        if self.scenario == "typing-events":
+            for _ in range(1001):
+                await self.event("typing", ("2", "42", datetime.now(UTC) + timedelta(seconds=6)))
         if self.scenario in {"overflow-events", "overflow-pending-discovery"}:
             for index in range(1001):
                 # Match PyMax's dispatcher: callback exceptions do not fail login.
@@ -196,6 +199,8 @@ class OfflineClient:
         return 2
 
     async def recent(self, chat_id, limit):
+        if self.scenario == "typing-events":
+            await self.event("typing", ("2", str(chat_id), datetime.now(UTC) + timedelta(seconds=6)))
         if self.scenario == "recent-pending":
             self.store.identity["recent_calls"] = self.store.identity.get("recent_calls", 0) + 1
             self.store.save_identity()

@@ -128,6 +128,9 @@ export interface ChatSummary {
   lastMessageAt: Millis | null;
   lastMessagePreview: string | null;
   lastMessageKind: string | null;
+  draftPreview?: string;
+  lastMessageSender?: string;
+  lastMessageFromSelf?: true;
 }
 export interface BasePermissions {invite_users:boolean;pin_messages:boolean;change_info:boolean}
 export interface SendingPermissions {send_plain:boolean;send_photos:boolean;send_videos:boolean;send_roundvideos:boolean;send_audios:boolean;send_voices:boolean;send_docs:boolean;send_sticker_group:boolean;embed_links:boolean;send_polls:boolean;send_reactions:boolean}
@@ -476,6 +479,8 @@ export type CoreChange =
   | { kind: "folders"; accountId: string }
   | { kind: "historyClear";accountId:string;chatId:string }
   | ({ kind: "composerDraft" } & ThreadKey)
+  | import("./chatActivity").ChatActivityChange
+  | { kind: "accountActivityReset"; accountId: string }
   | { kind: "chatInvalidated";accountId:string;chatId:string }
   | {kind:"pinnedOrderInvalidated";accountId:string}
   | {kind:"folderRulesInvalidated";accountId:string}

@@ -2,7 +2,7 @@
 from telethon import events, functions, types as tl
 from contact_hub_sdk import types as dto
 
-from . import live_updates, message_extras, polls, reactions, scheduled, user_lists
+from . import activity, live_updates, message_extras, polls, reactions, scheduled, user_lists
 
 from .mapping import contact, conversation, draft, message, peer_id, sid
 
@@ -52,7 +52,9 @@ async def raw_update(account, update, client=None):
     # Folder updates lack a full entity/kind and do not prove pin state. Reconcile
     # them through an explicit exact chats.get or full sync, without read fanout
     # or inventing a Conversation from a bare channel peer.
-    if isinstance(update, (tl.UpdateNewScheduledMessage, tl.UpdateDeleteScheduledMessages)):
+    if type(update) in live_updates.TYPING_UPDATES:
+        await activity.received_typing(account, client, update)
+    elif isinstance(update, (tl.UpdateNewScheduledMessage, tl.UpdateDeleteScheduledMessages)):
         # Scheduled IDs may collide with History IDs. Revoke queue authority only;
         # never forward these updates to ordinary upsert/edit/delete ingestion.
         scheduled.changed(account)
@@ -87,6 +89,8 @@ async def raw_update(account, update, client=None):
 
 
 def bind_updates(account, client):
+    live_updates.bind_typing_owner(account, client)
+
     async def new(event):
         if account.data.get("sign_out_retiring") is not None:return
         if isinstance(getattr(event, "original_update", None), (tl.UpdateNewScheduledMessage, tl.UpdateDeleteScheduledMessages)):

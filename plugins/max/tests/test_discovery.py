@@ -321,3 +321,118 @@ def test_snapshot_rejects_message_with_contradicting_parent_chat(tmp_path, monke
             await adapter.close()
             store.release()
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+def test_max_typing_keeps_connected_receive_time_through_real_detached_dispatch(tmp_path, monkeypatch, pinned):
+    from datetime import UTC, datetime, timedelta
+
+    import pymax
+    from pymax.app import App
+    from max_plugin import typing_receive
+
+    async def start(app):
+        # Keep the actual PyMax Client construction, receive method and
+        # Dispatcher. Replace only the network/auth work in App.start.
+        app.connection._is_open = True
+        app.started = True
+        app.me = SimpleNamespace(contact=User(id=1))
+        await app.connection._handle_inbound(InboundFrame(opcode=Opcode.LOGIN, cmd=Command.RESPONSE,
+                                                          seq=2, payload={"chatMarker": 0}))
+
+    monkeypatch.setattr(App, "start", start)
+    if not pinned:
+        monkeypatch.setattr(pymax, "__version__", "unknown")
+
+    async def run():
+        store = PrivateState(tmp_path / "typing", "a")
+        activities = []
+        clock = [4.0]
+        ready = [False]
+        monkeypatch.setattr(typing_receive, "monotonic", lambda: clock[0])
+
+        async def event(kind, data):
+            activities.append((kind, data))
+
+        adapter = PyMaxAdapter(SimpleNamespace(), store, Settings(30, None), event)
+        adapter.bind_typing_readiness(lambda: ready[0])
+        try:
+            await adapter.connect("qr", True)
+            client = adapter.client
+            connection = client._connection
+            entered, release = asyncio.Event(), asyncio.Event()
+
+            @client.on_typing()
+            async def hold_original_dispatch(_event, _client):
+                entered.set()
+                await release.wait()
+
+            def frame(payload, command=Command.REQUEST):
+                return InboundFrame(opcode=Opcode.NOTIF_TYPING, cmd=command, seq=8, payload=payload)
+
+            async def drain():
+                await asyncio.gather(*connection._event_tasks)
+
+            async def hold(received):
+                entered.clear()
+                release.clear()
+                await connection._handle_inbound(received)
+                await asyncio.wait_for(entered.wait(), 1)
+
+            original = {"chatId": -412, "userId": 2}
+            await hold(frame(original))
+            ready[0] = True
+            release.set()
+            await drain()
+            assert activities == [], "an original startup packet may not become live"
+
+            await hold(frame(original))
+            clock[0] += 7
+            release.set()
+            await drain()
+            assert activities == [], "a previously received packet may not get a fresh deadline"
+
+            started = datetime.now(UTC)
+            received = frame(original)
+            await hold(received)
+            release.set()
+            await drain()
+            if pinned:
+                [(kind, (sender, chat, expires))] = activities
+                assert (kind, sender, chat) == ("typing", "2", "-412")
+                assert started + timedelta(seconds=6) <= expires <= datetime.now(UTC) + timedelta(seconds=6)
+            else:
+                assert activities == [], "a failed pin must not use a raw dispatch fallback"
+
+            await client._app.dispatcher.dispatch(received)
+            await client._app.dispatcher.dispatch(frame(original))
+            for payload in [
+                {"chatId": -412, "userId": 1}, {"chatId": 0, "userId": 2},
+                {"chatId": True, "userId": 2}, {"chatId": -412, "userId": True},
+                {"chatId": "-412", "userId": 2}, {"chatId": 2**63, "userId": 2},
+                {"chatId": -412, "userId": 2, "cancel": True},
+                {"chatId": -412, "userId": 2, "topicId": 17},
+            ]:
+                await connection._handle_inbound(frame(payload))
+            await connection._handle_inbound(frame(original, Command.RESPONSE))
+            await connection._handle_inbound(frame(original, Command.EVENT))
+            await drain()
+            assert len(activities) == int(pinned)
+
+            changed = frame(original)
+            await hold(changed)
+            changed.payload = {"chatId": -300, "userId": 3}
+            release.set()
+            await drain()
+            assert len(activities) == int(pinned)
+
+            await hold(frame(original))
+            connection._is_open = False
+            release.set()
+            await drain()
+            assert len(activities) == int(pinned)
+        finally:
+            await adapter.close()
+            store.release()
+
+    asyncio.run(run())

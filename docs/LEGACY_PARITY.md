@@ -21,7 +21,8 @@ tags belong to the person linked to those chats.
 | Cached gallery | Move between the observed photo/video attachments in the same contiguous topic interval. Require the exact attachment owner and close the previous file before opening another. Use the existing explicit download action when the bytes are missing. |
 | Saved photo controls | Fit, zoom, pan and rotate a decoded photo with pointer controls or the original shortcuts. Reset the transform when opening another attachment. |
 | Cached audio playlist | Start a saved voice note or song explicitly. Advance to the next observed track of the same kind after playback ends, or use the track buttons. Keep playback inside the current unchanged topic and stop when the next attachment is unavailable. |
-| Chat-list activity | Show separately cached unread message, mention and reaction counts for each chat. |
+| Chat-list activity | Show separately cached unread message, mention and reaction counts. Display the saved chat draft or the sender of the exact latest cached group message in the inbox, archive, category views and account folders. Hide draft text and sender labels in streamer mode. |
+| Inbound composing indicators | Show received composing actions in the correct account and chat for at most six seconds from receipt. The open thread shows only its exact topic. Telegram can cancel an individual person's indicator. MAX uses its original chat-level typing event. Labels are generic and the view sends no status updates. |
 | Composer send keys | Keep Enter as the default send key. Save the Ctrl+Enter-only mode and verify plain Enter inserts a line break until the setting is changed again. |
 | Keyboard chat navigation | Move within the visible chat list with Ctrl+Tab, Ctrl+Page Up/Down, or the focused row's arrow keys. Use Alt+Up/Down for unread chats, Ctrl+digits for folder tabs, and Ctrl+W to close the selected chat. Open settings with Ctrl+, and toggle ghost mode with Ctrl+Shift+G. |
 | Explicit read receipt | Mark the latest displayed incoming message read with the original history selection. In ghost mode apply the choice locally. With MAX, preserve unread counters until the matching staged zero and final acknowledgement settle. |
@@ -33,7 +34,7 @@ tags belong to the person linked to those chats.
 | Area | Work to verify or complete from the old UI |
 |---|---|
 | Timeline | Mention and reaction jumps, optional automatic read receipts, direct channel comments and custom service-message rows. |
-| Chat list and navigation | Last sender and media thumbnail, draft and typing indicators, and shared local folders. |
+| Chat list and navigation | Last-media thumbnails, per-sender activity labels and shared local folders. |
 | Composer and message actions | Clipboard and drag-and-drop file input, voice and round-video recording, scheduled and silent send controls and album replies, mention and emoji completion, multi-target forwarding, and media caption edits. |
 | Media | Gallery full-screen and attachment actions, uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |
 | Desktop and privacy | Per-chat notification exceptions and notification reply and mark-read actions. Review passcode, tray, activity history and cache controls against the old workflows. |

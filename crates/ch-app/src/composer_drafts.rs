@@ -399,6 +399,33 @@ mod tests {
         reply["value"].clone()
     }
 
+    async fn chat_row(app: &App, archived: bool) -> Value {
+        let reply = app
+            .request(json!({
+                "method": "listChats", "params": {"accountId": "owner", "archived": archived},
+            }))
+            .await;
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply["value"][0].clone()
+    }
+
+    async fn expect_root_draft_change(
+        changes: &mut tokio::sync::broadcast::Receiver<crate::Invalidation>,
+    ) {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if matches!(changes.recv().await.unwrap(), crate::Invalidation::ComposerDraft {
+                    account_id, chat_id, topic_id: None
+                } if account_id == "owner" && chat_id == "chat")
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("committed root draft change");
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn draft_roundtrip_restores_per_topic_and_never_adopts_another_revision() {
         let dir = tempfile::tempdir().unwrap();
@@ -470,6 +497,7 @@ mod tests {
             "conflict"
         );
         assert_eq!(read(&app, &chat).await["text"], "");
+        assert!(chat_row(&app, false).await.get("draftPreview").is_none());
         app.shutdown().await;
         drop(app);
         let reopened = open(dir.path()).await;
@@ -482,7 +510,43 @@ mod tests {
             .await;
         assert_eq!(cleared["value"]["text"], "");
         assert_ne!(cleared["value"]["revision"], old_topic["revision"]);
-        assert_eq!(read(&reopened, &chat).await["text"], "");
+        let root = read(&reopened, &chat).await;
+        assert_eq!(root["text"], "");
+        let mut changes = reopened.subscribe();
+        let saved = reopened
+            .request(draft_request(&chat, &root, " \n  Root\t draft ", json!([])))
+            .await;
+        assert_eq!(saved["ok"], true, "{saved}");
+        expect_root_draft_change(&mut changes).await;
+        assert_eq!(
+            chat_row(&reopened, false).await["draftPreview"],
+            "Root draft"
+        );
+
+        reopened
+            .read(|db| {
+                let mut row = ch_db::get_conversation(db.conn(), "owner", "chat")?.unwrap();
+                row.archived = true;
+                ch_db::update_conversation(db.conn(), &row)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            chat_row(&reopened, true).await["draftPreview"],
+            "Root draft"
+        );
+        let cleared = reopened
+            .request(draft_request(&chat, &saved["value"], "", json!([])))
+            .await;
+        assert_eq!(cleared["ok"], true, "{cleared}");
+        expect_root_draft_change(&mut changes).await;
+        assert!(
+            chat_row(&reopened, true)
+                .await
+                .get("draftPreview")
+                .is_none()
+        );
         reopened.shutdown().await;
     }
 }

@@ -309,11 +309,19 @@ class MaxPlugin(Plugin):
             await self._cancel_background(state)
             state.store.release()
 
+    def _typing_live(self, account: Account, state: Runtime) -> bool:
+        return (state.live and state.ready and not state.revoked and state.fatal is None
+                and account.running and account.state == "connected" and self.accounts.get(account.id) is account)
+
     async def _event(self, account: Account, kind: str, data: Any, generation: int) -> None:
-        state: Runtime = account.data["max"]
-        if generation != state.generation:
+        state: Runtime | None = account.data.get("max")
+        if state is None or generation != state.generation or state.fatal is not None:
             return
-        if state.fatal is not None:
+        if kind == "typing":
+            # Never buffer ephemeral activity into a later connected interval.
+            if self._typing_live(account, state):
+                sender, chat, expires_at = data
+                await account.presence(sender, chat_id=chat, action="typing", expires_at=expires_at)
             return
         if not state.live:
             if len(state.events) >= 1000:
@@ -340,8 +348,17 @@ class MaxPlugin(Plugin):
         generation = state.generation
         state.fatal = None
         state.fatal_event.clear()
-        state.adapter = self.adapter_factory(account, state.store, state.settings,
-                            lambda kind, data: self._event(account, kind, data, generation))
+        async def deliver(kind, data):
+            if account.data.get("max") is state and state.adapter is adapter:
+                await self._event(account, kind, data, generation)
+
+        adapter = self.adapter_factory(account, state.store, state.settings, deliver)
+        state.adapter = adapter
+        if type(adapter) is PyMaxAdapter:
+            adapter.bind_typing_readiness(
+                lambda: account.data.get("max") is state and state.adapter is adapter
+                and state.generation == generation and self._typing_live(account, state)
+            )
         await state.adapter.connect(mode, interactive)
         self._check_initial_events(state)
         me, contacts, chats, messages = await self._snapshot(state)

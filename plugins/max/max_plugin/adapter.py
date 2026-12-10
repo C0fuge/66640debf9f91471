@@ -17,7 +17,7 @@ from typing import Any
 
 from contact_hub_sdk import AuthRequired, Forbidden, InvalidParams, NotFound, NotSupported, PluginError, Unavailable
 
-from . import groups, mapping, media, message_actions, profiles, uploads
+from . import groups, mapping, media, message_actions, profiles, typing_receive, uploads
 from .discovery import drain_chat_pages, marker
 from .editing import EditPolicy, EditTarget, plain_message, writable_chat
 
@@ -97,11 +97,15 @@ class PyMaxAdapter:
         self._editing_active = False
         self._profile_epoch = 0
         self._profile_active = False
+        self._typing_ready = lambda: False
         self._upload_ready: dict[tuple[str, int], asyncio.Future] = {}
         self._privacy: dict[str, str] = {}
         self._chat_mute: dict[int, int] = {}
         self._member_cursor_key = secrets.token_bytes(32)
         self._invite_proofs: dict[int, tuple[float, str]] = {}
+
+    def bind_typing_readiness(self, ready):
+        self._typing_ready = ready
 
     async def connect(self, mode: str, interactive: bool) -> None:
         self._profile_epoch += 1
@@ -148,6 +152,14 @@ class PyMaxAdapter:
         flow = InteractiveAuth(self.account, mode)
         kwargs = {"work_dir": str(self.store.directory), "extra_config": extra, "auth_flow": flow}
         self.client = WebClient(**kwargs) if mode == "qr" else Client(phone=phone, **kwargs)
+        original_client, original_epoch = self.client, self._profile_epoch
+        ready = self._typing_ready
+
+        def typing_current():
+            return (self.client is original_client and self._profile_epoch == original_epoch
+                    and self._profile_active and self._fatal is None and ready())
+
+        typing = typing_receive.install(original_client, typing_current, lambda: self.me)
         library_log.handlers = [logging.NullHandler()]
         library_log.propagate = False
         library_log.setLevel(logging.CRITICAL + 1)
@@ -189,6 +201,10 @@ class PyMaxAdapter:
             await deliver("deleted", raw)
 
         async def on_raw(frame: Any, client: Any) -> None:
+            if frame.opcode == Opcode.NOTIF_TYPING:
+                if typing is not None and client is original_client and (activity := typing.take(frame)) is not None:
+                    await self.event("typing", activity)
+                return
             # Public pinned hook receives matched response frames too. App.start
             # consumes the LOGIN model but otherwise discards this metadata.
             if not self._editing_active:

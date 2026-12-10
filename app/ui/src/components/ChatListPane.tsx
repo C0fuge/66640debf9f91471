@@ -1,4 +1,6 @@
-import { useChatAppearance } from "../preferences/PreferencesProvider";
+import { chatActivityFor } from "../core/chatActivity";
+import { ChatActivityLabel, useChatActivities } from "./ChatActivity";
+import { useChatAppearance, useStreamerMode } from "../preferences/PreferencesProvider";
 import { MessagePreview } from "../preferences/MessagePreview";
 import { FolderRulesPanel,folderRulesAvailable } from "./folders/FolderRulesPanel";
 import { folderRulesSupported } from "../core/folderRules";
@@ -6,7 +8,7 @@ import { GroupJoinPanel } from "./groups/GroupJoinPanel";
 import type { PrepareCreationNavigation } from "./groups/groupCreate";
 import { GroupCreatePanel } from "./groups/GroupCreatePanel";
 import { useLocale, type Locale } from "../i18n";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Archive, AtSign, ChevronRight, Heart, MessageCircle, MoreHorizontal, Pin, Search, VolumeX, X } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ChatListPaneProps, ChatSummary, CoreChange, PluginSummary, AccountSummary, MediaAccess } from "../core";
@@ -71,6 +73,8 @@ export function ChatListPane(props: Props) {
 function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, prepareOpenThread, client, account, plugin, accountName, platformName, platformColor, mediaAccess,
   categoryId, setCategoryId }: Props & { accountId: string; categoryId: string | null; setCategoryId: (id: string | null) => void }) {
   const { t, locale, formatNumber,renderNotice } = useLocale();
+  const streamerMode = useStreamerMode();
+  const activities = useChatActivities();
   const rowHeight = useChatAppearance().compactChatList ? 60 : 78;
   const [joinOpen,setJoinOpen]=useState(false),joinOpener=useRef<HTMLButtonElement|null>(null);
   const [creationOpen,setCreationOpen]=useState(false),creationOpener=useRef<HTMLButtonElement|null>(null);
@@ -79,14 +83,45 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
   const [menu, setMenu] = useState<string | null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const [stalePreviews,setStalePreviews]=useState<Set<string>|null>(()=>new Set());
-  const previewEpoch=useRef(0);
-  const read = useCallback(async () => {const epoch=previewEpoch.current;const rows=await client.listChats({ accountId, archived: null });if(epoch!==previewEpoch.current)throw {code:"conflict"};setStalePreviews(new Set());return rows;}, [client, accountId]);
+  const previewEpoch = useRef(0);
+  const draftEpoch = useRef(0);
+  const [draftInvalidations, setDraftInvalidations] = useState(() => new Map<string, number>());
+  const read = useCallback(async () => {
+    const preview = previewEpoch.current;
+    const draft = draftEpoch.current;
+    const rows = await client.listChats({ accountId, archived: null });
+    if (preview !== previewEpoch.current) throw { code: "conflict" };
+    setStalePreviews(new Set());
+    return { rows, draft };
+  }, [client, accountId]);
   const relevant = useCallback((e: CoreChange) => {
     if (e.kind === "reset") { ++previewEpoch.current;setMenu(null);setStalePreviews(null);return true; }
     if(e.kind==="historyClear"&&e.accountId===accountId){++previewEpoch.current;setStalePreviews(current=>current===null?null:new Set([...current,e.chatId]));return true;}
+    if (e.kind === "composerDraft" && e.accountId === accountId && e.topicId === null) {
+      const draft = ++draftEpoch.current;
+      setDraftInvalidations(current => new Map(current).set(e.chatId, draft));
+      return true;
+    }
     return (e.kind === "account" || e.kind === "topics") && e.accountId === accountId;
   }, [accountId]);
-  const { data, error, retry } = useSnapshot(client, read, relevant);
+  const { data: snapshot, error, retry } = useSnapshot(client, read, relevant);
+  // A read already in flight can update the list, but only a newer read can
+  // restore an invalidated draft. Keep its ordinary message preview available.
+  const data = useMemo<ChatSummary[] | undefined>(() => {
+    if (!snapshot || !draftInvalidations.size) return snapshot?.rows;
+    return snapshot.rows.map(row => {
+      if ((draftInvalidations.get(row.thread.chatId) ?? 0) <= snapshot.draft || row.draftPreview === undefined) return row;
+      const { draftPreview, ...chat } = row;
+      return chat;
+    });
+  }, [snapshot, draftInvalidations]);
+  useEffect(() => {
+    if (!snapshot) return;
+    setDraftInvalidations(current => {
+      const pending = Array.from(current).filter(([, epoch]) => epoch > snapshot.draft);
+      return pending.length === current.size ? current : new Map(pending);
+    });
+  }, [snapshot]);
   const hasCategories = typeof client.listRelationshipChats === "function" && typeof client.listRelationshipCategories === "function";
   const categories = useRelationshipCategories(client, hasCategories);
   const readCategory = useCallback(async () => {
@@ -260,8 +295,21 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
             {icon:Heart, label:"Unread reactions", count:reactions},
           ] as const;
           const loadingPreview = stalePreviews===null||stalePreviews.has(row.thread.chatId);
-          const preview = loadingPreview ? t("Loading history…") : row.lastMessagePreview
-            ? <MessagePreview>{row.lastMessagePreview}</MessagePreview> : row.lastMessageKind || t("No messages");
+          const sender = row.kind === "group" && !streamerMode
+            ? row.lastMessageFromSelf ? t("You:") : row.lastMessageSender && <><bdi>{row.lastMessageSender}</bdi>:</>
+            : null;
+          const fallback = row.lastMessageKind || t("No messages");
+          const composing = chatActivityFor(activities, row.thread, true, performance.now());
+          let preview;
+          if (composing) preview = <ChatActivityLabel action={composing} />;
+          else if (loadingPreview) preview = t("Loading history…");
+          else if (row.draftPreview) {
+            preview = <MessagePreview><span className="chat-draft-label">{t("Draft:")}</span> {row.draftPreview}</MessagePreview>;
+          } else if (row.lastMessagePreview) {
+            preview = <MessagePreview>{sender && <>{sender} </>}{row.lastMessagePreview}</MessagePreview>;
+          } else {
+            preview = <>{sender && <>{sender} </>}{fallback}</>;
+          }
           return <li key={item.key} style={{ height: item.size, transform: `translateY(${item.start}px)` }} aria-posinset={item.index + 1} aria-setsize={rows.length}>
             <button className="chat-row" data-chat-id={row.thread.chatId} aria-current={active ? "true" : undefined}
               ref={button => {

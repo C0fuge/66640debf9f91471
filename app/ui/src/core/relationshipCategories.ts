@@ -1,3 +1,4 @@
+import { validChatPreviewFields } from "./chatPreview";
 import { closed, creationAccount, creationUser } from "./groupCreate";
 import type { ChatSummary } from "./index";
 
@@ -116,7 +117,7 @@ export function validRelationshipChats(value: unknown, input: RelationshipChats)
     if (!row || typeof row !== "object" || !closed(row.thread, ["accountId", "chatId", "topicId"])
       || row.thread.accountId !== input.accountId || row.thread.topicId !== null || !creationAccount(row.thread.chatId)
       || typeof row.archived !== "boolean" || input.archived !== null && row.archived !== input.archived
-      || seen.has(row.thread.chatId)) return false;
+      || seen.has(row.thread.chatId) || !validChatPreviewFields(row)) return false;
     seen.add(row.thread.chatId);
     return true;
   });

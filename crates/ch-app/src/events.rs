@@ -4,7 +4,10 @@ use ch_core::{
     outbox::OutboxChange,
     runtime::{AccountChange, CoreChange},
 };
-use ch_protocol::dto::AuthStep;
+use ch_protocol::{
+    common::is_valid_id,
+    dto::{AuthStep, PresenceAction},
+};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -35,6 +38,15 @@ pub enum Invalidation {
     Topics { account_id:String,chat_id:String },
     HistoryClear {account_id:String,chat_id:String},
     ComposerDraft {account_id:String,chat_id:String,topic_id:Option<String>},
+    ChatActivity {
+        account_id: String,
+        chat_id: String,
+        topic_id: Option<String>,
+        user_id: String,
+        action: PresenceAction,
+        expires_at: Option<String>,
+    },
+    AccountActivityReset { account_id: String },
 }
 pub(crate) type Steps = Arc<Mutex<BTreeMap<String, (String, AuthStep)>>>;
 
@@ -44,12 +56,31 @@ pub(crate) fn notify(tx: &broadcast::Sender<Invalidation>, id: &str) {
     });
 }
 
-fn notify_applied(tx:&broadcast::Sender<Invalidation>,a:&Applied,notify_empty:bool) {
+const ACTIVITY_TTL_MS: i64 = 6_000;
+
+#[derive(Default)]
+struct ActivityWindow {
+    visible_until: i64,
+    reject_expiry_through: i64,
+}
+
+fn reset_activity(tx: &broadcast::Sender<Invalidation>, active: &mut BTreeMap<String, ActivityWindow>, account_id: &str, now: i64) {
+    let window = active.entry(account_id.into()).or_default();
+    // Both bundled connectors stamp the source receive time plus the TTL.
+    // A prior frame can still be queued when its account status reaches App.
+    window.reject_expiry_through = now + ACTIVITY_TTL_MS;
+    if std::mem::take(&mut window.visible_until) > now {
+        let _ = tx.send(Invalidation::AccountActivityReset { account_id: account_id.into() });
+    }
+}
+
+fn notify_applied(tx:&broadcast::Sender<Invalidation>,a:&Applied,notify_empty:bool,reject_expiry_through:i64) -> i64 {
     if a.event=="local.history_clear" {
         let chats:std::collections::BTreeSet<_>=a.changes.iter().filter_map(|change|match change {Change::ConversationUpserted {chat_id,..}=>Some(chat_id.clone()),_=>None}).collect();
         for chat_id in chats {let _=tx.send(Invalidation::HistoryClear {account_id:a.account_id.clone(),chat_id});}
     }
     let mut topics=std::collections::BTreeSet::new();let mut folders=false;let mut account=notify_empty && a.changes.is_empty();
+    let mut last_activity_expiry = 0;
     for change in &a.changes {
         match change {
             Change::FoldersSynced {..}=>{folders=true;},
@@ -58,12 +89,35 @@ fn notify_applied(tx:&broadcast::Sender<Invalidation>,a:&Applied,notify_empty:bo
             Change::DraftChanged {chat_id,topic_id,..}=>{
                 let _ = tx.send(Invalidation::ComposerDraft {account_id:a.account_id.clone(), chat_id:chat_id.clone(), topic_id:topic_id.clone()});
             },
+            Change::Presence {user_id,chat_id,topic_id,online,action,expires_at} => {
+                account |= online.is_some();
+                if let (Some(chat_id), Some(action), Some(expires_at)) = (chat_id,action,expires_at) {
+                    let now = ch_db::now_millis();
+                    let deadline = expires_at.unix_millis();
+                    if deadline > now.max(reject_expiry_through) && action.is_known()
+                        && [Some(a.account_id.as_str()),Some(chat_id),topic_id.as_deref(),Some(user_id)]
+                            .into_iter().flatten().all(|id| is_valid_id(id) && !id.starts_with("local:"))
+                    {
+                        let deadline = (action != &PresenceAction::Cancel).then_some(deadline.min(now + ACTIVITY_TTL_MS));
+                        last_activity_expiry = last_activity_expiry.max(deadline.unwrap_or_default());
+                        let _ = tx.send(Invalidation::ChatActivity {
+                            account_id: a.account_id.clone(),
+                            chat_id: chat_id.clone(),
+                            topic_id: topic_id.clone(),
+                            user_id: user_id.clone(),
+                            action: action.clone(),
+                            expires_at: deadline.map(|value| value.to_string()),
+                        });
+                    }
+                }
+            },
             _=>account=true,
         }
     }
     for chat_id in topics {let _=tx.send(Invalidation::Topics {account_id:a.account_id.clone(),chat_id});}
     if folders {let _=tx.send(Invalidation::Folders {account_id:a.account_id.clone()});}
     if account {notify(tx,&a.account_id);}
+    last_activity_expiry
 }
 
 fn applied(steps: &Steps, plugin: &str, a: &Applied) {
@@ -105,20 +159,35 @@ pub(crate) async fn pump(
 ) {
     let mut media_tick=tokio::time::interval(std::time::Duration::from_millis(250));
     media_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut activity = BTreeMap::<String, ActivityWindow>::new();
+    let mut reset_expiry_through = 0;
     loop {
         tokio::select! {
             _=stop.cancelled()=>break,
-            _=media_tick.tick()=>{media.flush_progress();ingress.flush();},
+            _=media_tick.tick()=>{
+                media.flush_progress();ingress.flush();
+                let now=ch_db::now_millis();
+                activity.retain(|_,window|window.visible_until.max(window.reject_expiry_through)>now);
+            },
             event=core.recv()=>match event {
                 #[cfg(target_os="linux")]
                 Ok(CoreChange::DesktopIncoming(_))=>{},
                 Ok(CoreChange::StorageUnavailable)=>{
                     ingress.close();media.close();reactions.close();
+                    activity.clear();
+                    reset_expiry_through = ch_db::now_millis() + ACTIVITY_TTL_MS;
                     let _=tx.send(Invalidation::StorageUnavailable);
                 }
                 Ok(CoreChange::Ingested{plugin_id,applied:a})=>{
                     media.applied(&plugin_id,&a);applied(&steps,&plugin_id,&a);
-                    notify_applied(&tx,&a,false);
+                    let reject_expiry_through = activity.get(&a.account_id).map_or(reset_expiry_through, |window| {
+                        window.reject_expiry_through.max(reset_expiry_through)
+                    });
+                    let deadline = notify_applied(&tx,&a,false,reject_expiry_through);
+                    if deadline > 0 {
+                        let window = activity.entry(a.account_id.clone()).or_default();
+                        window.visible_until = window.visible_until.max(deadline);
+                    }
                 }
                 Ok(CoreChange::Local{service:"history_older_sample",..})=>{
                     // This scroll read returns the saved extension directly.
@@ -127,17 +196,22 @@ pub(crate) async fn pump(
                 },
                 Ok(CoreChange::Local{applied,..})=>{
                     if applied.event=="local.history_clear" {for change in &applied.changes {if let Change::ConversationUpserted {chat_id,..}=change {pinned.invalidate_history(&applied.account_id,chat_id);reactions.invalidate_account(&applied.account_id);}}}
-                    notify_applied(&tx,&applied,!matches!(applied.event.as_str(),"local.topics_page"|"local.folders_snapshot"));
+                    notify_applied(&tx,&applied,!matches!(applied.event.as_str(),"local.topics_page"|"local.folders_snapshot"),i64::MAX);
                 },
                 Ok(CoreChange::Host(StateChange::Account(a)))=>{
                     ingress.inventory_changed();
                     if matches!(a.phase,AccountPhase::Stopped|AccountPhase::Stopping) {
                         steps.lock().unwrap_or_else(|e|e.into_inner()).remove(&a.account_id);
                     }
+                    if a.phase != AccountPhase::Running || a.state.as_str() != "connected" || a.reconnecting {
+                        reset_activity(&tx, &mut activity, &a.account_id, ch_db::now_millis());
+                    }
                     notify(&tx,&a.account_id);
                 }
                 Ok(CoreChange::Host(StateChange::Plugin{plugin_id,state}))=>{
                     if !state.is_running() {
+                        activity.clear();
+                        reset_expiry_through = ch_db::now_millis() + ACTIVITY_TTL_MS;
                         reactions.invalidate_plugin(&plugin_id);
                         steps.lock().unwrap_or_else(|e|e.into_inner()).retain(|_,(owner,_)|owner!=&plugin_id);
                         let _=tx.send(Invalidation::Reset);
@@ -146,9 +220,20 @@ pub(crate) async fn pump(
                 Ok(CoreChange::Account(change))=>{
                     ingress.inventory_changed();
                     let id=match change {
-                        AccountChange::Added{account_id,..}|AccountChange::SettingsChanged{account_id}=>account_id,
-                        AccountChange::Enabled{account_id,enabled}=>{if !enabled {media.cancel_account(&account_id);reactions.invalidate_account(&account_id);}account_id},
+                        AccountChange::Added{account_id,..}=>account_id,
+                        AccountChange::SettingsChanged{account_id}=>{
+                            reset_activity(&tx, &mut activity, &account_id, ch_db::now_millis());
+                            account_id
+                        },
+                        AccountChange::Enabled{account_id,enabled}=>{
+                            if !enabled {
+                                reset_activity(&tx, &mut activity, &account_id, ch_db::now_millis());
+                                media.cancel_account(&account_id);reactions.invalidate_account(&account_id);
+                            }
+                            account_id
+                        },
                         AccountChange::Removed{account_id,..}=>{
+                            reset_activity(&tx, &mut activity, &account_id, ch_db::now_millis());
                             pinned.sticker_account_removed(&account_id);
                             media.cancel_account(&account_id);
                             reactions.invalidate_account(&account_id);
@@ -163,6 +248,8 @@ pub(crate) async fn pump(
                     ingress.inventory_changed();
                     ingress.reset_progress();
                     reactions.invalidate_all();
+                    activity.clear();
+                    reset_expiry_through = ch_db::now_millis() + ACTIVITY_TTL_MS;
                     steps.lock().unwrap_or_else(|e|e.into_inner()).clear();
                     let _=tx.send(Invalidation::Reset);
                 }
@@ -172,10 +259,97 @@ pub(crate) async fn pump(
                 Ok(OutboxChange::Item(item))=>{if !ingress.progress_only(&item){notify(&tx,&item.account_id);}},
                 Ok(OutboxChange::Removed{account_id,client_id,..})=>{ingress.forget_progress(&client_id);notify(&tx,&account_id);},
                 Ok(OutboxChange::Ingested(a))=>notify(&tx,&a.account_id),
-                Err(RecvError::Lagged(_))=>{ingress.reset_progress();let _=tx.send(Invalidation::Reset);}
+                Err(RecvError::Lagged(_))=>{
+                    ingress.reset_progress();
+                    activity.clear();
+                    reset_expiry_through = ch_db::now_millis() + ACTIVITY_TTL_MS;
+                    let _=tx.send(Invalidation::Reset);
+                }
                 Err(RecvError::Closed)=>break,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+    use ch_protocol::Timestamp;
+
+    #[test]
+    fn incoming_composing_changes_are_temporary_and_scoped() {
+        let (send, mut receive) = broadcast::channel(8);
+        let start = ch_db::now_millis();
+        let observation = |chat: Option<&str>, action: PresenceAction, deadline: Option<i64>| Change::Presence {
+            user_id: "peer".into(),
+            chat_id: chat.map(str::to_owned),
+            topic_id: Some("topic-1".into()),
+            online: None,
+            action: Some(action),
+            expires_at: deadline.and_then(Timestamp::from_unix_millis),
+        };
+        let far = Some(start + 60_000);
+        let applied = Applied {
+            account_id: "owner".into(),
+            event: "presence".into(),
+            changes: vec![
+                observation(None, PresenceAction::Typing, far),
+                observation(Some("local:chat"), PresenceAction::Typing, far),
+                observation(Some("room"), PresenceAction::Typing, None),
+                observation(Some("room"), PresenceAction::Typing, Some(start - 1)),
+                observation(Some("room"), PresenceAction::from("unknown"), far),
+                observation(Some("room"), PresenceAction::RecordingVoice, far),
+                observation(Some("room"), PresenceAction::Cancel, far),
+            ],
+            ..Default::default()
+        };
+        let expiry = notify_applied(&send, &applied, false,0);
+        let event = serde_json::to_value(receive.try_recv().unwrap()).unwrap();
+        let expires_at = event["expiresAt"].as_str().unwrap().parse::<i64>().unwrap();
+        assert_eq!(expiry, expires_at);
+        assert!((start + 6000..=ch_db::now_millis() + 6000).contains(&expires_at));
+        assert_eq!(event, serde_json::json!({
+            "kind":"chatActivity", "accountId":"owner", "chatId":"room", "topicId":"topic-1",
+            "userId":"peer", "action":"recording_voice", "expiresAt":expires_at.to_string(),
+        }));
+        assert_eq!(serde_json::to_value(receive.try_recv().unwrap()).unwrap(), serde_json::json!({
+            "kind":"chatActivity", "accountId":"owner", "chatId":"room", "topicId":"topic-1",
+            "userId":"peer", "action":"cancel", "expiresAt":null,
+        }));
+        assert!(receive.try_recv().is_err());
+
+        let reset_deadline = start + 60_000;
+        let visible = |visible_until| ActivityWindow { visible_until, ..Default::default() };
+        let mut active = BTreeMap::from([
+            ("owner".into(), visible(reset_deadline)),
+            ("older".into(), visible(start - 1)),
+            ("other".into(), visible(reset_deadline)),
+        ]);
+        reset_activity(&send, &mut active, "older", start);
+        reset_activity(&send, &mut active, "owner", start);
+        reset_activity(&send, &mut active, "owner", start);
+        assert_eq!(serde_json::to_value(receive.try_recv().unwrap()).unwrap(), serde_json::json!({
+            "kind":"accountActivityReset", "accountId":"owner",
+        }));
+        assert_eq!(active["other"].visible_until, reset_deadline);
+        assert_eq!(active["owner"].visible_until, 0);
+        assert_eq!(active["owner"].reject_expiry_through, start + ACTIVITY_TTL_MS);
+        assert!(receive.try_recv().is_err());
+
+        // A genuine observation was queued before a disconnect. JSON-RPC status
+        // reached App first, so neither the delayed typed action nor its cancel can return.
+        let still_fresh_before_reset = Some(start + ACTIVITY_TTL_MS - 1);
+        let late = Applied {
+            changes: vec![
+                observation(Some("room"), PresenceAction::Typing, still_fresh_before_reset),
+                observation(Some("room"), PresenceAction::Cancel, still_fresh_before_reset),
+            ],
+            ..applied
+        };
+        assert_eq!(notify_applied(&send, &late, false, active["owner"].reject_expiry_through), 0);
+        assert!(receive.try_recv().is_err());
+        assert!(notify_applied(&send, &late, false, active["other"].reject_expiry_through) > 0);
+        assert!(matches!(receive.try_recv(), Ok(Invalidation::ChatActivity { .. })));
     }
 }
 
@@ -187,14 +361,14 @@ mod topic_events_tests {
         let (send,mut receive)=broadcast::channel(8);
         let mut value=Applied {account_id:"owner".into(),event:"local.topics_page".into(),changes:vec![Change::TopicsUpserted {
             chat_id:"forum".into(),created:vec!["topic".into()],updated:vec![],gone:vec![]}],..Default::default()};
-        notify_applied(&send,&value,false);
+        notify_applied(&send,&value,false,0);
         assert!(matches!(receive.try_recv().unwrap(),Invalidation::Topics {account_id,chat_id} if account_id=="owner" && chat_id=="forum"));
         assert!(receive.try_recv().is_err());
         value.changes.push(Change::AccountStatus {state:"connected".into(),detail:None,reconnecting:false,me:None});
-        notify_applied(&send,&value,false);
+        notify_applied(&send,&value,false,0);
         assert!(matches!(receive.try_recv().unwrap(),Invalidation::Topics {..}));
         assert!(matches!(receive.try_recv().unwrap(),Invalidation::Account {account_id} if account_id=="owner"));
-        value.changes.clear();notify_applied(&send,&value,false);assert!(receive.try_recv().is_err());
+        value.changes.clear();notify_applied(&send,&value,false,0);assert!(receive.try_recv().is_err());
     }
 }
 
@@ -205,11 +379,11 @@ mod folder_events_tests {
     fn committed_folder_cache_events_are_narrow_and_lifecycle_is_still_hard() {
         let (send,mut receive)=broadcast::channel(8);
         let mut applied=Applied {account_id:"owner".into(),event:"local.folders_snapshot".into(),changes:vec![Change::FoldersSynced {folder_ids:vec!["folder".into()],removed:0}],..Default::default()};
-        notify_applied(&send,&applied,false);
+        notify_applied(&send,&applied,false,0);
         let event=receive.try_recv().unwrap();assert_eq!(serde_json::to_value(event).unwrap(),serde_json::json!({"kind":"folders","accountId":"owner"}));assert!(receive.try_recv().is_err());
-        applied.changes.push(Change::AccountStatus {state:"connected".into(),detail:None,reconnecting:false,me:None});notify_applied(&send,&applied,false);
+        applied.changes.push(Change::AccountStatus {state:"connected".into(),detail:None,reconnecting:false,me:None});notify_applied(&send,&applied,false,0);
         assert!(matches!(receive.try_recv().unwrap(),Invalidation::Folders {..}));assert!(matches!(receive.try_recv().unwrap(),Invalidation::Account {account_id} if account_id=="owner"));
-        applied.changes.clear();notify_applied(&send,&applied,false);assert!(receive.try_recv().is_err());
+        applied.changes.clear();notify_applied(&send,&applied,false,0);assert!(receive.try_recv().is_err());
     }
 }
 #[cfg(test)]
@@ -219,7 +393,7 @@ mod clear_history_events_tests {
     fn only_committed_clear_publishes_narrow_discard_and_reload_event() {
         let (send,mut receive)=broadcast::channel(8);
         let mut applied=Applied {account_id:"owner".into(),event:"local.history_clear".into(),changes:vec![Change::MessagesDeleted {chat_id:"42".into(),message_ids:vec!["1".into()],tombstoned:false},Change::ConversationUpserted {chat_id:"42".into(),created:false}],..Default::default()};
-        notify_applied(&send,&applied,true);assert_eq!(serde_json::to_value(receive.try_recv().unwrap()).unwrap(),serde_json::json!({"kind":"historyClear","accountId":"owner","chatId":"42"}));assert!(matches!(receive.try_recv().unwrap(),Invalidation::Account {..}));assert!(receive.try_recv().is_err());
-        applied.event="local.other".into();notify_applied(&send,&applied,true);assert!(matches!(receive.try_recv().unwrap(),Invalidation::Account {..}));assert!(receive.try_recv().is_err());
+        notify_applied(&send,&applied,true,0);assert_eq!(serde_json::to_value(receive.try_recv().unwrap()).unwrap(),serde_json::json!({"kind":"historyClear","accountId":"owner","chatId":"42"}));assert!(matches!(receive.try_recv().unwrap(),Invalidation::Account {..}));assert!(receive.try_recv().is_err());
+        applied.event="local.other".into();notify_applied(&send,&applied,true,0);assert!(matches!(receive.try_recv().unwrap(),Invalidation::Account {..}));assert!(receive.try_recv().is_err());
     }
 }

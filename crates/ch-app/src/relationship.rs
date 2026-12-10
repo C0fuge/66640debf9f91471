@@ -633,12 +633,8 @@ impl App {
             if !has_category(&ch_db::list_categories(&tx)?, category) {
                 return Err(Failure::Missing);
             }
-            Ok(Value::Array(
-                ch_db::list_conversations_in_category(&tx, &account, archived, category)?
-                    .into_iter()
-                    .map(projection::chat)
-                    .collect(),
-            ))
+            let chats = ch_db::list_conversations_in_category(&tx, &account, archived, category)?;
+            Ok(Value::Array(projection::cached_chats(&tx, chats)?))
         })
         .await
     }

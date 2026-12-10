@@ -201,7 +201,8 @@ fn membership(db:&Db,account:&str,folder:&str,context:&str,query:&str,snapshot:&
         total+=1;
         if !term.is_empty()&&!chat.title.as_deref().unwrap_or(&chat.chat_id).to_lowercase().contains(&term)&&!chat.last_message_preview.as_ref().is_some_and(|preview|preview.to_lowercase().contains(&term)) {return Ok(());}
         if truncated {return Ok(());}
-        let pinned=!default&&pins.contains(&chat.chat_id);let value=json!({"chat":projection::chat(chat),"folderPinned":pinned});
+        let pinned = !default && pins.contains(&chat.chat_id);
+        let value = json!({"chat": projection::cached_chat(db.conn(), chat)?, "folderPinned": pinned});
         let size=serde_json::to_vec(&value).map_err(|_|Failure::Internal)?.len();
         // Include actual escaped query/IDs/envelope, commas and worst-case stats.
         if items.len()>=200||bytes+size+1>1024*1024 {truncated=true;return Ok(());}

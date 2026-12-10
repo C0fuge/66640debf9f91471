@@ -31,6 +31,7 @@
 .row-title-line, .row-preview-line { display: flex; align-items: center; gap: 5px; }
 .row-title-line { margin-bottom: 6px; }
 .row-title-line strong, .preview { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-draft-label { color: var(--accent-text); font-weight: 600; }
 .row-title-line strong { font-size: 14px; font-weight: 650; }
 .row-title-line time { color: var(--quiet); font-size: 11px; }
 .row-preview-line { color: var(--muted); font-size: 12px; min-height: 17px; }

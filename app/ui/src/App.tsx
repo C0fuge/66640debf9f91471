@@ -1,3 +1,4 @@
+import { ChatActivityProvider } from "./components/ChatActivity";
 import { AccountPrivacyPanel, hasAccountControls, privacyAvailable } from "./components/accounts/AccountPrivacyPanel";
 import { AppLockBoundary,AppLockButton } from "./components/AppLock";
 import { AccountSignOutPanel,accountSignOutAvailable } from "./components/accounts/AccountSignOutPanel";
@@ -39,7 +40,7 @@ import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
 type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "privacy" | "accountSignOut" | "pinnedOrder" | "stickers" | "packs" | "savedGifs" | "emojiMedia" | "stickerHistory"; id: string };
-const anyChange = (change: CoreChange) => change.kind !== "preferences" && change.kind !== "ghostMode" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated" && change.kind !== "folderRulesInvalidated" && change.kind !== "accountSignOutInvalidated" && change.kind !== "relationshipCategories";
+const anyChange = (change: CoreChange) => change.kind !== "preferences" && change.kind !== "ghostMode" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated" && change.kind !== "folderRulesInvalidated" && change.kind !== "accountSignOutInvalidated" && change.kind !== "relationshipCategories" && change.kind !== "chatActivity" && change.kind !== "accountActivityReset";
 
 function accountStatus(account: AccountSummary) {
   if (!account.enabled) return "Disabled";
@@ -106,6 +107,8 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   const accountId = account?.accountId ?? null;
   const activeAccount=useRef(accountId);activeAccount.current=accountId;
   const platform = inventory?.plugins.find(p => p.pluginId === account?.pluginId);
+  const activityAccountId = !error && account?.enabled === true && account.phase === "running"
+    && account.state === "connected" && !account.reconnecting && platform?.phase === "running" ? account.accountId : null;
   const parent = selection?.thread.accountId === accountId ? selection : null;
   const hasTopics = parent?.kind === "group" && parent.isForum === true && typeof client.listChatTopics === "function" && typeof client.getChatTopic === "function";
   const topic = hasTopics && selectedTopic && validTopic(selectedTopic,parent.thread) ? selectedTopic : null;
@@ -224,6 +227,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
           <Search size={18}/><span>{t("Search messages")}</span></button>}
         <AppLockButton/><button type="button" className="app-settings-button" aria-label={t("App settings")} onClick={preferences.open}><Settings size={18}/><span>{t("App settings")}</span></button></div>
     </header>
+    <ChatActivityProvider client={client} accountId={activityAccountId} source={platform?.pluginId}>
     <div className="workspace">
       <nav className="account-rail" aria-label={t("Accounts")}>
         <span className="rail-title">{t("Accounts")}</span>
@@ -308,6 +312,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
         <Composer client={client} chat={chat} account={account} plugin={platform} />
       </div>
     </div>
+    </ChatActivityProvider>
     {globalSearchOpen && <GlobalSearchPanel client={client} accounts={inventory?.accounts ?? []} masked={streamerMode} select={showGlobalHit}
       close={() => { setGlobalSearchOpen(false); requestAnimationFrame(() => searchButton.current?.focus()); }} />}
     {hasGhostMode(client) && <GhostModeShortcut client={client}/>}
