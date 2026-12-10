@@ -47,7 +47,7 @@ export interface Inventory {
   plugins: PluginSummary[];
   accounts: AccountSummary[];
   mediaAccess: MediaAccess;
-  composerAccess: { chooseFile: boolean; batchForward?: true };
+  composerAccess: { chooseFile: boolean; batchForward?: true; silentText?: true };
 }
 
 export interface MediaAccess { saveCopy: boolean }
@@ -683,7 +683,7 @@ export interface CoreOperations {
   sendScheduledMessageNow(params: InThread & { selection: ScheduledSelection }): Promise<null>;
   listPinnedMessages(params: InThread & { limit: number; cursor: string | null }): Promise<PinnedPage>;
   fillGap(params: InThread & { gapId: string }): Promise<{ closed: boolean }>;
-  enqueueText(params: InThread & { text: string; entities?: TextEntity[]; replyTo?: ReplySelection | null }): Promise<OutboxItem>;
+  enqueueText(params: InThread & { text: string; entities?: TextEntity[]; replyTo?: ReplySelection | null; silent?: true }): Promise<OutboxItem>;
   getComposerDraft(params: InThread): Promise<import("./composerDraft").ComposerDraftView>;
   saveComposerDraft(params: InThread & { expectedRevision: string; edit: import("./composerDraft").ComposerDraftEdit }): Promise<import("./composerDraft").ComposerDraftView>;
   syncComposerDraft(params: InThread & { expectedRevision: string }): Promise<null>;
@@ -773,4 +773,4 @@ export interface ThreadPaneProps {
   batchForward?: boolean;
 }
 
-export type ComposerProps = ThreadPaneProps;
+export type ComposerProps = ThreadPaneProps & { silentText?: boolean };

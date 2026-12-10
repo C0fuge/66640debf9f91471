@@ -1,6 +1,7 @@
+import { BellOff } from "lucide-react";
 import { useLocale } from "../i18n";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { AccountSummary,ChatSummary, ComposerProps, CoreClient, OutboxItem,PluginSummary } from "../core";
+import type { AccountSummary,ChatSummary, ComposerProps, CoreChange, CoreClient, OutboxItem,PluginSummary } from "../core";
 import { changeOutbox, checkAcceptance, draftFor, editDraftEntities, sendDraft } from "./composer/drafts";
 import { draftBoundary } from "../core/composerDraft";
 import { RichText } from "./thread/RichText";
@@ -24,7 +25,9 @@ const formatting = [
   ["strikethrough", "Strikethrough", "x", true], ["code", "Monospace", "m", true], ["spoiler", "Spoiler", "p", true],
 ] as const;
 
-function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient; chat: ChatSummary;account?:AccountSummary|null;plugin?:PluginSummary|null }) {
+function SelectedComposer({ client, chat, account, plugin, silentText }: {
+  client: CoreClient; chat: ChatSummary; account?: AccountSummary | null; plugin?: PluginSummary | null; silentText?: boolean;
+}) {
   const { t, renderNotice, locale, formatNumber } = useLocale();
   const { thread } = chat;
   const sendWithCtrlEnter = useSendWithCtrlEnter();
@@ -33,6 +36,11 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
   const [items, setItems] = useState<OutboxItem[]>([]);
   const [open, setOpen] = useState(false);
   const [gifsOpen, setGifsOpen] = useState(false);
+  const [fileActive, setFileActive] = useState(false);
+  const [stickerActive, setStickerActive] = useState(false);
+  const [pollActive, setPollActive] = useState(false);
+  const outboxGeneration = useRef(0);
+  const [observedOutbox, setObservedOutbox] = useState(-1);
   const [confirmItem, setConfirmItem] = useState<string | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const canSyncDraft = !!(account?.enabled && account.phase === "running" && account.state === "connected"
@@ -52,7 +60,19 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
   // The pending per-thread debounce remains valid after navigation away. A
   // recreated Core or account run is still checked by the native admission.
   useEffect(() => { entry.configureSync(canSyncDraft); }, [entry, canSyncDraft]);
+  const supportsSilent = silentText === true && account?.accountId === thread.accountId
+    && plugin?.pluginId === account.pluginId && plugin.capabilities?.["send.silent"] === true;
+  function observeOutbox(change: CoreChange) {
+    if (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
+      || (change.kind === "account" || change.kind === "accountActivityReset") && change.accountId === thread.accountId
+      || (change.kind === "topics" || change.kind === "historyClear")
+        && change.accountId === thread.accountId && change.chatId === thread.chatId) {
+      ++outboxGeneration.current;
+      setObservedOutbox(-1);
+    }
+  }
   const outbox = useAccountReads(client, thread.accountId, async active => {
+    const generation = outboxGeneration.current;
     const phase = entry.snapshot().outboxPhase;
     const next = await client.listOutbox({ thread });
     if (phase === "reconcile") {
@@ -61,11 +81,12 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
     }
     if (active()) {
       setItems(next);
+      if (generation === outboxGeneration.current) setObservedOutbox(generation);
       if ((phase === "reconcile" || phase === "reload") && entry.snapshot().outboxPhase === phase) {
         entry.update({ outboxPhase: null });
       }
     }
-  });
+  }, observeOutbox);
 
   useLayoutEffect(() => {
     const el = textarea.current;
@@ -94,6 +115,9 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
     formatting.filter(([style]) => entityCapability && typeof entityCapability === "object"
       && Array.isArray(entityCapability.types) && entityCapability.types.includes(style));
   const canEdit = !restricted && !draft.pending && draft.uncertain === null && draft.storage !== "loading";
+  const canSendSilently = supportsSilent && account.enabled && account.phase === "running" && account.state === "connected"
+    && !account.reconnecting && plugin.phase === "running" && canSend && canEdit && !outboxLocked && observedOutbox >= 0
+    && !fileActive && !stickerActive && !pollActive && !gifsOpen;
   function format(type: typeof formatting[number][0]) {
     const el = textarea.current;
     if (!el || !canEdit) return;
@@ -117,6 +141,9 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
   function send(duplicateConfirmed = false) {
     if (canSend) void sendDraft(entry, client, thread, recover, duplicateConfirmed);
   }
+  function sendSilently() {
+    if (canSendSilently && observedOutbox === outboxGeneration.current) void sendDraft(entry, client, thread, recover, false, "silent");
+  }
 
   function updateOutbox(item: OutboxItem, action: "cancel" | "retry", confirmed = false) {
     if (action === "retry" && (restricted || item.kind === "sendFile")) return;
@@ -133,8 +160,8 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
   const attention = items.filter(item => item.state === "failed" || item.state === "queued" || item.state === "sending").length;
   return <section className="thread-composer" aria-label={t("Message composer")}>
     <div className="composer-auxiliary" role="region" tabIndex={0} aria-label={t("Composer details")}>
-    <StickerComposer client={client} chat={chat} account={account} plugin={plugin} reply={draft.reply}/>
-    <PollComposer client={client} chat={chat} account={account} plugin={plugin}/>
+    <StickerComposer client={client} chat={chat} account={account} plugin={plugin} reply={draft.reply} onActivity={supportsSilent ? setStickerActive : undefined}/>
+    <PollComposer client={client} chat={chat} account={account} plugin={plugin} onActivity={supportsSilent ? setPollActive : undefined}/>
     {hasGifSend && <button type="button" className="composer-disclosure" disabled={!canSendGif} onClick={() => setGifsOpen(true)}>{t("GIFs")}</button>}
     {gifsOpen && account && plugin && <SavedGifsPanel client={client} account={account} available={canSendGif}
       close={() => setGifsOpen(false)} searchEnabled={plugin.capabilities?.["gifs.search"] === true}
@@ -167,11 +194,12 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
       {renderNotice(outbox.error || draft.outboxNotice || "")} <button type="button" disabled={outbox.busy} onClick={outbox.reload}>{t("Reload outbox")}</button>
     </div>}
     {draft.uncertain && <div className="composer-warning" role="status">
-      {t("Your send may have been accepted. Sending again could deliver a duplicate.")}
+      <span>{draft.uncertainSilent ? t("The silent send may have been accepted. Check the conversation and outbox.")
+        : t("Your send may have been accepted. Sending again could deliver a duplicate.")}</span>
       {draft.uncertain === "checking" && <span> {t("Checking history and outbox…")}</span>}
       {draft.uncertain === "unverified" && <button type="button" onClick={() => void recover()}>{t("Check history and outbox")}</button>}
       {draft.uncertain === "review" && <div>
-        <button type="button" disabled={!canSend || outbox.busy || !!outbox.error} onClick={() => send(true)}>{t("Send again anyway")}</button>
+        {!draft.uncertainSilent && <button type="button" disabled={!canSend || outbox.busy || !!outbox.error} onClick={() => send(true)}>{t("Send again anyway")}</button>}
         <button type="button" onClick={() => entry.update({ uncertain: null, error: null, text: "", entities: [], reply: null })}>{t("Discard draft")}</button>
       </div>}
     </div>}
@@ -188,7 +216,7 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
       {canSyncDraft && <button type="button" onClick={() => entry.retrySync()}>{t("Sync draft")}</button>}
     </div>}
     {restricted && <div className="composer-status">{t("This conversation is read-only.")}</div>}
-    <FileComposer client={client} chat={chat} />
+    <FileComposer client={client} chat={chat} onActivity={supportsSilent ? setFileActive : undefined} />
     {draft.reply && <div className="composer-reply" aria-label={t("Selected reply")}>
       <div><strong>{t("Reply to message")}</strong><div dir="auto"><MessagePreview>
         {draft.reply.previewLabel ? renderNotice(draft.reply.previewLabel) : draft.reply.preview}
@@ -227,6 +255,8 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
           event.preventDefault();
           if (!event.repeat) send();
         }} />
+      {supportsSilent && <button type="button" className="composer-send-silent" aria-label={t("Send without sound")}
+        title={t("Send without sound")} disabled={!canSendSilently} onClick={sendSilently}><BellOff size={17} aria-hidden="true"/></button>}
       <button type="submit" className="composer-send" disabled={!canSend || draft.uncertain !== null}>
         {draft.pending ? t("Sending…") : t("Send")}
       </button>
@@ -234,8 +264,8 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
   </section>;
 }
 
-export function Composer({ client, chat,account,plugin }: ComposerProps) {
+export function Composer({ client, chat, account, plugin, silentText }: ComposerProps) {
 
   if (!chat) return null;
-  return <SelectedComposer key={threadId(chat.thread)} client={client} chat={chat} account={account} plugin={plugin} />;
+  return <SelectedComposer key={threadId(chat.thread)} client={client} chat={chat} account={account} plugin={plugin} silentText={silentText} />;
 }

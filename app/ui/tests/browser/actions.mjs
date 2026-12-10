@@ -828,3 +828,4 @@ await import("./chat-row-previews.mjs");
 await import("./chat-activity.mjs");
 await import("./settings-search.mjs");
 await import("./batch-forward.mjs");
+await import("./silent-text.mjs");

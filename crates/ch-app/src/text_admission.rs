@@ -12,6 +12,13 @@ use tokio_util::sync::CancellationToken;
 const JOBS: u32 = 4;
 type Directory = crate::DirectoryLifetime;
 struct Lifetime { _slot: OwnedSemaphorePermit, _directory: Directory }
+struct Intent {
+    thread: Thread,
+    text: String,
+    spans: Vec<Span>,
+    reply: Option<crate::replies::Selection>,
+    silent: bool,
+}
 #[derive(Default)]
 struct State { closed: bool, jobs: Vec<JoinHandle<()>> }
 #[cfg(test)]
@@ -50,7 +57,8 @@ impl Service {
         let db=self.db.clone();
         tokio::task::spawn_blocking(move|| { let _life=life; f(&lock(&db)) }).await.map_err(|_|Failure::Internal)?
     }
-    pub(crate) async fn enqueue(self:&Arc<Self>, thread:Thread, text:String, spans:Vec<Span>, reply:Option<crate::replies::Selection>)->Result<Value> {
+    async fn enqueue(self: &Arc<Self>, intent: Intent) -> Result<Value> {
+        let Intent { thread, text, reply, .. } = &intent;
         if !is_valid_id(&thread.account_id) || !is_valid_id(&thread.chat_id)
             || thread.topic_id.as_deref().is_some_and(|id|!is_valid_id(id)) || text.trim().is_empty()
         { return Err(Failure::Invalid); }
@@ -64,8 +72,8 @@ impl Service {
             let life=Arc::new(Lifetime { _slot:slot, _directory:self.directory.clone() });
             let service=self.clone();
             state.jobs.push(tokio::spawn(async move {
-                let account=thread.account_id.clone();
-                let result=AssertUnwindSafe(service.work(thread,text,spans,reply,original,life)).catch_unwind().await
+                let account=intent.thread.account_id.clone();
+                let result=AssertUnwindSafe(service.work(intent,original,life)).catch_unwind().await
                     .unwrap_or(Err(Failure::OutcomeUnknown));
                 if result.is_ok() || matches!(result,Err(Failure::OutcomeUnknown)) { events::notify(&service.changes,&account); }
                 let _=tx.send(result);
@@ -73,14 +81,25 @@ impl Service {
         }
         rx.await.map_err(|_|Failure::OutcomeUnknown)?
     }
-    async fn work(self:&Arc<Self>, thread:Thread, text:String, spans:Vec<Span>, reply:Option<crate::replies::Selection>,
+    async fn work(self:&Arc<Self>, intent: Intent,
         original:Option<ch_core::runtime::AccountStorageObservation>,life:Arc<Lifetime>)->Result<Value> {
+        let Intent { thread, text, spans, reply, silent } = intent;
         if self.stop.is_cancelled() { return Err(Failure::Unavailable); }
         let binding=match original {
             Some(owner)=>self.core.accounts().storage_binding_for_observation(&owner).await?,
             None=>self.core.accounts().storage_binding_for(&thread.account_id).await?,
         };
         let owner=binding.owner().clone();let owner_revoked=binding.revocation();let guard=Arc::new(binding);
+        let silent_capabilities = if silent {
+            let state = self.core.host().plugin_state(&owner.plugin_id).ok_or(Failure::Unavailable)?;
+            let caps = state.capabilities().cloned().ok_or(Failure::Unavailable)?;
+            if !matches!(caps.get("send.silent"), Some(ch_protocol::Flag::Bool(true))) {
+                return Err(Failure::Unsupported);
+            }
+            Some(caps)
+        } else {
+            None
+        };
         let selected=reply.clone();
         let lease=guard.clone(); let captured=owner.clone(); let scope=thread.clone();
         let target=self.read(life.clone(),move|db| {
@@ -107,8 +126,8 @@ impl Service {
             validate_spans(&text,&entities)?; Some(entities)
         };
         let params=MessagesSendParams { account_id:thread.account_id, chat_id:thread.chat_id, topic_id:thread.topic_id,
-            text, entities, reply_to:reply.map(|selection|ch_protocol::methods::ReplyTarget {message_id:selection.message_id,..Default::default()}), ..Default::default() };
-        let lifetime=TextAdmissionLifetime { owner_revoked, app_closed:self.stop.clone() };
+            text, entities, silent: silent.then_some(true), reply_to:reply.map(|selection|ch_protocol::methods::ReplyTarget {message_id:selection.message_id,..Default::default()}), ..Default::default() };
+        let lifetime=TextAdmissionLifetime { owner_revoked, app_closed:self.stop.clone(), silent_capabilities };
         let service=self.clone();
         let sink=self.core.ingest().clone();
         let writer=tokio::spawn(async move {sink.with_metadata(move|| std::panic::catch_unwind(AssertUnwindSafe(move|| {
@@ -128,8 +147,8 @@ impl Service {
 }
 
 impl App {
-    pub(crate) async fn enqueue_text(&self, thread:Thread, text:String, entities:Vec<Span>,reply:Option<crate::replies::Selection>)->Result<Value> {
-        self.text_admissions.enqueue(thread,text,entities,reply).await
+    pub(crate) async fn enqueue_text(&self, thread:Thread, text:String, entities:Vec<Span>,reply:Option<crate::replies::Selection>, silent:bool)->Result<Value> {
+        self.text_admissions.enqueue(Intent { thread, text, spans:entities, reply, silent }).await
     }
 }
 

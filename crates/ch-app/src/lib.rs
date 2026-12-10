@@ -512,6 +512,11 @@ impl App {
 #[doc(hidden)]
 pub fn valid_clear_history_transport_frame(raw:&str)->bool {wire::valid_clear_history_transport_frame(raw)}
 
+#[doc(hidden)]
+pub fn valid_forward_batch_transport_frame(raw: &str) -> bool {
+    wire::valid_forward_batch_transport_frame(raw)
+}
+
 impl App {
     /// Synchronous raw socket admission, before frame/params validation or awaits.
     /// Duplicate/alias/unresolved scopes conservatively revoke all App proofs.

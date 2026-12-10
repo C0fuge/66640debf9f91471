@@ -1,5 +1,5 @@
 import { useLocale, translate, type Locale } from "../../i18n";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { ChatSummary, CoreClient, FileStage, FileStagePage, Inventory } from "../../core";
 import { failureText, threadId } from "../thread/shared";
 import { useAccountReads } from "../thread/useAccountReads";
@@ -61,7 +61,7 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album }: {
   </li>;
 }
 
-export function FileComposer({ client, chat }: { client: CoreClient; chat: ChatSummary }) {
+export function FileComposer({ client, chat, onActivity }: { client: CoreClient; chat: ChatSummary; onActivity?: (active: boolean) => void }) {
   const { t, renderNotice, formatNumber } = useLocale();
   const [inventory, setInventory] = useState<Inventory | null>(null);
   const [page, setPage] = useState<FileStagePage | null>(null);
@@ -127,6 +127,9 @@ export function FileComposer({ client, chat }: { client: CoreClient; chat: ChatS
   }
   const hasActive = page?.items.some(fileInProgress) ?? false;
   const unsettled = page?.items.some(s => s.state === "failed" && s.error?.reason === "storage" && s.error.outcomeUnknown) ?? false;
+  const fileActive = reads.busy || hasActive || unsettled || starts.length > 0
+    || (page?.items.some(stage => stage.state === "ready" || stage.state === "admissionUnknown" || stage.state === "albumUnknown") ?? false);
+  useLayoutEffect(() => { onActivity?.(fileActive); }, [fileActive, onActivity]);
   const choose = access.canChoose && access.canSend && chat.canPost !== false && page !== null && page.remainingRequestKeys > 0
     && starts.length === 0 && !hasActive && !unsettled && reads.subscribed && !reads.busy && !reads.error;
   function begin() {

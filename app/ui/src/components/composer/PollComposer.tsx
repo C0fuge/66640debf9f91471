@@ -1,4 +1,4 @@
-import { useId, useState, useSyncExternalStore } from "react";
+import { useId, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { AccountSummary, ChatSummary, CoreClient, PluginSummary } from "../../core";
 import { useLocale } from "../../i18n";
 import { notifyLocalHistory } from "../thread/historySignal";
@@ -43,8 +43,9 @@ function optionLimit(value: unknown): number {
 const validText = (value: string, chars: number, bytes: number) => value.trim().length > 0 && !value.includes("\0") &&
   Array.from(value).length <= chars && new TextEncoder().encode(value).length <= bytes;
 
-export function PollComposer({ client, chat, account, plugin }: {
+export function PollComposer({ client, chat, account, plugin, onActivity }: {
   client: CoreClient; chat: ChatSummary; account?: AccountSummary | null; plugin?: PluginSummary | null;
+  onActivity?: (active: boolean) => void;
 }) {
   const { t } = useLocale();
   const group = useId();
@@ -106,6 +107,8 @@ export function PollComposer({ client, chat, account, plugin }: {
     }
   }
 
+  const pollActive = (accessible && open) || phase !== null;
+  useLayoutEffect(() => { onActivity?.(pollActive); }, [pollActive, onActivity]);
   if (phase === "unknown") return <div className="composer-warning" role="status">
     {t("The poll may have been sent. Check the conversation before creating another poll.")}
     <button type="button" onClick={() => { sends.update(key, null); close(); }}>{t("Dismiss")}</button>

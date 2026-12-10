@@ -667,6 +667,7 @@ pub(crate) enum Command {
         method: String,
         params: Value,
         cancel: Option<CancellationToken>,
+        queued_silent_text: bool,
         reply: oneshot::Sender<Result<Value, HostError>>,
     },
     /// Graceful stop; the supervisor task ends afterwards.
@@ -1847,7 +1848,7 @@ impl Supervisor {
                     Some(Command::StopAccountForRemoval { account_id, queued, reply }) => {
                         self.handle_removal_stop(&conn, account_id, queued, reply);
                     }
-                    Some(Command::Call { method, params, cancel, request_id, reply, sticker,
+                    Some(Command::Call { method, params, cancel, request_id, queued_silent_text, reply, sticker,
                         #[cfg(target_os="linux")] album,
                         #[cfg(target_os="linux")] receipt,
                         #[cfg(target_os="linux")] forward,
@@ -1866,6 +1867,24 @@ impl Supervisor {
                                 .is_some_and(|caps| receipt.matches_run(&caps))
                         {
                             let _ = reply.send(Err(HostError::ShuttingDown));
+                            continue;
+                        }
+                        // A queued command may cross a restart. Durable silent text
+                        // requires the same literal capability as checked admission.
+                        if method == "messages.send" && params.get("silent").is_some_and(|value| !value.is_null())
+                            && !self.registry.plugin_state(&self.plugin_id)
+                                .and_then(|state| state.capabilities().cloned())
+                                .is_some_and(|caps| {
+                                    if queued_silent_text {
+                                        matches!(caps.get("send.silent"), Some(ch_protocol::Flag::Bool(true)))
+                                    } else {
+                                        caps.has("send.silent")
+                                    }
+                                })
+                        {
+                            let error = ErrorObject::not_supported("send.silent")
+                                .with_data(|data| data.field = Some("silent".into()));
+                            let _ = reply.send(Err(HostError::rpc(error)));
                             continue;
                         }
                         // Hold the switch through frame admission so enabling ghost
@@ -2957,7 +2976,7 @@ fn resolve(
                         let _ = queue.try_send(Command::Call {
                             method: "ghost.apply".into(),
                             params: serde_json::json!({"account_id": acc, "enabled": enabled}),
-                            cancel: Some(run), request_id: None, reply, sticker: None,
+                            cancel: Some(run), request_id: None, queued_silent_text: false, reply, sticker: None,
                             #[cfg(target_os="linux")] sign_out_work: work,
                             #[cfg(target_os="linux")] ordinary: None,
                             #[cfg(target_os="linux")] album: None,

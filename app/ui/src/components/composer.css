@@ -47,6 +47,16 @@
   border-color: transparent;
   font-weight: 650;
 }
+.thread-composer .composer-send-silent {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  min-height: 38px;
+  padding: 0;
+  background: var(--control-bg);
+  color: var(--accent-text);
+}
 .thread-composer button:disabled { opacity: .55; cursor: default; }
 .thread-composer .composer-disclosure { padding-inline: 0; border: 0; color: var(--muted); }
 .composer-outbox { margin-bottom: 4px; }

@@ -152,6 +152,13 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         if (!validForwardBatchRequest(params)) throw failure("invalid_request");
         params = structuredClone(params);
       }
+      if (name === "enqueueText") {
+        const input: unknown = params;
+        if (isObject(input) && Object.hasOwn(input, "silent")) {
+          if (input.silent !== true) throw failure("invalid_request");
+          params = structuredClone(params);
+        }
+      }
       if (name === "markConversationRead") {
         if (!validConversationRead(params)) throw failure("invalid_request");
         params = structuredClone(params);

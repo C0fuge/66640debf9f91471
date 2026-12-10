@@ -34,7 +34,7 @@ fn fixture() -> (Outbox, TextAdmissionTarget, MessagesSendParams, TextAdmissionL
     let params = MessagesSendParams { account_id:"a".into(), chat_id:"chat".into(), topic_id:Some("topic".into()), text:" original  😀 ".into(), ..Default::default() };
     let (events, _) = broadcast::channel(1);
     let outbox = Outbox::new(Arc::new(Mutex::new(Ingest::new(db, IngestOptions::default()))), Arc::new(Offline(events)), OutboxPolicy::default());
-    (outbox, target, params, TextAdmissionLifetime { owner_revoked:CancellationToken::new(), app_closed:CancellationToken::new() })
+    (outbox, target, params, TextAdmissionLifetime { owner_revoked:CancellationToken::new(), app_closed:CancellationToken::new(), silent_capabilities:None })
 }
 fn counts(outbox: &Outbox) -> (i64,i64) {
     let g = outbox.inner.ingest();

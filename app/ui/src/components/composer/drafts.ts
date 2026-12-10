@@ -12,6 +12,7 @@ interface Draft {
   text: string;
   pending: boolean;
   uncertain: "checking" | "unverified" | "review" | null;
+  uncertainSilent: boolean;
   error: string | null;
   outboxPhase: "updating" | "reload" | "reconcile" | null;
   outboxNotice: string | null;
@@ -21,7 +22,7 @@ interface Draft {
 
 export class DraftEntry {
   private state: Draft = { reply: null, replyMessageId: null, entities: [], revision: 0, text: "", pending: false,
-    uncertain: null, error: null, outboxPhase: null, outboxNotice: null, storage: null, syncError: false };
+    uncertain: null, uncertainSilent: false, error: null, outboxPhase: null, outboxNotice: null, storage: null, syncError: false };
   private readonly listeners = new Set<() => void>();
   private savedRevision: string | null = null;
   private cleanEdit = 0;
@@ -48,7 +49,8 @@ export class DraftEntry {
     const edited = editableContent && (this.state.text.length > 0 || (change.text?.length ?? 0) > 0
       || this.state.replyMessageId !== null && this.state.reply === null);
     const reply = "reply" in change ? { replyMessageId: change.reply?.messageId ?? null } : {};
-    this.publish({ ...change, ...reply, revision: this.state.revision + (edited ? 1 : 0) });
+    this.publish({ ...change, ...reply, ...(change.uncertain === null ? { uncertainSilent: false } : {}),
+      revision: this.state.revision + (edited ? 1 : 0) });
     if (edited) this.queueSave();
     if (change.pending === false || change.uncertain === null) this.runDeferredRefresh();
   }
@@ -234,23 +236,26 @@ export async function checkAcceptance(entry: DraftEntry, client: CoreClient, thr
 // The entry, destination and body belong to this invocation even if the user
 // switches conversations or the composer is unmounted before the reply arrives.
 export async function sendDraft(entry: DraftEntry, client: CoreClient, thread: ThreadKey,
-  recover: Recover, duplicateConfirmed = false) {
-  const { text, entities, reply, replyMessageId, revision, pending, uncertain, outboxPhase } = entry.snapshot();
+  recover: Recover, duplicateConfirmed = false, mode?: "silent") {
+  const { text, entities, reply, replyMessageId, revision, pending, uncertain, uncertainSilent, outboxPhase } = entry.snapshot();
   if (outboxPhase === "reconcile") return;
   if (pending || !text.trim() || replyMessageId !== null && reply === null
-    || (uncertain && !(duplicateConfirmed && uncertain === "review"))) return;
+    || (uncertain && (uncertainSilent || !(duplicateConfirmed && uncertain === "review")))) return;
   entry.update({ pending: true, uncertain: null, error: null });
   try {
     const replyTo = reply ? { messageId: reply.messageId, rowKey: reply.rowKey, ownerContext: reply.ownerContext } : undefined;
-    const acceptance = await client.enqueueText({ thread, text, ...(entities.length ? { entities } : {}), ...(replyTo ? { replyTo } : {}) });
+    const acceptance = await client.enqueueText({ thread, text, ...(entities.length ? { entities } : {}),
+      ...(replyTo ? { replyTo } : {}), ...(mode === "silent" ? { silent: true } : {}) });
     if (!textAcceptance(acceptance, thread)) throw { code: "unavailable", outcomeUnknown: true };
     if (entry.snapshot().revision === revision) entry.update({ text: "", entities: [], reply: null });
   } catch (cause) {
     const code = failureCode(cause);
     if (outcomeUnknown(cause) || code === "unavailable" || code === undefined) {
+      if (mode === "silent") entry.update({ uncertain: "unverified", uncertainSilent: true });
       await recover();
     } else {
-      entry.update({ error: failureText(cause) });
+      entry.update({ error: mode === "silent" && code === "unsupported"
+        ? "Silent text is unavailable in this conversation. Your draft was kept." : failureText(cause) });
     }
   } finally {
     entry.update({ pending: false });

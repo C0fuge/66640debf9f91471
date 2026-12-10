@@ -5,6 +5,7 @@ No SDK, platform network, credentials, real sessions or external state.
 import json
 import os
 import sys
+from pathlib import Path
 
 mode = sys.argv[1]
 caps = {key: True for key in ("edit", "delete", "delete.for_me", "pin", "unpin", "send.entities", "messages.get", "polls.vote", "polls.close")}
@@ -15,6 +16,14 @@ if mode.startswith("create-poll-"):
     if mode.startswith("create-poll-mode-"):
         caps["polls.create"].update(anonymous=True, multiple=True, quiz=True)
     caps["topics"] = True
+text_count = 0
+silent_disabled = Path(os.environ["CH_ACTION_TRACE"] + ".silent-off") if mode.startswith("text-silent-") else None
+if silent_disabled is not None:
+    if silent_disabled.exists():
+        if silent_disabled.read_text(encoding="utf-8") == "params":
+            caps["send.silent"] = {"fixture": True}
+    elif mode != "text-silent-unsupported":
+        caps["send.silent"] = True
 sequence = 0
 
 
@@ -38,6 +47,7 @@ def echo(method, params):
 
 
 def handle(frame):
+    global text_count
     method, params, key = frame.get("method"), frame.get("params", {}), frame.get("id")
     if method is None or key is None:
         return
@@ -46,12 +56,29 @@ def handle(frame):
         return
     if method in ("ping", "account.start", "account.stop", "shutdown"):
         write({"id": key, "result": {}})
-        if method == "account.start" and mode.startswith("create-poll-"):
+        connected_text = silent_disabled is not None and (mode != "text-silent-offline" or silent_disabled.exists())
+        if method == "account.start" and (mode.startswith("create-poll-") or connected_text):
             write({"method": "status", "params": {"account_id": params["account_id"], "state": "connected",
                   "me": {"id": "1", "display_name": "Fixture owner"}}})
+        if method == "shutdown" and silent_disabled is not None:
+            sys.exit(0)
         return
     with open(os.environ["CH_ACTION_TRACE"], "a", encoding="utf-8") as trace:
         trace.write(json.dumps({"method": method, "params": params}) + "\n")
+    if method == "messages.send" and silent_disabled is not None:
+        assert "silent" not in params or (params["silent"] is True and "send.silent" in caps), params
+        text_count += 1
+        if mode == "text-silent-lost":
+            write({"id": key, "error": {"code": -32006, "message": "Fixture lost final response",
+                                       "data": {"code": "NETWORK", "reason": "outcome_unknown"}}})
+            return
+        message = {"id": str(70 + text_count), "chat_id": params["chat_id"], "direction": "out",
+                   "sent_at": "2026-11-01T00:00:00.000Z", "text": params["text"]}
+        for field in ("topic_id", "reply_to", "silent"):
+            if field in params:
+                message[field] = params[field]
+        write({"id": key, "result": {"message": message}})
+        return
     if mode in ("denied", "unknown"):
         write({"id": key, "error": {"code": -32000, "message": "sensitive fixture payload", "data": {
             "code": "FORBIDDEN" if mode == "denied" else "NETWORK", "reason": "sensitive fixture payload"}}})

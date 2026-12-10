@@ -24,6 +24,7 @@ tags belong to the person linked to those chats.
 | Chat-list activity | Show separately cached unread message, mention and reaction counts. Display the saved chat draft or the sender of the exact latest cached group message in the inbox, archive, category views and account folders. Hide draft text and sender labels in streamer mode. |
 | Inbound composing indicators | Show received composing actions in the correct account and chat for at most six seconds from receipt. The open thread shows only its exact topic. Telegram can cancel an individual person's indicator. MAX uses its original chat-level typing event. Labels are generic and the view sends no status updates. |
 | Composer send keys | Keep Enter as the default send key. Save the Ctrl+Enter-only mode and verify plain Enter inserts a line break until the setting is changed again. |
+| Send text silently | Send one text message or reply without sound when the current connector advertises support. Keep the one-shot setting in the admitted outbox item and retain the draft if admission cannot be confirmed. |
 | Forward to several chats | Select up to 16 reviewed chats from the source account and forward one message in displayed order. Show each recipient's result. Stop at the first refusal or unconfirmed send. |
 | Keyboard chat navigation | Move within the visible chat list with Ctrl+Tab, Ctrl+Page Up/Down, or the focused row's arrow keys. Use Alt+Up/Down for unread chats, Ctrl+digits for folder tabs, and Ctrl+W to close the selected chat. Open settings with Ctrl+, and toggle ghost mode with Ctrl+Shift+G. |
 | Explicit read receipt | Mark the latest displayed incoming message read with the original history selection. In ghost mode apply the choice locally. With MAX, preserve unread counters until the matching staged zero and final acknowledgement settle. |
@@ -37,7 +38,7 @@ tags belong to the person linked to those chats.
 |---|---|
 | Timeline | Mention and reaction jumps, optional automatic read receipts, direct channel comments and custom service-message rows. |
 | Chat list and navigation | Last-media thumbnails, per-sender activity labels and shared local folders. |
-| Composer and message actions | Clipboard and drag-and-drop file input, voice and round-video recording, scheduled and silent send controls and album replies, mention and emoji completion, forwarding a selection of messages, and media caption edits. |
+| Composer and message actions | Clipboard and drag-and-drop file input, voice and round-video recording, scheduled sending, silent media and album replies, mention and emoji completion, forwarding a selection of messages, and media caption edits. |
 | Media | Gallery full-screen and attachment actions, uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |
 | Desktop and privacy | Per-chat notification exceptions and notification reply and mark-read actions. Review passcode, tray, activity history and cache controls against the old workflows. |
 | Appearance and installation | Per-chat wallpaper, configurable shortcuts and a standalone AppImage. |
@@ -47,6 +48,11 @@ Keep the old app and its sessions available during the transition. A passing
 synthetic run verifies the build and its exercised workflows.
 
 ## Verified Linux checkpoint
+
+Run `48664089297` passed the UI, Python, Rust and native WebKit checks for
+source `827ef56f`, including the updated chat rows and incoming composing
+activity. The package checks verified both executable entrypoints, the
+bundled MAX receive code and the manifest checksums.
 
 Run `48659465227` passed the UI, Python, Rust and native WebKit checks for
 source `7fdff6d6`. The Linux bundle was built from the two verified executables.

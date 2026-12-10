@@ -238,7 +238,7 @@ impl App {
             Request::GetComposerDraft {thread} => self.composer_draft(thread).await,
             Request::SaveComposerDraft {thread,expected_revision,edit} => self.save_composer_draft(thread,expected_revision,edit).await,
             Request::SyncComposerDraft {thread,expected_revision} => self.sync_composer_draft(thread,expected_revision).await,
-            Request::EnqueueText { thread, text, entities, reply_to } => self.enqueue_text(thread,text,entities,reply_to).await,
+            Request::EnqueueText { thread, text, entities, reply_to, silent } => self.enqueue_text(thread,text,entities,reply_to,silent).await,
             Request::SearchMedia {thread,kind,query,limit,cursor}=>self.pinned.search_media(thread,kind,query,limit,cursor).await,
             Request::ListChatTopics {thread,source,limit,cursor}=>self.pinned.topics(thread,source,limit,cursor).await,
             Request::GetChatTopic {thread}=>self.pinned.get_topic(thread).await,

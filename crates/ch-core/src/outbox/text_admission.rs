@@ -1,7 +1,7 @@
 //! Atomic admission of an existing application text destination, without creating stubs.
 use super::*;
 use ch_db::{ConversationRow, MessageRow, TopicRow};
-use ch_protocol::common::is_valid_id;
+use ch_protocol::{Capabilities, Flag, common::is_valid_id};
 
 /// Persisted destination identities captured while the caller retains its owner storage lease.
 #[derive(Clone)]
@@ -22,6 +22,8 @@ pub struct TextAdmissionLifetime {
     pub owner_revoked: CancellationToken,
     /// Closed application admission service. This is not a network run token.
     pub app_closed: CancellationToken,
+    /// Original negotiated capability snapshot captured for a silent text intent.
+    pub silent_capabilities: Option<Arc<Capabilities>>,
 }
 
 /// Definite rejection or a commit whose outcome could not be established.
@@ -46,7 +48,7 @@ impl TextAdmissionTarget {
             || params.topic_id.as_deref().is_some_and(|id| !is_valid_id(id))
             || params.account_id != owner.account_id || expected.account_id != owner.account_id
             || params.chat_id != expected.chat_id || params.text.trim().is_empty()
-            || params.comment_to.is_some() || params.silent.is_some()
+            || params.comment_to.is_some() || params.silent == Some(false)
             || params.schedule_at.is_some() || params.no_webpage.is_some() || params.effect_id.is_some()
         {
             return Err(OutboxError::InvalidRequest("invalid checked text destination or options".into()));
@@ -90,9 +92,16 @@ impl TextAdmissionTarget {
     }
 }
 impl TextAdmissionLifetime {
-    fn check(&self, outbox: &Outbox) -> Result<()> {
+    fn check(&self, outbox: &Outbox, plugin_id: &str, silent: bool) -> Result<()> {
         if self.owner_revoked.is_cancelled() || self.app_closed.is_cancelled() || outbox.inner.stopping.is_cancelled() {
             return Err(OutboxError::Stopped);
+        }
+        if silent && !self.silent_capabilities.as_ref().is_some_and(|original| {
+            matches!(original.get("send.silent"), Some(Flag::Bool(true)))
+                && outbox.inner.transport.negotiated_capabilities(plugin_id)
+                    .is_some_and(|current| Arc::ptr_eq(&current, original))
+        }) {
+            return Err(OutboxError::AdmissionConflict);
         }
         Ok(())
     }
@@ -109,7 +118,9 @@ impl Outbox {
         lifetime: &TextAdmissionLifetime,
         sender: Option<EchoSender>,
     ) -> std::result::Result<OutboxItem, TextAdmissionError> {
-        lifetime.check(self)?;
+        let plugin_id = &target.owner.plugin_id;
+        let silent = params.silent == Some(true);
+        lifetime.check(self, plugin_id, silent)?;
         params.client_id = None;
         let account = &target.owner.account_id;
         let request = OutboxRequest::SendText(params.clone());
@@ -117,12 +128,12 @@ impl Outbox {
             let ingest = self.inner.ingest();
             let tx = ingest.db().transaction()?;
             target.validate(&tx, &params)?;
-            lifetime.check(self)?;
+            lifetime.check(self, plugin_id, silent)?;
             let client_id: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))
                 .map_err(ch_db::Error::from)?;
             let inserted = self.insert_in(&ingest, &tx, account, &client_id, &request, sender.as_ref())?;
             #[cfg(test)] self.at_text("before-commit");
-            lifetime.check(self)?;
+            lifetime.check(self, plugin_id, silent)?;
             #[cfg(test)] self.at_text("linearized");
             tx.commit().map_err(|_| TextAdmissionError::CommitUnknown)?;
             inserted

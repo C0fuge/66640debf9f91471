@@ -15,6 +15,15 @@ use serde_json::{Map, Value, json};
 pub type Object = Map<String, Value>;
 pub(crate) type Result<T> = std::result::Result<T, Failure>;
 
+// For opt-in literals, default is only applied when the member is absent.
+fn only_true<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<bool, D::Error> {
+    if bool::deserialize(deserializer)? {
+        Ok(true)
+    } else {
+        Err(serde::de::Error::custom("expected true"))
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Failure {
     Locked,
@@ -318,6 +327,8 @@ pub(crate) enum Request {
         entities: Vec<Span>,
         #[serde(default)]
         reply_to: Option<crate::replies::Selection>,
+        #[serde(default, deserialize_with = "only_true")]
+        silent: bool,
     },
     SearchMedia {thread:Thread,kind:ch_protocol::methods::MediaSearchKind,
         #[serde(deserialize_with="Option::deserialize")] query:Option<String>,limit:u32,

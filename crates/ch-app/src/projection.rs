@@ -78,6 +78,7 @@ impl App {
         }
         let mut composer_access = serde_json::Map::new();
         composer_access.insert("chooseFile".into(), json!(self.ingress.available()));
+        composer_access.insert("silentText".into(), json!(true));
         #[cfg(target_os = "linux")]
         composer_access.insert("batchForward".into(), json!(true));
         Ok(json!({"plugins":plugins.into_values().collect::<Vec<_>>(),"accounts":rows,"mediaAccess":{"saveCopy":self.media.save_available()},"composerAccess":composer_access}))

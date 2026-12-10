@@ -21,10 +21,12 @@ use super::supervisor::{Command, PluginEntry, Registry, Supervisor};
 #[cfg(target_os = "linux")]
 use crate::runtime::forward_publication::ForwardPublication;
 
-#[cfg(target_os = "linux")]
 enum OrdinaryPublication {
+    #[cfg(target_os = "linux")]
     Read(Arc<crate::runtime::read_receipts::ReadFrame>),
+    #[cfg(target_os = "linux")]
     Forward(Arc<ForwardPublication>),
+    QueuedSilentText,
 }
 
 use super::start_scope::StartScope;
@@ -741,8 +743,20 @@ impl HostHandle {
         cancel: Option<CancellationToken>,
         request_id: Option<Arc<OnceLock<i64>>>,
     ) -> Result<Value, HostError> {
-        self.call_raw_owned(plugin_id, method, params, cancel, request_id,
-            #[cfg(target_os="linux")] None).await
+        self.call_raw_owned(plugin_id, method, params, cancel, request_id, None).await
+    }
+
+    pub(crate) async fn call_outbox(
+        &self,
+        plugin_id: &str,
+        method: &str,
+        params: Value,
+        cancel: CancellationToken,
+        request_id: Arc<OnceLock<i64>>,
+    ) -> Result<Value, HostError> {
+        let publication = (method == "messages.send" && params["silent"] == true)
+            .then_some(OrdinaryPublication::QueuedSilentText);
+        self.call_raw_owned(plugin_id, method, params, Some(cancel), Some(request_id), publication).await
     }
 
     #[cfg(target_os = "linux")]
@@ -775,7 +789,6 @@ impl HostHandle {
         params: Value,
         cancel: Option<CancellationToken>,
         request_id: Option<Arc<OnceLock<i64>>>,
-        #[cfg(target_os="linux")]
         publication: Option<OrdinaryPublication>,
     ) -> Result<Value, HostError> {
         #[cfg(target_os="linux")]
@@ -886,11 +899,12 @@ impl HostHandle {
             ));
         }
         let _ = REQUIRED_METHODS; // documented in ch-protocol; every plugin has them
+        let queued_silent_text = matches!(&publication, Some(OrdinaryPublication::QueuedSilentText));
         #[cfg(target_os = "linux")]
         let (receipt, forward) = match publication {
             Some(OrdinaryPublication::Read(receipt)) => (Some(receipt), None),
             Some(OrdinaryPublication::Forward(forward)) => (None, Some(forward)),
-            None => (None, None),
+            Some(OrdinaryPublication::QueuedSilentText) | None => (None, None),
         };
         #[cfg(target_os="linux")]
         let ordinary = if receipt.is_some() {
@@ -933,6 +947,7 @@ impl HostHandle {
             params,
             cancel,
             request_id,
+            queued_silent_text,
             reply: tx,
         })
         .await
@@ -957,7 +972,7 @@ impl HostHandle {
             #[cfg(target_os="linux")] receipt:None,
             #[cfg(target_os="linux")] forward:None,
             #[cfg(target_os="linux")] input:None,
-            request_id:None,method:"stickers.send".into(),params,cancel:Some(cancel),reply,
+            request_id:None,method:"stickers.send".into(),params,cancel:Some(cancel),queued_silent_text:false,reply,
         }).await.map_err(|_|HostError::ShuttingDown)?;
         receive.await.map_err(|_|HostError::ShuttingDown)?
     }
@@ -975,7 +990,7 @@ impl HostHandle {
         cmd.send(Command::Call {
             sign_out_work: Some(sign_out_work), ordinary: Some(send), album: Some(album),
             receipt: None, forward: None, sticker: None, input: None, request_id: None, method: "messages.send_album".into(),
-            params, cancel: None, reply,
+            params, cancel: None, queued_silent_text: false, reply,
         }).await.map_err(|_| HostError::ShuttingDown)?;
         receive.await.map_err(|_| HostError::ShuttingDown)?
     }

@@ -20,7 +20,7 @@ function Receipt({record,checking,check,canCheck}:{record:StickerSendRecord;chec
 }
 type Selection={catalog:"choices"|"packs";target:StickerSendTarget;label:string|null;replyPreview:string|null};
 type Confirmation={intent:Readonly<StickerSendIntent>;item:StickerChoice;label:string|null;replyPreview:string|null;current:()=>boolean;previous:()=>void};
-export function StickerComposer({client,chat,account,plugin,reply}:{client:CoreClient;chat:ChatSummary;account:AccountSummary|null|undefined;plugin:PluginSummary|null|undefined;reply:(ReplySelection&{preview:string})|null}){
+export function StickerComposer({client,chat,account,plugin,reply,onActivity}:{client:CoreClient;chat:ChatSummary;account:AccountSummary|null|undefined;plugin:PluginSummary|null|undefined;reply:(ReplySelection&{preview:string})|null;onActivity?:(active:boolean)=>void}){
   const {t,renderNotice}=useLocale(),ledger=useMemo(()=>stickerSends(client),[client]),[,render]=useState(0),[selection,setSelection]=useState<Selection|null>(null),[confirmation,setConfirmation]=useState<Confirmation|null>(null),[notice,setNotice]=useState("");
   const [watching,setWatching]=useState(false),[watchFailed,setWatchFailed]=useState(false),origin=useRef(0),mounted=useRef(false),watchingRef=useRef(false),opener=useRef<HTMLButtonElement>(null);
   const confirmationGroup=useRef<HTMLElement>(null),confirmationCancel=useRef<HTMLButtonElement>(null);
@@ -31,6 +31,9 @@ export function StickerComposer({client,chat,account,plugin,reply}:{client:CoreC
   const available=sourceAvailable&&chat.canPost!==false;
   const liveSource=useRef(sourceAvailable),allowed=useRef(available),scope=useRef(scopeKey),state=ledger.snapshot(chat.thread.accountId),records=state.records.filter(record=>threadId(record.intent.thread)===threadId(chat.thread));
   const running=state.records.some(record=>record.receipt&&["pending","queued","sending"].includes(record.receipt.status)),busy=state.busy||running;
+  const stickerActive = selection !== null || records.some(record => record.phase === "submitting"
+    || record.receipt && ["pending", "queued", "sending"].includes(record.receipt.status));
+  useLayoutEffect(() => { onActivity?.(stickerActive); }, [stickerActive, onActivity]);
   const invalidateConfirmation=useCallback(()=>setConfirmation(null),[]);
   useLayoutEffect(()=>{allowed.current=available;if(!available)setConfirmation(null);},[available]);
   // Cached-topic revalidation temporarily sets canPost=false on ordinary data

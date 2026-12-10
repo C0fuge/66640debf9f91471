@@ -265,3 +265,6 @@ async fn formatted_text_preserves_live_capability_and_utf16_validation_gates() {
         app.shutdown().await;
     }
 }
+
+#[path = "text_admission_silent_tests.rs"]
+mod silent;
