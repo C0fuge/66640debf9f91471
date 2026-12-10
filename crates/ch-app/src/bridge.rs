@@ -288,6 +288,7 @@ impl App {
             Request::SetContact {account_id,user_id,contact_context,change}=>self.pinned.set_contact(account_id,user_id,contact_context,change).await,
             Request::ReviewMessageForward {thread,selection,query}=>self.pinned.review_message_forward(thread,selection,query).await,
             Request::ForwardMessage {thread,context,target_chat_id}=>self.pinned.forward_message(thread,context,target_chat_id).await,
+            Request::ForwardMessageToChats {thread,context,target_chat_ids}=>self.pinned.forward_to_chats(thread,context,target_chat_ids,caller).await,
             Request::ListMessageReaders {thread,selection}=>{
                 let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
                 self.pinned.message_readers(thread,selection,owner).await

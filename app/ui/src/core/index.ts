@@ -1,5 +1,5 @@
 import type { ConversationRead } from "./conversationRead";
-import type { ForwardReview } from "./messageForward";
+import type { ForwardBatchRequest, ForwardBatchResult, ForwardReview } from "./messageForward";
 import type { AppPreferences, PreferencesView } from "../preferences/model";
 import type { GifSearch, GifSearchPage, GifSend, SavedGifSelection, SavedGifs } from "./savedGifs";
 import type { EmojiPackList, EmojiPackView, EmojiSource } from "./emojiMedia";
@@ -47,7 +47,7 @@ export interface Inventory {
   plugins: PluginSummary[];
   accounts: AccountSummary[];
   mediaAccess: MediaAccess;
-  composerAccess: { chooseFile: boolean };
+  composerAccess: { chooseFile: boolean; batchForward?: true };
 }
 
 export interface MediaAccess { saveCopy: boolean }
@@ -626,6 +626,7 @@ export interface CoreOperations {
   listMessageReplies(params:InThread & {selection:ReplySelection;limit:32;cursor:string|null}):Promise<MessageRepliesView>;
   reviewMessageForward(params:InThread & {selection:ReplySelection; query:string}):Promise<ForwardReview>;
   forwardMessage(params:InThread & {context:string; targetChatId:string}):Promise<null>;
+  forwardMessageToChats(params: ForwardBatchRequest): Promise<ForwardBatchResult>;
   listMessageReaders(params:InThread & {selection:ReplySelection}):Promise<MessageReadersView>;
   listMessageEditHistory(params:InThread & {selection:ReplySelection;before:string|null}):Promise<MessageEditHistoryPage>;
   translateMessage(params:InThread & {selection:ReplySelection;toLanguage:string}):Promise<MessageTranslationView>;
@@ -738,7 +739,7 @@ export type ProfileStoriesView = {
   accountId:string; userId:string;
   items:{storyId:string;kind:"photo"|"video";caption:string|null;postedAt:number;expiresAt:number}[];
 };
-type OptionalOperation = RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
+type OptionalOperation = RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
 export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
   Partial<Pick<CoreOperations, OptionalOperation>> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;
@@ -769,6 +770,7 @@ export interface ThreadPaneProps {
   account?: AccountSummary | null;
   mediaAccess?: MediaAccess;
   focusedPage?: HistoryPage | null;
+  batchForward?: boolean;
 }
 
 export type ComposerProps = ThreadPaneProps;

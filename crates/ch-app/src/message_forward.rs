@@ -1,4 +1,4 @@
-//! One forwarding attempt from a History selection to a reviewed conversation.
+//! Forward one History selection to one or more originally reviewed conversations.
 use super::*;
 use crate::replies::Selection;
 use ch_core::host::HostError;
@@ -110,9 +110,27 @@ struct Review {
     message: Selection,
     source: HistorySource,
     generation: ch_db::HistoryGeneration,
-    recipients: BTreeMap<String, Recipient>,
+    recipients: BTreeMap<String, ReviewedRecipient>,
     expires: Instant,
 }
+
+#[derive(Clone)]
+struct ReviewedRecipient {
+    fingerprint: Arc<Recipient>,
+    generation: ch_db::HistoryGeneration,
+}
+
+struct ForwardTarget {
+    chat_id: String,
+    recipient: ReviewedRecipient,
+}
+
+#[cfg(target_os = "linux")]
+#[path = "message_forward_batch.rs"]
+mod batch;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "message_forward_tests.rs"]
+mod tests;
 
 #[derive(Default)]
 pub(super) struct Reviews(BTreeMap<String, Review>);
@@ -174,6 +192,13 @@ pub(super) enum Job {
         thread: Thread,
         context: String,
         destination: String,
+    },
+    #[cfg(target_os = "linux")]
+    Batch {
+        thread: Thread,
+        context: String,
+        destinations: Vec<String>,
+        caller: CancellationToken,
     },
 }
 
@@ -253,6 +278,18 @@ impl Service {
         .await
     }
 
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) async fn forward_to_chats(
+        &self,
+        thread: Thread,
+        _context: String,
+        _destinations: Vec<String>,
+        _caller: CancellationToken,
+    ) -> Result<Value> {
+        self.admit_sign_out_sibling(&thread.account_id);
+        Err(Failure::Unsupported)
+    }
+
     pub(super) async fn forward_work(self: &Arc<Self>, job: Job, life: Arc<Life>) -> Result<Value> {
         match job {
             Job::Review {
@@ -280,6 +317,22 @@ impl Service {
                 .catch_unwind()
                 .await
                 {
+                    Ok(result) => result,
+                    Err(_) if entered.load(Ordering::SeqCst) => Err(Failure::OutcomeUnknown),
+                    Err(_) => Err(Failure::Internal),
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Job::Batch {
+                thread,
+                context,
+                destinations,
+                caller,
+            } => {
+                let entered = AtomicBool::new(false);
+                match AssertUnwindSafe(
+                    self.forward_batch(thread, context, destinations, caller, life, &entered)
+                ).catch_unwind().await {
                     Ok(result) => result,
                     Err(_) if entered.load(Ordering::SeqCst) => Err(Failure::OutcomeUnknown),
                     Err(_) => Err(Failure::Internal),
@@ -326,13 +379,17 @@ impl Service {
             let more = rows.len() > MAX_RECIPIENTS;
             rows.truncate(MAX_RECIPIENTS);
             let items = rows.iter().map(|(chat, row)| json!({"chatId":chat,"title":row.title,"kind":row.kind})).collect::<Vec<_>>();
+            let recipients = rows.into_iter().map(|(chat, row)| {
+                let generation = ch_db::history_generation(db.conn(), row.row_id)?;
+                Ok::<_, Failure>((chat, ReviewedRecipient { fingerprint: Arc::new(row), generation }))
+            }).collect::<Result<BTreeMap<_, _>>>()?;
             let account = thread.account_id.clone();
             let message = selection.message_id.clone();
             original.current(&service)?;
-            let context = if rows.is_empty() { None } else {
+            let context = if recipients.is_empty() { None } else {
                 Some(service.forward_reviews.lock().unwrap_or_else(|error| error.into_inner()).issue(Review {
                     original, thread, message:selection, source, generation:target.generation,
-                    recipients:rows.into_iter().collect(), expires:Instant::now() + LIFETIME,
+                    recipients, expires:Instant::now() + LIFETIME,
                 })?)
             };
             Ok(json!({"accountId":account,"messageId":message,"recipients":items,"context":context,"more":more}))
@@ -362,7 +419,7 @@ impl Service {
                 .recipients
                 .remove(&destination)
                 .ok_or(Failure::Conflict)?;
-            (review, Arc::new(recipient))
+            (review, recipient.fingerprint)
         };
         let Review {
             original,
@@ -425,6 +482,23 @@ impl Service {
             }
         }
         .map_err(classify)?;
+        let target = ForwardTarget {
+            chat_id: destination,
+            recipient: ReviewedRecipient { fingerprint: recipient, generation: destination_generation },
+        };
+        self.finish_forward(thread, message, original, target, life, raw).await
+    }
+
+    async fn finish_forward(
+        self: &Arc<Self>,
+        thread: Thread,
+        message: Selection,
+        original: Original,
+        target: ForwardTarget,
+        life: Arc<Life>,
+        raw: Value,
+    ) -> Result<Value> {
+        let ForwardTarget { chat_id: destination, recipient } = target;
         original
             .current(self)
             .map_err(|_| Failure::OutcomeUnknown)?;
@@ -461,11 +535,11 @@ impl Service {
                     .apply_confirmed_forward_owned(&original.owner, &binding, &forwarded, |conn| {
                         original
                             .current(&service)
-                            .and_then(|()| recipient.check(conn, &account, &target))
+                            .and_then(|()| recipient.fingerprint.check(conn, &account, &target))
                             .map_err(|_| {
                                 ch_db::Error::Invalid("original forward destination changed".into())
                             })?;
-                        ch_db::check_history_generation(conn, &destination_generation)?;
+                        ch_db::check_history_generation(conn, &recipient.generation)?;
                         Ok(())
                     })
                     .map_err(|_| Failure::OutcomeUnknown)?;

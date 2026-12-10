@@ -1,5 +1,14 @@
 import type { MessageCatalog } from "./types";
 export const shellMessages = {
+  "Search settings": {en:"Search settings",ru:"Поиск по настройкам"},
+  "Go to {setting}": {en:"Go to {setting}",ru:"Перейти к настройке «{setting}»"},
+  "Matching settings": {en:"Matching settings",ru:"Результаты поиска по настройкам"},
+  "No matching settings.": {en:"No matching settings.",ru:"Настройки не найдены."},
+  "Desktop notifications": {en:"Desktop notifications",ru:"Уведомления на рабочем столе"},
+  "Enable notifications": {en:"Enable notifications",ru:"Включить уведомления"},
+  "Reaction notifications": {en:"Reaction notifications",ru:"Уведомления о реакциях"},
+  "Notification sound": {en:"Notification sound",ru:"Звук уведомлений"},
+  "Notify for accounts": {en:"Notify for accounts",ru:"Уведомления для аккаунтов"},
   "Chat appearance": {en:"Chat appearance",ru:"Внешний вид чата"},
   "Avatar shape": {en:"Avatar shape",ru:"Форма аватара"},
   "Classic": {en:"Classic",ru:"Классическая"},

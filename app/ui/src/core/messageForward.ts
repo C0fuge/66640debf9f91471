@@ -1,3 +1,4 @@
+import { closed } from "./groupCreate";
 import type { CoreClient, CoreOperations, ReplySelection, ThreadKey } from "./index";
 
 export interface ForwardRecipient {chatId: string; title: string; kind: "dm" | "group" | "channel"}
@@ -9,6 +10,11 @@ export interface ForwardReview {
   more: boolean;
 }
 export interface ForwardSource {thread: ThreadKey; selection: ReplySelection}
+
+export const forwardBatchLimit = 16;
+export interface ForwardBatchRequest {thread: ThreadKey; context: string; targetChatIds: string[]}
+export type ForwardStatus = "sent" | "refused" | "unknown" | "notAttempted";
+export interface ForwardBatchResult {items: {chatId: string; status: ForwardStatus}[]}
 
 export type ForwardClient = CoreClient & Pick<CoreOperations, "reviewMessageForward" | "forwardMessage">;
 
@@ -35,4 +41,32 @@ export function validForwardReview(value: unknown, source: ForwardSource): value
   return new Set(value.recipients.map(row => row.chatId)).size === value.recipients.length
     && (value.recipients.length === 0 ? value.context === null && !value.more
       : typeof value.context === "string" && /^[a-f0-9]{32}$/u.test(value.context));
+}
+
+export function validForwardBatchRequest(value: unknown): value is ForwardBatchRequest {
+  if (!closed(value, ["thread", "context", "targetChatIds"]) || !closed(value.thread, ["accountId", "chatId", "topicId"])
+    || !identifier(value.thread.accountId) || !identifier(value.thread.chatId)
+    || !(value.thread.topicId === null || identifier(value.thread.topicId))
+    || typeof value.context !== "string" || !/^[a-f0-9]{32}$/u.test(value.context)
+    || !Array.isArray(value.targetChatIds) || value.targetChatIds.length < 1 || value.targetChatIds.length > forwardBatchLimit) return false;
+  const seen = new Set<string>();
+  for (const id of value.targetChatIds) {
+    if (!identifier(id) || seen.has(id)) return false;
+    seen.add(id);
+  }
+  return true;
+}
+
+export function validForwardBatchResult(value: unknown, targetChatIds: readonly string[]): value is ForwardBatchResult {
+  if (!closed(value, ["items"]) || !Array.isArray(value.items)
+    || value.items.length !== targetChatIds.length || value.items.length < 1 || value.items.length > forwardBatchLimit) return false;
+  let stopped = false;
+  for (const [index, item] of value.items.entries()) {
+    if (!closed(item, ["chatId", "status"]) || item.chatId !== targetChatIds[index]) return false;
+    if (stopped) {
+      if (item.status !== "notAttempted") return false;
+    } else if (item.status === "refused" || item.status === "unknown") stopped = true;
+    else if (item.status !== "sent") return false;
+  }
+  return true;
 }

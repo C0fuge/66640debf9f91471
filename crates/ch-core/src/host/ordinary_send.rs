@@ -1,13 +1,14 @@
 //! The canonical ordinary-send fence at the last generic Host ingress.
 //! Original actual holders survive timeout, caller loss and malformed late frames.
 use super::*;
-use crate::runtime::read_receipts::ReadFrame;
+use crate::runtime::{forward_publication::ForwardPublication, read_receipts::ReadFrame};
 
 pub(super) struct Owners {
     pub(super) lease: Arc<crate::clear_history::SendLease>,
     pub(super) sign_out_work: Option<Arc<super::super::sign_out_fence::Work>>,
     pub(super) album: Option<Arc<crate::album_sends::Frame>>,
     pub(super) receipt: Option<(Arc<ReadFrame>, Arc<Registry>)>,
+    pub(super) forward: Option<Arc<ForwardPublication>>,
 }
 
 pub(super) struct Record {
@@ -21,6 +22,7 @@ pub(super) struct Record {
     _sign_out_work:Option<Arc<super::super::sign_out_fence::Work>>,
     album: Option<Arc<crate::album_sends::Frame>>,
     receipt: Option<(Arc<ReadFrame>, Arc<Registry>)>,
+    forward: Option<Arc<ForwardPublication>>,
     publication: Mutex<()>,
     published: AtomicBool,
     retained: AtomicBool,
@@ -36,7 +38,7 @@ impl Record {
         cancel: Option<&CancellationToken>,
         owners: Owners,
     ) -> Arc<Self> {
-        let Owners { lease, sign_out_work, album, receipt } = owners;
+        let Owners { lease, sign_out_work, album, receipt, forward } = owners;
         Arc::new(Self {
             conn,
             id,
@@ -55,6 +57,7 @@ impl Record {
             _sign_out_work:sign_out_work,
             album,
             receipt,
+            forward,
             publication: Mutex::new(()),
             published: AtomicBool::new(false),
             retained: AtomicBool::new(false),
@@ -74,21 +77,30 @@ impl Record {
     }
     pub(super) fn queue(self: &Arc<Self>, frame: Vec<u8>) -> bool {
         // The publication observer drops after the first positive write. The
-        // actual writer retains album sources or the receipt owner through flush/drop.
-        let actual: Arc<dyn Send + Sync> = if self.album.is_some() || self.receipt.is_some() { self.clone() } else { self.lease.clone() };
+        // actual writer retains special-operation owners through flush/drop.
+        let actual: Arc<dyn Send + Sync> =
+            if self.album.is_some() || self.receipt.is_some() || self.forward.is_some() {
+                self.clone()
+            } else {
+                self.lease.clone()
+            };
         self.conn.send_owned_frame(frame, actual, self.clone())
     }
 }
 impl FramePublication for Record {
     fn publication_gate(&self) -> Option<&Mutex<()>> {
-        (self.album.is_some() || self.receipt.is_some()).then_some(&self.publication)
+        (self.album.is_some() || self.receipt.is_some() || self.forward.is_some()).then_some(&self.publication)
     }
 
     fn read_receipt(&self) -> Option<(&ReadFrame, &Registry)> {
         self.receipt.as_ref().map(|(receipt, registry)| (receipt.as_ref(), registry.as_ref()))
     }
 
-    fn refuse_read_receipt(&self) {
+    fn forward_publication(&self) -> Option<&ForwardPublication> {
+        self.forward.as_deref()
+    }
+
+    fn refuse_publication(&self) {
         self.cancel.cancel();
         self.admit();
     }
@@ -115,6 +127,9 @@ impl FramePublication for Record {
     fn published(&self) {
         if let Some((receipt, _)) = &self.receipt {
             receipt.note_publication();
+        }
+        if let Some(forward) = &self.forward {
+            forward.note_publication();
         }
         self.published.store(true, Ordering::Release);
     }
@@ -199,6 +214,12 @@ fn success(record: &Record, raw: &[u8]) -> bool {
         return false;
     };
     let matches_target = |message: &ch_protocol::dto::Message| message.chat_id == chat;
+    if let Some(forward) = &record.forward {
+        return photo_raw::members(raw).is_some_and(|fields| fields.len() == 1)
+            && serde_json::from_slice::<MessagesResult>(raw).is_ok_and(|result| {
+                matches!(result.messages.as_slice(), [message] if matches_target(message) && forward.accepts(message))
+            });
+    }
     match record.method {
         "messages.send" | "messages.send_file" | "stickers.send" | "gifs.send" | "polls.create" => {
             serde_json::from_slice::<MessageResult>(raw)

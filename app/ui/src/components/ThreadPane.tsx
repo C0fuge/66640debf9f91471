@@ -178,8 +178,9 @@ type ScrollTarget = { bottom: true } | { key: string; inset: number } | { unread
 
 const readHistoryStaleNotice = "Saved history changed. Reload it before marking the conversation read.";
 
-function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPage }: {
+function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward }: {
   client: CoreClient; chat: ChatSummary; plugin?: PluginSummary | null; account?: AccountSummary | null; mediaAccess?: MediaAccess; focusedPage?: HistoryPage|null;
+  batchForward?: boolean;
 }) {
   const { t, renderNotice, locale } = useLocale();
   const { thread } = chat;
@@ -238,6 +239,12 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const [notice, setNotice] = useState("");
   const [action, setAction] = useState<ActionSelection | null>(null);
   const [forwardSource, setForwardSource] = useState<ForwardSource | null>(null);
+  const startedForwardBatch = useRef<ForwardSource | null>(null);
+  const forwardNeedsAuth = account?.state === "auth_required";
+  useLayoutEffect(() => {
+    startedForwardBatch.current = null;
+    setForwardSource(null);
+  }, [client, account?.pluginId, account?.enabled, forwardNeedsAuth]);
   const canForward = forwardSupported(client) && !!plugin?.capabilities?.forward && plugin.phase === "running"
     && account?.accountId === thread.accountId && account.enabled && account.phase === "running"
     && account.state === "connected" && !account.reconnecting;
@@ -400,11 +407,30 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   }, [focusedPage, reads.subscribed]);
 
   useEffect(()=>{let active=true,stop:(()=>void)|undefined;
-    void client.subscribe(change=>{if(active&&(change.kind==="reset"||change.kind==="historyClear"&&change.accountId===thread.accountId&&change.chatId===thread.chatId)){
-      ++navigationEpoch.current;previewNav.invalidate();focusRow.current=null;scrollTarget.current={bottom:true};latestLimit.current=pageSize;
-      setPage(null);setCachedFocus(false);setFocusedHistoryKey(null);setAction(null);setForwardSource(null);setProfile(null);setReplySource(null);setExtraSource(null);setPoll(null);setReaction(null);setMedia(null);setViewer(null);setSearchOpen(false);setSharedMediaOpen(false);setPinned(false);setNotice("");reads.reload();
-      setEditHistory(null); setUnreadMarker(null); unreadAtOpen.current = 0; setFloatingDate(null);
-    }}).then(value=>{if(!active)value();else stop=value;},()=>{});
+    void client.subscribe(change=>{
+      if (!active) return;
+      if (change.kind === "accountActivityReset" && change.accountId === thread.accountId) {
+        const receiptSource = startedForwardBatch.current;
+        setForwardSource(current => current === receiptSource ? current : null);
+      }
+      if (change.kind === "reset" || change.kind === "historyClear"
+        && change.accountId === thread.accountId && change.chatId === thread.chatId) {
+        ++navigationEpoch.current;
+        previewNav.invalidate();
+        focusRow.current = null;
+        scrollTarget.current = {bottom: true};
+        latestLimit.current = pageSize;
+        // A transport reset revokes unused reviews. An original dispatched batch
+        // still needs to show its result or the transport's uncertainty.
+        const receiptSource = change.kind === "reset" ? startedForwardBatch.current : null;
+        startedForwardBatch.current = receiptSource;
+        setForwardSource(current => current === receiptSource ? current : null);
+        setPage(null);setCachedFocus(false);setFocusedHistoryKey(null);setAction(null);setProfile(null);
+        setReplySource(null);setExtraSource(null);setPoll(null);setReaction(null);setMedia(null);setViewer(null);
+        setSearchOpen(false);setSharedMediaOpen(false);setPinned(false);setNotice("");reads.reload();
+        setEditHistory(null); setUnreadMarker(null); unreadAtOpen.current = 0; setFloatingDate(null);
+      }
+    }).then(value=>{if(!active)value();else stop=value;},()=>{});
     return()=>{active=false;stop?.();};
   },[client,thread.accountId,thread.chatId,previewNav,reads.reload]);
 
@@ -814,13 +840,15 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     {viewer&&<CachedMediaViewer client={client} target={viewer.target} gallery={viewer.gallery} page={page} history={galleryHistory} close={()=>setViewer(null)}/>}
     {reaction && <ReactionPanel selection={reaction} client={client} plugin={plugin} account={account} unavailable={reactionUnavailable} close={() => setReaction(null)} />}
     {forwardSource && forwardSupported(client) && <ForwardMessageDialog client={client} source={forwardSource}
-      available={canForward && reads.subscribed && !reloadRequired} close={() => setForwardSource(null)}/>}
+      available={canForward && reads.subscribed && !reloadRequired} batchForward={batchForward === true}
+      onBatchAttempt={begun => { startedForwardBatch.current = begun ? forwardSource : null; }}
+      close={() => { startedForwardBatch.current = null; setForwardSource(null); }}/>}
     {action && <MessageActionDialog selection={action} busy={actionBusy} close={() => setAction(null)} submit={submitAction} />}
   </section>;
 }
 
-export function ThreadPane({ client, chat, plugin, account, mediaAccess, focusedPage }: ThreadPaneProps) {
+export function ThreadPane({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward }: ThreadPaneProps) {
   const { t } = useLocale();
   if (!chat) return <section className="thread-pane thread-empty" aria-label={t("Conversation")}>{t("Select a conversation")}</section>;
-  return <SelectedThread key={threadId(chat.thread)} client={client} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} focusedPage={focusedPage} />;
+  return <SelectedThread key={threadId(chat.thread)} client={client} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} focusedPage={focusedPage} batchForward={batchForward} />;
 }

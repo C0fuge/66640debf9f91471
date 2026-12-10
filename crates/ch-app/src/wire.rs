@@ -373,6 +373,7 @@ pub(crate) enum Request {
     SetContact {account_id:String,user_id:String,contact_context:String,change:crate::pinned::ContactChange},
     ReviewMessageForward {thread:Thread,selection:crate::replies::Selection,query:String},
     ForwardMessage {thread:Thread,context:String,target_chat_id:String},
+    ForwardMessageToChats {thread:Thread,context:String,target_chat_ids:Vec<String>},
     ListMessageReaders {thread:Thread,selection:crate::replies::Selection},
     ListMessageEditHistory {thread:Thread,selection:crate::replies::Selection,before:Option<String>},
     TranslateMessage {thread:Thread,selection:crate::replies::Selection,to_language:String},
@@ -694,6 +695,44 @@ pub(crate) fn valid_clear_history_transport_frame(raw:&str)->bool {
     if raw.len()>128*1024 {return false;}
     #[derive(Deserialize)] #[serde(deny_unknown_fields)] struct Frame {id:String,request:Request}
     serde_json::from_str::<Frame>(raw).is_ok_and(|f|!f.id.is_empty()&&f.id.len()<=128&&matches!(&f.request,Request::ReviewClearHistory {thread}|Request::ClearHistory {thread,..} if thread.topic_id.is_none())||!f.id.is_empty()&&f.id.len()<=128&&matches!(f.request,Request::ClearHistoryStatus {..}))
+}
+
+const FORWARD_BATCH: &str = "forwardMessageToChats";
+
+fn forward_batch_raw_method(key: &str, value: &serde_json::value::RawValue) -> bool {
+    key == "method" && serde_json::from_str::<String>(value.get()).is_ok_and(|name| name == FORWARD_BATCH)
+}
+
+pub(crate) fn forward_batch_raw_present(raw: &str) -> bool {
+    serde_json::from_str::<ch_protocol::group_create::RawMembers<'_>>(raw).is_ok_and(|members| {
+        members.0.iter().any(|(key, value)| forward_batch_raw_method(key, value))
+    })
+}
+
+/// Inspect original members, including earlier duplicates and escaped names.
+pub(crate) fn valid_forward_batch_transport_frame(raw: &str) -> bool {
+    let present = serde_json::from_str::<ch_protocol::group_create::RawMembers<'_>>(raw)
+        .is_ok_and(|members| members.0.iter().any(|(key, value)| {
+            forward_batch_raw_method(key, value)
+                || key == "request" && forward_batch_raw_present(value.get())
+        }));
+    if !present {
+        return true;
+    }
+    if raw.len() > 128 * 1024 {
+        return false;
+    }
+    let Ok(value) = raw_value(raw) else { return false; };
+    value.as_object().is_some_and(|members| members.len() == 2)
+        && value["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 128)
+        && valid_forward_batch_request(&value["request"])
+}
+
+pub(crate) fn valid_forward_batch_request(value: &Value) -> bool {
+    use ch_protocol::common::is_valid_id;
+    matches!(serde_json::from_value::<Request>(value.clone()), Ok(Request::ForwardMessageToChats { thread, .. })
+        if is_valid_id(&thread.account_id) && is_valid_id(&thread.chat_id)
+            && thread.topic_id.as_deref().is_none_or(is_valid_id))
 }
 
 pub(crate) fn raw_value(raw:&str)->Result<Value> {serde_json::from_str::<Unique>(raw).map(|v|v.0).map_err(|_|Failure::Invalid)}

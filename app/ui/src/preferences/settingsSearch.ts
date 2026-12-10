@@ -1,0 +1,61 @@
+import { translate, type Locale, type MessageKey } from "../i18n";
+import { namedPaletteIds, namedPalettes } from "./palettes";
+
+interface SettingEntry {
+  label: MessageKey;
+  keywords?: Record<Locale, string>;
+  aliases?: readonly MessageKey[];
+}
+
+const settings = {
+  theme: { label: "Theme", keywords: { en: "appearance colors colours palette dark light", ru: "оформление цвета палитра темная светлая" },
+    aliases: ["Follow system theme", "Classic dark", "Classic light", ...namedPaletteIds.map(id => namedPalettes[id].label)] },
+  accent: { label: "Accent colour", keywords: { en: "accent color colours highlight", ru: "цвета акцент подсветка" } },
+  "palette-accent": { label: "Use palette accent" },
+  "incoming-bubble": { label: "Incoming bubble", keywords: { en: "message bubble color colour", ru: "цвет входящих пузырь сообщения" } },
+  "outgoing-bubble": { label: "Outgoing bubble", keywords: { en: "message bubble color colour", ru: "цвет исходящих пузырь сообщения" } },
+  "chat-appearance": { label: "Chat appearance", keywords: { en: "layout display", ru: "оформление вид интерфейс" } },
+  "avatar-shape": { label: "Avatar shape" },
+  bubbleRadius: { label: "Bubble corner radius" },
+  messageTextSize: { label: "Message text size", keywords: { en: "font zoom", ru: "шрифт масштаб" } },
+  bubbleWidth: { label: "Maximum bubble width" },
+  animationDuration: { label: "UI animation duration", keywords: { en: "motion", ru: "движение" } },
+  "chat-background": { label: "Chat background", keywords: { en: "wallpaper", ru: "обои" } },
+  "compact-list": { label: "Compact chat list", keywords: { en: "density", ru: "плотность" } },
+  language: { label: "Language", aliases: ["English", "Русский"] },
+  streamer: { label: "Streamer mode", keywords: { en: "privacy hide previews screen sharing", ru: "приватность скрыть сообщения демонстрация экрана" } },
+  "send-keys": { label: "Send messages with Ctrl+Enter", keywords: { en: "keyboard shortcut send keys return", ru: "клавиатура отправка клавиши сочетание" } },
+  relationships: { label: "Manage relationship categories", keywords: { en: "contacts tags people labels", ru: "контакты метки категории отношений" } },
+  notifications: { label: "Desktop notifications", keywords: { en: "alerts", ru: "оповещения" } },
+  "notifications-enabled": { label: "Enable notifications" },
+  "reaction-notifications": { label: "Reaction notifications" },
+  "notification-sound": { label: "Notification sound", keywords: { en: "audio mute", ru: "звук громкость" } },
+  "muted-notifications": { label: "Notify about mentions and replies in muted chats" },
+  "quiet-hours": { label: "Quiet hours", keywords: { en: "do not disturb mute schedule", ru: "не беспокоить расписание тишина" } },
+  "quiet-start": { label: "Quiet hours start", aliases: ["Quiet hours"] },
+  "quiet-end": { label: "Quiet hours end", aliases: ["Quiet hours"] },
+  "notify-accounts": { label: "Notify for accounts" },
+  ghost: { label: "Ghost mode", keywords: { en: "privacy invisible read receipts typing", ru: "приватность невидимка статус прочтения набор текста" } },
+} satisfies Record<string, SettingEntry>;
+
+export type SettingTarget = keyof typeof settings;
+const settingTargets = Object.keys(settings) as SettingTarget[];
+const normalized = (text: string) => text.normalize("NFKC").toLowerCase().replace(/ё/g, "е").replace(/\s+/gu, " ").trim();
+
+export function searchSettings(query: string, locale: Locale, unavailable: readonly SettingTarget[]) {
+  const needle = normalized(query);
+  if (!needle) return [];
+  const terms = needle.split(" ");
+  return settingTargets.flatMap(target => {
+    if (unavailable.includes(target)) return [];
+    const entry: SettingEntry = settings[target];
+    const label = translate(locale, entry.label);
+    const title = normalized(label);
+    const searchText = normalized([label, entry.keywords?.[locale], ...(entry.aliases ?? []).map(key => translate(locale, key))].join(" "));
+    if (!terms.every(term => searchText.includes(term))) return [];
+    const rank = title === needle ? 0 : terms.every(term => title.includes(term)) ? 1 : 2;
+    return [{ target, label, rank }];
+  }).sort((a, b) => a.rank - b.rank);
+}
+
+export const settingAnchor = (target: SettingTarget) => ({ "data-setting": target, tabIndex: -1 });

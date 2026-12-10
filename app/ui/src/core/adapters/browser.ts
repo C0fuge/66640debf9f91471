@@ -7,6 +7,9 @@ const endpoint = "ws://127.0.0.1:43127/core";
 const protocol = "ch-core-v1";
 const maxPending = 16;
 const requestTimeout = 30_000;
+// The original review allows 180s to start the last target, whose native
+// request can take another 60s. Allow a short margin for local settlement.
+const forwardBatchTimeout = 250_000;
 type Listener = (change: CoreChange) => void;
 interface Pending {
   boundedClear:boolean;
@@ -30,6 +33,7 @@ export function createBrowserClient(token: string | null, openSocket = () => new
   const listeners = new Set<Listener>();
   const pending = new Map<string, Pending | null>();
   let socket: WebSocket | undefined;
+  let closing: WebSocket | undefined;
   let ready = false;
   let connecting: Promise<void> | undefined;
   let reconnect: ReturnType<typeof setTimeout> | undefined;
@@ -65,6 +69,8 @@ export function createBrowserClient(token: string | null, openSocket = () => new
       function disconnect() {
         if (socket !== ws) return;
         const wasReady = ready;
+        const closeStarted = closing === ws;
+        closing = undefined;
         socket = undefined;
         ready = false;
         connecting = undefined;
@@ -77,7 +83,7 @@ export function createBrowserClient(token: string | null, openSocket = () => new
         pending.clear();
         reject(failure("unavailable"));
         ws.onclose = ws.onerror = ws.onmessage = ws.onopen = null;
-        ws.close();
+        if (!closeStarted) ws.close();
         if (wasReady) notify({ kind: "reset" });
         scheduleReconnect();
       }
@@ -91,6 +97,7 @@ export function createBrowserClient(token: string | null, openSocket = () => new
         }
       };
       ws.onmessage = ({ data }) => {
+        if (socket !== ws || closing === ws) return;
         if (typeof data !== "string") return disconnect();
         let frame: unknown;
         try {
@@ -126,15 +133,27 @@ export function createBrowserClient(token: string | null, openSocket = () => new
   }
 
   return createClient(request => {
-    if (!ready || !socket || pending.size >= maxPending) return Promise.reject(failure("unavailable"));
+    if (!ready || !socket || closing === socket || pending.size >= maxPending) return Promise.reject(failure("unavailable"));
     const ws = socket;
     const key = String(++id);
+    const batch = request.method === "forwardMessageToChats";
+    const timeout = batch ? forwardBatchTimeout
+      : request.method === "setAccountTwoFactor" || request.method === "setGhostMode" || request.method === "forwardMessage" ? 65_000 : requestTimeout;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
+        if (batch) {
+          if (socket === ws && closing !== ws && pending.get(key)?.timer === timer) {
+            // The server binds a batch's remaining targets to this connection.
+            // Keep the original result consumer until the socket actually closes.
+            closing = ws;
+            ws.close();
+          }
+          return;
+        }
         // The server still counts the request until it replies or the socket closes.
         pending.set(key, null);
         reject(failure("unavailable"));
-      }, request.method === "setAccountTwoFactor" || request.method === "setGhostMode" || request.method === "forwardMessage" ? 65_000 : requestTimeout);
+      }, timeout);
       pending.set(key, { resolve, reject, timer,boundedClear:["reviewClearHistory","clearHistory","clearHistoryStatus"].includes(request.method),boundedLeave:["reviewAccountSignOut","discardAccountSignOut","signOutAccount","accountSignOutStatus","reviewFolderRules","discardFolderRules","setChatFolderRules","folderRulesStatus","reviewPinnedOrder","discardPinnedOrder","reorderPinnedChats","pinnedOrderStatus","reviewChatLeave","discardChatLeave","leaveChat","chatLeaveStatus"].includes(request.method) });
       try {
         ws.send(JSON.stringify({ id: key, request }));

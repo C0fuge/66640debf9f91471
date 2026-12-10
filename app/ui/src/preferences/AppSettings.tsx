@@ -1,3 +1,5 @@
+import { SettingsSearch } from "./SettingsSearch";
+import { settingAnchor, type SettingTarget } from "./settingsSearch";
 import { AppearanceFields } from "./AppearanceFields";
 import { defaultChatAppearance } from "./appearance";
 import type { CoreClient } from "../core";
@@ -21,11 +23,30 @@ function PreferencesDialog({client}: {client?: CoreClient}){
   const suggestions=accentPresets(palette),selectedAccent=suggestions.indexOf(preferences.accent);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const categoryOpener = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(()=>{const element=dialog.current!;element.showModal();return()=>element.close();},[]);
+  const ghostAvailable = hasGhostMode(client);
+  const categoryAvailable = !!(client?.listRelationshipCategories && client.saveRelationshipCategories);
+  const unavailable: SettingTarget[] = [];
+  if (!localeSelectionReady) unavailable.push("language");
+  if (!categoryAvailable) unavailable.push("relationships");
+  if (!ghostAvailable) unavailable.push("ghost");
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    element.querySelector<HTMLElement>('[data-setting="theme"] select')?.focus({ preventScroll: true });
+    return () => element.close();
+  }, []);
+  function jumpToSetting(setting: SettingTarget) {
+    const anchor = dialog.current?.querySelector<HTMLElement>(`[data-setting="${setting}"]`);
+    if (!anchor) return;
+    const target = anchor.querySelector<HTMLElement>("input:enabled, select:enabled, button:enabled") ?? anchor;
+    target.focus({ preventScroll: true });
+    anchor.scrollIntoView({ block: "center", inline: "nearest" });
+  }
   return <><dialog ref={dialog} className="preferences-dialog" aria-labelledby={heading} onCancel={event=>{event.preventDefault();store.cancel();}}>
     <h2 id={heading}>{t("App settings")}</h2><p>{t("Appearance changes are previewed live and stored when you press Save.")}</p>
+    <SettingsSearch unavailable={unavailable} disabled={state.saving} jump={jumpToSetting}/>
     <fieldset disabled={state.saving}>
-      <label>{t("Theme")}<select aria-label={t("Theme")} value={preferences.theme} onChange={event=>{if(isThemeId(event.target.value))store.edit({theme:event.target.value});}}>
+      <label {...settingAnchor("theme")}>{t("Theme")}<select aria-label={t("Theme")} value={preferences.theme} onChange={event=>{if(isThemeId(event.target.value))store.edit({theme:event.target.value});}}>
         <option value="system">{t("Follow system theme")}</option>
         <optgroup label={t("Classic palettes")}><option value="dark">{t("Classic dark")}</option><option value="light">{t("Classic light")}</option></optgroup>
         {(["light","dark"] as const).map(mode=><optgroup key={mode} label={t(mode==="light"?"Light palettes":"Dark palettes")}>
@@ -36,28 +57,28 @@ function PreferencesDialog({client}: {client?: CoreClient}){
           onClick={()=>store.edit({accent:colour})}><span aria-hidden="true" style={{backgroundColor:colour}}/>{t(accentNames[index])}</button>)}
       </div>
       <p className="preferences-accent-selection" role="status">{t("Selected accent")}: {selectedAccent<0?t("Custom"):t(accentNames[selectedAccent])}</p>
-      <label className="preferences-colour">{t("Accent colour")}<input type="color" aria-label={t("Accent colour")} value={preferences.accent} onChange={event=>store.edit({accent:event.target.value.toLowerCase()})}/><span>{preferences.accent}</span></label>
-      <button type="button" className="preferences-palette-accent" onClick={()=>store.edit({accent:paletteAccent(palette)})}>{t("Use palette accent")}</button>
-      <label className="preferences-colour">{t("Incoming bubble")}<input type="color" aria-label={t("Incoming bubble")} value={preferences.incomingBubble??defaults["bubble-in"]}
+      <label className="preferences-colour" {...settingAnchor("accent")}>{t("Accent colour")}<input type="color" aria-label={t("Accent colour")} value={preferences.accent} onChange={event=>store.edit({accent:event.target.value.toLowerCase()})}/><span>{preferences.accent}</span></label>
+      <button type="button" className="preferences-palette-accent" data-setting="palette-accent" onClick={()=>store.edit({accent:paletteAccent(palette)})}>{t("Use palette accent")}</button>
+      <label className="preferences-colour" {...settingAnchor("incoming-bubble")}>{t("Incoming bubble")}<input type="color" aria-label={t("Incoming bubble")} value={preferences.incomingBubble??defaults["bubble-in"]}
         onChange={event=>store.edit({incomingBubble:event.target.value.toLowerCase()})}/><span>{preferences.incomingBubble??defaults["bubble-in"]}</span></label>
       <label className="preferences-check"><input type="checkbox" aria-label={t("Use default incoming bubble")} checked={preferences.incomingBubble===null}
         onChange={event=>store.edit({incomingBubble:event.target.checked?null:defaults["bubble-in"]})}/>{t("Use theme default")}</label>
-      <label className="preferences-colour">{t("Outgoing bubble")}<input type="color" aria-label={t("Outgoing bubble")} value={preferences.outgoingBubble??defaults["bubble-out"]}
+      <label className="preferences-colour" {...settingAnchor("outgoing-bubble")}>{t("Outgoing bubble")}<input type="color" aria-label={t("Outgoing bubble")} value={preferences.outgoingBubble??defaults["bubble-out"]}
         onChange={event=>store.edit({outgoingBubble:event.target.value.toLowerCase()})}/><span>{preferences.outgoingBubble??defaults["bubble-out"]}</span></label>
       <label className="preferences-check"><input type="checkbox" aria-label={t("Use default outgoing bubble")} checked={preferences.outgoingBubble===null}
         onChange={event=>store.edit({outgoingBubble:event.target.checked?null:defaults["bubble-out"]})}/>{t("Use theme default")}</label>
       <AppearanceFields value={preferences.appearance ?? defaultChatAppearance} edit={appearance => store.edit({appearance})}/>
-      {localeSelectionReady&&<label>{t("Language")}<select aria-label={t("Language")} value={preferences.locale} onChange={event=>store.edit({locale:event.target.value as "en"|"ru"})}>
+      {localeSelectionReady&&<label {...settingAnchor("language")}>{t("Language")}<select aria-label={t("Language")} value={preferences.locale} onChange={event=>store.edit({locale:event.target.value as "en"|"ru"})}>
         <option value="en">{t("English")}</option><option value="ru">{t("Русский")}</option></select></label>}
-      <label className="preferences-check"><input type="checkbox" checked={preferences.streamerMode===true}
+      <label className="preferences-check" {...settingAnchor("streamer")}><input type="checkbox" checked={preferences.streamerMode===true}
         onChange={event=>store.edit({streamerMode:event.target.checked})}/>{t("Streamer mode")}</label>
-      <label className="preferences-check"><input type="checkbox" checked={preferences.sendWithCtrlEnter===true}
+      <label className="preferences-check" {...settingAnchor("send-keys")}><input type="checkbox" checked={preferences.sendWithCtrlEnter===true}
         onChange={event=>store.edit({sendWithCtrlEnter:event.target.checked})}/>{t("Send messages with Ctrl+Enter")}</label>
-      {client?.listRelationshipCategories && client.saveRelationshipCategories && <button className="preferences-palette-accent" type="button"
+      {categoryAvailable && <button className="preferences-palette-accent" type="button" data-setting="relationships"
         ref={categoryOpener} aria-haspopup="dialog" onClick={() => setCategoriesOpen(true)}>{t("Manage relationship categories")}</button>}
       <NotificationSettings/>
     </fieldset>
-    {hasGhostMode(client) && <GhostModeControl client={client}/>}
+    {ghostAvailable && <GhostModeControl client={client}/>}
     {state.notice&&<p className="preferences-notice" role="status">{renderNotice(state.notice)}</p>}
     {state.baseRevision==="18446744073709551615"&&<p role="status">{t("Preferences revision is exhausted. Save is disabled.")}</p>}
     <div className="preferences-actions"><button type="button" disabled={state.saving} onClick={store.defaults}>{t("Restore defaults")}</button>
@@ -80,22 +101,22 @@ function NotificationSettings(){
   const text=(en:string,ru:string)=>locale==="ru"?ru:en;
   const edit=(change:Partial<NotificationPreferences>)=>store.edit({notifications:{...settings,...change}});
   return <section className="preferences-notifications" aria-labelledby="notification-settings-heading">
-    <h3 id="notification-settings-heading">{text("Desktop notifications","Уведомления на рабочем столе")}</h3>
-    <label className="preferences-check"><input type="checkbox" checked={settings.enabled} onChange={event=>edit({enabled:event.target.checked})}/>{text("Enable notifications","Включить уведомления")}</label>
-    <label className="preferences-check"><input type="checkbox" checked={settings.reactions} disabled={!settings.enabled} onChange={event=>edit({reactions:event.target.checked})}/>{text("Reaction notifications","Уведомления о реакциях")}</label>
-    <label className="preferences-check"><input type="checkbox" checked={settings.sound} disabled={!settings.enabled} onChange={event=>edit({sound:event.target.checked})}/>{text("Notification sound","Звук уведомлений")}</label>
-    <label className="preferences-check"><input type="checkbox" checked={settings.mentionMuted??false} disabled={!settings.enabled}
+    <h3 id="notification-settings-heading" {...settingAnchor("notifications")}>{t("Desktop notifications")}</h3>
+    <label className="preferences-check" {...settingAnchor("notifications-enabled")}><input type="checkbox" checked={settings.enabled} onChange={event=>edit({enabled:event.target.checked})}/>{t("Enable notifications")}</label>
+    <label className="preferences-check" {...settingAnchor("reaction-notifications")}><input type="checkbox" checked={settings.reactions} disabled={!settings.enabled} onChange={event=>edit({reactions:event.target.checked})}/>{t("Reaction notifications")}</label>
+    <label className="preferences-check" {...settingAnchor("notification-sound")}><input type="checkbox" checked={settings.sound} disabled={!settings.enabled} onChange={event=>edit({sound:event.target.checked})}/>{t("Notification sound")}</label>
+    <label className="preferences-check" {...settingAnchor("muted-notifications")}><input type="checkbox" checked={settings.mentionMuted??false} disabled={!settings.enabled}
       onChange={event=>edit({mentionMuted:event.target.checked})}/>{t("Notify about mentions and replies in muted chats")}</label>
-    <label className="preferences-check"><input type="checkbox" checked={quietHours.enabled} disabled={!settings.enabled}
+    <label className="preferences-check" {...settingAnchor("quiet-hours")}><input type="checkbox" checked={quietHours.enabled} disabled={!settings.enabled}
       onChange={event=>edit({quietHours:{...quietHours,enabled:event.target.checked}})}/>{t("Quiet hours")}</label>
     <p>{t("Mute notification sounds during quiet hours. Times are local.")}</p>
     <div className="preferences-quiet-times">
-      <label>{t("Quiet hours start")}<input type="time" value={quietHours.start} disabled={!settings.enabled||!quietHours.enabled}
+      <label {...settingAnchor("quiet-start")}>{t("Quiet hours start")}<input type="time" value={quietHours.start} disabled={!settings.enabled||!quietHours.enabled}
         onChange={event=>{const start=event.target.value;if(validNotificationTime(start))edit({quietHours:{...quietHours,start}});}}/></label>
-      <label>{t("Quiet hours end")}<input type="time" value={quietHours.end} disabled={!settings.enabled||!quietHours.enabled}
+      <label {...settingAnchor("quiet-end")}>{t("Quiet hours end")}<input type="time" value={quietHours.end} disabled={!settings.enabled||!quietHours.enabled}
         onChange={event=>{const end=event.target.value;if(validNotificationTime(end))edit({quietHours:{...quietHours,end}});}}/></label>
     </div>
-    <h4>{text("Notify for accounts","Уведомления для аккаунтов")}</h4>
+    <h4 {...settingAnchor("notify-accounts")}>{t("Notify for accounts")}</h4>
     {error?<p role="status">{text("Could not load accounts.","Не удалось загрузить аккаунты.")} <button type="button" onClick={retry}>{text("Retry","Повторить")}</button></p>
       :!inventory?<p role="status">{text("Loading accounts…","Загрузка аккаунтов…")}</p>
       :inventory.accounts.length===0?<p>{text("No accounts yet.","Аккаунтов пока нет.")}</p>

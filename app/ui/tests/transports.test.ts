@@ -140,6 +140,67 @@ test("browser retains all 16 server slots through local timeouts until a reply a
   socket.close();
 });
 
+test("a forward batch deadline closes its original socket before settling and never replays to a replacement", async context => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  class DelayedCloseSocket extends FakeSocket {
+    closeRequests = 0;
+    override close() { ++this.closeRequests; }
+    completeClose() { this.onclose?.(); }
+  }
+  const sockets: DelayedCloseSocket[] = [];
+  const client = createBrowserClient("ephemeral", () => {
+    const socket = new DelayedCloseSocket();
+    sockets.push(socket);
+    return socket as unknown as WebSocket;
+  });
+  const resets: string[] = [];
+  const subscription = client.subscribe(change => resets.push(change.kind));
+  const original = sockets[0];
+  original.authenticate();
+  const stop = await subscription;
+  assert.ok(client.forwardMessageToChats);
+  const input = {
+    thread: { accountId: "owner", chatId: "source", topicId: null },
+    context: "a".repeat(32),
+    targetChatIds: ["one", "two"],
+  };
+  let settled = false;
+  const batch = client.forwardMessageToChats(input).finally(() => { settled = true; });
+  const rejected = assert.rejects(batch, { code: "unavailable", outcomeUnknown: true, retrySafe: false });
+  const ordinary = assert.rejects(client.inventory({}), { code: "unavailable" });
+  context.mock.timers.tick(30_000);
+  await ordinary;
+  assert.equal(original.closeRequests, 0, "ordinary timeout must not close an active batch's socket");
+  context.mock.timers.tick(219_999);
+  assert.equal(settled, false);
+  assert.equal(original.closeRequests, 0, "an original batch may outlive the 65s single-send timeout");
+  context.mock.timers.tick(1);
+  assert.equal(original.closeRequests, 1);
+  assert.deepEqual(resets, ["reset"]);
+
+  const value = { items: input.targetChatIds.map(chatId => ({ chatId, status: "sent" })) };
+  original.receive({ id: original.sent[1].id, reply: { ok: true, value } });
+  await assert.rejects(client.inventory({}), { code: "unavailable" });
+  assert.equal(settled, false, "session close, not a late receipt or the timeout alone, settles the batch");
+  assert.equal(original.sent.length, 3);
+
+  original.completeClose();
+  await rejected;
+  assert.equal(original.closeRequests, 1);
+  assert.deepEqual(resets, ["reset", "reset"]);
+  context.mock.timers.tick(350);
+  const replacement = sockets[1];
+  replacement.authenticate();
+  assert.deepEqual([...replacement.sent], [{ token: "ephemeral" }], "reconnect must not replay the lost batch");
+  const next = client.forwardMessageToChats({ ...input, context: "b".repeat(32) });
+  replacement.receive({ id: replacement.sent[1].id, reply: { ok: true, value } });
+  assert.deepEqual(await next, value);
+  context.mock.timers.tick(250_000);
+  assert.equal(replacement.closeRequests, 0, "a completed batch must leave no socket-close deadline");
+  stop();
+  replacement.completeClose();
+});
+
 test("native media starts and cancellation classify lost replies as unknown while listing stays a read", async () => {
   const client = createNativeClient(async () => { throw new Error("private local path"); });
   const thread = { accountId: "a", chatId: "c", topicId: "topic" };

@@ -565,10 +565,18 @@ impl App {
     }
     pub async fn request_raw(&self,raw:String)->Value {
         let raw=zeroize::Zeroizing::new(raw);
-        if let Ok(value)=wire::raw_value(&raw) && app_lock::is_control(&value) {return self.app_lock_request(value).await;}
-        if self.app_lock.is_locked() && !wire::raw_value(&raw).ok().is_some_and(|v|app_lock::is_control(&v)) {return Failure::Locked.reply();}
+        let parsed = match wire::raw_value(&raw) {
+            Ok(value) if app_lock::is_control(&value) => return self.app_lock_request(value).await,
+            rest => rest,
+        };
+        if self.app_lock.is_locked() {return Failure::Locked.reply();}
+        if wire::forward_batch_raw_present(&raw)
+            && (raw.len() > 128 * 1024 || !parsed.as_ref().is_ok_and(wire::valid_forward_batch_request))
+        {
+            return Failure::Invalid.reply();
+        }
         let admission=RequestAdmission::new();self.admit_account_sign_out_raw(&raw,&admission);self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
-        let value=match wire::raw_value(&raw) {Ok(v)=>v,Err(e)=>{if !wire::leave_lookup_raw(&raw) {self.chat_flags.invalidate_clear_account(None);}return e.reply();}};
+        let value=match parsed {Ok(v)=>v,Err(e)=>{if !wire::leave_lookup_raw(&raw) {self.chat_flags.invalidate_clear_account(None);}return e.reply();}};
         if !value.is_object() {self.chat_flags.invalidate_leave_account(None,None,&admission,None);return Failure::Invalid.reply();}
         self.admit_raw_value(&value);
         if wire::account_sign_out_method(&value) {return self.account_sign_out_request_with_liveness(&raw,CancellationToken::new(),admission).await;}

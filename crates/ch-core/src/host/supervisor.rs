@@ -658,6 +658,8 @@ pub(crate) enum Command {
         album: Option<Arc<crate::album_sends::Frame>>,
         #[cfg(target_os="linux")]
         receipt: Option<Arc<crate::runtime::read_receipts::ReadFrame>>,
+        #[cfg(target_os = "linux")]
+        forward: Option<Arc<crate::runtime::forward_publication::ForwardPublication>>,
         sticker: Option<Box<crate::sticker_sends::StickerFramePermit>>,
         #[cfg(target_os = "linux")]
         input: Option<super::inputs::InputScope>,
@@ -742,7 +744,10 @@ trait FramePublication: Send + Sync {
     fn read_receipt(&self) -> Option<(&crate::runtime::read_receipts::ReadFrame, &Registry)> {
         None
     }
-    fn refuse_read_receipt(&self) {}
+    fn forward_publication(&self) -> Option<&crate::runtime::forward_publication::ForwardPublication> {
+        None
+    }
+    fn refuse_publication(&self) {}
 }
 
 enum Out {
@@ -1845,6 +1850,7 @@ impl Supervisor {
                     Some(Command::Call { method, params, cancel, request_id, reply, sticker,
                         #[cfg(target_os="linux")] album,
                         #[cfg(target_os="linux")] receipt,
+                        #[cfg(target_os="linux")] forward,
                         #[cfg(target_os="linux")] sign_out_work,
                         #[cfg(target_os="linux")] ordinary,
                         #[cfg(target_os = "linux")] input }) => {
@@ -1901,6 +1907,7 @@ impl Supervisor {
                                 let ordinary=ordinary.map(|lease|ordinary_send::Record::new(conn.clone(),id,name,&params,Instant::now()+timeout,cancel.as_ref(),ordinary_send::Owners {
                                     lease, sign_out_work: sign_out_work.clone(), album: album.clone(),
                                     receipt: receipt.map(|receipt|(receipt, self.registry.clone())),
+                                    forward,
                                 }));
                                 #[cfg(target_os="linux")]
                                 if let Some(record)=&ordinary {conn.ordinary_sends().insert(id,record.clone());}
@@ -2653,8 +2660,14 @@ async fn writer_loop<W:tokio::io::AsyncWrite+Unpin>(mut stdin: W, mut rx: mpsc::
                         {
                             return result;
                         }
-                        publication.refuse_read_receipt();
+                        publication.refuse_publication();
                         return Poll::Ready(Ok(None));
+                    }
+                    if let Some(forward) = publication.forward_publication() {
+                        return forward.with_current(write).unwrap_or_else(|| {
+                            publication.refuse_publication();
+                            Poll::Ready(Ok(None))
+                        });
                     }
                     write()
                 }).await;
@@ -2949,6 +2962,7 @@ fn resolve(
                             #[cfg(target_os="linux")] ordinary: None,
                             #[cfg(target_os="linux")] album: None,
                             #[cfg(target_os="linux")] receipt: None,
+                            #[cfg(target_os="linux")] forward: None,
                             #[cfg(target_os="linux")] input: None,
                         });
                     }

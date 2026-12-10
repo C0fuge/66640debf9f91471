@@ -40,3 +40,16 @@
 .preferences-dialog .preferences-range { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; }
 .preferences-range input { grid-column: 1; grid-row: 2; width: 100%; margin: 0; accent-color: var(--accent); }
 .preferences-range output { grid-column: 2; grid-row: 2; font-variant-numeric: tabular-nums; color: var(--muted); }
+
+.settings-search { display: grid; gap: 6px; margin-bottom: 14px; }
+.settings-search-input { display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--control-border); border-radius: 7px; color: var(--muted); background: var(--control-bg); }
+.settings-search-input input { scroll-margin-block: 8px; min-width: 0; flex: 1; min-height: 36px; border: 0; background: transparent; color: var(--text); }
+.settings-search-input input::-webkit-search-cancel-button { display: none; }
+.settings-search-input:focus-within { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.preferences-dialog .settings-search-input input:focus-visible { outline: none; }
+.settings-search-input button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; background: transparent; color: inherit; }
+.settings-search ul { display: grid; gap: 2px; max-height: 10rem; overflow-y: auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--border); border-radius: 7px; }
+.settings-search li button { width: 100%; min-height: 36px; padding: 6px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--text); text-align: start; overflow-wrap: anywhere; }
+.settings-search li button:hover { background: var(--selected); }
+.settings-search p { margin: 0; }
+.preferences-dialog [data-setting]:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }

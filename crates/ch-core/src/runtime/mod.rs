@@ -31,6 +31,8 @@ pub(crate) use accounts::HostStorageView;
 mod bus;
 mod error;
 mod directory_lock;
+#[cfg(target_os = "linux")]
+pub(crate) mod forward_publication;
 pub use directory_lock::DataDirectoryLock;
 mod managed_proof;
 #[cfg(target_os="linux")]

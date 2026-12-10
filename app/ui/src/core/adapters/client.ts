@@ -1,7 +1,7 @@
 import { validChatActivityChange } from "../chatActivity";
 import { validChatPreviewFields } from "../chatPreview";
 import { validConversationRead } from "../conversationRead";
-import { validForwardReview, type ForwardSource } from "../messageForward";
+import { validForwardBatchRequest, validForwardBatchResult, validForwardReview, type ForwardBatchRequest, type ForwardSource } from "../messageForward";
 import { validPaidReceipt,validPaidReview,paidCount,starAmount,paidToken } from "../paidReactions";
 import { isReactionKey } from "../../components/thread/reactions";
 import { lockMethods,validLockParams,validLockState } from "../appLock";
@@ -103,8 +103,8 @@ function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite
 }
 
 const nonreplayableMetadata = new Set<keyof CoreOperations>(["createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats", "setMaxChatFolderRules"]);
-const nonreplayable = (name:keyof CoreOperations)=>name==="markConversationRead"||name==="sendStagedAlbum"||name==="forwardMessage"||name==="setAccountPrivacy"||name==="setAccountTwoFactor"||name==="answerGroupJoinRequest"||name==="setGroupMemberAdmin"||name==="setGroupMemberBan"||name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
-const messageMutations = new Set<keyof CoreOperations>(["markConversationRead", "forwardMessage", "createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
+const nonreplayable = (name:keyof CoreOperations)=>name==="markConversationRead"||name==="sendStagedAlbum"||name==="forwardMessage"||name==="forwardMessageToChats"||name==="setAccountPrivacy"||name==="setAccountTwoFactor"||name==="answerGroupJoinRequest"||name==="setGroupMemberAdmin"||name==="setGroupMemberBan"||name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
+const messageMutations = new Set<keyof CoreOperations>(["markConversationRead", "forwardMessage", "forwardMessageToChats", "createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
   "sendMessagePaidReaction", "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile", "sendStagedAlbum",
   "setAccountPrivacy", "setAccountTwoFactor", "setGhostMode", "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats", "setMaxChatFolderRules"]);
 
@@ -144,10 +144,14 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   }
   let clearOwner:object,leaveOwner:object,pinnedOwner:object,folderRulesOwner:object,signOutOwner:object;
   const leaveReceipts=new Map<string,{thread:Parameters<CoreOperations["reviewChatLeave"]>[0]["thread"];status:"pending"|"acknowledged"|"unknown"}>();
-  const authorityAdmissions=new Set<keyof CoreOperations>(["reviewMessageForward","forwardMessage","reviewAccountSignOut","signOutAccount","reviewFolderRules","setChatFolderRules","getOwnProfile","getSenderProfile","listProfileStories","openProfileStory","lookupUsername","lookupPhone","setUserBlocked","setContact","listAccountSessions","terminateAccountSessions","getAccountPrivacy","setAccountPrivacy","getAccountTwoFactor","setAccountTwoFactor","refreshChatFolders","readFolderManagement","createChatFolder","renameChatFolder","deleteChatFolder","setChatFolderChats","startGroupPhotoSelection","getGroupPhotoSelection","cancelGroupPhotoSelection","discardGroupPhotoSelection","reviewClearHistory","clearHistory","refreshChatFlags","setChatFlag","setChatAutoDelete","readGroupMetadata","setGroupTitle","setGroupAbout","readGroupSlowMode","setGroupSlowMode","readGroupPhoto","removeGroupPhoto","previewGroupPhotoUpload","uploadGroupPhoto","readGroupPermissions","setGroupPermissions","readGroupInviteLink","useGroupInviteLink","readGroupInviteChoices","readGroupMemberInvite","inviteGroupMember","readGroupMemberBan","setGroupMemberBan","readGroupMemberAdmin","setGroupMemberAdmin","readGroupJoinRequests","checkGroupJoinRequest","answerGroupJoinRequest","readGroupCreateChoices","reviewGroupCreate","createGroup","reviewGroupJoin","joinGroupByLink"]);
+  const authorityAdmissions=new Set<keyof CoreOperations>(["reviewMessageForward","forwardMessage","forwardMessageToChats","reviewAccountSignOut","signOutAccount","reviewFolderRules","setChatFolderRules","getOwnProfile","getSenderProfile","listProfileStories","openProfileStory","lookupUsername","lookupPhone","setUserBlocked","setContact","listAccountSessions","terminateAccountSessions","getAccountPrivacy","setAccountPrivacy","getAccountTwoFactor","setAccountTwoFactor","refreshChatFolders","readFolderManagement","createChatFolder","renameChatFolder","deleteChatFolder","setChatFolderChats","startGroupPhotoSelection","getGroupPhotoSelection","cancelGroupPhotoSelection","discardGroupPhotoSelection","reviewClearHistory","clearHistory","refreshChatFlags","setChatFlag","setChatAutoDelete","readGroupMetadata","setGroupTitle","setGroupAbout","readGroupSlowMode","setGroupSlowMode","readGroupPhoto","removeGroupPhoto","previewGroupPhotoUpload","uploadGroupPhoto","readGroupPermissions","setGroupPermissions","readGroupInviteLink","useGroupInviteLink","readGroupInviteChoices","readGroupMemberInvite","inviteGroupMember","readGroupMemberBan","setGroupMemberBan","readGroupMemberAdmin","setGroupMemberAdmin","readGroupJoinRequests","checkGroupJoinRequest","answerGroupJoinRequest","readGroupCreateChoices","reviewGroupCreate","createGroup","reviewGroupJoin","joinGroupByLink"]);
   authorityAdmissions.add("setMaxChatFolderRules");
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
+      if (name === "forwardMessageToChats") {
+        if (!validForwardBatchRequest(params)) throw failure("invalid_request");
+        params = structuredClone(params);
+      }
       if (name === "markConversationRead") {
         if (!validConversationRead(params)) throw failure("invalid_request");
         params = structuredClone(params);
@@ -523,11 +527,21 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       } catch {
         throw { ...failure("unavailable"), ...(messageMutations.has(name) ? { outcomeUnknown: true, ...(nonreplayable(name)||name==="sendMessagePaidReaction" ? { retrySafe: false } : {}) } : {}) };
       }
+      if (name === "forwardMessageToChats" && isObject(reply) && reply.ok === false) {
+        const error = reply.error;
+        if (!closed(reply, ["ok", "error"]) || !isObject(error) || typeof error.message !== "string"
+          || !Object.keys(error).every(key => ["code", "message", "outcomeUnknown", "retrySafe", "reason"].includes(key))
+          || (Object.hasOwn(error, "retrySafe") && error.retrySafe !== false)
+          || (Object.hasOwn(error, "reason") && error.reason !== "appLocked" && error.reason !== "storageUnavailable")) {
+          throw { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
+        }
+      }
       let value: unknown;
       try {
-        value=unpack(reply, messageMutations.has(name), nonreplayable(name), name==="useGroupInviteLink", name==="inviteGroupMember", name==="uploadGroupPhoto");
+        // A batch settles with an ordered receipt, unlike the legacy null ACK.
+        value=unpack(reply, messageMutations.has(name), nonreplayable(name) && name !== "forwardMessageToChats", name==="useGroupInviteLink", name==="inviteGroupMember", name==="uploadGroupPhoto");
       } catch(error) {
-        if(name==="sendMessagePaidReaction"&&isObject(error)&&error.outcomeUnknown===true) throw {...error,retrySafe:false};
+        if((name==="sendMessagePaidReaction"||name==="forwardMessageToChats")&&isObject(error)&&error.outcomeUnknown===true) throw {...error,retrySafe:false};
         throw error;
       }
       if(reactionExtra){const input=params as unknown as {count:string;anonymous:boolean};
@@ -555,6 +569,12 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       }
       if (name === "listChats" && (!Array.isArray(value) || !value.every(row => isObject(row) && validChatPreviewFields(row)))) throw failure("unavailable");
       if (name === "reviewMessageForward" && !validForwardReview(value, params as ForwardSource)) throw failure("unavailable");
+      if (name === "forwardMessageToChats") {
+        if (!closed(reply, ["ok", "value"]) || !validForwardBatchResult(value, (params as ForwardBatchRequest).targetChatIds)) {
+          throw { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
+        }
+        value = structuredClone(value);
+      }
       if (name === "getAccountPrivacy" || name === "getAccountTwoFactor") {
         const input = params as {accountId:string};
         if (!isObject(value) || value.accountId !== input.accountId) throw failure("unavailable");
@@ -640,6 +660,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     listMessageReplies: method("listMessageReplies"),
     reviewMessageForward: method("reviewMessageForward"),
     forwardMessage: method("forwardMessage"),
+    forwardMessageToChats: method("forwardMessageToChats"),
     listMessageReaders: method("listMessageReaders"),
     listMessageEditHistory: method("listMessageEditHistory"),
     translateMessage: method("translateMessage"),

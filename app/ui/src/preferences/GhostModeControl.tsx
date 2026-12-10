@@ -1,3 +1,4 @@
+import { settingAnchor } from "./settingsSearch";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CoreChange, CoreClient, CoreOperations, GhostModeView } from "../core";
 import { useLocale } from "../i18n";
@@ -55,7 +56,7 @@ export function GhostModeControl({ client }: {client: GhostClient}) {
   const { t } = useLocale();
   const {value, error, failed, busy, toggle, retry} = useGhostMode(client);
   return <section>
-    <label className="preferences-check"><input type="checkbox" checked={value?.enabled ?? false} disabled={!value || error || busy}
+    <label className="preferences-check" {...settingAnchor("ghost")}><input type="checkbox" checked={value?.enabled ?? false} disabled={!value || error || busy}
       onChange={event => void toggle(event.currentTarget.checked)}/>{t("Ghost mode")}</label>
     <p>{t("Suppress read receipts and typing indicators across accounts.")}</p>
     {value?.enabled && value.limitedPlatforms.length > 0 && <p role="status">{t("You may still appear online on {platforms}.", {platforms:value.limitedPlatforms.join(", ")})}</p>}
