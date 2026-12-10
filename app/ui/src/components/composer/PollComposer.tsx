@@ -51,22 +51,35 @@ export function PollComposer({ client, chat, account, plugin }: {
   const [open, setOpen] = useState(false);
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState(["", ""]);
+  const [anonymous, setAnonymous] = useState(true);
+  const [mode, setMode] = useState<"single"|"multiple"|"quiz">("single");
+  const [correct, setCorrect] = useState<number|null>(null);
+  const [solution, setSolution] = useState("");
   const [failed, setFailed] = useState(false);
   const { thread } = chat;
   const key = threadId(thread);
   const sends = session(client);
   const phase = useSyncExternalStore(sends.subscribe, () => sends.phase(key));
-  const limit = optionLimit(plugin?.capabilities?.["polls.create"]);
+  const capability = plugin?.capabilities?.["polls.create"];
+  const limit = optionLimit(capability);
+  const flags = capability && typeof capability === "object" ? capability : null;
+  const publicVotes = flags?.anonymous === true;
+  const multiple = flags?.multiple === true;
+  const quiz = flags?.quiz === true;
+  const validMode = (anonymous || publicVotes) && (mode !== "multiple" || multiple)
+    && (mode !== "quiz" || quiz && correct !== null && correct < options.length
+      && (!solution.trim() || validText(solution, 200, 800) && (solution.match(/\n/g)?.length ?? 0) <= 2));
   const accessible = limit >= 2 && typeof client.createPoll === "function" && account?.accountId === thread.accountId
     && (chat.isForum === true) === (thread.topicId !== null) && (thread.topicId === null || plugin?.capabilities?.topics === true)
     && ["dm", "group", "channel"].includes(chat.kind) && !thread.chatId.startsWith("local:");
   const enabled = accessible && chat.canPost !== false && account?.enabled === true && account.phase === "running"
     && account.state === "connected" && !account.reconnecting && plugin?.pluginId === account.pluginId && plugin?.phase === "running";
-  const valid = validText(question, 300, 512) && options.length <= limit
+  const valid = validMode && validText(question, 300, 512) && options.length <= limit
     && options.every(option => validText(option, 100, 256)) && new Set(options.map(option => option.trim())).size === options.length;
 
   function close() {
     setOpen(false); setQuestion(""); setOptions(["", ""]); setFailed(false);
+    setAnonymous(true); setMode("single"); setCorrect(null); setSolution("");
   }
 
   async function send() {
@@ -74,7 +87,12 @@ export function PollComposer({ client, chat, account, plugin }: {
     if (!enabled || !valid || !request || !sends.begin(key)) return;
     setFailed(false);
     try {
-      const answer = await request.call(client, { thread: { ...thread }, question, options: [...options] });
+      const settings = anonymous && mode === "single" ? undefined : {
+        anonymous, multiple: mode === "multiple",
+        quiz: mode === "quiz" && correct !== null ? {correctOption:correct, solution:solution.trim() ? solution : null} : null,
+      };
+      const answer = await request.call(client, { thread: { ...thread }, question, options: [...options],
+        ...(settings ? {settings} : {}) });
       if (answer !== null) throw { outcomeUnknown: true };
       sends.update(key, null);
       close();
@@ -96,19 +114,39 @@ export function PollComposer({ client, chat, account, plugin }: {
   if (!accessible) return null;
   if (!open) return <button type="button" className="composer-disclosure" disabled={!enabled} onClick={() => setOpen(true)}>{t("Create poll")}</button>;
   return <form className="composer-poll" aria-label={t("Create poll")} onSubmit={event => { event.preventDefault(); void send(); }}>
-    <span>{t("Anonymous poll · one answer per voter")}</span>
+    {!publicVotes && !multiple && !quiz && <span>{t("Anonymous poll · one answer per voter")}</span>}
+    {publicVotes && <label className="composer-poll-choice"><input type="checkbox" checked={anonymous} onChange={event=>setAnonymous(event.target.checked)} /> {t("Anonymous voting")}</label>}
+    {(multiple || quiz) && <label>{t("Poll type")}
+      <select value={mode} onChange={event=>{
+        const next=event.target.value;
+        if(next==="single"||next==="multiple"&&multiple||next==="quiz"&&quiz)setMode(next);
+      }}>
+        <option value="single">{t("One answer per voter")}</option>
+        {multiple && <option value="multiple">{t("Allow several answers")}</option>}
+        {quiz && <option value="quiz">{t("Quiz")}</option>}
+      </select>
+    </label>}
     <label htmlFor={`${group}-question`}>{t("Poll question")}</label>
     <input id={`${group}-question`} value={question} onChange={event => setQuestion(event.target.value)} maxLength={512} required dir="auto" />
-    {options.map((option, index) => <label key={index}>
-      {t("Option {number}", { number: index + 1 })}
-      <input value={option} onChange={event => {
-        const value = event.currentTarget.value;
-        setOptions(rows => rows.map((row, i) => i === index ? value : row));
-      }} maxLength={256} required dir="auto" />
-    </label>)}
+    {options.map((option, index) => <div key={index} className="composer-poll-option">
+      <label>{t("Option {number}", { number: index + 1 })}
+        <input value={option} onChange={event => {
+          const value = event.currentTarget.value;
+          setOptions(rows => rows.map((row, i) => i === index ? value : row));
+        }} maxLength={256} required dir="auto" />
+      </label>
+      {mode==="quiz" && <label className="composer-poll-choice"><input type="radio" name={`${group}-correct`} checked={correct===index}
+        onChange={()=>setCorrect(index)} /> {t("Option {number} is correct", {number:index+1})}</label>}
+    </div>)}
+    {mode==="quiz" && <label>{t("Quiz explanation (optional)")}
+      <textarea value={solution} onChange={event=>setSolution(event.target.value)} maxLength={400} rows={2} dir="auto" />
+    </label>}
     <div className="composer-poll-actions">
       <button type="button" disabled={!enabled || options.length >= limit} onClick={() => setOptions(rows => [...rows, ""])}>{t("Add option")}</button>
-      <button type="button" disabled={options.length <= 2} onClick={() => setOptions(rows => rows.slice(0, -1))}>{t("Remove last option")}</button>
+      <button type="button" disabled={options.length <= 2} onClick={() => {
+        if(correct===options.length-1)setCorrect(null);
+        setOptions(rows => rows.slice(0, -1));
+      }}>{t("Remove last option")}</button>
       <button type="button" onClick={close}>{t("Cancel")}</button>
       <button type="submit" disabled={!enabled || !valid}>{t("Send poll")}</button>
     </div>

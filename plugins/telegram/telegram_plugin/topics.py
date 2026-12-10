@@ -147,7 +147,7 @@ def observed_draft(raw, chat_id, topic_id):
     if raw.date is not None:
         seconds(raw.date)
     if isinstance(raw, tl.DraftMessageEmpty):
-        return draft(raw)
+        return draft(raw, snapshot=True)
     text(raw.message)
     if any(getattr(raw, field, None) is not None for field in ("media", "effect", "suggested_post", "rich_message")):
         return None  # No full text-only representation for this native draft.
@@ -172,7 +172,7 @@ def observed_draft(raw, chat_id, topic_id):
         if reply.top_msg_id is not None and integer(reply.top_msg_id, positive=True) != topic_id:
             return None
         integer(reply.reply_to_msg_id, positive=True)
-    return draft(raw)
+    return draft(raw, str(topic_id))
 
 
 def top_message(messages, chat_id, topic_id, mid):

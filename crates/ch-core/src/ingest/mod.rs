@@ -1381,7 +1381,7 @@ impl Ingest {
 
     /// Replace a whole draft snapshot (spec §8.4, §10.1): empty text clears and older snapshots
     /// are ignored. Equal content emits no change; a newer explicit timestamp still advances
-    /// the freshness watermark. Undated duplicates do not advance that watermark.
+    /// the freshness watermark. An undated empty list snapshot proves no clear.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn set_draft(
         &self,
@@ -1393,6 +1393,12 @@ impl Ingest {
         conv_id: Option<i64>,
         out: &mut Applied,
     ) -> Result<()> {
+        // Only nested conversation/topic observations pass their already
+        // resolved row ID. A direct draft.changed event is an explicit update,
+        // even when a server gives its clear no date.
+        if conv_id.is_some() && d.text.is_empty() && d.updated_at.is_none() {
+            return Ok(());
+        }
         let conv_id = match conv_id {
             Some(id) => id,
             None => match ch_db::conversation_rowid(conn, account_id, chat_id)? {
@@ -1405,15 +1411,15 @@ impl Ingest {
         };
         let key = topic_id.unwrap_or("");
         let incoming_at = d.updated_at.map(ts_to_millis).unwrap_or_else(now_millis);
-        let existing = ch_db::get_draft(conn, conv_id, key)?;
+        let existing = ch_db::get_draft_snapshot(conn, conv_id, key)?;
         let row = DraftRow {
             conversation_id: conv_id,
             topic_id: key.to_owned(),
             text: d.text.clone(),
-            entities: d.entities.clone(),
-            reply_to: d.reply_to.clone(),
+            entities: (!d.text.is_empty()).then(|| d.entities.clone()).flatten(),
+            reply_to: (!d.text.is_empty()).then(|| d.reply_to.clone()).flatten(),
             updated_at: incoming_at,
-            ext: d.ext.clone(),
+            ext: (!d.text.is_empty()).then(|| d.ext.clone()).flatten(),
         };
         if let Some(cur) = &existing {
             if incoming_at < cur.updated_at {
@@ -1433,6 +1439,9 @@ impl Ingest {
                 return Ok(());
             }
         } else if d.text.is_empty() {
+            if d.updated_at.is_some() {
+                ch_db::set_draft(conn, &row)?;
+            }
             return Ok(());
         }
         ch_db::set_draft(conn, &row)?;

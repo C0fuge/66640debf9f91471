@@ -25,6 +25,7 @@
 dialog[open] { animation: ui-dialog-opening var(--ui-motion-duration) ease-out; }
 * { box-sizing: border-box; }
 body { margin: 0; }
+.streamer-mask { color: var(--muted); font-style: italic; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; background: var(--control-bg); color: var(--text); border: 1px solid var(--control-border); }
 input, textarea, select { background: var(--control-bg); color: var(--text); border-color: var(--control-border); }

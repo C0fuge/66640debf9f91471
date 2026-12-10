@@ -67,6 +67,7 @@
 .thread-virtual { position: relative; width: 100%; }
 .thread-row { position: absolute; top: 0; inset-inline: 0; padding: 3px clamp(12px, 3vw, 34px); }
 .thread-day, .thread-page-button { display: table; margin: 7px auto; }
+.thread-history-note { max-width: 32rem; margin: 7px auto; padding: 0 12px; text-align: center; }
 .thread-day { font-size: .75rem; padding: 4px 11px; background: var(--surface); border-radius: 99px; color: var(--muted); }
 .thread-bubble {
   width: fit-content;
@@ -80,6 +81,9 @@
 .thread-bubble-out { background: var(--bubble-out); color: var(--bubble-out-ink); --message-ink: var(--bubble-out-ink); --message-muted: var(--bubble-out-muted); --message-accent: var(--bubble-out-accent); }
 .thread-sender { font-size: .79rem; font-weight: 650; margin-bottom: 2px; }
 .thread-message-body { font-size: var(--message-text-size, 1rem); white-space: pre-wrap; line-height: 1.45; unicode-bidi: plaintext; }
+.thread-edit-history { background: none; border: 0; color: inherit; padding: 0; text-decoration: underline; }
+.thread-edit-versions { padding-inline-start: 1.5rem; }
+.thread-edit-versions li { border-top: 1px solid var(--border); padding-block: .5rem; }
 .thread-message-meta { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-top: 2px; font-size: .69rem; color: var(--muted); }
 .thread-media { color: var(--muted); font-size: .85rem; font-style: italic; }
 .thread-attachment { display: grid; gap: 2px; font-style: normal; margin: 3px 0; }

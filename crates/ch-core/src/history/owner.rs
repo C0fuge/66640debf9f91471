@@ -79,7 +79,9 @@ impl History {
             accounts.storage_observation_for(&id).await.map_err(|error| runtime(error, &id))
         }).await.map_err(|_| worker_failed())??;
         let plugin_id = owner.owner().plugin_id.clone();
-        let mut ctx = Ctx { owner, chat:ck.clone(), generation_captured:false, generation:None, caps:self.0.api.capabilities(&plugin_id), plugin_id, serial:None };
+        let timestamp_run = (plugin_id == "max" && ck.topic().is_none())
+            .then(|| self.0.api.connected_interval(&plugin_id, &ck.account_id)).flatten();
+        let mut ctx = Ctx { owner, chat:ck.clone(), generation_captured:false, generation:None, caps:self.0.api.capabilities(&plugin_id), plugin_id, timestamp_run, serial:None };
         ctx.generation=self.capture_generation(&ctx).await?;
         ctx.generation_captured=true;
         self.active(&ctx)?;

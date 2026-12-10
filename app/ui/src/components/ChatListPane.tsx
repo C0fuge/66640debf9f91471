@@ -1,4 +1,5 @@
 import { useChatAppearance } from "../preferences/PreferencesProvider";
+import { MessagePreview } from "../preferences/MessagePreview";
 import { FolderRulesPanel,folderRulesAvailable } from "./folders/FolderRulesPanel";
 import { folderRulesSupported } from "../core/folderRules";
 import { GroupJoinPanel } from "./groups/GroupJoinPanel";
@@ -15,6 +16,8 @@ import { folderContext,nativeInbox,supportedFolder } from "./folders/folderReads
 import { ManualFoldersPanel } from "./folders/ManualFoldersPanel";
 import { manualFolderAccess } from "./folders/manualFolders";
 import { useFolderViews } from "./folders/useFolderViews";
+import { categoryLabel, relationshipChange, useRelationshipCategories } from "./relationships/categories";
+import { validRelationshipChats } from "../core/relationshipCategories";
 import "./chat-list.css";
 import "./folders/folders.css";
 type ChatFilter={kind:"inbox"|"archive"}|{kind:"folder";folderId:string};
@@ -53,16 +56,19 @@ interface Props extends ChatListPaneProps {
 export function ChatListPane(props: Props) {
   const { t } = useLocale();
   const { accountId } = props;
+  const [categoryId, setCategoryId] = useState<string | null>(null);
   if (accountId === null) {
     return <section className="chat-pane" aria-label={t("Chats")}>
       <header className="chats-heading"><h1>{t("Chats")}</h1></header>
       <div className="pane-message"><MessageCircle aria-hidden="true" /><p>{t("Select an account to see its chats.")}</p></div>
     </section>;
   }
-  return <AccountChats key={JSON.stringify([props.plugin?.pluginId, accountId])} {...props} accountId={accountId} />;
+  return <AccountChats key={JSON.stringify([props.plugin?.pluginId, accountId])} {...props} accountId={accountId}
+    categoryId={categoryId} setCategoryId={setCategoryId}/>;
 }
 
-function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, prepareOpenThread, client, account, plugin, accountName, platformName, platformColor, mediaAccess }: Props & { accountId: string }) {
+function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, prepareOpenThread, client, account, plugin, accountName, platformName, platformColor, mediaAccess,
+  categoryId, setCategoryId }: Props & { accountId: string; categoryId: string | null; setCategoryId: (id: string | null) => void }) {
   const { t, locale, formatNumber,renderNotice } = useLocale();
   const rowHeight = useChatAppearance().compactChatList ? 60 : 78;
   const [joinOpen,setJoinOpen]=useState(false),joinOpener=useRef<HTMLButtonElement|null>(null);
@@ -80,6 +86,25 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
     return (e.kind === "account" || e.kind === "topics") && e.accountId === accountId;
   }, [accountId]);
   const { data, error, retry } = useSnapshot(client, read, relevant);
+  const hasCategories = typeof client.listRelationshipChats === "function" && typeof client.listRelationshipCategories === "function";
+  const categories = useRelationshipCategories(client, hasCategories);
+  const readCategory = useCallback(async () => {
+    if (categoryId === null) return null;
+    const request = { accountId, archived: null, categoryId };
+    const matching = await client.listRelationshipChats?.(request);
+    if (!validRelationshipChats(matching, request)) throw { code: "unavailable" };
+    return { categoryId, ids: new Set(matching.map(row => row.thread.chatId)) };
+  }, [client, accountId, categoryId]);
+  const relevantCategory = useCallback((change: CoreChange) => relationshipChange(change)
+    || (change.kind === "account" || change.kind === "topics" || change.kind === "historyClear") && change.accountId === accountId, [accountId]);
+  const categoryRows = useSnapshot(client, readCategory, relevantCategory, undefined, hasCategories && categoryId !== null);
+  useEffect(() => {
+    if (categoryId !== null && categories.data && !categories.error && !categories.data.categories.some(row => row.id === categoryId)) {
+      setCategoryId(null);
+    }
+  }, [categories.data, categories.error, categoryId, setCategoryId]);
+  const filteringCategory = hasCategories && categoryId !== null;
+  const matchedCategory = filteringCategory && !categoryRows.error && categoryRows.data?.categoryId === categoryId ? categoryRows.data : null;
   const [query, setQuery] = useState("");
   const [filter,setFilter]=useState<ChatFilter>({kind:"inbox"});
   const folders=useFolderViews(client,accountId,account,plugin),folderId=filter.kind==="folder"?filter.folderId:null;
@@ -95,9 +120,10 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
   const term = query.trim().toLocaleLowerCase();
   const memberView=scoped&&!folders.state.cacheStale&&folders.state.members?.folderId===folderId
     &&folders.state.members.context===folders.state.cache?.context&&folders.state.members.query===query?folders.state.members:null;
-  const rows = scoped?(memberView?.items.map(item=>item.chat)??[]):(data ?? []).filter(row => row.archived === archive &&
+  const candidates = scoped?(memberView?.items.map(item=>item.chat)??[]):(data ?? []).filter(row => row.archived === archive &&
     (!term || (row.title || row.thread.chatId).toLocaleLowerCase().includes(term) ||
       stalePreviews!==null&&!stalePreviews.has(row.thread.chatId)&&row.lastMessagePreview?.toLocaleLowerCase().includes(term)));
+  const rows = filteringCategory ? candidates.filter(row => matchedCategory?.ids.has(row.thread.chatId)) : candidates;
   const target = rows.find(row => row.thread.chatId === menu && row.thread.accountId === accountId && row.thread.topicId === null);
   useEffect(() => {
     if (menu !== null && data && !target) {
@@ -113,7 +139,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
     overscan: 5,
   });
   useLayoutEffect(() => { virtual.measure(); }, [virtual, rowHeight]);
-  useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [filter, query]);
+  useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [filter, query, categoryId]);
   const definitions=folders.state.cache?.items??[],defaultInbox=definitions.find(nativeInbox);
   const folderPins=new Set(memberView?.items.filter(item=>item.folderPinned).map(item=>item.chat.thread.chatId));
   const canManage=manualFolderAccess(client,account,plugin).read;
@@ -129,8 +155,19 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
       <div className="chat-search">
         <Search size={16} aria-hidden="true" />
         <input id="chat-filter" type="search" ref={searchInput} aria-label={t("Search chats")} placeholder={t("Search chats")} value={query} onChange={e => { setMenu(null); setQuery(e.target.value); }} />
-        {query ? <button type="button" aria-label={t("Clear search")} onClick={() => { setMenu(null); setQuery(""); searchInput.current?.focus(); }}><X size={14} /></button> : <kbd>{t("Ctrl K")}</kbd>}
+        {query ? <button type="button" aria-label={t("Clear search")} onClick={() => { setMenu(null); setQuery(""); searchInput.current?.focus(); }}><X size={14} /></button> : !client.searchAll && <kbd>{t("Ctrl K")}</kbd>}
       </div>
+      {hasCategories && (categoryId !== null || !!categories.data?.categories.length) && <label className="chat-category-filter">
+        {t("Relationship category")}
+        <select aria-label={t("Relationship category")} value={categoryId ?? ""} onChange={event => { setMenu(null); setCategoryId(event.target.value || null); }}>
+          <option value="">{t("All relationships")}</option>
+          {categoryId !== null && !categories.data?.categories.some(category => category.id === categoryId)
+            && <option value={categoryId} disabled>{t("Relationship category")}</option>}
+          {categories.data?.categories.map(category => <option value={category.id} key={category.id}>{categoryLabel(category.name, t)}</option>)}
+        </select>
+      </label>}
+      {hasCategories && categories.error && <p className="pane-error" role="status">{t("Could not load categories.")}
+        <button type="button" onClick={categories.retry}>{t("Retry")}</button></p>}
       <div className="chat-folders" aria-label={t("Chat folders")}>
         {!defaultInbox&&<button type="button" aria-pressed={filter.kind==="inbox"} onClick={()=>{setMenu(null);setFilter({kind:"inbox"});}}><MessageCircle size={14}/>{t("Inbox")}</button>}
         {definitions.map(folder=>nativeInbox(folder)?<button key={folder.folderId} type="button" aria-pressed={filter.kind==="inbox"} onClick={()=>{setMenu(null);setFilter({kind:"inbox"});}}><MessageCircle size={14}/>{t("Inbox")}</button>
@@ -163,8 +200,13 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
     </div>}
     {error && <div className="pane-error" role="status"><span>{data ? t("Chat updates are offline.") : t("Could not load chats.")}</span><button onClick={retry}>{t("Retry")}</button></div>}
     {!data && !error && <div className="pane-message" role="status">{t("Loading chats…")}</div>}
-    {!scoped&&data && !rows.length && <div className="pane-message" role="status">{archive ? <Archive /> : <MessageCircle />}<p>{term ? t("No matching chats") : archive ? t("No archived chats") : t("No chats yet")}</p></div>}
-    {scoped&&memberView&&!rows.length&&<div className="pane-message" role="status"><MessageCircle/><p>{t(term?"No matching saved chats in this folder.":"No known saved chats in this folder.")}</p></div>}
+    {filteringCategory && categoryRows.error && <div className="pane-error" role="status"><span>{t("Could not load chats for this category.")}</span>
+      <button type="button" onClick={categoryRows.retry}>{t("Retry")}</button></div>}
+    {filteringCategory && !matchedCategory && !categoryRows.error && <div className="pane-message" role="status">{t("Loading chats…")}</div>}
+    {filteringCategory && matchedCategory && (scoped ? memberView : data) && !rows.length && <div className="pane-message" role="status">
+      <MessageCircle/><p>{t("No matching chats in this category.")}</p></div>}
+    {!filteringCategory&&!scoped&&data && !rows.length && <div className="pane-message" role="status">{archive ? <Archive /> : <MessageCircle />}<p>{term ? t("No matching chats") : archive ? t("No archived chats") : t("No chats yet")}</p></div>}
+    {!filteringCategory&&scoped&&memberView&&!rows.length&&<div className="pane-message" role="status"><MessageCircle/><p>{t(term?"No matching saved chats in this folder.":"No known saved chats in this folder.")}</p></div>}
     <div className="chat-scroll" ref={scroller}>
       <ul className="chat-list" style={{ height: virtual.getTotalSize() }} aria-label={scoped ? t("Saved chats in this folder") : archive ? t("Archived chats") : t("Inbox chats")}>
         {virtual.getVirtualItems().map(item => {
@@ -172,7 +214,9 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
           const title = row.title || row.thread.chatId;
           const active = selectedThread?.accountId === accountId && selectedThread.chatId === row.thread.chatId;
           const unread = row.unreadCount > 0 || row.markedUnread;
-          const preview = (stalePreviews===null||stalePreviews.has(row.thread.chatId))?t("Loading history…"):row.lastMessagePreview || row.lastMessageKind || t("No messages");
+          const loadingPreview = stalePreviews===null||stalePreviews.has(row.thread.chatId);
+          const preview = loadingPreview ? t("Loading history…") : row.lastMessagePreview
+            ? <MessagePreview>{row.lastMessagePreview}</MessagePreview> : row.lastMessageKind || t("No messages");
           return <li key={item.key} style={{ height: item.size, transform: `translateY(${item.start}px)` }} aria-posinset={item.index + 1} aria-setsize={rows.length}>
             <button className="chat-row" aria-current={active ? "true" : undefined} onClick={() => { setMenu(null); onSelectChat(row); }}>
               <span className={`row-avatar tone-${avatarTone(row.thread.chatId)}`} aria-hidden="true">{initials(title)}

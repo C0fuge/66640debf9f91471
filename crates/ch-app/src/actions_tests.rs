@@ -440,3 +440,40 @@ async fn ordinary_poll_is_adopted_only_from_an_exact_receipt() {
         app.shutdown().await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn expanded_poll_modes_require_capability_and_exact_platform_ack() {
+    for mode in ["create-poll-mode-quiz", "create-poll-mode-wrong", "create-poll-mode-key",
+        "create-poll-mode-explanation", "create-poll-good"] {
+        let (app, thread) = fixture(mode).await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if app.account(&thread.account_id).await.unwrap().me_user_id.as_deref() == Some("1") { break; }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        let payload = json!({"thread":thread,"question":"Fixture?","options":["Left","Right"],
+            "settings":{"anonymous":false,"multiple":false,
+            "quiz":{"correctOption":1,"solution":"Explanation"}}});
+        let result = request(&app, "createPoll", payload).await;
+        if mode == "create-poll-good" {
+            assert_eq!(result["error"]["code"], "unsupported");
+            assert!(calls(&app).is_empty());
+        } else {
+            assert_eq!(calls(&app)[0]["params"], json!({
+                "account_id":thread.account_id,"chat_id":"chat","question":"Fixture?","options":["Left","Right"],
+                "anonymous":false,"quiz":true,"correct_option":1,"solution":"Explanation",
+            }));
+            let stored = stored(&app,&thread,"created-poll").await;
+            if mode == "create-poll-mode-quiz" {
+                assert_eq!(result["ok"], true, "{result}");
+                let poll = stored.unwrap().poll.unwrap();
+                assert!(poll.quiz && !poll.anonymous);
+            } else {
+                assert_eq!(result["error"]["outcomeUnknown"], true);
+                assert!(stored.is_none());
+            }
+        }
+        app.shutdown().await;
+    }
+}

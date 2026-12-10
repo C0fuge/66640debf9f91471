@@ -33,6 +33,21 @@ export async function checkPreferences({page,screenshotDir,chooseTopic,showFiles
   if(screenshotDir)await page.screenshot({path:join(screenshotDir,"preferences-light-preview.png"),fullPage:true});
   await button("Cancel").click();assert.deepEqual(await colours(),base);assert.equal((await page.evaluate(()=>window.actionFixture.preferencesCalls())).length,0,"live preview never auto saves");
 
+  const body=page.locator(".thread-message-body").first(),preview=page.locator(".row-preview-line .preview").first();
+  const originalBody=await body.textContent(),originalPreview=await preview.textContent();
+  await button("App settings").click();
+  await dialog().getByRole("checkbox",{name:"Streamer mode",exact:true}).check();
+  assert.equal(await body.textContent(),"Message hidden");
+  assert.equal(await preview.textContent(),"Message hidden");
+  await button("Cancel").click();
+  assert.equal(await body.textContent(),originalBody);
+  assert.equal(await preview.textContent(),originalPreview);
+  await page.keyboard.press("Control+Shift+S");
+  await body.getByText("Message hidden",{exact:true}).waitFor();
+  assert.equal((await page.evaluate(()=>window.actionFixture.preferences())).preferences.streamerMode,true);
+  await page.keyboard.press("Control+Shift+S");
+  await body.getByText(originalBody,{exact:true}).waitFor();
+
   await button("App settings").click();await dialog().getByRole("combobox",{name:"Theme",exact:true}).selectOption("light");await colour("Outgoing bubble","#000000");
   await save().click();await page.waitForFunction(()=>!document.querySelector('.preferences-dialog fieldset').disabled);
   assert.equal((await page.evaluate(()=>window.actionFixture.preferences())).preferences.theme,"light");await button("Cancel").click();

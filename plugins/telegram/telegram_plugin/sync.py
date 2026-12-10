@@ -70,9 +70,10 @@ async def raw_update(account, update, client=None):
         chat = peer_id(tl.PeerChannel(update.channel_id)) if isinstance(update, tl.UpdateDeleteChannelMessages) else None
         await account.messages_deleted([str(i) for i in update.messages], chat_id=chat)
     elif isinstance(update, tl.UpdateDraftMessage):
-        value = draft(update.draft)
+        topic = sid(update.top_msg_id)
+        value = draft(update.draft, topic)
         if value is not None and not update.saved_peer_id:
-            await account.draft_changed(peer_id(update.peer), value, topic_id=sid(update.top_msg_id))
+            await account.draft_changed(peer_id(update.peer), value, topic_id=topic)
     elif isinstance(update, (tl.UpdateReadHistoryInbox, tl.UpdateReadHistoryOutbox, tl.UpdateReadChannelInbox,
                              tl.UpdateReadChannelOutbox, tl.UpdateReadChannelDiscussionInbox,
                              tl.UpdateReadChannelDiscussionOutbox)):

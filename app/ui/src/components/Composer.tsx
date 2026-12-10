@@ -1,7 +1,10 @@
 import { useLocale } from "../i18n";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AccountSummary,ChatSummary, ComposerProps, CoreClient, OutboxItem,PluginSummary } from "../core";
-import { changeOutbox, checkAcceptance, draftFor, sendDraft } from "./composer/drafts";
+import { changeOutbox, checkAcceptance, draftFor, editDraftEntities, sendDraft } from "./composer/drafts";
+import { draftBoundary } from "../core/composerDraft";
+import { RichText } from "./thread/RichText";
+import { MessagePreview } from "../preferences/MessagePreview";
 import { threadId } from "./thread/shared";
 import { notifyLocalHistory } from "./thread/historySignal";
 import { useAccountReads } from "./thread/useAccountReads";
@@ -15,6 +18,10 @@ import "./composer.css";
 const stateLabel: Record<OutboxItem["state"], string> = {
   queued: "Queued", sending: "Sending", sent: "Sent", failed: "Failed", cancelled: "Cancelled",
 };
+const formatting = [
+  ["bold", "Bold", "b", false], ["italic", "Italic", "i", false], ["underline", "Underline", "u", false],
+  ["strikethrough", "Strikethrough", "x", true], ["code", "Monospace", "m", true], ["spoiler", "Spoiler", "p", true],
+] as const;
 
 function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient; chat: ChatSummary;account?:AccountSummary|null;plugin?:PluginSummary|null }) {
   const { t, renderNotice, locale, formatNumber } = useLocale();
@@ -26,6 +33,23 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
   const [gifsOpen, setGifsOpen] = useState(false);
   const [confirmItem, setConfirmItem] = useState<string | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const canSyncDraft = !!(account?.enabled && account.phase === "running" && account.state === "connected"
+    && plugin?.pluginId === "telegram" && plugin.capabilities?.["drafts.sync"] === true);
+  useEffect(() => {
+    if (!client.getComposerDraft || !client.saveComposerDraft) return;
+    let active = true;
+    let unsubscribe: (() => void) | null = null;
+    void client.subscribe(change => {
+      if (active && (change.kind === "reset" || change.kind === "composerDraft" && threadId(change) === threadId(thread))) {
+        void entry.refresh();
+      }
+    }).then(stop => { if (active) { unsubscribe = stop; void entry.refresh(); } else stop(); },
+      () => { if (active) void entry.refresh(); });
+    return () => { active = false; unsubscribe?.(); };
+  }, [client, entry, thread.accountId, thread.chatId, thread.topicId]);
+  // The pending per-thread debounce remains valid after navigation away. A
+  // recreated Core or account run is still checked by the native admission.
+  useEffect(() => { entry.configureSync(canSyncDraft); }, [entry, canSyncDraft]);
   const outbox = useAccountReads(client, thread.accountId, async active => {
     const phase = entry.snapshot().outboxPhase;
     const next = await client.listOutbox({ thread });
@@ -61,7 +85,33 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
     && typeof client.listThreadGifs === "function" && typeof client.sendGif === "function";
   const canSendGif = !!(hasGifSend && !restricted && savedGifsAvailable(account, plugin));
   const outboxLocked = outbox.busy || !!outbox.error || draft.outboxPhase !== null;
-  const canSend = !restricted && draft.outboxPhase !== "reconcile" && outbox.subscribed && !draft.pending && !!draft.text.trim();
+  const canSend = !restricted && draft.outboxPhase !== "reconcile" && outbox.subscribed && !draft.pending && !!draft.text.trim()
+    && (draft.replyMessageId === null || draft.reply !== null);
+  const entityCapability = plugin?.capabilities?.["send.entities"];
+  const supportedStyles = entityCapability === true ? formatting :
+    formatting.filter(([style]) => entityCapability && typeof entityCapability === "object"
+      && Array.isArray(entityCapability.types) && entityCapability.types.includes(style));
+  const canEdit = !restricted && !draft.pending && draft.uncertain === null && draft.storage !== "loading";
+  function format(type: typeof formatting[number][0]) {
+    const el = textarea.current;
+    if (!el || !canEdit) return;
+    const start = el.selectionStart, end = el.selectionEnd;
+    if (start >= end || !draftBoundary(draft.text, start) || !draftBoundary(draft.text, end)) return;
+    const related = draft.entities.filter(span => span.type === type && span.offset < end && span.offset + span.length > start);
+    const entities = draft.entities.filter(span => !related.includes(span));
+    if (related.some(span => span.offset <= start && span.offset + span.length >= end)) {
+      for (const span of related) {
+        if (span.offset < start) entities.push({ ...span, length: start - span.offset });
+        if (span.offset + span.length > end) entities.push({ ...span, offset: end, length: span.offset + span.length - end });
+      }
+    } else {
+      const offset = Math.min(start, ...related.map(span => span.offset));
+      const finish = Math.max(end, ...related.map(span => span.offset + span.length));
+      entities.push({ type, offset, length: finish - offset });
+    }
+    if (entities.length <= 256) entry.update({ entities, error: null });
+    el.focus();
+  }
   function send(duplicateConfirmed = false) {
     if (canSend) void sendDraft(entry, client, thread, recover, duplicateConfirmed);
   }
@@ -120,22 +170,56 @@ function SelectedComposer({ client, chat,account,plugin }: { client: CoreClient;
       {draft.uncertain === "unverified" && <button type="button" onClick={() => void recover()}>{t("Check history and outbox")}</button>}
       {draft.uncertain === "review" && <div>
         <button type="button" disabled={!canSend || outbox.busy || !!outbox.error} onClick={() => send(true)}>{t("Send again anyway")}</button>
-        <button type="button" onClick={() => entry.update({ uncertain: null, error: null, text: "", reply: null })}>{t("Discard draft")}</button>
+        <button type="button" onClick={() => entry.update({ uncertain: null, error: null, text: "", entities: [], reply: null })}>{t("Discard draft")}</button>
       </div>}
     </div>}
     {draft.error && <div className="composer-status" role="alert">{renderNotice(draft.error)}</div>}
+    {draft.storage === "loading" && <div className="composer-status" role="status">{t("Loading saved draft…")}</div>}
+    {(draft.storage === "failed" || draft.storage === "conflict") && <div className="composer-warning" role="status">
+      {draft.storage === "conflict" ? t("The saved draft changed while you were editing.") : t("The draft could not be saved or loaded.")}
+      <button type="button" onClick={() => entry.retryStorage()}>
+        {draft.storage === "conflict" ? t("Keep my draft") : t("Retry")}
+      </button>
+    </div>}
+    {draft.syncError && draft.storage === null && <div className="composer-status" role="status">
+      {t("Draft saved on this device. Telegram sync could not be confirmed.")}
+      {canSyncDraft && <button type="button" onClick={() => entry.retrySync()}>{t("Sync draft")}</button>}
+    </div>}
     {restricted && <div className="composer-status">{t("This conversation is read-only.")}</div>}
     <FileComposer client={client} chat={chat} />
     {draft.reply && <div className="composer-reply" aria-label={t("Selected reply")}>
-      <div><strong>{t("Reply to message")}</strong><div dir="auto">{draft.reply.previewLabel ? renderNotice(draft.reply.previewLabel) : draft.reply.preview}</div></div>
+      <div><strong>{t("Reply to message")}</strong><div dir="auto"><MessagePreview>
+        {draft.reply.previewLabel ? renderNotice(draft.reply.previewLabel) : draft.reply.preview}
+      </MessagePreview></div></div>
       <button type="button" disabled={draft.pending || draft.uncertain !== null} onClick={() => entry.update({ reply: null })}>{t("Remove reply")}</button>
     </div>}
+    {draft.replyMessageId !== null && !draft.reply && <div className="composer-warning" role="status">
+      {t("The reply target is missing from this conversation.")}
+      <button type="button" onClick={() => entry.update({ reply: null })}>{t("Remove reply")}</button>
+    </div>}
+    {supportedStyles.length > 0 && <details className="composer-formatting">
+      <summary>{t("Formatting")}</summary>
+      <div className="composer-file-toolbar" aria-label={t("Formatting")}>
+        {supportedStyles.map(([style, label]) => <button key={style} type="button" disabled={!canEdit}
+          onMouseDown={event => event.preventDefault()} onClick={() => format(style)}>{t(label)}</button>)}
+      </div>
+      {draft.entities.length > 0 && <div className="composer-format-preview" dir="auto">
+        <RichText text={draft.text} entities={draft.entities} />
+      </div>}
+    </details>}
     </div>
     <form className="composer-form" onSubmit={event => { event.preventDefault(); send(); }}>
       <textarea ref={textarea} rows={1} aria-label={t("Message")} placeholder={restricted ? t("Read-only conversation") : t("Write a message…")}
-        disabled={restricted} readOnly={draft.pending || draft.uncertain !== null}
-        value={draft.text} onChange={event => entry.update({ text: event.target.value, error: null })}
+        disabled={restricted} readOnly={!canEdit}
+        value={draft.text} onChange={event => {
+          const text = event.target.value;
+          if ([...text].length <= 4096) entry.update({ text, entities: editDraftEntities(draft.text, text, draft.entities), error: null });
+        }}
         onKeyDown={event => {
+          if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.nativeEvent.isComposing) {
+            const style = supportedStyles.find(([, , key, shift]) => key === event.key.toLowerCase() && shift === event.shiftKey);
+            if (style) { event.preventDefault(); if (!event.repeat) format(style[0]); return; }
+          }
           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           event.preventDefault();
           if (!event.repeat) send();

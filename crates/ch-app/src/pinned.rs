@@ -57,6 +57,7 @@ enum Job {
     Folders(Box<chat_folders::FolderJob>),
     StickerFavorite(Box<sticker_favorites::Job>),
     MessageExtra(Box<contacts_controls::bot_reads::message_extras::Job>),
+    EditHistory(Box<edit_history::Job>),
     BotRead(Box<contacts_controls::bot_reads::Job>),
     AccountSessions(Box<account_sessions::Job>),
     AccountControl(Box<account_controls::Job>),
@@ -69,6 +70,7 @@ enum Job {
     ReactionAction(Box<reaction_actions::Action>),
     TopicAction(Box<topic_management::Action>),
     CacheSearch(Box<cache_search::SearchJob>),
+    GlobalSearch(Box<cache_search::GlobalJob>),
     #[cfg(target_os = "linux")]
     ExportChat(Box<chat_export::Job>),
     HistorySample { thread: Thread, before_at: ch_protocol::Timestamp },
@@ -210,6 +212,7 @@ impl Service {
                     Job::EmojiMedia(job)=>service.emoji_media_work(*job,life).await,
                     Job::Folders(job)=>service.folders_work(*job,life).await,
                     Job::MessageExtra(job)=>service.message_extra_work(*job,life).await,
+                    Job::EditHistory(job)=>service.edit_history_work(*job,life).await,
                     Job::BotRead(job)=>service.bot_read_work(*job,life).await,
                     Job::AccountSessions(job)=>service.account_sessions_work(*job,life).await,
                     Job::AccountControl(job)=>service.account_control_work(*job,life).await,
@@ -223,6 +226,7 @@ impl Service {
                     Job::ReactionAction(action)=>service.reaction_work(*action,life).await,
                     Job::TopicAction(action)=>service.topic_action_work(*action,life).await,
                     Job::CacheSearch(job)=>service.cache_search_work(*job,life).await,
+                    Job::GlobalSearch(job)=>service.search_global_work(*job,life).await,
                     #[cfg(target_os = "linux")]
                     Job::ExportChat(job)=>service.export_chat_work(*job,life).await,
                     Job::HistorySample { thread, before_at } => service.history_sample_work(thread, before_at, life).await,
@@ -374,6 +378,8 @@ mod cache_search;
 
 #[path = "history_sample.rs"]
 mod history_sample;
+#[path = "edit_history.rs"]
+mod edit_history;
 pub(crate) use cache_search::SearchContext;
 
 #[path="topic_management.rs"]

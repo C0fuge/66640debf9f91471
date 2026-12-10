@@ -79,6 +79,15 @@ impl App {
             Request::SendStagedAlbum {thread,session_id,stage_ids,caption}=>{let _=(thread,session_id,stage_ids,caption);Err(Failure::Unsupported)},
             Request::Inventory {} => self.inventory().await,
             Request::GetAppPreferences {} => self.preferences.get().await,
+            Request::ListRelationshipCategories {} => self.list_relationship_categories().await,
+            Request::SaveRelationshipCategories {categories,revision} => self.save_relationship_categories(revision,categories).await,
+            Request::ListPersonCategories {account_id,user_id,chat_id} => self.list_person_categories(account_id,user_id,chat_id).await,
+            Request::SetPersonCategories {account_id,user_id,chat_id,category_ids,expected_category_ids,expected_target_revision} => {
+                self.set_person_categories(account_id,user_id,chat_id,expected_category_ids,expected_target_revision,category_ids).await
+            }
+            Request::ListRelationshipChats {account_id,archived,category_id} => {
+                self.list_relationship_chats(account_id,archived,category_id).await
+            }
             Request::GetGhostMode {} => self.ghost_mode().await,
             Request::SetGhostMode { enabled } => self.set_ghost_mode(enabled).await,
             Request::SaveAppPreferences {expected_revision,preferences} => self.preferences.save(expected_revision,preferences).await,
@@ -131,7 +140,7 @@ impl App {
             Request::StartMediaSave { thread, message_id, session_id, request_key, attachment_id } => self.start_media(thread,message_id,attachment_id,session_id,request_key,crate::media::Kind::Save).await,
             Request::ListMediaJobs { thread, cursor, request_key } => self.list_media(thread,cursor,request_key).await,
             Request::CancelMediaJob { thread, session_id, job_id } => self.cancel_media(thread,session_id,job_id).await,
-            Request::CreatePoll { thread, question, options } => self.create_poll(thread, question, options).await,
+            Request::CreatePoll { thread, question, options, settings } => self.create_poll(thread, question, options, settings).await,
             Request::VotePoll { thread, message_id, option_ids } => self.poll_action(thread, message_id, crate::polls::Operation::Vote(option_ids)).await,
             Request::ClosePoll { thread, message_id } => self.poll_action(thread, message_id, crate::polls::Operation::Close).await,
             Request::RefreshPoll { thread, message_id } => self.poll_action(thread, message_id, crate::polls::Operation::Refresh).await,
@@ -209,6 +218,7 @@ impl App {
                 utc_offset_minutes,
                 context,
             } => self.pinned.search_cache(thread,query,offset,limit,utc_offset_minutes,context).await,
+            Request::SearchAll {account_id,query,offset,utc_offset_minutes}=>self.pinned.search_global(account_id,query,offset,utc_offset_minutes).await,
             Request::OpenCachedMessage {thread,message_id,limit,context}=>self.pinned.open_cached(thread,message_id,limit,context).await,
             Request::OpenCachedMedia {thread,selection,attachment_id}=>{
                 let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
@@ -219,6 +229,9 @@ impl App {
                 let owner=self.core.accounts().storage_observation_for(&thread.account_id).await?;
                 self.pinned.open_chat_avatar(thread,owner).await
             },
+            Request::GetComposerDraft {thread} => self.composer_draft(thread).await,
+            Request::SaveComposerDraft {thread,expected_revision,edit} => self.save_composer_draft(thread,expected_revision,edit).await,
+            Request::SyncComposerDraft {thread,expected_revision} => self.sync_composer_draft(thread,expected_revision).await,
             Request::EnqueueText { thread, text, entities, reply_to } => self.enqueue_text(thread,text,entities,reply_to).await,
             Request::SearchMedia {thread,kind,query,limit,cursor}=>self.pinned.search_media(thread,kind,query,limit,cursor).await,
             Request::ListChatTopics {thread,source,limit,cursor}=>self.pinned.topics(thread,source,limit,cursor).await,
@@ -272,6 +285,10 @@ impl App {
             Request::ListMessageReaders {thread,selection}=>{
                 let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
                 self.pinned.message_readers(thread,selection,owner).await
+            },
+            Request::ListMessageEditHistory {thread,selection,before}=>{
+                let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
+                self.pinned.list_edit_history(thread,selection,owner,before).await
             },
             Request::TranslateMessage {thread,selection,to_language}=>{
                 let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;

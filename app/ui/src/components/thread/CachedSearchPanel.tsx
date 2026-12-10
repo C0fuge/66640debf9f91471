@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CoreClient, HistoryPage, SearchHit, ThreadKey } from "../../core";
 import { useLocale } from "../../i18n";
+import { MessagePreview } from "../../preferences/MessagePreview";
 import { cachedDateCutoff, cachedSearch, snippetParts, watchCachedSearch } from "./cachedSearch";
 import { messageDate } from "./history";
 import { threadId } from "./shared";
@@ -79,7 +80,7 @@ export function CachedSearchPanel({ client, thread, visible, historyBusy, server
       <ul className="cached-search-results">{state.sample?.items.map(item => <li key={item.messageId}>
         <div className="cached-search-sample-item">
           {item.senderName && <b dir="auto">{item.senderName}</b>}
-          <span dir="auto">{item.text || t(item.hasAttachment ? "Attachment" : "Message without text")}</span>
+          <span dir="auto">{item.text ? <MessagePreview>{item.text}</MessagePreview> : t(item.hasAttachment ? "Attachment" : "Message without text")}</span>
           <span className="thread-secondary">{messageDate(item.sentAt, locale)?.day ?? t("Unknown date")}</span>
         </div>
       </li>)}</ul>
@@ -94,7 +95,7 @@ export function CachedSearchPanel({ client, thread, visible, historyBusy, server
     <ul className="cached-search-results" aria-label={t("Saved message results")}>{state.items.map(hit =>
       <li key={JSON.stringify([hit.thread.topicId, hit.messageId])}>
         <button type="button" data-result-id={hit.messageId} disabled={disabled || !state.canOpen} onClick={() => void open(hit)}>
-          <span dir="auto">{snippetParts(hit.snippet, hit.snippetHighlights).map((part, index) => part.match ? <mark key={index}>{part.text}</mark> : <span key={index}>{part.text}</span>)}</span>
+          <span dir="auto"><MessagePreview>{snippetParts(hit.snippet, hit.snippetHighlights).map((part, index) => part.match ? <mark key={index}>{part.text}</mark> : <span key={index}>{part.text}</span>)}</MessagePreview></span>
           <span className="thread-secondary">{messageDate(hit.sentAt, locale)?.day ?? t("Unknown date")}</span>
           <span>{t("Open saved message")}</span>
         </button>

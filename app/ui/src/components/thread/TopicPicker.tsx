@@ -1,4 +1,5 @@
 import { useLocale } from "../../i18n";
+import { MessagePreview } from "../../preferences/MessagePreview";
 import { useEffect,useId,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore } from "react";
 import type { AccountSummary,CoreClient,PluginSummary,ThreadKey,TopicSource,TopicSummary } from "../../core";
 import { topicPages,watchTopics } from "./topics";
@@ -41,7 +42,7 @@ export function TopicPicker({client,thread,account,plugin,title,remoteAvailable,
         <strong dir="auto">{topic.iconEmoji&&<span aria-hidden="true">{topic.iconEmoji} </span>}{topic.title||t("Unnamed topic")}</strong>
         <span>{[topic.isGeneral?t("General"):null,topic.pinned?t("Pinned"):null,topic.closed?t("Closed"):null,topic.hidden?t("Hidden"):null].filter(Boolean).join(" · ")}</span>
         <span>{t("Cached unread: {count}", { count: formatNumber(BigInt(topic.unreadCount)) })}</span>
-        {topic.lastMessagePreview!==null&&<span dir="auto">{topic.lastMessagePreview}</span>}
+        {topic.lastMessagePreview!==null&&<span dir="auto"><MessagePreview>{topic.lastMessagePreview}</MessagePreview></span>}
       </button></li>)}</ul>
     {state.loaded&&!state.stale&&!state.more&&<p>{t("End of this topic page chain.")}</p>}
     {state.capped&&<p>{t("More topics may exist. Reload to start another review.")}</p>}

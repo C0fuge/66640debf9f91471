@@ -40,15 +40,20 @@ async def typing(account, client, p):
 
 
 async def save_draft(client, p):
-    if p.topic_id is not None:
-        raise rpc.NotSupported("Telegram topic drafts are not supported yet.", capability="drafts.sync")
     peer = await resolve_chat(client, p.chat_id)
+    if p.topic_id is not None and not isinstance(peer, tl.InputPeerChannel):
+        raise rpc.NotSupported("Topic drafts require a Telegram forum.", capability="drafts.sync")
+    topic = identifier(p.topic_id, "topic_id") if p.topic_id is not None else None
     draft = p.draft
     if len(draft.text) > 4096:
         raise rpc.InvalidParams(field="draft.text")
     # Empty text is the contract's explicit clear operation, even when a stale
     # reply target accompanied it. A reply-only Telegram draft is not a clear.
     reply = identifier(draft.reply_to, "draft.reply_to") if draft.text and draft.reply_to is not None else None
-    header = tl.InputReplyToMessage(reply_to_msg_id=reply) if reply else None
-    await client(functions.messages.SaveDraftRequest(peer=peer, message=draft.text,
-                 entities=entities_to_tl(draft.text, draft.entities), reply_to=header))
+    # A topic draft, including a clear, is routed through an original reply
+    # header. The topic's opening message is the header target without a reply.
+    header = tl.InputReplyToMessage(reply_to_msg_id=reply or topic, top_msg_id=topic) if reply or topic else None
+    result = await client(functions.messages.SaveDraftRequest(peer=peer, message=draft.text,
+                         entities=entities_to_tl(draft.text, draft.entities), reply_to=header))
+    if result is not True:
+        raise rpc.Unavailable("Telegram did not confirm the draft update.")

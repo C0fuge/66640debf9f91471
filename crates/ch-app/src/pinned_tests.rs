@@ -210,6 +210,47 @@ async fn held_pin_projection_snapshot_cannot_adopt_after_committed_history_gener
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn edit_history_is_paged_locally_for_the_exact_original_row() {
+    let (_root, app, thread) = fixture("good").await;
+    let scope = thread.clone();
+    let row = app.core.ingest().with_ingest(move |ingest| {
+        let db = ingest.db().conn();
+        let conversation = ch_db::conversation_rowid(db, &scope.account_id, &scope.chat_id).unwrap().unwrap();
+        let mut message = ch_db::types::MessageRow {
+            conversation_id: conversation, topic_id: scope.topic_id, message_id: "edited".into(),
+            direction: "in".into(), sent_at: 1, text: Some("current".into()), edited: true,
+            ..Default::default()
+        };
+        message.id = ch_db::insert_message(db, &message).unwrap();
+        for at in 1..=17 {
+            message.text = Some(format!("old {at}"));
+            ch_db::insert_message_version(db, &message, at).unwrap();
+        }
+        message.id
+    }).await.unwrap();
+    let owner = app.core.accounts().storage_observation_for(&thread.account_id).await.unwrap();
+    let context = app.text_admissions.replies.register(owner).unwrap();
+    let selection = json!({"messageId":"edited","rowKey":row.to_string(),"ownerContext":context});
+    let request = |selection: Value, before: Value| json!({"method":"listMessageEditHistory","params":{
+        "thread":thread,"selection":selection,"before":before,
+    }});
+    let first = app.request(request(selection.clone(), Value::Null)).await;
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(first["value"]["currentText"], "current");
+    assert_eq!(first["value"]["entries"].as_array().unwrap().len(), 16);
+    assert_eq!(first["value"]["entries"][0]["text"], "old 17");
+    let second = app.request(request(selection.clone(), first["value"]["nextBefore"].clone())).await;
+    assert_eq!(second["value"]["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(second["value"]["entries"][0]["text"], "old 1");
+    assert!(second["value"]["nextBefore"].is_null());
+    let mut invalid = selection;
+    invalid["rowKey"] = json!((row + 1).to_string());
+    assert_eq!(app.request(request(invalid, Value::Null)).await["ok"], false);
+    assert!(trace(&app).iter().all(|call| call["method"] != "messages.get"));
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn server_date_sample_never_ingests_or_exposes_authority_and_checks_scope() {
     for mode in ["sample-original", "sample-boundary", "sample-foreign", "unsupported"] {
         let (_root, app, mut thread) = fixture(mode).await;

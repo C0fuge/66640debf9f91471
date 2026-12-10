@@ -2,13 +2,14 @@ import { AppearanceFields } from "./AppearanceFields";
 import { defaultChatAppearance } from "./appearance";
 import type { CoreClient } from "../core";
 import { GhostModeControl, hasGhostMode } from "./GhostModeControl";
-import { useCallback,useId,useLayoutEffect,useRef } from "react";
+import { useCallback,useId,useLayoutEffect,useRef,useState } from "react";
 import { localeSelectionReady,useLocale } from "../i18n";
 import { useAppPreferences } from "./PreferencesProvider";
 import { themeTokens } from "./theme";
 import { accentNames,accentPresets,isThemeId,namedPaletteIds,namedPalettes,paletteAccent,resolvePalette } from "./palettes";
 import type { CoreChange } from "../core";
 import { useSnapshot } from "../components/useSnapshot";
+import { RelationshipCategoriesDialog } from "../components/relationships/RelationshipCategoriesDialog";
 import type { NotificationPreferences } from "./model";
 import "./preferences.css";
 const inventoryChanged=(change:CoreChange)=>change.kind==="inventory"||change.kind==="account"||change.kind==="reset";
@@ -18,8 +19,10 @@ function PreferencesDialog({client}: {client?: CoreClient}){
   const preferences=state.draft,defaults=themeTokens({...preferences,incomingBubble:null,outgoingBubble:null},system);
   const palette = resolvePalette(preferences.theme, system);
   const suggestions=accentPresets(palette),selectedAccent=suggestions.indexOf(preferences.accent);
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const categoryOpener = useRef<HTMLButtonElement>(null);
   useLayoutEffect(()=>{const element=dialog.current!;element.showModal();return()=>element.close();},[]);
-  return <dialog ref={dialog} className="preferences-dialog" aria-labelledby={heading} onCancel={event=>{event.preventDefault();store.cancel();}}>
+  return <><dialog ref={dialog} className="preferences-dialog" aria-labelledby={heading} onCancel={event=>{event.preventDefault();store.cancel();}}>
     <h2 id={heading}>{t("App settings")}</h2><p>{t("Appearance changes are previewed live and stored when you press Save.")}</p>
     <fieldset disabled={state.saving}>
       <label>{t("Theme")}<select aria-label={t("Theme")} value={preferences.theme} onChange={event=>{if(isThemeId(event.target.value))store.edit({theme:event.target.value});}}>
@@ -46,6 +49,10 @@ function PreferencesDialog({client}: {client?: CoreClient}){
       <AppearanceFields value={preferences.appearance ?? defaultChatAppearance} edit={appearance => store.edit({appearance})}/>
       {localeSelectionReady&&<label>{t("Language")}<select aria-label={t("Language")} value={preferences.locale} onChange={event=>store.edit({locale:event.target.value as "en"|"ru"})}>
         <option value="en">{t("English")}</option><option value="ru">{t("Русский")}</option></select></label>}
+      <label className="preferences-check"><input type="checkbox" checked={preferences.streamerMode===true}
+        onChange={event=>store.edit({streamerMode:event.target.checked})}/>{t("Streamer mode")}</label>
+      {client?.listRelationshipCategories && client.saveRelationshipCategories && <button className="preferences-palette-accent" type="button"
+        ref={categoryOpener} aria-haspopup="dialog" onClick={() => setCategoriesOpen(true)}>{t("Manage relationship categories")}</button>}
       <NotificationSettings/>
     </fieldset>
     {hasGhostMode(client) && <GhostModeControl client={client}/>}
@@ -55,7 +62,11 @@ function PreferencesDialog({client}: {client?: CoreClient}){
       <button type="button" disabled={!state.watching||state.reading||state.saving} onClick={store.reread}>{t("Reread latest")}</button>
       <button type="button" disabled={state.saving} onClick={store.cancel}>{t("Cancel")}</button>
       <button className="preferences-save" type="button" disabled={!store.canSave()} onClick={()=>void store.save()}>{t(state.saving?"Saving…":"Save preferences")}</button></div>
-  </dialog>;
+  </dialog>
+  {categoriesOpen && client && <RelationshipCategoriesDialog client={client} close={() => {
+    setCategoriesOpen(false);
+    queueMicrotask(() => categoryOpener.current?.focus());
+  }}/>}</>;
 }
 
 function NotificationSettings(){

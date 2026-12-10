@@ -168,6 +168,107 @@ fn draft_changes_and_clears_are_scoped_to_account_chat_and_topic() {
 }
 
 #[test]
+fn closed_draft_keeps_a_watermark_for_late_remote_echoes() {
+    let ing = fake();
+    let chat = add_chat(&ing, "fake", "chat");
+    let first = json!({"text":"first", "updated_at":"2026-01-01T10:00:00.000Z"});
+    change(&ing, "fake", "chat", None, first.clone());
+    let cleared = change(
+        &ing,
+        "fake",
+        "chat",
+        None,
+        json!({"text":"", "updated_at":"2026-01-01T10:00:02.000Z"}),
+    );
+    assert_changed(&cleared, None, true);
+    assert!(change(&ing, "fake", "chat", None, first).is_noop());
+    assert!(
+        ch_db::get_draft(ing.db().conn(), chat, "")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        ch_db::list_drafts(ing.db().conn(), chat)
+            .unwrap()
+            .is_empty()
+    );
+    assert_changed(
+        &change(
+            &ing,
+            "fake",
+            "chat",
+            None,
+            json!({"text":"new", "updated_at":"2026-01-01T10:00:03.000Z"}),
+        ),
+        None,
+        false,
+    );
+    assert_eq!(draft(&ing, chat, "").text, "new");
+}
+
+#[test]
+fn undated_list_absence_cannot_clear_a_local_chat_or_topic_draft() {
+    let ing = fake();
+    let chat = add_chat(&ing, "fake", "chat");
+    for (topic, key) in [(None, ""), (Some("topic"), "topic")] {
+        ing.apply_draft(
+            "fake",
+            "chat",
+            topic,
+            &ch_protocol::dto::Draft {
+                text: "local unsent".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let current = draft(&ing, chat, key);
+        let listed = |value| {
+            let (method, params) = if let Some(id) = topic {
+                (
+                    "topics.upsert",
+                    json!({"account_id":"fake","chat_id":"chat","complete":false,
+                    "topics":[{"id":id,"chat_id":"chat","title":"fixture","draft":value}]}),
+                )
+            } else {
+                (
+                    "conversations.upsert",
+                    json!({"account_id":"fake",
+                    "conversations":[conv("chat", json!({"draft":value}))]}),
+                )
+            };
+            ing.apply("fake", ev(method, params)).unwrap()
+        };
+        let before = ch_db::millis_to_ts(current.updated_at - 1).unwrap();
+        let after = ch_db::millis_to_ts(current.updated_at + 1).unwrap();
+        for value in [json!({"text":""}), json!({"text":"","updated_at":before})] {
+            let applied = listed(value);
+            assert!(
+                !applied
+                    .changes
+                    .iter()
+                    .any(|change| matches!(change, Change::DraftChanged { .. }))
+            );
+            assert_eq!(draft(&ing, chat, key), current);
+        }
+        let applied = listed(json!({"text":"","updated_at":after}));
+        assert!(applied.changes.contains(&Change::DraftChanged {
+            chat_id: "chat".into(),
+            topic_id: topic.map(str::to_owned),
+            cleared: true,
+        }));
+        let cleared = ch_db::get_draft_snapshot(ing.db().conn(), chat, key)
+            .unwrap()
+            .unwrap();
+        assert_eq!(cleared.updated_at, current.updated_at + 1);
+        listed(json!({"text":""}));
+        assert_eq!(
+            ch_db::get_draft_snapshot(ing.db().conn(), chat, key).unwrap(),
+            Some(cleared)
+        );
+    }
+}
+
+#[test]
 fn nested_draft_is_a_whole_snapshot_but_missing_parent_draft_is_preserved() {
     let ing = fake();
     let chat = add_chat(&ing, "fake", "chat");
@@ -214,7 +315,10 @@ fn nested_draft_is_a_whole_snapshot_but_missing_parent_draft_is_preserved() {
         unknown.reply_to, None,
         "null and omitted optional metadata agree",
     );
-    assert_eq!(unknown.ext, None, "extension snapshot is replaced, not merged");
+    assert_eq!(
+        unknown.ext, None,
+        "extension snapshot is replaced, not merged"
+    );
 
     let duplicate = change(
         &ing,

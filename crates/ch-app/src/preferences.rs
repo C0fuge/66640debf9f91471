@@ -74,6 +74,10 @@ fn chat_appearance<'de, D: serde::Deserializer<'de>>(input: D) -> std::result::R
     ChatAppearance::deserialize(input).map(Some)
 }
 
+fn streamer_mode<'de, D: serde::Deserializer<'de>>(input: D) -> std::result::Result<Option<bool>, D::Error> {
+    bool::deserialize(input).map(Some)
+}
+
 #[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub(crate) struct Preferences {
@@ -86,9 +90,11 @@ pub(crate) struct Preferences {
     notifications:NotificationPreferences,
     #[serde(default, deserialize_with = "chat_appearance", skip_serializing_if = "Option::is_none")]
     appearance:Option<ChatAppearance>,
+    #[serde(default, deserialize_with = "streamer_mode", skip_serializing_if = "Option::is_none")]
+    streamer_mode:Option<bool>,
 }
 impl Default for Preferences {
-    fn default()->Self {Self {theme:Theme::Dark,accent:"#9dd6c4".into(),incoming_bubble:None,outgoing_bubble:None,locale:Locale::En,notifications:NotificationPreferences::default(),appearance:None}}
+    fn default()->Self {Self {theme:Theme::Dark,accent:"#9dd6c4".into(),incoming_bubble:None,outgoing_bubble:None,locale:Locale::En,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None}}
 }
 impl Preferences {
     fn validate(&mut self)->Result<()> {
@@ -114,12 +120,14 @@ struct Stored {
     notifications:NotificationPreferences,
     #[serde(default, deserialize_with = "chat_appearance", skip_serializing_if = "Option::is_none")]
     appearance:Option<ChatAppearance>,
+    #[serde(default, deserialize_with = "streamer_mode", skip_serializing_if = "Option::is_none")]
+    streamer_mode:Option<bool>,
 }
 impl Stored {
     fn from_parts(revision:u64,p:Preferences)->Self {Self {version:2,revision,theme:p.theme,accent:p.accent,
-        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:p.notifications,appearance:p.appearance}}
+        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:p.notifications,appearance:p.appearance,streamer_mode:p.streamer_mode}}
     fn into_parts(self)->(u64,Preferences) {(self.revision,Preferences {theme:self.theme,accent:self.accent,
-        incoming_bubble:self.incoming_bubble,outgoing_bubble:self.outgoing_bubble,locale:self.locale,notifications:self.notifications,appearance:self.appearance})}
+        incoming_bubble:self.incoming_bubble,outgoing_bubble:self.outgoing_bubble,locale:self.locale,notifications:self.notifications,appearance:self.appearance,streamer_mode:self.streamer_mode})}
 }
 // Probe only the bounded discriminator, then deserialize the ORIGINAL JSON.
 // Both full structs reject duplicate/unknown fields and require nullable values.
@@ -137,7 +145,7 @@ struct StoredV1 {
 impl From<StoredV1> for Stored {
     fn from(p:StoredV1)->Self {Self {version:p.version,revision:p.revision,
         theme:match p.theme {LegacyTheme::Dark=>Theme::Dark,LegacyTheme::Light=>Theme::Light},accent:p.accent,
-        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:NotificationPreferences::default(),appearance:None}}
+        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None}}
 }
 fn revision(value:&str)->Result<u64> {
     if value.is_empty() || value.len()>20 || !value.bytes().all(|byte|byte.is_ascii_digit()) {return Err(Failure::Invalid);}
@@ -235,6 +243,7 @@ impl Service {
                 if current!=expected {return Err(Failure::Conflict);}
                 let next=current.checked_add(1).ok_or(Failure::Conflict)?;
                 next_preferences.appearance = next_preferences.appearance.or(preferences.appearance);
+                next_preferences.streamer_mode = next_preferences.streamer_mode.or(preferences.streamer_mode);
                 let record=Stored::from_parts(next,next_preferences.clone());
                 if serde_json::to_vec(&record).map_err(|_|Failure::Internal)?.len()>=MAX_DOCUMENT {return Err(Failure::Invalid);}
                 self.check()?;ch_db::set_setting(&tx,KEY,&record)?;

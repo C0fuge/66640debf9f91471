@@ -9,6 +9,16 @@ const PAGE:u32=32;
 const PAGES:u32=8;
 const SESSIONS:usize=128;
 const TTL:Duration=Duration::from_secs(300);
+const GLOBAL_PAGE: u32 = 16;
+const GLOBAL_MAX_OFFSET: u32 = 4096;
+const GLOBAL_SESSIONS: usize = 64;
+
+pub(super) struct GlobalJob {
+    account_id: Option<String>,
+    query: String,
+    offset: u32,
+    zone: i32,
+}
 
 #[derive(Default)]
 pub(crate) enum SearchContext {#[default] Legacy,Session(Option<String>)}
@@ -40,6 +50,14 @@ struct Session {owner:AccountStorageObservation,thread:Thread,target:CachedTarge
 #[derive(Clone)]
 struct PreviewSession {owner:AccountStorageObservation,thread:Thread,target:CachedTarget,issued:BTreeMap<String,Issued>,expires:Instant,
     topics:BTreeMap<String,Option<CachedTopic>>,run:CancellationToken,caps:Arc<Capabilities>,capability:&'static str}
+#[derive(Clone)]
+struct GlobalContext {
+    owner: AccountStorageObservation,
+    thread: Thread,
+    target: CachedTarget,
+    issued: BTreeMap<String, Issued>,
+    expires: Instant,
+}
 pub(super) struct PreviewOrigin {pub(super) owner:AccountStorageObservation,pub(super) run:CancellationToken,
     pub(super) caps:Arc<Capabilities>,pub(super) capability:&'static str}
 #[derive(Clone)]
@@ -51,24 +69,32 @@ fn check_preview_topic(db:&Db,chat:i64,expected:&Option<Option<CachedTopic>>)->R
     }Ok(())
 }
 #[derive(Clone)]
-enum Context {Search(Session),Preview(PreviewSession)}
+enum Context {Search(Session),Preview(PreviewSession),Global(GlobalContext)}
 impl Context {
-    fn owner(&self)->&AccountStorageObservation {match self {Self::Search(value)=>&value.owner,Self::Preview(value)=>&value.owner}}
-    fn thread(&self)->&Thread {match self {Self::Search(value)=>&value.thread,Self::Preview(value)=>&value.thread}}
-    fn target(&self)->&CachedTarget {match self {Self::Search(value)=>&value.target,Self::Preview(value)=>&value.target}}
-    fn issued(&self)->&BTreeMap<String,Issued> {match self {Self::Search(value)=>&value.issued,Self::Preview(value)=>&value.issued}}
-    fn expires(&self)->Instant {match self {Self::Search(value)=>value.expires,Self::Preview(value)=>value.expires}}
+    fn owner(&self)->&AccountStorageObservation {match self {Self::Search(value)=>&value.owner,Self::Preview(value)=>&value.owner,Self::Global(value)=>&value.owner}}
+    fn thread(&self)->&Thread {match self {Self::Search(value)=>&value.thread,Self::Preview(value)=>&value.thread,Self::Global(value)=>&value.thread}}
+    fn target(&self)->&CachedTarget {match self {Self::Search(value)=>&value.target,Self::Preview(value)=>&value.target,Self::Global(value)=>&value.target}}
+    fn issued(&self)->&BTreeMap<String,Issued> {match self {Self::Search(value)=>&value.issued,Self::Preview(value)=>&value.issued,Self::Global(value)=>&value.issued}}
+    fn expires(&self)->Instant {match self {Self::Search(value)=>value.expires,Self::Preview(value)=>value.expires,Self::Global(value)=>value.expires}}
     #[cfg(test)] fn search(&self)->&Session {let Self::Search(value)=self else {panic!("expected search context")};value}
 }
 #[derive(Default)]
-pub(super) struct Sessions(BTreeMap<String,Context>);
+pub(super) struct Sessions(BTreeMap<String,Context>, BTreeMap<String,Vec<GlobalContext>>);
 impl Sessions {
-    pub(super) fn clear(&mut self) {self.0.clear();}
-    pub(super) fn invalidate_history(&mut self,account:&str,chat:&str) {self.0.retain(|_,context|context.thread().account_id!=account||context.thread().chat_id!=chat);}
+    pub(super) fn clear(&mut self) {self.0.clear();self.1.clear();}
+    pub(super) fn invalidate_history(&mut self,account:&str,chat:&str) {
+        let unaffected=|thread:&Thread|thread.account_id!=account||thread.chat_id!=chat;
+        self.0.retain(|_,context|unaffected(context.thread()));
+        self.1.retain(|_,contexts| {contexts.retain(|entry|unaffected(&entry.thread));!contexts.is_empty()});
+    }
     fn prune(&mut self) {let now=Instant::now();self.0.retain(|_,entry|entry.expires()>now&&!entry.owner().is_revoked()
-        && !matches!(entry,Context::Preview(value) if value.run.is_cancelled()));}
+        && !matches!(entry,Context::Preview(value) if value.run.is_cancelled()));
+        self.1.retain(|_,contexts| {contexts.retain(|entry|entry.expires>now&&!entry.owner.is_revoked());!contexts.is_empty()});
+    }
     fn get(&mut self,token:&str,thread:&Thread)->Result<Context> {
-        self.prune();self.0.get(token).filter(|entry|entry.thread()==thread).cloned().ok_or(Failure::Conflict)
+        self.prune();self.0.get(token).filter(|entry|entry.thread()==thread).cloned()
+            .or_else(||self.1.get(token)?.iter().find(|entry|&entry.thread==thread).cloned().map(Context::Global))
+            .ok_or(Failure::Conflict)
     }
 }
 struct PageAdmission {sessions:Arc<Mutex<Sessions>>,token:String,armed:bool}
@@ -115,6 +141,108 @@ pub(super) fn preview_rows(db:&Db,thread:&Thread,items:&[Value])->Result<Preview
 }
 
 impl Service {
+    pub(crate) async fn search_global(self:&Arc<Self>,account_id:Option<String>,query:String,offset:u32,zone:i32)->Result<Value> {
+        if query.len()>4096 || query.trim().is_empty() || !(-1440..=1440).contains(&zone)
+            || offset>GLOBAL_MAX_OFFSET || !offset.is_multiple_of(GLOBAL_PAGE)
+            || account_id.as_deref().is_some_and(|id|!is_valid_id(id)) {
+            return Err(Failure::Invalid);
+        }
+        self.admit(Job::GlobalSearch(Box::new(GlobalJob {account_id,query,offset,zone}))).await
+    }
+
+    pub(super) async fn search_global_work(&self,job:GlobalJob,life:Arc<Life>)->Result<Value> {
+        ready(&self.core,&self.stop)?;
+        let request=SearchRequest {query:job.query,scope:Scope::Global {account_id:job.account_id.clone()},
+            offset:job.offset,limit:GLOBAL_PAGE,utc_offset_minutes:job.zone,..Default::default()};
+        let read=self.db.clone();
+        let query=request.clone();
+        let actual=life.clone();
+        // Discover the small set of owners. The real search below starts only
+        // after their exact scopes have been acquired.
+        let owners=projection::blocking(move || {
+            let _actual=actual;
+            let db=read.lock().unwrap_or_else(|e|e.into_inner());
+            Ok(ch_core::search::search(db.conn(),&query)?.hits.into_iter().map(|hit|hit.account_id).collect::<BTreeSet<_>>())
+        }).await?;
+        let mut bindings=BTreeMap::new();
+        for id in owners {
+            ready(&self.core,&self.stop)?;
+            let binding=self.core.accounts().storage_binding_for(&id).await?;
+            bindings.insert(id,binding);
+        }
+        let db=self.db.clone();
+        let core=self.core.clone();
+        let stop=self.stop.clone();
+        let sessions=self.cache_sessions.clone();
+        #[cfg(test)] let checkpoint=self.checkpoint.clone();
+        projection::blocking(move || {
+            let _actual=life;
+            ready(&core,&stop)?;
+            let db=db.lock().unwrap_or_else(|e|e.into_inner());
+            let tx=db.conn().unchecked_transaction().map_err(ch_db::Error::from)?;
+            let page=ch_core::search::search(&tx,&request)?;
+            let expires=Instant::now()+TTL;
+            let mut contexts:Vec<GlobalContext>=Vec::new();
+            let mut hits=Vec::new();
+            for hit in page.hits {
+                let thread=Thread {account_id:hit.account_id,chat_id:hit.chat_id,topic_id:hit.topic_id};
+                if !valid_thread(&thread)||!is_valid_id(&hit.message_id)||hit.message_id.starts_with("local:") {continue;}
+                let binding=bindings.get(&thread.account_id).ok_or(Failure::Conflict)?;
+                let owner=binding.observation();
+                active(&core,&stop,&owner)?;
+                // Gone topics and chats may still hold FTS rows. They cannot
+                // offer an exact navigation target.
+                let target=match CachedTarget::capture(&db,&thread) {
+                    Ok(value)=>value,Err(Failure::Missing)=>continue,Err(error)=>return Err(error),
+                };
+                let row=ch_db::get_message_by_id(&tx,hit.message_rowid)?.ok_or(Failure::Conflict)?;
+                if hit.conversation_id!=target.chat||row.conversation_id!=target.chat
+                    ||row.message_id!=hit.message_id||row.topic_id!=thread.topic_id||row.is_scheduled
+                    ||!page.generations.contains(&target.generation) {return Err(Failure::Conflict);}
+                let issued=Issued::from(&row);
+                if let Some(context)=contexts.iter_mut().find(|value|value.thread==thread) {
+                    context.issued.insert(hit.message_id.clone(),issued);
+                } else {
+                    contexts.push(GlobalContext {owner,thread:thread.clone(),target,
+                        issued:BTreeMap::from([(hit.message_id.clone(),issued)]),expires});
+                }
+                let title=hit.chat_title.map(|title|title.chars().take(128).collect::<String>());
+                let highlights=hit.snippet.highlights.into_iter().map(|span|json!({"offset":span.offset,"length":span.length})).collect::<Vec<_>>();
+                hits.push(json!({"thread":thread,"messageId":hit.message_id,"chatTitle":title,
+                    "sentAt":hit.sent_at.to_string(),"snippet":hit.snippet.text,"snippetHighlights":highlights}));
+            }
+            tx.commit().map_err(ch_db::Error::from)?;
+            #[cfg(test)] if let Some(hook)=checkpoint.lock().unwrap_or_else(|e|e.into_inner()).clone() {hook("global_search_projected");}
+            let mut cache=sessions.lock().unwrap_or_else(|e|e.into_inner());
+            cache.prune();
+            for context in &contexts {
+                active(&core,&stop,&context.owner)?;
+                let owner=context.owner.owner();
+                if !ch_db::get_account(db.conn(),&context.thread.account_id)?.is_some_and(|current|
+                    current.created_at==owner.created_at&&current.plugin_id==owner.plugin_id) {return Err(Failure::Conflict);}
+                context.target.check(&db,&context.thread)?;
+                for issued in context.issued.values() {
+                    issued.check(&ch_db::get_message_by_id(db.conn(),issued.row)?.ok_or(Failure::Conflict)?)?;
+                }
+            }
+            ready(&core,&stop)?;
+            let context=if contexts.is_empty() {None} else {Some(token()?)};
+            let next=page.next_offset.filter(|offset|*offset<=GLOBAL_MAX_OFFSET);
+            let reply=json!({"accountId":job.account_id,"offset":job.offset,"nextOffset":next,"context":context,
+                "hits":hits,"invalidFilters":page.parsed.invalid});
+            if serde_json::to_vec(&reply).map_err(|_|Failure::Internal)?.len()>120*1024 {return Err(Failure::Invalid);}
+            if let Some(context)=context {
+                if cache.0.contains_key(&context)||cache.1.contains_key(&context) {return Err(Failure::Internal);}
+                if cache.1.len()>=GLOBAL_SESSIONS
+                    && let Some(old)=cache.1.iter().min_by_key(|(_,rows)|rows[0].expires).map(|(key,_)|key.clone()) {
+                    cache.1.remove(&old);
+                }
+                cache.1.insert(context,contexts);
+            }
+            Ok(reply)
+        }).await
+    }
+
     pub(super) fn issue_preview_context(&self,origin:PreviewOrigin,thread:&Thread,mut value:Value,capture:PreviewCapture)->Result<Value> {
         let PreviewOrigin {owner,run,caps,capability}=origin;
         self.live(&owner,&run,&caps,capability)?;

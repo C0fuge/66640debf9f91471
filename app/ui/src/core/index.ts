@@ -2,6 +2,10 @@ import type { ForwardReview } from "./messageForward";
 import type { AppPreferences, PreferencesView } from "../preferences/model";
 import type { GifSearch, GifSearchPage, GifSend, SavedGifSelection, SavedGifs } from "./savedGifs";
 import type { EmojiPackList, EmojiPackView, EmojiSource } from "./emojiMedia";
+import type {
+  CategoryTarget, PersonCategories, RelationshipCategories, RelationshipChats, RelationshipMethod,
+  SaveRelationshipCategories, SetPersonCategories,
+} from "./relationshipCategories";
 export type { AppPreferences, PreferencesView } from "../preferences/model";
 
 // JSON contract shared by the desktop and development adapters. See docs/app-api.md.
@@ -255,6 +259,7 @@ export interface HistorySample {
 
 export interface HistoryPage {
   historyGeneration?:string|null;
+  timestampHistory?: "partial" | "noProgress";
   target?: string | null;
   ownerContext: ReplyOwnerContext | null;
   items: HistoryItem[];
@@ -418,6 +423,23 @@ export interface SearchRequest extends InThread {
   context?: string | null;
 }
 export type SearchSessionRequest = SearchRequest & { context: string | null; limit: 32 };
+export interface GlobalSearchRequest {
+  accountId: string | null;
+  query: string;
+  offset: number;
+  utcOffsetMinutes: number;
+}
+export interface GlobalSearchHit extends SearchHit {
+  chatTitle: string | null;
+}
+export interface GlobalSearchPage {
+  accountId: string | null;
+  offset: number;
+  nextOffset: number | null;
+  context: string | null;
+  hits: GlobalSearchHit[];
+  invalidFilters: string[];
+}
 
 export interface AccountSettings {
   values: JsonObject;
@@ -448,12 +470,14 @@ export type CoreChange =
   | { kind: "topics"; accountId: string; chatId: string }
   | { kind: "folders"; accountId: string }
   | { kind: "historyClear";accountId:string;chatId:string }
+  | ({ kind: "composerDraft" } & ThreadKey)
   | { kind: "chatInvalidated";accountId:string;chatId:string }
   | {kind:"pinnedOrderInvalidated";accountId:string}
   | {kind:"folderRulesInvalidated";accountId:string}
   | {kind:"accountSignOutInvalidated";accountId:string}
   | { kind: "profileInvalidated";accountId:string;userId:string }
   | { kind: "preferences" }
+  | { kind: "relationshipCategories" }
   | { kind: "ghostMode" };
 
 export interface CoreFailure {
@@ -495,6 +519,11 @@ export interface ChatFlagContext extends InThread {
 
 export interface AppLockState { configured:boolean; locked:boolean; idleSeconds:number; retryAfterMs:number }
 export interface CoreOperations {
+  listRelationshipCategories(params: Record<string, never>): Promise<RelationshipCategories>;
+  saveRelationshipCategories(params: SaveRelationshipCategories): Promise<RelationshipCategories>;
+  listPersonCategories(params: CategoryTarget): Promise<PersonCategories>;
+  setPersonCategories(params: SetPersonCategories): Promise<PersonCategories>;
+  listRelationshipChats(params: RelationshipChats): Promise<ChatSummary[]>;
   getAppLock(params:Record<string,never>):Promise<AppLockState>;
   lockApp(params:Record<string,never>):Promise<AppLockState>;
   appLockActivity(params:Record<string,never>):Promise<AppLockState>;
@@ -588,6 +617,7 @@ export interface CoreOperations {
   reviewMessageForward(params:InThread & {selection:ReplySelection; query:string}):Promise<ForwardReview>;
   forwardMessage(params:InThread & {context:string; targetChatId:string}):Promise<null>;
   listMessageReaders(params:InThread & {selection:ReplySelection}):Promise<MessageReadersView>;
+  listMessageEditHistory(params:InThread & {selection:ReplySelection;before:string|null}):Promise<MessageEditHistoryPage>;
   translateMessage(params:InThread & {selection:ReplySelection;toLanguage:string}):Promise<MessageTranslationView>;
   transcribeMessage(params:InThread & {selection:ReplySelection}):Promise<MessageTranscriptionView>;
   pressBotButton(params:InThread & {selection:ReplySelection;button:Omit<InlineCallbackButton,"label">}):Promise<BotButtonView>;
@@ -642,11 +672,16 @@ export interface CoreOperations {
   listPinnedMessages(params: InThread & { limit: number; cursor: string | null }): Promise<PinnedPage>;
   fillGap(params: InThread & { gapId: string }): Promise<{ closed: boolean }>;
   enqueueText(params: InThread & { text: string; entities?: TextEntity[]; replyTo?: ReplySelection | null }): Promise<OutboxItem>;
+  getComposerDraft(params: InThread): Promise<import("./composerDraft").ComposerDraftView>;
+  saveComposerDraft(params: InThread & { expectedRevision: string; edit: import("./composerDraft").ComposerDraftEdit }): Promise<import("./composerDraft").ComposerDraftView>;
+  syncComposerDraft(params: InThread & { expectedRevision: string }): Promise<null>;
   editText(params: InThread & { messageId: string; text: string; entities: TextEntity[] }): Promise<null>;
   deleteMessages(params: InThread & { messageIds: string[]; revoke: boolean }): Promise<null>;
   pinMessage(params: InThread & { messageId: string; silent: boolean }): Promise<null>;
   unpinMessage(params: InThread & { messageId: string }): Promise<null>;
-  createPoll(params: InThread & { question: string; options: string[] }): Promise<null>;
+  createPoll(params: InThread & { question: string; options: string[]; settings?: {
+    anonymous: boolean; multiple: boolean; quiz: {correctOption: number; solution: string | null} | null;
+  } }): Promise<null>;
   votePoll(params: InThread & { messageId: string; optionIds: string[] }): Promise<PollResult>;
   closePoll(params: InThread & { messageId: string }): Promise<PollResult>;
   refreshPoll(params: InThread & { messageId: string }): Promise<PollResult>;
@@ -673,6 +708,7 @@ export interface CoreOperations {
   cancelOutbox(params: OutboxTarget): Promise<OutboxItem>;
   retryOutbox(params: OutboxTarget): Promise<OutboxItem>;
   search(params: SearchRequest): Promise<SearchPage>;
+  searchAll(params: GlobalSearchRequest): Promise<GlobalSearchPage>;
   addAccount(params: { pluginId: string; label: string | null; settings: JsonObject }): Promise<Account>;
   getSettings(params: Account): Promise<AccountSettings>;
   saveSettings(params: Account & { values: JsonObject }): Promise<null>;
@@ -683,11 +719,15 @@ export interface CoreOperations {
 }
 
 type AccountControlMethods = "getAccountPrivacy" | "setAccountPrivacy" | "getAccountTwoFactor" | "setAccountTwoFactor" | "getGhostMode" | "setGhostMode";
+export type MessageEditHistoryPage = {
+  thread:ThreadKey;messageId:string;rowKey:string;currentText:string|null;currentTruncated:boolean;
+  entries:{id:string;text:string|null;truncated:boolean;replacedAt:string}[];nextBefore:string|null;
+};
 export type ProfileStoriesView = {
   accountId:string; userId:string;
   items:{storyId:string;kind:"photo"|"video";caption:string|null;postedAt:number;expiresAt:number}[];
 };
-type OptionalOperation = "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
+type OptionalOperation = RelationshipMethod | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
 export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
   Partial<Pick<CoreOperations, OptionalOperation>> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;
@@ -717,6 +757,7 @@ export interface ThreadPaneProps {
   plugin?: PluginSummary | null;
   account?: AccountSummary | null;
   mediaAccess?: MediaAccess;
+  focusedPage?: HistoryPage | null;
 }
 
 export type ComposerProps = ThreadPaneProps;

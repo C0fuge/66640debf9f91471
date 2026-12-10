@@ -80,8 +80,12 @@ impl<'db> ManagedProofTransaction<'_, 'db> {
         self.ingest.apply_confirmed_send_in(self.tx, (owner, binding), target, message, "local.poll_sent", |existing| {
             !existing.is_scheduled && existing.poll.as_ref().is_some_and(|old| {
                 old.id == poll.id && old.question == poll.question
+                    && old.quiz == poll.quiz && old.multiple == poll.multiple && old.anonymous == poll.anonymous
+                    && old.solution.as_ref().zip(poll.solution.as_ref()).is_none_or(|(a,b)| a == b)
                     && old.options.iter().map(|option| (&option.id, &option.text))
                         .eq(poll.options.iter().map(|option| (&option.id, &option.text)))
+                    && old.options.iter().zip(&poll.options).all(|(a,b)|
+                        a.correct.zip(b.correct).is_none_or(|(a,b)| a == b))
             })
         })
     }

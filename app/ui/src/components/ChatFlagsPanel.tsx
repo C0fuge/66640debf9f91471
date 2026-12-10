@@ -18,6 +18,7 @@ import { groupSlowModeAccess } from "./groups/groupSlowMode";
 import { GroupMetadataPanel } from "./groups/GroupMetadataPanel";
 import { groupMetadataAccess } from "./groups/groupMetadata";
 import { chatFlags, durationSeconds, finiteMuteUntil, flagPermissions, flagSession } from "./chatFlags";
+import { PersonCategoryEditor } from "./relationships/PersonCategoryEditor";
 
 type Review = { kind: "mute"; until: string } | { kind: "unmute" } | { kind: "ttl"; seconds: number };
 export function ChatFlagsPanel({ client, row, account, plugin, close, exportAvailable = false }: {
@@ -79,6 +80,7 @@ export function ChatFlagsPanel({ client, row, account, plugin, close, exportAvai
     <strong>{row.title || t("Chat")}</strong>
     <p>{t("Whole-chat preferences, including all topics.")}</p>
     <ChatExportButton client={client} row={row} available={exportAvailable}/>
+    {topicId === null && (row.kind === "dm" || row.kind === "secret") && <PersonCategoryEditor client={client} target={{ accountId, chatId }}/>}
     {groupMetadataAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{metadataOpener.current=event.currentTarget;setMetadataOpen(true);}}>{t("Group title and description")}</button>}
     {groupInviteLinkAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{inviteOpener.current=event.currentTarget;setInviteOpen(true);}}>{t("Group invite link")}</button>}
     {groupPhotoAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{photoOpener.current=event.currentTarget;setPhotoOpen(true);}}>{t("Group photo")}</button>}

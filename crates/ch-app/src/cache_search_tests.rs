@@ -36,6 +36,11 @@ async fn search(app:&App,thread:&Thread,query:&str,offset:u32,context:Value)->Va
 async fn open(app:&App,thread:&Thread,id:&str,context:Value)->Value {
     app.request(json!({"method":"openCachedMessage","params":{"thread":thread,"messageId":id,"limit":50,"context":context}})).await
 }
+async fn global(app: &App, account: Option<&str>, query: &str, offset: u32) -> Value {
+    app.request(json!({"method":"searchAll","params":{
+        "accountId":account,"query":query,"offset":offset,"utcOffsetMinutes":0
+    }})).await
+}
 fn pending(app:Arc<App>,thread:Thread,offset:u32,context:Value)->JoinHandle<Value> {tokio::spawn(async move {search(&app,&thread,"needle",offset,context).await})}
 async fn footprint(app:&App)->Vec<i64> {app.read(|db| {
     let mut values=Vec::new();for table in ["message","outbox","media_file","message_version","history_state","history_gap"] {
@@ -230,4 +235,68 @@ async fn held_history_page_is_checked_under_real_projection_lease_before_adoptio
     let page=app.history.open_cached_message_owned(&thread.chat_key(),"m0",50,&owner).await.unwrap();assert!(page.history_generation().is_some());
     let scope=thread.clone();app.core.ingest().with_ingest(move|ingest| {let chat=ch_db::get_conversation(ingest.db().conn(),&scope.account_id,&scope.chat_id).unwrap().unwrap();ingest.db().conn().execute("UPDATE conversation_clear_state SET generation=generation+1 WHERE conversation_id=?1",[chat.id]).unwrap();}).await.unwrap();
     assert!(app.project_reaction_history(page).await.is_err(),"cached owner equality alone cannot adopt held old Page generation");app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn global_search_matches_chat_filters_and_opens_only_issued_original_topics() {
+    let (_root, app, first) = fixture(12).await;
+    app.core.accounts().add(NewAccount::new("cache_fixture").id("other").no_start()).await.unwrap();
+    let second = Thread { account_id: "other".into(), ..first.clone() };
+    seed(&app, &second, 12).await;
+    app.read(|db| {
+        db.conn().execute("UPDATE conversation SET title='First account' WHERE account_id='owner'", []).map_err(ch_db::Error::from)?;
+        db.conn().execute("UPDATE conversation SET title='Second account' WHERE account_id='other'", []).map_err(ch_db::Error::from)?;
+        Ok(())
+    }).await.unwrap();
+    let initial = global(&app, None, "needle", 0).await;
+    assert_eq!(initial["ok"], true, "{initial}");
+    let hits = initial["value"]["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 16);
+    assert!(hits.iter().any(|hit| hit["thread"]["accountId"] == "owner"));
+    assert!(hits.iter().any(|hit| hit["thread"]["accountId"] == "other"));
+    assert_eq!(initial["value"]["nextOffset"], 16);
+    let later = global(&app, None, "needle", 16).await;
+    assert_eq!(later["value"]["hits"].as_array().unwrap().len(), 8);
+    assert_eq!(later["value"]["nextOffset"], Value::Null);
+    assert_eq!(global(&app, None, "needle", 1).await["error"]["code"], "invalid_request");
+
+    let filtered = global(&app, None, "needle in:\"Second account\"", 0).await;
+    assert_eq!(filtered["ok"], true, "{filtered}");
+    assert_eq!(filtered["value"]["invalidFilters"], json!([]));
+    let hits = filtered["value"]["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 12);
+    assert!(hits.iter().all(|hit| hit["chatTitle"] == "Second account"));
+    let context = filtered["value"]["context"].clone();
+    let topic = Thread { topic_id: Some("a".into()), ..second };
+    assert_eq!(open(&app, &topic, "m0", context.clone()).await["value"]["target"], "m0");
+    let wrong = Thread { account_id: "owner".into(), ..topic.clone() };
+    assert_eq!(open(&app, &wrong, "m0", context.clone()).await["error"]["code"], "conflict");
+    assert_eq!(open(&app, &topic, "m1", context).await["error"]["code"], "conflict");
+    let scoped = global(&app, Some("owner"), "needle", 0).await;
+    assert!(scoped["value"]["hits"].as_array().unwrap().iter().all(|hit| hit["thread"]["accountId"] == "owner"));
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn global_results_and_existing_tokens_cannot_cross_a_committed_clear_generation() {
+    let (_root, app, thread) = fixture(6).await;
+    let first = global(&app, None, "needle", 0).await;
+    let context = first["value"]["context"].clone();
+    assert!(context.is_string(), "{first}");
+    let (gate, _release) = hold(&app, "global_search_projected");
+    let worker = app.clone();
+    let delayed = tokio::spawn(async move { global(&worker, None, "needle", 0).await });
+    gate.reached(1).await;
+    let scope = thread.clone();
+    app.core.ingest().with_ingest(move |ingest| {
+        let db = ingest.db().conn();
+        let chat = ch_db::get_conversation(db, &scope.account_id, &scope.chat_id).unwrap().unwrap();
+        db.execute("UPDATE conversation_clear_state SET generation=generation+1 WHERE conversation_id=?1", [chat.id]).unwrap();
+    }).await.unwrap();
+    gate.release();
+    assert_eq!(delayed.await.unwrap()["error"]["code"], "conflict");
+    clear(&app);
+    let topic = Thread { topic_id: Some("a".into()), ..thread };
+    assert_eq!(open(&app, &topic, "m0", context).await["error"]["code"], "conflict");
+    app.shutdown().await;
 }

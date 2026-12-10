@@ -61,6 +61,29 @@ test("read defaults never save; Cancel restores latest committed document rather
   assert.equal(store.snapshot().draft.accent,"#000000");assert.equal(store.snapshot().needsReview,true);store.cancel();
   assert.equal(store.snapshot().draft.theme,"light");assert.equal(store.snapshot().draft.accent,"#ffffff");assert.equal(f.saves.length,0);stop();
 });
+test("streamer shortcut saves once outside settings and the settings preview can be cancelled",async()=>{
+  assert.equal(validPreferences({...defaultPreferences,streamerMode:null}),false);
+  assert.equal(samePreferences(defaultPreferences,{...defaultPreferences,streamerMode:false}),true);
+  const f=fixture(),store=new PreferencesStore(f.client),stop=store.connect();
+  await tick();
+  store.toggleStreamer();
+  store.toggleStreamer();
+  await tick();
+  assert.equal(f.saves.length,1);
+  assert.equal(store.snapshot().committed?.preferences.streamerMode,true);
+  store.open();
+  store.defaults();
+  store.toggleStreamer();
+  assert.equal(store.snapshot().draft.streamerMode,false);
+  store.cancel();
+  await tick();
+  assert.equal(store.snapshot().draft.streamerMode,true);
+  store.toggleStreamer();
+  await tick();
+  assert.equal(f.saves.length,2);
+  assert.equal(store.snapshot().committed?.preferences.streamerMode,false);
+  stop();
+});
 test("CAS save has exact decimal revision and accepts own commit event before reply",async()=>{
   const f=fixture();f.set({revision:"9007199254740993",preferences:{...defaultPreferences}});
   const store=new PreferencesStore(f.client),stop=store.connect();await tick();store.open();store.edit({accent:"#000000"});await store.save();await tick();

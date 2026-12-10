@@ -1,6 +1,6 @@
 //! Privacy-preserving desktop delivery. Only the Core's owned live-event seam
 //! can issue a candidate. Renderer requests cannot manufacture one.
-use crate::{App, DirectoryLifetime};
+use crate::{App, DirectoryLifetime, relationship::{Rule, notification_rule}};
 use ch_core::ingest::Change;
 use ch_core::runtime::{Core, CoreChange, DesktopIncoming};
 use ch_db::{Db, rusqlite::Connection};
@@ -154,6 +154,10 @@ fn candidates(
         let Some(conversation) = ch_db::get_conversation(conn, &a.account_id, chat)? else {
             continue;
         };
+        let category_rule = notification_rule(conn, &conversation)?;
+        if category_rule == Rule::Suppress {
+            continue;
+        }
         for id in ids.into_iter().take(256) {
             let Some(message) = ch_db::get_message(conn, conversation.id, &id)? else {
                 continue;
@@ -164,7 +168,8 @@ fn candidates(
                     chat_id: chat.clone(),
                     topic_id: message.topic_id.clone(),
                 },
-                sound: crate::preferences::notification_preferences(conn)?.sound
+                sound: category_rule == Rule::Notify
+                    && crate::preferences::notification_preferences(conn)?.sound
                     && message.silent != Some(true),
                 reaction,
                 source: source.clone(),
@@ -213,7 +218,9 @@ fn eligible(conn: &Connection, n: &DesktopNotification) -> crate::wire::Result<b
     let Some(chat) = ch_db::get_conversation(conn, &n.thread.account_id, &n.thread.chat_id)? else {
         return Ok(false);
     };
-    if chat.is_gone || muted(&chat, ch_db::now_millis()) {
+    if chat.is_gone || muted(&chat, ch_db::now_millis())
+        || notification_rule(conn, &chat)? == Rule::Suppress
+    {
         return Ok(false);
     }
     let Some(message) = ch_db::get_message(conn, chat.id, &n.message_id)? else {
@@ -268,6 +275,10 @@ impl App {
             }
             let db = gate.db.lock().unwrap_or_else(|e| e.into_inner());
             crate::preferences::notification_preferences(db.conn()).is_ok_and(|prefs| prefs.sound)
+                && ch_db::get_conversation(db.conn(), &n.thread.account_id, &n.thread.chat_id)
+                    .is_ok_and(|chat| chat.is_some_and(|chat| {
+                        notification_rule(db.conn(), &chat).is_ok_and(|rule| rule == Rule::Notify)
+                    }))
                 && gate.current(&n)
         })
         .await

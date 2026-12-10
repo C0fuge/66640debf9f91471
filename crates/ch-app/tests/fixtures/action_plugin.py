@@ -12,6 +12,8 @@ if mode.startswith("without-"):
     caps[mode.removeprefix("without-")] = False
 if mode.startswith("create-poll-"):
     caps["polls.create"] = {"max_options": 4}
+    if mode.startswith("create-poll-mode-"):
+        caps["polls.create"].update(anonymous=True, multiple=True, quiz=True)
     caps["topics"] = True
 sequence = 0
 
@@ -59,8 +61,14 @@ def handle(frame):
             write({"id": key, "error": {"code": -32006, "message": "Fixture lost final response", "data": {"code": "NETWORK"}}})
             return
         question = "Foreign" if mode == "create-poll-foreign" else params["question"]
-        poll = {"id": "fixture-poll", "question": question, "anonymous": True,
+        poll = {"id": "fixture-poll", "question": question, "anonymous": params.get("anonymous", True),
+                "multiple": params.get("multiple", False),
+                "quiz": params.get("quiz", False) and mode != "create-poll-mode-wrong",
                 "options": [{"id": str(index), "text": option} for index, option in enumerate(params["options"])]}
+        if mode == "create-poll-mode-key":
+            poll["options"][0]["correct"] = True
+        if mode == "create-poll-mode-explanation":
+            poll["solution"] = "Contradictory explanation"
         message = {"id": "created-poll", "chat_id": params["chat_id"], "direction": "out", "sender_id": "1",
                    "sent_at": "2026-11-01T00:00:00.000Z", "poll": poll}
         if "topic_id" in params:

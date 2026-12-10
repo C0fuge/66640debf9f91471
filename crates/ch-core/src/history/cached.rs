@@ -33,6 +33,7 @@ impl History {
             owner: owner.clone(),
             plugin_id: owner.owner().plugin_id.clone(),
             caps: None,
+            timestamp_run: None,
             serial: None,
         };
         self.active(&ctx)?;
@@ -41,10 +42,11 @@ impl History {
         let key = ck.clone();
         let id = message_id.to_owned();
         let original = owner.clone();
+        let timestamp_only = ctx.timestamp_only();
         let page = self.read(&ctx, move |this, conn| {
             let tx = conn.unchecked_transaction().map_err(ch_db::Error::from)?;
             original.check(&tx).map_err(|error| owner::runtime(error, &key.account_id))?;
-            let page = this.cached_message_window(&tx, &key, &id, limit)?;
+            let page = this.cached_message_window(&tx, &key, &id, limit, timestamp_only)?;
             original.check(&tx).map_err(|error| owner::runtime(error, &key.account_id))?;
             tx.commit().map_err(ch_db::Error::from)?;
             Ok(page)
@@ -58,6 +60,7 @@ impl History {
         ck: &ChatKey,
         message_id: &str,
         limit: u32,
+        timestamp_only: bool,
     ) -> Result<Page> {
         let missing = || HistoryError::UnknownMessage(message_id.to_owned());
         let conv = store::cached_conversation(conn, &ck.account_id, &ck.chat_id, ck.topic())?
@@ -73,8 +76,11 @@ impl History {
             let checkpoint = lock(&self.0.cached_read_checkpoint).clone();
             if let Some(checkpoint) = checkpoint { checkpoint(); }
         }
-        let store::CachedGapSides { containing, lower: lower_gap, upper: upper_gap } =
-            store::cached_gap_sides(conn, conv, ck.topic_key(), anchor)?;
+        let store::CachedGapSides { containing, lower: lower_gap, upper: upper_gap } = if timestamp_only {
+            store::CachedGapSides { containing: None, lower: None, upper: None }
+        } else {
+            store::cached_gap_sides(conn, conv, ck.topic_key(), anchor)?
+        };
         if let Some(gap) = containing {
             // A sparse cached island inside one unresolved gap is still the exact
             // requested message. Do not imply contiguous neighbors across that
@@ -84,6 +90,7 @@ impl History {
                 more_older: true,
                 more_newer: true,
                 target: Some(message_id.to_owned()),
+                timestamp_history: None,
                 owner: None,
             generation: Some(ch_db::history_generation(conn,conv)?),
             });
@@ -110,9 +117,10 @@ impl History {
         if !newer_remain && let Some(gap) = &upper_gap { items.push(marker(gap)); }
         Ok(Page {
             items,
-            more_older: older_remain || lower_gap.is_some() || !reached_start,
+            more_older: older_remain || lower_gap.is_some() || timestamp_only || !reached_start,
             more_newer: newer_remain || upper_gap.is_some(),
             target: Some(message_id.to_owned()),
+            timestamp_history: timestamp_only.then_some(TimestampHistory::Partial),
             owner: None,
             generation: Some(ch_db::history_generation(conn,conv)?),
         })

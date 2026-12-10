@@ -21,6 +21,11 @@ import { validGroupJoinRequestsPage,validGroupJoinRequest } from "../groupJoinRe
 import { validGroupMemberAdmin } from "../groupMemberAdmin";
 import { validGroupMemberBan } from "../groupMemberBan";
 import { validGroupInviteChoices,validGroupMemberInvite } from "../groupMemberInvite";
+import {
+  matchesRelationshipSave, relationshipMethods, relationshipMutation, sameCategoryIds, validPersonCategories, validRelationshipCategories,
+  validRelationshipChats, validRelationshipParams, type RelationshipChats, type RelationshipMethod,
+  type SaveRelationshipCategories, type SetPersonCategories,
+} from "../relationshipCategories";
 import type { CoreChange, CoreClient, CoreFailure, CoreOperations, CoreRequest } from "../index";
 
 export type Request = (request: CoreRequest) => Promise<unknown>;
@@ -42,6 +47,10 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 export function isChange(value: unknown): value is CoreChange {
+  if (isObject(value) && value.kind === "composerDraft") return closed(value, ["kind", "accountId", "chatId", "topicId"])
+    && pinnedAccount(value.accountId) && pinnedAccount(value.chatId)
+    && (value.topicId === null || pinnedAccount(value.topicId));
+  if(isObject(value)&&value.kind==="relationshipCategories")return closed(value,["kind"]);
   if(isObject(value)&&value.kind==="accountSignOutInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="folderRulesInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="pinnedOrderInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
@@ -97,6 +106,7 @@ const messageMutations = new Set<keyof CoreOperations>(["forwardMessage", "creat
 export function createClient(send: Request, subscribe: CoreClient["subscribe"]): CoreClient {
   const photoWrapperOwner={};
   let transportProjectionEpoch=0;
+  let relationshipEpoch=0;
   const accountEpoch=new Map<string,number>();
   const projectionEpoch=new Map<string,number>(),tokens=new Map<string,string>(),forbidden=new Map<string,string>(),cleared=new Set<string>();
   const projectionKey=(thread:{accountId:string;chatId:string})=>JSON.stringify([thread.accountId,thread.chatId]);
@@ -113,6 +123,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         if(observation!==current)return;
         // Reset can replace a lost committed-clear event without disconnecting.
         if(change.kind==="reset")++transportProjectionEpoch;
+        if(change.kind==="reset"||change.kind==="relationshipCategories")++relationshipEpoch;
         if(change.kind==="historyClear") {accountEpoch.set(change.accountId,(accountEpoch.get(change.accountId)??0)+1);const key=projectionKey(change);projectionEpoch.set(key,(projectionEpoch.get(key)??0)+1);cleared.add(key);const token=tokens.get(key);if(token)forbidden.set(key,token);}
         current.listeners.forEach(callback=>callback(change));
       }));
@@ -132,6 +143,31 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   authorityAdmissions.add("setMaxChatFolderRules");
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
+      if (relationshipMethods.includes(name as RelationshipMethod)) {
+        const method = name as RelationshipMethod;
+        if (!validRelationshipParams(method, params)) throw failure("invalid_request");
+        const input = structuredClone(params);
+        const mutation = relationshipMutation(method);
+        const admittedRelationships = relationshipEpoch;
+        const account = method === "listRelationshipChats" ? (input as RelationshipChats).accountId : null;
+        const admittedAccount = account === null ? 0 : accountEpoch.get(account) ?? 0;
+        const unavailable = () => ({ ...failure("unavailable"), ...(mutation ? { outcomeUnknown: true, retrySafe: false as const } : {}) });
+        let reply: unknown;
+        try { reply = await send({ method, params: input } as CoreRequest); }
+        catch { throw unavailable(); }
+        const value = unpack(reply, mutation);
+        if (!mutation && admittedRelationships !== relationshipEpoch
+          || account !== null && admittedAccount !== (accountEpoch.get(account) ?? 0)) throw failure("conflict");
+        let valid: boolean;
+        if (method === "listRelationshipChats") valid = validRelationshipChats(value, input as RelationshipChats);
+        else if (method === "listPersonCategories" || method === "setPersonCategories") {
+          valid = validPersonCategories(value) && (method === "listPersonCategories"
+            || sameCategoryIds(value.categoryIds, (input as SetPersonCategories).categoryIds));
+        } else valid = validRelationshipCategories(value) && (method === "listRelationshipCategories"
+          || matchesRelationshipSave(value, input as SaveRelationshipCategories));
+        if (!valid) throw unavailable();
+        return value as Awaited<ReturnType<CoreOperations[K]>>;
+      }
       if(lockMethods.has(name)) {
         if(!validLockParams(name,params))throw failure("invalid_request");
         const input={...params};
@@ -595,6 +631,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     reviewMessageForward: method("reviewMessageForward"),
     forwardMessage: method("forwardMessage"),
     listMessageReaders: method("listMessageReaders"),
+    listMessageEditHistory: method("listMessageEditHistory"),
     translateMessage: method("translateMessage"),
     transcribeMessage: method("transcribeMessage"),
     pressBotButton: method("pressBotButton"),
@@ -620,6 +657,11 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     setStickerFavorite: method("setStickerFavorite"),
     getAppPreferences: method("getAppPreferences"),
     saveAppPreferences: method("saveAppPreferences"),
+    listRelationshipCategories: method("listRelationshipCategories"),
+    saveRelationshipCategories: method("saveRelationshipCategories"),
+    listPersonCategories: method("listPersonCategories"),
+    setPersonCategories: method("setPersonCategories"),
+    listRelationshipChats: method("listRelationshipChats"),
     inventory: method("inventory"),
     listChats: method("listChats"),
     listChatFolders: method("listChatFolders"),
@@ -651,6 +693,9 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     listPinnedMessages: method("listPinnedMessages"),
     fillGap: method("fillGap"),
     enqueueText: method("enqueueText"),
+    getComposerDraft: method("getComposerDraft"),
+    saveComposerDraft: method("saveComposerDraft"),
+    syncComposerDraft: method("syncComposerDraft"),
     editText: method("editText"),
     deleteMessages: method("deleteMessages"),
     pinMessage: method("pinMessage"),
@@ -718,6 +763,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     cancelOutbox: method("cancelOutbox"),
     retryOutbox: method("retryOutbox"),
     search: method("search"),
+    searchAll: method("searchAll"),
     addAccount: method("addAccount"),
     getSettings: method("getSettings"),
     saveSettings: method("saveSettings"),

@@ -25,6 +25,10 @@
   box-sizing: border-box;
 }
 .composer-form textarea::placeholder { color: var(--muted); }
+.composer-formatting { padding: 4px 0; color: var(--muted); font-size: 0.875rem; }
+.composer-formatting summary { cursor: pointer; }
+.composer-formatting[open] .composer-file-toolbar { margin-top: 6px; }
+.composer-format-preview { margin-top: 6px; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .thread-composer button {
   border: 1px solid var(--border);
   border-radius: 7px;
@@ -90,4 +94,6 @@
 .composer-poll { display: grid; gap: .45rem; max-width: 32rem; padding: .5rem; border: 1px solid var(--border); border-radius: .5rem; }
 .composer-poll label { display: grid; gap: .2rem; }
 .composer-poll input { width: 100%; min-width: 0; box-sizing: border-box; }
+.composer-poll label.composer-poll-choice { display: flex; align-items: center; gap: .4rem; }
+.composer-poll-choice input { width: auto; }
 .composer-poll-actions { display: flex; flex-wrap: wrap; gap: .35rem; }

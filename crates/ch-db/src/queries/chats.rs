@@ -232,12 +232,35 @@ pub fn list_conversations(
     account_id: &str,
     archived: Option<bool>,
 ) -> Result<Vec<ConversationRow>> {
+    conversations_with_filter(conn, account_id, archived, None)
+}
+
+/// Live chats whose peer is linked to a person in this relationship category.
+pub fn list_conversations_in_category(
+    conn: &Connection,
+    account_id: &str,
+    archived: Option<bool>,
+    category_id: i64,
+) -> Result<Vec<ConversationRow>> {
+    conversations_with_filter(conn, account_id, archived, Some(category_id))
+}
+
+fn conversations_with_filter(
+    conn: &Connection,
+    account_id: &str,
+    archived: Option<bool>,
+    category_id: Option<i64>,
+) -> Result<Vec<ConversationRow>> {
     let sql = format!(
         "SELECT {CONV_COLS} FROM conversation WHERE account_id = ?1 AND is_gone = 0
            AND (?2 IS NULL OR archived = ?2)
+           AND (?3 IS NULL OR EXISTS(
+               SELECT 1 FROM platform_handle AS h JOIN person_category AS pc ON pc.person_id = h.person_id
+               WHERE h.account_id = conversation.account_id AND h.user_id = conversation.peer_user_id
+                 AND pc.category_id = ?3))
          ORDER BY COALESCE(pinned, 0) DESC, pin_order, last_message_at DESC, id DESC"
     );
-    collect(conn, &sql, &[&account_id, &archived], conv_from_row)
+    collect(conn, &sql, &[&account_id, &archived, &category_id], conv_from_row)
 }
 
 /// Every conversation of an account, gone ones included.
@@ -802,6 +825,15 @@ pub fn get_draft(
     conversation_id: i64,
     topic_id: &str,
 ) -> Result<Option<DraftRow>> {
+    Ok(get_draft_snapshot(conn, conversation_id, topic_id)?.filter(|row| !row.text.is_empty()))
+}
+
+/// Include a locally cleared draft's freshness watermark when merging a snapshot.
+pub fn get_draft_snapshot(
+    conn: &Connection,
+    conversation_id: i64,
+    topic_id: &str,
+) -> Result<Option<DraftRow>> {
     opt(
         conn,
         "SELECT conversation_id, topic_id, text, entities_json, reply_to, updated_at, ext_json
@@ -811,13 +843,13 @@ pub fn get_draft(
     )
 }
 
-/// Write a draft. Empty text deletes the row.
+/// Write a draft. Empty text retains only its timestamp to reject stale sync.
 pub fn set_draft(conn: &Connection, d: &DraftRow) -> Result<()> {
-    if d.text.is_empty() {
-        conn.prepare_cached("DELETE FROM draft WHERE conversation_id = ?1 AND topic_id = ?2")?
-            .execute(params![d.conversation_id, d.topic_id])?;
-        return Ok(());
-    }
+    let (entities, reply_to, ext) = if d.text.is_empty() {
+        (None, None, None)
+    } else {
+        (json_opt(&d.entities)?, d.reply_to.as_deref(), json_opt(&d.ext)?)
+    };
     conn.prepare_cached(
         "INSERT INTO draft (conversation_id, topic_id, text, entities_json, reply_to, updated_at, ext_json)
          VALUES (?1,?2,?3,?4,?5,?6,?7)
@@ -829,10 +861,10 @@ pub fn set_draft(conn: &Connection, d: &DraftRow) -> Result<()> {
         d.conversation_id,
         d.topic_id,
         d.text,
-        json_opt(&d.entities)?,
-        d.reply_to,
+        entities,
+        reply_to,
         d.updated_at,
-        json_opt(&d.ext)?
+        ext
     ])?;
     Ok(())
 }
@@ -842,7 +874,7 @@ pub fn list_drafts(conn: &Connection, conversation_id: i64) -> Result<Vec<DraftR
     collect(
         conn,
         "SELECT conversation_id, topic_id, text, entities_json, reply_to, updated_at, ext_json
-         FROM draft WHERE conversation_id = ?1 ORDER BY topic_id",
+         FROM draft WHERE conversation_id = ?1 AND text <> '' ORDER BY topic_id",
         &[&conversation_id],
         draft_from_row,
     )

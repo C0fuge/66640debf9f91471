@@ -162,14 +162,15 @@ def test_unrepresentable_optional_draft_is_omitted_instead_of_rewritten_or_clear
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-def test_observed_empty_draft_stays_distinct_from_missing_draft_and_read_zero_is_absent():
+def test_draft_list_omits_undated_absence_and_preserves_a_dated_clear():
     async def run():
         owner, client, _ = fixture([page([topic(draft=tl.DraftMessageEmpty())], count=1),
-            page([topic(draft=None, read_inbox_max_id=7)], count=1)])
+            page([topic(draft=tl.DraftMessageEmpty(NOW), read_inbox_max_id=7)], count=1)])
         first = to_wire(await topics.list_topics(owner, client, params()))["topics"][0]
-        assert first["draft"] == {"text":""} and "read_inbox_max_id" not in first
+        assert "draft" not in first and "read_inbox_max_id" not in first
         second = to_wire(await topics.list_topics(owner, client, params()))["topics"][0]
-        assert "draft" not in second and second["read_inbox_max_id"] == "7"
+        assert second["draft"]["text"] == "" and second["draft"]["updated_at"]
+        assert second["read_inbox_max_id"] == "7"
     asyncio.run(asyncio.wait_for(run(), 5))
 
 

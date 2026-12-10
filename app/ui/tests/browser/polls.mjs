@@ -90,6 +90,27 @@ try {
   await quiz().getByRole("button", { name: "Open poll" }).click();
   await page.evaluate(() => window.pollFixture.release());
   await dialog.getByRole("heading", { name: "Unanswered quiz", exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Close panel", exact: true }).click();
+  await page.evaluate(() => window.pollFixture.enableCreation());
+  await button("Create poll").click();
+  const form = page.getByRole("form", {name:"Create poll",exact:true});
+  await form.getByLabel("Poll question",{exact:true}).fill("Quiz?");
+  await form.getByLabel("Option 1",{exact:true}).fill("Left");
+  await form.getByLabel("Option 2",{exact:true}).fill("Right");
+  await form.getByLabel("Anonymous voting",{exact:true}).uncheck();
+  await form.getByLabel("Poll type",{exact:true}).selectOption("quiz");
+  assert.equal(await form.getByRole("button",{name:"Send poll",exact:true}).isDisabled(),true);
+  await form.getByRole("radio",{name:"Option 2 is correct",exact:true}).check();
+  await form.getByLabel("Quiz explanation (optional)",{exact:true}).fill("Fixture explanation");
+  await screenshot("poll-quiz-composer.png");
+  await form.getByRole("button",{name:"Send poll",exact:true}).click();
+  await form.waitFor({state:"detached"});
+  const create = (await calls()).filter(call=>call.method==="createPoll");
+  assert.deepEqual(create,[{method:"createPoll",params:{
+    thread:{accountId:"Alpha",chatId:"chat",topicId:null},
+    question:"Quiz?",options:["Left","Right"],
+    settings:{anonymous:false,multiple:false,quiz:{correctOption:1,solution:"Fixture explanation"}},
+  }}]);
   assert.deepEqual(errors, []);
   console.log("Poll display, explicit writes, uncertainty recovery, sparse quiz and account scope passed");
 } finally { await browser?.close(); await server.close(); }

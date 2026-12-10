@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CoreClient, HistoryItem, Message, OutboxItem, ThreadKey } from "../src/core";
-import { changeOutbox, draftFor, checkAcceptance, sendDraft, replySelection } from "../src/components/composer/drafts";
+import { changeOutbox, draftFor, checkAcceptance, editDraftEntities, sendDraft, replySelection } from "../src/components/composer/drafts";
+import type { ComposerDraftView } from "../src/core/composerDraft";
 import { distinctItems, messageDate, prependPage } from "../src/components/thread/history";
 import { watchLocalHistory } from "../src/components/thread/historySignal";
 
@@ -26,6 +27,87 @@ function selectedReply() {
   if (row.kind !== "message") throw new Error("Expected fixture message");
   return replySelection(thread, row.message, ownerContext)!;
 }
+const settled = () => new Promise<void>(resolve => setImmediate(resolve));
+test("draft persistence restores exact scope, entities and echo-safe intent", async () => {
+  const start: ComposerDraftView = {
+    thread, revision: "a".repeat(64), text: "", entities: [], replyMessageId: null, reply: null,
+  };
+  let saved = start;
+  const calls: string[] = [];
+  const makeClient = () => client({
+    getComposerDraft: async ({ thread: scope }) => ({ ...saved, thread: scope }),
+    saveComposerDraft: async ({ expectedRevision, edit }) => {
+      assert.equal(expectedRevision, saved.revision);
+      calls.push(edit.text);
+      saved = {
+        ...start, revision: (expectedRevision[0] === "a" ? "b" : "c").repeat(64), text: edit.text,
+        entities: edit.entities, replyMessageId: edit.replyMessageId, reply: edit.replyMessageId ? selectedReply() : null,
+      };
+      return saved;
+    },
+    enqueueText: async params => {
+      assert.equal(params.text, "😀note");
+      assert.deepEqual(params.entities, [{ type: "italic", offset: 2, length: 4 }]);
+      assert.equal(params.replyTo?.messageId, "1");
+      return item(thread);
+    },
+  });
+  const core = makeClient(), draft = draftFor(core, thread);
+  await draft.refresh();
+  draft.update({ text: "😀note", entities: [{ type: "italic", offset: 2, length: 4 }], reply: selectedReply() });
+  await settled();
+  assert.deepEqual(calls, ["😀note"]);
+  const fresh = makeClient(), loaded = draftFor(fresh, thread);
+  await loaded.refresh();
+  assert.equal(loaded.snapshot().text, "😀note");
+  assert.equal(loaded.snapshot().reply?.messageId, "1");
+  await sendDraft(loaded, fresh, thread, async () => assert.fail("unexpected reconcile"));
+  await settled();
+  assert.deepEqual(calls, ["😀note", ""]);
+  assert.equal(saved.text, "");
+  assert.deepEqual(saved.entities, []);
+});
+
+test("a conflicting draft write keeps local text until the user chooses the newer revision", async () => {
+  let revision = "a".repeat(64);
+  let body = "";
+  let writeCount = 0;
+  const core = client({
+    getComposerDraft: async () => ({ thread, revision, text: body, entities: [], reply: null, replyMessageId: null }),
+    saveComposerDraft: async ({ expectedRevision, edit }) => {
+      writeCount++;
+      if (expectedRevision !== revision) throw { code: "conflict" };
+      revision = "c".repeat(64);
+      body = edit.text;
+      return { thread, revision, text: body, entities: [], reply: null, replyMessageId: null };
+    },
+  });
+  const draft = draftFor(core, thread);
+  await draft.refresh();
+  revision = "b".repeat(64);
+  body = "remote";
+  draft.update({ text: "local" });
+  await settled();
+  assert.equal(writeCount, 1);
+  assert.equal(draft.snapshot().storage, "conflict");
+  assert.equal(draft.snapshot().text, "local");
+  await draft.refresh();
+  assert.equal(body, "remote");
+  assert.equal(writeCount, 1);
+  draft.retryStorage();
+  await settled();
+  assert.equal(body, "local");
+  assert.equal(draft.snapshot().storage, null);
+});
+
+test("text edits retain styled content across UTF-16 changes and drop edited links", () => {
+  assert.deepEqual(editDraftEntities("😀note", "🧡😀note", [{ type: "italic", offset: 2, length: 4 }]),
+    [{ type: "italic", offset: 4, length: 4 }]);
+  assert.deepEqual(editDraftEntities("link", "pink", [{ type: "text_url", offset: 0, length: 4, url: "https://example.invalid" }]), []);
+  assert.deepEqual(editDraftEntities("😀note", "🤔note", [{ type: "bold", offset: 2, length: 4 }]),
+    [{ type: "bold", offset: 2, length: 4 }]);
+});
+
 test("reply selection requires an exact topic and original history context", () => {
   const row=msg("1");if(row.kind!=="message")throw new Error("fixture");
   assert.ok(selectedReply());

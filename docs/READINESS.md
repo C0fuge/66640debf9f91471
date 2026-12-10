@@ -1,10 +1,28 @@
 # Release readiness
 
-Status: in progress. The continuous delivery goal remains active until the agreed
-Telegram/MAX application is ready or the owner explicitly stops it. A green
-intermediate CI run closes a checkpoint, not this goal.
+A verified Linux x86-64 build is ready for the agreed Telegram and MAX scope.
+Live account acceptance remains open.
 
-Latest verified production source `cc10c7aa0754deadafe8edfb8c2fb0dac42235fa`,
+Latest verified production source `3a6ceedf3ac0b3edadcaa45bf3877ef0029603b8`,
+public `25cd12ecad99ab48ec416a298970a7a8077afe7c`. All 1323 committed build
+files and modes matched. UI 724, SDK 725, fake 9, MAX 352 and Telegram 5151 tests
+passed. The run also passed browser actions, the Rust workspace, Clippy, Core
+without default features, native Host and WebKit checks, and conformance.
+The portable Linux bundle uses both executables verified in that run.
+[Verify run 48285629075](https://github.com/C0fuge/66640debf9f91471/actions/runs/48285629075).
+
+API 1.18 and schema 17 add reviewed MAX group creation with one saved contact,
+albums of two to ten photos or supported MP4 videos, and per-item cached
+preview, download and save. Contact Hub preserves item order and sends one
+album as one message. A lost confirmation keeps the exact local attempt and
+blocks a duplicate send with the same staged files.
+
+MAX also offers a server history check in date search. It returns up to
+100 messages before the selected cutoff and keeps the sample separate from
+the local thread. The native endpoint uses timestamps, so it cannot establish
+an exact continuation at equal timestamps or prove a history gap is closed.
+
+Previously verified production source `cc10c7aa0754deadafe8edfb8c2fb0dac42235fa`,
 public `f5f627bc9f2a1f4a214854815b63c31eb348480c`. All 1316 committed build
 files and modes matched. UI 718, SDK 722, fake 9, MAX 338 and Telegram 5151
 tests passed, along with browser actions, the Rust workspace, Clippy, Core

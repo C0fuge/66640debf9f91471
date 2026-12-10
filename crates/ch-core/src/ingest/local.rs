@@ -341,9 +341,14 @@ impl Ingest {
         draft: &Draft,
     ) -> Result<Applied> {
         Ok(self
-            .local_tx(account_id, "local.draft", |conn, out, _now| {
+            .local_tx(account_id, "local.draft", |conn, out, now| {
+                let existing = match ch_db::conversation_rowid(conn, account_id, chat_id)? {
+                    Some(id) => ch_db::get_draft_snapshot(conn, id, topic_id.unwrap_or(""))?,
+                    None => None,
+                };
+                let updated_at = existing.map_or(now, |row| now.max(row.updated_at.saturating_add(1)));
                 let d = Draft {
-                    updated_at: Some(Timestamp::now()),
+                    updated_at: ch_db::millis_to_ts(updated_at),
                     ..draft.clone()
                 };
                 self.set_draft(conn, account_id, chat_id, topic_id, &d, None, out)

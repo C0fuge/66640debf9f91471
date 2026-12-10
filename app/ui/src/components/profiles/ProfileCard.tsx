@@ -10,6 +10,7 @@ import { ContactActions } from "./ContactActions";
 import { ProfileStories } from "./ProfileStories";
 import { BotCommandsBox } from "../thread/BotCommandsBox";
 import { userWork } from "./userControls";
+import { PersonCategoryEditor } from "../relationships/PersonCategoryEditor";
 import "./profile.css";
 
 export function profileAvailable(account: AccountSummary | null | undefined, plugin: PluginSummary | null | undefined, capability: "profile" | "contacts.info" | "blocked" | "lookup.username" | "lookup.phone") {
@@ -73,6 +74,8 @@ export function ProfileCard({ client, target, account, plugin, available, close 
       {!state.value&&userWork(client).writing(account?.accountId??"")&&<p role="status">{t(userWork(client).contactWriting(account?.accountId??"")?"A user action is still pending for this account.":"A blocking action is still pending for this account.")}</p>}
       {state.notice && !watching?.failed && <p role="status">{renderNotice(state.notice)}</p>}
       {state.value && available && watching?.watching && <><Observations profile={state.value.profile} />
+        {target.kind === "sender" && <PersonCategoryEditor client={client}
+          target={{ accountId: state.value.accountId, userId: state.value.profile.userId }}/>}
         <ProfilePhotoSection ref={photo} client={client} accountId={state.value.accountId} userId={state.value.profile.userId} accountLabel={account?.label||t("Selected account")} userLabel={state.value.profile.displayName||t("Name unavailable")} context={state.value.photoContext}
           fresh={!state.proofStale&&!state.busy&&plugin?.capabilities?.["profile.photos"]===true} current={currentWatch?.current()??(()=>false)}/>
         {target.kind==="sender"&&currentWatch&&<UserProfileActions client={client} view={state.value} plugin={plugin} fresh={!state.proofStale&&!state.busy}

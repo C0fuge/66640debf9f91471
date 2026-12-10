@@ -1,3 +1,4 @@
+import { MessagePreview } from "../../preferences/MessagePreview";
 import { useLocale } from "../../i18n";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CoreClient, PinnedPreview, ThreadKey } from "../../core";
@@ -64,7 +65,7 @@ export function PinnedPanel({ client, thread, available, visible, navigationBusy
       <div className="thread-secondary" dir="auto">{message.senderName || (message.direction === "out" ? t("You") : t("Message"))}
         {messageDate(message.sentAt, locale) && ` · ${messageDate(message.sentAt, locale)!.time}`}
         {thread.topicId === null && message.topicId !== null && ` · ${t("Topic {id}", { id: message.topicId })}`}</div>
-      {message.text && <div dir="auto"><RichText key={JSON.stringify([state.generation,threadId(thread),message.messageId,message.text,message.entities])} text={message.text} entities={message.entities} /></div>}
+      {message.text && <div dir="auto"><MessagePreview><RichText key={JSON.stringify([state.generation,threadId(thread),message.messageId,message.text,message.entities])} text={message.text} entities={message.entities} /></MessagePreview></div>}
       {(message.attachment || message.mediaKind) && <PinnedAttachment key={JSON.stringify([state.generation,attachmentKey(thread, message)])} message={message} />}
       {!message.text && !message.attachment && !message.mediaKind && <p>{t("Message {id}", { id: message.messageId })}</p>}
       {cachedPreviewContext(message.cachedContext)&&<button type="button" disabled={disabled||state.stale||navigationBusy||!historyReady||!!openNotice} onClick={()=>void open(message)}>{t("Open saved message")}</button>}

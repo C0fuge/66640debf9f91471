@@ -1,3 +1,4 @@
+import { MessagePreview } from "../../preferences/MessagePreview";
 import { useLocale } from "../../i18n";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AccountSummary, CoreClient, MediaSearchKind, PinnedPreview, PluginSummary, ThreadKey } from "../../core";
@@ -79,7 +80,7 @@ export function SharedMediaPanel({client, thread, account, plugin, title, availa
     <ul className="pinned-preview-list" aria-label={t("Shared media previews")}>{state.items.map(message=><li key={message.messageId}>
       <div className="thread-secondary" dir="auto">{message.senderName||(message.direction==="out"?t("You"):t("Message"))}
         {messageDate(message.sentAt, locale)&&` · ${messageDate(message.sentAt, locale)!.time}`}</div>
-      {message.text&&<div dir="auto"><RichText key={JSON.stringify([state.generation,threadId(thread),message.messageId,message.text,message.entities])} text={message.text} entities={message.entities}/></div>}
+      {message.text&&<div dir="auto"><MessagePreview><RichText key={JSON.stringify([state.generation,threadId(thread),message.messageId,message.text,message.entities])} text={message.text} entities={message.entities}/></MessagePreview></div>}
       {(message.attachment||message.mediaKind)&&<PreviewAttachment key={JSON.stringify([state.generation,threadId(thread),message.messageId,message.attachment,message.mediaKind])} message={message}/>}
       {!message.text&&!message.attachment&&!message.mediaKind&&<p>{t("No text preview")}</p>}
       {cachedPreviewContext(message.cachedContext)&&<button type="button" disabled={disabled||state.stale||navigationBusy||!historyReady||!!openNotice} onClick={()=>void open(message)}>{t("Open saved message")}</button>}

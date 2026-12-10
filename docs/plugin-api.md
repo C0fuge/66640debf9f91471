@@ -1267,6 +1267,11 @@ page containing or nearest to `at`), `older_cursor?`, `newer_cursor?` (for
 The reply contains only `messages`. The client can show these rows separately
 from saved history. A sample may be incomplete, and carries no cursor, gap,
 navigation or action authority.
+Contact Hub also uses this method for MAX scrollback when a saved window runs
+out or crosses a known hole. It may add validated, previously unseen messages
+under its original connected-account and local history scope. A sample never
+sets the conversation's start, advances a durable cursor, or closes a gap.
+An empty result stops the current scrollback without certifying completeness.
 
 **`history.fill_gap`** (`history.fill_gap`) — messages *newer* than a known point.
 params: `account_id`, `chat_id`, `topic_id?`, `after_message_id: id`,

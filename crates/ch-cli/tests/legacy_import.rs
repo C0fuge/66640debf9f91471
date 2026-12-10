@@ -156,3 +156,183 @@ fn duplicate_target_chat_stops_import_before_publication() {
         4
     );
 }
+
+const LEGACY_EXTRA: &str = r#"
+    DROP TABLE folder;
+    CREATE TABLE folder(id INTEGER PRIMARY KEY,platform TEXT,platform_folder_id TEXT,title TEXT,
+        emoticon TEXT,sort_order INTEGER,filter_kind TEXT,include_kinds TEXT,
+        exclude_muted INTEGER,exclude_read INTEGER,exclude_archived INTEGER,
+        exclude_chat_ids TEXT,pinned_chat_ids TEXT,is_shared INTEGER);
+    CREATE TABLE conversation_folder(conversation_id INTEGER,folder_id INTEGER,
+        PRIMARY KEY(conversation_id,folder_id));
+    CREATE TABLE presence_log(id INTEGER PRIMARY KEY,platform TEXT,platform_user_id TEXT,seen_at TEXT,kind TEXT);
+    ALTER TABLE conversation ADD COLUMN draft TEXT;
+    ALTER TABLE conversation ADD COLUMN draft_json TEXT;
+    ALTER TABLE message ADD COLUMN entities_json TEXT;
+    ALTER TABLE message ADD COLUMN media_mime TEXT;
+    ALTER TABLE message ADD COLUMN media_filename TEXT;
+    ALTER TABLE message ADD COLUMN media_bytes INTEGER;
+    ALTER TABLE message ADD COLUMN has_spoiler INTEGER;
+
+    INSERT INTO platform_handle(id,platform,platform_user_id,person_id,display_name,first_seen,last_seen)
+    VALUES (4,'telegram2','5',1,'TG 2 contact','2026-01-02 03:04:05','2026-01-02 03:04:05'),
+           (5,'max3','5',1,'MAX 3 contact','2026-01-02 03:04:05','2026-01-02 03:04:05'),
+           (6,'max03','5',1,'Invalid slot','2026-01-02 03:04:05','2026-01-02 03:04:05');
+    INSERT INTO conversation (id,platform,platform_chat_id,kind,title,handle_id) VALUES
+        (4,'telegram2','42','dm','TG 2 thread',4),(5,'max3','42','dm','MAX 3 thread',5),
+        (6,'max03','42','dm','Invalid slot',6),(7,'telegram1','42','dm','Invalid alias',NULL);
+    INSERT INTO message (id,conversation_id,platform,platform_message_id,direction,sent_at,handle_id,text)
+    VALUES (5,4,'telegram2','9','in','2026-01-02 03:04:05',4,'second account'),
+           (6,5,'max3','9','in','2026-01-02 03:04:05',5,'third account');
+    INSERT INTO folder VALUES
+        (1,'telegram2','5','Telegram folder','📁',2,NULL,'["broadcasts","groups"]',1,0,1,'["8"]','["42","6"]',0),
+        (2,'max3','chat.channel.folder','Channels',NULL,0,'channel',NULL,0,0,0,NULL,NULL,0),
+        (3,'hub','local-1','Mixed contacts',NULL,1,NULL,NULL,NULL,NULL,NULL,NULL,NULL,0),
+        (4,'telegram4','5','Empty folder',NULL,0,NULL,NULL,0,0,0,NULL,NULL,0),
+        (5,'max03','5','Invalid folder',NULL,0,NULL,NULL,0,0,0,NULL,NULL,0);
+    INSERT INTO conversation_folder VALUES (4,1),(5,1),(4,3),(5,3),(6,3),(7,5);
+    INSERT INTO presence_log VALUES
+        (1,'max4','5','2026-01-02 03:04:05.321','typing'),
+        (2,'telegram2','5','2026-01-02 03:04:05.321','read'),
+        (3,'max03','5','2026-01-02 03:04:05.321','reaction');
+    UPDATE conversation SET draft='New chat draft', draft_json='{
+        "":{"text":"Stale chat draft","entities":[{"type":"italic","offset":0,"length":5}]},
+        "7":{"text":"🙂topic draft","entities":[{"type":"bold","offset":2,"length":5}]}
+    }' WHERE id=1;
+    UPDATE conversation SET draft='Other account draft' WHERE id=4;
+    UPDATE message SET text='🙂 caption', entities_json='[
+        {"type":"bold","offset":3,"length":7},
+        {"type":"italic","offset":1,"length":3}
+    ]', media_mime='image/jpeg',media_filename='picture.jpg',media_bytes=12345,has_spoiler=1 WHERE id=1;
+"#;
+
+#[test]
+fn import_preserves_slots_folders_presence_drafts_and_safe_attachment_metadata() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let old = Connection::open(root.join("legacy.db")).unwrap();
+    old.pragma_update(None, "journal_mode", "WAL").unwrap();
+    old.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+    old.execute_batch(LEGACY).unwrap();
+    old.execute_batch(LEGACY_EXTRA).unwrap();
+    let original = fs::read(root.join("legacy.db")).unwrap();
+    let original_wal = fs::read(root.join("legacy.db-wal")).unwrap();
+    let result = import(root);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["archive_accounts"], 6);
+    for (table, imported, skipped) in [
+        ("folder", 4, 1),
+        ("conversation_folder", 3, 3),
+        ("presence_log", 2, 1),
+        ("draft", 3, 0),
+        ("message", 4, 2),
+    ] {
+        assert_eq!(report["imported"][table], imported, "{table}");
+        assert_eq!(report["skipped"][table], skipped, "{table}");
+    }
+    assert_eq!(fs::read(root.join("legacy.db")).unwrap(), original);
+    assert_eq!(fs::read(root.join("legacy.db-wal")).unwrap(), original_wal);
+    let archive = Connection::open(root.join("review.sqlite")).unwrap();
+    let count = |sql| {
+        archive
+            .query_row(sql, [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM account WHERE enabled=0 AND state='disconnected' AND settings_json='{}'"
+        ),
+        6
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM account WHERE account_id IN ('legacy-archive-max03','legacy-archive-telegram1')"
+        ),
+        0
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM platform_handle WHERE person_id=1 AND avatar_path IS NULL"),
+        4
+    );
+    assert_eq!(
+        count("SELECT count(DISTINCT account_id) FROM conversation WHERE chat_id='42'"),
+        4
+    );
+    assert_eq!(count("SELECT count(*) FROM folder_chat WHERE folder_account_id='' AND folder_id='local-1' AND source='local'
+            AND account_id IN ('legacy-archive-telegram2','legacy-archive-max3') AND chat_id='42'"), 2);
+    assert_eq!(count("SELECT count(*) FROM folder_chat WHERE folder_account_id='legacy-archive-telegram2'
+            AND folder_id='5' AND account_id='legacy-archive-telegram2' AND chat_id='42' AND source='folder'"), 1);
+    assert_eq!(count("SELECT count(*) FROM folder WHERE account_id='legacy-archive-telegram2' AND folder_id='5'
+            AND matching='telegram' AND position=2 AND emoticon='📁'
+            AND json_extract(rules_json,'$.include_kinds[0]')='channels'
+            AND json_extract(rules_json,'$.exclude_muted')=1
+            AND json_extract(rules_json,'$.exclude_chat_ids[0]')='8'
+            AND json_extract(rules_json,'$.pinned_chat_ids[1]')='6'"), 1);
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM folder WHERE account_id='legacy-archive-max3'
+            AND folder_id='chat.channel.folder' AND json_extract(ext_json,'$.max.filters[0]')=2"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM presence_log WHERE account_id='legacy-archive-max4'
+            AND at=1767323045321 AND kind='typing'"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM draft WHERE conversation_id=1 AND topic_id=''
+            AND text='New chat draft' AND entities_json IS NULL"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM draft WHERE conversation_id=1 AND topic_id='7'
+            AND json_extract(entities_json,'$[0].offset')=2"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM draft WHERE conversation_id=4 AND topic_id=''
+            AND text='Other account draft'"
+        ),
+        1
+    );
+    assert_eq!(count("SELECT count(*) FROM message WHERE id=1
+            AND json_array_length(entities_json)=1 AND json_extract(entities_json,'$[0].type')='bold'
+            AND json_type(media_json,'$.path') IS NULL AND json_type(media_json,'$.thumb_path') IS NULL
+            AND json_extract(media_json,'$.bytes')=12345 AND json_extract(media_json,'$.mime')='image/jpeg'
+            AND json_extract(media_json,'$.filename')='picture.jpg' AND json_extract(media_json,'$.has_spoiler')=1"), 1);
+    assert_eq!(count("SELECT count(*) FROM outbox"), 0);
+    assert_eq!(count("SELECT count(*) FROM pragma_foreign_key_check"), 0);
+}
+
+#[test]
+fn malformed_known_folder_rule_refuses_to_publish_partial_archive() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let old = Connection::open(root.join("legacy.db")).unwrap();
+    old.execute_batch(LEGACY).unwrap();
+    old.execute_batch(LEGACY_EXTRA).unwrap();
+    old.execute("UPDATE folder SET include_kinds='{' WHERE id=1", [])
+        .unwrap();
+    let result = import(root);
+    assert!(!result.status.success());
+    assert!(!root.join("review.sqlite").exists());
+    assert_eq!(
+        old.query_row("SELECT include_kinds FROM folder WHERE id=1", [], |row| row
+            .get::<_, String>(0))
+            .unwrap(),
+        "{"
+    );
+}

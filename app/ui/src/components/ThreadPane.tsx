@@ -22,6 +22,9 @@ import { useAccountReads } from "./thread/useAccountReads";
 import { actionSession, type MessageAction } from "./thread/actions";
 import { MessageActionButtons, MessageActionDialog, type ActionSelection } from "./thread/MessageActionDialog";
 import { AlbumAttachments, AttachmentSummary, attachmentRevealKey } from "./thread/AttachmentSummary";
+import { MessagePreview } from "../preferences/MessagePreview";
+import { useStreamerMode } from "../preferences/PreferencesProvider";
+import { EditHistoryPanel } from "./thread/EditHistoryPanel";
 import { albumAttachments } from "./thread/albumAttachments";
 import { PollPanel, PollSummary, type PollSelection } from "./thread/PollCard";
 import { AttachmentActions, MediaJobsPanel, type MediaSelection } from "./thread/MediaJobsPanel";
@@ -75,7 +78,7 @@ function messageEmoji(thread: ThreadKey, message: Message, context: ReplyOwnerCo
   });
 }
 
-function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile,selectReplies,selectReaders,selectTranslation,selectTranscription,selectBotButton,selectViewer,viewerBusy,selectEmoji,selectForward }: {
+function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile,selectReplies,selectReaders,selectTranslation,selectTranscription,selectBotButton,selectViewer,viewerBusy,selectEmoji,selectForward,selectEditHistory }: {
   thread: ThreadKey; message: Message; date: ReturnType<typeof messageDate>; showSender: boolean;
   client: CoreClient; plugin?: PluginSummary | null; disabled: boolean; select: (action: ActionSelection) => void; selectPoll: (poll: PollSelection) => void;
   mediaAccess?: MediaAccess; selectMedia: (media: MediaSelection) => void;
@@ -90,8 +93,10 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
   selectViewer:(target:CachedMediaTarget)=>void;viewerBusy:boolean;
   selectEmoji?: (selection:MessageEmoji) => void;
   selectForward?: (source: ForwardSource) => void;
+  selectEditHistory?: (selection: ReplySelection) => void;
 }) {
   const { t, renderNotice } = useLocale();
+  const streamerMode = useStreamerMode();
   const sender = message.direction === "out" ? t("You") : message.senderName;
   const profile = senderSelection(thread, message, profileOwnerContext);
   const forwardThread = {...thread, topicId: message.topicId};
@@ -129,9 +134,9 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
       </AttachmentSummary>}
       <PollSummary thread={thread} message={message} disabled={disabled} select={selectPoll} />
       {message.text && <div className="thread-message-body" dir="auto">
-        <RichText text={message.text} entities={message.entities} />
+        <MessagePreview><RichText text={message.text} entities={message.entities} /></MessagePreview>
       </div>}
-      {selectEmoji && messageEmoji(thread, message, profileOwnerContext).map(item =>
+      {!streamerMode && selectEmoji && messageEmoji(thread, message, profileOwnerContext).map(item =>
         <button key={item.source.emojiId} type="button" className="thread-attachment-action" disabled={disabled || viewerBusy}
           onClick={() => selectEmoji(item)}>{t("Preview custom emoji {emoji}", {emoji:item.label})}</button>)}
       <ReactionSummary client={client} thread={thread} message={message} plugin={plugin} disabled={disabled} select={selectReactions} />
@@ -145,14 +150,17 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
     </div>}
     <footer className="thread-message-meta">
       {message.isPinned && !message.deleted && <span>{t("Pinned")}</span>}
-      {message.edited && !message.deleted && <span>{t("edited")}</span>}
+      {message.edited && !message.deleted && (profile && selectEditHistory
+        ? <button type="button" className="thread-edit-history" aria-label={t("Edit history")}
+          onClick={() => selectEditHistory(profile)}>{t("edited")}</button>
+        : <span>{t("edited")}</span>)}
       {date ? <time dateTime={date.iso}>{date.time}</time> : <span>{t("Unknown time")}</span>}
       {message.direction === "out" && message.delivery && <span>{deliveryLabel(message.delivery, renderNotice)}</span>}
     </footer>
     <MessageActionButtons client={client} plugin={plugin} message={message} disabled={disabled} select={select} forward={forward}
       profile={profile && selectProfile ? () => selectProfile(profile) : undefined} reply={reply ? () => {
       const current = draft.snapshot();
-      if (!current.pending && !current.uncertain) draft.update({ reply, error: null });
+      if (!current.pending && !current.uncertain && current.storage !== "loading") draft.update({ reply, error: null });
     } : undefined} />
     {profile&&selectReplies&&<div className="thread-message-actions"><button type="button" disabled={disabled} onClick={()=>selectReplies(profile)}>{t("Check replies")}</button></div>}
     {(readers||translation||transcription)&&<div className="thread-message-actions">
@@ -165,8 +173,8 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
 
 type ScrollTarget = { bottom: true } | { key: string; inset: number };
 
-function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
-  client: CoreClient; chat: ChatSummary; plugin?: PluginSummary | null; account?: AccountSummary | null; mediaAccess?: MediaAccess;
+function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPage }: {
+  client: CoreClient; chat: ChatSummary; plugin?: PluginSummary | null; account?: AccountSummary | null; mediaAccess?: MediaAccess; focusedPage?: HistoryPage|null;
 }) {
   const { t, renderNotice, locale } = useLocale();
   const { thread } = chat;
@@ -179,6 +187,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const [profile, setProfile] = useState<ReplySelection | null>(null);
   const [replySource,setReplySource]=useState<ReplySelection|null>(null);
   const [extraSource,setExtraSource]=useState<MessageExtraTarget|null>(null);
+  const [editHistory,setEditHistory]=useState<ReplySelection|null>(null);
   const [requestsOpen,setRequestsOpen]=useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
   const [sharedMediaOpen, setSharedMediaOpen] = useState(false);
@@ -187,6 +196,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   const [searchOpen, setSearchOpen] = useState(false);
   const [cachedFocus, setCachedFocus] = useState(false);
   const focusRow = useRef<string | null>(null);
+  const globalPage = useRef<HistoryPage | null>(null);
+  const skipFirstRead = useRef(false);
   const navigationEpoch = useRef(0);
   const previewNav=useMemo(()=>previewNavigation(client,thread),[client,threadId(thread)]);
   const [,renderPreview]=useState(0);
@@ -241,7 +252,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   }, [page, locale, t]);
 
   const hasOlder = Boolean(page?.moreOlder);
-  const leading = hasOlder ? 1 : 0;
+  const timestampHistory = page?.timestampHistory;
+  const leading = hasOlder || timestampHistory ? 1 : 0;
   const virtual = useVirtualizer({
     count: rows.length + leading, getScrollElement: () => scroller.current,
     estimateSize: index => index < leading ? 44 : 82, overscan: 8,
@@ -276,17 +288,26 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   }
 
   async function readCached(active: () => boolean) {
+    if (skipFirstRead.current) { skipFirstRead.current = false; return; }
     const current = beginNavigation(active);
     const next = await client.history({ thread, window: { kind: "latest" }, limit: latestLimit.current });
     if (current()) { setCachedFocus(false); focusRow.current = null; applyPage(next, distinctItems(next.items)); }
   }
   const reads = useAccountReads(client, thread.accountId, readCached);
   useEffect(() => watchLocalHistory(client, thread, reads.reload), [client, thread, reads.reload]);
+  useLayoutEffect(() => {
+    if (!focusedPage || focusedPage === globalPage.current) return;
+    globalPage.current = focusedPage;
+    skipFirstRead.current = !reads.subscribed;
+    beginNavigation();
+    showCachedMessage(focusedPage);
+  }, [focusedPage, reads.subscribed]);
 
   useEffect(()=>{let active=true,stop:(()=>void)|undefined;
     void client.subscribe(change=>{if(active&&(change.kind==="reset"||change.kind==="historyClear"&&change.accountId===thread.accountId&&change.chatId===thread.chatId)){
       ++navigationEpoch.current;previewNav.invalidate();focusRow.current=null;scrollTarget.current={bottom:true};latestLimit.current=pageSize;
       setPage(null);setCachedFocus(false);setFocusedHistoryKey(null);setAction(null);setForwardSource(null);setProfile(null);setReplySource(null);setExtraSource(null);setPoll(null);setReaction(null);setMedia(null);setViewer(null);setSearchOpen(false);setSharedMediaOpen(false);setPinned(false);setNotice("");reads.reload();
+      setEditHistory(null);
     }}).then(value=>{if(!active)value();else stop=value;},()=>{});
     return()=>{active=false;stop?.();};
   },[client,thread.accountId,thread.chatId,previewNav,reads.reload]);
@@ -542,7 +563,10 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
               }}
               tabIndex={row?.item.kind === "message" && page?.target === row.item.message.messageId ? -1 : undefined} ref={virtual.measureElement}
               style={{ transform: 'translateY(' + cell.start + 'px)' }}>
-              {!row ? <button type="button" className="thread-page-button" onClick={loadOlder} disabled={reads.busy}>{t("Load earlier messages")}</button>
+              {!row ? <>{hasOlder && <button type="button" className="thread-page-button" onClick={loadOlder} disabled={reads.busy}>{t("Load earlier messages")}</button>}
+                {timestampHistory && <p className="thread-history-note" role="status">{t(timestampHistory === "noProgress"
+                  ? "MAX returned no earlier messages. The history may be incomplete."
+                  : "MAX loads history by time and may miss messages at page boundaries.")}</p>}</>
                 : row.item.kind === "gap" ? <button type="button" className="thread-page-button" disabled={reads.busy}
                   onClick={() => { if (row.item.kind === "gap") fillGap(row.item.gapId); }}>{t("Load missing messages")}</button>
                 : <>{row.day && <div className="thread-day">{row.day}</div>}
@@ -556,6 +580,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
                     selectTranscription={canTranscribe?setExtraSource:undefined}
                     selectBotButton={canPressBotButton?setExtraSource:undefined}
                     selectForward={canForward?setForwardSource:undefined}
+                    selectEditHistory={client.listMessageEditHistory?setEditHistory:undefined}
                     ownerContext={chat.canPost === false ? null : page?.ownerContext ?? null}
                     disabled={reads.busy || !reads.subscribed || actionBusy || reloadRequired} select={setAction} selectPoll={setPoll} selectMedia={setMedia} selectReactions={setReaction} /></>}
             </div>;
@@ -575,6 +600,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
       title={chat.title} context={`${account?.label||t("Selected account")} · ${plugin?.name||t("Messenger")}`} close={()=>setReplySource(null)}/>}
     {extraSource&&<MessageExtrasPanel client={client} target={extraSource} available={extraCurrent&&reads.subscribed&&(extraSource.kind==="readers"?canReadReaders:extraSource.kind==="translation"?canTranslate:extraSource.kind==="transcription"?canTranscribe:canPressBotButton)}
       title={chat.title} context={`${account?.label||t("Selected account")} · ${plugin?.name||t("Messenger")}`} close={()=>setExtraSource(null)}/>}
+    {editHistory && <EditHistoryPanel client={client} thread={thread} selection={editHistory} close={()=>setEditHistory(null)}/>}
     {requestsOpen&&<GroupJoinRequestsPanel key={threadId(thread)} client={client} row={{...chat,thread:{...thread,topicId:null}}} account={account} plugin={plugin} close={()=>setRequestsOpen(false)}/>}
     {membersOpen && <MembersPanel client={client} row={{...chat,thread:{...thread,topicId:null}}} thread={{ ...thread, topicId: null }} account={account} plugin={plugin} title={chat.title}
       available={canReadMembers} close={() => setMembersOpen(false)} />}
@@ -601,8 +627,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess }: {
   </section>;
 }
 
-export function ThreadPane({ client, chat, plugin, account, mediaAccess }: ThreadPaneProps) {
+export function ThreadPane({ client, chat, plugin, account, mediaAccess, focusedPage }: ThreadPaneProps) {
   const { t } = useLocale();
   if (!chat) return <section className="thread-pane thread-empty" aria-label={t("Conversation")}>{t("Select a conversation")}</section>;
-  return <SelectedThread key={threadId(chat.thread)} client={client} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} />;
+  return <SelectedThread key={threadId(chat.thread)} client={client} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} focusedPage={focusedPage} />;
 }

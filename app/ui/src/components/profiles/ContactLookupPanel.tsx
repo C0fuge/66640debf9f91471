@@ -3,6 +3,7 @@ import { useEffect,useId,useLayoutEffect,useMemo,useRef,useState } from "react";
 import type { AccountSummary,CoreClient,LookupContact,PluginSummary } from "../../core";
 import { useLocale } from "../../i18n";
 import { ContactActions } from "./ContactActions";
+import { PersonCategoryEditor } from "../relationships/PersonCategoryEditor";
 import { contactLookup,watchLookup } from "./contactLookup";
 import { profileAvailable } from "./ProfileCard";
 import { userWork } from "./userControls";
@@ -55,6 +56,8 @@ export function ContactLookupPanel({client,account,plugin,available,close}: {
       {state.notice&&!watching?.failed&&<p role="status">{renderNotice(state.notice)}</p>}
       {state.value&&<section className="lookup-result" aria-label={t("Lookup result")}>
         {state.value.contact&&<><ContactFacts contact={state.value.contact}/>
+          {!state.stale && <PersonCategoryEditor client={client}
+            target={{ accountId: state.value.accountId, userId: state.value.contact.userId }}/>}
           <ProfilePhotoSection ref={photo} client={client} accountId={state.value.accountId} userId={state.value.contact.userId} accountLabel={account.label||t("Selected account")} userLabel={state.value.contact.displayName||t("Name unavailable")} context={state.value.photoContext}
             fresh={!state.stale&&!!watching?.watching&&available&&lookupAvailable(account,plugin,mode)&&plugin?.capabilities?.["profile.photos"]===true}
             current={controller?.current()??(()=>false)}/>{plugin.capabilities?.["contacts.edit"]===true&&<ContactActions client={client} accountId={account.accountId} user={state.value.contact}

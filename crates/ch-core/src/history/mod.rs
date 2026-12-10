@@ -59,6 +59,7 @@ mod api;
 mod store;
 mod owner;
 mod cached;
+mod timestamp_pages;
 #[cfg(test)]
 mod tests;
 
@@ -199,8 +200,21 @@ pub struct Page {
     /// The message to scroll to. `jump_to_date` chooses the first at/after the date,
     /// else the newest before it; `open_cached_message_owned` always names its exact target.
     pub target: Option<Id>,
+    /// The observed status of a timestamp-only timeline. No value implies
+    /// ordinary cursor-based pagination.
+    pub timestamp_history: Option<TimestampHistory>,
     owner: Option<AccountStorageObservation>,
     generation: Option<ch_db::HistoryGeneration>,
+}
+
+/// MAX pages by time. Equal-time rows can straddle the native page limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TimestampHistory {
+    /// The server can return a page, with no completeness guarantee.
+    Partial,
+    /// The last bounded response did not extend this window.
+    NoProgress,
 }
 
 impl Page {
@@ -336,6 +350,7 @@ struct Ctx {
     generation: Option<ch_db::HistoryGeneration>,
     plugin_id: String,
     caps: Option<Arc<Capabilities>>,
+    timestamp_run: Option<CancellationToken>,
     // Actual blocking DB work retains serialization if its async caller disappears.
     serial: Option<Arc<OwnedMutexGuard<()>>>,
 }
@@ -446,6 +461,10 @@ impl History {
     pub async fn open(&self, ck: &ChatKey, limit: u32) -> Result<Page> {
         let limit = self.limit(limit);
         let ctx = self.ctx(ck).await?;
+        if ctx.timestamp_only() {
+            let window = self.timestamp_window(&ctx, None, limit).await?;
+            return self.page(&ctx, window.page);
+        }
         let key = ck.clone();
         let page = self.read(&ctx, move |this, conn| Ok(this.older_window(conn, &key, None, limit)?.page)).await?;
         self.page(&ctx, page)
@@ -459,6 +478,9 @@ impl History {
         self.dedup(&ctx, ck, Op::Refresh(limit), || async {
             let ctx = self.serial(&ctx, ck).await?;
             self.refresh_inner(&ctx, ck).await?;
+            if ctx.timestamp_only() {
+                return Ok(self.timestamp_window(&ctx, None, limit).await?.page);
+            }
             let key = ck.clone();
             self.read(&ctx, move |this, conn| Ok(this.older_window(conn, &key, None, limit)?.page)).await
         })
@@ -482,6 +504,9 @@ impl History {
                 Some(id) => Some(self.key_of(&ctx, ck, id).await?),
                 None => None,
             };
+            if ctx.timestamp_only() {
+                return self.timestamp_older(&ctx, before, limit).await;
+            }
             let (mut fetched, mut filled) = (0, 0);
             loop {
                 let key = ck.clone();
@@ -513,6 +538,9 @@ impl History {
         self.dedup(&ctx, ck, op, || async {
             let ctx = self.serial(&ctx, ck).await?;
             let after = self.key_of(&ctx, ck, after_message_id).await?;
+            if ctx.timestamp_only() {
+                return self.timestamp_newer(&ctx, after, limit).await;
+            }
             let mut filled = 0;
             loop {
                 let key = ck.clone();
@@ -540,6 +568,10 @@ impl History {
         self.dedup(&ctx, ck, Op::Jump(at, limit), || async {
             let ctx = self.serial(&ctx, ck).await?;
             let mut around_done = false;
+            if ctx.timestamp_only() {
+                let key = ck.clone();
+                return self.read(&ctx, move |this, conn| this.around_window(conn, &key, at, limit)).await;
+            }
             for _ in 0..self.0.cfg.max_fetch_pages.max(1) {
                 let key = ck.clone();
                 let Some(hole) = self.read(&ctx, move |this, conn| this.locate_hole(conn, &key, at)).await? else {
@@ -568,6 +600,9 @@ impl History {
     pub async fn fill_gap(&self, ck: &ChatKey, gap_id: i64) -> Result<GapFill> {
         let captured = self.ctx(ck).await?;
         let ctx = self.serial(&captured, ck).await?;
+        if ctx.timestamp_only() {
+            return Ok(GapFill { closed: false, pages: 0 });
+        }
         let mut pages = 0;
         while pages < self.0.cfg.on_demand_fill_pages.max(1) {
             let key = ck.clone();
@@ -774,6 +809,7 @@ impl History {
                 more_older: has_more || blocking.is_some() || !reached_start,
                 more_newer: before.is_some(),
                 target: None,
+                timestamp_history: None,
                 owner: None,
                 generation: Some(ch_db::history_generation(conn,conv)?),
             },
@@ -819,6 +855,7 @@ impl History {
                 more_older: true,
                 more_newer: has_more || blocking.is_some(),
                 target: None,
+                timestamp_history: None,
                 owner: None,
                 generation: Some(ch_db::history_generation(conn,conv)?),
             },
@@ -852,6 +889,7 @@ impl History {
             more_older: lower.page.more_older,
             more_newer: upper.page.more_newer,
             target,
+            timestamp_history: None,
             owner: None,
             generation,
         })
@@ -1388,6 +1426,7 @@ impl History {
                 topic_id: (!topic.is_empty()).then_some(topic),
             };
             let Ok(mut ctx) = self.ctx(&ck).await else { continue };
+            if ctx.timestamp_only() { continue; }
             if ctx.caps.is_none() || ctx.generation.as_ref()!=Some(&generation) { continue; }
             let error_key = (ctx.owner.clone(), ctx.generation.clone(), gap_id);
             if let Some(&(_, until)) = lock(&self.0.gap_errors).get(&error_key)

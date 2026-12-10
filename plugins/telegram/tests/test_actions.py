@@ -42,9 +42,22 @@ def test_activity_requests_preserve_scope_and_clear_drafts():
         req = value.await_args.args[0]
         assert req.top_msg_id == 4 and isinstance(req.action, tl.SendMessageCancelAction)
         value = client()
+        value.return_value = True
         await activity.save_draft(value, dto.DraftsSaveParams(account_id="a", chat_id="17", draft=dto.Draft(text="", reply_to="4")))
         req = value.await_args.args[0]
         assert req.message == "" and req.reply_to is None
+        value = client(tl.InputPeerChannel(8, 0))
+        value.return_value = True
+        await activity.save_draft(value, dto.DraftsSaveParams(account_id="a", chat_id=p.chat_id, topic_id="4",
+                                                             draft=dto.Draft(text="", reply_to="18")))
+        req = value.await_args.args[0]
+        assert req.message == "" and (req.reply_to.reply_to_msg_id, req.reply_to.top_msg_id) == (4, 4)
+        value.return_value = False
+        with pytest.raises(rpc.Unavailable):
+            await activity.save_draft(value, dto.DraftsSaveParams(account_id="a", chat_id=p.chat_id, topic_id="4",
+                                                                 draft=dto.Draft(text="Hello", reply_to="18")))
+        req = value.await_args.args[0]
+        assert req.message == "Hello" and (req.reply_to.reply_to_msg_id, req.reply_to.top_msg_id) == (18, 4)
     asyncio.run(exercise())
 
 

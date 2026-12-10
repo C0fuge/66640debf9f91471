@@ -1,3 +1,4 @@
+import { MessagePreview } from "../../preferences/MessagePreview";
 import { useLocale } from "../../i18n";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { AccountSummary, CoreClient, MediaAccess, MediaJob, MediaJobPage, Message, PluginSummary, ThreadKey } from "../../core";
@@ -175,7 +176,7 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
       onChange={event => { const scope = scopes.find(scope => threadId(scope) === event.target.value); if (scope) chooseScope(scope); }}>
       {scopes.map(scope => <option key={threadId(scope)} value={threadId(scope)}>{scope.topicId === null ? t("Main chat") : t("Topic {id}", { id: scope.topicId })}</option>)}
     </select></label>}
-    {message?.text && !changed && <p className="media-job-caption" dir="auto">{message.text}</p>}
+    {message?.text && !changed && <p className="media-job-caption" dir="auto"><MessagePreview>{message.text}</MessagePreview></p>}
     {changed && <p role="status">{t("The attachment changed. Close and reopen its actions before starting an operation.")}</p>}
     {message && <div className="media-job-starts">
       <button type="button" disabled={startsBlocked || !permissions.download} onClick={() => start("download")}>{t("Download attachment")}</button>

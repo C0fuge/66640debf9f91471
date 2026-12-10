@@ -9,6 +9,9 @@ use crate::{
     migrations, now_millis,
 };
 
+#[path = "legacy_import_metadata.rs"]
+mod metadata;
+
 /// Row counts from the consistent legacy database snapshot read by the importer.
 #[derive(Debug, Default, serde::Serialize)]
 pub struct ImportReport {
@@ -47,28 +50,7 @@ pub fn create(source: &Path, output: &Path) -> Result<ImportReport, BackupError>
         migrations::run(destination, migrations::LATEST)?;
         let write = destination.transaction()?;
         let mut report = ImportReport::default();
-        for (platform, name) in [("telegram", "Telegram"), ("max", "MAX")] {
-            let present = read.query_row(
-                "SELECT EXISTS(SELECT 1 FROM platform_handle WHERE platform = ?1)
-                      OR EXISTS(SELECT 1 FROM conversation WHERE platform = ?1)",
-                [platform],
-                |row| row.get::<_, bool>(0),
-            )?;
-            if present {
-                let now = now_millis();
-                write.execute(
-                    "INSERT INTO plugin (plugin_id, name, enabled, installed, first_seen_at, last_seen_at)
-                     VALUES (?1, ?2, 0, 0, ?3, ?3)",
-                    rusqlite::params![platform, name, now],
-                )?;
-                write.execute(
-                    "INSERT INTO account (account_id, plugin_id, label, enabled, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, 0, ?4, ?4)",
-                    rusqlite::params![format!("legacy-archive-{platform}"), platform, format!("{name} archive"), now],
-                )?;
-                report.archive_accounts += 1;
-            }
-        }
+        import_accounts(&read, &write, &mut report)?;
         for mapping in MAPPINGS {
             if mapping.optional && !real_table(&read, mapping.table)? {
                 continue;
@@ -78,15 +60,73 @@ pub fn create(source: &Path, output: &Path) -> Result<ImportReport, BackupError>
             report.imported.insert(mapping.table, imported);
             report.skipped.insert(mapping.table, total - imported);
         }
-        for table in ["folder", "conversation_folder", "presence_log"] {
-            if real_table(&read, table)? {
-                report.skipped.insert(table, row_count(&read, table)?);
-            }
-        }
+        metadata::import(&read, &write, &mut report)?;
         write.commit()?;
         read.commit()?;
         Ok(report)
     })
+}
+
+fn account_slot(id: &str) -> Option<(&'static str, &'static str, u64)> {
+    let (plugin, name, suffix) = if let Some(suffix) = id.strip_prefix("telegram") {
+        ("telegram", "Telegram", suffix)
+    } else {
+        ("max", "MAX", id.strip_prefix("max")?)
+    };
+    if suffix.is_empty() {
+        return Some((plugin, name, 1));
+    }
+    let slot = suffix.parse::<u64>().ok()?;
+    (slot > 1 && slot.to_string() == suffix).then_some((plugin, name, slot))
+}
+
+fn import_accounts(
+    read: &Connection,
+    write: &Connection,
+    report: &mut ImportReport,
+) -> Result<(), BackupError> {
+    // The transaction's source file is opened read-only. Track verified slot
+    // names in a private SQLite temp table shared by all scope predicates.
+    read.execute_batch("CREATE TEMP TABLE legacy_account_map(platform TEXT PRIMARY KEY)")?;
+    let mut ids = std::collections::BTreeSet::new();
+    for table in ["platform_handle", "conversation", "folder", "presence_log"] {
+        if !has_columns(read, table, &["platform"])? {
+            continue;
+        }
+        let mut stmt = read.prepare(&format!("SELECT DISTINCT platform FROM main.{table}"))?;
+        for id in stmt.query_map([], |row| row.get::<_, Option<String>>(0))? {
+            if let Some(id) = id? {
+                ids.insert(id);
+            }
+        }
+    }
+    let now = now_millis();
+    for id in ids {
+        let Some((plugin, name, slot)) = account_slot(&id) else {
+            continue;
+        };
+        let label = if slot == 1 {
+            format!("{name} archive")
+        } else {
+            format!("{name} {slot} archive")
+        };
+        write.execute(
+            "INSERT INTO plugin (plugin_id, name, enabled, installed, first_seen_at, last_seen_at)
+             VALUES (?1, ?2, 0, 0, ?3, ?3) ON CONFLICT(plugin_id) DO NOTHING",
+            rusqlite::params![plugin, name, now],
+        )?;
+        write.execute(
+            "INSERT INTO account (account_id, plugin_id, label, enabled, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 0, ?4, ?4)",
+            rusqlite::params![format!("legacy-archive-{id}"), plugin, label, now],
+        )?;
+        read.execute(
+            "INSERT INTO temp.legacy_account_map(platform) VALUES (?1)",
+            [&id],
+        )?;
+        report.archive_accounts += 1;
+    }
+    Ok(())
 }
 
 fn real_table(connection: &Connection, name: &str) -> rusqlite::Result<bool> {
@@ -95,6 +135,21 @@ fn real_table(connection: &Connection, name: &str) -> rusqlite::Result<bool> {
         [name],
         |row| row.get(0),
     )
+}
+
+fn has_columns(connection: &Connection, table: &str, required: &[&str]) -> rusqlite::Result<bool> {
+    if !real_table(connection, table)? {
+        return Ok(false);
+    }
+    let mut query = connection.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1, 'main') WHERE name=?2)",
+    )?;
+    for column in required {
+        if !query.query_row([table, column], |row| row.get::<_, bool>(0))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn row_count(connection: &Connection, table: &str) -> rusqlite::Result<u64> {
@@ -138,7 +193,7 @@ struct Mapping {
 // scope predicate is reused wherever child rows depend on an imported parent.
 macro_rules! chat_scope {
     () => {
-        "c.platform IN ('telegram','max') AND c.kind IN ('dm','group','channel')
+        "c.platform IN (SELECT platform FROM temp.legacy_account_map) AND c.kind IN ('dm','group','channel')
             AND length(CAST(c.platform_chat_id AS BLOB)) BETWEEN 1 AND 256"
     };
 }
@@ -175,7 +230,7 @@ const MAPPINGS: &[Mapping] = &[
                 username, phone, is_bot, is_contact,
                 CAST(round(unixepoch(first_seen,'subsec') * 1000) AS INTEGER),
                 CAST(round(unixepoch(last_seen,'subsec') * 1000) AS INTEGER)
-               FROM platform_handle WHERE platform IN ('telegram','max')
+               FROM platform_handle WHERE platform IN (SELECT platform FROM temp.legacy_account_map)
                  AND length(CAST(platform_user_id AS BLOB)) BETWEEN 1 AND 256",
         write: "INSERT INTO platform_handle (id, account_id, user_id, person_id, display_name, username,
                     phone, is_bot, is_contact, first_seen_at, last_seen_at)

@@ -11,12 +11,14 @@ mod polls;
 mod reactions;
 mod chat_flags;
 mod text_admission;
+mod composer_drafts;
 mod replies;
 mod pinned;
 mod preferences;
 mod ghost_mode;
 #[cfg(target_os="linux")]
 mod notifications;
+mod relationship;
 #[cfg(target_os="linux")]
 pub use notifications::{DesktopNotification, NotificationEvents, NotificationSuppression, NotificationThread};
 pub use preferences::NativeDialogLocale;
@@ -116,8 +118,10 @@ pub struct App {
     reactions: Arc<reactions::Service>,
     chat_flags: Arc<chat_flags::Service>,
     text_admissions: Arc<text_admission::Service>,
+    draft_sync: Arc<tokio::sync::Mutex<()>>,
     pinned:Arc<pinned::Service>,
     preferences:Arc<preferences::Service>,
+    relationship_keys:relationship::TargetKeys,
     ghost_transition: tokio::sync::Mutex<()>,
     #[cfg(target_os="linux")]
     notification_suppression:NotificationSuppression,
@@ -302,8 +306,10 @@ impl App {
         let app = Self {
             core,
             text_admissions,
+            draft_sync: Arc::new(tokio::sync::Mutex::new(())),
             pinned,
             preferences,
+            relationship_keys:relationship::TargetKeys::default(),
             ghost_transition: tokio::sync::Mutex::new(()),
             #[cfg(target_os="linux")]
             notification_suppression,

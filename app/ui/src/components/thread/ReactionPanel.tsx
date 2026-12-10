@@ -1,3 +1,4 @@
+import { MessagePreview } from "../../preferences/MessagePreview";
 import {PaidReactionControls} from "./PaidReactionControls";
 import {ReactionEffect,type EffectTarget} from "./ReactionEffect";
 import { useLocale } from "../../i18n";
@@ -110,7 +111,7 @@ export function ReactionPanel({ selection, client, plugin, account, unavailable,
   return <dialog ref={dialog} className="message-action-dialog reaction-panel" aria-labelledby={heading}
     onCancel={event => { event.preventDefault(); close(); }}>
     <h2 id={heading}>{t("Ordinary reactions")}</h2>
-    {!unavailable && selection.message.text && <p className="reaction-caption" dir="auto">{selection.message.text}</p>}
+    {!unavailable && selection.message.text && <p className="reaction-caption" dir="auto"><MessagePreview>{selection.message.text}</MessagePreview></p>}
     {unavailable && <p>{t("This message is no longer available for reaction operations.")}</p>}
     <p>{session.reported ? t("Reported ordinary reactions") : t("Cached or previous view · refresh required")}</p>
     {snapshot === null ? <p>{t("Reaction state is unknown. Missing state is not a known-empty selection.")}</p>

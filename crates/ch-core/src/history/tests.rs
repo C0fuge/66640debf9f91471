@@ -202,21 +202,232 @@ impl std::ops::Deref for Fixture {
 }
 
 async fn shared_ingest() -> Fixture {
+    shared_ingest_for("fake").await
+}
+
+async fn shared_ingest_for(plugin_id: &str) -> Fixture {
     let temp = tempfile::tempdir().unwrap();
-    let plugin = temp.path().join("plugins/fake");
+    let plugin = temp.path().join("plugins").join(plugin_id);
     std::fs::create_dir_all(&plugin).unwrap();
     std::fs::write(plugin.join("plugin.json"), json!({
-        "id":"fake","name":"Synthetic history","version":"0.0.1","api_version":"1.2.0",
+        "id":plugin_id,"name":"Synthetic history","version":"0.0.1","api_version":"1.2.0",
         "entry":["python3","-B","-c","pass"],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]
     }).to_string()).unwrap();
     let mut config = CoreConfig::new(temp.path(), Arc::new(MemorySecretStore::new()));
     config.autostart = false;
     let core = Core::open(config).await.unwrap();
-    core.accounts().add(NewAccount::new("fake").id("acc").no_start()).await.unwrap();
+    core.accounts().add(NewAccount::new(plugin_id).id("acc").no_start()).await.unwrap();
     #[cfg(target_os="linux")]
     core.drain_initial_references_for_test().await;
     let ingest = core.ingest().shared_ingest();
     Fixture { core, ingest, _temp:temp }
+}
+
+struct TimestampPlatform {
+    caps: Arc<Capabilities>,
+    connected: CancellationToken,
+    sample: Mutex<VecDeque<Vec<Message>>>,
+    cutoffs: Mutex<Vec<Timestamp>>,
+    hold: bool,
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+impl TimestampPlatform {
+    fn new(sample: Vec<Vec<Message>>, hold: bool) -> Arc<Self> {
+        let mut caps = Capabilities::new();
+        caps.enable("history.sample_before");
+        Arc::new(Self {
+            caps: Arc::new(caps),
+            connected: CancellationToken::new(),
+            sample: Mutex::new(sample.into()),
+            cutoffs: Mutex::default(),
+            hold,
+            entered: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+        })
+    }
+
+    fn cutoffs(&self) -> Vec<i64> {
+        self.cutoffs.lock().unwrap().iter().map(|t| t.unix_millis()).collect()
+    }
+}
+
+#[async_trait]
+impl PluginApi for TimestampPlatform {
+    fn capabilities(&self, plugin: &str) -> Option<Arc<Capabilities>> {
+        assert_eq!(plugin, "max");
+        Some(self.caps.clone())
+    }
+
+    fn connected_interval(&self, plugin: &str, account: &str) -> Option<CancellationToken> {
+        assert_eq!((plugin, account), ("max", "acc"));
+        Some(self.connected.child_token())
+    }
+
+    async fn call(&self, plugin: &str, method: &str, params: Value) -> Result<Value, HostError> {
+        assert_eq!(plugin, "max");
+        assert_eq!(params["account_id"], "acc");
+        assert_eq!(params["chat_id"], "c1");
+        assert!(params.get("cursor").is_none());
+        match method {
+            "messages.fetch_recent" => Ok(json!({
+                "messages": [numeric_message(22), numeric_message(21), numeric_message(20)],
+                "next_cursor": "max-recent-v1:fixture"
+            })),
+            "history.sample_before" => {
+                assert_eq!(params["limit"], 3);
+                let before: Timestamp = serde_json::from_value(params["before_at"].clone()).unwrap();
+                self.cutoffs.lock().unwrap().push(before);
+                if self.hold {
+                    self.entered.notify_one();
+                    self.release.notified().await;
+                }
+                let rows = self.sample.lock().unwrap().pop_front().expect("bounded scripted sample");
+                Ok(json!({"messages":rows}))
+            }
+            other => panic!("unexpected timestamp-history method {other}"),
+        }
+    }
+}
+
+fn seed_max(fixture: &Fixture) {
+    let event = Event::from_params("messages.upsert",
+        json!({"account_id":"acc","messages":[numeric_message(10), numeric_message(11)]}))
+        .unwrap().unwrap();
+    fixture.lock().unwrap().apply("max",event).unwrap();
+}
+
+#[tokio::test]
+async fn max_older_scroll_inserts_novel_timestamp_pages_and_keeps_durable_gap_and_cursor() {
+    use super::TimestampHistory;
+    let fixture = shared_ingest_for("max").await;
+    seed_max(&fixture);
+    let mut existing = numeric_message(11);
+    existing.text = Some("untrusted overlapping edit".into());
+    let mut tied = numeric_message(18);
+    tied.sent_at = numeric_message(19).sent_at;
+    let api = TimestampPlatform::new(vec![
+        vec![numeric_message(19), tied],
+        vec![numeric_message(17), numeric_message(16), numeric_message(15)],
+        vec![numeric_message(14), numeric_message(13), numeric_message(12)],
+        vec![existing],
+        vec![numeric_message(9), numeric_message(8), numeric_message(7)],
+        vec![],
+    ], false);
+    let history = History::new(&fixture.core, api.clone(), cfg(3));
+    let ck = chat();
+    let latest = history.refresh(&ck, 3).await.unwrap();
+    assert_eq!(latest.message_ids(), ["20", "21", "22"]);
+    assert_eq!(latest.timestamp_history, Some(TimestampHistory::Partial));
+    let (conv, gaps) = {
+        let ingest = fixture.lock().unwrap();
+        let db = ingest.db().conn();
+        let conv = ch_db::conversation_rowid(db, "acc", "c1").unwrap().unwrap();
+        let gaps = ch_db::list_history_gaps(db, conv, "").unwrap();
+        assert_eq!(gaps.len(), 1);
+        (conv, gaps)
+    };
+
+    // Load into the gap instead of moving the user directly to the old island.
+    let page = history.older(&ck, Some("20"), 3).await.unwrap();
+    assert_eq!(page.message_ids(), ["19", "18"]);
+    assert!(page.more_older);
+    for (before, ids) in [("19", ["15", "16", "17"]), ("15", ["12", "13", "14"])] {
+        let page = history.older(&ck, Some(before), 3).await.unwrap();
+        assert_eq!(page.message_ids(), ids);
+        assert!(page.more_older);
+    }
+    let page = history.older(&ck, Some("12"), 3).await.unwrap();
+    assert_eq!(page.message_ids(), ["11"]);
+    assert_eq!(page.messages().next().unwrap().text.as_deref(), Some("message 11"));
+    let page = history.older(&ck, Some("11"), 3).await.unwrap();
+    assert_eq!(page.message_ids(), ["8", "9", "10"]);
+    assert!(page.more_older);
+    let page = history.older(&ck, Some("7"), 3).await.unwrap();
+    assert!(page.items.is_empty() && !page.more_older);
+    assert_eq!(page.timestamp_history, Some(TimestampHistory::NoProgress));
+    assert_eq!(api.cutoffs(), [at(20), at(19), at(15), at(12), at(10), at(7)]);
+
+    let result = history.fill_gap(&ck, gaps[0].id).await.unwrap();
+    assert!(!result.closed && result.pages == 0);
+    {
+        let ingest = fixture.lock().unwrap();
+        let db = ingest.db().conn();
+        assert_eq!(ch_db::list_history_gaps(db, conv, "").unwrap(), gaps);
+        let state = ch_db::get_history_state(db, conv, "").unwrap().unwrap();
+        assert_eq!(state.older_cursor.as_deref(), Some("max-recent-v1:fixture"));
+        assert!(!state.reached_start);
+    }
+    fixture.core.shutdown().await;
+}
+
+#[tokio::test]
+async fn max_older_empty_gap_sample_reveals_saved_island_without_closing_gap() {
+    use super::TimestampHistory;
+    let fixture = shared_ingest_for("max").await;
+    seed_max(&fixture);
+    let api = TimestampPlatform::new(vec![vec![], vec![]], false);
+    let history = History::new(&fixture.core, api.clone(), cfg(3));
+    let ck = chat();
+    assert_eq!(history.refresh(&ck, 5).await.unwrap().message_ids(), ["20", "21", "22"]);
+    let saved = history.older(&ck, Some("20"), 3).await.unwrap();
+    assert_eq!(saved.message_ids(), ["10", "11"]);
+    assert_eq!(saved.timestamp_history, Some(TimestampHistory::NoProgress));
+    assert!(saved.more_older);
+    let oldest = history.older(&ck, Some("10"), 3).await.unwrap();
+    assert!(oldest.items.is_empty() && !oldest.more_older);
+    assert_eq!(api.cutoffs(), [at(20), at(10)]);
+    {
+        let ingest = fixture.lock().unwrap();
+        let db = ingest.db().conn();
+        let conv = ch_db::conversation_rowid(db, "acc", "c1").unwrap().unwrap();
+        assert_eq!(ch_db::list_history_gaps(db, conv, "").unwrap().len(), 1);
+        assert!(!ch_db::get_history_state(db, conv, "").unwrap().unwrap().reached_start);
+    }
+    fixture.core.shutdown().await;
+}
+
+#[tokio::test]
+async fn max_older_rejects_an_equal_cutoff_or_duplicate_in_the_entire_sample() {
+    let fixture = shared_ingest_for("max").await;
+    seed_max(&fixture);
+    let api = TimestampPlatform::new(vec![
+        vec![numeric_message(10), numeric_message(9)],
+        vec![numeric_message(9), numeric_message(9)],
+    ], false);
+    let history = History::new(&fixture.core, api, cfg(3));
+    for _ in 0..2 {
+        assert!(history.older(&chat(), Some("10"), 3).await.is_err());
+        assert_eq!(history.open(&chat(), 10).await.unwrap().message_ids(), ["10", "11"]);
+    }
+    fixture.core.shutdown().await;
+}
+
+#[tokio::test]
+async fn max_older_discards_a_sample_after_clear_or_connected_interval_revocation() {
+    for clear in [true, false] {
+        let fixture = shared_ingest_for("max").await;
+        seed_max(&fixture);
+        let api = TimestampPlatform::new(vec![vec![numeric_message(9)]], true);
+        let history = History::new(&fixture.core, api.clone(), cfg(3));
+        let caller = {
+            let history = history.clone();
+            tokio::spawn(async move { history.older(&chat(), Some("10"), 3).await })
+        };
+        tokio::time::timeout(Duration::from_secs(3), api.entered.notified()).await.unwrap();
+        if clear {
+            // Deliberately clear below the in-flight response so its rejection
+            // requires the generation fence, not the clear's row suppression.
+            synthetic_clear(&fixture, 8);
+        } else {
+            api.connected.cancel();
+        }
+        api.release.notify_one();
+        assert!(tokio::time::timeout(Duration::from_secs(3), caller).await.unwrap().unwrap().is_err());
+        assert_eq!(history.open(&chat(), 10).await.unwrap().message_ids(), ["10", "11"]);
+        fixture.core.shutdown().await;
+    }
 }
 
 fn live(ing: &SharedIngest, range: std::ops::Range<usize>) {

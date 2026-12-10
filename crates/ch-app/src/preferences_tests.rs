@@ -63,6 +63,26 @@ async fn defaults_are_global_read_only_and_save_is_canonical_atomic_and_evented(
 }
 
 #[tokio::test]
+async fn streamer_mode_can_be_cleared_after_legacy_saves_and_reopen() {
+    let (temp, app) = fixture().await;
+    let mut input = defaults();
+    input["streamerMode"] = Value::Null;
+    assert_eq!(save(&app, "0", input.clone()).await["error"]["code"], "invalid_request");
+    input["streamerMode"] = json!(true);
+    assert_eq!(save(&app, "0", input).await["value"]["preferences"]["streamerMode"], true);
+    assert_eq!(save(&app, "1", chosen()).await["value"]["preferences"]["streamerMode"], true);
+    app.shutdown().await;
+    drop(app);
+
+    let reopened = App::open(config(temp.path()), None).await.unwrap();
+    assert_eq!(get(&reopened).await["value"]["preferences"]["streamerMode"], true);
+    let mut input = defaults();
+    input["streamerMode"] = json!(false);
+    assert_eq!(save(&reopened, "2", input).await["value"]["preferences"]["streamerMode"], false);
+    reopened.shutdown().await;
+}
+
+#[tokio::test]
 async fn strict_wire_bounds_required_nullable_colors_and_unknown_keys_never_write() {
     let (_temp,app)=fixture().await;let mut events=app.subscribe();
     for field in ["theme","accent","incomingBubble","outgoingBubble","locale","notifications"] {

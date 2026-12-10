@@ -821,3 +821,4 @@ try {
   await server.close();
 }
 await import("./app-lock.mjs");
+await import("./relationship-categories.mjs");

@@ -216,6 +216,12 @@ history mutation. Repeated calls and restarts fail in the same way. A cursor fro
 another account/chat produces `INVALID_PARAMS`. No cache grows with requests.
 This is intentionally partial required-method coverage, not pagination support.
 
+The Contact Hub timeline can load older MAX messages over `history.sample_before`.
+It saves validated new rows in the original chat and shows them as the user
+scrolls. A page may miss rows that share its boundary timestamp. An empty
+sample ends the current scrollback without certifying the start of history or
+closing a saved gap.
+
 The saved-message search in a conversation can find and open the newest cached
 matches through a chosen local date. It reads the account and chat cache and
 leaves native history gaps open.

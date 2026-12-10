@@ -138,8 +138,14 @@ const client: CoreClient = {
   history: async ({ thread }) => ({ items: structuredClone(records.get(thread.accountId)!).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false, ownerContext: null }),
   listOutbox: async () => [],
   votePoll: params => pollCall({ method: "votePoll", params }), closePoll: params => pollCall({ method: "closePoll", params }), refreshPoll: params => pollCall({ method: "refreshPoll", params }),
+  createPoll: async params => { calls.push(structuredClone({ method:"createPoll", params })); return null; },
   editText: unused, deleteMessages: unused, pinMessage: unused, unpinMessage: unused, fillGap: unused, enqueueText: unused, cancelOutbox: unused, retryOutbox: unused,
   openCachedMessage: unused, search: unused, addAccount: unused, getSettings: unused, saveSettings: unused, getAuthStep: unused, beginAuth: unused, submitAuth: unused, cancelAuth: unused,
 };
-Object.assign(window, { pollFixture: { calls: () => calls, next(value: typeof mode) { mode = value; }, release() { release?.(); release = undefined; } } });
+Object.assign(window, { pollFixture: { calls: () => calls, next(value: typeof mode) { mode = value; }, release() { release?.(); release = undefined; },
+  enableCreation() {
+    plugin.capabilities = {...plugin.capabilities, "polls.create":{anonymous:true,multiple:true,quiz:true,max_options:4}};
+    listeners.forEach(listener => listener({kind:"inventory"}));
+  },
+} });
 createRoot(document.getElementById("root")!).render(<StrictMode><App client={client} /></StrictMode>);

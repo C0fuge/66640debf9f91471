@@ -12,7 +12,7 @@ from telethon.sessions import SQLiteSession
 
 from stub import NOW, row
 from telegram_plugin.auth import qr_login
-from telegram_plugin.mapping import entities_from_tl, entities_to_tl, message, resolve_chat
+from telegram_plugin.mapping import conversation, entities_from_tl, entities_to_tl, message, resolve_chat
 from telegram_plugin.send import random_id, send
 from telegram_plugin.session import disconnect, make_client, options, session_path
 from telegram_plugin.sync import bind_updates, raw_update
@@ -71,6 +71,23 @@ def test_threads_entities_and_sparse_updates():
     assert entities_from_tl([tl.MessageEntityMentionName(0, 2, 17)])[0].user_id == "17"
     with pytest.raises(rpc.InvalidParams):
         entities_to_tl("🌷", [dto.Entity(type="bold", offset=0, length=1)])
+
+
+def test_undated_dialog_absence_is_not_an_explicit_live_draft_clear():
+    async def exercise():
+        empty = tl.DraftMessageEmpty()
+        raw = SimpleNamespace(draft=empty, read_inbox_max_id=0, read_outbox_max_id=0, unread_mark=False)
+        dialog = SimpleNamespace(id=17, entity=tl.User(17), dialog=raw, is_user=True, is_group=False, title="fixture",
+                                 pinned=False, unread_count=0, unread_mentions_count=0, unread_reactions_count=0, date=NOW)
+        assert "draft" not in to_wire(conversation(dialog))
+        raw.draft = tl.DraftMessageEmpty(NOW)
+        assert conversation(dialog).draft.updated_at == NOW
+        account = AsyncMock()
+        account.data = {}
+        await raw_update(account, tl.UpdateDraftMessage(tl.PeerUser(17), empty))
+        assert to_wire(account.draft_changed.await_args.args[1]) == {"text": ""}
+
+    asyncio.run(exercise())
 
 
 def test_live_updates_and_partial_payloads():

@@ -111,6 +111,7 @@ fn inline_buttons(message:&MessageRow)->Vec<Value> {
 
 pub(crate) fn history(page: Page) -> Value {
     let history_generation=page.history_generation().map(generation);
+    let timestamp_history=page.timestamp_history;
     let items=page.items.into_iter().map(|i|match i{
         Item::Gap(g)=>json!({"kind":"gap","gapId":g.gap_id.to_string()}),
         Item::Message(m)=>{
@@ -142,7 +143,9 @@ pub(crate) fn history(page: Page) -> Value {
             item
         }
     }).collect::<Vec<_>>();
-    json!({"historyGeneration":history_generation,"items":items,"moreOlder":page.more_older,"moreNewer":page.more_newer,"target":page.target})
+    let mut result=json!({"historyGeneration":history_generation,"items":items,"moreOlder":page.more_older,"moreNewer":page.more_newer,"target":page.target});
+    if let Some(coverage)=timestamp_history { result["timestampHistory"]=json!(coverage); }
+    result
 }
 
 pub(crate) fn poll(message: &MessageRow) -> Option<Value> {

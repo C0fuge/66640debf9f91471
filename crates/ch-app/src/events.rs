@@ -23,6 +23,7 @@ pub enum Invalidation {
     Reset,
     Inventory,
     Preferences,
+    RelationshipCategories,
     GhostMode,
     PinnedOrderInvalidated {account_id:String},
     FolderRulesInvalidated {account_id:String},
@@ -33,6 +34,7 @@ pub enum Invalidation {
     Account { account_id: String },
     Topics { account_id:String,chat_id:String },
     HistoryClear {account_id:String,chat_id:String},
+    ComposerDraft {account_id:String,chat_id:String,topic_id:Option<String>},
 }
 pub(crate) type Steps = Arc<Mutex<BTreeMap<String, (String, AuthStep)>>>;
 
@@ -53,6 +55,9 @@ fn notify_applied(tx:&broadcast::Sender<Invalidation>,a:&Applied,notify_empty:bo
             Change::FoldersSynced {..}=>{folders=true;},
             Change::TopicsUpserted {chat_id,..}=>{topics.insert(chat_id.clone());},
             Change::TransferProgress(_)=>{if notify_empty {account=true;}},
+            Change::DraftChanged {chat_id,topic_id,..}=>{
+                let _ = tx.send(Invalidation::ComposerDraft {account_id:a.account_id.clone(), chat_id:chat_id.clone(), topic_id:topic_id.clone()});
+            },
             _=>account=true,
         }
     }
@@ -115,6 +120,11 @@ pub(crate) async fn pump(
                     media.applied(&plugin_id,&a);applied(&steps,&plugin_id,&a);
                     notify_applied(&tx,&a,false);
                 }
+                Ok(CoreChange::Local{service:"history_older_sample",..})=>{
+                    // This scroll read returns the saved extension directly.
+                    // Reloading the newest window here would discard the older
+                    // page as soon as the mounted timeline extends beyond 200.
+                },
                 Ok(CoreChange::Local{applied,..})=>{
                     if applied.event=="local.history_clear" {for change in &applied.changes {if let Change::ConversationUpserted {chat_id,..}=change {pinned.invalidate_history(&applied.account_id,chat_id);reactions.invalidate_account(&applied.account_id);}}}
                     notify_applied(&tx,&applied,!matches!(applied.event.as_str(),"local.topics_page"|"local.folders_snapshot"));

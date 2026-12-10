@@ -1,3 +1,4 @@
+import { MessagePreview } from "../../preferences/MessagePreview";
 import { useEffect,useId,useLayoutEffect,useMemo,useRef,useState } from "react";
 import type { CoreClient,ReplyPreview,ReplySelection,ThreadKey } from "../../core";
 import { useLocale } from "../../i18n";
@@ -40,7 +41,7 @@ export function MessageRepliesPanel({client,thread,selection,available,title,con
       {!state.busy&&state.loaded&&!state.stale&&state.items.length===0&&<p>{t("No reply previews were returned in this page.")}</p>}
       <ul className="reply-preview-list" aria-label={t("Reply observations")}>{state.items.map(message=><li key={message.messageId}>
         <p dir="auto">{message.senderName||t(message.direction==="out"?"You":"Message")}</p>
-        {message.text&&<div dir="auto"><RichText key={JSON.stringify([state.generation,threadId(thread),message.messageId,message.text,message.entities])} text={message.text} entities={message.entities}/></div>}
+        {message.text&&<div dir="auto"><MessagePreview><RichText key={JSON.stringify([state.generation,threadId(thread),message.messageId,message.text,message.entities])} text={message.text} entities={message.entities}/></MessagePreview></div>}
         {(message.attachment||message.mediaKind)&&<ReplyAttachment key={JSON.stringify([state.generation,threadId(thread),message.messageId,message.mediaKind,message.attachment])} message={message}/>}
         {!message.text&&!message.mediaKind&&!message.attachment&&<p>{t("No text preview")}</p>}
       </li>)}</ul>

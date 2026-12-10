@@ -1,5 +1,6 @@
-//! Explicit ordinary poll sends on the captured account run and chat/topic.
+//! Explicit poll sends on the captured account run and chat/topic.
 use super::*;
+use crate::polls::PollSettings;
 use ch_core::{host::AccountPhase, sticker_sends::Target as SendTarget};
 use ch_protocol::{
     dto::{Direction, Message},
@@ -12,6 +13,7 @@ pub(super) struct Job {
     thread: Thread,
     question: String,
     options: Vec<String>,
+    settings: PollSettings,
     guard: Arc<tokio::sync::OwnedMutexGuard<()>>,
 }
 
@@ -32,6 +34,11 @@ fn option_limit(caps: &Capabilities) -> Option<usize> {
         },
         _ => None,
     }
+}
+
+fn supports(caps: &Capabilities, field: &str) -> bool {
+    matches!(caps.get("polls.create"), Some(ch_protocol::Flag::Params(value))
+        if value.get(field).and_then(Value::as_bool) == Some(true))
 }
 
 fn current(service: &Service, original: &metadata_actions::Original) -> Result<()> {
@@ -95,17 +102,25 @@ fn confirmed(message: &Message, params: &PollsCreateParams) -> bool {
                 .as_deref()
                 .is_some_and(|id| is_valid_id(id) && id != "0")
                 && !poll.closed
-                && !poll.quiz
-                && !poll.multiple
-                && poll.anonymous
+                && poll.quiz == params.quiz.unwrap_or(false)
+                && poll.multiple == params.multiple.unwrap_or(false)
+                && poll.anonymous == params.anonymous.unwrap_or(true)
                 && poll.close_at.is_none()
                 && poll.question == params.question
+                && poll.solution.as_deref().is_none_or(|solution| {
+                    solution == params.solution.as_deref().unwrap_or_default()
+                })
                 && poll
                     .options
                     .iter()
                     .map(|option| &option.text)
                     .eq(params.options.iter())
                 && poll.options.iter().all(|option| is_valid_id(&option.id))
+                && poll.options.iter().enumerate().all(|(index, option)| {
+                    option.correct.is_none_or(|correct| {
+                        correct == (params.correct_option == Some(index as u64))
+                    })
+                })
                 && poll
                     .options
                     .iter()
@@ -122,6 +137,7 @@ impl Service {
         thread: Thread,
         question: String,
         options: Vec<String>,
+        settings: PollSettings,
         guard: tokio::sync::OwnedMutexGuard<()>,
     ) -> Result<Value> {
         if !is_valid_id(&thread.account_id)
@@ -140,6 +156,13 @@ impl Service {
                 .collect::<BTreeSet<_>>()
                 .len()
                 != options.len()
+            || settings.quiz.as_ref().is_some_and(|quiz| {
+                settings.multiple
+                    || quiz.correct_option >= options.len() as u64
+                    || quiz.solution.as_ref().is_some_and(|solution| {
+                        !text(solution, 200, 800) || solution.matches('\n').count() > 2
+                    })
+            })
         {
             return Err(Failure::Invalid);
         }
@@ -147,6 +170,7 @@ impl Service {
             thread,
             question,
             options,
+            settings,
             guard: Arc::new(guard),
         })))
         .await
@@ -183,6 +207,7 @@ impl Service {
             thread,
             question,
             options,
+            settings,
             guard,
         } = job;
         let owner = self
@@ -204,6 +229,9 @@ impl Service {
             .ok_or(Failure::Unavailable)?;
         if options.len() > option_limit(&caps).ok_or(Failure::Unsupported)?
             || thread.topic_id.is_some() && !caps.has("topics")
+            || settings.multiple && !supports(&caps, "multiple")
+            || !settings.anonymous && !supports(&caps, "anonymous")
+            || settings.quiz.is_some() && !supports(&caps, "quiz")
         {
             return Err(Failure::Unsupported);
         }
@@ -219,7 +247,11 @@ impl Service {
             topic_id: thread.topic_id.clone(),
             question,
             options,
-            anonymous: Some(true),
+            anonymous: Some(settings.anonymous),
+            multiple: settings.multiple.then_some(true),
+            quiz: settings.quiz.as_ref().map(|_| true),
+            correct_option: settings.quiz.as_ref().map(|quiz| quiz.correct_option),
+            solution: settings.quiz.and_then(|quiz| quiz.solution),
             ..Default::default()
         };
         let wire = serde_json::to_value(&params).map_err(|_| Failure::Invalid)?;

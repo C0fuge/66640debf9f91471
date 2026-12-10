@@ -114,12 +114,17 @@ def contact(user):
                        is_premium=user.premium, is_verified=user.verified, is_deleted=user.deleted)
 
 
-def draft(raw):
+def draft(raw, topic_id=None, *, snapshot=False):
     if isinstance(raw, tl.DraftMessageEmpty):
+        if snapshot and raw.date is None:
+            return None  # An undated absence in a list cannot clear a local draft.
         return dto.Draft(text="", updated_at=raw.date)
     if isinstance(raw, tl.DraftMessage):
+        reply_id = sid(getattr(raw.reply_to, "reply_to_msg_id", None))
+        if topic_id is not None and reply_id == topic_id and sid(getattr(raw.reply_to, "top_msg_id", None)) == topic_id:
+            reply_id = None  # The topic header alone is not an explicit reply.
         return dto.Draft(text=raw.message, entities=entities_from_tl(raw.entities),
-                         reply_to=sid(getattr(raw.reply_to, "reply_to_msg_id", None)), updated_at=raw.date)
+                         reply_to=reply_id, updated_at=raw.date)
     return None
 
 
@@ -142,7 +147,7 @@ def conversation(dialog):
                             unread_mentions=dialog.unread_mentions_count, unread_reactions=dialog.unread_reactions_count,
                             last_message_at=dialog.date, is_forum=getattr(entity, "forum", None),
                             read_inbox_max_id=sid(raw.read_inbox_max_id), read_outbox_max_id=sid(raw.read_outbox_max_id),
-                            marked_unread=raw.unread_mark, draft=draft(raw.draft))
+                            marked_unread=raw.unread_mark, draft=draft(raw.draft, snapshot=True))
 
 
 _SERVICE_KINDS = {

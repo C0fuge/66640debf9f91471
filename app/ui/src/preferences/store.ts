@@ -68,7 +68,14 @@ export class PreferencesStore {
     edited:false,needsReview:false,notice:this.state.ready?"":this.state.notice});};
   edit=(change:Partial<AppPreferences>)=>{if(this.state.saving)return;const draft={...this.state.draft,...change};if(validPreferences(draft))this.update({draft:structuredClone(draft),edited:true});};
   defaults=()=>this.edit({...defaultPreferences,
-    ...(this.state.draft.appearance ? {appearance:{...defaultChatAppearance}} : {})});
+    ...(this.state.draft.appearance ? {appearance:{...defaultChatAppearance}} : {}),
+    ...(this.state.draft.streamerMode === undefined ? {} : {streamerMode:false})});
+  toggleStreamer=()=>{
+    const state=this.state;
+    if(state.open||!state.committed||!state.watching||!state.ready||state.reading||state.saving||state.needsReview)return;
+    this.edit({streamerMode:!state.committed.preferences.streamerMode});
+    void this.save();
+  };
   reread=()=>{if(!this.state.watching||this.state.saving)return;this.reviewOnRead=true;this.update({ready:false});this.requestRead();};
   cancel=()=>{if(this.state.saving)return;this.update({open:false,draft:structuredClone(this.state.committed?.preferences??defaultPreferences),baseRevision:this.state.committed?.revision??null,
     edited:false,needsReview:false,notice:""});this.requestRead();};
