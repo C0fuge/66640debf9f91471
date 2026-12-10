@@ -295,7 +295,12 @@ pub(crate) enum Request {
     },
     SampleHistoryBefore { thread: Thread, before_at: ch_protocol::Timestamp },
     OpenCachedMessage {thread:Thread,message_id:String,limit:u32,context:Option<String>},
-    OpenCachedMedia {thread:Thread,selection:crate::replies::Selection,attachment_id:Option<String>},
+    OpenCachedMedia {
+        thread: Thread,
+        selection: crate::replies::Selection,
+        attachment_id: Option<String>,
+        gallery_fingerprint: Option<String>,
+    },
     OpenChatAvatar {thread:Thread},
     CloseCachedMedia {session_id:String},
     FillGap {

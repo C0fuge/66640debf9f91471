@@ -121,6 +121,8 @@ export interface ChatSummary {
   canPost: boolean | null;
   isForum: boolean | null;
   unreadCount: number;
+  unreadMentions?: number;
+  unreadReactions?: number;
   markedUnread: boolean | null;
   lastMessageAt: Millis | null;
   lastMessagePreview: string | null;
@@ -656,7 +658,7 @@ export interface CoreOperations {
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;
   sampleHistoryBefore(params: InThread & { beforeAt: string }): Promise<HistorySample>;
   openCachedMessage(params: InThread & { messageId: string; limit: number; context?: string | null }): Promise<HistoryPage>;
-  openCachedMedia(params:InThread&{selection:ReplySelection;attachmentId?:string}):Promise<CachedMediaDescriptor>;
+  openCachedMedia(params:InThread&{selection:ReplySelection;attachmentId?:string;galleryFingerprint?:string}):Promise<CachedMediaDescriptor>;
   openChatAvatar(params:InThread):Promise<CachedMediaDescriptor|null>;
   closeCachedMedia(params:{sessionId:string}):Promise<null>;
   listChatTopics(params: InThread & { source: TopicSource; limit: number; cursor: string | null }): Promise<TopicPage>;

@@ -35,6 +35,62 @@ async fn genuine_cached_raster_opens_offline_disabled_and_reads_without_host_or_
     assert_eq!(close(&app,&session).await["ok"],true);assert_eq!(bytes(&app,&session,None,false).await.status,404);assert_eq!(close(&app,&session).await["ok"],true);app.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn gallery_fingerprint_checks_actual_spoiler_before_open_without_a_notification() {
+    let (app, params) = fixture().await;
+    let history = app.request(json!({"method":"history","params":{
+        "thread":params["thread"],"window":{"kind":"latest"},"limit":32
+    }})).await;
+    assert_eq!(history["ok"], true, "{history}");
+    let row = &history["value"]["items"][0]["message"];
+    let attachment = &row["attachment"];
+    assert_eq!(row["rowKey"], params["selection"]["rowKey"]);
+    assert_eq!(attachment["hasSpoiler"], false);
+    let mut gallery = params.clone();
+    gallery["galleryFingerprint"] = json!(json!([
+        row["rowKey"], row["messageId"], row["topicId"], row["direction"], row["sentAt"], row["deleted"], row["mediaKind"],
+        [attachment["kind"], attachment["name"], attachment["mime"], attachment["bytes"], attachment["width"],
+            attachment["height"], attachment["durationSeconds"], attachment["hasSpoiler"]]
+    ]).to_string());
+    let admitted = id(&open(&app, &gallery).await);
+    close(&app, &admitted).await;
+
+    // Commit the new spoiler under the same row and account proof without
+    // dispatching an account event or obtaining another History projection.
+    let original_row = row["rowKey"].as_str().unwrap().parse::<i64>().unwrap();
+    app.read(move |db| {
+        let chat = ch_db::conversation_rowid(db.conn(), "owner", "chat")?.unwrap();
+        let mut row = ch_db::get_message(db.conn(), chat, "media-0")?.unwrap();
+        assert_eq!(row.id, original_row);
+        row.media.as_mut().unwrap().has_spoiler = true;
+        ch_db::update_message(db.conn(), &row)?;
+        assert!(ch_db::get_message(db.conn(), chat, "media-0")?.unwrap().media.unwrap().has_spoiler);
+        Ok(())
+    }).await.unwrap();
+    let inspected = Arc::new(AtomicUsize::new(0));
+    let inspections = inspected.clone();
+    app.cached_media.test_checkpoint(Some(Arc::new(move |phase| {
+        if phase == "history_file_open" {
+            inspections.fetch_add(1, Ordering::SeqCst);
+        }
+    })));
+    assert_eq!(open(&app, &gallery).await["error"]["code"], "conflict");
+    assert_eq!(inspected.load(Ordering::SeqCst), 0);
+    assert!(lock(&app.cached_media.state).entries.is_empty());
+
+    let mut malformed = gallery;
+    malformed["galleryFingerprint"] = json!(" ".repeat(32769));
+    assert_eq!(open(&app, &malformed).await["error"]["code"], "invalid_request");
+    assert_eq!(inspected.load(Ordering::SeqCst), 0);
+    // Manual reveal/click still uses the original direct open contract.
+    let direct = id(&open(&app, &params).await);
+    assert_eq!(inspected.load(Ordering::SeqCst), 1);
+    assert_eq!(bytes(&app, &direct, None, false).await.body, PNG);
+    close(&app, &direct).await;
+    clear(&app);
+    app.shutdown().await;
+}
+
 #[tokio::test(flavor="multi_thread",worker_threads=3)]
 async fn third_actual_session_refuses_until_descriptor_closes_and_invalid_ranges_preserve_session() {
     let (app,params)=fixture().await;

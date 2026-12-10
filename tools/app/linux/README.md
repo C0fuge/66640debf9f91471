@@ -7,6 +7,36 @@ and a desktop panel with Status Notifier support. Install `uv` and Python 3.12+
 before preparing the plugin environments. The setup downloads locked plugin
 dependencies and uses the Python interpreter already installed on the machine.
 
+## Install for this user
+
+Extract the verified archive and run this from its extracted directory:
+
+```bash
+./install
+```
+
+Look for **Contact Hub Desktop** in your application menu. To update, run
+`./install` from the newly extracted bundle. It checks the bundled file
+inventory and prepares both plugin environments at their final paths before
+switching the menu launcher. If preparation fails, the previous release
+remains active. Earlier releases stay in the installation until uninstall.
+An interrupted setup keeps its own release directory. A retry can prepare a
+fresh release while the original setup is still running. Once the original
+setup exits, the next install or uninstall removes its unfinished copy.
+Use `--python /absolute/path/to/python3` if setup needs a specific interpreter.
+
+Use `./install --autostart` to start minimized at desktop login.
+`./install --no-autostart` removes the login entry. Updates keep the existing
+choice unless you pass one of those options.
+
+Run `./install --uninstall` from an extracted bundle or use the installed
+copy under `contact-hub-desktop/current/install` in your XDG data directory
+(`~/.local/share` by default). This removes the menu, login entry and installed
+releases. The app stores chats, settings and sessions separately. The older
+Python Contact Hub has its own menu and data.
+
+## Run from the extracted directory
+
 Choose two new directories outside existing Contact Hub data. In this example
 the bundle and its test data live under a fresh directory made by `mktemp`.
 
@@ -35,7 +65,8 @@ python3 tools/app/package_linux.py \
   --output /new/path/contact-hub-linux.tar.gz
 ```
 
-`BUILD.json` in the bundle identifies the source commit and verified CI run.
+`BUILD.json` identifies the source commit and verified CI run and records the
+file sizes, modes and SHA-256 checksums used for installation.
 The bundle contains binaries, plugin sources, dependency locks and the Python
 SDK. Account sessions, messages and user settings stay in the application data
 directory. The desktop uses the system keyring for credentials.

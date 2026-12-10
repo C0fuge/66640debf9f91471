@@ -7,7 +7,7 @@ import type { PrepareCreationNavigation } from "./groups/groupCreate";
 import { GroupCreatePanel } from "./groups/GroupCreatePanel";
 import { useLocale, type Locale } from "../i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Archive, ChevronRight, MessageCircle, MoreHorizontal, Pin, Search, VolumeX, X } from "lucide-react";
+import { Archive, AtSign, ChevronRight, Heart, MessageCircle, MoreHorizontal, Pin, Search, VolumeX, X } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ChatListPaneProps, ChatSummary, CoreChange, PluginSummary, AccountSummary, MediaAccess } from "../core";
 import { useSnapshot } from "./useSnapshot";
@@ -214,6 +214,12 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
           const title = row.title || row.thread.chatId;
           const active = selectedThread?.accountId === accountId && selectedThread.chatId === row.thread.chatId;
           const unread = row.unreadCount > 0 || row.markedUnread;
+          const mentions = row.unreadMentions ?? 0;
+          const reactions = row.unreadReactions ?? 0;
+          const activity = [
+            {icon:AtSign, label:"Unread mentions", count:mentions},
+            {icon:Heart, label:"Unread reactions", count:reactions},
+          ] as const;
           const loadingPreview = stalePreviews===null||stalePreviews.has(row.thread.chatId);
           const preview = loadingPreview ? t("Loading history…") : row.lastMessagePreview
             ? <MessagePreview>{row.lastMessagePreview}</MessagePreview> : row.lastMessageKind || t("No messages");
@@ -229,7 +235,11 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
                   {folderPins.has(row.thread.chatId)&&<Pin size={13} aria-label={t("Pinned in this folder")}/>}
                   {row.muted && <VolumeX size={14} aria-label={t("Muted")} />}
                   {unread && <span aria-label={row.unreadCount ? t("{count} unread", { count: formatNumber(row.unreadCount) }) : t("Unread")} className={`unread ${row.muted ? "is-muted" : ""} ${!row.unreadCount ? "dot" : ""}`}>{row.unreadCount ? (row.unreadCount > 999 ? "999+" : formatNumber(row.unreadCount)) : ""}</span>}
-                  {active && !unread && <ChevronRight size={13} aria-hidden="true" />}
+                  {activity.map(({icon:Icon,label,count})=> count > 0 && <span key={label} className={`unread unread-activity ${row.muted ? "is-muted" : ""}`}
+                    role="img" aria-label={`${t(label)} · ${formatNumber(count)}`}>
+                    <Icon size={11} aria-hidden="true" />{count > 1 && (count > 999 ? "999+" : formatNumber(count))}
+                  </span>)}
+                  {active && !unread && mentions === 0 && reactions === 0 && <ChevronRight size={13} aria-hidden="true" />}
                 </span>
               </span>
             </button>

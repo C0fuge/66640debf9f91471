@@ -16,10 +16,16 @@ export function validTopic(value:unknown,parent:ThreadKey,topicId?:string):value
     &&[value.unreadCount,value.unreadMentions,value.unreadReactions].every(count=>decimal(count,false))
     &&(value.lastMessageAt===null||decimal(value.lastMessageAt,true))&&text(value.lastMessagePreview);
 }
+function safeCount(value: string) {
+  const count = BigInt(value);
+  const ceiling = BigInt(Number.MAX_SAFE_INTEGER);
+  return Number(count > ceiling ? ceiling : count);
+}
+
 export function topicChat(parent:ChatSummary,topic:TopicSummary,checked:boolean):ChatSummary{
   return {...parent,thread:topic.thread,title:topic.title,pinned:topic.pinned,
     canPost:!checked||parent.canPost===false||topic.closed?false:parent.canPost,
-    unreadCount:Number(BigInt(topic.unreadCount)>BigInt(Number.MAX_SAFE_INTEGER)?BigInt(Number.MAX_SAFE_INTEGER):BigInt(topic.unreadCount)),
+    unreadCount:safeCount(topic.unreadCount),unreadMentions:safeCount(topic.unreadMentions),unreadReactions:safeCount(topic.unreadReactions),
     markedUnread:null,lastMessageAt:topic.lastMessageAt,lastMessagePreview:topic.lastMessagePreview,lastMessageKind:null};
 }
 export function topicPages(client:CoreClient,thread:ThreadKey){

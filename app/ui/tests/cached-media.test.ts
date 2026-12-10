@@ -221,8 +221,9 @@ test("gallery navigation reserves the actual lane through close and rejects miss
     let release!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; });
     const calls: string[] = [];
+    const fingerprints: (string | undefined)[] = [];
     const client = core({
-      openCachedMedia: async ({ selection }) => { calls.push(selection.messageId); return descriptor(); },
+      openCachedMedia: async ({ selection, galleryFingerprint }) => { calls.push(selection.messageId); fingerprints.push(galleryFingerprint); return descriptor(); },
       closeCachedMedia: async () => { calls.push("close"); await held; if (!ok) throw Error("close lost"); return null; },
     });
     const initial = target();
@@ -238,6 +239,7 @@ test("gallery navigation reserves the actual lane through close and rejects miss
     release();
     await replacing;
     assert.deepEqual(calls, ok ? ["message", "detach", "close", "next"] : ["message", "detach", "close"]);
+    assert.deepEqual(fingerprints, ok ? [undefined, next.fingerprint] : [undefined]);
     assert.equal(viewer.snapshot().target, ok ? next : initial);
     assert.equal(viewer.snapshot().navigationBlocked, !ok);
     if (!ok) assert.match(viewer.snapshot().notice, /Could not close the previous attachment/);

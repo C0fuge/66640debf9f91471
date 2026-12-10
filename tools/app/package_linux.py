@@ -32,8 +32,10 @@ PYTHON_SOURCES = (
 )
 RELEASE_FILES = {
     "tools/app/linux/README.md": ("README.md", 0o644),
+    "tools/app/linux/install": ("install", 0o755),
     "tools/app/linux/contact-hub": ("bin/contact-hub", 0o755),
     "tools/app/linux/setup-plugins": ("setup-plugins", 0o755),
+    "app/src-tauri/icons/icon.png": ("share/contact-hub.png", 0o644),
 }
 
 
@@ -69,23 +71,37 @@ def release_sources(source, sha):
     return version, entries
 
 
+class HashingReader:
+    def __init__(self, stream):
+        self.stream = stream
+        self.digest = hashlib.sha256()
+
+    def read(self, size):
+        value = self.stream.read(size)
+        self.digest.update(value)
+        return value
+
+
 def add_member(archive, name, size, mode, stream):
     member = tarfile.TarInfo(name)
     member.size = size
     member.mode = mode
-    archive.addfile(member, stream)
+    content = HashingReader(stream)
+    archive.addfile(member, content)
+    return {"size": size, "mode": mode, "sha256": content.digest.hexdigest()}
 
 
 def add_bytes(archive, name, contents, mode=0o644):
-    add_member(archive, name, len(contents), mode, io.BytesIO(contents))
+    return add_member(archive, name, len(contents), mode, io.BytesIO(contents))
 
 
 def copy_binaries(archive, root, rust_zip, expected_sizes):
+    files = {}
     with zipfile.ZipFile(rust_zip) as payload:
-        files = [item for item in payload.infolist() if Path(item.filename).name == BINARY_ARCHIVE]
-        if len(files) != 1 or not 0 < files[0].file_size <= MAX_ARCHIVE:
+        archives = [item for item in payload.infolist() if Path(item.filename).name == BINARY_ARCHIVE]
+        if len(archives) != 1 or not 0 < archives[0].file_size <= MAX_ARCHIVE:
             raise ValueError("Expected one bounded executable archive in the Rust artifact")
-        with payload.open(files[0]) as stream, tarfile.open(fileobj=stream, mode="r:gz") as binary_tar:
+        with payload.open(archives[0]) as stream, tarfile.open(fileobj=stream, mode="r:gz") as binary_tar:
             seen = set()
             for item in binary_tar:
                 if (item.name not in BINARIES or item.name in seen or not item.isfile()
@@ -99,10 +115,12 @@ def copy_binaries(archive, root, rust_zip, expected_sizes):
                             or int.from_bytes(header[18:20], "little") != 62):
                         raise ValueError("Expected a Linux x86-64 ELF executable")
                     executable.seek(0)
-                    add_member(archive, f"{root}/{BINARIES[item.name]}", item.size, 0o755, executable)
+                    name = BINARIES[item.name]
+                    files[name] = add_member(archive, f"{root}/{name}", item.size, 0o755, executable)
                 seen.add(item.name)
             if seen != BINARIES.keys():
                 raise ValueError("Verified artifact does not contain both executables")
+    return files
 
 
 def build(source, report_path, rust_artifact, output):
@@ -130,12 +148,15 @@ def build(source, report_path, rust_artifact, output):
         with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".contact-hub-bundle-") as stage:
             with gzip.GzipFile(filename="", mode="wb", fileobj=stage, mtime=0) as compressed:
                 with tarfile.open(fileobj=compressed, mode="w|") as archive:
-                    copy_binaries(archive, root, artifact, sizes)
+                    files = copy_binaries(archive, root, artifact, sizes)
                     for path, oid in sorted(sources.items()):
                         name, mode = RELEASE_FILES.get(path, (path, 0o644))
-                        add_bytes(archive, f"{root}/{name}", git(source, "cat-file", "blob", oid), mode)
+                        files[name] = add_bytes(archive, f"{root}/{name}", git(source, "cat-file", "blob", oid), mode)
+                    if sum(item["size"] for item in files.values()) > MAX_ARCHIVE:
+                        raise ValueError("Bundle files exceed the installation size limit")
                     metadata = {"version": version, "commit": sha, "ciRun": report["runId"],
-                                "rustArtifactSha256": rust["zipSha256"]}
+                                "rustArtifactSha256": rust["zipSha256"], "installManifest": 1,
+                                "files": files}
                     add_bytes(archive, f"{root}/BUILD.json", (json.dumps(metadata, indent=2) + "\n").encode())
             stage.flush()
             os.fsync(stage.fileno())

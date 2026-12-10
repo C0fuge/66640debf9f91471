@@ -36,6 +36,7 @@
 .row-preview-line { color: var(--muted); font-size: 12px; min-height: 17px; }
 .row-preview-line svg { flex: none; }
 .unread { padding: 1px 6px; min-width: 18px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-size: 11px; text-align: center; font-variant-numeric: tabular-nums; }
+.unread-activity { display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: 17px; flex: none; }
 .unread.is-muted { color: var(--muted); background: var(--selected); }
 .unread.dot { min-width: 0; width: 8px; height: 8px; padding: 0; border: 1px solid currentColor; }
 .chat-list li:has(.chat-menu-button) { display: flex; align-items: center; }

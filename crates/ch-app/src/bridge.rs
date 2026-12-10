@@ -220,9 +220,9 @@ impl App {
             } => self.pinned.search_cache(thread,query,offset,limit,utc_offset_minutes,context).await,
             Request::SearchAll {account_id,query,offset,utc_offset_minutes}=>self.pinned.search_global(account_id,query,offset,utc_offset_minutes).await,
             Request::OpenCachedMessage {thread,message_id,limit,context}=>self.pinned.open_cached(thread,message_id,limit,context).await,
-            Request::OpenCachedMedia {thread,selection,attachment_id}=>{
+            Request::OpenCachedMedia {thread,selection,attachment_id,gallery_fingerprint}=>{
                 let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
-                self.cached_media.open(thread,selection,attachment_id,owner).await
+                self.cached_media.open(thread,selection,attachment_id,gallery_fingerprint,owner).await
             },
             Request::CloseCachedMedia {session_id}=>self.cached_media.close_session(&session_id),
             Request::OpenChatAvatar {thread}=>{

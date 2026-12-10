@@ -43,6 +43,31 @@ def test_optionals_omitted_merge_fields_not_defaulted():
     assert to_wire(T.ReactionKey(emoji="x")) == {"emoji": "x"}
 
 
+def test_album_item_filename_roundtrips_as_an_optional_wire_field():
+    ref = "methods/messages.json#/$defs/messages.send_album.params"
+    first = {"path": "/tmp/first.jpg"}
+    second = {"path": "/tmp/staged-bytes"}
+    old_payload = {"account_id": "a", "chat_id": "c", "items": [first, second]}
+    validate(old_payload, ref)
+    assert to_wire(from_wire(T.MessagesSendAlbumParams, old_payload)) == old_payload
+
+    named = {**old_payload, "items": [first, {**second, "filename": "Original clip.mp4"}]}
+    validate(named, ref)
+    parsed = from_wire(T.MessagesSendAlbumParams, named)
+    assert parsed.items[0].filename is None and parsed.items[1].filename == "Original clip.mp4"
+    assert to_wire(parsed) == named
+
+    nullable = {**old_payload, "items": [first, {**second, "filename": None}]}
+    validate(nullable, ref)
+    assert to_wire(from_wire(T.MessagesSendAlbumParams, nullable)) == old_payload
+
+    invalid = {**old_payload, "items": [first, {**second, "filename": 17}]}
+    with pytest.raises(AssertionError):
+        validate(invalid, ref)
+    with pytest.raises(DecodeError):
+        from_wire(T.MessagesSendAlbumParams, invalid)
+
+
 def test_timestamps():
     t = parse_timestamp("2026-10-19T16:03:27.512999+02:00")
     assert t == datetime(2026, 10, 19, 14, 3, 27, 512000, tzinfo=UTC)

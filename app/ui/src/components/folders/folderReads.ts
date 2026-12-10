@@ -31,6 +31,7 @@ function chat(value:unknown,accountId:string):value is ChatSummary{
     &&(value.title===null||text(value.title,1024*1024))&&id(value.kind)&&typeof value.archived==="boolean"
     &&[value.pinned,value.muted,value.canPost,value.isForum,value.markedUnread].every(nullableBool)
     &&typeof value.unreadCount==="number"&&Number.isSafeInteger(value.unreadCount)&&value.unreadCount>=0
+    &&[value.unreadMentions,value.unreadReactions].every(count=>count===undefined||typeof count==="number"&&Number.isSafeInteger(count)&&count>=0)
     &&(value.lastMessageAt===null||millis(value.lastMessageAt))&&[value.lastMessagePreview,value.lastMessageKind].every(value=>value===null||text(value,1024*1024));
 }
 export function validFolderChats(value:unknown,accountId:string,folderId:string,context:string,query:string):value is FolderChatsView{

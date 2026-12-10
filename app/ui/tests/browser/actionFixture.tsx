@@ -26,6 +26,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
 import { defaultPreferencesView } from "../../src/preferences/model";
+import { cachedMediaFingerprint } from "../../src/components/thread/cachedMedia";
 import { stickerSends } from "../../src/components/composer/stickerSends";
 import { draftFor, replySelection } from "../../src/components/composer/drafts";
 import { binaryMediaSource,blobMediaSource,disposeMediaResource,validMediaResource } from "../../src/core/mediaSource";
@@ -471,6 +472,7 @@ const client: CoreClient = {
     if(viewerSources.size>=2)throw {code:"conflict"};
     const member=row.attachments?.find(item=>item.attachmentId===params.attachmentId);
     if(row.attachments && !member || params.attachmentId!==undefined && !member)throw {code:"conflict"};
+    if(params.galleryFingerprint!==undefined&&params.galleryFingerprint!==cachedMediaFingerprint(row,params.attachmentId))throw {code:"conflict"};
     const mediaKind=member?.kind??row.mediaKind;
     const kind:CachedMediaDescriptor["kind"]=mediaKind==="voice"?"audio":mediaKind==="video"?"video":"image";
     const blob=mode==="decode"?new Blob([new Uint8Array([137,80,78,71,13,10,26,10])],{type:"image/png"}):await syntheticViewerAsset(kind);
@@ -922,10 +924,12 @@ const client: CoreClient = {
       topicHistoryCalls.push(structuredClone(thread));
       if(thread.topicId!==null&&!topicCache.get(thread.accountId)?.some(row=>row.thread.topicId===thread.topicId))throw {code:"not_found"};
     }
-    if(cachedSearchEnabled)return actualHistory(thread,cachedRows(thread).slice(-params.limit));
-    const rows=forums.has(thread.accountId)&&thread.topicId!==null?records.get(thread.accountId)!.filter(row=>row.topicId===thread.topicId):records.get(thread.accountId)!;
-    const page = { items: structuredClone(rows).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false,
-      ownerContext:historyOwner(thread.accountId) };
+    const rows = cachedSearchEnabled || forums.has(thread.accountId) ? cachedRows(thread) : records.get(thread.accountId)!;
+    const page = cachedSearchEnabled ? actualHistory(thread, rows.slice(-params.limit))
+      : { items: structuredClone(rows).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false,
+        ownerContext:historyOwner(thread.accountId) };
+    // Cached search remains enabled when the media checks run in the full suite.
+    // Both projection modes must reach the same held History reply checkpoint.
     const hold = heldViewerHistory;
     if (hold && !hold.release && hold.thread.accountId === thread.accountId && hold.thread.chatId === thread.chatId && hold.thread.topicId === thread.topicId) await new Promise<void>(resolve => { hold.release = resolve; });
     return page;

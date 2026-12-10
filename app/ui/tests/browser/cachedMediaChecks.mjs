@@ -107,9 +107,17 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
     if(screenshotDir)await page.screenshot({path:join(screenshotDir,"cached-gallery-russian-375.png"),fullPage:true});
     await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"en"}));await page.setViewportSize({width:1280,height:900});
     await close();
-    assert.deepEqual((await calls()).slice(galleryBaseline).map(({params})=>[params.selection.messageId,params.attachmentId??null]),[
+    const galleryCalls=(await calls()).slice(galleryBaseline).map(({params})=>params);
+    assert.deepEqual(galleryCalls.map(params=>[params.selection.messageId,params.attachmentId??null]),[
       ["viewer-album","video:4"],["viewer-album","photo:4"],["viewer-video",null],["viewer-image",null],
     ]);
+    assert.equal(galleryCalls[0].galleryFingerprint,undefined,"direct open still uses the original direct contract");
+    for (const {selection,attachmentId,galleryFingerprint} of galleryCalls.slice(1)) {
+      const fingerprint=JSON.parse(galleryFingerprint);
+      assert.deepEqual(fingerprint.slice(0,3),[selection.rowKey,selection.messageId,scope.topicId]);
+      assert.equal(fingerprint[7][7],false);
+      assert.equal(fingerprint[8],attachmentId);
+    }
     assert.equal(await page.evaluate(()=>window.actionFixture.topicHistoryCalls().length),historyBaseline,"gallery navigation never expands loaded history");
     await open("album",2);await dialog().locator('video').waitFor();
     await galleryButton("Next attachment").click();

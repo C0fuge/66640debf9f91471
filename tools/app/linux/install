@@ -1,0 +1,499 @@
+#!/usr/bin/env python3
+"""Install or update this Contact Hub bundle for the current desktop user."""
+
+import argparse
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import tempfile
+
+
+APP_ID = "org.contacthub.Desktop"
+PREFIX_NAME = "contact-hub-desktop"
+OWNER = b"Contact Hub Desktop installation v1\n"
+MAX_MANIFEST = 1024 * 1024
+MAX_BUNDLE = 256 * 1024 * 1024
+EXECUTABLES = {"install", "bin/contact-hub", "bin/ch", "libexec/contact-hub", "setup-plugins"}
+REQUIRED = EXECUTABLES | {
+    "README.md", "share/contact-hub.png",
+    "plugins/telegram/plugin.json", "plugins/telegram/pyproject.toml",
+    "plugins/telegram/uv.lock", "plugins/telegram/TELETHON-LICENSE",
+    "plugins/telegram/telegram_plugin/__init__.py",
+    "plugins/max/plugin.json", "plugins/max/pyproject.toml", "plugins/max/uv.lock",
+    "plugins/max/LICENSE", "plugins/max/THIRD_PARTY_LICENSES.txt",
+    "plugins/max/max_plugin/__init__.py",
+    "sdk/python/README.md", "sdk/python/pyproject.toml", "sdk/python/uv.lock",
+    "sdk/python/src/contact_hub_sdk/__init__.py",
+}
+PYTHON_PATHS = (
+    "plugins/telegram/telegram_plugin/",
+    "plugins/max/max_plugin/",
+    "sdk/python/src/contact_hub_sdk/",
+)
+HEX = re.compile(r"[0-9a-f]{64}")
+COMMIT = re.compile(r"[0-9a-f]{40}")
+RELEASE = re.compile(r"([0-9a-f]{40})(?:-[0-9a-f]{32})?")
+STAGE = ".provisioning"
+
+
+def xdg_home(variable, fallback):
+    path = Path(os.environ.get(variable) or Path.home() / fallback)
+    if not path.is_absolute():
+        raise ValueError(f"{variable} must be an absolute path")
+    return path.resolve()
+
+
+def file_info(path):
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+
+def require_owned_directory(path, *, private=False):
+    info = path.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_mode & (0o077 if private else 0o022)):
+        raise ValueError(f"Refusing a foreign directory: {path}")
+
+
+def regular_input(root, name):
+    """Refuse symlinks in the source layout, including intermediate directories."""
+    path = root
+    for part in PurePosixPath(name).parts[:-1]:
+        path /= part
+        if not stat.S_ISDIR(path.lstat().st_mode):
+            raise ValueError(f"Invalid bundle directory: {name}")
+    path /= PurePosixPath(name).name
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"Expected a regular bundle file: {name}")
+    return path, info
+
+
+def read_limited(root, name, size):
+    path, info = regular_input(root, name)
+    if info.st_size > size:
+        raise ValueError(f"Oversized metadata: {name}")
+    return path.read_bytes()
+
+
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate build metadata: {key}")
+        result[key] = value
+    return result
+
+
+def build_manifest(root):
+    raw = read_limited(root, "BUILD.json", MAX_MANIFEST)
+    data = json.loads(raw, object_pairs_hook=unique_fields)
+    if not (isinstance(data, dict) and data.get("installManifest") == 1
+            and isinstance(data.get("commit"), str) and COMMIT.fullmatch(data["commit"])
+            and type(data.get("ciRun")) is int and data["ciRun"] > 0
+            and isinstance(data.get("rustArtifactSha256"), str) and HEX.fullmatch(data["rustArtifactSha256"])
+            and isinstance(data.get("files"), dict) and REQUIRED <= data["files"].keys()):
+        raise ValueError("This bundle lacks a complete verified build inventory")
+    total = 0
+    for name, entry in data["files"].items():
+        if (not re.fullmatch(r"[a-zA-Z0-9_./-]+", name)
+                or PurePosixPath(name).as_posix() != name
+                or any(part in (".", "..") for part in name.split("/"))
+                or (name not in REQUIRED and not (name.startswith(PYTHON_PATHS) and name.endswith(".py")))):
+            raise ValueError(f"Unexpected bundle file: {name}")
+        mode = 0o755 if name in EXECUTABLES else 0o644
+        if (not isinstance(entry, dict) or entry.keys() != {"size", "mode", "sha256"}
+                or type(entry["size"]) is not int or entry["size"] < 0
+                or entry["mode"] != mode
+                or not isinstance(entry["sha256"], str) or not HEX.fullmatch(entry["sha256"])):
+            raise ValueError(f"Invalid build inventory entry: {name}")
+        total += entry["size"]
+    if total > MAX_BUNDLE:
+        raise ValueError("The bundle exceeds the verified size limit")
+    return raw, data
+
+
+def copy_verified(source, target, raw, data):
+    for name, entry in data["files"].items():
+        existing, info = regular_input(source, name)
+        if info.st_size != entry["size"]:
+            raise ValueError(f"Bundle file size changed: {name}")
+        output = target / name
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with existing.open("rb") as incoming, output.open("xb") as outgoing:
+            remaining = entry["size"]
+            digest = hashlib.sha256()
+            while remaining:
+                chunk = incoming.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                digest.update(chunk)
+                outgoing.write(chunk)
+            if remaining or incoming.read(1) or digest.hexdigest() != entry["sha256"]:
+                raise ValueError(f"Bundle file checksum changed: {name}")
+        output.chmod(entry["mode"])
+    (target / "BUILD.json").write_bytes(raw)
+
+
+def require_launch_files(release, data):
+    for name, entry in data["files"].items():
+        path, info = regular_input(release, name)
+        if info.st_size != entry["size"] or stat.S_IMODE(info.st_mode) != entry["mode"]:
+            raise ValueError(f"Installed bundle file changed: {name}")
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != entry["sha256"]:
+                raise ValueError(f"Installed bundle checksum changed: {name}")
+    for plugin in ("telegram", "max"):
+        python = release / "plugins" / plugin / ".venv/bin/python"
+        if not python.is_file() or not os.access(python, os.X_OK):
+            raise ValueError(f"Missing provisioned Python for {plugin}")
+
+
+def stamp(release, raw):
+    device, inode = identity(release.lstat())
+    digest = hashlib.sha256(raw).hexdigest()
+    return f"{APP_ID} installed 1 {release.name} {device} {inode} {digest}\n".encode("ascii")
+
+
+def require_release(release):
+    require_owned_directory(release, private=True)
+    raw, data = build_manifest(release)
+    name = RELEASE.fullmatch(release.name)
+    if (name is None or name[1] != data["commit"] or file_info(release / STAGE) is not None
+            or read_limited(release, ".ready", 512) != stamp(release, raw)):
+        raise ValueError(f"Refusing an incomplete or foreign release: {release}")
+    return raw
+
+
+def identity(info):
+    return info.st_dev, info.st_ino
+
+
+def stage_record(name, info):
+    device, inode = identity(info)
+    return f"{APP_ID} provisioning 1 {name} {device} {inode}\n".encode("ascii")
+
+
+@contextmanager
+def start_stage(root, commit):
+    # Publish a marked directory before any plugin setup records absolute paths.
+    # A new attempt always gets a different final name, even for the same commit.
+    release = root / "releases" / f"{commit}-{secrets.token_hex(16)}"
+    with tempfile.TemporaryDirectory(prefix=".prepare-", dir=root) as staging:
+        directory = Path(staging) / "release"
+        directory.mkdir(mode=0o700)
+        with open(directory / STAGE, "xb", opener=private_open) as marker:
+            marker.write(stage_record(release.name, directory.lstat()))
+            marker.flush()
+            fcntl.flock(marker, fcntl.LOCK_EX)
+            if file_info(release) is not None:
+                raise ValueError("A bundle attempt already occupies the new release path")
+            directory.rename(release)
+            yield release, marker.fileno()
+
+
+def private_open(path, flags):
+    return os.open(path, flags | os.O_NOFOLLOW, 0o600)
+
+
+def remove_stage(root, release, original):
+    # Move the exact directory to a private name before recursive removal.
+    # Neither a replaced path nor a symlink can acquire deletion authority.
+    if identity(release.lstat()) != identity(original):
+        raise ValueError(f"Provisioning directory changed: {release}")
+    quarantine = Path(tempfile.mkdtemp(prefix=".remove-", dir=root))
+    isolated = quarantine / "release"
+    try:
+        release.rename(isolated)
+        if identity(isolated.lstat()) != identity(original):
+            if file_info(release) is None:
+                isolated.rename(release)
+            raise ValueError(f"Provisioning directory changed: {release}")
+        shutil.rmtree(isolated)
+    finally:
+        if file_info(isolated) is None:
+            quarantine.rmdir()
+
+
+def recover_stage(root, release):
+    """Reclaim only an idle, originally marked directory. Return false if busy."""
+    directory = os.open(release, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        original = os.fstat(directory)
+        if original.st_uid != os.getuid() or original.st_mode & 0o077:
+            raise ValueError(f"Refusing a foreign staging directory: {release}")
+        marker = os.open(STAGE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        try:
+            record = stage_record(release.name, original)
+            info = os.fstat(marker)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                    or info.st_mode & 0o077 or info.st_size != len(record)
+                    or os.read(marker, len(record) + 1) != record):
+                raise ValueError(f"Refusing a foreign staging marker: {release}")
+            try:
+                fcntl.flock(marker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+            remove_stage(root, release, original)
+            return True
+        finally:
+            os.close(marker)
+    finally:
+        os.close(directory)
+
+
+def reusable_release(root, raw, data):
+    reusable = None
+    for candidate in sorted((root / "releases").iterdir()):
+        name = RELEASE.fullmatch(candidate.name)
+        if name is None:
+            continue
+        require_owned_directory(candidate, private=True)
+        if file_info(candidate / STAGE) is not None:
+            recover_stage(root, candidate)
+            continue
+        if name[1] != data["commit"] or reusable is not None:
+            continue
+        if require_release(candidate) != raw:
+            raise ValueError("A different bundle is already installed for this commit")
+        try:
+            require_launch_files(candidate, data)
+        except (OSError, ValueError):
+            # The installer owns this release; replace its broken environment
+            # with a newly provisioned attempt at a different final path.
+            continue
+        reusable = candidate
+    return reusable
+
+
+def provision(source, root, raw, data, python):
+    existing = reusable_release(root, raw, data)
+    if existing is not None:
+        return existing
+    release = None
+    try:
+        with start_stage(root, data["commit"]) as (release, marker):
+            copy_verified(source, release, raw, data)
+            command = [str(release / "setup-plugins")]
+            if python is not None:
+                command.append(python)
+            # The actual setup process retains the attempt lock after loss of
+            # the installer so a retry cannot collect its in-progress files.
+            subprocess.run(command, cwd=release, pass_fds=(marker,), check=True)
+            require_launch_files(release, data)
+            (release / ".ready").write_bytes(stamp(release, raw))
+            (release / STAGE).unlink()
+            return release
+    except (Exception, KeyboardInterrupt):
+        if release is not None and file_info(release / STAGE) is not None:
+            recover_stage(root, release)
+        raise
+
+
+def active_release(root):
+    current = root / "current"
+    if file_info(current) is None:
+        return None
+    if not current.is_symlink() or current.lstat().st_uid != os.getuid():
+        raise ValueError("Refusing a foreign current release")
+    link = os.readlink(current)
+    if not link.startswith("releases/") or not RELEASE.fullmatch(link.removeprefix("releases/")):
+        raise ValueError("Refusing an invalid current release link")
+    release = root / link
+    require_release(release)
+    return release
+
+
+def switch_release(root, release):
+    # The release never moves after environment setup. Only this link switches.
+    with tempfile.TemporaryDirectory(prefix=".switch-", dir=root) as staging:
+        link = Path(staging) / "current"
+        link.symlink_to(release.relative_to(root))
+        os.replace(link, root / "current")
+
+
+@contextmanager
+def install_lock(root):
+    if file_info(root) is None:
+        root.mkdir(mode=0o700, parents=True)
+        (root / ".managed").write_bytes(OWNER)
+        (root / "releases").mkdir(mode=0o700)
+    require_owned_directory(root, private=True)
+    if read_limited(root, ".managed", len(OWNER)) != OWNER:
+        raise ValueError("This directory does not belong to the Contact Hub installer")
+    require_owned_directory(root / "releases", private=True)
+    fd = os.open(root / ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise ValueError("Refusing a foreign installer lock")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def desktop_string(value):
+    if any(ord(character) < 32 or ord(character) == 127 for character in value):
+        raise ValueError("Desktop paths must not contain control characters")
+    return value.replace("\\", "\\\\")
+
+
+def desktop_entry(root, *, autostart=False):
+    launcher = str(root / "current/bin/contact-hub")
+    if "=" in launcher:
+        raise ValueError("Desktop launcher's filename must not contain '='")
+    quoted = '"' + "".join("\\" + character if character in '"`$\\' else character
+                           for character in launcher.replace("%", "%%")) + '"'
+    # GLib checks the executable before expanding %% field codes. Pass the
+    # literal launcher as an argument to env, with no shell evaluation.
+    exec_value = "/usr/bin/env " + desktop_string(quoted)
+    if autostart:
+        exec_value += " --start-minimized"
+    icon = desktop_string(str(root / "current/share/contact-hub.png"))
+    return (
+        "[Desktop Entry]\nType=Application\nName=Contact Hub Desktop\n"
+        f"Exec={exec_value}\nTryExec={desktop_string(launcher)}\nIcon={icon}\n"
+        "Terminal=false\nCategories=Network;InstantMessaging;\n"
+    ).encode("utf-8")
+
+
+def entry_present(path, expected):
+    if file_info(path.parent) is not None:
+        require_owned_directory(path.parent)
+    info = file_info(path)
+    if info is None:
+        return False
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_size != len(expected) or path.read_bytes() != expected):
+        raise ValueError(f"Refusing a foreign desktop entry: {path}")
+    return True
+
+
+def add_entry(path, contents):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    require_owned_directory(path.parent)
+    with tempfile.NamedTemporaryFile(prefix=".contact-hub-", dir=path.parent) as stage:
+        stage.write(contents)
+        stage.flush()
+        os.fchmod(stage.fileno(), 0o644)
+        os.link(stage.name, path)
+
+
+def set_entries(root, release, menu, auto, autostart):
+    menu_data = desktop_entry(root)
+    auto_data = desktop_entry(root, autostart=True)
+    menu_exists = entry_present(menu, menu_data)
+    auto_exists = entry_present(auto, auto_data)
+    added_menu = False
+    auto_changed = False
+    try:
+        if not menu_exists:
+            add_entry(menu, menu_data)
+            added_menu = True
+        if autostart is True and not auto_exists:
+            add_entry(auto, auto_data)
+            auto_changed = True
+        elif autostart is False and auto_exists:
+            auto.unlink()
+            auto_changed = True
+        switch_release(root, release)
+    except (OSError, ValueError):
+        if added_menu and entry_present(menu, menu_data):
+            menu.unlink()
+        if auto_changed:
+            if auto_exists:
+                add_entry(auto, auto_data)
+            elif entry_present(auto, auto_data):
+                auto.unlink()
+        raise
+
+
+def install(source, root, menu, auto, options):
+    raw, data = build_manifest(source)
+    menu_data = desktop_entry(root)
+    auto_data = desktop_entry(root, autostart=True)
+    with install_lock(root):
+        active_release(root)
+        entry_present(menu, menu_data)
+        entry_present(auto, auto_data)
+        release = provision(source, root, raw, data, options.python)
+        set_entries(root, release, menu, auto, options.autostart)
+
+
+def uninstall(root, menu, auto):
+    if file_info(root) is None:
+        return False
+    with install_lock(root):
+        active = active_release(root)
+        menu_exists = entry_present(menu, desktop_entry(root))
+        auto_exists = entry_present(auto, desktop_entry(root, autostart=True))
+        releases = []
+        for release in (root / "releases").iterdir():
+            if not RELEASE.fullmatch(release.name):
+                raise ValueError(f"Refusing a foreign release: {release}")
+            require_owned_directory(release, private=True)
+            if file_info(release / STAGE) is not None:
+                # An orphaned setup has never been active. Remove the app
+                # even if that attempt still holds its own private directory.
+                recover_stage(root, release)
+                continue
+            if release != active:
+                require_release(release)
+            releases.append(release)
+        if menu_exists:
+            menu.unlink()
+        if auto_exists:
+            auto.unlink()
+        if active is not None:
+            (root / "current").unlink()
+        for release in releases:
+            shutil.rmtree(release)
+    # The private directory and lock remain to serialize a concurrent reinstall.
+    return bool(active or releases or menu_exists or auto_exists)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--python", help="Python interpreter used to provision the bundled plugins")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--autostart", dest="autostart", action="store_const", const=True,
+                      help="start minimized after desktop login")
+    mode.add_argument("--no-autostart", dest="autostart", action="store_const", const=False,
+                      help="disable startup at desktop login")
+    mode.add_argument("--uninstall", action="store_true", help="remove this user's installed bundle")
+    options = parser.parse_args()
+    if options.uninstall and options.python is not None:
+        parser.error("--python only applies to installation")
+    try:
+        data = xdg_home("XDG_DATA_HOME", ".local/share")
+        config = xdg_home("XDG_CONFIG_HOME", ".config")
+        root = data / PREFIX_NAME
+        filename = f"{APP_ID}.desktop"
+        menu = data / "applications" / filename
+        auto = config / "autostart" / filename
+        if options.uninstall:
+            if uninstall(root, menu, auto):
+                print("Removed Contact Hub Desktop from the application menu.")
+            else:
+                print("No installed Contact Hub Desktop bundle was found.")
+        else:
+            install(Path(__file__).resolve().parent, root, menu, auto, options)
+            print("Contact Hub Desktop is available in the application menu.")
+    except (OSError, ValueError, UnicodeError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"Could not manage Contact Hub Desktop: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -27,7 +27,7 @@ class LinuxBundle(unittest.TestCase):
         for prefix in bundle.PYTHON_SOURCES:
             self.write_source(prefix + "__init__.py", b"# committed fixture\n")
         for path in bundle.RELEASE_FILES:
-            self.write_source(path, (Path(__file__).parent / Path(path).relative_to("tools/app")).read_bytes())
+            self.write_source(path, (Path(__file__).resolve().parents[2] / path).read_bytes())
         self.write_source("app/src-tauri/Cargo.toml", b'[package]\nversion = "1.2.3"\n')
         self.git("add", ".")
         self.git("-c", "user.name=Bundle Test", "-c", "user.email=test@example.invalid",
@@ -78,9 +78,19 @@ class LinuxBundle(unittest.TestCase):
             root = "contact-hub-1.2.3-linux-x86_64/"
             self.assertEqual(archive.getmember(root + "bin/contact-hub").mode, 0o755)
             self.assertEqual(archive.getmember(root + "libexec/contact-hub").mode, 0o755)
+            self.assertEqual(archive.getmember(root + "install").mode, 0o755)
+            self.assertEqual(archive.getmember(root + "share/contact-hub.png").mode, 0o644)
             self.assertEqual(archive.extractfile(root + "plugins/telegram/uv.lock").read(),
                              b"committed fixture\n")
-            self.assertEqual(json.load(archive.extractfile(root + "BUILD.json"))["commit"], self.sha)
+            build = json.load(archive.extractfile(root + "BUILD.json"))
+            self.assertEqual(build["commit"], self.sha)
+            self.assertEqual(build["installManifest"], 1)
+            self.assertEqual(set(build["files"]), {name.removeprefix(root) for name in archive.getnames()}
+                                                    - {"BUILD.json"})
+            for name, metadata in build["files"].items():
+                member = archive.getmember(root + name)
+                self.assertEqual(metadata, {"size": member.size, "mode": member.mode,
+                                             "sha256": hashlib.sha256(archive.extractfile(member).read()).hexdigest()})
             self.assertFalse(any(".venv" in path or "ignored_session" in path for path in archive.getnames()))
         with self.assertRaises(FileExistsError):
             self.package()

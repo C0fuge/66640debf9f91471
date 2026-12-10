@@ -138,6 +138,28 @@ impl Schemas {
 }
 
 #[test]
+fn album_item_filename_is_optional_in_schema_and_rust_wire() {
+    let schema = Schemas::load().validator("methods/messages.json#/$defs/messages.send_album.params");
+    let old = json!({
+        "account_id": "a", "chat_id": "c",
+        "items": [{"path": "/tmp/first.jpg"}, {"path": "/tmp/staged-bytes"}]
+    });
+    let mut named = old.clone();
+    named["items"][1]["filename"] = json!("Original clip.mp4");
+    let mut nullable = old.clone();
+    nullable["items"][1]["filename"] = Value::Null;
+    for (input, expected) in [(&old, &old), (&named, &named), (&nullable, &old)] {
+        assert!(schema.is_valid(input));
+        let parsed: MessagesSendAlbumParams = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(&serde_json::to_value(parsed).unwrap(), expected);
+    }
+    let mut invalid = old;
+    invalid["items"][1]["filename"] = json!(17);
+    assert!(!schema.is_valid(&invalid));
+    assert!(serde_json::from_value::<MessagesSendAlbumParams>(invalid).is_err());
+}
+
+#[test]
 fn gate_property_lookup_resolves_local_external_all_of_and_ref_siblings() {
     let file = "methods/a.json";
     let root = json!({"$defs":{

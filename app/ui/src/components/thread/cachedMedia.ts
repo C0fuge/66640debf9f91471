@@ -13,6 +13,7 @@ export interface StickerThumbnailTarget {purpose:"stickerThumbnail";accountId:st
 export interface ProfilePhotoTarget {purpose:"profilePhoto";accountId:string;userId:string;photoContext:string}
 export interface StickerClipTarget {purpose:"stickerClip";accountId:string;stickerId:string;clipContext:string}
 export interface EmojiMediaTarget {purpose:"emoji";accountId:string;source:EmojiSource}
+type CachedMediaOpenTarget = CachedMediaTarget & {galleryFingerprint?: string};
 type CachedMediaPurpose = EmojiMediaTarget | StickerThumbnailTarget | StickerClipTarget | ProfilePhotoTarget | (SavedGifSelection & {purpose:"savedGif"});
 function validPurposeDescriptor(target:CachedMediaPurpose,value:CachedMediaDescriptor){
   switch(target.purpose){
@@ -24,6 +25,7 @@ function validPurposeDescriptor(target:CachedMediaPurpose,value:CachedMediaDescr
   }
 }
 const id=(value:string)=>value.length>0&&new TextEncoder().encode(value).length<=256;
+// Gallery switches also send this normalized History tuple to the native cache reader.
 export function cachedMediaFingerprint(message:Message,attachmentId?:string){
   const a=attachmentId===undefined?message.attachment:selectAlbumAttachment(message,attachmentId);
   const fingerprint=[message.rowKey,message.messageId,message.topicId,message.direction,message.sentAt,message.deleted,message.mediaKind,
@@ -147,7 +149,7 @@ const lanes=new WeakMap<CoreClient,{busy:boolean;listeners:Set<()=>void>}>();
 export function cachedMediaWork(client:CoreClient){
   let lane=lanes.get(client);if(!lane){lane={busy:false,listeners:new Set()};lanes.set(client,lane);}const value=lane;
   return {busy:()=>value.busy,subscribe(listener:()=>void){value.listeners.add(listener);return()=>{value.listeners.delete(listener);};},
-    async open(target:CachedMediaTarget|CachedMediaPurpose,current:()=>boolean,onDescriptor:(close:SessionClose)=>void,onEmpty?:()=>void,beforeOpen?:()=>Promise<boolean>){
+    async open(target:CachedMediaOpenTarget|CachedMediaPurpose,current:()=>boolean,onDescriptor:(close:SessionClose)=>void,onEmpty?:()=>void,beforeOpen?:()=>Promise<boolean>){
       if(value.busy)throw {code:"conflict"};value.busy=true;value.listeners.forEach(listener=>listener());
       let opened:unknown,resource:unknown,nativeId:string|null=null,closing:Promise<boolean>|null=null;
       function close(confirmed: true): Promise<boolean>;
@@ -177,7 +179,8 @@ export function cachedMediaWork(client:CoreClient){
             ?await client.openStickerClip({accountId:target.accountId,stickerId:target.stickerId,clipContext:target.clipContext})
             :await client.openStickerThumbnail({accountId:target.accountId,stickerId:target.stickerId,previewContext:target.previewContext});
         }else opened=await client.openCachedMedia({thread:{...target.thread},selection:{...target.selection,ownerContext:{...target.selection.ownerContext}},
-          ...(target.attachmentId===undefined?{}:{attachmentId:target.attachmentId})});
+          ...(target.attachmentId===undefined?{}:{attachmentId:target.attachmentId}),
+          ...(target.galleryFingerprint===undefined?{}:{galleryFingerprint:target.galleryFingerprint})});
         if(isObject(opened)&&cachedMediaToken(opened.sessionId))nativeId=opened.sessionId;
         if(!validCachedMedia(opened)||"purpose" in target&&!validPurposeDescriptor(target,opened))throw {code:"internal"};
         const descriptor=Object.freeze({...opened});if(!current()){await close();return null;}onDescriptor(close);
@@ -225,7 +228,8 @@ export function cachedMediaView(client:CoreClient,initialTarget:CachedMediaTarge
       changed();
       return true;
     });
-    try{const opened=await work.open(input,active,close=>{closeSession=close;},undefined,beforeOpen);
+    const request = clearPlayer ? { ...input, galleryFingerprint: input.fingerprint } : input;
+    try{const opened=await work.open(request,active,close=>{closeSession=close;},undefined,beforeOpen);
       if(opened===null)return;
       if(!active()){disposeMediaResource(opened.resource);await opened.close();return;}
       descriptor=opened.descriptor;resource=opened.resource;closeSession=opened.close;

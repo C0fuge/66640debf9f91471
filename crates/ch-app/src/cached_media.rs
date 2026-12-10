@@ -80,6 +80,28 @@ fn owner_check(db:&Db,binding:&AccountStorageBinding)->Result<()> {
     let owner=binding.owner();
     if binding.is_revoked() || !ch_db::get_account(db.conn(),&owner.account_id)?.is_some_and(|current|current.plugin_id==owner.plugin_id&&current.created_at==owner.created_at) {return Err(Failure::Conflict);}Ok(())
 }
+// Optional additional proof for gallery navigation. Original History owner,
+// exact row/member, source identity and generation checks remain mandatory.
+#[cfg(target_os="linux")]
+struct MediaRequest {
+    selection: Selection,
+    attachment_id: Option<String>,
+    gallery_fingerprint: Option<Value>,
+}
+
+#[cfg(target_os="linux")]
+fn parse_gallery_fingerprint(raw: &str) -> Result<Value> {
+    if raw.len() > 32768 {
+        return Err(Failure::Invalid);
+    }
+    let value: Value = serde_json::from_str(raw).map_err(|_| Failure::Invalid)?;
+    let fields = value.as_array().ok_or(Failure::Invalid)?;
+    if !(8..=9).contains(&fields.len()) {
+        return Err(Failure::Invalid);
+    }
+    Ok(value)
+}
+
 impl HistoryTarget {
     fn capture(db:&Db,binding:&AccountStorageBinding,thread:Thread,id:String,row_key:i64,lease:Arc<ch_core::history::HistoryReadLease>,attachment_id:Option<&str>)->Result<Self> {
         owner_check(db,binding)?;
@@ -101,6 +123,35 @@ impl HistoryTarget {
         let generation=ch_db::history_generation(db.conn(),chat.id)?;lease.check_generation(db.conn(),&generation)?;
         Ok(Self {generation,lease,thread,id,row_key,attachment_id:attachment_id.map(str::to_owned),identity,media,path:PathBuf::from(path)})
     }
+    #[cfg(target_os="linux")]
+    fn check_gallery_fingerprint(&self, expected: &Value) -> Result<()> {
+        if !matches!(self.media.kind.as_str(), "photo" | "video") {
+            return Err(Failure::Conflict);
+        }
+        // Match the exact redacted History fields. Paths and file identities
+        // remain internal and are verified by the ordinary cache-file checks.
+        let attachment = crate::projection::attachment_view(&self.media);
+        let media_kind = self.attachment_id.is_none().then_some(self.media.kind.as_str());
+        let mut current = vec![
+            json!(self.identity.row.to_string()),
+            json!(self.identity.message),
+            json!(self.identity.message_topic),
+            json!(self.identity.direction),
+            json!(self.identity.sent.to_string()),
+            json!(false),
+            json!(media_kind),
+            json!([attachment["kind"], attachment["name"], attachment["mime"], attachment["bytes"],
+                attachment["width"], attachment["height"], attachment["durationSeconds"], attachment["hasSpoiler"]]),
+        ];
+        if let Some(id) = &self.attachment_id {
+            current.push(json!(id));
+        }
+        if expected != &Value::Array(current) {
+            return Err(Failure::Conflict);
+        }
+        Ok(())
+    }
+
     fn identity(parent:(i64,i64,String),topic:Option<(i64,i64)>,row:&MessageRow)->Identity {
         Identity {parent,topic,row:row.id,birth:row.created_at,conversation:row.conversation_id,message:row.message_id.clone(),
             message_topic:row.topic_id.clone(),sent:row.sent_at,direction:row.direction.clone(),sender:row.sender_id.clone()}
@@ -329,36 +380,49 @@ impl Service {
         if !valid_token(id) {return Err(Failure::Invalid);}
         if let Some(session)=lock(&self.state).entries.remove(id) {session.cancel.cancel();}Ok(Value::Null)
     }
-    pub(crate) async fn open(self:&Arc<Self>,thread:Thread,selection:Selection,attachment_id:Option<String>,owner:AccountStorageObservation)->Result<Value> {
+    pub(crate) async fn open(self:&Arc<Self>,thread:Thread,selection:Selection,attachment_id:Option<String>,
+        gallery_fingerprint:Option<String>,owner:AccountStorageObservation)->Result<Value> {
         if !is_valid_id(&thread.account_id)||!is_valid_id(&thread.chat_id)||thread.topic_id.as_deref().is_some_and(|id|!is_valid_id(id))||owner.owner().account_id!=thread.account_id {return Err(Failure::Invalid);}
         if attachment_id.as_deref().is_some_and(|id|!crate::album::valid_id(id)) {return Err(Failure::Invalid);}
-        #[cfg(not(target_os="linux"))] {let _=(selection,owner,attachment_id);return Err(Failure::Unsupported);}
+        #[cfg(not(target_os="linux"))] {let _=(selection,owner,attachment_id,gallery_fingerprint);return Err(Failure::Unsupported);}
         #[cfg(target_os="linux")]
         {
+            let request = MediaRequest {
+                selection,
+                attachment_id,
+                gallery_fingerprint: gallery_fingerprint.as_deref().map(parse_gallery_fingerprint).transpose()?,
+            };
             let (send,receive)=oneshot::channel();
             {
                 let mut state=lock(&self.state);let life=self.life(&state)?;
                 let capacity=self.capacity.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;let service=self.clone();
                 state.tasks.retain(|task|!task.is_finished());
                 state.tasks.push(tokio::spawn(async move {
-                    let result=AssertUnwindSafe(service.open_work(thread,selection,attachment_id,owner,capacity,life)).catch_unwind().await.unwrap_or(Err(Failure::Internal));let _=send.send(result);
+                    let result=AssertUnwindSafe(service.open_work(thread,request,owner,capacity,life)).catch_unwind().await.unwrap_or(Err(Failure::Internal));let _=send.send(result);
                 }));
             }
             receive.await.map_err(|_|Failure::Unavailable)?
         }
     }
     #[cfg(target_os="linux")]
-    async fn open_work(self:&Arc<Self>,thread:Thread,selection:Selection,attachment_id:Option<String>,owner:AccountStorageObservation,capacity:OwnedSemaphorePermit,life:Arc<Life>)->Result<Value> {
+    async fn open_work(self:&Arc<Self>,thread:Thread,request:MediaRequest,owner:AccountStorageObservation,capacity:OwnedSemaphorePermit,life:Arc<Life>)->Result<Value> {
         self.control()?;
         let binding=Arc::new(self.core.accounts().storage_binding_for_observation(&owner).await?);
         self.control()?;if owner.is_revoked() {return Err(Failure::Conflict);}
         let lease=Arc::new(self.history.projection_lease(&owner).await?);
-        let row_key=selection.row_key.parse::<i64>().map_err(|_|Failure::Invalid)?;
+        let row_key=request.selection.row_key.parse::<i64>().map_err(|_|Failure::Invalid)?;
         let service=self.clone();let actual=life.clone();let _life=life;let session=tokio::task::spawn_blocking(move|| {
             let _actual=actual;service.control()?;
             service.core.stage_mutations().check_binding(&binding).map_err(|_|Failure::Conflict)?;
-            let target=service.snapshot(&binding,|db|HistoryTarget::capture(db,&binding,thread,selection.message_id,row_key,lease,attachment_id.as_deref()))?;
+            let target=service.snapshot(&binding,|db| {
+                let target = HistoryTarget::capture(db,&binding,thread,request.selection.message_id,row_key,lease,request.attachment_id.as_deref())?;
+                if let Some(expected) = &request.gallery_fingerprint {
+                    target.check_gallery_fingerprint(expected)?;
+                }
+                Ok(target)
+            })?;
             let root=service.core.host().config().cache_dir(&binding.owner().account_id);
+            #[cfg(test)] service.at("history_file_open");
             let source=CacheRead::open(&service.core,service.directory.clone(),&root,&target.path).map_err(cache_error)?;
             let length=source.file.metadata().byte_len;
             if length==0||length>FILE_LIMIT {return Err(Failure::Unsupported);}

@@ -81,11 +81,17 @@ impl App {
 }
 
 pub(crate) fn chat(c: ConversationRow) -> Value {
-    json!({"thread":Thread{account_id:c.account_id,chat_id:c.chat_id,topic_id:None},
+    let mut row = json!({"thread":Thread{account_id:c.account_id,chat_id:c.chat_id,topic_id:None},
         "title":c.title,"kind":c.kind,"archived":c.archived,"pinned":c.pinned,
         "muted":c.muted,"canPost":c.can_post,"isForum":c.is_forum,"unreadCount":c.unread_count.clamp(0,JS_MAX as i64),
         "markedUnread":c.marked_unread,"lastMessageAt":c.last_message_at.map(|t|t.to_string()),
-        "lastMessagePreview":c.last_message_preview,"lastMessageKind":c.last_message_kind})
+        "lastMessagePreview":c.last_message_preview,"lastMessageKind":c.last_message_kind});
+    for (field, count) in [("unreadMentions", c.unread_mentions), ("unreadReactions", c.unread_reactions)] {
+        if count > 0 {
+            row[field] = json!(count.min(JS_MAX as i64));
+        }
+    }
+    row
 }
 
 pub(crate) fn generation(value:&ch_db::HistoryGeneration)->String {format!("{}:{}",value.incarnation,value.generation)}
@@ -183,7 +189,7 @@ fn attachment(message: &MessageRow) -> Option<Value> {
     message.media.as_ref().map(attachment_view)
 }
 
-fn attachment_view(media: &ch_protocol::dto::Media) -> Value {
+pub(crate) fn attachment_view(media: &ch_protocol::dto::Media) -> Value {
     json!({
         "kind": media.kind.as_str(),
         "name": media.filename.as_deref(),
@@ -248,6 +254,22 @@ mod tests {
         snapshot.items = vec![Item::Message(Box::new(row))];
         let page = history(snapshot);
         page["items"][0]["message"].clone()
+    }
+
+    #[test]
+    fn chat_projects_independent_unread_activity_counters() {
+        let row = chat(ConversationRow {
+            unread_count: 7,
+            unread_mentions: 2,
+            unread_reactions: i64::MAX,
+            ..Default::default()
+        });
+        assert_eq!(row["unreadCount"], 7);
+        assert_eq!(row["unreadMentions"], 2);
+        assert_eq!(row["unreadReactions"], JS_MAX);
+        let empty = chat(ConversationRow::default());
+        assert!(empty.get("unreadMentions").is_none());
+        assert!(empty.get("unreadReactions").is_none());
     }
 
     #[test]

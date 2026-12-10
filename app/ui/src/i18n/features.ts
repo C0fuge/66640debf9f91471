@@ -1544,6 +1544,8 @@ export const featureMessages = {
   "Unpin chat": { en: "Unpin chat", ru: "Открепить чат" },
   "Unpin message": { en: "Unpin message", ru: "Открепить сообщение" },
   "Unpin this message?": { en: "Unpin this message?", ru: "Открепить это сообщение?" },
+  "Unread mentions": {en:"Unread mentions",ru:"Непрочитанные упоминания"},
+  "Unread reactions": {en:"Unread reactions",ru:"Непрочитанные реакции"},
   "Unread messages": {en:"Unread messages",ru:"Непрочитанные сообщения"},
   "Earlier unread messages are outside this page": {en:"Earlier unread messages are outside this page",ru:"Более ранние непрочитанные сообщения за пределами этой страницы"},
   "Unread": { en: "Unread", ru: "Непрочитано" },
