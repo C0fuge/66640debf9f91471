@@ -10,3 +10,6 @@
 .cached-media-body audio { display: block; width: 100%; min-width: 0; }
 .cached-media-viewer button { color: var(--text); background: var(--control-bg); border: 1px solid var(--control-border); border-radius: 7px; padding: 8px 12px; }
 .cached-media-viewer button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.cached-media-viewer > footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.cached-media-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-inline-end: auto; }
+.cached-media-viewer button[aria-disabled="true"] { opacity: .53; }

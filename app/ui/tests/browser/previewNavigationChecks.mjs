@@ -37,6 +37,23 @@ export async function checkPreviewNavigation({page,screenshotDir,chooseTopic}){
     await page.waitForFunction(id=>document.activeElement?.getAttribute('data-message-id')===id,request.messageId);
     assert.equal(await page.locator('.thread-search-target').getAttribute('data-message-id'),request.messageId);
     assert.match(await page.locator('.thread-search-target').textContent(),/Alpha real cached body/);
+    if (expectedTopic === "forum-remote") {
+      assert.equal(request.messageId, "cached-396");
+      const album = page.locator(".thread-telegram-album").filter({has:page.locator(".thread-search-target")});
+      assert.deepEqual(await album.locator("[data-message-id]").evaluateAll(members=>members.map(member=>member.dataset.messageId)),
+        ["album-other", "cached-396"]);
+      assert.equal(await album.locator("article").count(), 2);
+      await page.waitForFunction(()=> {
+        const member = document.querySelector(".thread-search-target");
+        const bounds = member?.closest(".thread-stage")?.getBoundingClientRect();
+        const rect = member?.getBoundingClientRect();
+        return rect && bounds && rect.top < bounds.bottom && rect.bottom > bounds.top;
+      });
+      if (screenshotDir && source.read === "pinned") {
+        const {width} = page.viewportSize();
+        await page.screenshot({path:join(screenshotDir,`telegram-album-navigation-${width}.png`),fullPage:true});
+      }
+    }
     assert.doesNotMatch(await page.locator('.thread-search-target').textContent(),/Preview secret caption/);
     assert.equal(await page.getByText("private preview file.txt",{exact:true}).count(),0,"preview reveal never becomes a History attachment or IO authority");
   }

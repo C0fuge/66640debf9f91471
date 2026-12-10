@@ -1,4 +1,4 @@
-//! One native MAX album from originally managed photo/video sources.
+//! One native MAX or Telegram album from originally managed photo/video sources.
 use crate::{
     host::{NativeProducer, PluginState},
     managed_stage::{PublicationIdentity, VerifiedStageBinding, manifest::Format},
@@ -22,15 +22,20 @@ pub const MAX_ITEMS: usize = 10;
 pub const MAX_PHOTO_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The exact upload kind of a supported staged file, with MAX's image ceiling.
-pub fn item_kind(format: Format, size: u64) -> Option<FileKind> {
+pub fn item_kind(plugin: &str, format: Format, size: u64) -> Option<FileKind> {
+    if !matches!(plugin, "max" | "telegram") {
+        return None;
+    }
     match format {
-        Format::Jpeg | Format::Png if size <= MAX_PHOTO_BYTES => Some(FileKind::Photo),
+        Format::Jpeg | Format::Png if plugin == "telegram" || size <= MAX_PHOTO_BYTES => {
+            Some(FileKind::Photo)
+        }
         Format::Mp4 => Some(FileKind::Video),
         _ => None,
     }
 }
 
-/// The exact native single-message album capability for this desktop flow.
+/// The exact native album layout advertised for this desktop flow.
 pub fn album_limit(plugin: &str, state: &PluginState) -> Option<usize> {
     let PluginState::Running {
         api_version,
@@ -40,27 +45,28 @@ pub fn album_limit(plugin: &str, state: &PluginState) -> Option<usize> {
     else {
         return None;
     };
-    if plugin != "max"
-        || !api_version
-            .split('.')
+    let (layout, minimum_minor) = match plugin {
+        "max" => ("single_message", 18),
+        "telegram" => ("grouped_messages", 17),
+        _ => return None,
+    };
+    let mut version = api_version.split('.');
+    if version.next() != Some("1")
+        || version
             .next()
-            .is_some_and(|major| major == "1")
-        || !api_version
-            .split('.')
-            .nth(1)
             .and_then(|minor| minor.parse::<u64>().ok())
-            .is_some_and(|minor| minor >= 18)
+            .is_none_or(|minor| minor < minimum_minor)
     {
         return None;
     }
-    capability_limit(capabilities)
+    capability_limit(capabilities, layout)
 }
 
-fn capability_limit(capabilities: &Capabilities) -> Option<usize> {
+fn capability_limit(capabilities: &Capabilities, layout: &str) -> Option<usize> {
     let Some(Flag::Params(params)) = capabilities.get("send.album") else {
         return None;
     };
-    if params.len() != 2 || params.get("layout")?.as_str()? != "single_message" {
+    if params.len() != 2 || params.get("layout")?.as_str()? != layout {
         return None;
     }
     let max = usize::try_from(params.get("max")?.as_u64()?).ok()?;
@@ -73,6 +79,9 @@ pub enum Error {
     /// Sources or destination no longer match their originals.
     #[error("album sources or destination changed")]
     Conflict,
+    /// A staged Telegram video has no valid video track metadata.
+    #[error("album video has invalid metadata")]
+    InvalidVideo,
     /// The original producer, account or local service is unavailable.
     #[error("album sending is unavailable")]
     Unavailable,
@@ -142,6 +151,7 @@ impl Frame {
     }
 
     fn live(&self) -> bool {
+        let plugin = self.producer.plugin();
         !self.stop.is_cancelled()
             && !self.run.is_cancelled()
             && !self.owner.is_revoked()
@@ -149,9 +159,9 @@ impl Frame {
             && self
                 .core
                 .host()
-                .plugin_state("max")
+                .plugin_state(plugin)
                 .as_ref()
-                .and_then(|s| album_limit("max", s))
+                .and_then(|s| album_limit(plugin, s))
                 .is_some_and(|max| self.stages.len() <= max)
     }
 
@@ -219,12 +229,82 @@ impl Frame {
     }
 
     pub(crate) fn confirmed(&self, raw: &[u8]) -> bool {
-        serde_json::from_slice::<MessagesResult>(raw)
-            .is_ok_and(|result| confirmed(&self.params, result.messages).is_some())
+        serde_json::from_slice::<MessagesResult>(raw).is_ok_and(|result| {
+            confirmed(self.producer.plugin(), &self.params, result.messages).is_some()
+        })
     }
 }
 
-fn confirmed(request: &MessagesSendAlbumParams, mut messages: Vec<Message>) -> Option<Message> {
+fn confirmed(
+    plugin: &str,
+    request: &MessagesSendAlbumParams,
+    messages: Vec<Message>,
+) -> Option<Vec<Message>> {
+    match plugin {
+        "max" => confirmed_max(request, messages).map(|message| vec![message]),
+        "telegram" => confirmed_telegram(request, messages),
+        _ => None,
+    }
+}
+
+fn confirmed_telegram(
+    request: &MessagesSendAlbumParams,
+    messages: Vec<Message>,
+) -> Option<Vec<Message>> {
+    if messages.len() != request.items.len() || messages.len() < 2 {
+        return None;
+    }
+    let group = messages[0].grouped_id.as_deref()?;
+    if group
+        .parse::<i64>()
+        .ok()
+        .is_none_or(|value| value == 0 || value.to_string() != group)
+    {
+        return None;
+    }
+    let mut ids = BTreeSet::new();
+    for (index, (message, item)) in messages.iter().zip(&request.items).enumerate() {
+        let media = message.media.as_ref()?;
+        let kind = match item.kind.as_ref()? {
+            FileKind::Photo => "photo",
+            FileKind::Video => "video",
+            _ => return None,
+        };
+        let text = if index == 0 {
+            request.caption.as_deref().unwrap_or_default()
+        } else {
+            ""
+        };
+        if message
+            .id
+            .parse::<i32>()
+            .ok()
+            .is_none_or(|value| value <= 0 || value.to_string() != message.id)
+            || !ids.insert(&message.id)
+            || message.direction != Direction::Out
+            || message.chat_id != request.chat_id
+            || message.topic_id != request.topic_id
+            || message.grouped_id.as_deref() != Some(group)
+            || message.is_scheduled == Some(true)
+            || message.text.as_deref().unwrap_or_default() != text
+            || message.reply_to.as_ref().is_some_and(|reply| {
+                Some(&reply.message_id) != request.topic_id.as_ref()
+                    || reply
+                        .chat_id
+                        .as_ref()
+                        .is_some_and(|chat| chat != &request.chat_id)
+            })
+            || media.kind.as_str() != kind
+            || media.path.is_some()
+            || media.thumb_path.is_some()
+        {
+            return None;
+        }
+    }
+    Some(messages)
+}
+
+fn confirmed_max(request: &MessagesSendAlbumParams, mut messages: Vec<Message>) -> Option<Message> {
     if messages.len() != 1 {
         return None;
     }
@@ -278,6 +358,7 @@ fn confirmed(request: &MessagesSendAlbumParams, mut messages: Vec<Message>) -> O
 }
 
 fn preparation(
+    plugin: &str,
     stages: &[VerifiedStageBinding],
 ) -> Result<(Vec<PublicationIdentity>, Vec<AlbumItem>)> {
     let mut ids = BTreeSet::new();
@@ -286,7 +367,13 @@ fn preparation(
     for proof in stages {
         proof.recheck_ready().map_err(|_| Error::Conflict)?;
         let manifest = proof.manifest();
-        let kind = item_kind(manifest.format, manifest.size).ok_or(Error::Conflict)?;
+        let kind = item_kind(plugin, manifest.format, manifest.size).ok_or(Error::Conflict)?;
+        if plugin == "telegram"
+            && manifest.format == Format::Mp4
+            && !proof.valid_telegram_video().map_err(|_| Error::Conflict)?
+        {
+            return Err(Error::InvalidVideo);
+        }
         if !ids.insert(&manifest.stage_id) {
             return Err(Error::Conflict);
         }
@@ -294,6 +381,7 @@ fn preparation(
         items.push(AlbumItem {
             path: original.path().to_str().ok_or(Error::Conflict)?.into(),
             kind: Some(kind),
+            filename: (plugin == "telegram").then(|| manifest.name.clone()),
             ..Default::default()
         });
         originals.push(original);
@@ -302,7 +390,7 @@ fn preparation(
 }
 
 /// Admit an ordered album of original stages, send it once, and commit its exact
-/// confirmed message. Only a fresh invocation that commits all members may send.
+/// confirmed messages. Only a fresh invocation that commits all stages may send.
 pub async fn execute(
     core: Arc<Core>,
     stages: Vec<VerifiedStageBinding>,
@@ -319,8 +407,8 @@ pub async fn execute(
     let scope = stages[0].manifest().scope.clone();
     let owner = stages[0].original_owner();
     let observed = owner.observation();
-    if scope.plugin != "max"
-        || scope.topic.is_some()
+    if !matches!(scope.plugin.as_str(), "max" | "telegram")
+        || (scope.plugin == "max" && scope.topic.is_some())
         || run.is_cancelled()
         || !core.accounts().owns_storage_observation(&observed)
         || stages.iter().any(|stage| {
@@ -331,16 +419,23 @@ pub async fn execute(
     }
     let producer = core
         .host()
-        .source_producer("max", &scope.account)
+        .source_producer(&scope.plugin, &scope.account)
         .await
         .map_err(|_| Error::Unavailable)?;
     if run.is_cancelled() || producer.account() != scope.account {
         return Err(Error::Unavailable);
     }
-    let (originals, items) = preparation(&stages)?;
+    let plugin = scope.plugin.clone();
+    let (stages, originals, items) = tokio::task::spawn_blocking(move || {
+        let (originals, items) = preparation(&plugin, &stages)?;
+        Ok::<_, Error>((stages, originals, items))
+    })
+    .await
+    .map_err(|_| Error::Unavailable)??;
     let request = MessagesSendAlbumParams {
         account_id: scope.account,
         chat_id: scope.chat,
+        topic_id: scope.topic,
         items,
         caption: (!caption.is_empty()).then_some(caption),
         ..Default::default()
@@ -357,8 +452,14 @@ pub async fn execute(
                     .send(&request.account_id, &request.chat_id)
                     .map_err(|_| Error::Conflict)?,
             );
-            let target = Target::capture(tx, &observed, &request.chat_id, None, None)
-                .map_err(|_| Error::Conflict)?;
+            let target = Target::capture(
+                tx,
+                &observed,
+                &request.chat_id,
+                request.topic_id.as_deref(),
+                None,
+            )
+            .map_err(|_| Error::Conflict)?;
             let frame = Frame {
                 stages,
                 owner,
@@ -400,28 +501,157 @@ pub async fn execute(
         })??;
     let value = core
         .host()
-        .call_album_once(frame.clone(), send)
+        .call_album_once(frame.clone(), send.clone())
         .await
         .map_err(|_| Error::Unknown)?;
-    let message = serde_json::from_value::<MessagesResult>(value)
+    let telegram = frame.producer.plugin() == "telegram";
+    let messages = serde_json::from_value::<MessagesResult>(value)
         .ok()
-        .and_then(|result| confirmed(&frame.params, result.messages))
+        .and_then(|result| confirmed(frame.producer.plugin(), &frame.params, result.messages))
         .ok_or(Error::Unknown)?;
-    let message_id = message.id.clone();
-    let applied = core.managed_proofs().with_transaction(move |full| {
-        let db = full.transaction();
-        frame.check(db)?;
-        frame.check_receipt(db)?;
-        let applied = full.ingest().apply_confirmed_send_in(
-            db, (&frame.owner.observation(), &frame.owner), &frame.target, &message, "local.album_sent",
-            |existing| existing.ext == message.ext,
-        ).map_err(|_| Error::Unknown)?;
-        let changed = db.execute("UPDATE managed_album_attempt SET message_id=?2 WHERE id=?1 AND message_id IS NULL",
-            params![frame.attempt, message.id]).map_err(ch_db::Error::from)?;
-        if changed != 1 { return Err(Error::Unknown); }
-        frame.check(db)?;
-        Ok(applied)
-    }).await.map_err(|_| Error::Unknown)?.map_err(|_: Error| Error::Unknown)?;
-    core.bus().publish_local("album_send", applied);
+    let message_id = messages[0].id.clone();
+    let receipt_id = message_id.clone();
+    let applied = core
+        .managed_proofs()
+        .with_transaction(move |full| {
+            let db = full.transaction();
+            frame.check(db)?;
+            frame.check_receipt(db)?;
+            let owner = frame.owner.observation();
+            let conversation = if telegram {
+                Some(
+                    ch_db::get_conversation(db, &frame.params.account_id, &frame.params.chat_id)?
+                        .ok_or(Error::Unknown)?
+                        .id,
+                )
+            } else {
+                None
+            };
+            let mut applied = Vec::with_capacity(messages.len());
+            for message in &messages {
+                let same_content = |existing: &ch_db::MessageRow| {
+                    existing.ext == message.ext
+                        && (!telegram
+                            || (!existing.is_scheduled
+                                && existing.grouped_id == message.grouped_id
+                                && existing.text.as_deref().unwrap_or_default()
+                                    == message.text.as_deref().unwrap_or_default()
+                                && existing.media.as_ref().map(|media| &media.kind)
+                                    == message.media.as_ref().map(|media| &media.kind)))
+                };
+                if let Some(conversation) = conversation
+                    && ch_db::history_message_suppressed(db, conversation, &message.id, false)?
+                {
+                    return Err(Error::Unknown);
+                }
+                let item = full
+                    .ingest()
+                    .apply_confirmed_send_in(
+                        db,
+                        (&owner, &frame.owner),
+                        &frame.target,
+                        message,
+                        "local.album_sent",
+                        same_content,
+                    )
+                    .map_err(|_| Error::Unknown)?;
+                if let Some(conversation) = conversation {
+                    let stored = ch_db::get_message(db, conversation, &message.id)?;
+                    if !stored.is_some_and(|row| {
+                        row.direction == "out"
+                            && row.deleted_at.is_none()
+                            && row.topic_id == message.topic_id
+                            && row.sent_at == message.sent_at.unix_millis()
+                            && row
+                                .sender_id
+                                .as_ref()
+                                .zip(message.sender_id.as_ref())
+                                .is_none_or(|(cached, confirmed)| cached == confirmed)
+                            && same_content(&row)
+                    }) {
+                        return Err(Error::Unknown);
+                    }
+                }
+                applied.push(item);
+            }
+            let changed = db.execute(
+                "UPDATE managed_album_attempt SET message_id=?2 WHERE id=?1 AND message_id IS NULL",
+                params![frame.attempt, receipt_id],
+            ).map_err(ch_db::Error::from)?;
+            if changed != 1 {
+                return Err(Error::Unknown);
+            }
+            frame.check(db)?;
+            Ok(applied)
+        })
+        .await
+        .map_err(|_| Error::Unknown)?
+        .map_err(|_: Error| Error::Unknown)?;
+    for item in applied {
+        core.bus().publish_local("album_send", item);
+    }
+    // A clear may capture the thread only after the actual send AND cache publication.
+    drop(send);
     Ok(message_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn telegram_receipt_requires_every_original_ordered_member_in_its_scope() {
+        let request = MessagesSendAlbumParams {
+            account_id: "fixture".into(),
+            chat_id: "-1000000000008".into(),
+            topic_id: Some("42".into()),
+            caption: Some("Album".into()),
+            items: vec![
+                AlbumItem {
+                    kind: Some(FileKind::Video),
+                    ..Default::default()
+                },
+                AlbumItem {
+                    kind: Some(FileKind::Photo),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let member = |id, kind, text| -> Message {
+            serde_json::from_value(json!({
+                "id": id, "chat_id": request.chat_id, "topic_id": "42", "direction": "out",
+                "sent_at": "2026-01-01T00:00:00.000Z", "grouped_id": "-99",
+                "text": text, "media": {"kind":kind},
+            }))
+            .unwrap()
+        };
+        let first = member("201", "video", "Album");
+        let second = member("202", "photo", "");
+        assert_eq!(
+            confirmed("telegram", &request, vec![first.clone(), second.clone()]).unwrap()[1].id,
+            "202"
+        );
+        assert!(confirmed("telegram", &request, vec![first.clone()]).is_none());
+        assert!(confirmed("telegram", &request, vec![second.clone(), first.clone()]).is_none());
+        for (field, value) in [
+            ("id", json!("201")),
+            ("chat_id", json!("-1000000000009")),
+            ("topic_id", json!("43")),
+            ("grouped_id", json!("-100")),
+            ("direction", json!("in")),
+            ("is_scheduled", json!(true)),
+            ("text", json!("Album")),
+            ("media", json!({"kind":"photo","path":"/fixture"})),
+        ] {
+            let mut item = serde_json::to_value(&second).unwrap();
+            item[field] = value;
+            let wrong = serde_json::from_value(item).unwrap();
+            assert!(
+                confirmed("telegram", &request, vec![first.clone(), wrong]).is_none(),
+                "{field}"
+            );
+        }
+    }
 }

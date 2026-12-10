@@ -13,6 +13,7 @@ from telethon import functions, types as tl, utils
 from .actions import fetch
 from .cache import MAX_BYTES
 from .mapping import entities_to_tl, identifier, message, resolve_chat
+from .mp4 import InvalidVideo, video_track
 
 
 @dataclass
@@ -65,9 +66,9 @@ def specification(stream, size, basename, p):
     kind = p.kind or "auto"
     if kind not in ("auto", "photo", "document", "voice", "video", "video_note"):
         raise rpc.InvalidParams(field="kind")
-    if kind in ("video", "video_note"):
-        raise rpc.NotSupported("Uploading video requires metadata support that is not available yet.",
-                               capability="send.video_note" if kind == "video_note" else "send.file")
+    if kind == "video_note":
+        raise rpc.NotSupported("Uploading video notes is not available.", capability="send.video_note")
+    before = os.fstat(stream.fileno())
     header = stream.read(12)
     stream.seek(0)
     image = header.startswith(b"\xff\xd8\xff") or header.startswith(b"\x89PNG\r\n\x1a\n")
@@ -93,6 +94,15 @@ def specification(stream, size, basename, p):
         raise rpc.InvalidParams("Telegram assigns the MIME type of uploaded photos; use a document to set it.", field="mime")
     mime = supplied_mime or mimetypes.guess_type(filename)[0] or ("audio/ogg" if kind == "voice" else "application/octet-stream")
     attributes = [tl.DocumentAttributeFilename(filename)]
+    if kind == "video":
+        try:
+            seconds, width, height = video_track(stream, size)
+        except (InvalidVideo, OSError):
+            raise rpc.InvalidParams("Select an MP4 video with readable track metadata.", field="path") from None
+        if supplied_mime is not None and supplied_mime != "video/mp4":
+            raise rpc.InvalidParams("MP4 videos use the video/mp4 MIME type.", field="mime")
+        mime = "video/mp4"
+        attributes.append(tl.DocumentAttributeVideo(seconds, width, height))
     if kind == "voice":
         if duration is None or type(duration) is not int or not 0 <= duration < 2**31:
             raise rpc.InvalidParams("Supply the voice note duration in seconds.", field="duration")
@@ -108,9 +118,9 @@ def specification(stream, size, basename, p):
     if ttl is not None and (type(ttl) is not int or not 0 <= ttl < 2**31):
         raise rpc.InvalidParams(field="ttl_seconds")
     info = os.fstat(stream.fileno())
-    if info.st_size != size:
-        raise rpc.InvalidParams("The selected file changed before upload.", field="path")
     fingerprint = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    if info.st_size != size or fingerprint != (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns):
+        raise rpc.InvalidParams("The selected file changed before upload.", field="path")
     return Upload(stream, size, filename, kind, mime, attributes, p.spoiler, p.as_file or kind == "document", ttl, fingerprint)
 
 
@@ -139,6 +149,8 @@ async def upload_media(account, client, spec, *, offset=0, total=None):
     transport_name = spec.filename
     if spec.kind == "photo" and Path(transport_name).suffix.lower() not in (".jpg", ".jpeg", ".png"):
         transport_name += ".jpg"
+    elif spec.kind == "video" and Path(transport_name).suffix.lower() != ".mp4":
+        transport_name += ".mp4"
     elif not Path(transport_name).suffix:
         transport_name += ".bin"
     handle = await client.upload_file(spec.stream, file_size=spec.size, file_name=transport_name,
@@ -179,6 +191,59 @@ async def confirmations(client, peer, chat_id, response, random_ids):
     return result
 
 
+def album_media_id(media):
+    if isinstance(media, tl.MessageMediaPhoto) and isinstance(media.photo, tl.Photo):
+        return "photo", media.photo.id
+    if isinstance(media, tl.MessageMediaDocument) and isinstance(media.document, tl.Document):
+        return "document", media.document.id
+    return None
+
+
+def album_confirmations(p, response, inputs, expected_media):
+    failure = "Telegram did not return the exact native album confirmation."
+    expected_ids = {item.random_id for item in inputs}
+    if len(expected_ids) != len(inputs):
+        raise rpc.Internal(failure)
+    ids, received, group_members = {}, {}, {}
+    updates = getattr(response, "updates", [])
+    for update in updates:
+        if isinstance(update, tl.UpdateMessageID) and update.random_id in expected_ids:
+            if update.random_id in ids or not 0 < update.id < 2**31:
+                raise rpc.Internal(failure)
+            ids[update.random_id] = update.id
+    if len(ids) != len(inputs) or len(set(ids.values())) != len(inputs):
+        raise rpc.Internal(failure)
+    mapped_ids = set(ids.values())
+    for update in updates:
+        if isinstance(update, (tl.UpdateNewMessage, tl.UpdateNewChannelMessage)):
+            item = message(update.message)
+            if item is None or item.chat_id != p.chat_id:
+                continue
+            if item.grouped_id is not None:
+                group_members.setdefault(item.grouped_id, set()).add(update.message.id)
+            if update.message.id in mapped_ids:
+                if update.message.id in received:
+                    raise rpc.Internal(failure)
+                received[update.message.id] = item, album_media_id(update.message.media)
+    result = []
+    reply_id = p.reply_to.message_id if p.reply_to else p.topic_id
+    for sent, media_id in zip(inputs, expected_media, strict=True):
+        pair = received.get(ids[sent.random_id])
+        if pair is None:
+            raise rpc.Internal(failure)
+        item, observed_media = pair
+        if (item.direction != "out" or item.topic_id != p.topic_id or item.text != sent.message
+                or item.grouped_id is None or item.grouped_id == "0" or media_id != observed_media
+                or item.reply_to and (item.reply_to.message_id != reply_id or item.reply_to.chat_id not in (None, p.chat_id))
+                or p.reply_to and item.reply_to is None
+                or result and item.grouped_id != result[0].grouped_id):
+            raise rpc.Internal(failure)
+        result.append(item)
+    if group_members[result[0].grouped_id] != mapped_ids:
+        raise rpc.Internal(failure)
+    return result
+
+
 async def send_file(account, client, p):
     text, entities = caption(p.caption, p.entities)
     reply = reply_header(p)
@@ -196,6 +261,8 @@ async def send_file(account, client, p):
 
 
 async def send_album(account, client, p):
+    if p.schedule_at is not None:
+        raise rpc.NotSupported("Scheduled Telegram albums are unavailable.", capability="send.album")
     if not 2 <= len(p.items) <= 10:
         raise rpc.InvalidParams("Select between two and ten album files.", field="items")
     reply = reply_header(p)
@@ -218,12 +285,13 @@ async def send_album(account, client, p):
             if item.kind == "voice":
                 raise rpc.NotSupported("Voice notes cannot be sent in this album.", capability="send.album")
             prepared.append((specification(stream, size, filename, item), text, entities))
-        if len({spec.kind for spec, _, _ in prepared}) != 1:
-            raise rpc.NotSupported("Photo and document albums must be sent separately.", capability="send.album")
+        kinds = {spec.kind for spec, _, _ in prepared}
+        if "document" in kinds and len(kinds) != 1:
+            raise rpc.NotSupported("Photo and video albums cannot contain documents.", capability="send.album")
         peer = await resolve_chat(client, p.chat_id)
         total = sum(spec.size for spec, _, _ in prepared)
         await account.progress(0, total, direction="upload", force=True)
-        inputs, offset = [], 0
+        inputs, expected_media, offset = [], [], 0
         for spec, text, entities in prepared:
             uploaded = await upload_media(account, client, spec, offset=offset, total=total)
             stored = await client(functions.messages.UploadMediaRequest(peer=peer, media=uploaded))
@@ -234,9 +302,12 @@ async def send_album(account, client, p):
             else:
                 raise rpc.Internal("Telegram did not return the uploaded album media.")
             inputs.append(tl.InputSingleMedia(media=media, message=text, entities=entities))
+            expected_media.append(album_media_id(stored))
             offset += spec.size
+        if len({item.random_id for item in inputs}) != len(inputs):
+            raise rpc.Internal("Telegram album members do not have distinct request IDs.")
         request = functions.messages.SendMultiMediaRequest(peer=peer, multi_media=inputs, reply_to=reply, silent=p.silent)
         response = await client(request)
-        result = await confirmations(client, peer, p.chat_id, response, [item.random_id for item in inputs])
+        result = album_confirmations(p, response, inputs, expected_media)
         await account.progress(total, total, direction="upload", force=True)
     return dto.MessagesResult(messages=result)

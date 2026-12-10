@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { CachedMediaDescriptor,CoreClient,Message,ThreadKey } from "../src/core";
-import { cachedMediaFingerprint,cachedMediaOwnerChanged,cachedMediaTarget,cachedMediaToken,cachedMediaView,cachedMediaWork,validCachedMedia } from "../src/components/thread/cachedMedia";
+import type { CachedMediaDescriptor,CoreClient,HistoryPage,Message,ThreadKey } from "../src/core";
+import { cachedGalleryHistory,cachedMediaFingerprint,cachedMediaGallery,cachedMediaMoveObserved,cachedMediaObserved,cachedMediaOwnerChanged,cachedMediaTarget,cachedMediaToken,cachedMediaView,cachedMediaWork,validCachedMedia } from "../src/components/thread/cachedMedia";
 import { createNativeClient } from "../src/core/adapters/native";
 import { createClient } from "../src/core/adapters/client";
 import { binaryMediaSource,blobMediaSource,nativeImageSource,validMediaResource,disposeMediaResource } from "../src/core/mediaSource";
@@ -178,4 +178,95 @@ test("adopted Blob resource disposes exactly once on decoder failure/repeated cl
   try{const expected=descriptor("audio"),source=binaryMediaSource(expected,new ArrayBuffer(5));const viewer=cachedMediaView(core({openCachedMedia:async()=>{++opens;return expected;},cachedMediaSource:async()=>source,closeCachedMedia:async()=>{++closes;return null;}}),target());
     await viewer.open(()=>true);await viewer.open(()=>true);assert.equal(opens,1);viewer.decodeFailed();viewer.invalidate();source.dispose();assert.equal(revocations,1);assert.equal(closes,1);assert.equal(viewer.snapshot().source,null);
   }finally{URL.revokeObjectURL=original;}
+});
+
+
+test("gallery keeps exact rows and album members within the original observed topic and gap run", () => {
+  const photo = { ...message.attachment!, kind: "photo" as const, attachmentId: "photo:4" };
+  const video = { ...photo, kind: "video" as const, attachmentId: "video:4", mime: "video/webm" };
+  const grouped = { ...message, groupedId: "grouped" };
+  const telegramVideo = { ...grouped, messageId: "video", rowKey: "2", mediaKind: "video", attachment: { ...message.attachment!, kind: "video" } };
+  const album = { ...message, rowKey: "3", messageId: "album", attachment: null, attachments: [photo, video] };
+  const spoiler = { ...message, rowKey: "4", messageId: "spoiler", attachment: { ...photo, hasSpoiler: true } };
+  const audio = { ...message, rowKey: "5", messageId: "audio", mediaKind: "voice", attachment: { ...message.attachment!, kind: "voice" } };
+  const elsewhere = { ...message, rowKey: "6", messageId: "other-topic", topicId: "other" };
+  const echo = { ...message, rowKey: "7", messageId: "local:echo" };
+  const later = { ...message, rowKey: "8", messageId: "past-gap" };
+  const messageItem = (value: Message) => ({ kind: "message" as const, message: value });
+  const page: HistoryPage = { ownerContext: owner, moreOlder: true, moreNewer: true, items: [
+    grouped, telegramVideo, elsewhere, album, spoiler, audio, echo,
+  ].map(messageItem) };
+  page.items.push({ kind: "gap", gapId: "gap" }, messageItem(later));
+  const original = cachedMediaTarget(thread, album, owner, video.attachmentId)!;
+  const entries = cachedMediaGallery(original, page);
+  assert.deepEqual(entries.map(item => [item.selection.messageId, item.attachmentId ?? null]), [
+    ["message", null], ["video", null], ["album", "photo:4"], ["album", "video:4"],
+  ]);
+  assert.equal(entries.at(-1), original, "directly clicked inner attachment stays selected");
+  assert.equal(cachedMediaMoveObserved(entries[1], entries[2], page), true);
+  for (const to of [cachedMediaTarget(thread, elsewhere, owner)!, cachedMediaTarget(thread, later, owner)!,
+    { ...entries[2], thread: { ...thread, chatId: "other-chat" } }]) {
+    assert.equal(cachedMediaMoveObserved(entries[1], to, page), false);
+  }
+  assert.equal(cachedMediaMoveObserved(entries[1], entries[2], { ...page, items: [messageItem(telegramVideo), {kind:"gap",gapId:"new"}, messageItem(album)] }), false);
+  assert.equal(cachedMediaMoveObserved(entries[1], entries[2], { ...page, ownerContext: { ...owner, contextToken: "e".repeat(32) } }), false);
+  assert.equal(cachedMediaMoveObserved(entries[1], entries[2], { ...page, items: [messageItem(telegramVideo), messageItem({ ...album, attachments: [{ ...photo, name: "changed" }, video] })] }), false);
+  assert.equal(cachedMediaObserved(original, { ...page, items: [] }), true, "losing the viewport alone keeps an already installed source");
+  assert.equal(cachedMediaObserved(original, { ...page, items: [] }, true), false, "movement requires full current row evidence");
+  assert.deepEqual(cachedMediaGallery(cachedMediaTarget(thread, audio, owner)!, page), []);
+});
+
+test("gallery navigation reserves the actual lane through close and rejects missing close acknowledgement", async () => {
+  for (const ok of [true, false]) {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const calls: string[] = [];
+    const client = core({
+      openCachedMedia: async ({ selection }) => { calls.push(selection.messageId); return descriptor(); },
+      closeCachedMedia: async () => { calls.push("close"); await held; if (!ok) throw Error("close lost"); return null; },
+    });
+    const initial = target();
+    const viewer = cachedMediaView(client, initial);
+    const next = cachedMediaTarget(thread, { ...message, rowKey: "2", messageId: "next" }, owner)!;
+    await viewer.open(() => true);
+    const replacing = viewer.move(next, () => true, () => calls.push("detach"));
+    assert.equal(cachedMediaWork(client).busy(), true);
+    assert.equal(viewer.snapshot().source, null);
+    assert.deepEqual(calls, ["message", "detach", "close"]);
+    await cachedMediaView(client, next).open(() => true);
+    assert.equal(calls.length, 3, "another viewer cannot acquire the occupied lane");
+    release();
+    await replacing;
+    assert.deepEqual(calls, ok ? ["message", "detach", "close", "next"] : ["message", "detach", "close"]);
+    assert.equal(viewer.snapshot().target, ok ? next : initial);
+    assert.equal(viewer.snapshot().navigationBlocked, !ok);
+    if (!ok) assert.match(viewer.snapshot().notice, /Could not close the previous attachment/);
+    viewer.invalidate();
+  }
+});
+
+
+test("gallery freshness is scoped and only a post-invalidation History request can renew it", () => {
+  const history = cachedGalleryHistory(thread);
+  const makePage = (): HistoryPage => ({ ownerContext: owner, items: [], moreOlder: false, moreNewer: false });
+  const original = history.record(makePage(), history.revision());
+  const outstanding = history.revision();
+  let invalidations = 0;
+  const stop = history.subscribe(() => { ++invalidations; });
+  history.observe({ kind: "account", accountId: "foreign" });
+  history.observe({ kind: "topics", accountId: thread.accountId, chatId: "foreign" });
+  assert.equal(history.current(original), true);
+  assert.equal(invalidations, 0);
+  history.observe({ kind: "account", accountId: thread.accountId });
+  assert.equal(invalidations, 1);
+  assert.equal(history.current(original), false);
+  assert.equal(history.current(history.record(makePage(), outstanding)), false);
+  const refreshed = history.record(makePage(), history.revision());
+  assert.equal(history.current(refreshed), true);
+  history.observe({ kind: "topics", accountId: thread.accountId, chatId: thread.chatId });
+  assert.equal(history.current(refreshed), false);
+  assert.equal(invalidations, 2);
+  stop();
+  history.observe({ kind: "historyClear", accountId: thread.accountId, chatId: thread.chatId });
+  assert.equal(invalidations, 2);
 });

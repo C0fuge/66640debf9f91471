@@ -112,6 +112,7 @@ fn inline_buttons(message:&MessageRow)->Vec<Value> {
 pub(crate) fn history(page: Page) -> Value {
     let history_generation=page.history_generation().map(generation);
     let timestamp_history=page.timestamp_history;
+    let telegram = page.owner_observation().is_some_and(|owner| owner.owner().plugin_id == "telegram");
     let items=page.items.into_iter().map(|i|match i{
         Item::Gap(g)=>json!({"kind":"gap","gapId":g.gap_id.to_string()}),
         Item::Message(m)=>{
@@ -126,10 +127,16 @@ pub(crate) fn history(page: Page) -> Value {
                 .map(|reply|json!({"messageId":reply.message_id,"chatId":reply.chat_id}));
             let entities:Vec<_>=m.entities.unwrap_or_default().into_iter()
                 .filter(|e|e.offset<=JS_MAX && e.length<=JS_MAX).map(Span::from).collect();
+            let grouped_id = m.grouped_id.filter(|id| telegram && attachment.is_some()
+                && !m.is_scheduled && matches!(media.as_deref(), Some("photo" | "video"))
+                && id.parse::<i64>().is_ok_and(|value| value != 0 && value.to_string() == *id));
             let mut item=json!({"kind":"message","message":{"rowKey":m.id.to_string(),"messageId":m.message_id,
                 "topicId":m.topic_id,"direction":m.direction,"sentAt":m.sent_at.to_string(),
                 "senderName":m.sender_name.or(m.sender_title),"text":m.text,"entities":entities,
                 "mediaKind":media,"attachment":attachment,"poll":poll,"reactions":null,"replyTo":reply,"edited":m.edited,"deleted":m.deleted_at.is_some(),"delivery":m.delivery,"isPinned":m.is_pinned.unwrap_or(false)}});
+            if let Some(grouped_id) = grouped_id {
+                item["message"]["groupedId"] = json!(grouped_id);
+            }
             if !buttons.is_empty() {item["message"]["inlineButtons"]=json!(buttons);}
             if let Some(members) = album {
                 item["message"]["attachments"] = json!(members.into_iter().map(|member| {

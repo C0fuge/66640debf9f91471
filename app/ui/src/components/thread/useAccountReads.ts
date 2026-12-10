@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { CoreClient } from "../../core";
+import type { CoreChange, CoreClient } from "../../core";
 import { failureText } from "./shared";
 
 type Task = (active: () => boolean) => Promise<void>;
@@ -10,9 +10,10 @@ interface Controller {
 
 // Each mounted selection has one subscription and one queue for snapshot reads.
 // A dirty flag survives a read/action in flight, including the initial read.
-export function useAccountReads(client: CoreClient, accountId: string, read: Task) {
+export function useAccountReads(client: CoreClient, accountId: string, read: Task, observe?: (change: CoreChange) => void) {
   const reader = useRef(read);
-  useLayoutEffect(() => { reader.current = read; }, [read]);
+  const observer = useRef(observe);
+  useLayoutEffect(() => { reader.current = read; observer.current = observe; }, [read, observe]);
   const controller = useRef<Controller | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [subscribed, setSubscribed] = useState(false);
@@ -66,6 +67,8 @@ export function useAccountReads(client: CoreClient, accountId: string, read: Tas
     void (async () => {
       try {
         const stop = await client.subscribe(change => {
+          if (!active) return;
+          observer.current?.(change);
           if ((change.kind === "reset" || change.kind === "inventory") || ((change.kind === "account" || change.kind === "topics" || change.kind === "historyClear") && change.accountId === accountId)) reload();
         });
         if (!active) { stop(); return; }

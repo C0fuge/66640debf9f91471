@@ -3,6 +3,7 @@
 pub mod manifest;
 mod fd;
 mod verify;
+mod mp4;
 mod claim;
 mod phase_metadata;
 mod identity;

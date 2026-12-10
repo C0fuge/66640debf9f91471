@@ -13,7 +13,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import type { AccountSummary, ChatSummary, CoreClient, HistoryItem, HistoryPage, MediaAccess, Message, PluginSummary, ReplyOwnerContext, ReplySelection, ThreadKey, ThreadPaneProps } from "../core";
 import { draftFor, replySelection } from "./composer/drafts";
-import { distinctItems, historyKey, messageDate, pageSize, prependPage } from "./thread/history";
+import { distinctItems, groupHistoryRows, historyKey, messageDate, pageSize, prependPage, unreadStart } from "./thread/history";
 import { RichText } from "./thread/RichText";
 import { ChatAvatar } from "./thread/ChatAvatar";
 import { watchLocalHistory } from "./thread/historySignal";
@@ -36,7 +36,7 @@ import { ScheduledMessagesPanel } from "./thread/ScheduledMessagesPanel";
 import { PinnedPanel } from "./thread/PinnedPanel";
 import { CachedSearchPanel } from "./thread/CachedSearchPanel";
 import { CachedMediaViewer } from "./thread/CachedMediaViewer";
-import { cachedMediaFingerprint,cachedMediaOwnerChanged,cachedMediaTarget,cachedMediaWork,type CachedMediaTarget } from "./thread/cachedMedia";
+import { cachedGalleryHistory,cachedMediaGallery,cachedMediaTarget,cachedMediaWork,type CachedMediaTarget } from "./thread/cachedMedia";
 import { previewNavigation } from "./thread/previewNavigation";
 import { ProfileCard, profileAvailable } from "./profiles/ProfileCard";
 import { senderSelection } from "./profiles/profileRead";
@@ -171,7 +171,7 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
   </article>;
 }
 
-type ScrollTarget = { bottom: true } | { key: string; inset: number };
+type ScrollTarget = { bottom: true } | { key: string; inset: number } | { unread: string };
 
 function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPage }: {
   client: CoreClient; chat: ChatSummary; plugin?: PluginSummary | null; account?: AccountSummary | null; mediaAccess?: MediaAccess; focusedPage?: HistoryPage|null;
@@ -183,6 +183,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   useEffect(()=>{const changed=()=>renderClearLedger(v=>v+1);clearLedger.listeners.add(changed);return()=>{clearLedger.listeners.delete(changed);};},[clearLedger]);
   const unknownClear=clearLedger.receipts.some(receipt=>receipt.field==="clearHistory"&&receipt.phase==="unknown"&&receipt.thread.accountId===thread.accountId&&receipt.thread.chatId===thread.chatId);
   const [page, setPage] = useState<HistoryPage | null>(null);
+  const unreadAtOpen = useRef(focusedPage ? 0 : chat.unreadCount);
+  const [unreadMarker, setUnreadMarker] = useState<ReturnType<typeof unreadStart>>(null);
   const [emojiPreview, setEmojiPreview] = useState<MessageEmoji | null>(null);
   const [profile, setProfile] = useState<ReplySelection | null>(null);
   const [replySource,setReplySource]=useState<ReplySelection|null>(null);
@@ -216,8 +218,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     && account.state === "connected" && !account.reconnecting;
   const [poll, setPoll] = useState<PollSelection | null>(null);
   const [media, setMedia] = useState<MediaSelection | null>(null);
-  const [viewer,setViewer]=useState<CachedMediaTarget|null>(null);
+  const [viewer,setViewer]=useState<{target:CachedMediaTarget;gallery:CachedMediaTarget[]}|null>(null);
   const viewerWork=useMemo(()=>cachedMediaWork(client),[client]);
+  const galleryHistory=useMemo(()=>cachedGalleryHistory(thread),[client,thread.accountId,thread.chatId,thread.topicId]);
   const [,renderViewer]=useState(0);
   useEffect(()=>viewerWork.subscribe(()=>renderViewer(value=>value+1)),[viewerWork]);
   const [reaction, setReaction] = useState<ReactionSelection | null>(null);
@@ -227,17 +230,22 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const scroller = useRef<HTMLDivElement>(null);
   const scrollTarget = useRef<ScrollTarget | null>({ bottom: true });
   const lastScroll = useRef(0);
+  const [floatingDate, setFloatingDate] = useState<string | null>(null);
+  const dateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (dateTimer.current !== null) clearTimeout(dateTimer.current);
+  }, []);
   const [away, setAway] = useState(false);
   const [focusedHistoryKey, setFocusedHistoryKey] = useState<string | null>(null);
 
   const rows = useMemo(() => {
     let previousDay: string | undefined;
     let previousSender: string | undefined;
-    return (page?.items ?? []).map(item => {
+    const members = (page?.items ?? []).map(item => {
       if (item.kind === "gap") {
         previousSender = undefined;
         previousDay = undefined;
-        return { key: historyKey(item), item, date: null, day: null, showSender: false };
+        return { key: historyKey(item), item, date: null, day: null, showSender: false, unread: false };
       }
       const message = item.message;
       const date = messageDate(message.sentAt, locale);
@@ -247,10 +255,13 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       const newDay = day !== previousDay;
       previousSender = sender;
       previousDay = day;
-      return { key: historyKey(item), item, date, day: newDay ? day : null, showSender };
+      const key = historyKey(item);
+      return { key, item, date, day: newDay ? day : null, showSender, unread: key === unreadMarker?.key };
     });
-  }, [page, locale, t]);
+    return groupHistoryRows(members).map(group => ({ key: group[0].key, members: group }));
+  }, [page, locale, t, unreadMarker]);
 
+  const unreadLabel = unreadMarker?.partial ? "Earlier unread messages are outside this page" : "Unread messages";
   const hasOlder = Boolean(page?.moreOlder);
   const timestampHistory = page?.timestampHistory;
   const leading = hasOlder || timestampHistory ? 1 : 0;
@@ -271,6 +282,17 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     },
   });
 
+  function showScrollDate(element: HTMLDivElement) {
+    const top = element.scrollTop;
+    const first = virtual.getVirtualItems().find(cell => cell.start <= top && cell.end > top);
+    const row = first && rows[first.index - leading]?.members[0];
+    const visibleDay = first && row?.day && top - first.start < 18;
+    const label = visibleDay ? null : row?.date?.day ?? null;
+    setFloatingDate(label);
+    if (dateTimer.current !== null) clearTimeout(dateTimer.current);
+    dateTimer.current = label ? setTimeout(() => setFloatingDate(null), 1000) : null;
+  }
+
   function rememberPosition(prepending: boolean) {
     const element = scroller.current;
     if (!element || (!prepending && element.scrollHeight - element.scrollTop - element.clientHeight < 48)) {
@@ -281,20 +303,31 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     if (visible) scrollTarget.current = { key: String(visible.key), inset: element.scrollTop - visible.start };
   }
 
-  function applyPage(next: HistoryPage, items: HistoryItem[], prepending = false) {
+  function applyPage(next: HistoryPage, items: HistoryItem[], galleryRevision: number | null, prepending = false) {
     rememberPosition(prepending);
     latestLimit.current = Math.min(200, Math.max(pageSize, items.filter(item => item.kind === "message").length));
-    setPage({ ...next, items });
+    setPage(galleryHistory.record({ ...next, items }, galleryRevision));
   }
 
   async function readCached(active: () => boolean) {
     if (skipFirstRead.current) { skipFirstRead.current = false; return; }
     const current = beginNavigation(active);
+    const galleryRevision = galleryHistory.revision();
     const next = await client.history({ thread, window: { kind: "latest" }, limit: latestLimit.current });
-    if (current()) { setCachedFocus(false); focusRow.current = null; applyPage(next, distinctItems(next.items)); }
+    if (!current()) return;
+    const items = distinctItems(next.items);
+    setCachedFocus(false);
+    focusRow.current = null;
+    applyPage(next, items, galleryRevision);
+    if (unreadAtOpen.current > 0) {
+      const marker = unreadStart(items, unreadAtOpen.current);
+      unreadAtOpen.current = 0;
+      setUnreadMarker(marker);
+      if (marker) scrollTarget.current = { unread: marker.key };
+    }
   }
-  const reads = useAccountReads(client, thread.accountId, readCached);
-  useEffect(() => watchLocalHistory(client, thread, reads.reload), [client, thread, reads.reload]);
+  const reads = useAccountReads(client, thread.accountId, readCached, galleryHistory.observe);
+  useEffect(() => watchLocalHistory(client, thread, () => { galleryHistory.invalidate(); reads.reload(); }), [client, thread, reads.reload, galleryHistory]);
   useLayoutEffect(() => {
     if (!focusedPage || focusedPage === globalPage.current) return;
     globalPage.current = focusedPage;
@@ -307,7 +340,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     void client.subscribe(change=>{if(active&&(change.kind==="reset"||change.kind==="historyClear"&&change.accountId===thread.accountId&&change.chatId===thread.chatId)){
       ++navigationEpoch.current;previewNav.invalidate();focusRow.current=null;scrollTarget.current={bottom:true};latestLimit.current=pageSize;
       setPage(null);setCachedFocus(false);setFocusedHistoryKey(null);setAction(null);setForwardSource(null);setProfile(null);setReplySource(null);setExtraSource(null);setPoll(null);setReaction(null);setMedia(null);setViewer(null);setSearchOpen(false);setSharedMediaOpen(false);setPinned(false);setNotice("");reads.reload();
-      setEditHistory(null);
+      setEditHistory(null); setUnreadMarker(null); unreadAtOpen.current = 0; setFloatingDate(null);
     }}).then(value=>{if(!active)value();else stop=value;},()=>{});
     return()=>{active=false;stop?.();};
   },[client,thread.accountId,thread.chatId,previewNav,reads.reload]);
@@ -338,7 +371,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
 
   useLayoutEffect(() => {
     if (page?.target && focusRow.current !== null) {
-      const index = rows.findIndex(row => row.item.kind === "message" && row.item.message.messageId === page.target);
+      const index = rows.findIndex(row => row.members.some(member => member.item.kind === "message" && member.item.message.messageId === page.target));
       if (index >= 0) virtual.scrollToIndex(index + leading, { align: "center" });
       scrollTarget.current = null;
       return;
@@ -349,8 +382,11 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     scrollTarget.current = null;
     if ("bottom" in target) {
       if (rows.length) virtual.scrollToIndex(rows.length - 1 + leading, { align: "end" });
+    } else if ("unread" in target) {
+      const index = rows.findIndex(row => row.key === target.unread);
+      if (index >= 0) virtual.scrollToIndex(index + leading, { align: "start" });
     } else {
-      const index = rows.findIndex(row => row.key === target.key);
+      const index = rows.findIndex(row => row.members.some(member => member.key === target.key));
       if (index >= 0) {
         const offset = virtual.getOffsetForIndex(index + leading, "start");
         if (offset) virtual.scrollToOffset(offset[0] + target.inset);
@@ -361,30 +397,45 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   }, [page, leading, rows, virtual]);
 
   useLayoutEffect(() => {
-    if (!focusRow.current || !scroller.current) return;
-    const row = Array.from(scroller.current.querySelectorAll<HTMLElement>("[data-message-id]")).find(element => element.dataset.messageId === focusRow.current);
-    if (row) { row.focus({ preventScroll: true }); focusRow.current = null; }
+    const viewport = scroller.current;
+    if (!focusRow.current || !viewport) return;
+    const row = Array.from(viewport.querySelectorAll<HTMLElement>("[data-message-id]")).find(element => element.dataset.messageId === focusRow.current);
+    if (!row) return;
+    if (row.parentElement?.classList.contains("thread-telegram-album")) {
+      const member = row.getBoundingClientRect();
+      const bounds = viewport.getBoundingClientRect();
+      if (member.top < bounds.top || member.bottom > bounds.bottom) {
+        virtual.scrollToOffset(viewport.scrollTop + member.top - bounds.top, { align: "start" });
+      }
+    }
+    row.focus({ preventScroll: true });
+    focusRow.current = null;
   });
 
-  function showCachedMessage(next: HistoryPage) {
+  function showCachedMessage(next: HistoryPage, galleryRevision: number | null = null) {
     setCachedFocus(true); setNotice(""); setAction(null); setForwardSource(null); setProfile(null); setReplySource(null); setPoll(null); setReaction(null);
     focusRow.current = next.target ?? null; scrollTarget.current = null;
+    unreadAtOpen.current = 0;
+    setUnreadMarker(null);
+    setFloatingDate(null);
     latestLimit.current = pageSize;
-    setPage(next);
+    setPage(galleryHistory.record(next, galleryRevision));
   }
   function openPreview(source:"pins"|"media",messageId:string,context:string,active:()=>boolean):Promise<string|null>{
     if(reads.busy||!reads.subscribed||previewNav.busy()||typeof client.openCachedMessage!=="function")return Promise.resolve(null);
     const current=beginNavigation(active);
+    const galleryRevision = galleryHistory.revision();
     return previewNav.open(messageId,context,current,next=>{
       // Remove the modal and adopt its real target in one parent update, before
       // the History layout effect focuses the target outside the old modal.
       if(source==="pins")setPinned(false);else setSharedMediaOpen(false);
-      showCachedMessage(next);
+      showCachedMessage(next, galleryRevision);
     });
   }
   function clearSearchHighlight() {
     ++navigationEpoch.current;
-    focusRow.current = null; setPage(current => current?.target ? { ...current, target: null } : current);
+    focusRow.current = null; setPage(current => current?.target
+      ? galleryHistory.record({ ...current, target: null }, galleryHistory.current(current) ? galleryHistory.revision() : null) : current);
   }
 
   function loadOlder() {
@@ -394,10 +445,11 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       const current = beginNavigation(active);
       setNotice("");
       try {
+        const galleryRevision = galleryHistory.current(page) ? galleryHistory.revision() : null;
         const next = await client.history({
           thread, window: { kind: "older", before: head?.message.messageId ?? null }, limit: pageSize,
         });
-        if (current()) applyPage(next, prependPage(next, page.items), true);
+        if (current()) applyPage(next, prependPage(next, page.items), galleryRevision, true);
       } catch (cause) {
         if (!current()) return;
         if (failureCode(cause) !== "invalid_request" && failureCode(cause) !== "not_found") throw cause;
@@ -411,12 +463,14 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     reads.run(async active => {
       const current = beginNavigation(active);
       setNotice("");
+      const galleryRevision = galleryHistory.revision();
       const next = await client.history({ thread, window: { kind: "refresh" }, limit: latestLimit.current });
-      if (current()) { setCachedFocus(false); focusRow.current = null; applyPage(next, distinctItems(next.items)); }
+      if (current()) { setCachedFocus(false); focusRow.current = null; applyPage(next, distinctItems(next.items), galleryRevision); }
     });
   }
 
   async function rereadGapWindow(active: () => boolean, count: number) {
+    const galleryRevision = galleryHistory.revision();
     const next = await client.history({ thread, window: { kind: "latest" }, limit: latestLimit.current });
     let items = distinctItems(next.items);
     let moreOlder = next.moreOlder;
@@ -432,7 +486,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       if (merged.length === items.length) break;
       items = merged;
     }
-    if (active()) applyPage({ ...next, moreOlder }, items);
+    if (active()) applyPage({ ...next, moreOlder }, items, galleryRevision);
   }
 
   function fillGap(gapId: string) {
@@ -479,9 +533,6 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const extraMessage=extraSource&&page?.items.find(item=>item.kind==="message"&&item.message.rowKey===extraSource.selection.rowKey&&item.message.messageId===extraSource.selection.messageId);
   const currentExtra=extraSource&&extraMessage?.kind==="message"?messageExtraTarget(extraSource.kind,thread,extraMessage.message,page?.ownerContext??null,extraSource.button):null;
   const extraCurrent=!!(extraSource&&currentExtra&&currentExtra.fingerprint===extraSource.fingerprint&&JSON.stringify(currentExtra.selection)===JSON.stringify(extraSource.selection));
-  const observedViewerTarget=viewer&&page?.items.find(item=>item.kind==="message"&&item.message.messageId===viewer.selection.messageId);
-  const viewerChanged=!!(viewer&&(cachedMediaOwnerChanged(viewer,page?.ownerContext)
-    ||observedViewerTarget?.kind==="message"&&cachedMediaFingerprint(observedViewerTarget.message,viewer.attachmentId)!==viewer.fingerprint));
   const requestsAccess=groupJoinRequestsAccess(client,account,plugin,{...chat,thread:{...thread,topicId:null}});
   const hasMembers = typeof client.listChatMembers === "function" && plugin?.capabilities?.members === true
     && ["group", "supergroup", "channel"].includes(chat.kind);
@@ -507,6 +558,25 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const reactionUnavailable = !!(currentReaction?.kind === "message" && (currentReaction.message.deleted
     || currentReaction.message.messageId.startsWith("local:") || ["sending", "failed"].includes(currentReaction.message.delivery ?? "")));
   const initials = title.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]).join("");
+  function renderBubble(row: (typeof rows)[number]["members"][number]) {
+    if (row.item.kind !== "message") return null;
+    return (
+      <Bubble thread={thread} message={row.item.message} date={row.date} showSender={row.showSender} client={client} plugin={plugin} mediaAccess={mediaAccess}
+        profileOwnerContext={page?.ownerContext ?? null}
+        viewerBusy={viewerWork.busy()} selectViewer={target=>setViewer({target,gallery:cachedMediaGallery(target,page)})}
+        selectEmoji={canReadEmoji ? setEmojiPreview : undefined}
+        selectProfile={canReadProfile ? setProfile : undefined}
+        selectReplies={canReadReplies?setReplySource:undefined}
+        selectReaders={canReadReaders?setExtraSource:undefined} selectTranslation={canTranslate?setExtraSource:undefined}
+        selectTranscription={canTranscribe?setExtraSource:undefined}
+        selectBotButton={canPressBotButton?setExtraSource:undefined}
+        selectForward={canForward?setForwardSource:undefined}
+        selectEditHistory={client.listMessageEditHistory?setEditHistory:undefined}
+        ownerContext={chat.canPost === false ? null : page?.ownerContext ?? null}
+        disabled={reads.busy || !reads.subscribed || actionBusy || reloadRequired} select={setAction} selectPoll={setPoll} selectMedia={setMedia} selectReactions={setReaction} />
+    );
+  }
+
   return <section className={"thread-pane"+(cachedFocus?" thread-pane-cached-focus":"")} aria-label={t("Conversation")}>
     {unknownClear&&<p role="status" className="thread-notice">{t("Cached messages may be stale after an unknown history clear.")}</p>}
     <header className={'thread-header' + (typeof client.openCachedMessage === "function" || requestsAccess.read || hasMembers || hasMediaSearch || thread.topicId !== null && mediaAccess?.saveCopy === true || plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" ? ' thread-header-with-pins' : '')}>
@@ -544,24 +614,28 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       {reloadRequired && <button type="button" onClick={reloadActions} disabled={reads.busy || !reads.subscribed}>{t("Reload before another action")}</button>}
     </div>}
     <div className="thread-stage">
+      {floatingDate && <div className="thread-day thread-floating-date" aria-hidden="true">{floatingDate}</div>}
       <div ref={scroller} className="thread-scroll" tabIndex={0} aria-label={t("Message history")}
         aria-busy={reads.busy} onScroll={event => {
           const el = event.currentTarget;
           const upward = el.scrollTop < lastScroll.current;
           lastScroll.current = el.scrollTop;
           setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 100);
+          showScrollDate(el);
           if (!cachedFocus && upward && el.scrollTop < 72 && !reads.busy) loadOlder();
         }}>
         <div className="thread-virtual" style={{ height: virtual.getTotalSize() }}>
           {virtual.getVirtualItems().map(cell => {
-            const row = rows[cell.index - leading];
-            return <div className={"thread-row" + (row?.item.kind === "message" && page?.target === row.item.message.messageId ? " thread-search-target" : "")}
-              key={cell.key} data-index={cell.index} data-message-id={row?.item.kind === "message" ? row.item.message.messageId : undefined}
+            const group = rows[cell.index - leading];
+            const row = group?.members[0];
+            const standaloneMessage = group?.members.length === 1 && row?.item.kind === "message" ? row.item.message : null;
+            return <div className={"thread-row" + (standaloneMessage && page?.target === standaloneMessage.messageId ? " thread-search-target" : "")}
+              key={cell.key} data-index={cell.index} data-message-id={standaloneMessage?.messageId}
               onFocusCapture={() => setFocusedHistoryKey(String(cell.key))}
               onBlurCapture={event => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setFocusedHistoryKey(current => current === String(cell.key) ? null : current);
               }}
-              tabIndex={row?.item.kind === "message" && page?.target === row.item.message.messageId ? -1 : undefined} ref={virtual.measureElement}
+              tabIndex={standaloneMessage && page?.target === standaloneMessage.messageId ? -1 : undefined} ref={virtual.measureElement}
               style={{ transform: 'translateY(' + cell.start + 'px)' }}>
               {!row ? <>{hasOlder && <button type="button" className="thread-page-button" onClick={loadOlder} disabled={reads.busy}>{t("Load earlier messages")}</button>}
                 {timestampHistory && <p className="thread-history-note" role="status">{t(timestampHistory === "noProgress"
@@ -569,20 +643,17 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
                   : "MAX loads history by time and may miss messages at page boundaries.")}</p>}</>
                 : row.item.kind === "gap" ? <button type="button" className="thread-page-button" disabled={reads.busy}
                   onClick={() => { if (row.item.kind === "gap") fillGap(row.item.gapId); }}>{t("Load missing messages")}</button>
-                : <>{row.day && <div className="thread-day">{row.day}</div>}
-                  <Bubble thread={thread} message={row.item.message} date={row.date} showSender={row.showSender} client={client} plugin={plugin} mediaAccess={mediaAccess}
-                    profileOwnerContext={page?.ownerContext ?? null}
-                    viewerBusy={viewerWork.busy()} selectViewer={setViewer}
-                    selectEmoji={canReadEmoji ? setEmojiPreview : undefined}
-                    selectProfile={canReadProfile ? setProfile : undefined}
-                    selectReplies={canReadReplies?setReplySource:undefined}
-                    selectReaders={canReadReaders?setExtraSource:undefined} selectTranslation={canTranslate?setExtraSource:undefined}
-                    selectTranscription={canTranscribe?setExtraSource:undefined}
-                    selectBotButton={canPressBotButton?setExtraSource:undefined}
-                    selectForward={canForward?setForwardSource:undefined}
-                    selectEditHistory={client.listMessageEditHistory?setEditHistory:undefined}
-                    ownerContext={chat.canPost === false ? null : page?.ownerContext ?? null}
-                    disabled={reads.busy || !reads.subscribed || actionBusy || reloadRequired} select={setAction} selectPoll={setPoll} selectMedia={setMedia} selectReactions={setReaction} /></>}
+                : group && <>{row.day && <div className="thread-day">{row.day}</div>}
+                  {row.unread && <div className="thread-unread-divider" role="separator" aria-label={t(unreadLabel)}>{t(unreadLabel)}</div>}
+                  {group.members.length === 1 ? renderBubble(row) : <div className="thread-telegram-album">
+                    {group.members.map(member => member.item.kind === "message" && (
+                      <div key={member.key} className={page?.target === member.item.message.messageId ? "thread-search-target" : undefined}
+                        data-message-id={member.item.message.messageId}
+                        tabIndex={page?.target === member.item.message.messageId ? -1 : undefined}>
+                        {renderBubble(member)}
+                      </div>
+                    ))}
+                  </div>}</>}
             </div>;
           })}
         </div>
@@ -619,7 +690,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       <EmojiPreview client={client} accountId={thread.accountId} source={emojiPreview.source} label={emojiPreview.label}
         available={canReadEmoji && reads.subscribed}/>
     </AccountDialog>}
-    {viewer&&<CachedMediaViewer client={client} target={viewer} available={!viewerChanged} close={()=>setViewer(null)}/>}
+    {viewer&&<CachedMediaViewer client={client} target={viewer.target} gallery={viewer.gallery} page={page} history={galleryHistory} close={()=>setViewer(null)}/>}
     {reaction && <ReactionPanel selection={reaction} client={client} plugin={plugin} account={account} unavailable={reactionUnavailable} close={() => setReaction(null)} />}
     {forwardSource && forwardSupported(client) && <ForwardMessageDialog client={client} source={forwardSource}
       available={canForward && reads.subscribed && !reloadRequired} close={() => setForwardSource(null)}/>}

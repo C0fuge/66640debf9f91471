@@ -100,7 +100,7 @@ export interface FileStage {
   copiedBytes: string | null;
   outboxId: string | null;
   outboxRow: "present" | "missing" | "unchecked" | null;
-  error: { code: CoreFailure["code"]; reason: "unavailable" | "chooserUncertain" | "unsafeSource"
+  error: { code: CoreFailure["code"]; reason: "unavailable" | "chooserUncertain" | "unsafeSource" | "invalidVideo"
     | "sourceChanged" | "stageChanged" | "tooLarge" | "capacity" | "targetChanged" | "interrupted"
     | "storage" | "admissionUnknown" | "integrity"; outcomeUnknown: boolean } | null;
 }
@@ -235,6 +235,7 @@ export interface Message {
   entities: TextEntity[];
   mediaKind: string | null;
   attachment?: Attachment | null;
+  groupedId?: string;
   attachments?: AlbumAttachment[];
   attachmentCount?: number;
   poll?: PollSnapshot | null;

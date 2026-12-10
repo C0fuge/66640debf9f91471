@@ -3085,6 +3085,7 @@ class AlbumItem:
     spoiler: bool | None = None
     as_file: bool | None = None
     kind: FileKind | str | None = None
+    filename: str | None = None
 
 
 @dataclass(kw_only=True, slots=True)

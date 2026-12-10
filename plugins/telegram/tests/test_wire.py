@@ -397,8 +397,13 @@ def test_file_and_album_upload_wire(core, tmp_path):
               "items": [{"path": str(path), "as_file": True, "spoiler": True}, {"path": str(path), "caption": "Second"}]})["messages"]
     assert len(album) == 2 and [m["text"] for m in album] == ["Album", "Second"]
     assert album[0]["media"]["has_spoiler"] and album[0]["grouped_id"] == album[1]["grouped_id"]
+    scheduled = core.error("messages.send_album", {"account_id": "a", "chat_id": "17",
+                           "items": [{"path": str(path)}, {"path": str(path)}],
+                           "schedule_at": "2027-01-01T00:00:00Z"})
+    assert scheduled["data"]["code"] == "NOT_SUPPORTED"
     assert core.error("messages.send_file", {**p, "kind": "video_note"})["data"]["code"] == "NOT_SUPPORTED"
-    assert core.error("messages.send_file", {**p, "kind": "video"})["data"]["code"] == "NOT_SUPPORTED"
+    assert core.error("messages.send_file", {"account_id": "a", "chat_id": "17", "path": str(path),
+                    "kind": "video"})["data"]["field"] == "path"
     assert core.error("messages.send_file", {**p, "duration": 3})["data"]["field"] == "duration"
     assert core.shutdown() == 0
 

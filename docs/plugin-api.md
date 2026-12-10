@@ -1220,9 +1220,18 @@ that started them.
 
 **`messages.send_album`** (`send.album`)
 - params: `account_id`, `chat_id`, `items: [{path, caption?, entities?, spoiler?,
-  as_file?, kind?}]` (2 to `send.album.max`), `caption?: string` (album caption),
+  as_file?, kind?, filename?}]` (2 to `send.album.max`), `caption?: string` (album caption),
   `entities?`, `reply_to?`, `topic_id?`, `silent?`, `schedule_at?`.
 - result: `messages: [Message]` (one per item, or one for all, as the platform does).
+  For `send.album.layout: "grouped_messages"`, Telegram returns each confirmed
+  outgoing message in submission order, with the same nonzero `grouped_id`.
+  The desktop sends a photo and MP4 video selection as one album, including
+  within a forum topic. Metadata for video items comes from the staged file.
+  The desktop sends albums immediately with one plain caption. The Telegram
+  plugin accepts explicit `reply_to` and `silent`; the desktop album composer
+  has no controls for these options. Telegram rejects `schedule_at` before
+  upload.
+  MAX uses `"single_message"` with every attachment on one message.
 
 **`messages.edit`** (`edit`) — params: `account_id`, `chat_id`, `message_id`,
 `text?: string`, `entities?`, `path?: string` (`edit.media`: replace the media),

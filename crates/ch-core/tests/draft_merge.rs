@@ -207,7 +207,7 @@ fn closed_draft_keeps_a_watermark_for_late_remote_echoes() {
 }
 
 #[test]
-fn undated_list_absence_cannot_clear_a_local_chat_or_topic_draft() {
+fn omitted_list_draft_cannot_clear_a_local_chat_or_topic_draft() {
     let ing = fake();
     let chat = add_chat(&ing, "fake", "chat");
     for (topic, key) in [(None, ""), (Some("topic"), "topic")] {
@@ -223,24 +223,26 @@ fn undated_list_absence_cannot_clear_a_local_chat_or_topic_draft() {
         .unwrap();
         let current = draft(&ing, chat, key);
         let listed = |value| {
-            let (method, params) = if let Some(id) = topic {
-                (
-                    "topics.upsert",
-                    json!({"account_id":"fake","chat_id":"chat","complete":false,
-                    "topics":[{"id":id,"chat_id":"chat","title":"fixture","draft":value}]}),
-                )
+            let (method, mut item) = if let Some(id) = topic {
+                ("topics.upsert", json!({"id":id,"chat_id":"chat","title":"fixture"}))
             } else {
-                (
-                    "conversations.upsert",
-                    json!({"account_id":"fake",
-                    "conversations":[conv("chat", json!({"draft":value}))]}),
-                )
+                ("conversations.upsert", conv("chat", json!({})))
+            };
+            // Telegram's adapter omits an undated DraftMessageEmpty in list
+            // snapshots. Other producers can explicitly send an empty draft.
+            if let Some(draft) = value {
+                item["draft"] = draft;
+            }
+            let params = if topic.is_some() {
+                json!({"account_id":"fake","chat_id":"chat","complete":false,"topics":[item]})
+            } else {
+                json!({"account_id":"fake","conversations":[item]})
             };
             ing.apply("fake", ev(method, params)).unwrap()
         };
         let before = ch_db::millis_to_ts(current.updated_at - 1).unwrap();
         let after = ch_db::millis_to_ts(current.updated_at + 1).unwrap();
-        for value in [json!({"text":""}), json!({"text":"","updated_at":before})] {
+        for value in [None, Some(json!({"text":"","updated_at":before}))] {
             let applied = listed(value);
             assert!(
                 !applied
@@ -250,7 +252,7 @@ fn undated_list_absence_cannot_clear_a_local_chat_or_topic_draft() {
             );
             assert_eq!(draft(&ing, chat, key), current);
         }
-        let applied = listed(json!({"text":"","updated_at":after}));
+        let applied = listed(Some(json!({"text":"","updated_at":after})));
         assert!(applied.changes.contains(&Change::DraftChanged {
             chat_id: "chat".into(),
             topic_id: topic.map(str::to_owned),
@@ -260,7 +262,7 @@ fn undated_list_absence_cannot_clear_a_local_chat_or_topic_draft() {
             .unwrap()
             .unwrap();
         assert_eq!(cleared.updated_at, current.updated_at + 1);
-        listed(json!({"text":""}));
+        listed(None);
         assert_eq!(
             ch_db::get_draft_snapshot(ing.db().conn(), chat, key).unwrap(),
             Some(cleared)

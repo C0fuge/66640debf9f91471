@@ -314,6 +314,8 @@ function actualHistory(thread:ThreadKey,rows:Message[],target:string|null=null):
 const records = new Map<string, Message[]>();
 let viewerEnabled=false,viewerSerial=0,nextViewer:"normal"|"hold"|"missing"|"unsupported"|"malformed"|"decode"="normal",releaseViewer:(()=>void)|undefined;
 let viewerOriginal:Map<string,Message[]>|null=null;
+let holdViewerClose=false,releaseViewerClose:(()=>void)|undefined;
+let heldViewerHistory: { thread: ThreadKey; release?: () => void } | null = null;
 const viewerCalls:CoreRequest[]=[],viewerCloses:string[]=[];
 const viewerSources=new Map<string,{blob:Blob;kind:CachedMediaDescriptor["kind"]}>(),viewerAssets=new Map<string,Promise<Blob>>();
 const viewerResources:{resource:unknown;descriptor:CachedMediaDescriptor}[]=[];let forgedDisposals=0,viewerSourceCalls=0;
@@ -467,13 +469,23 @@ const client: CoreClient = {
       ||params.selection.ownerContext.contextToken!==historyOwner(params.thread.accountId).contextToken)throw {code:"conflict"};
     const mode=nextViewer;nextViewer="normal";if(mode==="missing"||row.messageId==="viewer-uncached")throw {code:"not_found",reason:"notCached"};if(mode==="unsupported")throw {code:"unsupported"};
     if(viewerSources.size>=2)throw {code:"conflict"};
-    const kind:CachedMediaDescriptor["kind"]=row.mediaKind==="voice"?"audio":row.mediaKind==="video"?"video":"image";
+    const member=row.attachments?.find(item=>item.attachmentId===params.attachmentId);
+    if(row.attachments && !member || params.attachmentId!==undefined && !member)throw {code:"conflict"};
+    const mediaKind=member?.kind??row.mediaKind;
+    const kind:CachedMediaDescriptor["kind"]=mediaKind==="voice"?"audio":mediaKind==="video"?"video":"image";
     const blob=mode==="decode"?new Blob([new Uint8Array([137,80,78,71,13,10,26,10])],{type:"image/png"}):await syntheticViewerAsset(kind);
     const sessionId=(++viewerSerial).toString(16).padStart(32,"0");viewerSources.set(sessionId,{blob,kind});
     const value:CachedMediaDescriptor={sessionId,kind,mime:kind==="image"?"image/png":kind==="audio"?"audio/wav":"video/webm",byteLength:String(blob.size)};
     if(mode==="hold")await new Promise<void>(resolve=>{releaseViewer=resolve;});if(mode==="malformed")value.mime="image/svg+xml";return value;
   },
-  closeCachedMedia:async({sessionId})=>{if(!savedGifs.close(sessionId)){viewerCloses.push(sessionId);viewerSources.delete(sessionId);}return null;},
+  closeCachedMedia:async({sessionId})=>{
+    if(!savedGifs.close(sessionId)){
+      viewerCloses.push(sessionId);
+      if(holdViewerClose){holdViewerClose=false;await new Promise<void>(resolve=>{releaseViewerClose=resolve;});}
+      viewerSources.delete(sessionId);
+    }
+    return null;
+  },
   listCommonChats:async params=>{
     commonCalls.push(structuredClone({method:"listCommonChats",params}));const context=controlContext(params.accountId,params.userContext),mode=nextCommon;nextCommon="normal";
     if(!userControlsEnabled||context.source!=="profile"||params.limit!==32)throw {code:"invalid_request"};
@@ -912,8 +924,11 @@ const client: CoreClient = {
     }
     if(cachedSearchEnabled)return actualHistory(thread,cachedRows(thread).slice(-params.limit));
     const rows=forums.has(thread.accountId)&&thread.topicId!==null?records.get(thread.accountId)!.filter(row=>row.topicId===thread.topicId):records.get(thread.accountId)!;
-    return { items: structuredClone(rows).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false,
+    const page = { items: structuredClone(rows).map(message => ({ kind: "message" as const, message })), moreOlder: false, moreNewer: false,
       ownerContext:historyOwner(thread.accountId) };
+    const hold = heldViewerHistory;
+    if (hold && !hold.release && hold.thread.accountId === thread.accountId && hold.thread.chatId === thread.chatId && hold.thread.topicId === thread.topicId) await new Promise<void>(resolve => { hold.release = resolve; });
+    return page;
   },
   listOutbox: async ({thread}) => structuredClone(crowdedOutbox.filter(item => JSON.stringify(item.thread) === JSON.stringify(thread))),
   editText: params => mutate({ method: "editText", params }, () => {
@@ -988,11 +1003,20 @@ Object.assign(window, { actionFixture: {
   cachedViewer(enabled:boolean){viewerEnabled=enabled;
     if(enabled&&!viewerOriginal){viewerOriginal=new Map([...records].map(([id,rows])=>[id,structuredClone(rows)]));
       const originalRevoke=URL.revokeObjectURL;URL.revokeObjectURL=url=>{if([...document.querySelectorAll('img,audio,video')].some(element=>element.getAttribute('src')===url))++viewerUnsafeRevocations;originalRevoke.call(URL,url);};restoreViewerRevoke=()=>{URL.revokeObjectURL=originalRevoke;};
-      for(const accountId of ["Alpha","Beta"])for(const [index,id] of ["image","audio","video","spoiler","uncached"].entries())records.get(accountId)!.push({rowKey:String(20000+index),messageId:"viewer-"+id,
-        topicId:"forum-remote",direction:index%2?"out":"in",sentAt:String(2000+index),senderName:"Synthetic media sender",text:"Synthetic cached "+id+" caption",entities:[],
-        mediaKind:id==="audio"?"voice":id==="video"?"video":"photo",attachment:{kind:id==="audio"?"voice":id==="video"?"video":"photo",
-          name:"Literal <cached> "+id+".fixture",mime:id==="audio"?"audio/wav":id==="video"?"video/webm":"image/png",bytes:"100",width:null,height:null,durationSeconds:null,hasSpoiler:id==="spoiler"},
-        edited:false,deleted:false,delivery:null,replyTo:null});
+      for(const accountId of ["Alpha","Beta"]){
+        const rows=records.get(accountId)!;
+        for(const [index,id] of ["image","video","audio","album","spoiler","uncached"].entries()){
+          const kind=id==="audio"?"voice":id==="video"?"video":"photo";
+          const attachment={kind,name:"Literal <cached> "+id+".fixture",mime:kind==="voice"?"audio/wav":kind==="video"?"video/webm":"image/png",
+            bytes:"100",width:null,height:null,durationSeconds:null,hasSpoiler:id==="spoiler"};
+          rows.push({rowKey:String(20000+index),messageId:"viewer-"+id,topicId:"forum-remote",direction:"in",sentAt:String(2000+index),
+            senderName:"Synthetic media sender",text:"Synthetic cached "+id+" caption",entities:[],
+            mediaKind:id==="album"?null:kind,attachment:id==="album"?null:attachment,edited:false,deleted:false,delivery:null,replyTo:null,
+            ...(id==="image"||id==="video"?{groupedId:"123"}:{}),
+            ...(id==="album"?{attachments:[{...attachment,kind:"photo",attachmentId:"photo:4",name:"Nested cached photo.fixture"},
+              {...attachment,kind:"video",attachmentId:"video:4",name:"Nested cached video.fixture",mime:"video/webm"}]}:{})});
+        }
+      }
       client.cachedMediaSource=async descriptor=>{
         const source=viewerSources.get(descriptor.sessionId);if(!source)throw {code:"not_found"};const mode=nextViewerSource;nextViewerSource="normal";++viewerSourceCalls;
         if(mode==="hold")await new Promise<void>(resolve=>{releaseViewerSource=resolve;});if(mode==="error")throw {code:"unavailable"};
@@ -1010,6 +1034,15 @@ Object.assign(window, { actionFixture: {
   },
   viewerCalls:()=>viewerCalls,viewerCloses:()=>viewerCloses,viewerLive:()=>viewerSources.size,
   viewerResourceStats:()=>({created:viewerResources.length,disposed:viewerResources.filter(value=>!validMediaResource(value.resource,value.descriptor)).length,forgedDisposals,sourceCalls:viewerSourceCalls,unsafeRevocations:viewerUnsafeRevocations}),
+  holdViewerHistory(thread: ThreadKey){heldViewerHistory={thread};},
+  viewerHistoryHeld:()=>!!heldViewerHistory?.release,
+  releaseViewerHistory(){heldViewerHistory?.release?.();heldViewerHistory=null;},
+  viewerTargetSpoiler(accountId:string,id:string,value:boolean){
+    const row=records.get(accountId)!.find(message=>message.messageId===id)!;
+    row.attachment={...row.attachment!,hasSpoiler:value};
+    publish(accountId);
+  },
+  holdViewerClose(){holdViewerClose=true;},releaseViewerClose(){holdViewerClose=false;releaseViewerClose?.();releaseViewerClose=undefined;},
   nextViewerSource(mode:typeof nextViewerSource){nextViewerSource=mode;},releaseViewerSource(){releaseViewerSource?.();releaseViewerSource=undefined;},
   nextViewer(mode:typeof nextViewer){nextViewer=mode;},releaseViewer(){releaseViewer?.();releaseViewer=undefined;},
   viewerTargetChanged(accountId:string,id:string,remove=false){const row=records.get(accountId)!.find(message=>message.messageId===id)!;
@@ -1162,6 +1195,18 @@ Object.assign(window, { actionFixture: {
   controlsProfileMode(mode:typeof controlsProfileMode){controlsProfileMode=mode;},
   previewNavigation(enabled:boolean){
     previewNavigationEnabled=enabled;previewContexts.clear();
+    const rows = records.get("Alpha")!;
+    const index = rows.findIndex(row => row.messageId === "cached-396");
+    if (enabled && index >= 0 && !rows[index].groupedId) {
+      const attachment = {kind:"photo",name:null,mime:"image/jpeg",bytes:"21",width:32,height:24,durationSeconds:null,hasSpoiler:false};
+      const member = {...rows[index],groupedId:"10001",mediaKind:"photo",attachment};
+      rows.splice(index, 1, {...member, rowKey:"19996", messageId:"album-other", text:"Other album member"}, member);
+      publish("Alpha");
+    } else if (!enabled && index >= 0 && rows[index - 1]?.messageId === "album-other") {
+      const {groupedId: _groupedId, ...member} = rows[index];
+      rows.splice(index - 1, 2, {...member, mediaKind:null, attachment:null});
+      publish("Alpha");
+    }
     if(enabled&&!originalPreviewCapabilities){originalPreviewCapabilities={pins:plugin.capabilities!["pins.list"],media:plugin.capabilities!["media.search"]};plugin.capabilities!["pins.list"]=true;plugin.capabilities!["media.search"]=true;}
     if(!enabled&&originalPreviewCapabilities){
       if(originalPreviewCapabilities.pins===undefined)delete plugin.capabilities!["pins.list"];else plugin.capabilities!["pins.list"]=originalPreviewCapabilities.pins;

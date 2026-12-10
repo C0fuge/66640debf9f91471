@@ -1,10 +1,10 @@
 import { validProfilePhoto,profilePhotoSession,validProfilePhotoDescriptor } from "../../core/profilePhotos";
 import { type EmojiSource, validEmojiDescriptor } from "../../core/emojiMedia";
 import { validSavedGifDescriptor,type SavedGifSelection } from "../../core/savedGifs";
-import type { CachedMediaDescriptor,CachedMediaSource,CoreClient,Message,ReplyOwnerContext,ReplySelection,ThreadKey } from "../../core";
+import type { CachedMediaDescriptor,CachedMediaSource,CoreChange,CoreClient,HistoryPage,Message,ReplyOwnerContext,ReplySelection,ThreadKey } from "../../core";
 import { isObject } from "../../core/adapters/client";
-import { failureCode } from "./shared";
-import { selectAlbumAttachment } from "./albumAttachments";
+import { failureCode, threadId } from "./shared";
+import { albumAttachments, selectAlbumAttachment } from "./albumAttachments";
 import { cachedMediaToken,validCachedMedia,validStickerThumbnail,validStickerClip,validMediaResource,disposeMediaResource } from "../../core/mediaSource";
 export { cachedMediaToken,validCachedMedia } from "../../core/mediaSource";
 
@@ -46,15 +46,122 @@ export function cachedMediaOwnerChanged(target:CachedMediaTarget,observed:ReplyO
   const original=target.selection.ownerContext;
   return observed!=null&&(observed.accountId!==original.accountId||observed.sessionId!==original.sessionId||observed.contextToken!==original.contextToken);
 }
+export function cachedMediaObserved(target: CachedMediaTarget, page: HistoryPage | null, requireRow = false): boolean {
+  const owner = page?.ownerContext;
+  if (cachedMediaOwnerChanged(target, owner) || requireRow && !owner) return false;
+  const rows = page?.items.filter(item => item.kind === "message" && item.message.messageId === target.selection.messageId);
+  if (!rows?.length) return !requireRow;
+  const row = rows[0];
+  if (rows.length !== 1 || row.kind !== "message") return false;
+  const observed = cachedMediaTarget(target.thread, row.message, owner ?? target.selection.ownerContext, target.attachmentId);
+  return observed?.fingerprint === target.fingerprint;
+}
+
+// Scope the gallery's authority to a History request started after the last
+// relevant change. A response started before that change cannot clear the fence.
+export function cachedGalleryHistory(thread: ThreadKey) {
+  let revision = 0;
+  const pages = new WeakMap<HistoryPage, number>();
+  const listeners = new Set<() => void>();
+  function invalidate() {
+    ++revision;
+    listeners.forEach(listener => listener());
+  }
+  return {
+    invalidate,
+    observe(change: CoreChange) {
+      if (change.kind === "reset" || change.kind === "storageUnavailable"
+        || change.kind === "account" && change.accountId === thread.accountId
+        || (change.kind === "topics" || change.kind === "historyClear")
+          && change.accountId === thread.accountId && change.chatId === thread.chatId) invalidate();
+    },
+    revision: () => revision,
+    record(page: HistoryPage, captured: number | null) {
+      if (captured !== null) pages.set(page, captured);
+      return page;
+    },
+    current(page: HistoryPage | null) {
+      return page !== null && (pages.get(page) ?? 0) === revision;
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
+
+function galleryRow(target: CachedMediaTarget, page: HistoryPage) {
+  return page.items.findIndex(item => item.kind === "message"
+    && item.message.messageId === target.selection.messageId && item.message.rowKey === target.selection.rowKey);
+}
+
+export function cachedMediaMoveObserved(from: CachedMediaTarget, to: CachedMediaTarget, page: HistoryPage | null) {
+  if (!page || threadId(from.thread) !== threadId(to.thread)
+    || !cachedMediaObserved(from, page, true) || !cachedMediaObserved(to, page, true)) return false;
+  const first = galleryRow(from, page), last = galleryRow(to, page);
+  const start = page.items[first], end = page.items[last];
+  if (start?.kind !== "message" || end?.kind !== "message" || start.message.topicId !== end.message.topicId) return false;
+  return !page.items.slice(Math.min(first, last), Math.max(first, last)).some(item => item.kind === "gap");
+}
+
+const isGalleryMedia = (kind: string | null | undefined) => kind === "photo" || kind === "video";
+export function cachedMediaGallery(original: CachedMediaTarget, page: HistoryPage | null): CachedMediaTarget[] {
+  if (!page?.ownerContext || !cachedMediaObserved(original, page, true)) return [];
+  const originalIndex = galleryRow(original, page);
+  const row = page.items[originalIndex];
+  if (row?.kind !== "message") return [];
+  const attachment = original.attachmentId === undefined ? row.message.attachment : selectAlbumAttachment(row.message, original.attachmentId);
+  if (!isGalleryMedia(attachment?.kind ?? row.message.mediaKind)) return [];
+  // Use only the observed run containing the clicked row. A gap requires an
+  // explicit History load outside the viewer and cannot connect two runs.
+  let first = originalIndex, last = originalIndex;
+  while (first > 0 && page.items[first - 1].kind !== "gap") --first;
+  while (last + 1 < page.items.length && page.items[last + 1].kind !== "gap") ++last;
+  return page.items.slice(first, last + 1).flatMap(item => {
+    if (item.kind !== "message" || item.message.topicId !== row.message.topicId) return [];
+    const message = item.message;
+    const album = albumAttachments(message);
+    if (!album.length && !message.attachment && (message.attachmentCount ?? 0) >= 2) return [];
+    const members = album.length ? album.map(attachment => ({ attachment, id: attachment.attachmentId }))
+      : [{ attachment: message.attachment, id: undefined }];
+    return members.flatMap(({ attachment, id }) => {
+      if (!isGalleryMedia(attachment?.kind ?? message.mediaKind)) return [];
+      const target = cachedMediaTarget(original.thread, message, page.ownerContext, id);
+      if (!target) return [];
+      // The starting item may have been explicitly revealed. Navigation never
+      // supplies revelation authority for any other attachment.
+      if (target.fingerprint === original.fingerprint) return [original];
+      return attachment?.hasSpoiler ? [] : [target];
+    });
+  });
+}
+
+// Only a gallery replacement needs positive acknowledgement. Other consumers
+// keep their existing best-effort, one-shot disposal interface.
+type SessionClose = {
+  (): Promise<void>;
+  (confirmed: true): Promise<boolean>;
+};
+
 const lanes=new WeakMap<CoreClient,{busy:boolean;listeners:Set<()=>void>}>();
 export function cachedMediaWork(client:CoreClient){
   let lane=lanes.get(client);if(!lane){lane={busy:false,listeners:new Set()};lanes.set(client,lane);}const value=lane;
   return {busy:()=>value.busy,subscribe(listener:()=>void){value.listeners.add(listener);return()=>{value.listeners.delete(listener);};},
-    async open(target:CachedMediaTarget|CachedMediaPurpose,current:()=>boolean,onDescriptor:(close:()=>Promise<void>)=>void,onEmpty?:()=>void){
+    async open(target:CachedMediaTarget|CachedMediaPurpose,current:()=>boolean,onDescriptor:(close:SessionClose)=>void,onEmpty?:()=>void,beforeOpen?:()=>Promise<boolean>){
       if(value.busy)throw {code:"conflict"};value.busy=true;value.listeners.forEach(listener=>listener());
-      let opened:unknown,resource:unknown,nativeId:string|null=null,closing:Promise<void>|null=null;
-      const close=()=>closing??=(async()=>{if(nativeId!==null)try{await client.closeCachedMedia({sessionId:nativeId});}catch{/* Native ownership is still revoked/expired independently. */}})();
+      let opened:unknown,resource:unknown,nativeId:string|null=null,closing:Promise<boolean>|null=null;
+      function close(confirmed: true): Promise<boolean>;
+      function close(): Promise<void>;
+      function close(confirmed?: true) {
+        closing ??= (async () => {
+          if (nativeId === null) return true;
+          try { return await client.closeCachedMedia({sessionId:nativeId}) === null; }
+          catch { return false; }
+        })();
+        return confirmed ? closing : closing.then(() => {});
+      }
       try{
+        if (beforeOpen && (!await beforeOpen() || !current())) return null;
         if("purpose" in target&&target.purpose==="profilePhoto"){
           const result=await client.openProfilePhoto({accountId:target.accountId,photoContext:target.photoContext});
           nativeId=profilePhotoSession(result);
@@ -83,34 +190,61 @@ export function cachedMediaWork(client:CoreClient){
       finally{value.busy=false;value.listeners.forEach(listener=>listener());}
     }};
 }
-export function cachedMediaView(client:CoreClient,target:CachedMediaTarget){
-  let epoch=0,descriptor:CachedMediaDescriptor|null=null,resource:CachedMediaSource|null=null,closeSession:(()=>Promise<void>)|null=null,notice="",opening=false;
+export function cachedMediaView(client:CoreClient,initialTarget:CachedMediaTarget){
+  let epoch=0,descriptor:CachedMediaDescriptor|null=null,resource:CachedMediaSource|null=null,closeSession:SessionClose|null=null,notice="",opening=false;
+  let retired: SessionClose | null = null, target = initialTarget, navigationBlocked = false;
   const listeners=new Set<()=>void>(),work=cachedMediaWork(client),changed=()=>listeners.forEach(listener=>listener());
   // UI boundaries pause/remove src/load BEFORE calling invalidate/decodeFailed.
   // Unadopted late resources have never been attached to a player element.
-  function clear(reason=""){++epoch;const previous=resource,close=closeSession;resource=null;descriptor=null;closeSession=null;notice=reason;changed();
-    disposeMediaResource(previous);if(close)void close();}
+  function detach() {
+    const previous = resource;
+    retired = closeSession ?? retired;
+    resource = null; descriptor = null; closeSession = null;
+    disposeMediaResource(previous);
+  }
+  function clear(reason=""){++epoch;detach();notice=reason;changed();if(retired)void retired();}
+  async function load(input: CachedMediaTarget, current: () => boolean, clearPlayer?: () => void) {
+    if (opening || work.busy() || !current() || (clearPlayer ? navigationBlocked : !!descriptor)) return;
+    const original=++epoch;opening=true;notice="";
+    const active=()=>original===epoch&&current();
+    if (clearPlayer) { clearPlayer(); detach(); }
+    changed();
+    // Reserve the shared lane before waiting for the actual Close. A new
+    // descriptor is requested only after the previous session acknowledged.
+    const beforeOpen = clearPlayer && (async () => {
+      if (retired && !await retired(true)) {
+        if (active()) {
+          notice = "Could not close the previous attachment. Close the viewer and open it again.";
+          navigationBlocked = true;
+        }
+        return false;
+      }
+      retired = null;
+      if (!active()) return false;
+      target = input;
+      changed();
+      return true;
+    });
+    try{const opened=await work.open(input,active,close=>{closeSession=close;},undefined,beforeOpen);
+      if(opened===null)return;
+      if(!active()){disposeMediaResource(opened.resource);await opened.close();return;}
+      descriptor=opened.descriptor;resource=opened.resource;closeSession=opened.close;
+    }catch(cause){
+      if(!active())return;retired=closeSession??retired;closeSession=null;
+      switch(failureCode(cause)){
+        case "not_found":notice="This attachment is not saved here. Download it explicitly first, then open it again.";break;
+        case "conflict":notice="This saved attachment changed or the viewer is busy. Close and open it again.";break;
+        case "unsupported":notice="This saved media format, size or platform is unsupported.";break;
+        default:notice="Could not open this saved attachment.";
+      }
+    }finally{opening=false;changed();}
+  }
   return {
-    snapshot:()=>({descriptor,source:resource?.url??null,notice,busy:opening||work.busy()}),
+    snapshot:()=>({target,descriptor,source:resource?.url??null,notice,busy:opening||work.busy(),navigationBlocked}),
     subscribe(listener:()=>void){listeners.add(listener);const stop=work.subscribe(listener);return()=>{listeners.delete(listener);stop();};},
     invalidate:clear,
     decodeFailed(){clear("This saved file cannot be displayed or played by this app.");},
-    async open(current:()=>boolean){
-      if(opening||work.busy()||descriptor||!current())return;const original=++epoch;opening=true;notice="";changed();
-      const active=()=>original===epoch&&current();
-      try{const opened=await work.open(target,active,close=>{closeSession=close;});
-        if(opened===null)return;
-        if(!active()){disposeMediaResource(opened.resource);await opened.close();return;}
-        descriptor=opened.descriptor;resource=opened.resource;closeSession=opened.close;
-      }catch(cause){
-        if(!active())return;closeSession=null;
-        switch(failureCode(cause)){
-          case "not_found":notice="This attachment is not saved here. Download it explicitly first, then open it again.";break;
-          case "conflict":notice="This saved attachment changed or the viewer is busy. Close and open it again.";break;
-          case "unsupported":notice="This saved media format, size or platform is unsupported.";break;
-          default:notice="Could not open this saved attachment.";
-        }
-      }finally{opening=false;changed();}
-    },
+    open:(current:()=>boolean)=>load(target,current),
+    move:(next:CachedMediaTarget,current:()=>boolean,clearPlayer:()=>void)=>load(next,current,clearPlayer),
   };
 }

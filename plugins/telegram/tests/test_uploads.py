@@ -1,6 +1,7 @@
 import asyncio
 import errno
 import os
+from struct import pack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -9,7 +10,7 @@ import pytest
 from contact_hub_sdk import errors as rpc, types as dto
 from telethon import functions, types as tl
 
-from stub import NOW, document, row
+from stub import NOW, document, photo, row
 from telegram_plugin import uploads
 from telegram_plugin.media_info import waveform
 from telegram_plugin.session import disconnect, make_client, session_path
@@ -73,6 +74,10 @@ def test_file_and_album_preflight_rejects_unsafe_paths_before_network(tmp_path, 
             asyncio.run(uploads.send_file(owner, value, dto.MessagesSendFileParams(account_id="a", chat_id="17", path=path)))
     p = dto.MessagesSendAlbumParams(account_id="a", chat_id="17", items=[dto.AlbumItem(path=str(selected)), dto.AlbumItem(path=str(alias))])
     with pytest.raises(rpc.InvalidParams):
+        asyncio.run(uploads.send_album(owner, value, p))
+    p.items = [dto.AlbumItem(path=str(selected)), dto.AlbumItem(path=str(selected))]
+    p.schedule_at = NOW
+    with pytest.raises(rpc.NotSupported, match="Scheduled Telegram albums"):
         asyncio.run(uploads.send_album(owner, value, p))
     monkeypatch.setattr(uploads, "MAX_BYTES", 3)
     with pytest.raises(rpc.NotSupported):
@@ -171,3 +176,80 @@ def test_local_file_closes_rejected_and_unwrapped_descriptors(tmp_path, monkeypa
     with pytest.raises(OSError) as closed:
         os.fstat(opened[-1])
     assert closed.value.errno == errno.EBADF
+
+
+def fixture_mp4():
+    def box(kind, data):
+        return pack(">I4s", len(data) + 8, kind) + data
+
+    track = box(b"tkhd", bytes(76) + pack(">II", 640 << 16, 360 << 16))
+    duration = box(b"mdhd", bytes(12) + pack(">II", 1000, 2500))
+    handler = box(b"hdlr", bytes(8) + b"vide")
+    return box(b"ftyp", b"mp42" + bytes(4)) + box(b"moov", box(b"trak", track + box(b"mdia", duration + handler)))
+
+
+@pytest.mark.parametrize("damage", [None, "mapping", "scope", "group", "media", "missing", "extra"])
+def test_original_mixed_album_matches_every_native_update_in_submission_order(tmp_path, damage):
+    image = tmp_path / "image.jpg"
+    video = tmp_path / "video.mp4"
+    image.write_bytes(b"\xff\xd8\xfftest")
+    video.write_bytes(fixture_mp4())
+    value, owner = client(), SimpleNamespace(progress=AsyncMock())
+    peer = tl.PeerChannel(8)
+    value.get_input_entity.return_value = tl.InputPeerChannel(8, 1)
+    stored = []
+
+    async def response(request):
+        if isinstance(request, functions.messages.UploadMediaRequest):
+            uploaded = request.media
+            if isinstance(uploaded, tl.InputMediaUploadedDocument):
+                assert uploaded.mime_type == "video/mp4"
+                assert any(isinstance(attr, tl.DocumentAttributeFilename) and attr.file_name == "Original clip.mp4"
+                           for attr in uploaded.attributes)
+                attributes = [attr for attr in uploaded.attributes if isinstance(attr, tl.DocumentAttributeVideo)]
+                assert [(a.duration, a.w, a.h) for a in attributes] == [(2.5, 640, 360)]
+                stored.append(tl.MessageMediaDocument(document=document(*uploaded.attributes, mime=uploaded.mime_type)))
+            else:
+                stored.append(tl.MessageMediaPhoto(photo=photo()))
+            return stored[-1]
+        assert isinstance(request, functions.messages.SendMultiMediaRequest)
+        assert request.reply_to.top_msg_id == 42 and request.reply_to.reply_to_msg_id == 42
+        assert request.silent is True
+        assert [item.message for item in request.multi_media] == [" Album ", ""]
+        header = tl.MessageReplyHeader(reply_to_msg_id=42, reply_to_top_id=42, forum_topic=True)
+        messages = [row(210 + i, peer, out=True, media=media, reply_to=header, grouped_id=900)
+                    for i, media in enumerate(stored)]
+        for raw, item in zip(messages, request.multi_media, strict=True):
+            raw.message = item.message
+        if damage == "scope":
+            messages[1].reply_to = tl.MessageReplyHeader(reply_to_msg_id=43, reply_to_top_id=43, forum_topic=True)
+        elif damage == "group":
+            messages[1].grouped_id = 901
+        elif damage == "media":
+            messages[1].media = stored[0]
+        mappings = [tl.UpdateMessageID(raw.id, item.random_id)
+                    for raw, item in zip(messages, request.multi_media, strict=True)]
+        if damage == "mapping":
+            mappings.append(mappings[0])
+        if damage == "missing":
+            messages.pop()
+        elif damage == "extra":
+            messages.append(row(300, peer, out=True, media=stored[0], reply_to=header, grouped_id=900))
+        updates = [*(tl.UpdateNewChannelMessage(raw, 1, 1) for raw in reversed(messages)), *reversed(mappings)]
+        return tl.Updates(updates, [], [], NOW, 1)
+
+    value.side_effect = response
+    params = dto.MessagesSendAlbumParams(account_id="a", chat_id="-1000000000008", topic_id="42",
+                                        silent=True, caption=" Album ",
+                                        items=[dto.AlbumItem(path=str(video), kind="video", filename="Original clip.mp4"),
+                                               dto.AlbumItem(path=str(image), kind="photo")])
+    if damage is None:
+        result = asyncio.run(uploads.send_album(owner, value, params)).messages
+        assert [(item.id, item.topic_id, item.grouped_id, item.media.kind, item.text)
+                for item in result] == [("210", "42", "900", "video", " Album "),
+                                        ("211", "42", "900", "photo", "")]
+    else:
+        with pytest.raises(rpc.Internal):
+            asyncio.run(uploads.send_album(owner, value, params))
+    assert sum(isinstance(call.args[0], functions.messages.SendMultiMediaRequest)
+               for call in value.await_args_list) == 1

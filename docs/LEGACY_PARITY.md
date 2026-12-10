@@ -16,15 +16,18 @@ tags belong to the person linked to those chats.
 | Edit history | Open the saved earlier texts from the edited marker, including more than one page and an offline account. Require the exact message in the original conversation. |
 | Polls | Offer public voting, multiple answers and a quiz where the plugin declares the corresponding option. Reject a contradictory platform acknowledgement and keep ordinary creation compatible. |
 | Offline import | Preserve distinct legacy account slots, folders, drafts, saved message metadata and activity from an archive. Confirm that import leaves the source SQLite and WAL files byte-identical and that every imported account is disabled. |
+| Unread and scroll position | Open the conversation at the first unread cached incoming message. Mark an incomplete interval explicitly when the visible page runs out. Show the top message's date while scrolling, and hide it when idle. |
+| Telegram albums | Group adjacent observed photo/video messages and preserve actions and cached navigation for each member. Send staged photo and MP4 files immediately as one ordered group with a single caption. Adopt the returned group atomically, and leave the stages reusable when local validation fails before dispatch. |
+| Cached gallery | Move between the observed photo/video attachments in the same contiguous topic interval. Require the exact attachment owner and close the previous file before opening another. Use the existing explicit download action when the bytes are missing. |
 
 ## Remaining legacy workflows
 
 | Area | Work to verify or complete from the old UI |
 |---|---|
-| Timeline | First-unread opening, unread divider, floating date, mention and reaction jumps, direct channel comments and custom service-message rows. |
+| Timeline | Mention and reaction jumps, sending read receipts, direct channel comments and custom service-message rows. |
 | Chat list and navigation | Last sender and media thumbnail, draft and typing indicators, mention and reaction badges, full keyboard navigation, and shared local folders. |
-| Composer and message actions | Telegram album selection, clipboard and drag-and-drop file input, voice and round-video recording, scheduled and silent send controls, mention and emoji completion, multi-target forwarding, and media caption edits. |
-| Media | Incoming Telegram album grouping, gallery navigation, continuous voice and music playback, and per-chat-kind download policies. |
+| Composer and message actions | Clipboard and drag-and-drop file input, voice and round-video recording, scheduled and silent send controls and album replies, mention and emoji completion, multi-target forwarding, and media caption edits. |
+| Media | Gallery zoom, pan, rotate and attachment actions, uncached media loading, continuous voice and music playback, and per-chat-kind download policies. |
 | Desktop and privacy | Global quiet hours, mention overrides, per-chat notification exceptions and notification reply and mark-read actions. Review passcode, tray, activity history and cache controls against the old workflows. |
 | Appearance and installation | Searchable settings, per-chat wallpaper, configurable shortcuts, desktop installation and update workflow. |
 | Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |

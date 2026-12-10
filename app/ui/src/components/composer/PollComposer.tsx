@@ -116,8 +116,9 @@ export function PollComposer({ client, chat, account, plugin }: {
   return <form className="composer-poll" aria-label={t("Create poll")} onSubmit={event => { event.preventDefault(); void send(); }}>
     {!publicVotes && !multiple && !quiz && <span>{t("Anonymous poll · one answer per voter")}</span>}
     {publicVotes && <label className="composer-poll-choice"><input type="checkbox" checked={anonymous} onChange={event=>setAnonymous(event.target.checked)} /> {t("Anonymous voting")}</label>}
-    {(multiple || quiz) && <label>{t("Poll type")}
-      <select value={mode} onChange={event=>{
+    {(multiple || quiz) && <div className="composer-poll-mode">
+      <label htmlFor={`${group}-mode`}>{t("Poll type")}</label>
+      <select id={`${group}-mode`} value={mode} onChange={event=>{
         const next=event.target.value;
         if(next==="single"||next==="multiple"&&multiple||next==="quiz"&&quiz)setMode(next);
       }}>
@@ -125,7 +126,7 @@ export function PollComposer({ client, chat, account, plugin }: {
         {multiple && <option value="multiple">{t("Allow several answers")}</option>}
         {quiz && <option value="quiz">{t("Quiz")}</option>}
       </select>
-    </label>}
+    </div>}
     <label htmlFor={`${group}-question`}>{t("Poll question")}</label>
     <input id={`${group}-question`} value={question} onChange={event => setQuestion(event.target.value)} maxLength={512} required dir="auto" />
     {options.map((option, index) => <div key={index} className="composer-poll-option">

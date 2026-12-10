@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { CoreClient, HistoryItem, Message, OutboxItem, ThreadKey } from "../src/core";
 import { changeOutbox, draftFor, checkAcceptance, editDraftEntities, sendDraft, replySelection } from "../src/components/composer/drafts";
 import type { ComposerDraftView } from "../src/core/composerDraft";
-import { distinctItems, messageDate, prependPage } from "../src/components/thread/history";
+import { distinctItems, messageDate, prependPage, unreadStart } from "../src/components/thread/history";
 import { watchLocalHistory } from "../src/components/thread/historySignal";
 
 const thread = { accountId: "fixture-a", chatId: "c", topicId: null };
@@ -19,6 +19,23 @@ function msg(rowKey: string, messageId = rowKey): HistoryItem {
   };
   return { kind: "message", message };
 }
+
+test("the unread boundary stays within the observed incoming suffix", () => {
+  const incoming = (key: string, patch: Partial<Message> = {}): HistoryItem => {
+    const row = msg(key);
+    if (row.kind !== "message") throw new Error("Expected fixture message");
+    return { kind: "message", message: { ...row.message, direction: "in", ...patch } };
+  };
+  const page: HistoryItem[] = [
+    incoming("1"), { kind: "gap", gapId: "older" }, incoming("2"), msg("3"),
+    incoming("4", { deleted: true }), incoming("5"), incoming("6", { messageId: "local:pending" }),
+  ];
+  assert.deepEqual(unreadStart(page, 1), { key: "message:5", partial: false });
+  assert.deepEqual(unreadStart(page, 2), { key: "message:2", partial: false });
+  assert.deepEqual(unreadStart(page, 3), { key: "message:2", partial: true });
+  assert.equal(unreadStart(page, 0), null);
+  assert.equal(unreadStart([...page, { kind: "gap", gapId: "newer" }, msg("7")], 1), null);
+});
 
 const ownerContext = { accountId: thread.accountId, sessionId: "a".repeat(32), contextToken: "b".repeat(32) };
 function selectedReply() {

@@ -69,6 +69,17 @@
 .thread-day, .thread-page-button { display: table; margin: 7px auto; }
 .thread-history-note { max-width: 32rem; margin: 7px auto; padding: 0 12px; text-align: center; }
 .thread-day { font-size: .75rem; padding: 4px 11px; background: var(--surface); border-radius: 99px; color: var(--muted); }
+.thread-floating-date {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 4px;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  pointer-events: none;
+  box-shadow: 0 1px 5px var(--shadow);
+  white-space: nowrap;
+}
 .thread-bubble {
   width: fit-content;
   max-width: min(var(--bubble-width, 84%), var(--bubble-width-cap, 48rem));
@@ -77,6 +88,22 @@
   border-radius: var(--bubble-radius, 13px) var(--bubble-radius, 13px) var(--bubble-radius, 13px) min(4px, var(--bubble-radius, 13px));
   overflow-wrap: anywhere;
 }
+.thread-unread-divider {
+  color: var(--accent-text);
+  border-block-start: 1px solid var(--border);
+  padding-block: 4px;
+  margin-block: 4px;
+  text-align: center;
+  font-size: .79rem;
+}
+.thread-telegram-album {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 4px;
+  max-width: min(var(--bubble-width, 84%), var(--bubble-width-cap, 48rem));
+}
+.thread-telegram-album > div { min-width: 0; }
+.thread-telegram-album .thread-bubble { width: 100%; max-width: 100%; }
 .thread-bubble-in { background: var(--bubble-in); color: var(--bubble-in-ink); --message-ink: var(--bubble-in-ink); --message-muted: var(--bubble-in-muted); --message-accent: var(--bubble-in-accent); }
 .thread-bubble-out { background: var(--bubble-out); color: var(--bubble-out-ink); --message-ink: var(--bubble-out-ink); --message-muted: var(--bubble-out-muted); --message-accent: var(--bubble-out-accent); }
 .thread-sender { font-size: .79rem; font-weight: 650; margin-bottom: 2px; }

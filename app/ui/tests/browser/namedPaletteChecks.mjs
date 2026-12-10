@@ -116,7 +116,7 @@ export async function checkNamedPalettes({page,screenshotDir}) {
       await colour("Accent colour","#123456");await saveEnglish();
       const persisted=await page.evaluate(()=>window.actionFixture.preferences().preferences);
       assert.deepEqual(persisted,{
-        theme:id,accent:"#123456",incomingBubble:null,outgoingBubble:null,locale:"en",
+        theme:id,accent:"#123456",incomingBubble:null,outgoingBubble:null,locale:"en",streamerMode:Boolean(original.streamerMode),
         notifications:{enabled:true,reactions:true,sound:true,excludedAccounts:[]},
       });
       await button("Cancel").click();await actualColors(expected);assert.deepEqual(await scope(),before,"appearance save preserves current topic, real focus/session, native reads and all draft/job state");

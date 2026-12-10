@@ -563,6 +563,10 @@ impl Job {
             return Err(fs::Error::Integrity.into());
         }
         let verified: fs::Verified = stage.verify_bound(binding, limit, |_| self.check(life))?;
+        if self.owner.plugin_id == "telegram" && m.format == fs::Format::Mp4
+            && !i.as_file && !verified.valid_telegram_video()? {
+            return Err(Problem::new("invalid_request", "invalidVideo"));
+        }
         if self.s.album_stage_status(&self.owner, &m.stage_id).map_err(|_| fs::Error::Storage)?
             != ch_core::album_sends::StageStatus::Unused
         {

@@ -177,12 +177,25 @@ test("MAX albums require the exact negotiated capability, cap photo size, and su
   assert.equal(fileAccess(inventory, thread).albumMax, null);
   inventory.plugins[0].negotiatedApi = { major: 1, minor: 17 };
   assert.equal(fileAccess(inventory, albumThread).albumMax, null);
-  assert.equal(isAlbumStage({ ...ready, format: "png", bytes: "16777216" }), true);
-  assert.equal(isAlbumStage({ ...ready, format: "jpeg", bytes: "16777217" }), false);
-  assert.equal(isAlbumStage({ ...ready, format: "mp4", bytes: "16777217" }), true);
+  assert.equal(isAlbumStage({ ...ready, format: "png", bytes: "16777216" }, "max"), true);
+  assert.equal(isAlbumStage({ ...ready, format: "jpeg", bytes: "16777217" }, "max"), false);
+  assert.equal(isAlbumStage({ ...ready, format: "mp4", bytes: "16777217" }, "max"), true);
   let calls = 0;
   const client = createClient(async () => { calls++; throw Error("disconnected"); }, async () => () => {});
   await assert.rejects(client.sendStagedAlbum!({ thread: albumThread, sessionId, stageIds: [stageId, "3".repeat(32)], caption: "" }),
     { code: "unavailable", outcomeUnknown: true, retrySafe: false });
   assert.equal(calls, 1);
+});
+
+test("Telegram staged albums require the grouped layout and allow the original forum topic", () => {
+  const inventory: Inventory = { mediaAccess: { saveCopy: false }, composerAccess: { chooseFile: true },
+    accounts: [{ accountId: thread.accountId, pluginId: "telegram", enabled: true, label: null, phase: "running", state: "connected", reconnecting: false }],
+    plugins: [{ pluginId: "telegram", name: "Telegram", phase: "running", negotiatedApi: { major: 1, minor: 17 },
+      capabilities: { "send.file": { mp4_video: true }, "send.album": { max: 10, layout: "grouped_messages" } }, brandColor: null, authMethods: [], settingsSchema: null }] };
+  const enabled = fileAccess(inventory, thread);
+  assert.equal(enabled.albumMax, 10);
+  assert.equal(isAlbumStage({ ...ready, format: "jpeg", bytes: "16777217" }, enabled.albumPlugin), true);
+  assert.equal(isAlbumStage({ ...ready, format: "mp4", bytes: "16777217" }, enabled.albumPlugin, enabled.albumVideo), true);
+  inventory.plugins[0].capabilities!["send.album"] = { max: 10 };
+  assert.equal(fileAccess(inventory, thread).albumMax, null);
 });

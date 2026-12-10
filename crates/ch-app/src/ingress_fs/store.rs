@@ -318,6 +318,14 @@ pub(crate) struct Verified {
     stage: Stage,
 }
 impl Verified {
+    pub(crate) fn valid_telegram_video(&self) -> Result<bool> {
+        match &self.handles {
+            Verification::Core(proof) => proof.valid_telegram_video(),
+            #[cfg(test)]
+            Verification::Local { .. } => Err(Error::Integrity),
+        }
+    }
+
     pub(crate) fn into_core(self) -> Result<ch_core::managed_stage::VerifiedStageBinding> {
         match self.handles {
             Verification::Core(proof) => Ok(*proof),

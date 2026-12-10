@@ -79,7 +79,8 @@
         "entities": { "type": "array", "items": { "$ref": "../dto/message.json#/$defs/Entity" } },
         "spoiler": { "type": ["boolean", "null"] },
         "as_file": { "type": ["boolean", "null"] },
-        "kind": { "anyOf": [ { "$ref": "#/$defs/FileKind" }, { "type": "null" } ] }
+        "kind": { "anyOf": [ { "$ref": "#/$defs/FileKind" }, { "type": "null" } ] },
+        "filename": { "type": ["string", "null"] }
       },
       "additionalProperties": true
     },

@@ -94,7 +94,7 @@ export function FileComposer({ client, chat }: { client: CoreClient; chat: ChatS
   const starts = pendingFileStarts(client, thread);
   const pageKey = page ? JSON.stringify([page.sessionId, threadId(thread), cursor.current]) : "";
   const albumDraft = album?.pageKey === pageKey ? album : null;
-  const albumIds = (albumDraft?.ids ?? []).filter(id => page?.items.some(stage => stage.stageId === id && stage.state === "ready" && isAlbumStage(stage)));
+  const albumIds = (albumDraft?.ids ?? []).filter(id => page?.items.some(stage => stage.stageId === id && stage.state === "ready" && isAlbumStage(stage, access.albumPlugin, access.albumVideo)));
   const albumAvailable = !!client.sendStagedAlbum && page !== null && access.canChoose && access.canSend && access.albumMax !== null;
   function toggleAlbum(id: string) {
     const next = albumIds.includes(id) ? albumIds.filter(item => item !== id) : [...albumIds, id];
@@ -173,7 +173,7 @@ export function FileComposer({ client, chat }: { client: CoreClient; chat: ChatS
       </div>}
       <ul className="composer-file-list">{page?.items.map(stage => <StageRow key={JSON.stringify([stage.sessionId, stage.stageId])}
         client={client} stage={stage} access={access} restricted={chat.canPost === false} busy={reads.busy || !reads.subscribed} mutate={mutate}
-        album={albumAvailable && isAlbumStage(stage) ? {
+        album={albumAvailable && isAlbumStage(stage, access.albumPlugin, access.albumVideo) ? {
           checked: albumIds.includes(stage.stageId), full: albumIds.length >= (access.albumMax ?? 0), toggle: () => toggleAlbum(stage.stageId),
         } : undefined} />)}</ul>
       {page?.items.length === 0 && !starts.length && <p className="composer-status">{t("No prepared files for this conversation.")}</p>}

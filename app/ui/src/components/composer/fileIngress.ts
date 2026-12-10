@@ -4,7 +4,7 @@ import { isObject } from "../../core/adapters/client";
 import { failureCode, threadId } from "../thread/shared";
 
 const states = new Set(["choosing", "copying", "ready", "verifying", "enqueuing", "enqueued", "admissionUnknown", "cancelling", "cancelled", "failed", "albumSending", "albumSent", "albumUnknown"]);
-const reasons = new Set(["unavailable", "chooserUncertain", "unsafeSource", "sourceChanged", "stageChanged", "tooLarge", "capacity", "targetChanged", "interrupted", "storage", "admissionUnknown", "integrity"]);
+const reasons = new Set(["unavailable", "chooserUncertain", "unsafeSource", "invalidVideo", "sourceChanged", "stageChanged", "tooLarge", "capacity", "targetChanged", "interrupted", "storage", "admissionUnknown", "integrity"]);
 const hex = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{32}$/.test(v);
 const key = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v);
 const opaque = (v: unknown): v is string => typeof v === "string" && v.length > 0 && new TextEncoder().encode(v).length <= 256;
@@ -116,16 +116,20 @@ export function fileAccess(inventory: Inventory | null, thread: ThreadKey) {
     && BigInt(cap.max_bytes) <= 18446744073709551615n) maxBytes = Math.min(cap.max_bytes, 2147483648);
   const enabled = (k: string) => p?.capabilities?.[k] === true || isObject(p?.capabilities?.[k]);
   const album = p?.capabilities?.["send.album"];
-  const albumMax = a?.pluginId === "max" && p?.phase === "running" && p.negotiatedApi?.major === 1
-    && p.negotiatedApi.minor >= 18 && thread.topicId === null && isObject(album) && Object.keys(album).length === 2
-    && album.layout === "single_message" && typeof album.max === "number" && Number.isInteger(album.max)
+  const albumPlugin = a?.pluginId === "telegram" ? "telegram" as const
+    : a?.pluginId === "max" && thread.topicId === null ? "max" as const : null;
+  const albumLayout = albumPlugin === "telegram" ? "grouped_messages" : "single_message";
+  const albumMax = albumPlugin !== null && p?.phase === "running" && p.negotiatedApi?.major === 1
+    && p.negotiatedApi.minor >= (albumPlugin === "telegram" ? 17 : 18) && isObject(album) && Object.keys(album).length === 2
+    && album.layout === albumLayout && typeof album.max === "number" && Number.isInteger(album.max)
     && album.max >= 2 && album.max <= 10 ? album.max : null;
-  return { albumMax, canSend: !!a?.enabled && a.phase === "running" && p?.phase === "running" && maxBytes !== null,
+  return { albumMax, albumPlugin, albumVideo: isObject(cap) && cap.mp4_video === true, canSend: !!a?.enabled && a.phase === "running" && p?.phase === "running" && maxBytes !== null,
     canChoose: inventory?.composerAccess?.chooseFile === true, maxBytes, asFile: enabled("send.as_file"), spoiler: enabled("send.spoiler") };
 }
-export function isAlbumStage(stage: FileStage) {
-  return stage.format === "mp4" || (stage.format === "jpeg" || stage.format === "png")
-    && stage.bytes !== null && BigInt(stage.bytes) <= 16n * 1024n * 1024n;
+export function isAlbumStage(stage: FileStage, plugin: "max" | "telegram" | null, mp4Video = true) {
+  if (plugin === null) return false;
+  return (mp4Video && stage.format === "mp4") || (stage.format === "jpeg" || stage.format === "png")
+    && stage.bytes !== null && (plugin === "telegram" || BigInt(stage.bytes) <= 16n * 1024n * 1024n);
 }
 export function stageNotice(s: FileStage) {
   if (s.state === "albumUnknown") return "Could not confirm album delivery. Check the conversation before sending again.";
@@ -138,6 +142,7 @@ export function stageNotice(s: FileStage) {
     capacity: "File storage is full. Some copies still count toward storage. Removing an unsent file may not free enough space.",
     chooserUncertain: "The file dialog did not confirm completion. Close it before restarting the app to choose another file.",
     unsafeSource: "This file location cannot be used. Choose a regular local file outside application data.",
+    invalidVideo: "This MP4 has no readable video track. Choose another video or send it as a file.",
     sourceChanged: "The original file changed while it was copied. Choose it again when it is no longer changing.",
     stageChanged: "The saved copy changed and cannot be sent.", tooLarge: "This file exceeds the account’s file limit.",
     targetChanged: "This conversation or account changed. Check its current state.", interrupted: "File preparation was interrupted.",

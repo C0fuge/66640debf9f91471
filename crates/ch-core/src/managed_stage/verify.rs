@@ -197,6 +197,18 @@ impl VerifiedStageBinding {
 
     pub fn manifest(&self) -> &Manifest { &self.manifest }
 
+    /// Validate native Telegram MP4 metadata on the already-held Ready bytes.
+    /// This grants no send authority and does not consume the stage.
+    pub fn valid_telegram_video(&self) -> Result<bool> {
+        if self.manifest.scope.plugin != "telegram" || self.manifest.format != Format::Mp4 {
+            return Err(Error::Integrity);
+        }
+        self.recheck_ready()?;
+        let valid = super::mp4::valid(&self.bytes, self.manifest.size);
+        self.recheck_ready()?;
+        Ok(valid)
+    }
+
     pub(crate) fn original_publication(&self) -> Result<super::PublicationIdentity> {
         super::PublicationIdentity::capture(&self.owner, &self.dir, &self.manifest)
     }

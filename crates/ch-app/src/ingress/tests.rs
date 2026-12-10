@@ -151,12 +151,21 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let source = tempfile::tempdir().unwrap();
         std::fs::write(source.path().join("report.txt"), b"reviewed bytes").unwrap();
-        let album = caps["send.album"]["layout"] == "single_message";
-        let plugin = if album { "max" } else { "ingress_fixture" };
+        let album = caps["send.album"]["layout"].as_str();
+        let plugin = match album {
+            Some("single_message") => "max",
+            Some("grouped_messages") => "telegram",
+            _ => "ingress_fixture",
+        };
         let dir = root.path().join("plugins").join(plugin);
         std::fs::create_dir_all(&dir).unwrap();
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ingress_plugin.py");
-        let api = if album { "1.18.0" } else if caps["send.file"]["source_release"] == "on_success" { "1.2.0" } else { "1.0.0" };
+        let api = match plugin {
+            "max" => "1.18.0",
+            "telegram" => "1.17.0",
+            _ if caps["send.file"]["source_release"] == "on_success" => "1.2.0",
+            _ => "1.0.0",
+        };
         std::fs::write(dir.join("plugin.json"),json!({"id":plugin,"name":"Ingress fixture","version":"0.0.1","api_version":api,"entry":["python3","-B","-s",script],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
         std::fs::write(root.path().join("caps"), caps.to_string()).unwrap();
         let mut f = Self {
@@ -165,7 +174,7 @@ impl Fixture {
             thread: Thread {
                 account_id: "fixture".into(),
                 chat_id: "chat".into(),
-                topic_id: (!album).then(|| "topic".into()),
+                topic_id: (plugin != "max").then(|| "topic".into()),
             },
         };
         let app = f.reopen().await;
@@ -1329,33 +1338,69 @@ async fn application_file_composer_keeps_exact_history_and_caption_while_real_gc
     app.shutdown().await;
 }
 
+const MP4_HEADER: &[u8] = b"\0\0\0\x10ftypmp42\0\0\0\0";
+
+fn telegram_mp4_fixture() -> Vec<u8> {
+    fn atom(kind: &[u8; 4], bytes: &[u8]) -> Vec<u8> {
+        [(8 + bytes.len() as u32).to_be_bytes().as_slice(), kind, bytes].concat()
+    }
+    let dimensions = [vec![0; 76], (640_u32 << 16).to_be_bytes().to_vec(), (360_u32 << 16).to_be_bytes().to_vec()].concat();
+    let duration = [vec![0; 12], 1000_u32.to_be_bytes().to_vec(), 2500_u32.to_be_bytes().to_vec()].concat();
+    let media = [atom(b"mdhd", &duration), atom(b"hdlr", b"\0\0\0\0\0\0\0\0vide")].concat();
+    let track = [atom(b"tkhd", &dimensions), atom(b"mdia", &media)].concat();
+    [MP4_HEADER, &atom(b"moov", &atom(b"trak", &track))].concat()
+}
+
+async fn stage_album_input(f: &Fixture, app: &App, key: &str, bytes: &[u8]) -> String {
+    std::fs::write(f.source.path().join("report.txt"), bytes).unwrap();
+    assert_eq!(f.start(app, key).await["ok"], true);
+    let ready = f.state(app, key, "ready").await;
+    let id = ready["stageId"].as_str().unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while {
+            let ledger = lock(&app.ingress.ledger);
+            ledger.entries[&ledger.ids[id]].active.is_some()
+        } {
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    id.to_owned()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn album_adopts_original_stages_together_and_never_replays_a_lost_reply() {
-    for lose_reply in [false, true] {
-        let (f, app) = Fixture::new(json!({
+    for (layout, lose_reply, cutoff) in [
+        ("single_message", false, false), ("single_message", true, false),
+        ("grouped_messages", false, false), ("grouped_messages", true, false),
+        ("grouped_messages", false, true),
+    ] {
+        let telegram = layout == "grouped_messages";
+        let (mut f, app) = Fixture::new(json!({
             "send.file": {"mp4_video":true},
-            "send.album": {"max":10,"layout":"single_message"},
+            "send.album": {"max":10,"layout":layout},
         })).await;
-        let source = f.source.path().join("report.txt");
-        let mut ids = Vec::new();
-        for (key, bytes) in [
-            ("photo", &b"\xff\xd8\xffalbum fixture"[..]),
-            ("video", &b"\0\0\0\x10ftypmp42\0\0\0\0"[..]),
-        ] {
-            std::fs::write(&source, bytes).unwrap();
-            assert_eq!(f.start(&app, key).await["ok"], true);
-            let ready = f.state(&app, key, "ready").await;
-            let id = ready["stageId"].as_str().unwrap();
-            tokio::time::timeout(Duration::from_secs(5), async {
-                while {
-                    let ledger = lock(&app.ingress.ledger);
-                    ledger.entries[&ledger.ids[id]].active.is_some()
-                } {
-                    tokio::task::yield_now().await;
-                }
+        let unknown = lose_reply || cutoff;
+        if cutoff {
+            f.thread.topic_id = None;
+            std::fs::write(f.root.path().join("mixed-watermark"), b"").unwrap();
+            app.read(|db| {
+                let db = db.conn();
+                let chat = ch_db::get_conversation(db, "fixture", "chat")?.unwrap();
+                // Use the canonical clear transaction to install an earlier
+                // acknowledged boundary on an ordinary chat.
+                let tx = db.unchecked_transaction().unwrap();
+                tx.execute("DELETE FROM topic WHERE conversation_id=?1", [chat.id]).unwrap();
+                let before = ch_db::history_generation(&tx, chat.id)?;
+                ch_db::clear_history_in_transaction(&tx, &before, 201)?;
+                tx.commit().unwrap();
+                Ok(())
             }).await.unwrap();
-            ids.push(id.to_owned());
         }
+        let video = if telegram { telegram_mp4_fixture() } else { MP4_HEADER.to_vec() };
+        let ids = [
+            stage_album_input(&f, &app, "photo", b"\xff\xd8\xffalbum fixture").await,
+            stage_album_input(&f, &app, "video", &video).await,
+        ];
         let mut request = f.scope(&app);
         request["caption"] = json!("Album caption");
         request["stageIds"] = json!([ids[1], "f".repeat(32)]);
@@ -1368,28 +1413,57 @@ async fn album_adopts_original_stages_together_and_never_replays_a_lost_reply() 
         request["stageIds"] = json!([ids[1], ids[0]]);
         if lose_reply { std::fs::write(f.root.path().join("lose-reply"), b"").unwrap(); }
         let first = call(&app, "sendStagedAlbum", request.clone()).await;
-        if lose_reply {
+        if unknown {
             assert_eq!(first["error"]["outcomeUnknown"], true, "{first}");
         } else {
-            assert_eq!(first["value"], json!({"status":"sent","messageId":"100"}), "{first}");
+            let first_id = if telegram { "201" } else { "100" };
+            assert_eq!(first["value"], json!({"status":"sent","messageId":first_id}), "{first}");
+        }
+        if telegram {
+            let chat = ch_db::get_conversation(db.conn(), "fixture", "chat").unwrap().unwrap();
+            let first = ch_db::get_message(db.conn(), chat.id, "201").unwrap();
+            let next = ch_db::get_message(db.conn(), chat.id, "202").unwrap();
+            if unknown {
+                assert!(first.is_none() && next.is_none());
+                let settled: Option<String> = db.conn().query_row(
+                    "SELECT message_id FROM managed_album_attempt", [], |row| row.get(0)
+                ).unwrap();
+                assert!(settled.is_none());
+            } else {
+                let (first, next) = (first.unwrap(), next.unwrap());
+                assert_eq!(first.topic_id.as_deref(), Some("topic"));
+                assert_eq!(next.topic_id, first.topic_id);
+                assert_eq!(first.grouped_id.as_deref(), Some("-23"));
+                assert_eq!(next.grouped_id, first.grouped_id);
+                assert_eq!(first.text.as_deref(), Some("Album caption"));
+                assert_eq!(next.text.as_deref(), Some(""));
+                assert_eq!(first.media_kind().as_deref(), Some("video"));
+                assert_eq!(next.media_kind().as_deref(), Some("photo"));
+            }
         }
         assert_eq!(count("managed_album_attempt"), 1);
         assert_eq!(count("managed_album_member"), 2);
         let stages = f.page(&app, None).await["items"].as_array().unwrap().clone();
-        assert!(stages.iter().all(|stage| stage["state"] == if lose_reply { "albumUnknown" } else { "albumSent" }));
+        assert!(stages.iter().all(|stage| stage["state"] == if unknown { "albumUnknown" } else { "albumSent" }));
         assert_eq!(call(&app, "sendStagedAlbum", request).await["ok"], false);
         for id in &ids { assert_eq!(call(&app, "enqueueFile", f.enqueue(&app, id)).await["ok"], false); }
-        assert_eq!(f.calls(), vec![json!({"caption":"Album caption","files":[
-            {"kind":"video","bytes":"00000010667479706d70343200000000"},
+        let mut native = json!({"caption":"Album caption","files":[
+            {"kind":"video","bytes":video.iter().map(|byte| format!("{byte:02x}")).collect::<String>()},
             {"kind":"photo","bytes":"ffd8ff616c62756d2066697874757265"},
-        ]})]);
+        ]});
+        if telegram {
+            native["topicId"] = if cutoff { Value::Null } else { json!("topic") };
+            native["files"][0]["filename"] = json!("report.txt");
+            native["files"][1]["filename"] = json!("report.txt");
+        }
+        assert_eq!(f.calls(), vec![native]);
         drop(db);
         app.shutdown().await;
         drop(app);
         let reopened = f.reopen().await;
         let stages = f.page(&reopened, None).await["items"].as_array().unwrap().clone();
         assert_eq!(stages.len(), 2);
-        assert!(stages.iter().all(|stage| stage["state"] == if lose_reply { "albumUnknown" } else { "albumSent" }));
+        assert!(stages.iter().all(|stage| stage["state"] == if unknown { "albumUnknown" } else { "albumSent" }));
         let mut after_restart = f.scope(&reopened);
         after_restart["stageIds"] = json!([ids[1], ids[0]]);
         after_restart["caption"] = json!("Album caption");
@@ -1397,4 +1471,49 @@ async fn album_adopts_original_stages_together_and_never_replays_a_lost_reply() 
         assert_eq!(f.calls().len(), 1);
         reopened.shutdown().await;
     }
+}
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn malformed_telegram_mp4_keeps_original_stages_ready_without_allocating_send_work() {
+    let (f, app) = Fixture::new(json!({
+        "send.file": {"mp4_video":true},
+        "send.album": {"max":10,"layout":"grouped_messages"},
+    })).await;
+    let photo = stage_album_input(&f, &app, "photo", b"\xff\xd8\xffalbum fixture").await;
+    let malformed = stage_album_input(&f, &app, "invalid-video", MP4_HEADER).await;
+    let mut request = f.scope(&app);
+    request["caption"] = json!("Album caption");
+    request["stageIds"] = json!([photo, malformed]);
+    let refusal = call(&app, "sendStagedAlbum", request.clone()).await;
+    assert_eq!(refusal["error"]["code"], "invalid_request", "{refusal}");
+    assert_ne!(refusal["error"]["outcomeUnknown"], true);
+    assert!(f.calls().is_empty());
+    let db = app.core.open_db().unwrap();
+    let attempts: i64 = db.conn().query_row("SELECT count(*) FROM managed_album_attempt", [], |row| row.get(0)).unwrap();
+    assert_eq!(attempts, 0);
+    for key in ["photo", "invalid-video"] {
+        assert_eq!(f.page(&app, Some(key)).await["items"][0]["state"], "ready");
+    }
+
+    let mut single = f.enqueue(&app, &malformed);
+    single["asFile"] = json!(false);
+    assert_eq!(call(&app, "enqueueFile", single).await["ok"], true);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let item = f.page(&app, Some("invalid-video")).await["items"][0].clone();
+            if item["state"] == "ready" && item["error"]["reason"] == "invalidVideo" {
+                assert_eq!(item["outboxId"], Value::Null);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }).await.unwrap();
+    assert!(f.calls().is_empty());
+
+    let replacement = stage_album_input(&f, &app, "valid-video", &telegram_mp4_fixture()).await;
+    request["stageIds"] = json!([photo, replacement]);
+    assert_eq!(call(&app, "sendStagedAlbum", request).await["ok"], true);
+    assert_eq!(f.calls().len(), 1);
+    app.shutdown().await;
 }

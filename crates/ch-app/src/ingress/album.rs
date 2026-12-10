@@ -25,10 +25,13 @@ impl Service {
         {
             return Err(Failure::Invalid);
         }
-        if thread.topic_id.is_some() || !self.available() {
+        if !self.available() {
             return Err(Failure::Unsupported);
         }
         let owner = self.owner(&thread).await?;
+        if owner.plugin_id == "max" && thread.topic_id.is_some() {
+            return Err(Failure::Unsupported);
+        }
         let host = self.core.host();
         let run = host
             .running_account_token(&owner.plugin_id, &owner.account_id)
@@ -71,8 +74,12 @@ impl Service {
                         return Err(Failure::Conflict);
                     }
                     let staged = entry.bound.clone().ok_or(Failure::Conflict)?;
-                    if album_sends::item_kind(staged.manifest.format, staged.manifest.size)
-                        .is_none()
+                    if album_sends::item_kind(
+                        &owner.plugin_id,
+                        staged.manifest.format,
+                        staged.manifest.size,
+                    )
+                    .is_none()
                     {
                         return Err(Failure::Unsupported);
                     }
@@ -179,6 +186,7 @@ impl Service {
             .await
             .map_err(|error| match error {
                 album_sends::Error::Unknown => Failure::OutcomeUnknown,
+                album_sends::Error::InvalidVideo => Failure::Invalid,
                 album_sends::Error::Unavailable | album_sends::Error::Storage(_) => {
                     Failure::Unavailable
                 }
