@@ -15,6 +15,8 @@ import { FileComposer } from "./composer/FileComposer";
 import { SavedGifsPanel, savedGifsAvailable } from "./accounts/SavedGifsPanel";
 import { StickerComposer } from "./composer/StickerComposer";
 import { PollComposer } from "./composer/PollComposer";
+import { useComposerSuggestions } from "./composer/ComposerSuggestions";
+import { supportsMentionSuggestions } from "./composer/suggestions";
 import "./composer.css";
 
 const stateLabel: Record<OutboxItem["state"], string> = {
@@ -70,6 +72,14 @@ function SelectedComposer({ client, chat, account, plugin, silentText }: {
       ++outboxGeneration.current;
       setObservedOutbox(-1);
     }
+    const sameAccount = "accountId" in change && change.accountId === thread.accountId;
+    const sameChat = sameAccount && "chatId" in change && change.chatId === thread.chatId;
+    if (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
+      || change.kind === "accountActivityReset" && sameAccount || change.kind === "historyClear" && sameChat) {
+      suggestions.reset();
+    } else if (change.kind === "account" && sameAccount || (change.kind === "topics" || change.kind === "chatInvalidated") && sameChat) {
+      suggestions.resetMembers();
+    }
   }
   const outbox = useAccountReads(client, thread.accountId, async active => {
     const generation = outboxGeneration.current;
@@ -115,6 +125,11 @@ function SelectedComposer({ client, chat, account, plugin, silentText }: {
     formatting.filter(([style]) => entityCapability && typeof entityCapability === "object"
       && Array.isArray(entityCapability.types) && entityCapability.types.includes(style));
   const canEdit = !restricted && !draft.pending && draft.uncertain === null && draft.storage !== "loading";
+  const suggestions = useComposerSuggestions({
+    client, thread, draft, latestDraft: entry.snapshot, textarea, editable: canEdit,
+    allowMentions: outbox.subscribed && supportsMentionSuggestions(client, chat, account, plugin),
+    edit: value => entry.update({ ...value, error: null }),
+  });
   const canSendSilently = supportsSilent && account.enabled && account.phase === "running" && account.state === "connected"
     && !account.reconnecting && plugin.phase === "running" && canSend && canEdit && !outboxLocked && observedOutbox >= 0
     && !fileActive && !stickerActive && !pollActive && !gifsOpen;
@@ -238,19 +253,27 @@ function SelectedComposer({ client, chat, account, plugin, silentText }: {
       </div>}
     </details>}
     </div>
+    {suggestions.popup}
     <form className="composer-form" onSubmit={event => { event.preventDefault(); send(); }}>
       <textarea ref={textarea} rows={1} aria-label={t("Message")} placeholder={restricted ? t("Read-only conversation") : t("Write a message…")}
         disabled={restricted} readOnly={!canEdit}
-        value={draft.text} onChange={event => {
-          const text = event.target.value;
-          if ([...text].length <= 4096) entry.update({ text, entities: editDraftEntities(draft.text, text, draft.entities), error: null });
+        value={draft.text} {...suggestions.accessibility} onChange={event => {
+          const text = event.currentTarget.value;
+          if ([...text].length <= 4096) {
+            entry.update({ text, entities: editDraftEntities(draft.text, text, draft.entities), error: null });
+            suggestions.input(event.currentTarget);
+          }
         }}
+        onSelect={event => suggestions.selection(event.currentTarget)} onBlur={suggestions.blur}
+        onCompositionStart={event => suggestions.compositionStart(event.currentTarget)}
+        onCompositionEnd={event => suggestions.compositionEnd(event.currentTarget)}
         onKeyDown={event => {
-          if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.nativeEvent.isComposing) {
+          if (suggestions.isComposing(event) || suggestions.keydown(event)) return;
+          if ((event.ctrlKey || event.metaKey) && !event.altKey) {
             const style = supportedStyles.find(([, , key, shift]) => key === event.key.toLowerCase() && shift === event.shiftKey);
             if (style) { event.preventDefault(); if (!event.repeat) format(style[0]); return; }
           }
-          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (event.key !== "Enter" || event.shiftKey) return;
           if (sendWithCtrlEnter && !event.ctrlKey) return;
           event.preventDefault();
           if (!event.repeat) send();

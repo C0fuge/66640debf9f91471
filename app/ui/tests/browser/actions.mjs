@@ -829,3 +829,4 @@ await import("./chat-activity.mjs");
 await import("./settings-search.mjs");
 await import("./batch-forward.mjs");
 await import("./silent-text.mjs");
+await import("./composer-suggestions.mjs");

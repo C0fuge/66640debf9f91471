@@ -107,3 +107,30 @@
 .composer-poll label.composer-poll-choice { display: flex; align-items: center; gap: .4rem; }
 .composer-poll-choice input { width: auto; }
 .composer-poll-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+
+.composer-suggestions {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: min(224px, 30dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  padding: 3px;
+  margin: 0 0 6px;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  background: var(--control-bg);
+}
+.composer-suggestions li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.composer-suggestions li[aria-selected="true"], .composer-suggestions li:hover { background: var(--selected); }
+.composer-suggestions li small { color: var(--muted); }
+.composer-suggestion-hint { color: var(--muted); margin: 0 0 6px; font-size: .83rem; }

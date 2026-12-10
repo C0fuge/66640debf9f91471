@@ -1,5 +1,6 @@
 import type { CoreClient, Message, OutboxItem, ReplyOwnerContext, TextEntity, ThreadKey } from "../../core";
 import { draftBoundary, isComposerDraft, type ComposerDraftReply } from "../../core/composerDraft";
+import { creationUsername } from "../../core/groupCreate";
 import { failureCode, failureText, threadId } from "../thread/shared";
 import { outcomeUnknown } from "../thread/actions";
 import { notifyLocalHistory } from "../thread/historySignal";
@@ -270,17 +271,35 @@ export function editDraftEntities(previous: string, next: string, entities: Text
   let end = previous.length, nextEnd = next.length;
   while (end > start && nextEnd > start && previous[end - 1] === next[nextEnd - 1]) { end--; nextEnd--; }
   while (!draftBoundary(previous, end) || !draftBoundary(next, nextEnd)) { end++; nextEnd++; }
-  const delta = nextEnd - end;
+  return replaceDraftEntities(entities, start, end, nextEnd - start).filter(span => {
+    if (span.type !== "mention") return true;
+    const finish = span.offset + span.length;
+    const handle = next.slice(span.offset, finish);
+    // An edit immediately outside a mention can join the original handle to
+    // adjacent text without touching its offsets (e.g. deleting a space).
+    return handle.startsWith("@") && creationUsername(handle.slice(1))
+      && !/[\p{L}\p{M}\p{N}_@]$/u.test(next.slice(Math.max(0, span.offset - 2), span.offset))
+      && !/^[\p{L}\p{M}\p{N}_@]/u.test(next.slice(finish, finish + 2));
+  });
+}
+
+const editableFormatting = new Set(["bold", "italic", "underline", "strike", "strikethrough", "spoiler", "code", "pre", "blockquote"]);
+
+export function replaceDraftEntities(entities: readonly TextEntity[], start: number, end: number, length: number, inherit = false) {
+  const delta = length - (end - start);
   return entities.flatMap(span => {
     const finish = span.offset + span.length;
     if (finish <= start) return [span];
     if (span.offset >= end) return [{ ...span, offset: span.offset + delta }];
-    if (span.offset < start && finish > end) return [{ ...span, length: span.length + delta }];
-    // Preserve the unchanged portion of cosmetic formatting. Semantic
-    // entities such as links are dropped when their text is partly replaced.
-    if (!["bold", "italic", "underline", "strikethrough", "spoiler", "code", "pre", "blockquote"].includes(span.type)) return [];
+    const formatted = editableFormatting.has(span.type);
+    // A public mention entity must continue to refer to its original text.
+    if (span.type === "mention" || inherit && !formatted) return [];
+    if (span.offset < start && finish > end || inherit && span.offset <= start && finish >= end) {
+      return [{ ...span, length: span.length + delta }];
+    }
+    if (!formatted) return [];
     if (span.offset < start) return [{ ...span, length: start - span.offset }];
-    if (finish > end) return [{ ...span, offset: nextEnd, length: finish - end }];
+    if (finish > end) return [{ ...span, offset: start + length, length: finish - end }];
     return [];
   });
 }
