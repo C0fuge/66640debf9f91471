@@ -43,7 +43,14 @@ export function CachedSearchPanel({ client, thread, visible, historyBusy, server
     const page = await current?.open(hit);
     if (page && currentNavigation()) opened(page);
   }
-  return <section className="cached-search-panel" aria-labelledby={heading}>
+  return <section className="cached-search-panel" aria-labelledby={heading} onKeyDown={event => {
+    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    clearHighlight();
+    close();
+    event.currentTarget.closest(".thread-pane")?.querySelector<HTMLButtonElement>(".thread-search-button")?.focus();
+  }}>
     <div className="cached-search-body" tabIndex={0} aria-label={t("Saved message results")}>
     <div className="cached-search-heading"><h3 id={heading}>{t("Search saved messages")}</h3>
       <button type="button" onClick={() => { clearHighlight(); close(); }}>{t("Close search")}</button></div>

@@ -20,7 +20,10 @@ mod ghost_mode;
 mod notifications;
 mod relationship;
 #[cfg(target_os="linux")]
-pub use notifications::{DesktopNotification, NotificationEvents, NotificationSuppression, NotificationThread};
+pub use notifications::{
+    DesktopNotification, NotificationDelivery, NotificationEvents, NotificationSuppression,
+    NotificationThread,
+};
 pub use preferences::NativeDialogLocale;
 mod cache_file;
 mod cache_read;

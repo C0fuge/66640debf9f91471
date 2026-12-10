@@ -3,6 +3,9 @@ import type { MessageCatalog } from "./types";
 // Combined notices enumerate the controlled failure + recovery suffixes, so a
 // previously stored notice changes language without parsing native payloads.
 export const featureMessages = {
+  "Notify about mentions and replies in muted chats": {en:"Notify about mentions and replies in muted chats",ru:"Уведомлять об упоминаниях и ответах в заглушённых чатах"},
+  "Quiet hours": {en:"Quiet hours",ru:"Тихие часы"},
+  "Mute notification sounds during quiet hours. Times are local.": {en:"Mute notification sounds during quiet hours. Times are local.",ru:"В тихие часы уведомления приходят без звука. Время местное."},
   "Streamer mode": {en:"Streamer mode",ru:"Режим стримера"},
   "Message hidden": {en:"Message hidden",ru:"Сообщение скрыто"},
   "Edit history": {en:"Edit history",ru:"История изменений"},

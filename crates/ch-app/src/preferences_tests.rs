@@ -346,3 +346,40 @@ async fn notification_choices_roundtrip_and_reject_invalid_or_oversized_exclusio
     assert_eq!(save(&app,"1",preferences).await["ok"],true);
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn notification_schedule_and_mention_choice_survive_legacy_field_omission() {
+    let (_temp, app) = fixture().await;
+    let quiet = json!({"enabled":true,"start":"22:00","end":"08:00"});
+    let mut preferences = defaults();
+    preferences["notifications"]["quietHours"] = quiet.clone();
+    preferences["notifications"]["mentionMuted"] = json!(true);
+    let saved = save(&app, "0", preferences).await;
+    assert_eq!(saved["ok"], true, "{saved}");
+    let mut legacy = defaults();
+    legacy["notifications"]["sound"] = json!(false);
+    let saved = save(&app, "1", legacy.clone()).await;
+    assert_eq!(saved["ok"], true, "{saved}");
+    assert_eq!(saved["value"]["preferences"]["notifications"]["quietHours"], quiet);
+    assert_eq!(saved["value"]["preferences"]["notifications"]["mentionMuted"], true);
+    assert_eq!(saved["value"]["preferences"]["notifications"]["sound"], false);
+    let stored = raw(&app).await;
+    for (field, invalid) in [
+        ("quietHours", json!(null)),
+        ("quietHours", json!({"enabled":false,"start":"9:00","end":"10:00"})),
+        ("quietHours", json!({"enabled":true,"start":"24:00","end":"08:00"})),
+        ("quietHours", json!({"enabled":true,"start":"22:00","end":"08:00","zone":"local"})),
+        ("mentionMuted", json!(null)),
+        ("mentionMuted", json!("true")),
+    ] {
+        let mut bad = legacy.clone();
+        bad["notifications"][field] = invalid;
+        assert_eq!(save(&app, "2", bad).await["error"]["code"], "invalid_request");
+        assert_eq!(raw(&app).await, stored);
+    }
+    legacy["notifications"]["quietHours"] = json!({"enabled":false,"start":"22:00","end":"08:00"});
+    let saved = save(&app, "2", legacy).await;
+    assert_eq!(saved["value"]["preferences"]["notifications"]["quietHours"]["enabled"], false);
+    assert_eq!(saved["value"]["preferences"]["notifications"]["mentionMuted"], true);
+    app.shutdown().await;
+}

@@ -1,6 +1,15 @@
 import { sameChatAppearance, validChatAppearance, type ChatAppearance } from "./appearance";
 import { isThemeId,type ThemeId } from "./palettes";
-export interface NotificationPreferences {enabled:boolean;reactions:boolean;sound:boolean;excludedAccounts:string[]}
+export interface QuietHours { enabled: boolean; start: string; end: string }
+export interface NotificationPreferences {
+  enabled: boolean;
+  reactions: boolean;
+  sound: boolean;
+  excludedAccounts: string[];
+  quietHours?: QuietHours;
+  mentionMuted?: boolean;
+}
+export const defaultQuietHours: QuietHours = { enabled: false, start: "22:00", end: "08:00" };
 export interface AppPreferences {
   theme: ThemeId; accent: string; incomingBubble: string | null; outgoingBubble: string | null; locale: "en" | "ru"; notifications:NotificationPreferences;
   appearance?: ChatAppearance;
@@ -13,9 +22,23 @@ const object=(value:unknown):value is Record<string,unknown>=>value!==null&&type
 const exact=(value:Record<string,unknown>,keys:string[])=>Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
 export const rgb=(value:unknown):value is string=>typeof value==="string"&&/^#[0-9a-f]{6}$/.test(value);
 export const revision=(value:unknown):value is string=>typeof value==="string"&&/^(0|[1-9]\d{0,19})$/.test(value)&&BigInt(value)<=18446744073709551615n;
+export const validNotificationTime = (value: unknown): value is string =>
+  typeof value === "string" && value.length === 5 && /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value);
+
 export function validNotifications(value:unknown):value is NotificationPreferences {
-  return object(value)&&exact(value,["enabled","reactions","sound","excludedAccounts"])
-    &&typeof value.enabled==="boolean"&&typeof value.reactions==="boolean"&&typeof value.sound==="boolean"
+  if (!object(value)) return false;
+  const keys = ["enabled", "reactions", "sound", "excludedAccounts"];
+  if (Object.hasOwn(value, "quietHours")) {
+    const hours = value.quietHours;
+    if (!object(hours) || !exact(hours, ["enabled", "start", "end"]) || typeof hours.enabled !== "boolean"
+      || !validNotificationTime(hours.start) || !validNotificationTime(hours.end)) return false;
+    keys.push("quietHours");
+  }
+  if (Object.hasOwn(value, "mentionMuted")) {
+    if (typeof value.mentionMuted !== "boolean") return false;
+    keys.push("mentionMuted");
+  }
+  return exact(value, keys)&&typeof value.enabled==="boolean"&&typeof value.reactions==="boolean"&&typeof value.sound==="boolean"
     &&Array.isArray(value.excludedAccounts)&&value.excludedAccounts.length<=64
     &&value.excludedAccounts.every(id=>typeof id==="string"&&id.length>0&&new TextEncoder().encode(id).length<=256)
     &&new Set(value.excludedAccounts).size===value.excludedAccounts.length;
@@ -40,11 +63,16 @@ export function validPreferencesView(value:unknown):value is PreferencesView{
   return object(value)&&exact(value,["revision","preferences"])&&revision(value.revision)&&validPreferences(value.preferences)
     &&new TextEncoder().encode(JSON.stringify(value)).length<8192;
 }
-export function samePreferences(left:AppPreferences,right:AppPreferences){return left.theme===right.theme&&left.accent===right.accent
+export function samePreferences(left:AppPreferences,right:AppPreferences){
+  const leftHours = left.notifications.quietHours ?? defaultQuietHours;
+  const rightHours = right.notifications.quietHours ?? defaultQuietHours;
+  return left.theme===right.theme&&left.accent===right.accent
   &&left.incomingBubble===right.incomingBubble&&left.outgoingBubble===right.outgoingBubble&&left.locale===right.locale
   &&sameChatAppearance(left.appearance,right.appearance)
   &&(left.streamerMode??false)===(right.streamerMode??false)
   &&left.notifications.enabled===right.notifications.enabled&&left.notifications.reactions===right.notifications.reactions
+  &&(left.notifications.mentionMuted??false)===(right.notifications.mentionMuted??false)
+  &&leftHours.enabled===rightHours.enabled&&leftHours.start===rightHours.start&&leftHours.end===rightHours.end
   &&left.notifications.sound===right.notifications.sound&&left.notifications.excludedAccounts.length===right.notifications.excludedAccounts.length
   &&left.notifications.excludedAccounts.every(id=>right.notifications.excludedAccounts.includes(id));}
 

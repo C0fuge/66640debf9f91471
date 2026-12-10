@@ -217,6 +217,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const [pinned, setPinned] = useState(false);
   const [scheduledOpen, setScheduledOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const focusSearchOnOpen = useRef(false);
   const [cachedFocus, setCachedFocus] = useState(false);
   const focusRow = useRef<string | null>(null);
   const globalPage = useRef<HistoryPage | null>(null);
@@ -258,6 +259,29 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   }, []);
   const [away, setAway] = useState(false);
   const [focusedHistoryKey, setFocusedHistoryKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof client.search !== "function" || typeof client.openCachedMessage !== "function") return;
+    function openSearch(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey
+        || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "f"
+        || !scroller.current?.getClientRects().length || document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      const input = scroller.current.closest(".thread-pane")?.querySelector<HTMLInputElement>(".cached-search-form input");
+      if (input) { input.focus(); input.select(); return; }
+      focusSearchOnOpen.current = true;
+      setSearchOpen(true);
+    }
+    window.addEventListener("keydown", openSearch);
+    return () => window.removeEventListener("keydown", openSearch);
+  }, [client]);
+  useLayoutEffect(() => {
+    if (!searchOpen || !focusSearchOnOpen.current) return;
+    focusSearchOnOpen.current = false;
+    const input = scroller.current?.closest(".thread-pane")?.querySelector<HTMLInputElement>(".cached-search-form input");
+    input?.focus();
+    input?.select();
+  }, [searchOpen]);
 
   const rows = useMemo(() => {
     let previousDay: string | undefined;
@@ -677,7 +701,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       {requestsAccess.read&&<button type="button" className="thread-action" onClick={()=>setRequestsOpen(true)}>{t("Requests")}</button>}
       {hasMembers && <button type="button" className="thread-action" disabled={!canReadMembers} onClick={() => setMembersOpen(true)}>{t("Members")}</button>}
       {hasMediaSearch && <button type="button" className="thread-action" disabled={!canSearchMedia} onClick={() => setSharedMediaOpen(true)}>{t("Shared media")}</button>}
-      {typeof client.search === "function" && typeof client.openCachedMessage === "function" && <button type="button" className="thread-action"
+      {typeof client.search === "function" && typeof client.openCachedMessage === "function" && <button type="button" className="thread-action thread-search-button"
         onClick={() => { if (searchOpen) clearSearchHighlight(); setSearchOpen(value => !value); }}>{t("Search saved messages")}</button>}
       {typeof client.listMediaJobs === "function" && <button type="button" className="thread-action" onClick={() => setMedia({ thread, message: null })}>{t("Attachment jobs")}</button>}
       {plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" &&

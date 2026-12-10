@@ -30,7 +30,7 @@ const DEFAULT_CATEGORIES: [(&str, &str); 6] = [
     ("coworkers", "#f59e0b"),
 ];
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Rule {
     #[default]
@@ -53,17 +53,20 @@ impl QuietHours {
 
     #[cfg(target_os = "linux")]
     fn contains(&self, time: &str) -> bool {
-        let start = self.start.as_str();
-        let end = self.end.as_str();
-        if start <= end {
-            start <= time && time < end
-        } else {
-            time >= start || time < end
-        }
+        in_quiet_span(&self.start, &self.end, time)
     }
 }
 
-fn valid_time(time: &str) -> bool {
+#[cfg(target_os = "linux")]
+pub(crate) fn in_quiet_span(start: &str, end: &str, time: &str) -> bool {
+    if start <= end {
+        start <= time && time < end
+    } else {
+        time >= start || time < end
+    }
+}
+
+pub(crate) fn valid_time(time: &str) -> bool {
     matches!(
         time.as_bytes(),
         [b'0'..=b'1', b'0'..=b'9', b':', b'0'..=b'5', b'0'..=b'9']
@@ -645,6 +648,8 @@ impl App {
 pub(crate) fn notification_rule(
     conn: &Connection,
     chat: &ch_db::types::ConversationRow,
+    now: &str,
+    mention_exception: bool,
 ) -> Result<Rule> {
     let Some(peer) = chat.peer_user_id.as_deref() else {
         return Ok(Rule::Notify);
@@ -664,27 +669,22 @@ pub(crate) fn notification_rule(
     let rule = if chat.notify_override.as_deref() == Some("on") {
         Rule::Notify
     } else {
+        // Unlike the legacy maximum-then-override policy, preserve a separate
+        // category's explicit silent choice when a mention bypasses suppression.
         notifications
             .clone()
             .map(|notification| notification.rule)
+            .filter(|rule| *rule != Rule::Suppress || !mention_exception)
             .max()
             .unwrap_or_default()
     };
     if rule != Rule::Notify {
         return Ok(rule);
     }
-    let mut spans = notifications
+    Ok(if notifications
         .filter_map(|notification| notification.quiet_hours.as_ref())
-        .peekable();
-    if spans.peek().is_none() {
-        return Ok(Rule::Notify);
-    }
-    let now: String = conn
-        .query_row("SELECT strftime('%H:%M','now','localtime')", [], |row| {
-            row.get(0)
-        })
-        .map_err(ch_db::Error::from)?;
-    Ok(if spans.any(|span| span.contains(&now)) {
+        .any(|span| span.contains(now))
+    {
         Rule::Silent
     } else {
         Rule::Notify

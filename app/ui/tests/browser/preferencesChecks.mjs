@@ -127,4 +127,79 @@ export async function checkPreferences({page,screenshotDir,chooseTopic,showFiles
       getPreferences:()=>page.evaluate(()=>window.actionFixture.preferences().preferences),
     });
   } finally {await page.evaluate(()=>window.actionFixture.contrastMessages(false));}
+  await checkNotificationPolicy({page,screenshotDir});
+}
+
+export async function checkNotificationPolicy({page,screenshotDir}){
+  const dialog=page.locator(".preferences-dialog");
+  const open=()=>page.getByRole("button",{name:"App settings",exact:true}).click();
+  const checkbox=name=>dialog.getByRole("checkbox",{name,exact:true});
+  const time=name=>dialog.getByLabel(name,{exact:true});
+  const button=name=>dialog.getByRole("button",{name,exact:true});
+  const calls=()=>page.evaluate(()=>window.actionFixture.preferencesCalls());
+  const settings=()=>page.evaluate(()=>structuredClone(window.actionFixture.preferences()));
+  const baseline=await settings();
+  const count=(await calls()).length;
+  const viewport=page.viewportSize();
+  const quiet="Quiet hours",mentions="Notify about mentions and replies in muted chats";
+  const start="Quiet hours start",end="Quiet hours end";
+  assert.equal(Object.hasOwn(baseline.preferences.notifications,"quietHours"),false);
+  assert.equal(Object.hasOwn(baseline.preferences.notifications,"mentionMuted"),false);
+  try {
+    await open();
+    assert.equal(await checkbox(quiet).isChecked(),false);
+    assert.equal(await checkbox(mentions).isChecked(),false);
+    assert.equal(await time(start).inputValue(),"22:00");
+    assert.equal(await time(end).inputValue(),"08:00");
+    assert.equal(await time(start).isDisabled(),true);
+    assert.equal(await button("Save preferences").isDisabled(),true);
+    await checkbox(quiet).check();
+    await time(start).fill("23:45");
+    await time(end).fill("06:10");
+    await checkbox(mentions).check();
+    assert.equal((await calls()).length,count,"policy edits remain in the open draft");
+    const expected={...baseline.preferences,notifications:{...baseline.preferences.notifications,
+      quietHours:{enabled:true,start:"23:45",end:"06:10"},mentionMuted:true}};
+    await button("Save preferences").click();
+    await dialog.getByText("Preferences saved.",{exact:true}).waitFor();
+    assert.deepEqual((await calls()).slice(count),[
+      {method:"saveAppPreferences",params:{expectedRevision:baseline.revision,preferences:expected}},
+    ]);
+    await button("Cancel").click();
+
+    await open();
+    assert.equal(await time(start).inputValue(),"23:45");
+    assert.equal(await time(end).inputValue(),"06:10");
+    assert.equal(await checkbox(mentions).isChecked(),true);
+    await dialog.getByRole("combobox",{name:"Language",exact:true}).selectOption("ru");
+    await page.setViewportSize({width:390,height:844});
+    const ruStart=time("Начало тихих часов"),ruEnd=time("Конец тихих часов");
+    const ruMentions=checkbox("Уведомлять об упоминаниях и ответах в заглушённых чатах");
+    for (const control of [ruStart,ruEnd,ruMentions]) {
+      await control.scrollIntoViewIfNeeded();
+      assert.equal(await control.evaluate(element=>{
+        element.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"});
+        const rect=element.getBoundingClientRect();
+        const hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+        return rect.left>=0 && rect.right<=innerWidth && rect.top>=0 && rect.bottom<=innerHeight
+          && (hit===element || element.contains(hit));
+      }),true,"Russian notification controls remain reachable at 390px");
+    }
+    assert.equal(await dialog.evaluate(element=>element.scrollWidth<=element.clientWidth+1),true);
+    await ruMentions.uncheck();
+    await ruStart.fill("21:15");
+    if(screenshotDir) await page.screenshot({path:join(screenshotDir,"notification-quiet-hours-ru-mobile.png")});
+    await button("Отмена").click();
+    assert.deepEqual((await settings()).preferences,expected);
+    assert.equal((await calls()).length,count+1,"cancelled notification and language preview never reaches the writer");
+    await open();
+    assert.equal(await time(start).inputValue(),"23:45");
+    assert.equal(await checkbox(mentions).isChecked(),true);
+    await button("Cancel").click();
+  } finally {
+    const cancel=dialog.getByRole("button",{name:/^(Cancel|Отмена)$/,exact:true});
+    if (await cancel.isVisible()) await cancel.click();
+    if (viewport) await page.setViewportSize(viewport);
+    await page.evaluate(preferences=>window.actionFixture.externalPreferences(preferences),baseline.preferences);
+  }
 }

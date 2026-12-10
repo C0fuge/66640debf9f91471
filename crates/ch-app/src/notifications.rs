@@ -1,11 +1,24 @@
 //! Privacy-preserving desktop delivery. Only the Core's owned live-event seam
 //! can issue a candidate. Renderer requests cannot manufacture one.
-use crate::{App, DirectoryLifetime, relationship::{Rule, notification_rule}};
+use crate::{
+    App, DirectoryLifetime,
+    preferences::{NotificationPreferences, notification_preferences},
+    relationship::{Rule, in_quiet_span, notification_rule},
+    wire::Result,
+};
 use ch_core::ingest::Change;
 use ch_core::runtime::{Core, CoreChange, DesktopIncoming};
-use ch_db::{Db, rusqlite::Connection};
+use ch_db::{
+    Db,
+    rusqlite::{Connection, OptionalExtension},
+    types::{ConversationRow, MessageRow},
+};
+use ch_protocol::{common::is_valid_id, dto::EntityType};
 use serde::Serialize;
-use std::{sync::{Arc, Mutex}, time::Instant};
+use std::{
+    sync::{Arc, Mutex},
+    time::Instant,
+};
 use tokio::sync::broadcast::{self, error::RecvError};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -37,7 +50,9 @@ impl NotificationSuppression {
         self.change(|state| std::mem::replace(&mut state.ghost, value) != value);
     }
     fn change(&self, update: impl FnOnce(&mut Suppression) -> bool) {
-        let Ok(mut state) = self.0.lock() else { return; };
+        let Ok(mut state) = self.0.lock() else {
+            return;
+        };
         if update(&mut state) {
             state.epoch = state.epoch.wrapping_add(1);
             state.changed_at = Some(Instant::now());
@@ -45,8 +60,10 @@ impl NotificationSuppression {
     }
     fn active_epoch(&self, observed_at: Instant) -> Option<u64> {
         let state = self.0.lock().ok()?;
-        (!state.locked && !state.ghost && state.changed_at.is_none_or(|changed| observed_at > changed))
-            .then_some(state.epoch)
+        (!state.locked
+            && !state.ghost
+            && state.changed_at.is_none_or(|changed| observed_at > changed))
+        .then_some(state.epoch)
     }
 }
 
@@ -58,6 +75,24 @@ pub struct DesktopNotification {
     source: DesktopIncoming,
     message_id: String,
     epoch: u64,
+}
+
+/// The popup and audio decision from the same current policy snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotificationDelivery {
+    Suppress,
+    Silent,
+    Sound,
+}
+
+impl NotificationDelivery {
+    fn from_rule(rule: Rule, candidate_sound: bool) -> Self {
+        match rule {
+            Rule::Suppress => Self::Suppress,
+            Rule::Notify if candidate_sound => Self::Sound,
+            Rule::Notify | Rule::Silent => Self::Silent,
+        }
+    }
 }
 
 pub struct NotificationEvents {
@@ -79,17 +114,22 @@ impl Gate {
             && n.source.is_current()
             && self.suppression.active_epoch(n.source.observed_at()) == Some(n.epoch)
     }
-    async fn allowed(&self, n: DesktopNotification) -> bool {
+    async fn delivery(&self, n: DesktopNotification) -> NotificationDelivery {
         let gate = self.clone();
         tokio::task::spawn_blocking(move || {
             if !gate.current(&n) {
-                return false;
+                return NotificationDelivery::Suppress;
             }
             let db = gate.db.lock().unwrap_or_else(|e| e.into_inner());
-            eligible(db.conn(), &n).unwrap_or(false) && gate.current(&n)
+            let rule = current_delivery(db.conn(), &n).unwrap_or(Rule::Suppress);
+            if gate.current(&n) {
+                NotificationDelivery::from_rule(rule, n.sound)
+            } else {
+                NotificationDelivery::Suppress
+            }
         })
         .await
-        .unwrap_or(false)
+        .unwrap_or(NotificationDelivery::Suppress)
     }
 }
 impl NotificationEvents {
@@ -114,7 +154,10 @@ impl NotificationEvents {
                         {
                             return vec![];
                         }
-                        let Some(epoch) = gate.suppression.active_epoch(source.observed_at()) else {return vec![];};
+                        let Some(epoch) = gate.suppression.active_epoch(source.observed_at())
+                        else {
+                            return vec![];
+                        };
                         let db = gate.db.lock().unwrap_or_else(|e| e.into_inner());
                         candidates(db.conn(), source, epoch).unwrap_or_default()
                     })
@@ -133,12 +176,21 @@ fn candidates(
     conn: &Connection,
     source: DesktopIncoming,
     epoch: u64,
-) -> crate::wire::Result<Vec<DesktopNotification>> {
+) -> Result<Vec<DesktopNotification>> {
+    let read = conn.unchecked_transaction().map_err(ch_db::Error::from)?;
+    let conn = &read;
     let a = source.applied();
     let reaction = a.event == "reaction.changed";
     if !matches!(a.event.as_str(), "messages.upsert" | "reaction.changed") {
         return Ok(vec![]);
     }
+    let prefs = notification_preferences(conn)?;
+    if !enabled_for(&prefs, &a.account_id, reaction)
+        || !current_account(conn, &a.account_id, source.plugin_id())?
+    {
+        return Ok(vec![]);
+    }
+    let now = Clock::local(conn)?;
     let mut result = Vec::new();
     for change in &a.changes {
         let (chat, ids) = match change {
@@ -154,29 +206,25 @@ fn candidates(
         let Some(conversation) = ch_db::get_conversation(conn, &a.account_id, chat)? else {
             continue;
         };
-        let category_rule = notification_rule(conn, &conversation)?;
-        if category_rule == Rule::Suppress {
-            continue;
-        }
         for id in ids.into_iter().take(256) {
             let Some(message) = ch_db::get_message(conn, conversation.id, &id)? else {
                 continue;
             };
-            let n = DesktopNotification {
+            let mut n = DesktopNotification {
                 thread: NotificationThread {
                     account_id: a.account_id.clone(),
                     chat_id: chat.clone(),
                     topic_id: message.topic_id.clone(),
                 },
-                sound: category_rule == Rule::Notify
-                    && crate::preferences::notification_preferences(conn)?.sound
-                    && message.silent != Some(true),
+                sound: false,
                 reaction,
                 source: source.clone(),
                 message_id: id,
                 epoch,
             };
-            if eligible(conn, &n)? {
+            let rule = eligible_message(conn, &n, &conversation, &message, &prefs, &now)?;
+            if rule != Rule::Suppress {
+                n.sound = rule == Rule::Notify;
                 result.push(n);
             }
             if result.len() == 256 {
@@ -186,63 +234,237 @@ fn candidates(
     }
     Ok(result)
 }
-fn muted(chat: &ch_db::types::ConversationRow, now: i64) -> bool {
-    match chat.notify_override.as_deref() {
-        Some("off") => true,
-        Some("on") => false,
-        _ => {
-            chat.mute_until.is_some_and(|until| until > now)
-                || chat.muted == Some(true) && chat.mute_until.is_none()
-        }
+
+struct Clock {
+    millis: i64,
+    minute: String,
+}
+impl Clock {
+    fn local(conn: &Connection) -> Result<Self> {
+        let millis = ch_db::now_millis();
+        let minute = conn
+            .query_row(
+                "SELECT strftime('%H:%M', ?1 / 1000.0, 'unixepoch', 'localtime')",
+                [millis],
+                |row| row.get(0),
+            )
+            .map_err(ch_db::Error::from)?;
+        Ok(Self { millis, minute })
     }
 }
-fn eligible(conn: &Connection, n: &DesktopNotification) -> crate::wire::Result<bool> {
-    let prefs = crate::preferences::notification_preferences(conn)?;
-    if !prefs.enabled
-        || n.reaction && !prefs.reactions
-        || prefs.excluded_accounts.contains(&n.thread.account_id)
+
+fn current_delivery(conn: &Connection, n: &DesktopNotification) -> Result<Rule> {
+    let read = conn.unchecked_transaction().map_err(ch_db::Error::from)?;
+    let prefs = notification_preferences(&read)?;
+    if !enabled_for(&prefs, &n.thread.account_id, n.reaction)
+        || !current_account(&read, &n.thread.account_id, n.source.plugin_id())?
     {
-        return Ok(false);
+        return Ok(Rule::Suppress);
     }
-    let Some(account) = ch_db::get_account(conn, &n.thread.account_id)? else {
-        return Ok(false);
+    let Some(chat) = ch_db::get_conversation(&read, &n.thread.account_id, &n.thread.chat_id)?
+    else {
+        return Ok(Rule::Suppress);
     };
-    if !account.enabled
-        || account.state != "connected"
-        || account.reconnecting
-        || account.plugin_id != n.source.plugin_id()
-        || !matches!(account.plugin_id.as_str(), "telegram" | "max")
-    {
-        return Ok(false);
-    }
-    let Some(chat) = ch_db::get_conversation(conn, &n.thread.account_id, &n.thread.chat_id)? else {
-        return Ok(false);
+    let Some(message) = ch_db::get_message(&read, chat.id, &n.message_id)? else {
+        return Ok(Rule::Suppress);
     };
-    if chat.is_gone || muted(&chat, ch_db::now_millis())
-        || notification_rule(conn, &chat)? == Rule::Suppress
-    {
-        return Ok(false);
-    }
-    let Some(message) = ch_db::get_message(conn, chat.id, &n.message_id)? else {
-        return Ok(false);
-    };
-    if message.topic_id != n.thread.topic_id
+    eligible_message(&read, n, &chat, &message, &prefs, &Clock::local(&read)?)
+}
+
+fn enabled_for(prefs: &NotificationPreferences, account: &str, reaction: bool) -> bool {
+    prefs.enabled
+        && (!reaction || prefs.reactions)
+        && !prefs.excluded_accounts.iter().any(|id| id == account)
+}
+
+fn current_account(conn: &Connection, account: &str, plugin: &str) -> Result<bool> {
+    Ok(ch_db::get_account(conn, account)?.is_some_and(|account| {
+        account.enabled
+            && account.state == "connected"
+            && !account.reconnecting
+            && account.plugin_id == plugin
+            && matches!(account.plugin_id.as_str(), "telegram" | "max")
+    }))
+}
+
+fn eligible_message(
+    conn: &Connection,
+    n: &DesktopNotification,
+    chat: &ConversationRow,
+    message: &MessageRow,
+    prefs: &NotificationPreferences,
+    now: &Clock,
+) -> Result<Rule> {
+    if chat.is_gone
+        || message.topic_id != n.thread.topic_id
         || message.deleted_at.is_some()
         || message.is_scheduled
         || message.direction != if n.reaction { "out" } else { "in" }
     {
-        return Ok(false);
+        return Ok(Rule::Suppress);
     }
     // Refuse a missing or removed topic; the current Topic DTO has no mute field.
     if let Some(topic) = &n.thread.topic_id {
         let Some(row) = ch_db::get_topic(conn, chat.id, topic)? else {
-            return Ok(false);
+            return Ok(Rule::Suppress);
         };
         if row.is_gone || row.hidden {
-            return Ok(false);
+            return Ok(Rule::Suppress);
         }
     }
-    Ok(true)
+    delivery_rule(conn, chat, message, n.reaction, prefs, now)
+}
+
+fn delivery_rule(
+    conn: &Connection,
+    chat: &ConversationRow,
+    message: &MessageRow,
+    reaction: bool,
+    prefs: &NotificationPreferences,
+    now: &Clock,
+) -> Result<Rule> {
+    if chat.notify_override.as_deref() == Some("off") {
+        return Ok(Rule::Suppress);
+    }
+    let always = chat.notify_override.as_deref() == Some("on");
+    let mention_exception = !always
+        && !reaction
+        && prefs.mention_muted == Some(true)
+        && mentions_self(conn, chat, message)?;
+    let muted = chat.mute_until.is_some_and(|until| until > now.millis)
+        || chat.muted == Some(true) && chat.mute_until.is_none();
+    if muted && !always && !mention_exception {
+        return Ok(Rule::Suppress);
+    }
+    let category = notification_rule(conn, chat, &now.minute, mention_exception)?;
+    if category != Rule::Notify {
+        return Ok(category);
+    }
+    let quiet = prefs
+        .quiet_hours
+        .as_ref()
+        .is_some_and(|span| span.enabled && in_quiet_span(&span.start, &span.end, &now.minute));
+    Ok(if quiet || !prefs.sound || message.silent == Some(true) {
+        Rule::Silent
+    } else {
+        Rule::Notify
+    })
+}
+
+fn mentions_self(conn: &Connection, chat: &ConversationRow, message: &MessageRow) -> Result<bool> {
+    if message.direction != "in" {
+        return Ok(false);
+    }
+    // The platform's own negative as well as positive observation is authoritative.
+    if let Some(mentioned) = message.mentioned {
+        return Ok(mentioned);
+    }
+    if let Some(reply) = &message.reply_to
+        && reply.chat_id.as_deref().is_none_or(|id| id == chat.chat_id)
+        && is_valid_id(&reply.message_id)
+        && !reply.message_id.starts_with("local:")
+        && ch_db::get_message(conn, chat.id, &reply.message_id)?.is_some_and(|original| {
+            original.direction == "out"
+                && original.topic_id == message.topic_id
+                && !original.is_scheduled
+                && original.deleted_at.is_none()
+                && !matches!(original.delivery.as_deref(), Some("sending" | "failed"))
+        })
+    {
+        return Ok(true);
+    }
+    let (Some(text), Some(entities)) = (&message.text, &message.entities) else {
+        return Ok(false);
+    };
+    if !entities
+        .iter()
+        .any(|entity| matches!(entity.kind, EntityType::Mention | EntityType::MentionName))
+    {
+        return Ok(false);
+    }
+    let Some((user, username)) = own_identity(conn, &chat.account_id)? else {
+        return Ok(false);
+    };
+    if !is_valid_id(&user) {
+        return Ok(false);
+    }
+    let username = username
+        .as_deref()
+        .map(|name| name.trim_start_matches('@'))
+        .filter(|name| {
+            !name.is_empty()
+                && name.len() <= 64
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        });
+    let text: Vec<u16> = text.encode_utf16().collect();
+    Ok(entities.iter().any(|entity| {
+        let Ok(start) = usize::try_from(entity.offset) else {
+            return false;
+        };
+        let Ok(length) = usize::try_from(entity.length) else {
+            return false;
+        };
+        let Some(units) = start
+            .checked_add(length)
+            .and_then(|end| text.get(start..end))
+        else {
+            return false;
+        };
+        if units.is_empty() {
+            return false;
+        }
+        match entity.kind {
+            EntityType::MentionName => {
+                entity.user_id.as_ref() == Some(&user) && String::from_utf16(units).is_ok()
+            }
+            EntityType::Mention => username.is_some_and(|name| {
+                units.len() == name.len() + 1
+                    && String::from_utf16(units).is_ok_and(|text| {
+                        text.strip_prefix('@')
+                            .is_some_and(|part| part.eq_ignore_ascii_case(name))
+                    })
+            }),
+            _ => false,
+        }
+    }))
+}
+
+fn own_identity(conn: &Connection, account: &str) -> Result<Option<(String, Option<String>)>> {
+    let known = conn
+        .query_row(
+            "SELECT a.me_user_id, h.username FROM account a
+         LEFT JOIN platform_handle h
+           ON h.account_id=a.account_id AND h.user_id=a.me_user_id AND h.is_deleted IS NOT 1
+         WHERE a.account_id=?1 AND a.me_user_id IS NOT NULL",
+            [account],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(ch_db::Error::from)?;
+    if known.is_some() {
+        return Ok(known);
+    }
+    // Older accounts may expose only Saved Messages. Multiple different self
+    // chats are ambiguous, so never guess from a title or a contact name.
+    let mut statement = conn.prepare_cached(
+        "SELECT DISTINCT own.peer_user_id, handle.username
+         FROM conversation own JOIN platform_handle handle
+           ON handle.account_id=own.account_id AND handle.user_id=own.peer_user_id AND handle.is_deleted IS NOT 1
+         WHERE own.account_id=?1 AND own.kind='dm' AND own.is_self_chat=1 AND own.is_gone=0 LIMIT 2",
+    ).map_err(ch_db::Error::from)?;
+    let identities = statement
+        .query_map([account], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })
+        .map_err(ch_db::Error::from)?
+        .collect::<ch_db::rusqlite::Result<Vec<_>>>()
+        .map_err(ch_db::Error::from)?;
+    Ok(match identities.as_slice() {
+        [original] => Some(original.clone()),
+        _ => None,
+    })
 }
 impl App {
     fn notification_gate(&self) -> Gate {
@@ -264,25 +486,10 @@ impl App {
         }
     }
     pub async fn notification_allowed(&self, n: &DesktopNotification) -> bool {
-        self.notification_gate().allowed(n.clone()).await
+        self.notification_delivery(n).await != NotificationDelivery::Suppress
     }
-    pub async fn notification_sound(&self, n: &DesktopNotification) -> bool {
-        let gate = self.notification_gate();
-        let n = n.clone();
-        tokio::task::spawn_blocking(move || {
-            if !n.sound || !gate.current(&n) {
-                return false;
-            }
-            let db = gate.db.lock().unwrap_or_else(|e| e.into_inner());
-            crate::preferences::notification_preferences(db.conn()).is_ok_and(|prefs| prefs.sound)
-                && ch_db::get_conversation(db.conn(), &n.thread.account_id, &n.thread.chat_id)
-                    .is_ok_and(|chat| chat.is_some_and(|chat| {
-                        notification_rule(db.conn(), &chat).is_ok_and(|rule| rule == Rule::Notify)
-                    }))
-                && gate.current(&n)
-        })
-        .await
-        .unwrap_or(false)
+    pub async fn notification_delivery(&self, n: &DesktopNotification) -> NotificationDelivery {
+        self.notification_gate().delivery(n.clone()).await
     }
     pub async fn queue_notification_open(&self, n: &DesktopNotification) -> bool {
         if !self.notification_allowed(n).await {
@@ -309,35 +516,246 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::preferences::NotificationQuietHours;
+    use ch_db::types::HandleRow;
+    use ch_protocol::dto::ReplyRef;
+    use serde_json::json;
+
+    fn clock(minute: &str, millis: i64) -> Clock {
+        Clock {
+            millis,
+            minute: minute.into(),
+        }
+    }
+
     #[test]
     fn suppression_revokes_before_and_after_unlock() {
         let gate = NotificationSuppression::default();
         let old = Instant::now();
-        assert_eq!(gate.active_epoch(old),Some(0));
+        assert_eq!(gate.active_epoch(old), Some(0));
         gate.set_suppressed(true);
         let queued = Instant::now();
-        assert_eq!(gate.active_epoch(queued),None);
+        assert_eq!(gate.active_epoch(queued), None);
         gate.set_ghost(true);
         gate.set_suppressed(false);
-        assert_eq!(gate.active_epoch(Instant::now()),None);
+        assert_eq!(gate.active_epoch(Instant::now()), None);
         gate.set_ghost(false);
-        assert_eq!(gate.active_epoch(old),None);
-        assert_eq!(gate.active_epoch(queued),None);
-        assert_eq!(gate.active_epoch(Instant::now() + std::time::Duration::from_secs(1)),Some(4));
+        assert_eq!(gate.active_epoch(old), None);
+        assert_eq!(gate.active_epoch(queued), None);
+        assert_eq!(
+            gate.active_epoch(Instant::now() + std::time::Duration::from_secs(1)),
+            Some(4)
+        );
     }
     #[test]
-    fn mute_policy_respects_local_override_and_expired_finite_mutes() {
-        let mut chat = ch_db::types::ConversationRow::default();
-        assert!(!muted(&chat, 100));
+    fn notification_precedence_preserves_explicit_never_and_silent_windows() {
+        let db = Db::open_in_memory().unwrap();
+        let mut chat = ConversationRow::default();
+        let mut message = MessageRow {
+            direction: "in".into(),
+            mentioned: Some(true),
+            ..Default::default()
+        };
+        let mut prefs = NotificationPreferences::default();
+        let policy = |chat: &ConversationRow,
+                      message: &MessageRow,
+                      prefs: &NotificationPreferences,
+                      reaction,
+                      minute,
+                      millis| {
+            delivery_rule(
+                db.conn(),
+                chat,
+                message,
+                reaction,
+                prefs,
+                &clock(minute, millis),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            policy(&chat, &message, &prefs, false, "12:00", 100),
+            Rule::Notify
+        );
         chat.muted = Some(true);
-        assert!(muted(&chat, 100));
+        assert_eq!(
+            policy(&chat, &message, &prefs, false, "12:00", 100),
+            Rule::Suppress
+        );
+        prefs.mention_muted = Some(true);
+        assert_eq!(
+            policy(&chat, &message, &prefs, false, "12:00", 100),
+            Rule::Notify
+        );
+        assert_eq!(
+            policy(&chat, &message, &prefs, true, "12:00", 100),
+            Rule::Suppress
+        );
+        message.mentioned = Some(false);
+        assert_eq!(
+            policy(&chat, &message, &prefs, false, "12:00", 100),
+            Rule::Suppress
+        );
         chat.mute_until = Some(101);
-        assert!(muted(&chat, 100));
-        assert!(!muted(&chat, 101));
+        assert_eq!(
+            policy(&chat, &message, &prefs, false, "12:00", 100),
+            Rule::Suppress
+        );
+        assert_eq!(
+            policy(&chat, &message, &prefs, false, "12:00", 101),
+            Rule::Notify
+        );
+        message.mentioned = Some(true);
         chat.notify_override = Some("off".into());
-        assert!(muted(&chat, 102));
+        assert_eq!(
+            policy(&chat, &message, &prefs, false, "12:00", 102),
+            Rule::Suppress
+        );
         chat.notify_override = Some("on".into());
-        assert!(!muted(&chat, 100));
+        prefs.quiet_hours = Some(NotificationQuietHours {
+            enabled: true,
+            start: "22:00".into(),
+            end: "08:00".into(),
+        });
+        for (minute, expected) in [
+            ("21:59", Rule::Notify),
+            ("22:00", Rule::Silent),
+            ("00:00", Rule::Silent),
+            ("07:59", Rule::Silent),
+            ("08:00", Rule::Notify),
+        ] {
+            assert_eq!(
+                policy(&chat, &message, &prefs, false, minute, 100),
+                expected
+            );
+        }
+        let hours = prefs.quiet_hours.as_mut().unwrap();
+        hours.end = hours.start.clone();
+        assert_eq!(
+            policy(&chat, &message, &prefs, false, "22:00", 100),
+            Rule::Notify
+        );
+        message.silent = Some(true);
+        assert_eq!(
+            policy(&chat, &message, &prefs, false, "12:00", 100),
+            Rule::Silent
+        );
+        prefs.excluded_accounts.push("owner".into());
+        assert!(!enabled_for(&prefs, "owner", false));
+        prefs.enabled = false;
+        assert!(!enabled_for(&prefs, "other", false));
+    }
+
+    #[test]
+    fn final_delivery_uses_current_quiet_boundary_and_cannot_upgrade_a_silent_candidate() {
+        let db = Db::open_in_memory().unwrap();
+        let mut chat = ConversationRow::default();
+        let message = MessageRow::default();
+        let prefs = NotificationPreferences {
+            quiet_hours: Some(NotificationQuietHours {
+                enabled: true,
+                start: "22:00".into(),
+                end: "08:00".into(),
+            }),
+            ..Default::default()
+        };
+        let decision = |chat: &ConversationRow, minute, candidate_sound| {
+            let current =
+                delivery_rule(db.conn(), chat, &message, false, &prefs, &clock(minute, 0)).unwrap();
+            NotificationDelivery::from_rule(current, candidate_sound)
+        };
+        assert_eq!(decision(&chat, "21:59", true), NotificationDelivery::Sound);
+        assert_eq!(decision(&chat, "22:00", true), NotificationDelivery::Silent);
+        assert_eq!(
+            decision(&chat, "08:00", false),
+            NotificationDelivery::Silent
+        );
+        chat.notify_override = Some("off".into());
+        assert_eq!(
+            decision(&chat, "08:00", true),
+            NotificationDelivery::Suppress
+        );
+    }
+
+    #[test]
+    fn exact_original_reply_and_mentions_use_only_the_incoming_account_identity() {
+        let db = Db::open_in_memory().unwrap();
+        let conn = db.conn();
+        conn.execute("INSERT INTO plugin(plugin_id,name,first_seen_at,last_seen_at) VALUES('telegram','Synthetic',0,0)", []).unwrap();
+        for (account, id) in [("owner", "17"), ("other", "18")] {
+            ch_db::create_account(conn, account, "telegram", None, &Default::default()).unwrap();
+            conn.execute(
+                "UPDATE account SET me_user_id=?2 WHERE account_id=?1",
+                [account, id],
+            )
+            .unwrap();
+            ch_db::insert_handle(
+                conn,
+                &HandleRow {
+                    account_id: account.into(),
+                    user_id: id.into(),
+                    username: Some(format!("Test{id}")),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        let mut chat = ConversationRow {
+            account_id: "owner".into(),
+            chat_id: "chat".into(),
+            kind: "group".into(),
+            ..Default::default()
+        };
+        chat.id = ch_db::insert_conversation(conn, &chat).unwrap();
+        ch_db::insert_message(
+            conn,
+            &MessageRow {
+                conversation_id: chat.id,
+                message_id: "1".into(),
+                direction: "out".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut message = MessageRow {
+            direction: "in".into(),
+            reply_to: Some(ReplyRef {
+                message_id: "1".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(mentions_self(conn, &chat, &message).unwrap());
+        message.mentioned = Some(false);
+        assert!(!mentions_self(conn, &chat, &message).unwrap());
+        message.mentioned = None;
+        message.topic_id = Some("foreign".into());
+        assert!(!mentions_self(conn, &chat, &message).unwrap());
+        message.topic_id = None;
+        message.reply_to.as_mut().unwrap().chat_id = Some("foreign".into());
+        assert!(!mentions_self(conn, &chat, &message).unwrap());
+        message.reply_to = None;
+        message.text = Some("😀 @TEST17".into());
+        message.entities = Some(
+            serde_json::from_value(json!([{"type":"mention","offset":3,"length":7}])).unwrap(),
+        );
+        assert!(mentions_self(conn, &chat, &message).unwrap());
+        let foreign = ConversationRow {
+            account_id: "other".into(),
+            ..chat.clone()
+        };
+        assert!(!mentions_self(conn, &foreign, &message).unwrap());
+        message.entities.as_mut().unwrap()[0].offset = 1;
+        assert!(!mentions_self(conn, &chat, &message).unwrap());
+        message.entities = Some(
+            serde_json::from_value(
+                json!([{"type":"mention_name","offset":3,"length":7,"user_id":"17"}]),
+            )
+            .unwrap(),
+        );
+        assert!(mentions_self(conn, &chat, &message).unwrap());
+        message.direction = "out".into();
+        assert!(!mentions_self(conn, &chat, &message).unwrap());
     }
     #[test]
     fn thread_grouping_never_aliases_accounts_chats_or_topics() {

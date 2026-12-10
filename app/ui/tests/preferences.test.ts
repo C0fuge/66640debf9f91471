@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CoreChange,CoreClient,PreferencesView } from "../src/core";
-import { defaultPreferences,defaultPreferencesView,samePreferences,validPreferences,validPreferencesView } from "../src/preferences/model";
+import { defaultPreferences,defaultPreferencesView,defaultQuietHours,samePreferences,validPreferences,validPreferencesView } from "../src/preferences/model";
 import { defaultChatAppearance } from "../src/preferences/appearance";
 import { PreferencesStore } from "../src/preferences/store";
 import { contrast,themeTokens } from "../src/preferences/theme";
@@ -60,6 +60,18 @@ test("read defaults never save; Cancel restores latest committed document rather
   store.open();store.edit({accent:"#000000"});f.set({revision:"1",preferences:{...defaultPreferences,theme:"light",accent:"#ffffff"}});await tick();
   assert.equal(store.snapshot().draft.accent,"#000000");assert.equal(store.snapshot().needsReview,true);store.cancel();
   assert.equal(store.snapshot().draft.theme,"light");assert.equal(store.snapshot().draft.accent,"#ffffff");assert.equal(f.saves.length,0);stop();
+});
+test("restore defaults sends explicit notification opt-outs when committed policy has overrides",async()=>{
+  const f=fixture(),store=new PreferencesStore(f.client),stop=store.connect();
+  const prior={...defaultPreferences.notifications,mentionMuted:true,quietHours:{enabled:true,start:"23:45",end:"06:10"}};
+  f.set({revision:"7",preferences:{...defaultPreferences,notifications:prior}});
+  await tick();store.open();store.defaults();
+  assert.equal(store.canSave(),true);
+  await store.save();await tick();
+  assert.deepEqual(f.saves,[{expectedRevision:"7",preferences:{...defaultPreferences,
+    notifications:{...defaultPreferences.notifications,quietHours:defaultQuietHours,mentionMuted:false}}}]);
+  assert.equal(store.canSave(),false);
+  stop();
 });
 test("streamer shortcut saves once outside settings and the settings preview can be cancelled",async()=>{
   assert.equal(validPreferences({...defaultPreferences,streamerMode:null}),false);

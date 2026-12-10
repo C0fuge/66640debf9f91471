@@ -156,9 +156,9 @@ impl InboxEcho {
 pub(super) fn acknowledged_inbox_echo(
     conn: &Conn,
     event: &Event,
-) -> Result<Option<InboxEcho>, ErrorObject> {
+) -> Result<Option<InboxEcho>, &'static str> {
     let Event::ReadInbox(event) = event else { return Ok(None); };
-    let conflict = || ErrorObject::new(ErrorCode::Unavailable, "original read receipt is unavailable");
+    const UNAVAILABLE: &str = "original read receipt is unavailable";
     let record = {
         let records = conn.ordinary_sends();
         let mut candidates = records.values().filter(|record| {
@@ -166,7 +166,7 @@ pub(super) fn acknowledged_inbox_echo(
         });
         let Some(record) = candidates.next().cloned() else { return Ok(None); };
         if candidates.next().is_some() {
-            return Err(conflict());
+            return Err(UNAVAILABLE);
         }
         record
     };
@@ -174,11 +174,11 @@ pub(super) fn acknowledged_inbox_echo(
     // delayed delivery. Retained old publications make the tuple ambiguous.
     let gate = record.publication.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let pending = conn.pending();
-    let (receipt, _) = record.receipt.as_ref().ok_or_else(conflict)?;
+    let (receipt, _) = record.receipt.as_ref().ok_or(UNAVAILABLE)?;
     if !record.published.load(Ordering::Acquire) || !record.is_pending(&pending)
         || !receipt.can_stage_inbox_echo()
     {
-        return Err(conflict());
+        return Err(UNAVAILABLE);
     }
     let first_zero = receipt.register_inbox_echo(event.unread_count);
     drop(pending);

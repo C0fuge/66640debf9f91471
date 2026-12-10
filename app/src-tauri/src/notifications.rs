@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use ch_app::{App, DesktopNotification, NotificationEvents, NotificationThread};
+use ch_app::{App, DesktopNotification, NotificationDelivery, NotificationEvents, NotificationThread};
 use futures_util::{StreamExt, future::join_all};
 use tauri::{AppHandle, Emitter, Manager};
 use zbus::{Proxy, proxy::CacheProperties, zvariant::Value};
@@ -155,10 +155,12 @@ async fn serve(
                     close_all(&session.proxy, [entry.id]).await;
                 }
                 let replaces = displayed.get(&candidate.thread).map_or(0, |entry| entry.id);
-                // Recheck after any asynchronous eviction/owner lookup.
-                if !app.notification_allowed(&candidate).await { continue; }
-                let sound=app.notification_sound(&candidate).await;
-                if !app.notification_allowed(&candidate).await { continue; }
+                // Recheck popup and sound together after any asynchronous eviction/owner lookup.
+                let sound = match app.notification_delivery(&candidate).await {
+                    NotificationDelivery::Suppress => continue,
+                    NotificationDelivery::Silent => false,
+                    NotificationDelivery::Sound => true,
+                };
                 let Ok(id) = notify(&session.proxy, replaces, &candidate, sound).await else { break 'session; };
                 if id != 0 && !app.notification_allowed(&candidate).await {
                     close_all(&session.proxy,[id]).await;

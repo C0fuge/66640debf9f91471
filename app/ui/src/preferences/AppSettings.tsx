@@ -10,7 +10,7 @@ import { accentNames,accentPresets,isThemeId,namedPaletteIds,namedPalettes,palet
 import type { CoreChange } from "../core";
 import { useSnapshot } from "../components/useSnapshot";
 import { RelationshipCategoriesDialog } from "../components/relationships/RelationshipCategoriesDialog";
-import type { NotificationPreferences } from "./model";
+import { defaultQuietHours, validNotificationTime, type NotificationPreferences } from "./model";
 import "./preferences.css";
 const inventoryChanged=(change:CoreChange)=>change.kind==="inventory"||change.kind==="account"||change.kind==="reset";
 export function AppSettings({client}: {client?: CoreClient} = {}){const {state}=useAppPreferences();return state.open?<PreferencesDialog client={client}/>:null;}
@@ -70,10 +70,11 @@ function PreferencesDialog({client}: {client?: CoreClient}){
 }
 
 function NotificationSettings(){
-  const {client,store,state}=useAppPreferences(),{locale}=useLocale();
+  const {client,store,state}=useAppPreferences(),{locale,t}=useLocale();
   const read=useCallback(()=>client.inventory({}),[client]);
   const {data:inventory,error,retry}=useSnapshot(client,read,inventoryChanged);
   const settings=state.draft.notifications;
+  const quietHours=settings.quietHours??defaultQuietHours;
   const text=(en:string,ru:string)=>locale==="ru"?ru:en;
   const edit=(change:Partial<NotificationPreferences>)=>store.edit({notifications:{...settings,...change}});
   return <section className="preferences-notifications" aria-labelledby="notification-settings-heading">
@@ -81,6 +82,17 @@ function NotificationSettings(){
     <label className="preferences-check"><input type="checkbox" checked={settings.enabled} onChange={event=>edit({enabled:event.target.checked})}/>{text("Enable notifications","Включить уведомления")}</label>
     <label className="preferences-check"><input type="checkbox" checked={settings.reactions} disabled={!settings.enabled} onChange={event=>edit({reactions:event.target.checked})}/>{text("Reaction notifications","Уведомления о реакциях")}</label>
     <label className="preferences-check"><input type="checkbox" checked={settings.sound} disabled={!settings.enabled} onChange={event=>edit({sound:event.target.checked})}/>{text("Notification sound","Звук уведомлений")}</label>
+    <label className="preferences-check"><input type="checkbox" checked={settings.mentionMuted??false} disabled={!settings.enabled}
+      onChange={event=>edit({mentionMuted:event.target.checked})}/>{t("Notify about mentions and replies in muted chats")}</label>
+    <label className="preferences-check"><input type="checkbox" checked={quietHours.enabled} disabled={!settings.enabled}
+      onChange={event=>edit({quietHours:{...quietHours,enabled:event.target.checked}})}/>{t("Quiet hours")}</label>
+    <p>{t("Mute notification sounds during quiet hours. Times are local.")}</p>
+    <div className="preferences-quiet-times">
+      <label>{t("Quiet hours start")}<input type="time" value={quietHours.start} disabled={!settings.enabled||!quietHours.enabled}
+        onChange={event=>{const start=event.target.value;if(validNotificationTime(start))edit({quietHours:{...quietHours,start}});}}/></label>
+      <label>{t("Quiet hours end")}<input type="time" value={quietHours.end} disabled={!settings.enabled||!quietHours.enabled}
+        onChange={event=>{const end=event.target.value;if(validNotificationTime(end))edit({quietHours:{...quietHours,end}});}}/></label>
+    </div>
     <h4>{text("Notify for accounts","Уведомления для аккаунтов")}</h4>
     {error?<p role="status">{text("Could not load accounts.","Не удалось загрузить аккаунты.")} <button type="button" onClick={retry}>{text("Retry","Повторить")}</button></p>
       :!inventory?<p role="status">{text("Loading accounts…","Загрузка аккаунтов…")}</p>

@@ -31,6 +31,9 @@
 .preferences-notifications h4 { font-size: .9rem; margin-top: 4px; }
 .preferences-notifications .preferences-check { min-height: 32px; overflow-wrap: anywhere; }
 .preferences-notifications input { flex-shrink: 0; }
+.preferences-quiet-times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.preferences-quiet-times input { width: 100%; min-width: 0; min-height: 36px; box-sizing: border-box; padding: 6px; border: 1px solid var(--control-border); border-radius: 7px; background: var(--control-bg); color: var(--text); color-scheme: inherit; }
+.preferences-quiet-times input:disabled { opacity: .6; }
 
 .preferences-dialog .preferences-chat-appearance { border-top: 1px solid var(--border); padding-top: 10px; }
 .preferences-chat-appearance legend { font-weight: 650; }

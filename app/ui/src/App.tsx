@@ -148,7 +148,9 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
         if (!event.repeat) preferences.toggleStreamer();
         return;
       }
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== "k") return;
+      const key = event.key.toLowerCase();
+      const findWithoutChat = key === "f" && !event.shiftKey && !chat;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || (key !== "k" && !findWithoutChat)) return;
       event.preventDefault();
       if (client.searchAll) { setGlobalSearchOpen(true); return; }
       setShowThread(false);

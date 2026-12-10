@@ -27,16 +27,39 @@ pub(crate) enum Locale {En,Ru}
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct NotificationPreferences {
     pub enabled:bool,pub reactions:bool,pub sound:bool,pub excluded_accounts:Vec<String>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub(crate) quiet_hours: Option<NotificationQuietHours>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub(crate) mention_muted: Option<bool>,
 }
 impl Default for NotificationPreferences {
-    fn default()->Self {Self {enabled:true,reactions:true,sound:true,excluded_accounts:Vec::new()}}
+    fn default()->Self {Self {enabled:true,reactions:true,sound:true,excluded_accounts:Vec::new(),quiet_hours:None,mention_muted:None}}
 }
 impl NotificationPreferences {
     fn validate(&self)->Result<()> {
         if self.excluded_accounts.len()>64 || self.excluded_accounts.iter().any(|id|!ch_protocol::common::is_valid_id(id))
-            || self.excluded_accounts.iter().enumerate().any(|(i,id)|self.excluded_accounts[..i].contains(id)) {return Err(Failure::Invalid);}
+            || self.excluded_accounts.iter().enumerate().any(|(i,id)|self.excluded_accounts[..i].contains(id))
+            || self.quiet_hours.as_ref().is_some_and(|hours| !crate::relationship::valid_time(&hours.start)
+                || !crate::relationship::valid_time(&hours.end)) {return Err(Failure::Invalid);}
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NotificationQuietHours {
+    pub(crate) enabled: bool,
+    pub(crate) start: String,
+    pub(crate) end: String,
+}
+
+// Old documents omit new controls. An explicit choice must be a complete value.
+fn present<'de, D, T>(input: D) -> std::result::Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(input).map(Some)
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -244,6 +267,8 @@ impl Service {
                 let next=current.checked_add(1).ok_or(Failure::Conflict)?;
                 next_preferences.appearance = next_preferences.appearance.or(preferences.appearance);
                 next_preferences.streamer_mode = next_preferences.streamer_mode.or(preferences.streamer_mode);
+                next_preferences.notifications.quiet_hours = next_preferences.notifications.quiet_hours.or(preferences.notifications.quiet_hours);
+                next_preferences.notifications.mention_muted = next_preferences.notifications.mention_muted.or(preferences.notifications.mention_muted);
                 let record=Stored::from_parts(next,next_preferences.clone());
                 if serde_json::to_vec(&record).map_err(|_|Failure::Internal)?.len()>=MAX_DOCUMENT {return Err(Failure::Invalid);}
                 self.check()?;ch_db::set_setting(&tx,KEY,&record)?;

@@ -9,7 +9,7 @@ tags belong to the person linked to those chats.
 | Workflow | Acceptance check |
 |---|---|
 | Relationship categories | Create, rename, reorder and remove a category. Assign it to an original cached contact, filter chats, and apply per-category notification rules and quiet hours. A changed contact link must require a fresh selection. |
-| Search | Search saved messages across accounts with the existing search filters. Open the exact hit in its original chat and topic. |
+| Search | Search saved messages across accounts with Ctrl+K or use Ctrl+F in the selected conversation. Open the exact hit in its original chat and topic. |
 | MAX earlier history | Scroll or click to load an earlier page into the thread. Keep local history accessible, retain unproven gaps, and expose the limit of timestamp-only server results. |
 | Drafts | Retain text and formatting by account, chat and topic across app restart. Keep both versions on a conflict. Use the connected Telegram draft operation when its original account and target remain current. |
 | Streamer mode | Toggle body and preview masking in settings or with Ctrl+Shift+S. Confirm that settings Cancel and restart restore the committed setting and that masked previews leave the DOM. |
@@ -22,6 +22,7 @@ tags belong to the person linked to those chats.
 | Chat-list activity | Show separately cached unread message, mention and reaction counts for each chat. |
 | Keyboard chat navigation | Move within the visible chat list with Ctrl+Tab, Ctrl+Page Up/Down, or the focused row's arrow keys. Use Alt+Up/Down for unread chats, Ctrl+digits for folder tabs, and Ctrl+W to close the selected chat. |
 | Explicit read receipt | Mark the latest displayed incoming message read with the original history selection. In ghost mode apply the choice locally. With MAX, preserve unread counters until the matching staged zero and final acknowledgement settle. |
+| Desktop notification policy | Apply global quiet hours and the optional exception for verified incoming mentions or replies. A separate silent category still suppresses sound when the mention bypasses another category's suppression. |
 | Desktop bundle | Install a verified Linux bundle into the user menu, update without replacing the active release before setup succeeds, opt into autostart, and uninstall while preserving application data. |
 
 ## Remaining legacy workflows
@@ -32,7 +33,7 @@ tags belong to the person linked to those chats.
 | Chat list and navigation | Last sender and media thumbnail, draft and typing indicators, and shared local folders. |
 | Composer and message actions | Clipboard and drag-and-drop file input, voice and round-video recording, scheduled and silent send controls and album replies, mention and emoji completion, multi-target forwarding, and media caption edits. |
 | Media | Gallery zoom, pan, rotate and attachment actions, uncached media loading, continuous voice and music playback, and per-chat-kind download policies. |
-| Desktop and privacy | Global quiet hours, mention overrides, per-chat notification exceptions and notification reply and mark-read actions. Review passcode, tray, activity history and cache controls against the old workflows. |
+| Desktop and privacy | Per-chat notification exceptions and notification reply and mark-read actions. Review passcode, tray, activity history and cache controls against the old workflows. |
 | Appearance and installation | Searchable settings, per-chat wallpaper, configurable shortcuts and a standalone AppImage. |
 | Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |
 

@@ -57,6 +57,13 @@ export async function checkCachedSearch({ page, screenshotDir, chooseTopic, show
   await showFiles();
   const composer = page.locator('.composer-form textarea');
   const draft = await composer.inputValue(), caption = await page.getByRole("textbox", { name: "File caption", exact: true }).inputValue();
+  await composer.focus();
+  await page.keyboard.press("Control+f");
+  await ready();
+  assert.equal(await query().evaluate(element => element === document.activeElement), true);
+  await page.keyboard.press("Escape");
+  await panel().waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".thread-search-button").evaluate(element => element === document.activeElement), true);
   await openPanel();
   const beforeEmpty = (await searches()).length;
   await query().fill("  "); await submit().click(); assert.equal((await searches()).length, beforeEmpty, "empty queries issue no read");

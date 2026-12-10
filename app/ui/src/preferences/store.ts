@@ -1,6 +1,6 @@
 import { defaultChatAppearance } from "./appearance";
 import type { CoreClient } from "../core";
-import { defaultPreferences,samePreferences,validPreferences,normalizePreferencesView,type AppPreferences,type PreferencesView } from "./model";
+import { defaultPreferences,defaultQuietHours,samePreferences,validPreferences,normalizePreferencesView,type AppPreferences,type PreferencesView } from "./model";
 export type PreferencesNotice = "Could not read app preferences. Save is disabled." | "Read latest preferences before saving."
   | "Preferences changed elsewhere. Reread latest before saving." | "The save response was lost. Reread latest before saving."
   | "Latest preferences loaded. Review your draft before saving." | "Preferences saved." | "Could not watch app preferences. Close and reopen the app." | "";
@@ -67,9 +67,16 @@ export class PreferencesStore {
   open=()=>{const committed=this.state.committed;this.update({open:true,draft:structuredClone(committed?.preferences??defaultPreferences),baseRevision:committed?.revision??null,
     edited:false,needsReview:false,notice:this.state.ready?"":this.state.notice});};
   edit=(change:Partial<AppPreferences>)=>{if(this.state.saving)return;const draft={...this.state.draft,...change};if(validPreferences(draft))this.update({draft:structuredClone(draft),edited:true});};
-  defaults=()=>this.edit({...defaultPreferences,
-    ...(this.state.draft.appearance ? {appearance:{...defaultChatAppearance}} : {}),
-    ...(this.state.draft.streamerMode === undefined ? {} : {streamerMode:false})});
+  defaults=()=>{
+    const draft=this.state.draft;
+    const saved=this.state.committed?.preferences.notifications;
+    this.edit({...defaultPreferences,
+      notifications:{...defaultPreferences.notifications,
+        ...(draft.notifications.quietHours || saved?.quietHours ? {quietHours:defaultQuietHours} : {}),
+        ...(draft.notifications.mentionMuted !== undefined || saved?.mentionMuted !== undefined ? {mentionMuted:false} : {})},
+      ...(draft.appearance ? {appearance:{...defaultChatAppearance}} : {}),
+      ...(draft.streamerMode === undefined ? {} : {streamerMode:false})});
+  };
   toggleStreamer=()=>{
     const state=this.state;
     if(state.open||!state.committed||!state.watching||!state.ready||state.reading||state.saving||state.needsReview)return;

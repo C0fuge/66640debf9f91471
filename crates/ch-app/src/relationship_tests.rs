@@ -176,7 +176,7 @@ async fn migrated_labels_join_only_original_peer_handles_and_offline_edits_are_a
     }
 
     let swap = json!({"revision":list["revision"],"categories":[
-        {"id":ids[1],"name":"Friends","color":null,"rule":"notify","quietHours":null},
+        {"id":ids[1],"name":"Friends","color":null,"rule":"silent","quietHours":null},
         {"id":ids[0],"name":"Work","color":"#12AB00","rule":"suppress","quietHours":{"start":"22:00","end":"08:00"}},
     ]});
     let saved = value(&app, "saveRelationshipCategories", swap.clone()).await;
@@ -198,11 +198,36 @@ async fn migrated_labels_join_only_original_peer_handles_and_offline_edits_are_a
     #[cfg(target_os = "linux")]
     app.read(|db| {
         let chat = ch_db::get_conversation(db.conn(), "tg", "same")?.unwrap();
-        assert!(notification_rule(db.conn(), &chat)? == Rule::Suppress);
+        assert_eq!(notification_rule(db.conn(), &chat, "12:00", false)?, Rule::Suppress);
+        assert_eq!(notification_rule(db.conn(), &chat, "12:00", true)?, Rule::Notify);
+        assert_eq!(notification_rule(db.conn(), &chat, "23:00", true)?, Rule::Silent);
         Ok(())
     })
     .await
     .unwrap();
+
+    #[cfg(target_os = "linux")]
+    {
+        let current = value(&app, "listPersonCategories", chat.clone()).await;
+        value(
+            &app,
+            "setPersonCategories",
+            json!({
+                "accountId":"tg", "chatId":"same", "expectedCategoryIds":current["categoryIds"],
+                "expectedTargetRevision":current["targetRevision"], "categoryIds":[ids[0], ids[1]]
+            }),
+        )
+        .await;
+        app.read(|db| {
+            let chat = ch_db::get_conversation(db.conn(), "tg", "same")?.unwrap();
+            assert_eq!(notification_rule(db.conn(), &chat, "12:00", false)?, Rule::Suppress);
+            // Bypassing the Work suppression still respects Friends' silent setting.
+            assert_eq!(notification_rule(db.conn(), &chat, "12:00", true)?, Rule::Silent);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
 
     let replaced = value(
         &app,

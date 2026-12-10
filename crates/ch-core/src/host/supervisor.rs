@@ -3184,7 +3184,7 @@ async fn handle_incoming(
                     match ordinary_send::acknowledged_inbox_echo(conn, &event) {
                         Ok(echo) => echo,
                         Err(error) => {
-                            respond(id, Err(error));
+                            respond(id, Err(ErrorObject::new(ErrorCode::Unavailable, error)));
                             return;
                         }
                     }
