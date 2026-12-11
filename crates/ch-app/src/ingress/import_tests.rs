@@ -1,4 +1,4 @@
-use super::*;
+use super::{super::import::ImportTestPause, *};
 use crate::FileImportOrigin;
 use base64::{Engine, engine::general_purpose::STANDARD};
 
@@ -576,59 +576,62 @@ async fn authenticated_foreign_socket_cannot_replay_append_finish_or_cancel_impo
     app.shutdown().await;
 }
 
+async fn settlement_step<T>(mode: &str, phase: &str, action: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(8), action)
+        .await
+        .unwrap_or_else(|_| panic!("byte import {mode}: {phase} did not complete"))
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn cancellation_or_origin_loss_before_settlement_never_exposes_committed_ready() {
+    use tokio::sync::oneshot;
+
     for mode in ["cancel", "lost"] {
-        let (f, app) = Fixture::new(caps()).await;
+        let (f, app) = settlement_step(mode, "start fixture", Fixture::new(caps())).await;
         let app = Arc::new(app);
         connected(&app).await;
         let origin = FileImportOrigin::default();
-        let first = call(
-            &app,
-            &origin,
-            "beginFileImport",
-            begin(&f, &app, "settlement", 3),
+        let first = settlement_step(
+            mode,
+            "begin",
+            call(
+                &app,
+                &origin,
+                "beginFileImport",
+                begin(&f, &app, "settlement", 3),
+            ),
         )
         .await;
         assert_eq!(first["ok"], true, "{first}");
         let id = first["value"]["importId"].as_str().unwrap();
-        assert_eq!(
+        let appended = settlement_step(
+            mode,
+            "append",
             call(
                 &app,
                 &origin,
                 "appendFileImport",
-                chunk(&f, &app, id, 0, b"abc")
-            )
-            .await["ok"],
-            true
-        );
-        let (settlement, reached_settlement) = tokio::sync::oneshot::channel();
-        let settlement = Mutex::new(Some(settlement));
-        let (retirement, reached_retirement) = tokio::sync::oneshot::channel();
-        let retirement = Mutex::new(Some(retirement));
-        let (settle, await_settle) = std::sync::mpsc::channel();
-        let await_settle = Mutex::new(await_settle);
-        let (retire, await_retire) = std::sync::mpsc::channel();
-        let await_retire = Mutex::new(await_retire);
-        *lock(&app.ingress.checkpoint) = Some(Arc::new(move |point| {
-            if point == "import-settlement"
-                && let Some(signal) = lock(&settlement).take()
-            {
-                let _ = signal.send(());
-                lock(&await_settle)
-                    .recv_timeout(Duration::from_secs(8))
-                    .unwrap();
-            }
-            if point == "import-retirement"
-                && let Some(signal) = lock(&retirement).take()
-            {
-                let _ = signal.send(());
-                lock(&await_retire)
-                    .recv_timeout(Duration::from_secs(8))
-                    .unwrap();
-            }
-            Ok(())
-        }));
+                chunk(&f, &app, id, 0, b"abc"),
+            ),
+        )
+        .await;
+        assert_eq!(appended["ok"], true);
+
+        let (settlement, reached_settlement) = oneshot::channel();
+        let (retirement, reached_retirement) = oneshot::channel();
+        let (settle, released_settlement) = oneshot::channel();
+        let (retire, released_retirement) = oneshot::channel();
+        {
+            let mut pauses = lock(&app.ingress.import_test_pauses);
+            pauses.settlement = Some(ImportTestPause {
+                reached: settlement,
+                released: released_settlement,
+            });
+            pauses.retirement = Some(ImportTestPause {
+                reached: retirement,
+                released: released_retirement,
+            });
+        }
         let mut notices = app.subscribe_renderer();
         let pending = {
             let app = app.clone();
@@ -636,56 +639,105 @@ async fn cancellation_or_origin_loss_before_settlement_never_exposes_committed_r
             let params = next(&f, &app, id);
             tokio::spawn(async move { call(&app, &origin, "finishFileImport", params).await })
         };
-        tokio::time::timeout(Duration::from_secs(8), reached_settlement)
-            .await
-            .unwrap()
-            .unwrap();
+        settlement_step(
+            mode,
+            "pause at the committed settlement",
+            reached_settlement,
+        )
+        .await
+        .expect("committed settlement did not reach its original pause");
         let uploads = app.core.host().config().upload_dir("fixture");
         assert_eq!(
             std::fs::read(uploads.join(id).join("bytes")).unwrap(),
             b"abc"
         );
-        assert_eq!(
-            f.page(&app, Some("settlement")).await["items"][0]["state"],
-            "copying"
-        );
+        let copying =
+            settlement_step(mode, "list at settlement", f.page(&app, Some("settlement"))).await;
+        assert_eq!(copying["items"][0]["state"], "copying");
         if mode == "cancel" {
-            assert_eq!(
-                call(&app, &origin, "cancelFileImport", next(&f, &app, id)).await["ok"],
-                true
-            );
+            let cancelled = settlement_step(
+                mode,
+                "explicit cancel",
+                call(&app, &origin, "cancelFileImport", next(&f, &app, id)),
+            )
+            .await;
+            assert_eq!(cancelled["ok"], true);
         } else {
-            origin.close();
+            let closed = origin.clone();
+            settlement_step(
+                mode,
+                "close original origin",
+                tokio::task::spawn_blocking(move || closed.close()),
+            )
+            .await
+            .expect("original origin closure panicked");
         }
         settle.send(()).unwrap();
-        tokio::time::timeout(Duration::from_secs(8), reached_retirement)
+        settlement_step(mode, "pause at original retirement", reached_retirement)
             .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            f.page(&app, Some("settlement")).await["items"][0]["state"],
-            "cancelling"
-        );
-        assert_eq!(
-            call(&app, &origin, "enqueueFile", f.enqueue(&app, id)).await["error"]["code"],
-            "conflict"
-        );
-        while notices.try_recv().is_ok() {
-            assert_ne!(
-                f.page(&app, Some("settlement")).await["items"][0]["state"],
-                "ready"
-            );
-        }
+            .expect("original retirement did not reach its pause");
+        assert!(!pending.is_finished());
+        let cancelling = settlement_step(
+            mode,
+            "list before retirement",
+            f.page(&app, Some("settlement")),
+        )
+        .await;
+        assert_eq!(cancelling["items"][0]["state"], "cancelling");
+        let send = settlement_step(
+            mode,
+            "refuse send before retirement",
+            call(&app, &origin, "enqueueFile", f.enqueue(&app, id)),
+        )
+        .await;
+        assert_eq!(send["error"]["code"], "conflict");
+        // Observe the invalidations already queued at this held boundary.
+        // Unrelated later events cannot prolong this test or move the boundary.
+        let buffered = notices.len();
+        settlement_step(mode, "inspect queued renderer invalidations", async {
+            for _ in 0..buffered {
+                if notices.try_recv().is_err() {
+                    break;
+                }
+                assert_ne!(
+                    f.page(&app, Some("settlement")).await["items"][0]["state"],
+                    "ready"
+                );
+            }
+        })
+        .await;
         retire.send(()).unwrap();
-        assert_eq!(pending.await.unwrap()["error"]["code"], "conflict");
+        let reply = settlement_step(mode, "finish original physical retirement", pending)
+            .await
+            .unwrap();
+        assert_eq!(reply["error"]["code"], "conflict", "{reply}");
         empty_upload(&app, &uploads).await;
-        assert_eq!(
-            f.page(&app, Some("settlement")).await["items"][0]["state"],
-            "cancelled"
-        );
+        let retired =
+            settlement_step(mode, "list retired stage", f.page(&app, Some("settlement"))).await;
+        assert_eq!(retired["items"][0]["state"], "cancelled");
+        let stage_id = id.to_owned();
+        let history = settlement_step(
+            mode,
+            "read retirement receipt",
+            app.read(move |db| {
+                Ok(db
+                    .conn()
+                    .query_row(
+                        "SELECT
+                EXISTS(SELECT 1 FROM managed_stage_publication WHERE stage_id=?1),
+                EXISTS(SELECT 1 FROM managed_ready_receipt WHERE stage_id=?1)",
+                        [stage_id],
+                        |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
+                    )
+                    .map_err(ch_db::Error::from)?)
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(history, (false, true));
         assert!(f.calls().is_empty());
         assert!(app.outbox.list("fixture").unwrap().is_empty());
-        app.shutdown().await;
+        settlement_step(mode, "shutdown fixture", app.shutdown()).await;
     }
 }
 

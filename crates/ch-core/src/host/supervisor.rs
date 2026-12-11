@@ -1043,7 +1043,7 @@ impl Conn {
                     completion.timeout();
                     let mut late = self.late();
                     if late.len() < 4 {
-                        late.insert(voice.id, LateManagedFile { completion, voice: voice.clone() });
+                        late.insert(voice.id, LateManagedFile { completion, voice: Some(voice.clone()) });
                     }
                 } else {
                     completion.no_wire();

@@ -290,6 +290,8 @@ pub(crate) struct Service {
     readers: Arc<tokio::sync::RwLock<()>>,
     #[cfg(test)]
     checkpoint: Mutex<Option<Arc<TestCheckpoint>>>,
+    #[cfg(test)]
+    import_test_pauses: Mutex<import::ImportTestPauses>,
 }
 impl Service {
     pub(crate) async fn new(
@@ -313,6 +315,8 @@ impl Service {
             readers: Arc::new(tokio::sync::RwLock::new(())),
             #[cfg(test)]
             checkpoint: Mutex::new(None),
+            #[cfg(test)]
+            import_test_pauses: Mutex::default(),
         });
         s.refresh().await;
         Ok(s)

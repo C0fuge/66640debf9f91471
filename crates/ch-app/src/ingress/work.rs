@@ -634,10 +634,13 @@ impl Job {
                 if n == size {
                     job.s.at("copy-publication")?;
                 }
-                if n == size && size > job.effective(None)? {
+                let limit = (n == size).then(|| job.effective(None));
+                // A disarm may invalidate eligibility during its DB read.
+                // Preserve the original cancellation rather than reporting a changed target.
+                job.check(&copy_life)?;
+                if let Some(limit) = limit && size > limit? {
                     return Err(fs::Error::TooLarge);
                 }
-                job.check(&copy_life)?;
                 let mut l = lock(&job.s.ledger);
                 if let Some(e) = l.entries.get_mut(&job.seq) {
                     e.copied = Some(n);

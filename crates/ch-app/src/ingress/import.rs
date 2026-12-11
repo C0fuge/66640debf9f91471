@@ -23,6 +23,27 @@ const CHUNK: usize = 48 * 1024;
 const IDLE: Duration = Duration::from_secs(30);
 const LIFETIME: Duration = Duration::from_secs(30 * 60);
 
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct ImportTestPauses {
+    pub(super) settlement: Option<ImportTestPause>,
+    pub(super) retirement: Option<ImportTestPause>,
+}
+
+#[cfg(test)]
+pub(super) struct ImportTestPause {
+    pub(super) reached: oneshot::Sender<()>,
+    pub(super) released: oneshot::Receiver<()>,
+}
+
+#[cfg(test)]
+impl ImportTestPause {
+    async fn wait(self) {
+        let _ = self.reached.send(());
+        let _ = self.released.await;
+    }
+}
+
 pub(super) struct Transfer {
     seq: u64,
     id: String,
@@ -417,9 +438,10 @@ impl Service {
                     .unwrap_or(Err(fs::Error::Unknown));
                 #[cfg(test)]
                 if result.is_ok() {
-                    let service = service.clone();
-                    let _ =
-                        tokio::task::spawn_blocking(move || service.at("import-settlement")).await;
+                    let pause = lock(&service.import_test_pauses).settlement.take();
+                    if let Some(pause) = pause {
+                        pause.wait().await;
+                    }
                 }
                 let reply = service.settle_import(&transfer, result).await;
                 let _ = tx.send(reply);
@@ -584,8 +606,10 @@ impl Service {
         if let Some(bound) = retire {
             #[cfg(test)]
             {
-                let service = self.clone();
-                let _ = tokio::task::spawn_blocking(move || service.at("import-retirement")).await;
+                let pause = lock(&self.import_test_pauses).retirement.take();
+                if let Some(pause) = pause {
+                    pause.wait().await;
+                }
             }
             let discarded = self.discard_unadopted_import(t, &bound).await;
             let mut l = lock(&self.ledger);

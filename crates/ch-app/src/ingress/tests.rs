@@ -1835,17 +1835,28 @@ async fn leaving_composer_vetoes_pending_native_copy_and_revokes_unused_drop() {
         .unwrap()
         .unwrap();
     assert!(app.disarm_native_file_drop(&document, &view, 2));
+    assert_eq!(app.ingress.scan.available_permits(), 0, "disarm cannot release the actual copy");
     resume.send(()).unwrap();
     let cancelled = f.state(&app, "blocked-copy", "cancelled").await;
-    let stage = cancelled["stageId"].as_str().unwrap();
+    assert_eq!(cancelled["error"]["reason"], "interrupted", "{cancelled}");
+    let stage = cancelled["stageId"].as_str().unwrap().to_owned();
     assert!(
         !app.core
             .host()
             .config()
             .upload_dir("fixture")
-            .join(stage)
+            .join(&stage)
             .exists()
     );
+    let recorded = app.read(move |db| {
+        let exists = db.conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM managed_stage_publication WHERE stage_id=?1)",
+            [stage], |row| row.get::<_, bool>(0),
+        ).map_err(ch_db::Error::from)?;
+        Ok(exists)
+    }).await.unwrap();
+    assert!(!recorded, "a disarmed copy cannot leave a protected birth");
+    assert!(!lock(&app.ingress.ledger).unsettled_charge);
     assert!(
         app.arm_native_file_drop(
             &document,
