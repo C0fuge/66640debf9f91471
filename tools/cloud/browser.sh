@@ -35,4 +35,6 @@ node tests/browser/files.mjs
 node tests/browser/voice-recording.mjs
 node tests/browser/video-note-recording.mjs
 node tests/browser/scheduled-text.mjs
+node tests/browser/unread-attention.mjs
+node tests/browser/open-read.mjs
 node tests/browser/chatFlags.mjs

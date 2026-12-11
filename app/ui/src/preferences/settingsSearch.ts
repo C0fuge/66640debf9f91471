@@ -38,6 +38,9 @@ const settings = {
   "quiet-start": { label: "Quiet hours start", aliases: ["Quiet hours"] },
   "quiet-end": { label: "Quiet hours end", aliases: ["Quiet hours"] },
   "notify-accounts": { label: "Notify for accounts" },
+  "mark-read-on-open": { label: "Mark chats read when opened", keywords: {
+    en: "privacy automatic read receipts opening conversations unread", ru: "приватность автоматически при открытии чата уведомления о прочтении",
+  } },
   ghost: { label: "Ghost mode", keywords: { en: "privacy invisible read receipts typing", ru: "приватность невидимка статус прочтения набор текста" } },
 } satisfies Record<string, SettingEntry>;
 

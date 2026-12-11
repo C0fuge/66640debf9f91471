@@ -1,3 +1,4 @@
+import { AtSign, Heart } from "lucide-react";
 import { chatActivityFor } from "../core/chatActivity";
 import { ChatActivityLabel, useChatActivities } from "./ChatActivity";
 import { forwardSupported, type ForwardSource } from "../core/messageForward";
@@ -13,7 +14,7 @@ import { useLocale } from "../i18n";
 import { hasGhostMode, ThreadGhostMode } from "../preferences/GhostModeControl";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
-import type { AccountSummary, ChatSummary, CoreChange, CoreClient, HistoryItem, HistoryPage, MediaAccess, Message, PluginSummary, ReplyOwnerContext, ReplySelection, ThreadKey, ThreadPaneProps } from "../core";
+import type { AccountSummary, ChatSummary, CoreChange, CoreClient, HistoryItem, HistoryPage, MediaAccess, Message, PluginSummary, ReplyOwnerContext, ReplySelection, ThreadKey, ThreadPaneProps, UnreadAttentionKind } from "../core";
 import { draftFor, replySelection } from "./composer/drafts";
 import { distinctItems, groupHistoryRows, historyKey, messageDate, pageSize, prependPage, unreadStart } from "./thread/history";
 import { RichText } from "./thread/RichText";
@@ -21,7 +22,10 @@ import { ChatAvatar } from "./thread/ChatAvatar";
 import { watchLocalHistory } from "./thread/historySignal";
 import { failureCode, failureText, threadId } from "./thread/shared";
 import { useAccountReads } from "./thread/useAccountReads";
-import { conversationReadSupport, latestConversationRead } from "../core/conversationRead";
+import { conversationReadSupport, latestConversationRead, type ConversationRead } from "../core/conversationRead";
+import { claimOpenRead, paintedReadTarget, visibleConversation, visibleReadTarget, watchOpenReadVisibility, type ReadOnOpen } from "./thread/openRead";
+import { unreadAttentionSupport } from "../core/unreadAttention";
+import { unreadAttentionSession } from "./thread/unreadAttention";
 import { actionSession, messageActions, outcomeUnknown, type MessageAction } from "./thread/actions";
 import { MessageActionButtons, MessageActionDialog, type ActionSelection } from "./thread/MessageActionDialog";
 import { AlbumAttachments, AttachmentSummary, attachmentRevealKey } from "./thread/AttachmentSummary";
@@ -179,11 +183,11 @@ type ScrollTarget = { bottom: true } | { key: string; inset: number } | { unread
 
 const readHistoryStaleNotice = "Saved history changed. Reload it before marking the conversation read.";
 
-function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward }: {
+function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen }: {
   client: CoreClient; chat: ChatSummary; plugin?: PluginSummary | null; account?: AccountSummary | null; mediaAccess?: MediaAccess; focusedPage?: HistoryPage|null;
-  batchForward?: boolean;
+  batchForward?: boolean; unreadAttention?: boolean; readOnOpen?: ReadOnOpen | null;
 }) {
-  const { t, renderNotice, locale } = useLocale();
+  const { t, renderNotice, locale, formatNumber } = useLocale();
   const { thread } = chat;
   const activity = chatActivityFor(useChatActivities(), thread, false, performance.now());
   const clearLedger=useMemo(()=>groupActionLedger(client),[client]);
@@ -196,6 +200,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const unreadCount = chat.unreadCount;
   const markedUnread = chat.markedUnread === true;
   const unreadSummary = useMemo(() => ({ unreadCount, markedUnread }), [unreadCount, markedUnread]);
+  const currentUnread = useRef(unreadSummary);
+  const openReadCurrent = useRef<{ intent: ReadOnOpen; stop: () => void } | null>(null);
+  useLayoutEffect(() => { currentUnread.current = unreadSummary; }, [unreadSummary]);
   const spentRead = useRef<{ proof: string; row: string; unreadSummary: typeof unreadSummary } | null>(null);
   const unresolvedReadRow = useRef<string | null>(null);
   const [markingRead, setMarkingRead] = useState(false);
@@ -228,11 +235,35 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const globalPage = useRef<HistoryPage | null>(null);
   const skipFirstRead = useRef(false);
   const navigationEpoch = useRef(0);
+  const attention = useMemo(() => unreadAttentionSession(client), [client]);
+  const attentionWindow = useRef(false);
+  const attentionAvailable = unreadAttention === true && account?.enabled === true && account.phase === "running"
+    && account.state === "connected" && !account.reconnecting && plugin?.phase === "running"
+    && typeof client.listUnreadAttention === "function" && typeof client.openUnreadAttention === "function"
+    && typeof client.markUnreadAttentionRead === "function";
+  const mentionAvailable = attentionAvailable && unreadAttentionSupport("mention", chat, account, plugin);
+  const reactionAvailable = attentionAvailable && unreadAttentionSupport("reaction", chat, account, plugin);
+  const attentionCurrent = useRef({ mention: false, reaction: false });
+  const [attentionNotice, setAttentionNotice] = useState("");
+  useLayoutEffect(() => {
+    attentionCurrent.current = { mention: mentionAvailable, reaction: reactionAvailable };
+    setAttentionNotice("");
+    return () => {
+      attentionCurrent.current = { mention: false, reaction: false };
+      attentionWindow.current = false;
+      attention.invalidate();
+    };
+  }, [attention, mentionAvailable, reactionAvailable]);
   const previewNav=useMemo(()=>previewNavigation(client,thread),[client,threadId(thread)]);
   const [,renderPreview]=useState(0);
   useEffect(()=>previewNav.subscribe(()=>renderPreview(value=>value+1)),[previewNav]);
   useEffect(() => () => { ++navigationEpoch.current;previewNav.invalidate(); }, [previewNav]);
-  function beginNavigation(active: () => boolean = () => true) {
+  function cancelAutomaticRead() {
+    if (openReadCurrent.current) openReadCurrent.current.intent.cancelled = true;
+  }
+  function beginNavigation(active: () => boolean = () => true, fromOpenRead = false) {
+    if (!fromOpenRead) cancelAutomaticRead();
+    attentionWindow.current = false;
     const epoch = ++navigationEpoch.current;
     return () => active() && epoch === navigationEpoch.current;
   }
@@ -255,6 +286,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const viewerId = useRef(0);
   const activeViewer = useRef<typeof viewer>(null);
   function openViewer(target: CachedMediaTarget) {
+    cancelAutomaticRead();
     const next = { id: ++viewerId.current, target, gallery: cachedMediaGallery(target, page) };
     activeViewer.current = next;
     setViewer(next);
@@ -298,6 +330,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       event.preventDefault();
       const input = scroller.current.closest(".thread-pane")?.querySelector<HTMLInputElement>(".cached-search-form input");
       if (input) { input.focus(); input.select(); return; }
+      cancelAutomaticRead();
       focusSearchOnOpen.current = true;
       setSearchOpen(true);
     }
@@ -385,28 +418,54 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     latestReadPage.current = latest ? projected : null;
     if (latest) setReadNotice(current => current === readHistoryStaleNotice ? "" : current);
     setPage(projected);
+    return projected;
   }
 
-  async function readCached(active: () => boolean) {
+  async function readCached(active: () => boolean, background = false) {
+    // Count notices can arrive before the read acknowledgement. Keep the
+    // explicitly opened message on screen when the conversation list refreshes.
+    if (background && attentionWindow.current) return;
     if (skipFirstRead.current) { skipFirstRead.current = false; return; }
-    const current = beginNavigation(active);
+    const pending = background ? openReadCurrent.current : null;
+    const current = beginNavigation(active, !!pending);
     const galleryRevision = galleryHistory.revision();
     const readEpoch = readResultEpoch.current;
-    const next = await client.history({ thread, window: { kind: "latest" }, limit: latestLimit.current });
-    if (!current()) return;
-    const items = distinctItems(next.items);
-    setCachedFocus(false);
-    focusRow.current = null;
-    applyPage(next, items, galleryRevision, { latest: readEpoch === readResultEpoch.current });
-    if (unreadAtOpen.current > 0) {
-      const marker = unreadStart(items, unreadAtOpen.current);
-      unreadAtOpen.current = 0;
-      setUnreadMarker(marker);
-      if (marker) scrollTarget.current = { unread: marker.key };
-    }
+    const original = pending?.intent;
+    const opening = original && !original.used && !original.cancelled && readConnectedNow.current
+      && original.preferenceCurrent() && visibleConversation(scroller.current) ? original : null;
+    if (original) original.used = true;
+    try {
+      const next = await client.history({ thread, window: { kind: "latest" }, limit: latestLimit.current });
+      if (!current()) return;
+      const items = distinctItems(next.items);
+      setCachedFocus(false);
+      focusRow.current = null;
+      const projected = applyPage(next, items, galleryRevision, { latest: readEpoch === readResultEpoch.current });
+      if (unreadAtOpen.current > 0) {
+        const marker = unreadStart(items, unreadAtOpen.current);
+        unreadAtOpen.current = 0;
+        setUnreadMarker(marker);
+        if (marker) scrollTarget.current = { unread: marker.key };
+      }
+      if (opening) await markOnOpen(opening, projected, readEpoch, current, active);
+    } finally { pending?.stop(); }
   }
   function observeHistory(change: CoreChange) {
     galleryHistory.observe(change);
+    if (openReadCurrent.current && (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
+      || change.kind === "ghostMode" || change.kind === "preferences" || change.kind === "appLockChanged"
+      || change.kind === "accountVoiceCaptureReset" && change.accountId === thread.accountId
+      || (change.kind === "historyClear" || change.kind === "topics") && change.accountId === thread.accountId && change.chatId === thread.chatId)) {
+      openReadCurrent.current.intent.cancelled = true;
+    }
+    if (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
+      || change.kind === "accountVoiceCaptureReset" && change.accountId === thread.accountId
+      || change.kind === "historyClear" && change.accountId === thread.accountId && change.chatId === thread.chatId) {
+      attention.invalidate();
+      attentionWindow.current = false;
+      setAttentionNotice("");
+    }
+    if (change.kind === "ghostMode") attention.invalidate();
     if (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
       || change.kind === "accountActivityReset" && change.accountId === thread.accountId
       || change.kind === "chatInvalidated" && change.accountId === thread.accountId && change.chatId === thread.chatId) {
@@ -421,8 +480,20 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       setReadNotice("");
     }
   }
-  const reads = useAccountReads(client, thread.accountId, readCached, observeHistory);
-  useEffect(() => watchLocalHistory(client, thread, () => { galleryHistory.invalidate(); reads.reload(); }), [client, thread, reads.reload, galleryHistory]);
+  const reads = useAccountReads(client, thread.accountId, active => readCached(active, true), observeHistory);
+  useLayoutEffect(() => {
+    if (!readOnOpen || readOnOpen.cancelled) return;
+    const stop = watchOpenReadVisibility(() => { readOnOpen.cancelled = true; });
+    openReadCurrent.current = { intent: readOnOpen, stop };
+    // The initial subscription owns the first read. A new explicit open of a
+    // still-mounted mobile selection needs a new exact latest page as well.
+    if (reads.subscribed) reads.reload();
+    return () => { stop(); openReadCurrent.current = null; };
+  }, [readOnOpen, reads.reload]);
+  useEffect(() => watchLocalHistory(client, thread, () => {
+    if (openReadCurrent.current) openReadCurrent.current.intent.cancelled = true;
+    galleryHistory.invalidate(); attention.invalidate(); attentionWindow.current = false; reads.reload();
+  }), [client, thread, reads.reload, galleryHistory, attention]);
   useLayoutEffect(() => {
     if (!focusedPage || focusedPage === globalPage.current) return;
     globalPage.current = focusedPage;
@@ -472,38 +543,66 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   }
   const canMarkRead = readConnected && !!readInput && galleryHistory.current(page) && reads.subscribed && !reads.busy
     && !reads.error && unreadForRead();
-  function markRead() {
+  async function submitRead(input: ConversationRead, originalPage: HistoryPage | null, admittedEpoch: number, active: () => boolean,
+    stillOwner: () => boolean = () => true, settle?: (unknown: boolean) => void) {
     const request = client.markConversationRead;
-    if (!request || !readInput || !readProof || !readRow || !canMarkRead || !readConnectedNow.current
+    if (!request) { settle?.(false); return; }
+    const { messageId, rowKey, ownerContext } = input.selection;
+    const row = JSON.stringify([messageId, rowKey]);
+    const proof = JSON.stringify([ownerContext.sessionId, ownerContext.contextToken]);
+    const originalUnread = currentUnread.current;
+    setMarkingRead(true);
+    setReadNotice("");
+    // A routine account notification can be the acknowledged local write.
+    const current = () => active() && readConnectedNow.current && admittedEpoch === readResultEpoch.current
+      && latestReadPage.current === originalPage && stillOwner();
+    let unknown = false;
+    try {
+      if (await request.call(client, input) !== null) throw { outcomeUnknown: true };
+      if (!current()) return;
+      spentRead.current = { proof, row, unreadSummary: originalUnread };
+      setReadNotice("Read status updated.");
+    } catch (cause) {
+      unknown = outcomeUnknown(cause);
+      if (!current()) return;
+      if (unknown) {
+        unresolvedReadRow.current = row;
+        setReadNotice("The read update could not be confirmed.");
+      } else if (failureCode(cause) === "conflict" || failureCode(cause) === "not_found") {
+        latestReadPage.current = null;
+        setReadNotice(readHistoryStaleNotice);
+      } else setReadNotice(failureText(cause));
+    } finally {
+      settle?.(unknown);
+      if (active()) setMarkingRead(false);
+    }
+  }
+
+  function markRead() {
+    if (!readInput || !readProof || !readRow || !canMarkRead || !readConnectedNow.current
       || !unreadForRead() || page !== latestReadPage.current || !galleryHistory.current(page)) return;
     const admittedEpoch = readResultEpoch.current;
-    reads.run(async active => {
-      setMarkingRead(true);
-      setReadNotice("");
-      // A routine account notification can be the acknowledged local write.
-      // Hard reset, scope replacement and owner loss still fence publication.
-      const current = () => active() && readConnectedNow.current && admittedEpoch === readResultEpoch.current
-        && latestReadPage.current === page;
-      try {
-        if (await request.call(client, readInput) !== null) throw { outcomeUnknown: true };
-        if (!current()) return;
-        // A later manual unread mark may issue a new proof for the same row.
-        spentRead.current = { proof: readProof, row: readRow, unreadSummary };
-        setReadNotice("Read status updated.");
-      } catch (cause) {
-        if (!current()) return;
-        if (outcomeUnknown(cause)) {
-          // A fresh History projection alone does not resolve a lost receipt.
-          unresolvedReadRow.current = readRow;
-          setReadNotice("The read update could not be confirmed.");
-        } else if (failureCode(cause) === "conflict" || failureCode(cause) === "not_found") {
-          latestReadPage.current = null;
-          setReadNotice(readHistoryStaleNotice);
-        } else setReadNotice(failureText(cause));
-      } finally {
-        if (active()) setMarkingRead(false);
-      }
-    });
+    reads.run(active => submitRead(readInput, page, admittedEpoch, active));
+  }
+
+  async function markOnOpen(opening: ReadOnOpen, originalPage: HistoryPage, readEpoch: number, navigationCurrent: () => boolean, active: () => boolean) {
+    const input = account && latestConversationRead(thread, originalPage, account.pluginId);
+    if (!input || !client.getGhostMode || threadId(thread) !== threadId(opening.thread)) return;
+    const stillOwner = () => navigationCurrent() && openReadCurrent.current?.intent === opening && !opening.cancelled;
+    const current = () => stillOwner() && opening.preferenceCurrent() && readConnectedNow.current
+      && readEpoch === readResultEpoch.current && latestReadPage.current === originalPage && galleryHistory.current(originalPage)
+      && (currentUnread.current.unreadCount > 0 || currentUnread.current.markedUnread)
+      && visibleConversation(scroller.current);
+    const target = () => visibleReadTarget(scroller.current, input.selection);
+    if (!current() || !await paintedReadTarget(current, target)) return;
+    try {
+      // Auto-opening stays entirely local in ghost mode; the existing manual
+      // command still obeys its own Host policy.
+      if ((await client.getGhostMode({})).enabled !== false) return;
+    } catch { return; }
+    if (!current() || !target()) return;
+    const settlement = claimOpenRead(client, thread);
+    if (settlement) await submitRead(input, originalPage, readEpoch, active, stillOwner, settlement);
   }
 
   function submitAction(mutation: MessageAction) {
@@ -590,6 +689,55 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     latestLimit.current = pageSize;
     setPage(galleryHistory.record(next, galleryRevision));
   }
+  function visitAttention(kind: UnreadAttentionKind) {
+    if (!attentionCurrent.current[kind] || reads.busy || !reads.subscribed || previewNav.busy()) return;
+    const scope = { thread, kind };
+    reads.run(async active => {
+      const current = beginNavigation(active);
+      const visible = () => current() && attentionCurrent.current[kind]
+        && !!scroller.current?.getClientRects().length && document.visibilityState === "visible"
+        && !document.querySelector("dialog[open]:modal");
+      setAttentionNotice("");
+      const result = await attention.visit(scope, chat.isForum !== true || thread.topicId !== null, visible, (next, ownsFocus) => {
+        const target = next.items.find(item => item.kind === "message" && item.message.messageId === next.target);
+        if (target?.kind !== "message") return Promise.resolve(null);
+        const rowKey = target.message.rowKey;
+        const stillDisplayed = () => {
+          const viewport = scroller.current;
+          const row = document.activeElement;
+          if (!ownsFocus() || !viewport || !(row instanceof HTMLElement) || !viewport.contains(row)
+            || row.dataset.messageId !== next.target || row.dataset.messageRow !== rowKey) return false;
+          const box = row.getBoundingClientRect();
+          const bounds = viewport.getBoundingClientRect();
+          const left = Math.max(0, bounds.left, box.left), right = Math.min(innerWidth, bounds.right, box.right);
+          const top = Math.max(0, bounds.top, box.top), bottom = Math.min(innerHeight, bounds.bottom, box.bottom);
+          const hit = right > left && bottom > top ? document.elementFromPoint((left + right) / 2, (top + bottom) / 2) : null;
+          return !!hit && row.contains(hit);
+        };
+        attentionWindow.current = true;
+        showCachedMessage(next, galleryHistory.revision());
+        // Observe rendering across a frame, including virtualized album members.
+        // Reuse the exact same proof after awaiting the ghost-mode snapshot.
+        return new Promise(resolve => {
+          let frame = 0;
+          const finish = (displayed: boolean) => {
+            cancelAnimationFrame(frame);
+            clearTimeout(timeout);
+            resolve(displayed ? stillDisplayed : null);
+          };
+          const timeout = setTimeout(() => finish(false), 1500);
+          const check = () => {
+            if (!ownsFocus()) { finish(false); return; }
+            if (stillDisplayed()) { finish(true); return; }
+            frame = requestAnimationFrame(check);
+          };
+          frame = requestAnimationFrame(() => { frame = requestAnimationFrame(check); });
+        });
+      });
+      if (visible()) setAttentionNotice(result);
+    });
+  }
+
   function openPreview(source:"pins"|"media",messageId:string,context:string,active:()=>boolean):Promise<string|null>{
     if(reads.busy||!reads.subscribed||previewNav.busy()||typeof client.openCachedMessage!=="function")return Promise.resolve(null);
     const current=beginNavigation(active);
@@ -602,7 +750,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     });
   }
   function clearSearchHighlight() {
-    ++navigationEpoch.current;
+    beginNavigation();
     focusRow.current = null; setPage(current => current?.target
       ? galleryHistory.record({ ...current, target: null }, galleryHistory.current(current) ? galleryHistory.revision() : null) : current);
   }
@@ -846,6 +994,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       <button type="button" disabled={reads.busy || !reads.subscribed} onClick={() => reads.run(async active => {
         await readCached(active); if (active()) scrollTarget.current = { bottom: true };
       })}>{t("Back to latest saved messages")}</button></div>}
+    {attentionNotice && <div className="thread-status" role="status">{renderNotice(attentionNotice)}</div>}
     {readSupported && (markingRead || readNotice) && <div className="thread-status" role="status">
       <span>{markingRead ? t("Marking conversation read…") : renderNotice(readNotice)}</span>
       {readNotice === readHistoryStaleNotice
@@ -873,7 +1022,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
             const row = group?.members[0];
             const standaloneMessage = group?.members.length === 1 && row?.item.kind === "message" ? row.item.message : null;
             return <div className={"thread-row" + (standaloneMessage && page?.target === standaloneMessage.messageId ? " thread-search-target" : "")}
-              key={cell.key} data-index={cell.index} data-message-id={standaloneMessage?.messageId}
+              key={cell.key} data-index={cell.index} data-message-id={standaloneMessage?.messageId} data-message-row={standaloneMessage?.rowKey}
               onFocusCapture={() => setFocusedHistoryKey(String(cell.key))}
               onBlurCapture={event => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setFocusedHistoryKey(current => current === String(cell.key) ? null : current);
@@ -891,7 +1040,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
                   {group.members.length === 1 ? renderBubble(row) : <div className="thread-telegram-album">
                     {group.members.map(member => member.item.kind === "message" && (
                       <div key={member.key} className={page?.target === member.item.message.messageId ? "thread-search-target" : undefined}
-                        data-message-id={member.item.message.messageId}
+                        data-message-id={member.item.message.messageId} data-message-row={member.item.message.rowKey}
                         tabIndex={page?.target === member.item.message.messageId ? -1 : undefined}>
                         {renderBubble(member)}
                       </div>
@@ -904,9 +1053,25 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
           {reads.busy ? t("Loading history…") : page ? t("No cached messages") : t("History unavailable")}
         </div>}
       </div>
-      {away && rows.length > 0 && <button type="button" className="thread-latest" onClick={() => {
-        virtual.scrollToIndex(rows.length - 1 + leading, { align: "end" });
-      }}>{t("Latest ↓")}</button>}
+      <div className="thread-corner">
+        {(["mention", "reaction"] as const).map(kind => {
+          const count = kind === "mention" ? chat.unreadMentions : chat.unreadReactions;
+          const available = kind === "mention" ? mentionAvailable : reactionAvailable;
+          if (!available || count === undefined || !Number.isSafeInteger(count) || count <= 0) return null;
+          const label = t(kind === "mention" ? "Jump to unread mention ({count})" : "Jump to unread reaction ({count})",
+            { count: formatNumber(count) });
+          const Icon = kind === "mention" ? AtSign : Heart;
+          return <button key={kind} type="button" className="thread-attention" aria-label={label} title={label}
+            disabled={reads.busy || !reads.subscribed || previewNav.busy()} onClick={() => visitAttention(kind)}>
+            <Icon size={18} aria-hidden="true" />
+            <span aria-hidden="true">{count > 999 ? "999+" : formatNumber(count)}</span>
+          </button>;
+        })}
+        {away && rows.length > 0 && <button type="button" className="thread-latest" onClick={() => {
+          beginNavigation();
+          virtual.scrollToIndex(rows.length - 1 + leading, { align: "end" });
+        }}>{t("Latest ↓")}</button>}
+      </div>
     </div>
     {profile && <ProfileCard client={client} target={{ kind: "sender", thread, selection: profile }} account={account} plugin={plugin}
       available={canReadProfile && profileCurrent && reads.subscribed} close={() => setProfile(null)} />}
@@ -948,8 +1113,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   </section>;
 }
 
-export function ThreadPane({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward }: ThreadPaneProps) {
+export function ThreadPane({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen }:
+  ThreadPaneProps & { readOnOpen?: ReadOnOpen | null }) {
   const { t } = useLocale();
   if (!chat) return <section className="thread-pane thread-empty" aria-label={t("Conversation")}>{t("Select a conversation")}</section>;
-  return <SelectedThread key={threadId(chat.thread)} client={client} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} focusedPage={focusedPage} batchForward={batchForward} />;
+  return <SelectedThread key={threadId(chat.thread)} client={client} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} focusedPage={focusedPage} batchForward={batchForward} unreadAttention={unreadAttention} readOnOpen={readOnOpen} />;
 }

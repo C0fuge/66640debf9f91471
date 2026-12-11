@@ -86,6 +86,15 @@ function PreferencesDialog({client}: {client?: CoreClient}){
           ref={exceptionsOpener} aria-haspopup="dialog" onClick={() => setExceptionsOpen(true)}>{t("Notification exceptions")}</button>}
       </NotificationSettings>
     </fieldset>
+    <fieldset className="preferences-notifications" disabled={state.saving}>
+      <legend>{t("Privacy")}</legend>
+      <label className="preferences-check" {...settingAnchor("mark-read-on-open")}>
+        <input type="checkbox" checked={preferences.markReadOnOpen === true}
+          onChange={event => store.edit({ markReadOnOpen: event.target.checked })}/>
+        {t("Mark chats read when opened")}
+      </label>
+      <p>{t("Sends read receipts for visible unread messages in supported chats. In ghost mode, opening a chat keeps it unread.")}</p>
+    </fieldset>
     {ghostAvailable && <GhostModeControl client={client}/>}
     {state.notice&&<p className="preferences-notice" role="status">{renderNotice(state.notice)}</p>}
     {state.baseRevision==="18446744073709551615"&&<p role="status">{t("Preferences revision is exhausted. Save is disabled.")}</p>}

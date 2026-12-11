@@ -17,6 +17,7 @@ tags belong to the person linked to those chats.
 | Polls | Offer public voting, multiple answers and a quiz where the plugin declares the corresponding option. Reject a contradictory platform acknowledgement and keep ordinary creation compatible. |
 | Offline import | Preserve distinct legacy account slots, folders, drafts, saved message metadata and activity from an archive. Confirm that import leaves the source SQLite and WAL files byte-identical and that every imported account is disabled. |
 | Unread and scroll position | Open the conversation at the first unread cached incoming message. Mark an incomplete interval explicitly when the visible page runs out. Show the top message's date while scrolling, and hide it when idle. |
+| Unread mentions and reactions | In a supported Telegram chat or topic, open the exact unread targets in the order returned by the connector. A completed review clears the applicable badge after a matching platform acknowledgement. Ghost mode and incomplete lists allow navigation without clearing the badge. |
 | Telegram albums | Group adjacent observed photo/video messages and preserve actions and cached navigation for each member. Send staged photo and MP4 files immediately as one ordered group with a single caption. Adopt the returned group atomically, and leave the stages reusable when local validation fails before dispatch. |
 | Cached gallery | Move between the observed photo/video attachments in the same contiguous topic interval. Require the exact attachment owner and close the previous file before opening another. Use the existing explicit download action when the bytes are missing. |
 | Saved photo controls | Fit, zoom, pan and rotate a decoded photo with pointer controls or the original shortcuts. Reset the transform when opening another attachment. |
@@ -35,6 +36,7 @@ tags belong to the person linked to those chats.
 | Forward to several chats | Select up to 16 reviewed chats from the source account and forward one message in displayed order. Show each recipient's result. Stop at the first refusal or unconfirmed send. |
 | Keyboard chat navigation | Move within the visible chat list with Ctrl+Tab, Ctrl+Page Up/Down, or the focused row's arrow keys. Use Alt+Up/Down for unread chats, Ctrl+digits for folder tabs, and Ctrl+W to close the selected chat. Open settings with Ctrl+, and toggle ghost mode with Ctrl+Shift+G. |
 | Explicit read receipt | Mark the latest displayed incoming message read with the original history selection. In ghost mode apply the choice locally. With MAX, preserve unread counters until the matching staged zero and final acknowledgement settle. |
+| Read on conversation open | Enable the Privacy preference and explicitly open a chat or topic with its latest incoming target visible. Apply the same receipt selection as the manual action. Keep automatic receipts off until enabled and suspend them in ghost mode. |
 | Desktop notification policy | Apply global quiet hours and the optional exception for verified incoming mentions or replies. A separate silent category still suppresses sound when the mention bypasses another category's suppression. |
 | Desktop notification exceptions | Choose the general setting, always notify, or never notify in the original chat's options. Review and edit the same modes under Settings → Notifications → Exceptions. Keep the platform mute and custom sound on mode changes. Reject a saved form for a replaced chat. |
 | Settings search | Find available settings by English or Russian labels and keywords. Jump to the original section or field with the mouse or keyboard while retaining pending edits. |
@@ -44,7 +46,7 @@ tags belong to the person linked to those chats.
 
 | Area | Work to verify or complete from the old UI |
 |---|---|
-| Timeline | Mention and reaction jumps, optional automatic read receipts, direct channel comments and custom service-message rows. |
+| Timeline | Optional automatic read receipts for incoming messages while the chat is open and when returning to the app, direct channel comments and custom service-message rows. |
 | Chat list and navigation | Last-media thumbnails, per-sender activity labels and shared local folders. |
 | Composer and message actions | File-manager clipboard formats and dropping files over the message history, scheduled attachments and management of formatted or link-preview entries in the Telegram queue, silent media and album replies, linked mentions for members without a public username, forwarding a selection of messages, and media caption edits. |
 | Media | Copy an image or show the exact saved file in its folder, uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |

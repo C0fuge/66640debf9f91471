@@ -538,7 +538,7 @@ async fn read_receipt_ghost_toggle_vetoes_a_queued_actual_writer_before_first_by
     let expires = Instant::now() + timeout;
     let (reply, result) = oneshot::channel();
     let record = ordinary_send::Record::new(conn.clone(), id, method, &params, expires, None,
-        ordinary_send::Owners {lease, sign_out_work: None, album: None, receipt: Some((receipt.clone(), registry.clone())), forward: None, scheduled: None});
+        ordinary_send::Owners {lease, sign_out_work: None, album: None, receipt: Some((receipt.clone(), registry.clone())), forward: None, scheduled: None, attention: None});
     conn.ordinary_sends().insert(id, record.clone());
     conn.pending().insert(id, Pending {owner: PendingOwner::default(), kind: PendingKind::OrdinarySend(record.clone()),
         method, deadline: expires, timeout, reply, _done: None});
@@ -764,7 +764,7 @@ async fn scheduled_response_decoded_before_pending_birth_cannot_steal_original_w
     let lease = Arc::new(crate::clear_history::SendFence::default().send("owner", "chat").unwrap());
     let record = ordinary_send::Record::new(conn.clone(), id, "messages.send", scheduled.wire(),
         deadline, None, ordinary_send::Owners { lease, sign_out_work: None, album: None,
-            receipt: None, forward: None, scheduled: Some(scheduled.clone()) });
+            receipt: None, forward: None, scheduled: Some(scheduled.clone()), attention: None });
     let (send, mut received) = oneshot::channel();
     conn.ordinary_sends().insert(id, record.clone());
     conn.pending().insert(id, Pending { owner: PendingOwner::default(),

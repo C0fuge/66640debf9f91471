@@ -629,6 +629,32 @@ impl Ingest {
         })
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn apply_original_attention_target(
+        &self,
+        owner: &crate::runtime::AccountStorageObservation,
+        thread: &crate::history::ChatKey,
+        generation: &ch_db::HistoryGeneration,
+        message: &Message,
+        current: impl Fn(&Connection) -> bool,
+    ) -> Result<Applied> {
+        let changed = || ch_db::Error::Invalid("unread attention target changed".into());
+        self.local_tx(&thread.account_id, "local.unread_attention_target", |conn, out, now| {
+            if !current(conn) || owner.owner().account_id != thread.account_id
+                || message.chat_id != thread.chat_id || message.is_scheduled == Some(true)
+                || thread.topic_id.as_ref().is_some_and(|topic| Some(topic) != message.topic_id.as_ref())
+            { return Err(changed().into()); }
+            // No range cursor or gap is advanced by this singleton observation.
+            // A concurrent cached target (including a tombstone) stays authoritative.
+            if ch_db::get_message(conn, generation.conversation_id, &message.id)?.is_none() {
+                self.upsert_messages(conn, &owner.owner().plugin_id, &thread.account_id,
+                    std::slice::from_ref(message), now, out)?;
+            }
+            if !current(conn) { return Err(changed().into()); }
+            Ok(())
+        }).map(|(applied, ())| applied)
+    }
+
     /// A `topics.list` page: merge topics without hiding the rest.
     pub fn apply_topics_page(
         &self,

@@ -37,6 +37,8 @@ pub(crate) struct Service {
     sticker_favorites:Arc<Mutex<sticker_favorites::Controls>>,
     bot_reads:Arc<Mutex<contacts_controls::bot_reads::Controls>>,
     forward_reviews:Mutex<message_forward::Reviews>,
+    #[cfg(target_os = "linux")]
+    attention_reviews: Mutex<unread_attention::Reviews>,
     topic_actions:Arc<Mutex<topic_management::Actions>>,
     scheduled:Arc<Mutex<scheduled::Controls>>,
     cache_sessions:Arc<Mutex<cache_search::Sessions>>,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,
@@ -75,6 +77,8 @@ enum Job {
     ExportChat(Box<chat_export::Job>),
     #[cfg(target_os = "linux")]
     MarkRead(Box<read_receipts::Job>),
+    #[cfg(target_os = "linux")]
+    UnreadAttention(Box<unread_attention::Job>),
     HistorySample { thread: Thread, before_at: ch_protocol::Timestamp },
     OpenCached {thread:Thread,message_id:String,limit:u32,context:Option<String>},
     Topics {thread:Thread,source:TopicSource,limit:u32,cursor:Option<String>},
@@ -129,11 +133,14 @@ impl Service {
     pub(crate) fn invalidate_history(&self,account:&str,chat:&str) {
         self.cache_sessions.lock().unwrap_or_else(|e|e.into_inner()).invalidate_history(account,chat);
         self.replies.replies.invalidate_account(account);
+        #[cfg(target_os = "linux")]
+        self.attention_reviews.lock().unwrap_or_else(|error| error.into_inner()).invalidate_history(account, chat);
     }
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,replies:Arc<crate::text_admission::Service>,sticker_ready:bool,profile_consumer:(tokio::sync::broadcast::Sender<crate::Invalidation>,Arc<crate::cached_media::Service>,&Arc<crate::chat_flags::Service>))->Arc<Self> {
         let (changes,viewer,settings)=profile_consumer;
         Arc::new(Self {changes,viewer,settings:Arc::downgrade(settings),photo_contexts:Mutex::default(),saved_gifs:Arc::default(),emoji_media:Mutex::default(),core,db,directory,sticker_ready,sticker_packs:Mutex::default(),sticker_history:Mutex::default(),sticker_sends:Arc::default(),slots:Arc::new(Semaphore::new(JOBS as usize)),state:Mutex::default(),stop:CancellationToken::new(),topic_cursors:Mutex::default(),folder_contexts:Mutex::default(),folder_management:Arc::default(),topic_actions:Arc::default(),
             cache_sessions:Arc::default(),user_controls:Arc::default(),account_sessions:Arc::default(),account_control_writes:Arc::default(),sticker_favorites:Arc::default(),bot_reads:Arc::default(),forward_reviews:Mutex::default(),scheduled:Arc::default(),history,replies,
+            #[cfg(target_os = "linux")] attention_reviews: Mutex::default(),
             #[cfg(test)] checkpoint:Arc::default()})
     }
     pub(crate) fn close(&self) {
@@ -236,6 +243,8 @@ impl Service {
                     Job::ExportChat(job)=>service.export_chat_work(*job,life).await,
                     #[cfg(target_os = "linux")]
                     Job::MarkRead(job)=>service.mark_read_work(*job,life).await,
+                    #[cfg(target_os = "linux")]
+                    Job::UnreadAttention(job)=>service.unread_attention_work(*job,life).await,
                     Job::HistorySample { thread, before_at } => service.history_sample_work(thread, before_at, life).await,
                     Job::OpenCached {thread,message_id,limit,context}=>service.open_cached_work(thread,message_id,limit,context,life).await,
                     Job::Topics {thread,source,limit,cursor}=>service.topics_work(thread,source,limit,cursor,life).await,
@@ -385,6 +394,9 @@ mod cache_search;
 
 #[path = "read_receipts.rs"]
 pub(crate) mod read_receipts;
+#[cfg(target_os = "linux")]
+#[path = "unread_attention.rs"]
+pub(crate) mod unread_attention;
 #[path = "history_sample.rs"]
 mod history_sample;
 #[path = "edit_history.rs"]

@@ -1,7 +1,7 @@
 //! The canonical ordinary-send fence at the last generic Host ingress.
 //! Original actual holders survive timeout, caller loss and malformed late frames.
 use super::*;
-use crate::{outbox::ScheduledTextFrame, runtime::{forward_publication::ForwardPublication, read_receipts::ReadFrame}};
+use crate::{outbox::ScheduledTextFrame, runtime::{forward_publication::ForwardPublication, read_receipts::ReadFrame, unread_attention::AttentionFrame}};
 
 pub(super) struct Owners {
     pub(super) lease: Arc<crate::clear_history::SendLease>,
@@ -10,6 +10,7 @@ pub(super) struct Owners {
     pub(super) receipt: Option<(Arc<ReadFrame>, Arc<Registry>)>,
     pub(super) forward: Option<Arc<ForwardPublication>>,
     pub(super) scheduled: Option<Arc<ScheduledTextFrame>>,
+    pub(super) attention: Option<(Arc<AttentionFrame>, Arc<Registry>)>,
 }
 
 pub(super) struct Record {
@@ -25,6 +26,7 @@ pub(super) struct Record {
     receipt: Option<(Arc<ReadFrame>, Arc<Registry>)>,
     forward: Option<Arc<ForwardPublication>>,
     scheduled: Option<Arc<ScheduledTextFrame>>,
+    attention: Option<(Arc<AttentionFrame>, Arc<Registry>)>,
     publication: Mutex<()>,
     published: AtomicBool,
     retained: AtomicBool,
@@ -40,7 +42,7 @@ impl Record {
         cancel: Option<&CancellationToken>,
         owners: Owners,
     ) -> Arc<Self> {
-        let Owners { lease, sign_out_work, album, receipt, forward, scheduled } = owners;
+        let Owners { lease, sign_out_work, album, receipt, forward, scheduled, attention } = owners;
         Arc::new(Self {
             conn,
             id,
@@ -61,6 +63,7 @@ impl Record {
             receipt,
             forward,
             scheduled,
+            attention,
             publication: Mutex::new(()),
             published: AtomicBool::new(false),
             retained: AtomicBool::new(false),
@@ -74,12 +77,12 @@ impl Record {
         })
     }
 
-    pub(super) fn is_scheduled(&self) -> bool {
-        self.scheduled.is_some()
+    pub(super) fn requires_raw_reply(&self) -> bool {
+        self.scheduled.is_some() || self.attention.is_some()
     }
 
     pub(super) fn can_request_cancel(&self) -> bool {
-        self.scheduled.as_ref().is_none_or(|frame| frame.published())
+        !self.requires_raw_reply() || self.published.load(Ordering::Acquire)
     }
 
     pub(super) fn retain(&self) {
@@ -90,7 +93,7 @@ impl Record {
         // The publication observer drops after the first positive write. The
         // actual writer retains special-operation owners through flush/drop.
         let actual: Arc<dyn Send + Sync> =
-            if self.album.is_some() || self.receipt.is_some() || self.forward.is_some() || self.scheduled.is_some() {
+            if self.album.is_some() || self.receipt.is_some() || self.forward.is_some() || self.requires_raw_reply() {
                 self.clone()
             } else {
                 self.lease.clone()
@@ -100,7 +103,7 @@ impl Record {
 }
 impl FramePublication for Record {
     fn publication_gate(&self) -> Option<&Mutex<()>> {
-        (self.album.is_some() || self.receipt.is_some() || self.forward.is_some() || self.scheduled.is_some()).then_some(&self.publication)
+        (self.album.is_some() || self.receipt.is_some() || self.forward.is_some() || self.requires_raw_reply()).then_some(&self.publication)
     }
 
     fn read_receipt(&self) -> Option<(&ReadFrame, &Registry)> {
@@ -113,6 +116,10 @@ impl FramePublication for Record {
 
     fn scheduled_publication(&self) -> Option<&ScheduledTextFrame> {
         self.scheduled.as_deref()
+    }
+
+    fn unread_attention(&self) -> Option<(&AttentionFrame, &Registry)> {
+        self.attention.as_ref().map(|(frame, registry)| (frame.as_ref(), registry.as_ref()))
     }
 
     fn refuse_publication(&self) {
@@ -128,6 +135,7 @@ impl FramePublication for Record {
             && self.scheduled.as_ref().is_none_or(|scheduled| {
                 scheduled.live() && scheduled.producer().same_connection(&self.conn.producer)
             })
+            && self.attention.as_ref().is_none_or(|(frame, _)| frame.producer().same_connection(&self.conn.producer))
         {
             return true;
         }
@@ -152,6 +160,7 @@ impl FramePublication for Record {
         if let Some(scheduled) = &self.scheduled {
             scheduled.note_publication();
         }
+        if let Some((frame, _)) = &self.attention { frame.note_publication(); }
         self.published.store(true, Ordering::Release);
     }
 }
@@ -236,6 +245,14 @@ fn success(record: &Record, raw: &[u8]) -> bool {
             && serde_json::from_slice::<MessageResult>(raw)
                 .is_ok_and(|result| scheduled.accepts(&result.message));
     }
+    if let Some((frame, _)) = &record.attention {
+        return photo_raw::members(raw).is_some_and(|fields| {
+            if frame.is_mark() { fields.is_empty() } else {
+                matches!(fields.as_slice(), [(key, _)] if key == "message_ids")
+                    && serde_json::from_slice::<ch_protocol::methods::MessageIdsResult>(raw).is_ok()
+            }
+        });
+    }
     let Some(chat) = record.chat.as_deref() else {
         return false;
     };
@@ -284,7 +301,7 @@ pub(super) fn observe_response(conn: &Arc<Conn>, raw: &[u8]) -> bool {
         let _publication = record.publication_gate().map(|gate| {
             gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
         });
-        if record.is_scheduled() && !record.published.load(Ordering::Acquire) {
+        if record.requires_raw_reply() && !record.published.load(Ordering::Acquire) {
             handled = true;
             continue;
         }
@@ -340,10 +357,14 @@ pub(super) fn observe_response(conn: &Arc<Conn>, raw: &[u8]) -> bool {
             }
             // Waiter errors and revoked adoption cannot certify original work
             // completion. Retain this process until all actual workers drain.
-            if same && record.is_scheduled() {
-                let original = pending.remove(&record.id).expect("matched original scheduling record");
-                let result = response.and_then(|bytes| serde_json::from_slice(bytes)
-                    .map_err(|_| ErrorObject::new(ErrorCode::Internal, "invalid scheduled acknowledgement")));
+            if same && record.requires_raw_reply() {
+                let original = pending.remove(&record.id).expect("matched original raw response record");
+                let result = match response {
+                    Ok(bytes) => serde_json::from_slice(bytes).map_err(|_| {
+                        ErrorObject::new(ErrorCode::Internal, "invalid original acknowledgement")
+                    }),
+                    Err(error) => Err(error),
+                };
                 let _ = original.reply.send(result);
                 handled = true;
             } else if !same {

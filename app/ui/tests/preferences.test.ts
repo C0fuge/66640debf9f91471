@@ -73,6 +73,28 @@ test("restore defaults sends explicit notification opt-outs when committed polic
   assert.equal(store.canSave(),false);
   stop();
 });
+test("automatic read is off for omitted snapshots and changes only after revisioned save", async () => {
+  assert.equal(samePreferences(defaultPreferences, { ...defaultPreferences, markReadOnOpen: false }), true);
+  assert.equal(validPreferences({ ...defaultPreferences, markReadOnOpen: true }), true);
+  assert.equal(validPreferences({ ...defaultPreferences, markReadOnOpen: null }), false);
+  assert.equal(validPreferences({ ...defaultPreferences, markReadOnOpen: "true" }), false);
+  const f = fixture(), store = new PreferencesStore(f.client), stop = store.connect();
+  await tick();
+  store.open();
+  store.edit({ markReadOnOpen: true });
+  assert.equal(store.snapshot().committed?.preferences.markReadOnOpen, undefined);
+  store.cancel();
+  await tick();
+  assert.equal(store.snapshot().draft.markReadOnOpen, undefined);
+  store.open();
+  store.edit({ markReadOnOpen: true });
+  await store.save();
+  assert.equal(store.snapshot().committed?.preferences.markReadOnOpen, true);
+  store.defaults();
+  assert.equal(store.snapshot().draft.markReadOnOpen, false);
+  assert.equal(store.snapshot().committed?.preferences.markReadOnOpen, true);
+  stop();
+});
 test("streamer shortcut saves once outside settings and the settings preview can be cancelled",async()=>{
   assert.equal(validPreferences({...defaultPreferences,streamerMode:null}),false);
   assert.equal(samePreferences(defaultPreferences,{...defaultPreferences,streamerMode:false}),true);

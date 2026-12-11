@@ -7,11 +7,13 @@ import { accountSignOutSupported } from "./core/accountSignOut";
 import { PinnedOrderPanel,pinnedOrderAvailable } from "./components/accounts/PinnedOrderPanel";
 import { pinnedSupported } from "./core/pinnedOrder";
 import { prepareCreatedGroupNavigation } from "./components/groups/groupCreate";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, LogIn, MessagesSquare, PanelsTopLeft, Plus, Search, Settings, Shield, Star, UserRound } from "lucide-react";
 import type { AccountSummary, ChatSummary, CoreChange, CoreClient, TopicSummary, ThreadKey } from "./core";
 import { ChatListPane, initials } from "./components/ChatListPane";
 import { ThreadPane } from "./components/ThreadPane";
+import type { ReadOnOpen } from "./components/thread/openRead";
+import { conversationReadSupport } from "./core/conversationRead";
 import { Composer } from "./components/Composer";
 import { GlobalSearchPanel } from "./components/GlobalSearchPanel";
 import type { GlobalDestination } from "./components/globalSearch";
@@ -59,7 +61,7 @@ export function App(props: {client:CoreClient;missingToken?:boolean}) {
 const statusKeys:Record<string,MessageKey>={Disabled:"Disabled",Reconnecting:"Reconnecting",connected:"connected",connecting:"connecting",disconnected:"disconnected",
   auth_required:"auth_required",unavailable:"unavailable",error:"error",stopped:"stopped",starting:"starting",stopping:"stopping",running:"running"};
 function Application({ client, missingToken = false }: { client: CoreClient; missingToken?: boolean }) {
-  const {t,renderNotice}=useLocale();const {store:preferences}=useAppPreferences();
+  const {t,renderNotice}=useLocale();const {store:preferences,state:preferencesState}=useAppPreferences();
   const streamerMode = useStreamerMode();
   const statusLabel=(value:string)=>t(Object.hasOwn(statusKeys,value)?statusKeys[value]:"Status unavailable");
   const [storageUnavailable, setStorageUnavailable] = useState(false);
@@ -80,6 +82,13 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   const [panel, setPanel] = useState<AccountPanel | null>(null);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [globalFocus, setGlobalFocus] = useState<GlobalDestination | null>(null);
+  const [openRead, setOpenRead] = useState<ReadOnOpen | null>(null);
+  const originalOpen = useRef<ReadOnOpen | null>(null);
+  const cancelOpenRead = useCallback(() => {
+    if (originalOpen.current) originalOpen.current.cancelled = true;
+    originalOpen.current = null;
+    setOpenRead(null);
+  }, []);
   const searchButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     let disposed = false;
@@ -98,10 +107,10 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   useEffect(()=>{
     let active=true;let stop:(()=>void)|undefined;
     if(client.onNotificationOpen)void client.onNotificationOpen(thread=>{
-      if(active){setChosenAccount(thread.accountId);setNotificationTarget(thread);setPanel(null);}
+      if(active){cancelOpenRead();setChosenAccount(thread.accountId);setNotificationTarget(thread);setPanel(null);}
     }).then(unsubscribe=>{if(active)stop=unsubscribe;else unsubscribe();}).catch(()=>{});
     return()=>{active=false;stop?.();};
-  },[client]);
+  },[client,cancelOpenRead]);
   const closePanel = useCallback(() => setPanel(null), []);
   const account = inventory?.accounts.find(a => a.accountId === chosenAccount) ?? inventory?.accounts[0];
   const accountId = account?.accountId ?? null;
@@ -114,6 +123,28 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   const topic = hasTopics && selectedTopic && validTopic(selectedTopic,parent.thread) ? selectedTopic : null;
   const topicKey = topic ? threadId(topic.thread) : "";
   const chat = parent && topic ? topicChat(parent,topic,topicChecked) : parent;
+  const originalThreadVisible = !error && !storageUnavailable && showThread && !panel && !topicsOpen && !globalSearchOpen
+    && !globalFocus && !preferencesState.open && preferencesState.ready && !!chat && !!openRead
+    && threadId(chat.thread) === threadId(openRead.thread);
+  useLayoutEffect(() => {
+    if (openRead && !originalThreadVisible) openRead.cancelled = true;
+  }, [openRead, originalThreadVisible]);
+
+  function armOpenRead(row: ChatSummary) {
+    if (showThread && chat && threadId(chat.thread) === threadId(row.thread)) return;
+    if (activityAccountId !== row.thread.accountId || !conversationReadSupport(row, account, platform)
+      || typeof client.markConversationRead !== "function" || typeof client.getGhostMode !== "function") return;
+    if (row.unreadCount <= 0 && row.markedUnread !== true) return;
+    const preferenceCurrent = () => {
+      const current = preferences.snapshot();
+      return current.ready && !current.open && current.committed?.preferences.markReadOnOpen === true;
+    };
+    if (!preferenceCurrent() || document.visibilityState !== "visible" || !document.hasFocus()) return;
+    const intent = { thread: { ...row.thread }, preferenceCurrent, used: false, cancelled: false };
+    originalOpen.current = intent;
+    setOpenRead(intent);
+  }
+
   const recordingAvailable = !error && showThread && inventory?.composerAccess?.importFile === true && !panel && !topicsOpen && !globalSearchOpen;
   const remoteTopics = hasTopics && account?.enabled === true && account.phase === "running" && account.state === "connected"
     && !account.reconnecting && platform?.phase === "running" && platform.capabilities?.topics === true;
@@ -129,17 +160,19 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   const status = account ? accountStatus(account) : "";
   useEffect(() => {
     setChosenAccount(accountId);
+    cancelOpenRead();
     setSelectedTopic(current => current?.thread.accountId === accountId ? current : null);
     setGlobalFocus(current => current?.parent.thread.accountId === accountId ? current : null);
     setTopicsOpen(false); setTopicNotice("");
     setPanel(open => open && open.kind !== "add" && open.id !== accountId ? null : open);
     setSelection(prev => prev?.thread.accountId === accountId ? prev : null);
-  }, [accountId]);
+  }, [accountId, cancelOpenRead]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
       if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === "w" && chat) {
         event.preventDefault();
+        cancelOpenRead();
         setSelection(null);
         setSelectedTopic(null);
         setTopicsOpen(false);
@@ -168,7 +201,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [client, preferences, chat]);
+  }, [client, preferences, chat, cancelOpenRead]);
   const reconcile = useCallback((rows: ChatSummary[]) => {
     setSelection(prev => {
       if (!prev || prev.thread.accountId !== accountId) return prev;
@@ -177,11 +210,17 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     });
   }, [accountId]);
   const selectChat = useCallback((row: ChatSummary) => {
+    cancelOpenRead();
     setGlobalFocus(null);
     setSelection(row);
     setSelectedTopic(null); setTopicsOpen(false); setTopicNotice("");
     setShowThread(true);
-  }, []);
+  }, [cancelOpenRead]);
+
+  function openChatFromList(row: ChatSummary) {
+    selectChat(row);
+    armOpenRead(row);
+  }
 
   function showGlobalHit(destination: GlobalDestination) {
     setChosenAccount(destination.parent.thread.accountId);
@@ -245,6 +284,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
                 setChosenAccount(a.accountId);
                 setSelection(null); setSelectedTopic(null); setTopicsOpen(false); setTopicNotice("");
               }
+              cancelOpenRead();
               setShowThread(false);
             }}>
             <span className="account-avatar" style={{ color: pluginColor(plugin?.brandColor) }}>{initials(name)}
@@ -296,10 +336,10 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
           : inventory && !inventory.accounts.length ? <div className="pane-message"><PanelsTopLeft /><p>{t("No accounts configured")}</p></div>
           : <ChatListPane account={error ? null : account} plugin={platform} mediaAccess={inventory?.mediaAccess} client={client} accountId={accountId} selectedThread={chat?.thread ?? null}
               accountName={account?.label || accountId || undefined} platformName={platform?.name} platformColor={pluginColor(platform?.brandColor)}
-              onSnapshot={reconcile} onSelectChat={selectChat} prepareOpenThread={thread=>prepareCreatedGroupNavigation(client,thread,()=>activeAccount.current===thread.accountId,selectChat)} />}
+              onSnapshot={reconcile} onSelectChat={openChatFromList} prepareOpenThread={thread=>prepareCreatedGroupNavigation(client,thread,()=>activeAccount.current===thread.accountId,selectChat)} />}
       </div>
       <div className="thread-column">
-        {chat && <button className="back-to-chats" onClick={() => setShowThread(false)}><ArrowLeft size={16} />{t("Chats")}</button>}
+        {chat && <button className="back-to-chats" onClick={() => { cancelOpenRead(); setShowThread(false); }}><ArrowLeft size={16} />{t("Chats")}</button>}
         {hasTopics && <nav className="topic-navigation" aria-label={t("Forum navigation")}>
           <button type="button" onClick={()=>setTopicsOpen(true)}>{t("Topics")}</button>
           {topic && <><button type="button" onClick={()=>{setSelectedTopic(null);setTopicNotice("");}}>{t("Whole chat")}</button>
@@ -309,6 +349,9 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
           {topic && <button type="button" onClick={()=>setTopicAttempt(value=>value+1)}>{t("Recheck topic")}</button>}</div>}
         <ThreadPane client={client} chat={chat} plugin={platform} account={account} mediaAccess={inventory?.mediaAccess}
           batchForward={!error && inventory?.composerAccess?.batchForward === true}
+          readOnOpen={originalThreadVisible ? openRead : null}
+          unreadAttention={!error && showThread && inventory?.composerAccess?.unreadAttention === true
+            && !panel && !topicsOpen && !globalSearchOpen}
           focusedPage={globalFocus && chat && threadId(globalFocus.topic?.thread ?? globalFocus.parent.thread) === threadId(chat.thread)
             ? globalFocus.page : null} />
         <Composer client={client} chat={chat} account={account} plugin={platform}
@@ -327,7 +370,12 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     {topicsOpen && hasTopics && parent && <TopicPicker key={threadId(parent.thread)} client={client} thread={{...parent.thread,topicId:null}}
       account={account} plugin={platform} title={parent.title} remoteAvailable={remoteTopics} close={()=>setTopicsOpen(false)}
       whole={()=>{setSelectedTopic(null);setTopicNotice("");setTopicsOpen(false);}}
-      select={value=>{setSelectedTopic(value);setTopicChecked(false);setTopicNotice("Checking cached topic…");setTopicAttempt(attempt=>attempt+1);setTopicsOpen(false);setShowThread(true);}} />}
+      select={(value, fromPicker)=>{
+        cancelOpenRead();
+        setSelectedTopic(value);setTopicChecked(false);setTopicNotice("Checking cached topic…");
+        setTopicAttempt(attempt=>attempt+1);setTopicsOpen(false);setShowThread(true);
+        if (fromPicker && parent) armOpenRead(topicChat(parent, value, false));
+      }} />}
     {panel?.kind === "add" && inventory && <AddAccount client={client} plugins={inventory.plugins} close={closePanel}
       added={id => { setChosenAccount(id); setSelection(null); setShowThread(false); closePanel(); retry(); }} />}
     {account && platform && panel?.kind === "settings" && panel.id === accountId &&

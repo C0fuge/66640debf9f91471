@@ -218,6 +218,23 @@ impl App {
             Request::MarkConversationRead { thread, selection } => {
                 self.mark_conversation_read(thread, selection).await
             }
+            #[cfg(target_os = "linux")]
+            Request::ListUnreadAttention { thread, kind } => {
+                self.pinned.unread_attention(thread.clone(), kind, crate::pinned::unread_attention::Action::List,
+                    self.action_lock(&thread).await?).await
+            }
+            #[cfg(target_os = "linux")]
+            Request::OpenUnreadAttention { thread, kind, review_id, message_id, limit } => {
+                self.pinned.unread_attention(thread.clone(), kind, crate::pinned::unread_attention::Action::Open { review_id, message_id, limit },
+                    self.action_lock(&thread).await?).await
+            }
+            #[cfg(target_os = "linux")]
+            Request::MarkUnreadAttentionRead { thread, kind, review_id, message_ids } => {
+                self.pinned.unread_attention(thread.clone(), kind, crate::pinned::unread_attention::Action::Mark { review_id, message_ids },
+                    self.action_lock(&thread).await?).await
+            }
+            #[cfg(not(target_os = "linux"))]
+            Request::ListUnreadAttention {..} | Request::OpenUnreadAttention {..} | Request::MarkUnreadAttentionRead {..} => Err(Failure::Unsupported),
             Request::FillGap { thread, gap_id } => {
                 let (c, _) = self.thread(&thread).await?;
                 let id = gap_id

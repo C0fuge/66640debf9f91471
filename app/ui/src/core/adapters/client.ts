@@ -4,6 +4,7 @@ import { fileImportMethods, validFileImportParams, validFileImportReply, validRe
 import { validChatActivityChange } from "../chatActivity";
 import { validChatPreviewFields } from "../chatPreview";
 import { validConversationRead } from "../conversationRead";
+import { validUnreadAttentionList, validUnreadAttentionParams } from "../unreadAttention";
 import { scheduledTime, validTextAcceptance } from "../textSchedule";
 import { validForwardBatchRequest, validForwardBatchResult, validForwardReview, type ForwardBatchRequest, type ForwardSource } from "../messageForward";
 import { validPaidReceipt,validPaidReview,paidCount,starAmount,paidToken } from "../paidReactions";
@@ -111,8 +112,8 @@ function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite
 }
 
 const nonreplayableMetadata = new Set<keyof CoreOperations>(["createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats", "setMaxChatFolderRules"]);
-const nonreplayable = (name:keyof CoreOperations)=>name==="markConversationRead"||name==="sendStagedAlbum"||name==="forwardMessage"||name==="forwardMessageToChats"||name==="setAccountPrivacy"||name==="setAccountTwoFactor"||name==="answerGroupJoinRequest"||name==="setGroupMemberAdmin"||name==="setGroupMemberBan"||name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
-const messageMutations = new Set<keyof CoreOperations>(["markConversationRead", "forwardMessage", "forwardMessageToChats", "createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
+const nonreplayable = (name:keyof CoreOperations)=>name==="markUnreadAttentionRead"||name==="markConversationRead"||name==="sendStagedAlbum"||name==="forwardMessage"||name==="forwardMessageToChats"||name==="setAccountPrivacy"||name==="setAccountTwoFactor"||name==="answerGroupJoinRequest"||name==="setGroupMemberAdmin"||name==="setGroupMemberBan"||name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
+const messageMutations = new Set<keyof CoreOperations>(["markUnreadAttentionRead", "markConversationRead", "forwardMessage", "forwardMessageToChats", "createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
   "sendMessagePaidReaction", "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile", "sendStagedAlbum",
   "setAccountPrivacy", "setAccountTwoFactor", "setGhostMode", "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats", "setMaxChatFolderRules"]);
 
@@ -123,7 +124,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   const accountEpoch=new Map<string,number>();
   const projectionEpoch=new Map<string,number>(),tokens=new Map<string,string>(),forbidden=new Map<string,string>(),cleared=new Set<string>();
   const projectionKey=(thread:{accountId:string;chatId:string})=>JSON.stringify([thread.accountId,thread.chatId]);
-  const projectionMethods=new Set<keyof CoreOperations>(["history","sampleHistoryBefore","openCachedMessage","search","listPinnedMessages","searchMedia","openCachedMedia"]);
+  const projectionMethods=new Set<keyof CoreOperations>(["history","sampleHistoryBefore","openCachedMessage","openUnreadAttention","search","listPinnedMessages","searchMedia","openCachedMedia"]);
   // Observe each transport event once before fanout. Some listeners start cached
   // replacement reads synchronously; another subscriber must not fence those
   // fresh reads a second time for the very same reset/clear notification.
@@ -221,6 +222,10 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       }
       if (name === "markConversationRead") {
         if (!validConversationRead(params)) throw failure("invalid_request");
+        params = structuredClone(params);
+      }
+      if (name === "listUnreadAttention" || name === "openUnreadAttention" || name === "markUnreadAttentionRead") {
+        if (!validUnreadAttentionParams(name, params)) throw failure("invalid_request");
         params = structuredClone(params);
       }
       if (relationshipMethods.includes(name as RelationshipMethod)) {
@@ -615,6 +620,15 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       } catch {
         throw { ...failure("unavailable"), ...(messageMutations.has(name) ? { outcomeUnknown: true, ...(nonreplayable(name)||name==="sendMessagePaidReaction" ? { retrySafe: false } : {}) } : {}) };
       }
+      if (name === "markUnreadAttentionRead") {
+        const error = isObject(reply) && reply.ok === false ? reply.error : null;
+        const knownError = closed(reply, ["ok", "error"]) && isObject(error) && typeof error.message === "string"
+          && Object.keys(error).every(key => ["code", "message", "outcomeUnknown", "retrySafe", "reason"].includes(key))
+          && (!Object.hasOwn(error, "retrySafe") || error.retrySafe === false);
+        if (!knownError && !closed(reply, ["ok", "value"])) {
+          throw { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
+        }
+      }
       if (name === "forwardMessageToChats" && isObject(reply) && reply.ok === false) {
         const error = reply.error;
         if (!closed(reply, ["ok", "error"]) || !isObject(error) || typeof error.message !== "string"
@@ -654,6 +668,13 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         const previous=forbidden.get(projection);
         if(cleared.has(projection)&&(!validHistoryGeneration(token)||previous!==undefined&&!newerHistoryGeneration(token,previous)))throw failure("conflict");
         if(validHistoryGeneration(token))tokens.set(projection,token);
+      }
+      if (name === "listUnreadAttention" && (!closed(reply, ["ok", "value"]) || !validUnreadAttentionList(value))) {
+        throw failure("unavailable");
+      }
+      if (name === "openUnreadAttention" && (!closed(reply, ["ok", "value"]) || !isObject(value)
+        || value.target !== (params as Parameters<CoreOperations["openUnreadAttention"]>[0]).messageId)) {
+        throw failure("unavailable");
       }
       if (name === "listChats" && (!Array.isArray(value) || !value.every(row => isObject(row) && validChatPreviewFields(row)))) throw failure("unavailable");
       if (name === "reviewMessageForward" && !validForwardReview(value, params as ForwardSource)) throw failure("unavailable");
@@ -796,6 +817,9 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     sampleHistoryBefore: method("sampleHistoryBefore"),
     openCachedMessage: method("openCachedMessage"),
     markConversationRead: method("markConversationRead"),
+    listUnreadAttention: method("listUnreadAttention"),
+    openUnreadAttention: method("openUnreadAttention"),
+    markUnreadAttentionRead: method("markUnreadAttentionRead"),
     openCachedMedia: method("openCachedMedia"),
     openChatAvatar: method("openChatAvatar"),
     closeCachedMedia: method("closeCachedMedia"),

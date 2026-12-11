@@ -15,6 +15,7 @@ export interface AppPreferences {
   appearance?: ChatAppearance;
   streamerMode?: boolean;
   sendWithCtrlEnter?: boolean;
+  markReadOnOpen?: boolean;
 }
 export interface PreferencesView { revision: string; preferences: AppPreferences }
 export const defaultPreferences: AppPreferences = {theme:"dark",accent:"#9dd6c4",incomingBubble:null,outgoingBubble:null,locale:"en",notifications:{enabled:true,reactions:true,sound:true,excludedAccounts:[]}};
@@ -55,9 +56,10 @@ export function validPreferences(value:unknown):value is AppPreferences{
     if (typeof value.streamerMode !== "boolean") return false;
     keys.push("streamerMode");
   }
-  if (Object.hasOwn(value, "sendWithCtrlEnter")) {
-    if (typeof value.sendWithCtrlEnter !== "boolean") return false;
-    keys.push("sendWithCtrlEnter");
+  for (const key of ["sendWithCtrlEnter", "markReadOnOpen"]) {
+    if (!Object.hasOwn(value, key)) continue;
+    if (typeof value[key] !== "boolean") return false;
+    keys.push(key);
   }
   return exact(value, keys)&&isThemeId(value.theme)&&rgb(value.accent)
     &&(value.incomingBubble===null||rgb(value.incomingBubble))&&(value.outgoingBubble===null||rgb(value.outgoingBubble))
@@ -76,6 +78,7 @@ export function samePreferences(left:AppPreferences,right:AppPreferences){
   &&sameChatAppearance(left.appearance,right.appearance)
   &&(left.streamerMode??false)===(right.streamerMode??false)
   &&(left.sendWithCtrlEnter??false)===(right.sendWithCtrlEnter??false)
+  &&(left.markReadOnOpen??false)===(right.markReadOnOpen??false)
   &&left.notifications.enabled===right.notifications.enabled&&left.notifications.reactions===right.notifications.reactions
   &&(left.notifications.mentionMuted??false)===(right.notifications.mentionMuted??false)
   &&leftHours.enabled===rightHours.enabled&&leftHours.start===rightHours.start&&leftHours.end===rightHours.end

@@ -45,6 +45,20 @@ mod root;
 pub(crate) mod read_receipts;
 #[cfg(target_os = "linux")]
 pub use read_receipts::{MarkReadError, ReadObservation, incoming_receipt_anchor};
+#[cfg(target_os = "linux")]
+pub(crate) mod unread_attention;
+#[cfg(target_os = "linux")]
+pub use unread_attention::UnreadAttention;
+
+/// A distinct platform-native unread badge in the current thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AttentionKind {
+    /// An unread incoming mention.
+    Mention,
+    /// An unread reaction.
+    Reaction,
+}
 mod sink;
 
 #[cfg(target_os="linux")]

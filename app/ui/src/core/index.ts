@@ -25,6 +25,11 @@ export interface ThreadKey {
   topicId: string | null;
 }
 
+export type UnreadAttentionKind = "mention" | "reaction";
+export interface UnreadAttentionScope { thread: ThreadKey; kind: UnreadAttentionKind }
+export interface UnreadAttentionList { reviewId: string; messageIds: string[]; complete: boolean }
+export type UnreadAttentionMethod = "listUnreadAttention" | "openUnreadAttention" | "markUnreadAttentionRead";
+
 export interface PluginSummary {
   pluginId: string;
   name: string;
@@ -51,7 +56,7 @@ export interface Inventory {
   plugins: PluginSummary[];
   accounts: AccountSummary[];
   mediaAccess: MediaAccess;
-  composerAccess: { chooseFile: boolean; batchForward?: true; silentText?: true; importFile?: true; voiceUpload?: true; videoNoteUpload?: true; scheduleText?: true };
+  composerAccess: { chooseFile: boolean; batchForward?: true; silentText?: true; importFile?: true; voiceUpload?: true; videoNoteUpload?: true; scheduleText?: true; unreadAttention?: true };
 }
 
 export interface MediaAccess { saveCopy: boolean }
@@ -680,6 +685,9 @@ export interface CoreOperations {
   sampleHistoryBefore(params: InThread & { beforeAt: string }): Promise<HistorySample>;
   openCachedMessage(params: InThread & { messageId: string; limit: number; context?: string | null }): Promise<HistoryPage>;
   markConversationRead(params: ConversationRead): Promise<null>;
+  listUnreadAttention(params: UnreadAttentionScope): Promise<UnreadAttentionList>;
+  openUnreadAttention(params: UnreadAttentionScope & { reviewId: string; messageId: string; limit: number }): Promise<HistoryPage>;
+  markUnreadAttentionRead(params: UnreadAttentionScope & { reviewId: string; messageIds: string[] }): Promise<null>;
   openCachedMedia(params:InThread&{selection:ReplySelection;attachmentId?:string;galleryFingerprint?:string}):Promise<CachedMediaDescriptor>;
   openChatAvatar(params:InThread):Promise<CachedMediaDescriptor|null>;
   closeCachedMedia(params:{sessionId:string}):Promise<null>;
@@ -758,7 +766,7 @@ export type ProfileStoriesView = {
   accountId:string; userId:string;
   items:{storyId:string;kind:"photo"|"video";caption:string|null;postedAt:number;expiresAt:number}[];
 };
-type OptionalOperation = ChatNotificationMethod | FileImportMethod | "enqueueVoice" | "enqueueVideoNote" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
+type OptionalOperation = UnreadAttentionMethod | ChatNotificationMethod | FileImportMethod | "enqueueVoice" | "enqueueVideoNote" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
 export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
   Partial<Pick<CoreOperations, OptionalOperation>> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;
@@ -791,6 +799,7 @@ export interface ThreadPaneProps {
   mediaAccess?: MediaAccess;
   focusedPage?: HistoryPage | null;
   batchForward?: boolean;
+  unreadAttention?: boolean;
 }
 
 export type ComposerProps = ThreadPaneProps & { silentText?: boolean; importFile?: boolean; voiceUpload?: boolean; videoNoteUpload?: boolean; scheduleText?: boolean };

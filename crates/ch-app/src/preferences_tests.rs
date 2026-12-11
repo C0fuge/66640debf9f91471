@@ -65,11 +65,13 @@ async fn defaults_are_global_read_only_and_save_is_canonical_atomic_and_evented(
 #[tokio::test]
 async fn optional_boolean_preferences_survive_legacy_saves_and_reopen() {
     let (temp, app) = fixture().await;
-    let fields = ["streamerMode", "sendWithCtrlEnter"];
+    let fields = ["streamerMode", "sendWithCtrlEnter", "markReadOnOpen"];
     for field in fields {
-        let mut input = defaults();
-        input[field] = Value::Null;
-        assert_eq!(save(&app, "0", input).await["error"]["code"], "invalid_request");
+        for invalid in [Value::Null, json!("true"), json!(1)] {
+            let mut input = defaults();
+            input[field] = invalid;
+            assert_eq!(save(&app, "0", input).await["error"]["code"], "invalid_request");
+        }
     }
     let mut input = defaults();
     for field in fields { input[field] = json!(true); }
@@ -91,6 +93,9 @@ async fn optional_boolean_preferences_survive_legacy_saves_and_reopen() {
     }
     let reset = save(&reopened, "2", input).await;
     for field in fields { assert_eq!(reset["value"]["preferences"][field], false); }
+    let preserved = save(&reopened, "3", chosen()).await;
+    assert_eq!(preserved["value"]["revision"], "4");
+    assert_eq!(preserved["value"]["preferences"]["markReadOnOpen"], false);
     reopened.shutdown().await;
 }
 
@@ -300,6 +305,12 @@ async fn palette_document_versions_duplicates_and_unknown_ids_fail_without_downg
             invalid.push(format!("{prefix},{field}}}"));
         }
     }
+    let mut option = versioned(2, 4, "dark");
+    option["markReadOnOpen"] = Value::Null;
+    invalid.push(option.to_string());
+    option["markReadOnOpen"] = json!(true);
+    let valid = option.to_string();
+    invalid.push(format!(r#"{},"markReadOnOpen":false}}"#, valid.strip_suffix('}').unwrap()));
     for encoded in invalid {
         set_raw(&app,&encoded).await;let mut events=app.subscribe();
         assert_eq!(get(&app).await["ok"],false,"{encoded}");
@@ -316,6 +327,7 @@ async fn notification_preferences_default_old_storage_but_reject_legacy_saves_wi
         let encoded=versioned(version,7,"dark").to_string();set_raw(&app,&encoded).await;
         let view=get(&app).await;
         assert_eq!(view["value"]["preferences"]["notifications"],defaults()["notifications"]);
+        assert!(view["value"]["preferences"].get("markReadOnOpen").is_none());
         assert_eq!(raw(&app).await.as_deref(),Some(encoded.as_str()));
         let native=app.read(|db|notification_preferences(db.conn())).await.unwrap();
         assert_eq!(native,NotificationPreferences::default());

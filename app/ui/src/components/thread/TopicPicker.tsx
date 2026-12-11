@@ -8,7 +8,7 @@ import { TopicManagementPanel } from "./TopicManagementPanel";
 import { topicManagementFor } from "./topicManagement";
 export function TopicPicker({client,thread,account,plugin,title,remoteAvailable,select,whole,close}:{
   client:CoreClient;thread:ThreadKey;account?:AccountSummary|null;plugin?:PluginSummary|null;title:string|null;remoteAvailable:boolean;
-  select:(topic:TopicSummary)=>void;whole:()=>void;close:()=>void;
+  select:(topic:TopicSummary,fromPicker?:true)=>void;whole:()=>void;close:()=>void;
 }){
   const { t, renderNotice, formatNumber } = useLocale();
   const session=useMemo(()=>topicPages(client,thread),[client,threadId(thread)]);
@@ -38,7 +38,7 @@ export function TopicPicker({client,thread,account,plugin,title,remoteAvailable,
     {state.notice&&!watching?.failed&&<p role="status">{renderNotice(state.notice)}</p>}
     {!state.busy&&state.loaded&&!state.stale&&!state.items.length&&<p>{t("No topics were returned from this source.")}</p>}
     <ul className="topic-preview-list" aria-label={t("Cached topic choices")}>{state.items.map(topic=><li key={topic.thread.topicId}>
-      <button type="button" className="topic-choice" disabled={disabled||state.stale} onClick={()=>select(topic)} aria-label={t("Open topic {title}", { title: topic.title || t("Unnamed topic") })}>
+      <button type="button" className="topic-choice" disabled={disabled||state.stale} onClick={()=>select(topic,true)} aria-label={t("Open topic {title}", { title: topic.title || t("Unnamed topic") })}>
         <strong dir="auto">{topic.iconEmoji&&<span aria-hidden="true">{topic.iconEmoji} </span>}{topic.title||t("Unnamed topic")}</strong>
         <span>{[topic.isGeneral?t("General"):null,topic.pinned?t("Pinned"):null,topic.closed?t("Closed"):null,topic.hidden?t("Hidden"):null].filter(Boolean).join(" · ")}</span>
         <span>{t("Cached unread: {count}", { count: formatNumber(BigInt(topic.unreadCount)) })}</span>

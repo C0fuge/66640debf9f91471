@@ -82,6 +82,8 @@ impl App {
         #[cfg(target_os = "linux")]
         composer_access.insert("scheduleText".into(), json!(true));
         #[cfg(target_os = "linux")]
+        composer_access.insert("unreadAttention".into(), json!(true));
+        #[cfg(target_os = "linux")]
         composer_access.insert("batchForward".into(), json!(true));
         #[cfg(target_os = "linux")]
         if self.ingress.import_available() {

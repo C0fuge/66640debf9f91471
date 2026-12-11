@@ -117,9 +117,11 @@ pub(crate) struct Preferences {
     streamer_mode:Option<bool>,
     #[serde(default, deserialize_with = "explicit_bool", skip_serializing_if = "Option::is_none")]
     send_with_ctrl_enter:Option<bool>,
+    #[serde(default, deserialize_with = "explicit_bool", skip_serializing_if = "Option::is_none")]
+    mark_read_on_open:Option<bool>,
 }
 impl Default for Preferences {
-    fn default()->Self {Self {theme:Theme::Dark,accent:"#9dd6c4".into(),incoming_bubble:None,outgoing_bubble:None,locale:Locale::En,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None}}
+    fn default()->Self {Self {theme:Theme::Dark,accent:"#9dd6c4".into(),incoming_bubble:None,outgoing_bubble:None,locale:Locale::En,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None,mark_read_on_open:None}}
 }
 impl Preferences {
     fn validate(&mut self)->Result<()> {
@@ -149,12 +151,14 @@ struct Stored {
     streamer_mode:Option<bool>,
     #[serde(default, deserialize_with = "explicit_bool", skip_serializing_if = "Option::is_none")]
     send_with_ctrl_enter:Option<bool>,
+    #[serde(default, deserialize_with = "explicit_bool", skip_serializing_if = "Option::is_none")]
+    mark_read_on_open:Option<bool>,
 }
 impl Stored {
     fn from_parts(revision:u64,p:Preferences)->Self {Self {version:2,revision,theme:p.theme,accent:p.accent,
-        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:p.notifications,appearance:p.appearance,streamer_mode:p.streamer_mode,send_with_ctrl_enter:p.send_with_ctrl_enter}}
+        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:p.notifications,appearance:p.appearance,streamer_mode:p.streamer_mode,send_with_ctrl_enter:p.send_with_ctrl_enter,mark_read_on_open:p.mark_read_on_open}}
     fn into_parts(self)->(u64,Preferences) {(self.revision,Preferences {theme:self.theme,accent:self.accent,
-        incoming_bubble:self.incoming_bubble,outgoing_bubble:self.outgoing_bubble,locale:self.locale,notifications:self.notifications,appearance:self.appearance,streamer_mode:self.streamer_mode,send_with_ctrl_enter:self.send_with_ctrl_enter})}
+        incoming_bubble:self.incoming_bubble,outgoing_bubble:self.outgoing_bubble,locale:self.locale,notifications:self.notifications,appearance:self.appearance,streamer_mode:self.streamer_mode,send_with_ctrl_enter:self.send_with_ctrl_enter,mark_read_on_open:self.mark_read_on_open})}
 }
 // Probe only the bounded discriminator, then deserialize the ORIGINAL JSON.
 // Both full structs reject duplicate/unknown fields and require nullable values.
@@ -172,7 +176,7 @@ struct StoredV1 {
 impl From<StoredV1> for Stored {
     fn from(p:StoredV1)->Self {Self {version:p.version,revision:p.revision,
         theme:match p.theme {LegacyTheme::Dark=>Theme::Dark,LegacyTheme::Light=>Theme::Light},accent:p.accent,
-        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None}}
+        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None,mark_read_on_open:None}}
 }
 fn revision(value:&str)->Result<u64> {
     if value.is_empty() || value.len()>20 || !value.bytes().all(|byte|byte.is_ascii_digit()) {return Err(Failure::Invalid);}
@@ -273,6 +277,8 @@ impl Service {
                 next_preferences.streamer_mode = next_preferences.streamer_mode.or(preferences.streamer_mode);
                 next_preferences.send_with_ctrl_enter =
                     next_preferences.send_with_ctrl_enter.or(preferences.send_with_ctrl_enter);
+                next_preferences.mark_read_on_open =
+                    next_preferences.mark_read_on_open.or(preferences.mark_read_on_open);
                 next_preferences.notifications.quiet_hours = next_preferences.notifications.quiet_hours.or(preferences.notifications.quiet_hours);
                 next_preferences.notifications.mention_muted = next_preferences.notifications.mention_muted.or(preferences.notifications.mention_muted);
                 let record=Stored::from_parts(next,next_preferences.clone());

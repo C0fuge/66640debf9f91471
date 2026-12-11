@@ -662,6 +662,8 @@ pub(crate) enum Command {
         forward: Option<Arc<crate::runtime::forward_publication::ForwardPublication>>,
         #[cfg(target_os = "linux")]
         scheduled: Option<Arc<crate::outbox::ScheduledTextFrame>>,
+        #[cfg(target_os = "linux")]
+        attention: Option<Arc<crate::runtime::unread_attention::AttentionFrame>>,
         sticker: Option<Box<crate::sticker_sends::StickerFramePermit>>,
         #[cfg(target_os = "linux")]
         input: Option<super::inputs::InputScope>,
@@ -753,6 +755,9 @@ trait FramePublication: Send + Sync {
         None
     }
     fn scheduled_publication(&self) -> Option<&crate::outbox::ScheduledTextFrame> {
+        None
+    }
+    fn unread_attention(&self) -> Option<(&crate::runtime::unread_attention::AttentionFrame, &Registry)> {
         None
     }
     fn refuse_publication(&self) {}
@@ -2027,6 +2032,7 @@ impl Supervisor {
                         #[cfg(target_os="linux")] receipt,
                         #[cfg(target_os="linux")] forward,
                         #[cfg(target_os="linux")] scheduled,
+                        #[cfg(target_os="linux")] attention,
                         #[cfg(target_os="linux")] sign_out_work,
                         #[cfg(target_os="linux")] ordinary,
                         #[cfg(target_os = "linux")] input }) => {
@@ -2104,6 +2110,7 @@ impl Supervisor {
                                     lease, sign_out_work: sign_out_work.clone(), album: album.clone(),
                                     receipt: receipt.map(|receipt|(receipt, self.registry.clone())),
                                     forward, scheduled,
+                                    attention: attention.map(|attention| (attention, self.registry.clone())),
                                 }));
                                 #[cfg(target_os="linux")]
                                 if let Some(record)=&ordinary {conn.ordinary_sends().insert(id,record.clone());}
@@ -2871,6 +2878,16 @@ async fn writer_loop<W:tokio::io::AsyncWrite+Unpin>(mut stdin: W, mut rx: mpsc::
                         publication.refuse_publication();
                         return Poll::Ready(Ok(None));
                     }
+                    if let Some((frame, registry)) = publication.unread_attention() {
+                        let ghost = registry.ghost.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if (!frame.is_mark() || !registry.suppresses_activity(*ghost, frame.plugin(), Some(frame.account())))
+                            && let Some(result) = frame.with_current(write)
+                        {
+                            return result;
+                        }
+                        publication.refuse_publication();
+                        return Poll::Ready(Ok(None));
+                    }
                     if let Some(scheduled) = publication.scheduled_publication() {
                         return scheduled.with_current(write).unwrap_or_else(|| {
                             publication.refuse_publication();
@@ -3105,10 +3122,10 @@ fn resolve(
     #[cfg(target_os = "linux")]
     let pending = {
         let Some((original, late)) = conn.with_response_owner(n, |pending, late| {
-            // The original raw observer is the only claimant for a scheduled
-            // result. A record may have been installed after raw inspection.
+            // The original raw observer is the only claimant for these
+            // guarded results. A record may have been installed after raw inspection.
             if matches!(pending.get(&n).map(|p| &p.kind),
-                Some(PendingKind::OrdinarySend(record)) if record.is_scheduled())
+                Some(PendingKind::OrdinarySend(record)) if record.requires_raw_reply())
             {
                 return None;
             }
@@ -3195,6 +3212,7 @@ fn resolve(
                             #[cfg(target_os="linux")] receipt: None,
                             #[cfg(target_os="linux")] forward: None,
                             #[cfg(target_os="linux")] scheduled: None,
+                            #[cfg(target_os="linux")] attention: None,
                             #[cfg(target_os="linux")] input: None,
                         });
                     }

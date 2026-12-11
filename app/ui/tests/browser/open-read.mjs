@@ -1,0 +1,218 @@
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { createServer } from "vite";
+
+const { chromium } = createRequire(import.meta.url)("playwright-core");
+const server = await createServer({ server: { host: "127.0.0.1", port: 53726, strictPort: false, open: false } });
+let browser;
+try {
+  await server.listen();
+  browser = await chromium.launch({ executablePath: process.env.CH_CHROMIUM, headless: true });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(7500);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/src/main.tsx", route => route.fulfill({
+    contentType: "text/javascript", body: 'import "/tests/browser/openReadFixture.tsx";',
+  }));
+  const base = server.resolvedUrls.local[0];
+  const button = name => page.getByRole("button", { name, exact: true });
+  const change = (method, param) => page.evaluate(([method, param]) => window.openReadFixture[method](param), [method, param]);
+  const requests = () => change("requests");
+  const shell = () => page.locator(".chat-row").first().waitFor();
+  const open = id => page.locator(`.chat-row[data-chat-id="${id}"]`).click();
+  const timeline = page.locator(".thread-scroll");
+  const ready = () => page.waitForFunction(() => document.querySelector(".thread-scroll")?.getAttribute("aria-busy") === "false");
+  const held = () => page.waitForFunction(() => window.openReadFixture.held());
+  const scope = (chatId, topicId = null) => ({ accountId: chatId === "max-direct" ? "other" : "owner", chatId, topicId });
+  const mark = button("Mark conversation read");
+  const names = {
+    en: { settings: "App settings", query: "automatic opening", label: "Mark chats read when opened", save: "Save preferences", saved: "Preferences saved.", cancel: "Cancel" },
+    ru: { settings: "Настройки приложения", query: "автоматически при открытии", label: "Отмечать чаты прочитанными при открытии", save: "Сохранить настройки", saved: "Настройки сохранены.", cancel: "Отмена" },
+  };
+  const dialog = page.locator(".preferences-dialog");
+  async function preference(locale, expected, capture = false) {
+    const text = names[locale];
+    await button(text.settings).click();
+    await dialog.getByRole("searchbox").fill(text.query);
+    await dialog.locator(".settings-search ul button").filter({ hasText: text.label }).click();
+    const check = dialog.getByRole("checkbox", { name: text.label, exact: true });
+    assert.equal(await check.isChecked(), expected);
+    assert.equal(await check.evaluate(input => document.activeElement === input), true);
+    if (capture) {
+      if (process.env.CH_SCREENSHOT_DIR) await mkdir(process.env.CH_SCREENSHOT_DIR, { recursive: true });
+      for (const width of [1280, 375]) {
+        await page.setViewportSize({ width, height: width === 375 ? 667 : 900 });
+        await check.locator("..").evaluate(label => label.scrollIntoView({ block: "center", behavior: "instant" }));
+        assert.equal(await check.evaluate(input => {
+          const label = input.closest("label"), box = label.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          return hit && label.contains(hit) && box.x >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+        }), true);
+        if (process.env.CH_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.CH_SCREENSHOT_DIR, `open-read-${locale}-${width}.png`) });
+      }
+      await page.setViewportSize({ width: 1280, height: 900 });
+    }
+    return check;
+  }
+  async function exactClaim(thread, count = 1) {
+    await held();
+    const proof = await change("proof", thread);
+    const call = (await requests()).at(-1);
+    assert.deepEqual(call, { method: "markConversationRead", params: { thread, selection: proof } });
+    assert.equal((await requests()).length, count);
+    await change("release");
+    await ready();
+  }
+
+  await page.goto(base);
+  await shell();
+  await open("first");
+  await ready();
+  assert.equal(await mark.isEnabled(), true);
+  assert.deepEqual(await requests(), []);
+  const unchecked = await preference("en", false, true);
+  await unchecked.check();
+  await dialog.getByRole("button", { name: names.en.cancel, exact: true }).click();
+  await open("second");
+  await ready();
+  assert.deepEqual(await requests(), []);
+  assert.deepEqual(await change("saves"), []);
+
+  await (await preference("en", false)).check();
+  await dialog.getByRole("button", { name: names.en.save, exact: true }).click();
+  await dialog.getByText(names.en.saved, { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: names.en.cancel, exact: true }).click();
+  assert.equal((await change("preferences")).preferences.markReadOnOpen, true);
+  await change("observe", { kind: "account", accountId: "owner" });
+  await ready();
+  assert.deepEqual(await requests(), [], "enabling while a thread is open never marks it");
+  await change("hold", { method: "markConversationRead", chatId: "first" });
+  await open("first");
+  await exactClaim(scope("first"));
+  await change("observe", { kind: "account", accountId: "owner" });
+  await ready();
+  assert.equal((await requests()).length, 1, "ordinary refresh does not reuse the original open");
+
+  await button("Beta, MAX, connected").click();
+  await change("hold", { method: "markConversationRead", chatId: "max-direct" });
+  await open("max-direct");
+  await exactClaim(scope("max-direct"), 2);
+
+  await page.goto(new URL("?enabled&ru", base).href);
+  await shell();
+  await preference("ru", true, true);
+  await dialog.getByRole("button", { name: names.ru.cancel, exact: true }).click();
+  assert.deepEqual(await requests(), []);
+
+  await page.goto(new URL("?enabled&ghost", base).href);
+  await open("first");
+  await ready();
+  assert.deepEqual(await requests(), []);
+  await change("ghost", false);
+  await ready();
+  assert.deepEqual(await requests(), [], "leaving ghost mode does not turn an old open into an automatic read");
+  await mark.click();
+  await ready();
+  assert.equal((await requests()).length, 1, "manual read still works independently");
+
+  await page.goto(new URL("?enabled", base).href);
+  await open("targeted");
+  await ready();
+  assert.deepEqual(await requests(), []);
+  await open("long");
+  await ready();
+  assert.equal(await timeline.locator("[data-message-id='229']").count(), 0, "the current virtual page does not display its exact tail");
+  assert.deepEqual(await requests(), []);
+  await timeline.focus();
+  await page.keyboard.press("Control+End");
+  assert.deepEqual(await requests(), [], "scrolling is not a new conversation open");
+
+  await page.goto(new URL("?enabled", base).href);
+  await open("forum");
+  await ready();
+  assert.deepEqual(await requests(), [], "whole forum does not read all topics");
+  await button("Topics").click();
+  await change("hold", { method: "markConversationRead", chatId: "forum" });
+  await button("Open topic Fixture topic 42").click();
+  await exactClaim(scope("forum", "42"));
+
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto(new URL("?enabled", base).href);
+  await change("hold", { method: "history", chatId: "first" });
+  await open("first");
+  await held();
+  await button("Chats").click();
+  await change("release");
+  await page.waitForFunction(() => document.querySelector(".hub")?.dataset.threadOpen === "false");
+  assert.deepEqual(await requests(), []);
+  await change("hold", { method: "markConversationRead", chatId: "first" });
+  await open("first");
+  await exactClaim(scope("first"));
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(new URL("?enabled", base).href);
+  await change("hold", { method: "history", chatId: "first" });
+  await open("first");
+  await held();
+  await page.keyboard.press("Control+f");
+  await page.locator(".cached-search-panel").waitFor();
+  await change("release");
+  await ready();
+  assert.deepEqual(await requests(), [], "an original reply cannot read behind inline message search");
+
+  await page.goto(new URL("?enabled", base).href);
+  await change("hold", { method: "history", chatId: "first" });
+  await open("first");
+  await held();
+  await change("notificationOpen", scope("forum", "42"));
+  await page.waitForFunction(() => window.openReadFixture.notificationHeld());
+  await change("release");
+  await ready();
+  await page.getByRole("heading", { name: "Fixture first", exact: true }).waitFor();
+  assert.deepEqual(await requests(), [], "same-account notification routing immediately revokes the old open");
+  await change("releaseNotification");
+  await page.getByRole("heading", { name: "Fixture topic 42", exact: true }).waitFor();
+  await ready();
+  assert.deepEqual(await requests(), [], "deferred notification targets do not arm an automatic read");
+
+  await page.goto(new URL("?enabled", base).href);
+  await change("hold", { method: "history", chatId: "first" });
+  await open("first");
+  await held();
+  await button("Passcode").click();
+  await page.getByRole("dialog").filter({ hasText: "Passcode" }).waitFor();
+  await page.keyboard.press("Escape");
+  await change("release");
+  await ready();
+  assert.deepEqual(await requests(), [], "opening and closing a modal revokes the outstanding open");
+
+  await page.goto(new URL("?enabled", base).href);
+  await change("hold", { method: "history", chatId: "first" });
+  await open("first");
+  await held();
+  await page.keyboard.press("Control+l");
+  await page.getByRole("heading", { name: "Contact Hub is locked" }).waitFor();
+  await change("release");
+  await page.getByLabel("Passcode").fill("test");
+  await button("Unlock").click();
+  await shell();
+  assert.deepEqual(await requests(), [], "unlocked shell never adopts an old hidden open");
+
+  await change("hold", { method: "markConversationRead", chatId: "first" });
+  await open("first");
+  await held();
+  await open("second");
+  await ready();
+  await change("release", true);
+  await open("first");
+  await ready();
+  assert.deepEqual((await requests()).map(call => call.params.thread), [scope("first"), scope("second")]);
+  assert.deepEqual(errors, []);
+  console.log("Explicit conversation-open read browser paths passed (EN/RU, desktop and 375px)");
+} finally {
+  await browser?.close();
+  await server.close();
+}

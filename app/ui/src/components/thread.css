@@ -41,7 +41,7 @@
 .thread-heading > span, .thread-empty, .thread-secondary { color: var(--muted); }
 .thread-heading > span { font-size: .8rem; overflow-wrap: anywhere; }
 
-.thread-action, .thread-status button, .thread-latest, .thread-page-button {
+.thread-action, .thread-status button, .thread-latest, .thread-attention, .thread-page-button {
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
@@ -148,7 +148,10 @@
 .reaction-confirmation { border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
 .thread-empty { display: grid; place-items: center; text-align: center; padding: 24px 12px; }
 .thread-pane.thread-empty { display: grid; }
-.thread-latest { position: absolute; right: 14px; bottom: 12px; box-shadow: 0 2px 8px var(--shadow); }
+.thread-corner { position: absolute; inset-inline-end: 14px; bottom: 12px; display: flex; align-items: flex-end; gap: 6px; }
+.thread-latest, .thread-attention { box-shadow: 0 2px 8px var(--shadow); }
+.thread-attention { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 44px; min-width: 44px; color: var(--accent-text); padding-inline: 8px; }
+.thread-attention span { padding: 1px 5px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-size: .75rem; font-variant-numeric: tabular-nums; }
 .thread-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; font-size: .82rem; background: var(--surface); }
 
 .thread-message-body pre { margin: .25em 0; white-space: pre-wrap; }

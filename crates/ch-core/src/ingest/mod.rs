@@ -298,6 +298,8 @@ impl Applied {
 /// Applies events and core-initiated effects to one database.
 pub struct Ingest {
     pub(crate) send_fence: crate::clear_history::SendFence,
+    #[cfg(target_os = "linux")]
+    attention_watches: std::sync::Mutex<Vec<std::sync::Weak<crate::runtime::unread_attention::AttentionCountWatch>>>,
     db: Db,
     opts: IngestOptions,
 }
@@ -311,7 +313,30 @@ impl std::fmt::Debug for Ingest {
 impl Ingest {
     /// Wrap an open database.
     pub fn new(db: Db, opts: IngestOptions) -> Self {
-        Self { db, opts, send_fence: crate::clear_history::SendFence::default() }
+        Self { db, opts, send_fence: crate::clear_history::SendFence::default(),
+            #[cfg(target_os = "linux")] attention_watches: std::sync::Mutex::default() }
+
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn watch_attention_counts(
+        &self, watch: &std::sync::Arc<crate::runtime::unread_attention::AttentionCountWatch>,
+    ) -> bool {
+        let mut watches = self.attention_watches.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        watches.retain(|watch| watch.strong_count() > 0);
+        if watches.len() >= 64 { return false; }
+        watches.push(std::sync::Arc::downgrade(watch));
+        true
+    }
+
+    #[cfg(target_os = "linux")]
+    fn observe_attention_counts(&self, account: &str, chat: &str, topic: Option<&str>, mentions: bool, reactions: bool) {
+        if !mentions && !reactions { return; }
+        let mut watches = self.attention_watches.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        watches.retain(|watch| watch.upgrade().is_some_and(|watch| {
+            watch.observe(account, chat, topic, mentions, reactions);
+            true
+        }));
     }
 
     /// The database (for the services that read it).
@@ -662,6 +687,8 @@ impl Ingest {
     ) -> Result<i64> {
         let mut c = c.clone();
         self.filter_path(account_id, &mut c.avatar_path, out);
+        #[cfg(target_os = "linux")]
+        self.observe_attention_counts(account_id, &c.id, None, c.unread_mentions.is_some(), c.unread_reactions.is_some());
         let existing = ch_db::get_conversation(conn, account_id, &c.id)?;
         let (id, created, changed) = match existing {
             Some(row) => {
@@ -1172,6 +1199,8 @@ impl Ingest {
         let (conv_id, _) = self.conversation_or_stub(conn, account_id, chat_id, now)?;
         let (mut created, mut updated) = (Vec::new(), Vec::new());
         for t in topics {
+            #[cfg(target_os = "linux")]
+            self.observe_attention_counts(account_id, chat_id, Some(&t.id), t.unread_mentions.is_some(), t.unread_reactions.is_some());
             let existing = ch_db::get_topic(conn, conv_id, &t.id)?;
             let topic_rowid = match existing {
                 Some(row) => {
