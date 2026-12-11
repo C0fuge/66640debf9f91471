@@ -85,7 +85,7 @@ impl TextAdmissionTarget {
                     || message.id != selected.id || message.created_at != selected.created_at
                     || message.sent_at != selected.sent_at || message.sender_id != selected.sender_id
                     || message.direction != selected.direction || message.topic_id != params.topic_id
-                    || message.deleted_at.is_some() || message.is_scheduled
+                    || message.deleted_at.is_some() || message.is_scheduled || message.action.is_some()
                     || matches!(message.delivery.as_deref(), Some("sending" | "failed"))
                 { return Err(OutboxError::AdmissionConflict); }
             }

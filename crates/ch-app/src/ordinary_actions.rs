@@ -50,9 +50,9 @@ fn valid(thread:&Thread,intent:&Intent)->bool {
         && ids.iter().all(|id|is_valid_id(id) && !id.starts_with("local:")) && ids.iter().collect::<BTreeSet<_>>().len()==ids.len()
 }
 fn eligible(row:&MessageRow,intent:&Intent)->Result<()> {
-    if matches!(row.delivery.as_deref(),Some("sending"|"failed")) {return Err(Failure::Conflict);}
+    if row.action.is_some() || matches!(row.delivery.as_deref(),Some("sending"|"failed")) {return Err(Failure::Conflict);}
     match intent {
-        Intent::Edit {..} if row.direction!="out" || row.text.is_none() || row.media.is_some() || row.action.is_some()
+        Intent::Edit {..} if row.direction!="out" || row.text.is_none() || row.media.is_some()
             || row.poll.is_some() || row.location.is_some() || row.contact_card.is_some() || row.dice.is_some()
             || row.deleted_at.is_some() || row.is_scheduled=>Err(Failure::Conflict),
         Intent::Pin {..} if row.deleted_at.is_some()=>Err(Failure::Conflict),

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { LocaleProvider, renderAppNotice, translate, type Locale } from "../src/i18n";
+import { formatCommentCount, LocaleProvider, renderAppNotice, translate, type Locale } from "../src/i18n";
 import { featureMessages } from "../src/i18n/features";
 import { shellMessages } from "../src/i18n/shell";
 import type { Attachment, CoreClient, MediaJob, Message, OutboxItem, PollSnapshot, ThreadKey } from "../src/core";
@@ -49,6 +49,15 @@ test("feature catalogs retain interpolation slots, and translated controls leave
   assert.doesNotMatch(html, /551[\s\u00a0]616|<literal>/);
   assert.equal(translate("ru", "Chat preferences for {title}", { title: "Close poll {field}" }),
     "Настройки чата «Close poll {field}»");
+});
+
+test("comment counts use the number and plural forms of the active locale", () => {
+  assert.equal(formatCommentCount("en", 1), "1 comment");
+  assert.equal(formatCommentCount("en", 1234), "1,234 comments");
+  for (const [count, noun] of [[1, "комментарий"], [2, "комментария"], [5, "комментариев"],
+    [11, "комментариев"], [21, "комментарий"], [22, "комментария"]] as const) {
+    assert.equal(formatCommentCount("ru", count), `${count} ${noun}`);
+  }
 });
 
 test("attachment and rich-text disclosure labels translate without revealing or translating private content", () => {

@@ -92,15 +92,14 @@ impl App {
 }
 
 pub(crate) fn project_cached_history(db:&Db,page:ch_core::history::Page)->Result<Value> {
-    let source = if let (Some(owner), Some(generation)) = (page.owner_observation(), page.history_generation())
-        && owner.owner().plugin_id == "telegram"
-    {
+    let telegram = page.owner_observation().is_some_and(|owner| owner.owner().plugin_id == "telegram");
+    let source = if let (Some(owner), Some(generation)) = (page.owner_observation(), page.history_generation()) {
         ch_db::get_conversation_by_id(db.conn(), generation.conversation_id)?
-            .filter(|chat| chat.account_id == owner.owner().account_id && chat.kind == "channel" && !chat.is_gone)
+            .filter(|chat| chat.account_id == owner.owner().account_id && !chat.is_gone)
     } else { None };
     let mut cached = BTreeMap::new();
     for message in page.messages() {
-        let comments = source.as_ref().and_then(|chat| {
+        let comments = source.as_ref().filter(|chat| telegram && chat.kind == "channel").and_then(|chat| {
             let discussion = message.replies_chat_id.as_deref()?;
             (message.conversation_id == chat.id && discussion != chat.chat_id && !message.is_deleted()
                 && !message.is_scheduled && message.topic_id.is_none() && message.action.is_none()
@@ -113,7 +112,10 @@ pub(crate) fn project_cached_history(db:&Db,page:ch_core::history::Page)->Result
                 .flatten()
                 .filter(|count| (0..=((1i64 << 53)-1)).contains(count))
         });
-        cached.insert(message.id.to_string(), (cached_snapshot(db,message)?, comments));
+        let pin = if let Some(chat) = source.as_ref().filter(|_| message.action.is_some()) {
+            crate::service_timeline::pin_target(db.conn(), chat, message, telegram && cfg!(target_os = "linux"))?
+        } else { None };
+        cached.insert(message.id.to_string(), (cached_snapshot(db,message)?, comments, pin));
     }
     let mut value=crate::projection::history(page);
     if let Some(items)=value["items"].as_array_mut(){for item in items{if let Some(message)=item.get_mut("message"){
@@ -121,6 +123,7 @@ pub(crate) fn project_cached_history(db:&Db,page:ch_core::history::Page)->Result
         let observation = cached.get(key);
         message["reactions"] = observation.map(|entry| entry.0.clone()).unwrap_or(Value::Null);
         if let Some(count) = observation.and_then(|entry| entry.1) { message["commentCount"] = json!(count); }
+        if let Some(pin) = observation.and_then(|entry| entry.2.as_ref()) { message["serviceAction"]["pinTargetMessageId"] = json!(pin); }
     }}}
     Ok(value)
 }
@@ -411,7 +414,7 @@ fn handshake_limit(caps:&Capabilities)->Result<u64>{match caps.get("reactions.se
     Some(Flag::Bool(true))=>Ok(1),Some(Flag::Params(p))=>match p.get("max"){None=>Ok(1),Some(v)=>v.as_u64().filter(|m|*m>=1).ok_or(Failure::Unsupported)},_=>Err(Failure::Unsupported),
 }}
 fn cached_snapshot(db:&Db,row:&MessageRow)->Result<Value>{
-    if row.deleted_at.is_some()||row.message_id.starts_with("local:")||matches!(row.delivery.as_deref(),Some("sending"|"failed")){return Ok(Value::Null);}
+    if row.action.is_some()||row.deleted_at.is_some()||row.message_id.starts_with("local:")||matches!(row.delivery.as_deref(),Some("sending"|"failed")){return Ok(Value::Null);}
     let mut items=Vec::new();for reaction in ch_db::list_reactions(db.conn(),row.id)?{let key=match Key::from_protocol(&reaction.key_json){Ok(key)=>key,Err(_)=>return Ok(Value::Null)};if let Some(key)=key{items.push(json!({"key":key,"count":if reaction.count>=0{Some(reaction.count.to_string())}else{None},"mine":null}));if items.len()==8{break;}}}
     Ok(if items.is_empty(){Value::Null}else{json!({"items":items})})
 }

@@ -127,7 +127,18 @@ async fn old_bot_and_reply_proofs_never_adopt_new_run_capability_self_or_lookup_
             "caps"=>{let previous=lock(&app.pinned.bot_reads).entries.get(bot.as_str().unwrap()).unwrap().original().caps.clone();app.core.host().restart_plugin("bot_fixture").await.unwrap();wait_for(||app.core.host().plugin_state("bot_fixture").and_then(|state|state.capabilities().cloned()).is_some_and(|caps|!Arc::ptr_eq(&previous,&caps))).await;},
             "self"=>{control(&app,"fixture-new-self").await;wait_for(||app.core.host().account("bot_fixture","owner").and_then(|info|info.me).is_some_and(|me|me.id=="different-self")).await;},
             "scope"=>lock(&app.pinned.user_controls).invalidate_account("owner"),
-            _=>{let mut registry=lock(&app.pinned.bot_reads);for entry in registry.entries.values_mut() {match entry {Entry::Bot(proof)=>proof.expires=Instant::now()-Duration::from_secs(1),Entry::Replies(proof)=>proof.expires=Instant::now()-Duration::from_secs(1)}}},
+            _=>{
+                let mut registry=lock(&app.pinned.bot_reads);
+                let expired=Instant::now()-Duration::from_secs(1);
+                for entry in registry.entries.values_mut() {
+                    match entry {
+                        Entry::Bot(proof)=>proof.expires=expired,
+                        Entry::Replies(proof)=>proof.expires=expired,
+                        #[cfg(target_os = "linux")]
+                        Entry::Comment(proof)=>proof.expires=expired,
+                    }
+                }
+            },
         }
         assert_eq!(lookup_commands(&app,&bot).await["ok"],false,"{change}");assert_eq!(replies(&app,&thread,&selection,cursor).await["ok"],false,"{change}");assert_eq!(calls(&app,"bots.commands"),0);assert_eq!(calls(&app,"replies.list"),1);app.shutdown().await;
     }

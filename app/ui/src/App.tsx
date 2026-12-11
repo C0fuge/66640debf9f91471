@@ -360,6 +360,8 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
           automaticRead={automaticVisible ? checkAutomaticRead : null}
           unreadAttention={!error && showThread && inventory?.composerAccess?.unreadAttention === true
             && !panel && !topicsOpen && !globalSearchOpen}
+          servicePins={!error && showThread && !panel && !topicsOpen && !globalSearchOpen && !preferencesState.open
+            ? inventory?.composerAccess?.servicePin === true ? "original" : "cached" : null}
           focusedPage={globalFocus && chat && threadId(globalFocus.topic?.thread ?? globalFocus.parent.thread) === threadId(chat.thread)
             ? globalFocus.page : null} />
         <Composer client={client} chat={chat} account={account} plugin={platform}

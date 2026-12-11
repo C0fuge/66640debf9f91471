@@ -156,28 +156,83 @@ _SERVICE_KINDS = {
     tl.MessageActionPinMessage: "pinned", tl.MessageActionChatEditTitle: "title_changed",
     tl.MessageActionChatEditPhoto: "photo_changed", tl.MessageActionChatDeletePhoto: "photo_removed",
     tl.MessageActionChatCreate: "created", tl.MessageActionChannelCreate: "created",
-    tl.MessageActionPhoneCall: "call", tl.MessageActionSetMessagesTTL: "ttl_changed",
+    tl.MessageActionPhoneCall: "call", tl.MessageActionConferenceCall: "call",
+    tl.MessageActionSetMessagesTTL: "ttl_changed",
     tl.MessageActionTopicCreate: "topic_created", tl.MessageActionTopicEdit: "topic_edited",
     tl.MessageActionHistoryClear: "history_cleared", tl.MessageActionContactSignUp: "contact_joined",
     tl.MessageActionScreenshotTaken: "screenshot",
 }
 
 
+def _service_users(values):
+    if (type(values) is list and 0 < len(values) <= 128
+            and all(type(value) is int and 0 < value < 2**63 for value in values)):
+        return list(dict.fromkeys(map(str, values)))
+    return None
+
+
+def _service_message_id(raw, reply_id):
+    reply = raw.reply_to
+    if (type(reply) is tl.MessageReplyHeader and type(reply_id) is int and 0 < reply_id < 2**31
+            and not reply.reply_to_scheduled and not reply.reply_to_ephemeral
+            and getattr(raw, "saved_peer_id", None) is None
+            and (reply.reply_to_peer_id is None or reply.reply_to_peer_id == raw.peer_id)):
+        return str(reply_id)
+    return None
+
+
+def _service_text(value, limit):
+    try:
+        if type(value) is str and 0 < len(value) <= limit and len(value.encode()) <= limit:
+            return value
+    except UnicodeError:
+        pass
+    return None
+
+
 def service_action(raw, sender, reply_id):
     action = getattr(raw, "action", None)
-    if action is None or isinstance(action, tl.MessageActionEmpty):
+    if action is None or type(action) is tl.MessageActionEmpty:
         return None
-    kind = _SERVICE_KINDS.get(type(action), "other")
-    targets = getattr(action, "users", None)
-    if isinstance(action, tl.MessageActionChatDeleteUser):
-        targets = [action.user_id]
-    return dto.ServiceAction(kind=kind, actor_id=sender, title=getattr(action, "title", None),
-                             target_ids=[str(value) for value in targets] if targets is not None else None,
-                             message_id=sid(reply_id) if kind == "pinned" else None,
-                             seconds=getattr(action, "period", None) if kind == "ttl_changed" else getattr(action, "duration", None),
-                             video=getattr(action, "video", None),
-                             missed=isinstance(action.reason, tl.PhoneCallDiscardReasonMissed) if kind == "call" else None,
-                             text=getattr(action, "message", None) or (type(action).__name__ if kind == "other" else None))
+    action_type = type(action)
+    kind = _SERVICE_KINDS.get(action_type, "other")
+    targets = None
+    if action_type in {tl.MessageActionChatAddUser, tl.MessageActionChatCreate}:
+        targets = _service_users(action.users)
+    elif action_type is tl.MessageActionChatDeleteUser:
+        targets = _service_users([action.user_id])
+    elif action_type in {tl.MessageActionChatJoinedByLink, tl.MessageActionChatJoinedByRequest}:
+        actor = raw.from_id
+        if type(actor) is tl.PeerUser:
+            targets = _service_users([actor.user_id])
+    elif action_type is tl.MessageActionConferenceCall:
+        people = action.other_participants
+        if type(people) is list and 0 < len(people) <= 128 and all(type(person) is tl.PeerUser for person in people):
+            participants = _service_users([person.user_id for person in people])
+            if participants:
+                targets = [person for person in participants if person != sender] or None
+    missed = None
+    if action_type is tl.MessageActionPhoneCall:
+        reason = type(action.reason)
+        if reason in {tl.PhoneCallDiscardReasonMissed, tl.PhoneCallDiscardReasonBusy}:
+            missed = True
+        elif reason in {tl.PhoneCallDiscardReasonHangup, tl.PhoneCallDiscardReasonDisconnect,
+                        tl.PhoneCallDiscardReasonMigrateConferenceCall}:
+            missed = False
+    elif action_type is tl.MessageActionConferenceCall and type(action.missed) is bool:
+        missed = action.missed
+    duration, video = None, None
+    if kind == "call":
+        duration = action.duration
+        video = action.video if type(action.video) is bool else None
+    elif kind == "ttl_changed":
+        duration = action.period
+    seconds = duration if type(duration) is int and 0 <= duration < 2**31 else None
+    title = _service_text(getattr(action, "title", None), 512) if kind != "other" else None
+    text = _service_text(action.message, 4096) if action_type is tl.MessageActionCustomAction else None
+    return dto.ServiceAction(kind=kind, actor_id=sender, target_ids=targets, title=title,
+                             message_id=_service_message_id(raw, reply_id) if kind == "pinned" else None,
+                             seconds=seconds, video=video, missed=missed, text=text)
 
 
 def inline_buttons(raw):

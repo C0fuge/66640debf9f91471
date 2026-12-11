@@ -892,13 +892,7 @@ impl Ingest {
                 (false, changed, content_changed.then_some(snapshot))
             }
             None => {
-                let mut row = merge::new_message(conv_id, &m, now);
-                merge::merge_message(&mut row, &m);
-                row.id = ch_db::insert_message(conn, &row)?;
-                if let Some(r) = &m.reactions {
-                    ch_db::set_reactions(conn, row.id, r)?;
-                }
-                self.record_media_files(conn, account_id, &row, now)?;
+                let row = self.insert_fresh_message(conn, account_id, conv_id, &m, now)?;
                 self.bump_preview(conn, conv_id, &row)?;
                 (true, false, None)
             }
@@ -911,6 +905,19 @@ impl Ingest {
             return Ok((result.0, !result.0, result.2));
         }
         Ok(result)
+    }
+
+    fn insert_fresh_message(
+        &self, conn: &Connection, account_id: &str, conversation_id: i64, message: &Message, now: Millis,
+    ) -> Result<MessageRow> {
+        let mut row = merge::new_message(conversation_id, message, now);
+        merge::merge_message(&mut row, message);
+        row.id = ch_db::insert_message(conn, &row)?;
+        if let Some(reactions) = &message.reactions {
+            ch_db::set_reactions(conn, row.id, reactions)?;
+        }
+        self.record_media_files(conn, account_id, &row, now)?;
+        Ok(row)
     }
 
     #[allow(clippy::too_many_arguments)]

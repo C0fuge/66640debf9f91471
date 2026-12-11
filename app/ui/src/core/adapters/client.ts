@@ -3,6 +3,7 @@ import { chatNotificationMethods, validChatNotificationParams, validChatNotifica
 import { fileImportMethods, validFileImportParams, validFileImportReply, validRecordingEnqueue, validRecordingOutcome, type FileImportMethod } from "../fileImport";
 import { validChatActivityChange } from "../chatActivity";
 import { validChatPreviewFields } from "../chatPreview";
+import { servicePinTarget, validServiceAction } from "../serviceActions";
 import { validChannelCommentRequest, validChannelCommentReceipt } from "../channelComments";
 import { validConversationRead, validReadScopeToken } from "../conversationRead";
 import { validUnreadAttentionList, validUnreadAttentionParams } from "../unreadAttention";
@@ -130,7 +131,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   const accountEpoch=new Map<string,number>();
   const projectionEpoch=new Map<string,number>(),tokens=new Map<string,string>(),forbidden=new Map<string,string>(),cleared=new Set<string>();
   const projectionKey=(thread:{accountId:string;chatId:string})=>JSON.stringify([thread.accountId,thread.chatId]);
-  const projectionMethods=new Set<keyof CoreOperations>(["history","sampleHistoryBefore","openCachedMessage","openUnreadAttention","search","listPinnedMessages","searchMedia","openCachedMedia"]);
+  const projectionMethods=new Set<keyof CoreOperations>(["history","sampleHistoryBefore","openCachedMessage","openUnreadAttention","openServicePin","search","listPinnedMessages","searchMedia","openCachedMedia"]);
   // Observe each transport event once before fanout. Some listeners start cached
   // replacement reads synchronously; another subscriber must not fence those
   // fresh reads a second time for the very same reset/clear notification.
@@ -251,6 +252,15 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
       }
       if (name === "markConversationRead") {
         if (!validConversationRead(params)) throw failure("invalid_request");
+        params = structuredClone(params);
+      }
+      if (name === "openServicePin") {
+        const input: unknown = params;
+        if (!closed(input, ["thread", "selection", "historyGeneration", "targetMessageId", "limit"])
+          || !validConversationRead({ thread: input.thread, selection: input.selection })
+          || !validHistoryGeneration(input.historyGeneration) || !servicePinTarget(input.targetMessageId)
+          || typeof input.limit !== "number"
+          || !Number.isInteger(input.limit) || input.limit < 1 || input.limit > 100) throw failure("invalid_request");
         params = structuredClone(params);
       }
       if (name === "listUnreadAttention" || name === "openUnreadAttention" || name === "markUnreadAttentionRead") {
@@ -705,6 +715,15 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         || value.target !== (params as Parameters<CoreOperations["openUnreadAttention"]>[0]).messageId)) {
         throw failure("unavailable");
       }
+      if (name === "openServicePin") {
+        const input = params as Parameters<CoreOperations["openServicePin"]>[0];
+        if (!closed(reply, ["ok", "value"]) || !isObject(value) || value.target !== input.targetMessageId) throw failure("unavailable");
+        if (value.historyGeneration !== input.historyGeneration) throw failure("conflict");
+      }
+      if ((name === "history" || name === "openCachedMessage" || name === "openUnreadAttention" || name === "openServicePin")
+        && isObject(value) && Array.isArray(value.items) && value.items.some(item =>
+          isObject(item) && item.kind === "message" && isObject(item.message)
+          && Object.hasOwn(item.message, "serviceAction") && !validServiceAction(item.message.serviceAction))) throw failure("unavailable");
       if (name === "listChats" && (!Array.isArray(value) || !value.every(row => isObject(row) && validChatPreviewFields(row)))) throw failure("unavailable");
       if (name === "reviewMessageForward" && !validForwardReview(value, params as ForwardSource)) throw failure("unavailable");
       if (name === "forwardMessageToChats") {
@@ -846,6 +865,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     history: method("history"),
     sampleHistoryBefore: method("sampleHistoryBefore"),
     openCachedMessage: method("openCachedMessage"),
+    openServicePin: method("openServicePin"),
     markConversationRead: method("markConversationRead"),
     listUnreadAttention: method("listUnreadAttention"),
     openUnreadAttention: method("openUnreadAttention"),

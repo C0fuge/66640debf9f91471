@@ -2,6 +2,10 @@
 
 use std::{collections::BTreeMap, path::Path};
 
+use ch_protocol::{
+    common::is_valid_id,
+    dto::{ServiceAction, ServiceActionKind},
+};
 use rusqlite::{Connection, params_from_iter, types::Value};
 
 use crate::{
@@ -61,6 +65,7 @@ pub fn create(source: &Path, output: &Path) -> Result<ImportReport, BackupError>
             report.skipped.insert(mapping.table, total - imported);
         }
         metadata::import(&read, &write, &mut report)?;
+        import_message_actions(&read, &write)?;
         write.commit()?;
         read.commit()?;
         Ok(report)
@@ -179,6 +184,101 @@ fn copy_rows(
         count += 1;
     }
     Ok(count)
+}
+
+const MAX_ACTION_BYTES: i64 = 64 * 1024;
+
+#[derive(serde::Deserialize)]
+struct LegacyAction {
+    kind: String,
+    actor: Option<String>,
+    targets: Option<Vec<String>>,
+    extra: Option<LegacyActionExtra>,
+}
+
+#[derive(Default, serde::Deserialize)]
+struct LegacyActionExtra {
+    title: Option<String>,
+    topic_title: Option<String>,
+    msg_id: Option<String>,
+    duration: Option<u64>,
+    seconds: Option<u64>,
+    video: Option<bool>,
+    missed: Option<bool>,
+}
+
+fn legacy_action(raw: &str) -> Option<ServiceAction> {
+    let LegacyAction {
+        kind,
+        actor,
+        targets,
+        extra,
+    } = serde_json::from_str(raw).ok()?;
+    if !is_valid_id(&kind) || kind.chars().any(char::is_control) || kind.trim().is_empty() {
+        return None;
+    }
+    use ServiceActionKind as Kind;
+    let kind = match Kind::from(kind) {
+        Kind::Unknown(_) => Kind::Other,
+        known => known,
+    };
+    let extra = extra.unwrap_or_default();
+    let title = match kind {
+        Kind::TopicCreated | Kind::TopicEdited => extra.topic_title,
+        Kind::Other => None,
+        _ => extra.title,
+    };
+    let seconds = match kind {
+        Kind::TtlChanged => extra.seconds,
+        Kind::Call => extra.duration,
+        _ => None,
+    };
+    let message_id = if kind == Kind::Pinned {
+        extra
+            .msg_id
+            .filter(|id| is_valid_id(id) && !id.starts_with("local:"))
+    } else {
+        None
+    };
+    let (video, missed) = if kind == Kind::Call {
+        (extra.video, extra.missed)
+    } else {
+        (None, None)
+    };
+    Some(ServiceAction {
+        kind,
+        actor_id: actor.filter(|id| is_valid_id(id)),
+        target_ids: targets.filter(|ids| ids.len() <= 256 && ids.iter().all(|id| is_valid_id(id))),
+        title: title
+            .filter(|title| !title.is_empty() && title.len() <= 4096 && !title.contains('\0')),
+        message_id,
+        seconds: seconds.filter(|seconds| u32::try_from(*seconds).is_ok()),
+        video,
+        missed,
+        text: None,
+    })
+}
+
+fn import_message_actions(read: &Connection, write: &Connection) -> Result<(), BackupError> {
+    if !has_columns(read, "message", &["action_json"])? {
+        return Ok(());
+    }
+    let mut query = read.prepare(
+        "SELECT id, action_json FROM main.message
+         WHERE typeof(action_json)='text' AND length(CAST(action_json AS BLOB)) BETWEEN 1 AND ?1",
+    )?;
+    // Archive message IDs already passed all platform, chat and message filters.
+    let mut update = write.prepare("UPDATE message SET action_json=?2 WHERE id=?1")?;
+    let mut rows = query.query([MAX_ACTION_BYTES])?;
+    while let Some(row) = rows.next()? {
+        let raw = row.get_ref(1)?;
+        if let Some(action) = raw.as_str().ok().and_then(legacy_action) {
+            let id: i64 = row.get(0)?;
+            let encoded = serde_json::to_string(&action).map_err(crate::Error::from)?;
+            update.execute(rusqlite::params![id, encoded])?;
+        }
+    }
+    Ok(())
 }
 
 struct Mapping {

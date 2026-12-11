@@ -804,3 +804,100 @@ async fn scheduled_response_decoded_before_pending_birth_cannot_steal_original_w
     let _ = writer.await;
     core.shutdown().await;
 }
+
+#[tokio::test]
+async fn service_pin_settlement_releases_read_bookkeeping_but_retains_actual_flush_owner() {
+    use crate::{clear_history::SendFence, runtime::forward_publication::ForwardPublication};
+    use serde_json::json;
+    use std::{future::Future, pin::Pin, task::{Context, Poll}};
+
+    struct HeldFlush {
+        entered: Option<oneshot::Sender<()>>,
+        resume: Option<oneshot::Receiver<()>>,
+    }
+    impl tokio::io::AsyncWrite for HeldFlush {
+        fn poll_write(self: Pin<&mut Self>, _: &mut Context<'_>, bytes: &[u8]) -> Poll<std::io::Result<usize>> {
+            Poll::Ready(Ok(bytes.len()))
+        }
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            if let Some(entered) = self.entered.take() { let _ = entered.send(()); }
+            if self.resume.as_mut().is_some_and(|resume| Pin::new(resume).poll(cx).is_pending()) {
+                return Poll::Pending;
+            }
+            self.resume = None;
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    let (_temp, core) = fixture().await;
+    let registry = core.host().test_registry();
+    for mode in ["not-found", "wrong-target", "deadline", "positive"] {
+        let (conn, queued) = connection(&registry);
+        let fence = SendFence::default();
+        let id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+        let method = "messages.get";
+        let timeout = Duration::from_secs(8);
+        let deadline = Instant::now() + timeout;
+        let at = ch_protocol::Timestamp::from_unix_millis(20_000).unwrap();
+        let params = json!({"account_id":"owner","chat_id":"-42","message_id":"10"});
+        let record = ordinary_send::Record::new(conn.clone(), id, method, &params, deadline, None,
+            ordinary_send::Owners {
+                lease: Arc::new(fence.send("owner", "-42").unwrap()),
+                sign_out_work: Some(registry.sign_out_lanes.admit("fixture", "owner").unwrap()),
+                album: None, receipt: None,
+                forward: Some(ForwardPublication::service_pin_for_host_test(&core,"-42","10",at)),
+                scheduled: None, attention: None,
+            });
+        let (send, mut received) = oneshot::channel();
+        conn.ordinary_sends().insert(id,record.clone());
+        conn.pending().insert(id,Pending {owner:PendingOwner::default(),kind:PendingKind::OrdinarySend(record.clone()),
+            method,deadline,timeout,reply:send,_done:None});
+        assert!(record.queue(encode(&Request::new(id,method,&params)).unwrap()));
+        drop(record);
+
+        let (entered, at_flush) = oneshot::channel();
+        let (release, resume) = oneshot::channel();
+        let writer = tokio::spawn(writer_loop(HeldFlush {entered:Some(entered), resume:Some(resume)}, queued));
+        tokio::time::timeout(timeout, at_flush).await.unwrap().unwrap();
+        let answer = |message_id: &str| json!({"message":{"id":message_id,"chat_id":"-42","direction":"in","sent_at":at}});
+        let raw = match mode {
+            "not-found" => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32004,"message":"Synthetic not found","data":{"code":"NOT_FOUND"}}}).to_string(),
+            "wrong-target" => json!({"jsonrpc":"2.0","id":id,"result":answer("99")}).to_string(),
+            "deadline" => format!(r#"{{"jsonrpc":"2.0","id":{id},"\u0069d":{id},"result":{{}}}}"#),
+            _ => json!({"jsonrpc":"2.0","id":id,"result":answer("10")}).to_string(),
+        } + "\n";
+        let (events, _) = mpsc::channel(1);
+        let secrets: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::new());
+        reader_loop(conn.clone(),raw.as_bytes(),registry.clone(),secrets.clone(),events.clone()).await.unwrap();
+        if mode == "deadline" {
+            assert!(matches!(received.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+            assert!(conn.ordinary_sends().contains_key(&id));
+            conn.pending().get_mut(&id).unwrap().deadline = Instant::now() - Duration::from_secs(1);
+            assert!(supervisor(&core,registry.clone()).sweep(&conn).is_none());
+        }
+        let response = tokio::time::timeout(timeout,received).await.unwrap().unwrap();
+        match mode {
+            "not-found" => assert_eq!(response.unwrap_err().code(),ErrorCode::NotFound),
+            "wrong-target" => assert_eq!(response.unwrap_err().code(),ErrorCode::Internal),
+            "deadline" => assert_eq!(response.unwrap_err().code(),ErrorCode::Timeout),
+            _ => assert_eq!(response.unwrap(),answer("10")),
+        }
+        assert!(!conn.pending().contains_key(&id));
+        assert!(!conn.ordinary_sends().contains_key(&id));
+        assert!(fence.acquire("owner","-42",true).is_err());
+        assert!(registry.sign_out_lanes.try_retire("fixture","owner").is_err());
+        let late = format!("{}\n",json!({"jsonrpc":"2.0","id":id,"result":answer("10")}));
+        reader_loop(conn.clone(),late.as_bytes(),registry.clone(),secrets,events).await.unwrap();
+        assert!(!conn.ordinary_sends().contains_key(&id));
+
+        assert!(conn.writer.try_send(Out::Close).is_ok());
+        release.send(()).unwrap();
+        assert!(tokio::time::timeout(timeout,writer).await.unwrap().unwrap().is_none());
+        assert!(fence.acquire("owner","-42",true).is_ok());
+        assert!(registry.sign_out_lanes.try_retire("fixture","owner").is_ok());
+    }
+    core.shutdown().await;
+}

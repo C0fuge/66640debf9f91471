@@ -66,6 +66,83 @@ fn row(conn: &Connection, chat: i64) -> Value {
 }
 
 #[test]
+fn service_previews_project_only_unique_scoped_metadata_and_scrub_raw_fallback() {
+    let db = cache();
+    let conn = db.conn();
+    let alice = ch_db::insert_conversation(
+        conn,
+        &ConversationRow {
+            account_id: "a".into(),
+            chat_id: "same-call".into(),
+            kind: "dm".into(),
+            last_message_at: Some(20),
+            last_message_kind: Some("service".into()),
+            last_message_preview: Some("wire body".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let other = ch_db::insert_conversation(
+        conn,
+        &ConversationRow {
+            account_id: "b".into(),
+            chat_id: "same-call".into(),
+            kind: "dm".into(),
+            last_message_at: Some(20),
+            last_message_kind: Some("action:call".into()),
+            last_message_preview: Some("unproved actor".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let call: ServiceAction =
+        serde_json::from_value(json!({"kind":"call","actor_id":"82","video":true,
+        "missed":true,"seconds":19,"title":"does not belong to call","text":"raw-native-class"}))
+        .unwrap();
+    let original = MessageRow {
+        conversation_id: alice,
+        message_id: "20".into(),
+        direction: "in".into(),
+        sent_at: 20,
+        sender_id: Some("82".into()),
+        sender_name: Some("  Alice\n Example ".into()),
+        text: Some("wire body".into()),
+        action: Some(call),
+        ..Default::default()
+    };
+    ch_db::insert_message(conn, &original).unwrap();
+    ch_db::insert_message(
+        conn,
+        &MessageRow {
+            conversation_id: other,
+            sender_name: Some("Other owner".into()),
+            ..original.clone()
+        },
+    )
+    .unwrap();
+    let loaded = row(conn, alice);
+    assert_eq!(
+        loaded["lastMessageServiceAction"],
+        json!({"kind":"call","actorName":"Alice Example",
+        "durationSeconds":19,"video":true,"missed":true})
+    );
+    assert_eq!(loaded["lastMessageKind"], "action:call");
+    assert!(loaded["lastMessagePreview"].is_null());
+    assert!(row(conn, other).get("lastMessageServiceAction").is_none());
+    assert!(row(conn, other)["lastMessagePreview"].is_null());
+    ch_db::insert_message(
+        conn,
+        &MessageRow {
+            message_id: "21".into(),
+            ..original
+        },
+    )
+    .unwrap();
+    assert!(row(conn, alice).get("lastMessageServiceAction").is_none());
+    assert!(row(conn, alice)["lastMessagePreview"].is_null());
+}
+
+#[test]
 fn shared_native_chat_id_and_author_do_not_cross_accounts_or_topics() {
     let db = cache();
     let conn = db.conn();

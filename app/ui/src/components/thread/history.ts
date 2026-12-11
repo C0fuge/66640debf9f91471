@@ -56,7 +56,7 @@ export function groupHistoryRows<T extends { item: HistoryItem; day: string | nu
     if (current && previous?.kind === "message" && row.item.kind === "message" && !row.day && !row.unread) {
       const before = previous.message;
       const after = row.item.message;
-      if (before.groupedId && before.groupedId === after.groupedId
+      if (!before.serviceAction && !after.serviceAction && before.groupedId && before.groupedId === after.groupedId
         && before.topicId === after.topicId && before.direction === after.direction
         && before.senderName === after.senderName && current.length < 10) {
         current.push(row);

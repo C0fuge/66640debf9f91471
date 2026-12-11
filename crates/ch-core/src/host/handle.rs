@@ -942,7 +942,7 @@ impl HostHandle {
             Some(OrdinaryPublication::QueuedSilentText) | None => (None, None, None, None),
         };
         #[cfg(target_os="linux")]
-        let ordinary = if receipt.is_some() || attention.is_some() || forward.as_ref().is_some_and(|frame| frame.is_comment()) {
+        let ordinary = if receipt.is_some() || attention.is_some() || forward.as_ref().is_some_and(|frame| frame.requires_raw_reply()) {
             Some(self.original_chat_work_lease(plugin_id, method, &params)?
                 .ok_or(HostError::ShuttingDown)?)
         } else {

@@ -14,6 +14,16 @@ export function LocaleProvider({locale,children}:{locale:Locale;children:ReactNo
 export function translate(locale:Locale,key:MessageKey,params:MessageParams={}){
   return messages[key][locale].replace(/\{([A-Za-z][A-Za-z0-9]*)\}/g,(literal:string,name:string)=>Object.hasOwn(params,name)?String(params[name]):literal);
 }
+const commentCountForms: Record<Locale, { one: string; few?: string; other: string }> = {
+  en: { one: "comment", other: "comments" },
+  ru: { one: "комментарий", few: "комментария", other: "комментариев" },
+};
+export function formatCommentCount(locale: Locale, count: number) {
+  const forms = commentCountForms[locale];
+  const plural = new Intl.PluralRules(locale).select(count);
+  const label = plural === "one" ? forms.one : plural === "few" && forms.few ? forms.few : forms.other;
+  return `${new Intl.NumberFormat(locale).format(count)} ${label}`;
+}
 // Only app-owned notice state belongs here. Never pass native/platform payloads,
 // names, messages, bios or connector-provided labels to this static catalog.
 export function renderAppNotice(locale:Locale,value:string){

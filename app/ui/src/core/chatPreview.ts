@@ -1,3 +1,5 @@
+import { validServiceAction } from "./serviceActions";
+
 function previewText(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 512
     && !/[\uD800-\uDFFF]|^[\p{White_Space}\uFEFF]|[\p{White_Space}\uFEFF]$/u.test(value)
@@ -5,7 +7,8 @@ function previewText(value: unknown): value is string {
 }
 
 export function validChatPreviewFields(row: Record<string, unknown>): boolean {
-  return (row.draftPreview === undefined || previewText(row.draftPreview))
+  return (!Object.hasOwn(row, "lastMessageServiceAction") || validServiceAction(row.lastMessageServiceAction, true))
+    && (row.draftPreview === undefined || previewText(row.draftPreview))
     && (row.lastMessageSender === undefined || row.kind === "group" && previewText(row.lastMessageSender))
     && (row.lastMessageFromSelf === undefined || row.kind === "group" && row.lastMessageFromSelf === true && row.lastMessageSender === undefined);
 }

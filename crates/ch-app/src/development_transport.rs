@@ -3,7 +3,7 @@
 use super::{valid_file_import_transport_frame, valid_account_sign_out_transport_frame, valid_folder_rules_transport_frame, valid_pinned_order_transport_frame, valid_chat_leave_transport_frame, valid_own_profile_transport_frame, Invalidation, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
 use super::{
     FileImportOrigin, valid_channel_comment_transport_frame, valid_forward_batch_transport_frame,
-    valid_scheduled_text_transport_frame, valid_unread_attention_transport_frame,
+    valid_scheduled_text_transport_frame, valid_service_pin_transport_frame, valid_unread_attention_transport_frame,
 };
 use futures_util::{SinkExt, StreamExt, stream::FuturesUnordered};
 use serde::Deserialize;
@@ -104,6 +104,9 @@ pub(crate) async fn dispatch_frames_admitted_with_import_origin<A: Clone, F: Fut
                         }
                         if !valid_channel_comment_transport_frame(&data) {
                             return Err(io::Error::other("Invalid channel comment request").into());
+                        }
+                        if !valid_service_pin_transport_frame(&data) {
+                            return Err(io::Error::other("Invalid service pin request").into());
                         }
                         let admission=admit(&data,None);
                         if !valid_account_sign_out_transport_frame(&data) {return Err(io::Error::other("Invalid account sign-out request").into());}

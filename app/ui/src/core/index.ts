@@ -56,7 +56,7 @@ export interface Inventory {
   plugins: PluginSummary[];
   accounts: AccountSummary[];
   mediaAccess: MediaAccess;
-  composerAccess: { chooseFile: boolean; batchForward?: true; silentText?: true; importFile?: true; voiceUpload?: true; videoNoteUpload?: true; scheduleText?: true; unreadAttention?: true };
+  composerAccess: { chooseFile: boolean; batchForward?: true; silentText?: true; importFile?: true; voiceUpload?: true; videoNoteUpload?: true; scheduleText?: true; unreadAttention?: true; servicePin?: true };
 }
 
 export interface MediaAccess { saveCopy: boolean }
@@ -139,6 +139,7 @@ export interface ChatSummary {
   lastMessageAt: Millis | null;
   lastMessagePreview: string | null;
   lastMessageKind: string | null;
+  lastMessageServiceAction?: import("./serviceActions").ServiceAction;
   draftPreview?: string;
   lastMessageSender?: string;
   lastMessageFromSelf?: true;
@@ -256,6 +257,7 @@ export interface Message {
   attachments?: AlbumAttachment[];
   attachmentCount?: number;
   commentCount?: number;
+  serviceAction?: import("./serviceActions").ServiceAction;
   poll?: PollSnapshot | null;
   reactions?: ReactionSnapshot | null;
   edited: boolean;
@@ -691,6 +693,7 @@ export interface CoreOperations {
   history(params: InThread & { window: HistoryWindow; limit: number }): Promise<HistoryPage>;
   sampleHistoryBefore(params: InThread & { beforeAt: string }): Promise<HistorySample>;
   openCachedMessage(params: InThread & { messageId: string; limit: number; context?: string | null }): Promise<HistoryPage>;
+  openServicePin(params: InThread & { selection: ReplySelection; historyGeneration: string; targetMessageId: string; limit: number }): Promise<HistoryPage>;
   markConversationRead(params: ConversationRead): Promise<null>;
   listUnreadAttention(params: UnreadAttentionScope): Promise<UnreadAttentionList>;
   openUnreadAttention(params: UnreadAttentionScope & { reviewId: string; messageId: string; limit: number }): Promise<HistoryPage>;
@@ -773,7 +776,7 @@ export type ProfileStoriesView = {
   accountId:string; userId:string;
   items:{storyId:string;kind:"photo"|"video";caption:string|null;postedAt:number;expiresAt:number}[];
 };
-type OptionalOperation = "sendChannelComment" | UnreadAttentionMethod | ChatNotificationMethod | FileImportMethod | "enqueueVoice" | "enqueueVideoNote" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
+type OptionalOperation = "openServicePin" | "sendChannelComment" | UnreadAttentionMethod | ChatNotificationMethod | FileImportMethod | "enqueueVoice" | "enqueueVideoNote" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
 export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
   Partial<Pick<CoreOperations, OptionalOperation>> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;

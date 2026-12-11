@@ -81,6 +81,8 @@ enum Job {
     MarkRead(Box<read_receipts::Job>),
     #[cfg(target_os = "linux")]
     UnreadAttention(Box<unread_attention::Job>),
+    #[cfg(target_os = "linux")]
+    OpenServicePin(Box<service_pin::Open>),
     HistorySample { thread: Thread, before_at: ch_protocol::Timestamp },
     OpenCached {thread:Thread,message_id:String,limit:u32,context:Option<String>},
     Topics {thread:Thread,source:TopicSource,limit:u32,cursor:Option<String>},
@@ -249,6 +251,8 @@ impl Service {
                     Job::MarkRead(job)=>service.mark_read_work(*job,life).await,
                     #[cfg(target_os = "linux")]
                     Job::UnreadAttention(job)=>service.unread_attention_work(*job,life).await,
+                    #[cfg(target_os = "linux")]
+                    Job::OpenServicePin(open)=>service.open_service_pin_work(*open,life).await,
                     Job::HistorySample { thread, before_at } => service.history_sample_work(thread, before_at, life).await,
                     Job::OpenCached {thread,message_id,limit,context}=>service.open_cached_work(thread,message_id,limit,context,life).await,
                     Job::Topics {thread,source,limit,cursor}=>service.topics_work(thread,source,limit,cursor,life).await,
@@ -395,6 +399,9 @@ pub(crate) use topic_picker::Source as TopicSource;
 
 #[path="cache_search.rs"]
 mod cache_search;
+#[cfg(target_os = "linux")]
+#[path = "service_pin.rs"]
+mod service_pin;
 
 #[path = "read_receipts.rs"]
 pub(crate) mod read_receipts;

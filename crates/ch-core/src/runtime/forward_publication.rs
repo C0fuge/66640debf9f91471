@@ -7,11 +7,12 @@ use std::sync::{
 
 use ch_db::Db;
 use ch_protocol::{
+    Timestamp,
     common::is_valid_id,
     dto::{Delivery, Direction, Entity, EntityType, Message},
     methods::{
-        MessageResult, MessagesForwardParams, MessagesSendParams, RepliesListParams,
-        RepliesListResult,
+        MessageResult, MessagesForwardParams, MessagesGetParams, MessagesSendParams,
+        OptionalMessageResult, RepliesListParams, RepliesListResult,
     },
 };
 use serde_json::Value;
@@ -44,6 +45,12 @@ enum Purpose {
         root: String,
         text: String,
         entities: Option<Vec<Entity>>,
+    },
+    ServicePin {
+        chat: String,
+        topic: Option<String>,
+        message: String,
+        not_after: Timestamp,
     },
 }
 
@@ -78,11 +85,18 @@ impl ForwardPublication {
             && (&message.chat_id != chat || &message.id != source)
     }
 
-    pub(crate) fn is_comment(&self) -> bool {
+    pub(crate) fn requires_raw_reply(&self) -> bool {
         !matches!(&self.purpose, Purpose::Forward { .. })
     }
 
-    pub(crate) fn confirms_comment(&self, raw: &[u8]) -> bool {
+    pub(crate) fn is_service_pin(&self) -> bool {
+        matches!(&self.purpose, Purpose::ServicePin { .. })
+    }
+
+    pub(crate) fn confirms_raw_reply(&self, raw: &[u8]) -> bool {
+        if self.is_service_pin() && raw.len() > 128 * 1024 {
+            return false;
+        }
         // Called only after original raw duplicate-sensitive validation.
         let Ok(value) = serde_json::from_slice::<Value>(raw) else {
             return false;
@@ -92,6 +106,37 @@ impl ForwardPublication {
         };
         match &self.purpose {
             Purpose::Forward { .. } => false,
+            Purpose::ServicePin {
+                chat,
+                topic,
+                message,
+                not_after,
+            } => {
+                if !fields.is_empty() && (fields.len() != 1 || !fields.contains_key("message")) {
+                    return false;
+                }
+                if fields
+                    .get("message")
+                    .and_then(Value::as_object)
+                    .is_some_and(|fields| {
+                        fields.contains_key("message_id") || fields.contains_key("account_id")
+                    })
+                {
+                    return false;
+                }
+                serde_json::from_value::<OptionalMessageResult>(value).is_ok_and(|result| {
+                    result.message.is_none_or(|item| {
+                        &item.chat_id == chat
+                            && &item.topic_id == topic
+                            && &item.id == message
+                            && item.sent_at <= *not_after
+                            && item.is_scheduled != Some(true)
+                            && item.action.is_none()
+                            && matches!(item.direction, Direction::In | Direction::Out)
+                            && !matches!(item.delivery, Some(Delivery::Sending | Delivery::Failed))
+                    })
+                })
+            }
             Purpose::CommentReview => {
                 fields.keys().all(|field| {
                     matches!(
@@ -157,6 +202,35 @@ impl ForwardPublication {
     pub(crate) fn note_publication(&self) {
         self.published.store(true, Ordering::Release);
     }
+
+    fn new(ingest: Arc<Mutex<Ingest>>, current: Box<Check>, purpose: Purpose) -> Arc<Self> {
+        Arc::new(Self {
+            ingest,
+            current,
+            sealed: Mutex::new(false),
+            published: AtomicBool::new(false),
+            purpose,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn service_pin_for_host_test(
+        core: &Core,
+        chat: &str,
+        message: &str,
+        not_after: Timestamp,
+    ) -> Arc<Self> {
+        Self::new(
+            core.ingest().shared_ingest(),
+            Box::new(|_| true),
+            Purpose::ServicePin {
+                chat: chat.into(),
+                topic: None,
+                message: message.into(),
+                not_after,
+            },
+        )
+    }
 }
 
 fn comment_entities_match(text: &str, required: &[Entity], returned: &[Entity]) -> bool {
@@ -209,6 +283,45 @@ fn comment_entities_match(text: &str, required: &[Entity], returned: &[Entity]) 
 }
 
 impl Core {
+    /// Read one exact original service-pin target using the raw correlated
+    /// reply and the original source check at the first positive write.
+    pub async fn read_reviewed_service_pin(
+        &self,
+        plugin: &str,
+        params: MessagesGetParams,
+        topic: Option<String>,
+        not_after: Timestamp,
+        cancel: CancellationToken,
+        current: impl Fn(&Db) -> bool + Send + Sync + 'static,
+    ) -> Result<Option<Message>, HostError> {
+        if plugin != "telegram"
+            || !ch_protocol::clear_history::canonical_chat_id(&params.chat_id)
+            || ch_db::canonical_history_id(&params.message_id).is_none()
+            || topic
+                .as_deref()
+                .is_some_and(|id| ch_db::canonical_history_id(id).is_none())
+        {
+            return Err(HostError::InvalidMethod(
+                "messages.get".into(),
+                "requires an exact original pin target",
+            ));
+        }
+        let purpose = Purpose::ServicePin {
+            chat: params.chat_id.clone(),
+            topic,
+            message: params.message_id.clone(),
+            not_after,
+        };
+        let (response, published) = self
+            .call_reviewed_frame(plugin, "messages.get", params, cancel, current, purpose)
+            .await;
+        let response = response?;
+        if !published {
+            return Err(HostError::ShuttingDown);
+        }
+        Ok(serde_json::from_value::<OptionalMessageResult>(response)?.message)
+    }
+
     /// Send through the ordinary guarded writer, conditionally on the exact
     /// cached inputs still being current when the first bytes are written.
     /// The second return value records whether those bytes were exposed.
@@ -319,13 +432,8 @@ impl Core {
         current: impl Fn(&Db) -> bool + Send + Sync + 'static,
         purpose: Purpose,
     ) -> (Result<Value, HostError>, bool) {
-        let publication = Arc::new(ForwardPublication {
-            ingest: self.ingest().shared_ingest(),
-            current: Box::new(current),
-            sealed: Mutex::new(false),
-            published: AtomicBool::new(false),
-            purpose,
-        });
+        let publication =
+            ForwardPublication::new(self.ingest().shared_ingest(), Box::new(current), purpose);
         let result = self
             .host()
             .call_reviewed_frame(plugin, method, params, cancel, publication.clone())

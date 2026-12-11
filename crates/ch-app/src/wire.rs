@@ -330,6 +330,7 @@ pub(crate) enum Request {
     MarkUnreadAttentionRead { thread: Thread, kind: ch_core::runtime::AttentionKind, review_id: String, message_ids: Vec<String> },
     SampleHistoryBefore { thread: Thread, before_at: ch_protocol::Timestamp },
     OpenCachedMessage {thread:Thread,message_id:String,limit:u32,context:Option<String>},
+    OpenServicePin {thread:Thread,selection:crate::replies::Selection,history_generation:String,target_message_id:String,limit:u32},
     OpenCachedMedia {
         thread: Thread,
         selection: crate::replies::Selection,
@@ -859,6 +860,23 @@ pub(crate) fn valid_unread_attention_transport_frame(raw: &str) -> bool {
         && value["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 128)
         && matches!(serde_json::from_value::<Request>(value["request"].clone()),
             Ok(Request::ListUnreadAttention {..} | Request::OpenUnreadAttention {..} | Request::MarkUnreadAttentionRead {..}))
+}
+
+pub(crate) fn valid_service_pin_transport_frame(raw: &str) -> bool {
+    use ch_protocol::group_create::RawMembers;
+    let present = serde_json::from_str::<RawMembers<'_>>(raw).is_ok_and(|fields| {
+        fields.0.iter().any(|(name, value)| name == "request"
+            && serde_json::from_str::<RawMembers<'_>>(value.get()).is_ok_and(|request| {
+                request.0.iter().any(|(name, value)| name == "method"
+                    && serde_json::from_str::<String>(value.get()).is_ok_and(|method| method == "openServicePin"))
+            }))
+    });
+    if !present { return true; }
+    if raw.len() > 16 * 1024 { return false; }
+    let Ok(value) = raw_value(raw) else { return false; };
+    value.as_object().is_some_and(|members| members.len() == 2)
+        && value["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 128)
+        && matches!(serde_json::from_value::<Request>(value["request"].clone()), Ok(Request::OpenServicePin {..}))
 }
 
 pub(crate) fn valid_channel_comment_transport_frame(raw: &str) -> bool {

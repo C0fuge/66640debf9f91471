@@ -1,3 +1,4 @@
+import { chatServiceAction, serviceText } from "./thread/serviceText";
 import { chatActivityFor } from "../core/chatActivity";
 import { ChatActivityLabel, useChatActivities } from "./ChatActivity";
 import { useChatAppearance, useStreamerMode } from "../preferences/PreferencesProvider";
@@ -160,7 +161,8 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
     &&folders.state.members.context===folders.state.cache?.context&&folders.state.members.query===query?folders.state.members:null;
   const candidates = scoped?(memberView?.items.map(item=>item.chat)??[]):(data ?? []).filter(row => row.archived === archive &&
     (!term || (row.title || row.thread.chatId).toLocaleLowerCase().includes(term) ||
-      stalePreviews!==null&&!stalePreviews.has(row.thread.chatId)&&row.lastMessagePreview?.toLocaleLowerCase().includes(term)));
+      stalePreviews!==null&&!stalePreviews.has(row.thread.chatId)
+      && (!streamerMode || !chatServiceAction(row)) && row.lastMessagePreview?.toLocaleLowerCase().includes(term)));
   const rows = filteringCategory ? candidates.filter(row => matchedCategory?.ids.has(row.thread.chatId)) : candidates;
   const target = rows.find(row => row.thread.chatId === menu && row.thread.accountId === accountId && row.thread.topicId === null);
   useEffect(() => {
@@ -299,12 +301,15 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
             ? row.lastMessageFromSelf ? t("You:") : row.lastMessageSender && <><bdi>{row.lastMessageSender}</bdi>:</>
             : null;
           const fallback = row.lastMessageKind || t("No messages");
+          const service = chatServiceAction(row);
           const composing = chatActivityFor(activities, row.thread, true, performance.now());
           let preview;
           if (composing) preview = <ChatActivityLabel action={composing} />;
           else if (loadingPreview) preview = t("Loading history…");
           else if (row.draftPreview) {
             preview = <MessagePreview><span className="chat-draft-label">{t("Draft:")}</span> {row.draftPreview}</MessagePreview>;
+          } else if (service) {
+            preview = <MessagePreview><span dir="auto">{serviceText(service, t, null, service === row.lastMessageServiceAction ? "in" : undefined)}</span></MessagePreview>;
           } else if (row.lastMessagePreview) {
             preview = <MessagePreview>{sender && <>{sender} </>}{row.lastMessagePreview}</MessagePreview>;
           } else {

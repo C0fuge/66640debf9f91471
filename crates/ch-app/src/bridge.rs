@@ -266,6 +266,12 @@ impl App {
             } => self.pinned.search_cache(thread,query,offset,limit,utc_offset_minutes,context).await,
             Request::SearchAll {account_id,query,offset,utc_offset_minutes}=>self.pinned.search_global(account_id,query,offset,utc_offset_minutes).await,
             Request::OpenCachedMessage {thread,message_id,limit,context}=>self.pinned.open_cached(thread,message_id,limit,context).await,
+            #[cfg(target_os = "linux")]
+            Request::OpenServicePin {thread,selection,history_generation,target_message_id,limit}=>{
+                self.pinned.open_service_pin(thread,selection,history_generation,target_message_id,limit,caller).await
+            },
+            #[cfg(not(target_os = "linux"))]
+            Request::OpenServicePin {thread:_,selection:_,history_generation:_,target_message_id:_,limit:_}=>Err(Failure::Unsupported),
             Request::OpenCachedMedia {thread,selection,attachment_id,gallery_fingerprint}=>{
                 let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
                 self.cached_media.open(thread,selection,attachment_id,gallery_fingerprint,owner).await

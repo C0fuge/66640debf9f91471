@@ -2241,7 +2241,7 @@ impl Supervisor {
             match p.kind {
                 #[cfg(target_os="linux")]
                 PendingKind::OrdinarySend(record)=>{
-                    record.retain();
+                    record.expire();
                     if record.can_request_cancel() { conn.send_cancel(id); }
                     let _=p.reply.send(Err(timeout_error(p.method)));
                 },
@@ -3417,7 +3417,8 @@ async fn handle_incoming(
                 {
                     // §4.6: each transfer.progress for a request resets its timeout.
                     #[cfg(target_os="linux")]
-                    if !matches!(p.kind,PendingKind::Photo(_)|PendingKind::Creation(_)|PendingKind::Join(_)|PendingKind::ClearHistory(_)|PendingKind::ProfilePhotos(_)|PendingKind::OwnProfile(_)|PendingKind::PinnedOrder(_)|PendingKind::FolderRules(_)|PendingKind::SignOut(_)|PendingKind::SignOutStop(_)|PendingKind::ChatLeave(_)) {p.deadline=Instant::now()+p.timeout;}
+                    if !matches!(p.kind,PendingKind::Photo(_)|PendingKind::Creation(_)|PendingKind::Join(_)|PendingKind::ClearHistory(_)|PendingKind::ProfilePhotos(_)|PendingKind::OwnProfile(_)|PendingKind::PinnedOrder(_)|PendingKind::FolderRules(_)|PendingKind::SignOut(_)|PendingKind::SignOutStop(_)|PendingKind::ChatLeave(_))
+                        && !matches!(&p.kind,PendingKind::OrdinarySend(record) if record.is_service_pin()) {p.deadline=Instant::now()+p.timeout;}
                     #[cfg(not(target_os="linux"))]
                     {p.deadline=Instant::now()+p.timeout;}
                 }

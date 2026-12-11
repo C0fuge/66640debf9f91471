@@ -119,7 +119,7 @@ impl Service {
             let reply=selected.map(|selection|->Result<_> {
                 ch_db::get_message(db.conn(),conversation.id,&selection.message_id)?
                     .filter(|message|message.id.to_string()==selection.row_key && message.topic_id==scope.topic_id
-                        && message.deleted_at.is_none() && !message.is_scheduled
+                        && message.deleted_at.is_none() && !message.is_scheduled && message.action.is_none()
                         && !matches!(message.delivery.as_deref(),Some("sending"|"failed")))
                     .ok_or(Failure::Conflict)
             }).transpose()?;

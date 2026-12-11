@@ -44,7 +44,7 @@ impl Captured {
     }
 }
 fn eligible(row:&MessageRow)->Result<()> {
-    if row.deleted_at.is_some() || row.is_scheduled || row.message_id.starts_with("local:")
+    if row.deleted_at.is_some() || row.is_scheduled || row.action.is_some() || row.message_id.starts_with("local:")
         || matches!(row.delivery.as_deref(),Some("sending"|"failed")) {return Err(Failure::Conflict);}Ok(())
 }
 fn reactions(db:&Db,row:i64)->Result<Vec<ReactionRow>> {

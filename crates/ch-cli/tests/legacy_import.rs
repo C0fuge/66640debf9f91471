@@ -1,7 +1,8 @@
 #![cfg(target_os = "linux")]
 
-use ch_db::rusqlite::Connection;
-use serde_json::Value;
+use ch_db::rusqlite::{Connection, params};
+use ch_protocol::dto::ServiceAction;
+use serde_json::{Value, json};
 use std::{
     fs,
     path::Path,
@@ -334,5 +335,151 @@ fn malformed_known_folder_rule_refuses_to_publish_partial_archive() {
             .get::<_, String>(0))
             .unwrap(),
         "{"
+    );
+}
+
+#[test]
+fn import_preserves_typed_service_actions_and_keeps_malformed_message_data() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let old = Connection::open(root.join("legacy.db")).unwrap();
+    old.pragma_update(None, "journal_mode", "WAL").unwrap();
+    old.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+    old.execute_batch(LEGACY).unwrap();
+    old.execute_batch(
+        "ALTER TABLE message ADD COLUMN action_json TEXT;
+         UPDATE message SET action_json='{' WHERE id=1;
+         UPDATE message SET action_json=x'FF' WHERE id=2;
+         UPDATE message SET action_json='{\"kind\":\"joined\"}' WHERE id=3;",
+    )
+    .unwrap();
+
+    let cases = [
+        (
+            "telegram",
+            1,
+            json!({"kind":"joined","actor":"5","targets":["6","7"],"extra":{}}),
+            Some(json!({"kind":"joined","actor_id":"5","target_ids":["6","7"]})),
+        ),
+        (
+            "max",
+            2,
+            json!({"kind":"title_changed","actor":"5","targets":[],"extra":{"title":"Назва́ние <🦊>","raw":"TITLE_CHANGE"}}),
+            Some(
+                json!({"kind":"title_changed","actor_id":"5","target_ids":[],"title":"Назва́ние <🦊>"}),
+            ),
+        ),
+        (
+            "telegram",
+            1,
+            json!({"kind":"topic_edited","actor":null,"targets":[],"extra":{"topic_title":"Тема","closed":true}}),
+            Some(json!({"kind":"topic_edited","target_ids":[],"title":"Тема"})),
+        ),
+        (
+            "telegram",
+            1,
+            json!({"kind":"pinned","actor":"5","extra":{"msg_id":"9"}}),
+            Some(json!({"kind":"pinned","actor_id":"5","message_id":"9"})),
+        ),
+        (
+            "max",
+            2,
+            json!({"kind":"call","actor":"5","targets":["6"],"extra":{"duration":127,"video":true,"missed":false}}),
+            Some(
+                json!({"kind":"call","actor_id":"5","target_ids":["6"],"seconds":127,"video":true,"missed":false}),
+            ),
+        ),
+        (
+            "telegram",
+            1,
+            json!({"kind":"ttl_changed","extra":{"seconds":0}}),
+            Some(json!({"kind":"ttl_changed","seconds":0})),
+        ),
+        (
+            "telegram",
+            1,
+            json!({"kind":"MessageActionFutureSecret","actor":"5","extra":{"raw":"MessageActionHidden","title":"Not a known action title"}}),
+            Some(json!({"kind":"other","actor_id":"5"})),
+        ),
+        (
+            "max",
+            2,
+            json!({"kind":"pinned","actor":"x".repeat(257),"targets":["y".repeat(257)],"extra":{"msg_id":"local:pending"}}),
+            Some(json!({"kind":"pinned"})),
+        ),
+        (
+            "telegram",
+            1,
+            json!({"kind":"call","extra":{"duration":-1}}),
+            None,
+        ),
+        (
+            "telegram",
+            1,
+            json!({"kind":"created","unknown":"x".repeat(65536)}),
+            None,
+        ),
+        ("telegram", 1, json!({"actor":"5","targets":[]}), None),
+    ];
+    for (index, (platform, conversation, action, _)) in cases.iter().enumerate() {
+        let id = (10 + index) as i64;
+        old.execute(
+            "INSERT INTO message(id,conversation_id,platform,platform_message_id,topic_id,direction,sent_at,text,action_json)
+             VALUES(?1,?2,?3,?4,?5,'in','2026-01-02 03:04:05','original text',?6)",
+            params![id, conversation, platform, id.to_string(), (platform == &"telegram").then_some("7"), action.to_string()],
+        ).unwrap();
+    }
+    let original = fs::read(root.join("legacy.db")).unwrap();
+    let wal = fs::read(root.join("legacy.db-wal")).unwrap();
+    let result = import(root);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read(root.join("legacy.db")).unwrap(), original);
+    assert_eq!(fs::read(root.join("legacy.db-wal")).unwrap(), wal);
+
+    let archive = Connection::open(root.join("review.sqlite")).unwrap();
+    for (index, (_, _, _, expected)) in cases.iter().enumerate() {
+        let (raw, text): (Option<String>, String) = archive
+            .query_row(
+                "SELECT action_json,text FROM message WHERE id=?1",
+                [(10 + index) as i64],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let action = raw
+            .as_deref()
+            .map(|value| serde_json::from_str::<ServiceAction>(value).unwrap());
+        assert_eq!(
+            action
+                .as_ref()
+                .map(|value| serde_json::to_value(value).unwrap())
+                .as_ref(),
+            expected.as_ref()
+        );
+        assert_eq!(text, "original text");
+    }
+    let ordinary: i64 = archive
+        .query_row(
+            "SELECT count(*) FROM message WHERE action_json IS NULL AND (
+           (id=1 AND text='Telegram snapshot' AND media_kind='photo' AND reply_to_id='8') OR
+           (id=2 AND text='MAX snapshot')
+         )",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(ordinary, 2);
+    assert_eq!(
+        archive
+            .query_row(
+                "SELECT count(*) FROM message WHERE id IN (3,4)",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
     );
 }

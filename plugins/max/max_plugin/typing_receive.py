@@ -1,7 +1,9 @@
-"""Ephemeral activity provenance at the locked PyMax receive boundary."""
+"""Typing provenance and original service fields at the locked PyMax receive boundary."""
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from time import monotonic
+
+from . import service_receive
 
 _MAX_AGE = 6
 _MARK = "_contact_hub_typing_receive"
@@ -41,9 +43,12 @@ class TypingReceive:
         self._self_id = self_id
         self._owner = object()
 
-    def _current(self, connection):
+    def _owns(self, connection):
         return (connection is self._client._connection and connection is self._client._app.connection
-                and connection.is_open and self._ready())
+                and connection.is_open)
+
+    def _current(self, connection):
+        return self._owns(connection) and self._ready()
 
     def _capture(self, connection, frame):
         if _MARK in frame.__dict__:
@@ -86,8 +91,11 @@ class TypingReceive:
             return
 
         async def receive(frame):
-            if type(frame) is InboundFrame and frame.opcode == Opcode.NOTIF_TYPING:
-                self._capture(connection, frame)
+            if type(frame) is InboundFrame:
+                if frame.opcode == Opcode.NOTIF_TYPING:
+                    self._capture(connection, frame)
+                elif self._owns(connection):
+                    service_receive.observe(frame)
             await original(frame)
 
         connection._handle_inbound = receive

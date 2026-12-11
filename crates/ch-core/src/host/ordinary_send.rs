@@ -79,11 +79,24 @@ impl Record {
 
     pub(super) fn requires_raw_reply(&self) -> bool {
         self.scheduled.is_some() || self.attention.is_some()
-            || self.forward.as_ref().is_some_and(|frame| frame.is_comment())
+            || self.forward.as_ref().is_some_and(|frame| frame.requires_raw_reply())
     }
 
     pub(super) fn can_request_cancel(&self) -> bool {
         !self.requires_raw_reply() || self.published.load(Ordering::Acquire)
+    }
+
+    pub(super) fn is_service_pin(&self) -> bool {
+        self.forward.as_ref().is_some_and(|frame| frame.is_service_pin())
+    }
+
+    pub(super) fn expire(&self) {
+        if self.is_service_pin() {
+            self.cancel.cancel();
+            self.conn.ordinary_sends().remove(&self.id);
+        } else {
+            self.retain();
+        }
     }
 
     pub(super) fn retain(&self) {
@@ -101,6 +114,21 @@ impl Record {
             };
         self.conn.send_owned_frame(frame, actual, self.clone())
     }
+}
+
+/// A terminal read refusal needs an unambiguous original numeric correlation.
+/// Duplicate result/body fields can deny adoption without turning it into a
+/// mutation of uncertain delivery. Ambiguous IDs remain bounded by the deadline.
+fn pin_read_correlated(fields: &[(String, &[u8])], id: i64) -> bool {
+    let unique = |key: &str| {
+        let mut entries = fields.iter().filter(|(name, _)| name == key);
+        let (_, value) = entries.next()?;
+        entries.next().is_none().then_some(*value)
+    };
+    unique("jsonrpc").is_some_and(|value| serde_json::from_slice::<String>(value).is_ok_and(|value| value == "2.0"))
+        && unique("id").is_some_and(|value| serde_json::from_slice::<i64>(value).ok() == Some(id))
+        && fields.iter().any(|(key, _)| matches!(key.as_str(), "result" | "error"))
+        && fields.iter().all(|(key, _)| matches!(key.as_str(), "jsonrpc" | "id" | "result" | "error"))
 }
 impl FramePublication for Record {
     fn publication_gate(&self) -> Option<&Mutex<()>> {
@@ -259,7 +287,7 @@ fn success(record: &Record, raw: &[u8]) -> bool {
     };
     let matches_target = |message: &ch_protocol::dto::Message| message.chat_id == chat;
     if let Some(forward) = &record.forward {
-        if forward.is_comment() { return forward.confirms_comment(raw); }
+        if forward.requires_raw_reply() { return forward.confirms_raw_reply(raw); }
         return photo_raw::members(raw).is_some_and(|fields| fields.len() == 1)
             && serde_json::from_slice::<MessagesResult>(raw).is_ok_and(|result| {
                 matches!(result.messages.as_slice(), [message] if matches_target(message) && forward.accepts(message))
@@ -345,6 +373,33 @@ pub(super) fn observe_response(conn: &Arc<Conn>, raw: &[u8]) -> bool {
         })();
         let mut pending = conn.pending();
         let same = record.is_pending(&pending);
+        if record.is_service_pin() {
+            handled = true;
+            if !same {
+                continue;
+            }
+            if !pin_read_correlated(&fields, record.id) {
+                record.unknown.store(true, Ordering::Release);
+                continue;
+            }
+            let original = pending.remove(&record.id).expect("matched original service-pin read");
+            conn.ordinary_sends().remove(&record.id);
+            // The original OwnedFrame independently retains its Record through
+            // its actual queued/partial write and flush. No receipt is left live.
+            let refused = || ErrorObject::new(ErrorCode::Internal, "invalid original service-pin reply");
+            let result = if original.deadline <= Instant::now() {
+                Err(timeout_error(original.method))
+            } else {
+                match checked {
+                    Some(Ok(bytes)) if !record.unknown.load(Ordering::Acquire) =>
+                        serde_json::from_slice(bytes).map_err(|_| refused()),
+                    Some(Err(error)) => Err(error),
+                    _ => Err(refused()),
+                }
+            };
+            let _ = original.reply.send(result);
+            continue;
+        }
         let correlated = record.published.load(Ordering::Acquire)
             && (same
                 || (!pending.contains_key(&record.id) && record.retained.load(Ordering::Acquire)));

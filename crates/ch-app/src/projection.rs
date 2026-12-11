@@ -84,6 +84,8 @@ impl App {
         #[cfg(target_os = "linux")]
         composer_access.insert("unreadAttention".into(), json!(true));
         #[cfg(target_os = "linux")]
+        composer_access.insert("servicePin".into(), json!(true));
+        #[cfg(target_os = "linux")]
         composer_access.insert("batchForward".into(), json!(true));
         #[cfg(target_os = "linux")]
         if self.ingress.import_available() {
@@ -100,17 +102,27 @@ mod chat_rows;
 pub(crate) use chat_rows::{cached_chat, cached_chats};
 
 pub(crate) fn chat(c: ConversationRow) -> Value {
+    let service_kind = c.last_message_kind.as_deref().and_then(service_preview_kind);
+    let preview = if service_kind.is_some() { None } else { c.last_message_preview };
+    let kind = service_kind.or(c.last_message_kind);
     let mut row = json!({"thread":Thread{account_id:c.account_id,chat_id:c.chat_id,topic_id:None},
         "title":c.title,"kind":c.kind,"archived":c.archived,"pinned":c.pinned,
         "muted":c.muted,"canPost":c.can_post,"isForum":c.is_forum,"unreadCount":c.unread_count.clamp(0,JS_MAX as i64),
         "markedUnread":c.marked_unread,"lastMessageAt":c.last_message_at.map(|t|t.to_string()),
-        "lastMessagePreview":c.last_message_preview,"lastMessageKind":c.last_message_kind});
+        "lastMessagePreview":preview,"lastMessageKind":kind});
     for (field, count) in [("unreadMentions", c.unread_mentions), ("unreadReactions", c.unread_reactions)] {
         if count > 0 {
             row[field] = json!(count.min(JS_MAX as i64));
         }
     }
     row
+}
+
+fn service_preview_kind(kind: &str) -> Option<String> {
+    use ch_protocol::dto::ServiceActionKind;
+    let kind = if kind == "service" { "other" } else { kind.strip_prefix("action:")? };
+    let kind = ServiceActionKind::from(kind);
+    Some(format!("action:{}", crate::service_timeline::label_kind(&kind)))
 }
 
 pub(crate) fn generation(value:&ch_db::HistoryGeneration)->String {format!("{}:{}",value.incarnation,value.generation)}
@@ -141,6 +153,9 @@ pub(crate) fn history(page: Page) -> Value {
     let items=page.items.into_iter().map(|i|match i{
         Item::Gap(g)=>json!({"kind":"gap","gapId":g.gap_id.to_string()}),
         Item::Message(m)=>{
+            if let Some(action) = &m.action {
+                return crate::service_timeline::history_item(&m, action);
+            }
             let media=m.media_kind();
             let buttons=inline_buttons(&m);
             let attachment=attachment(&m);

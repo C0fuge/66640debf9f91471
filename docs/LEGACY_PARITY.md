@@ -38,6 +38,7 @@ tags belong to the person linked to those chats.
 | Explicit read receipt | Mark the latest displayed incoming message read with the original history selection. In ghost mode apply the choice locally. With MAX, preserve unread counters until the matching staged zero and final acknowledgement settle. |
 | Automatic read receipts | Enable the Privacy preference and open a chat or topic with its latest incoming target visible. The same receipt selection applies to an original live incoming message and when returning to the same visible conversation. Keep automatic receipts off until enabled and suspend them in ghost mode. |
 | Channel comments | Open the comment strip below a Telegram post, including an empty discussion. Send formatted text to the exact reviewed group and root message. Show the resulting comment in the discussion panel after confirmation, keeping the channel history intact. |
+| Service messages | Show typed Telegram and MAX events as separate timeline rows and use the exact latest saved event in chat previews. Open a verified pin target from its original thread. Import the legacy service details together with the original archived message. |
 | Desktop notification policy | Apply global quiet hours and the optional exception for verified incoming mentions or replies. A separate silent category still suppresses sound when the mention bypasses another category's suppression. |
 | Desktop notification exceptions | Choose the general setting, always notify, or never notify in the original chat's options. Review and edit the same modes under Settings → Notifications → Exceptions. Keep the platform mute and custom sound on mode changes. Reject a saved form for a replaced chat. |
 | Settings search | Find available settings by English or Russian labels and keywords. Jump to the original section or field with the mouse or keyboard while retaining pending edits. |
@@ -47,7 +48,6 @@ tags belong to the person linked to those chats.
 
 | Area | Work to verify or complete from the old UI |
 |---|---|
-| Timeline | Custom service-message rows. |
 | Chat list and navigation | Last-media thumbnails, per-sender activity labels and shared local folders. |
 | Composer and message actions | File-manager clipboard formats and dropping files over the message history, scheduled attachments and management of formatted or link-preview entries in the Telegram queue, silent media and album replies, linked mentions for members without a public username, forwarding a selection of messages, and media caption edits. |
 | Media | Copy an image or show the exact saved file in its folder, uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |

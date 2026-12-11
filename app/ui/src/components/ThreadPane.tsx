@@ -1,4 +1,6 @@
 import { AtSign, ChevronRight, Heart, MessageCircle } from "lucide-react";
+import { validHistoryGeneration } from "../core/clearHistory";
+import { validServiceAction } from "../core/serviceActions";
 import { channelCommentCount } from "../core/channelComments";
 import { chatActivityFor } from "../core/chatActivity";
 import { ChatActivityLabel, useChatActivities } from "./ChatActivity";
@@ -11,14 +13,15 @@ import { groupJoinRequestsAccess } from "./groups/groupJoinRequests";
 import { EmojiPreview, emojiMediaAvailable } from "./accounts/EmojiMediaPanel";
 import { AccountDialog } from "./accounts/AccountDialog";
 import { emojiId, emojiSupported, type EmojiSource } from "../core/emojiMedia";
-import { useLocale } from "../i18n";
+import { formatCommentCount, useLocale } from "../i18n";
 import { hasGhostMode, ThreadGhostMode } from "../preferences/GhostModeControl";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import type { AccountSummary, ChatSummary, CoreChange, CoreClient, HistoryItem, HistoryPage, MediaAccess, Message, PluginSummary, ReplyOwnerContext, ReplySelection, ThreadKey, ThreadPaneProps, UnreadAttentionKind } from "../core";
 import { draftFor, replySelection } from "./composer/drafts";
 import { distinctItems, groupHistoryRows, historyKey, messageDate, pageSize, prependPage, unreadStart } from "./thread/history";
 import { RichText } from "./thread/RichText";
+import { serviceText } from "./thread/serviceText";
 import { ChatAvatar } from "./thread/ChatAvatar";
 import { watchLocalHistory } from "./thread/historySignal";
 import { failureCode, failureText, threadId } from "./thread/shared";
@@ -106,7 +109,7 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
   selectForward?: (source: ForwardSource) => void;
   selectEditHistory?: (selection: ReplySelection) => void;
 }) {
-  const { t, renderNotice, locale, formatNumber } = useLocale();
+  const { t, renderNotice, locale } = useLocale();
   const streamerMode = useStreamerMode();
   const sender = message.direction === "out" ? t("You") : message.senderName;
   const profile = senderSelection(thread, message, profileOwnerContext);
@@ -131,7 +134,6 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
   const reply = replySelection(thread, message, ownerContext);
   const draft = draftFor(client, thread);
   const comments = channelComments && message.topicId === null && channelCommentCount(message.commentCount) ? message.commentCount : null;
-  const commentPlural = comments && new Intl.PluralRules(locale).select(comments);
   return <article className={'thread-bubble thread-bubble-' + message.direction} aria-label={sender || t("Incoming message")}>
     {showSender && sender && <div className="thread-sender" dir="auto">{sender}</div>}
     {message.deleted ? <span className="thread-secondary">{t("Deleted message")}</span> : <>
@@ -178,9 +180,7 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
     {profile && selectReplies && (comments !== null
       ? <button type="button" className="thread-comments" disabled={disabled} onClick={() => selectReplies(profile, true)}>
         <MessageCircle size={16} aria-hidden="true"/>
-        {comments === 0 ? t("Leave a comment") : t(
-          commentPlural === "one" ? "{count} comment" : commentPlural === "few" ? "Comment count (few)" : "{count} comments",
-          { count: formatNumber(comments) })}
+        {comments === 0 ? t("Leave a comment") : formatCommentCount(locale, comments)}
         <ChevronRight size={16} aria-hidden="true"/>
       </button>
       : <div className="thread-message-actions"><button type="button" disabled={disabled}
@@ -193,14 +193,25 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
   </article>;
 }
 
+function ServicePinButton({ description, disabled, open }: { description: string; disabled: boolean; open: () => void }) {
+  const { t } = useLocale();
+  const descriptionId = useId();
+  return <button type="button" className="thread-service-chip" aria-label={t("Open pinned message")}
+    aria-describedby={descriptionId} disabled={disabled} onClick={open}>
+    <span id={descriptionId}><MessagePreview><span dir="auto">{description}</span></MessagePreview></span>
+  </button>;
+}
+
+type ServicePinMode = "original" | "cached" | null;
 type ScrollTarget = { bottom: true } | { key: string; inset: number } | { unread: string };
 
 const readHistoryStaleNotice = "Saved history changed. Reload it before marking the conversation read.";
 
-function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead }: {
+function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead, servicePins }: {
   client: CoreClient; chat: ChatSummary; plugin?: PluginSummary | null; account?: AccountSummary | null; mediaAccess?: MediaAccess; focusedPage?: HistoryPage|null;
   batchForward?: boolean; unreadAttention?: boolean; readOnOpen?: AutomaticReadIntent | null;
   automaticRead?: (() => boolean) | null;
+  servicePins?: ServicePinMode;
 }) {
   const { t, renderNotice, locale, formatNumber } = useLocale();
   const { thread } = chat;
@@ -258,7 +269,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const skipFirstRead = useRef(false);
   const navigationEpoch = useRef(0);
   const attention = useMemo(() => unreadAttentionSession(client), [client]);
-  const attentionWindow = useRef(false);
+  const retainedTargetWindow = useRef(false);
   const attentionAvailable = unreadAttention === true && account?.enabled === true && account.phase === "running"
     && account.state === "connected" && !account.reconnecting && plugin?.phase === "running"
     && typeof client.listUnreadAttention === "function" && typeof client.openUnreadAttention === "function"
@@ -272,10 +283,16 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     setAttentionNotice("");
     return () => {
       attentionCurrent.current = { mention: false, reaction: false };
-      attentionWindow.current = false;
+      retainedTargetWindow.current = false;
       attention.invalidate();
     };
   }, [attention, mentionAvailable, reactionAvailable]);
+  const pinAccess = useRef<ServicePinMode>(null);
+  const pinNavigationEpoch = useRef(0);
+  useLayoutEffect(() => {
+    pinAccess.current = servicePins ?? null;
+    return () => { pinAccess.current = null; ++pinNavigationEpoch.current; };
+  }, [client, servicePins]);
   const previewNav=useMemo(()=>previewNavigation(client,thread),[client,threadId(thread)]);
   const [,renderPreview]=useState(0);
   useEffect(()=>previewNav.subscribe(()=>renderPreview(value=>value+1)),[previewNav]);
@@ -306,7 +323,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   }
   function beginNavigation(active: () => boolean = () => true, preserveAutomatic = false) {
     if (!preserveAutomatic) cancelAutomaticRead();
-    attentionWindow.current = false;
+    retainedTargetWindow.current = false;
     const epoch = ++navigationEpoch.current;
     return () => active() && epoch === navigationEpoch.current;
   }
@@ -403,7 +420,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       const sender = JSON.stringify([message.direction, message.senderName, message.topicId]);
       const showSender = sender !== previousSender || day !== previousDay;
       const newDay = day !== previousDay;
-      previousSender = sender;
+      previousSender = message.serviceAction ? undefined : sender;
       previousDay = day;
       const key = historyKey(item);
       return { key, item, date, day: newDay ? day : null, showSender, unread: key === unreadMarker?.key };
@@ -465,9 +482,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   }
 
   async function readCached(active: () => boolean, background = false) {
-    // Count notices can arrive before the read acknowledgement. Keep the
-    // explicitly opened message on screen when the conversation list refreshes.
-    if (background && attentionWindow.current) return;
+    // Count and history ingestion notices can arrive during an exact jump.
+    // Keep that explicitly selected window when the conversation list refreshes.
+    if (background && retainedTargetWindow.current) return;
     if (skipFirstRead.current) { skipFirstRead.current = false; return; }
     const pending = background ? openReadCurrent.current : null;
     const current = beginNavigation(active, background);
@@ -522,10 +539,18 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       || change.kind === "accountVoiceCaptureReset" && change.accountId === thread.accountId
       || change.kind === "historyClear" && change.accountId === thread.accountId && change.chatId === thread.chatId) {
       attention.invalidate();
-      attentionWindow.current = false;
+      ++pinNavigationEpoch.current;
+      retainedTargetWindow.current = false;
       setAttentionNotice("");
     }
+    if (change.kind === "topics" && change.accountId === thread.accountId && change.chatId === thread.chatId) {
+      ++pinNavigationEpoch.current;
+    }
     if (change.kind === "ghostMode") attention.invalidate();
+    if (change.kind === "appLockChanged" || change.kind === "accountActivityReset" && change.accountId === thread.accountId) {
+      ++pinNavigationEpoch.current;
+      retainedTargetWindow.current = false;
+    }
     if (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
       || change.kind === "accountActivityReset" && change.accountId === thread.accountId
       || change.kind === "chatInvalidated" && change.accountId === thread.accountId && change.chatId === thread.chatId) {
@@ -578,7 +603,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   }, [readOnOpen, reads.reload]);
   useEffect(() => watchLocalHistory(client, thread, () => {
     cancelAutomaticRead();
-    galleryHistory.invalidate(); attention.invalidate(); attentionWindow.current = false; reads.reload();
+    galleryHistory.invalidate(); attention.invalidate(); retainedTargetWindow.current = false; reads.reload();
   }), [client, thread, reads.reload, galleryHistory, attention]);
   useLayoutEffect(() => {
     if (!focusedPage || focusedPage === globalPage.current) return;
@@ -806,7 +831,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
           const hit = right > left && bottom > top ? document.elementFromPoint((left + right) / 2, (top + bottom) / 2) : null;
           return !!hit && row.contains(hit);
         };
-        attentionWindow.current = true;
+        retainedTargetWindow.current = true;
         showCachedMessage(next, galleryHistory.revision());
         // Observe rendering across a frame, including virtualized album members.
         // Reuse the exact same proof after awaiting the ghost-mode snapshot.
@@ -1035,8 +1060,72 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const reactionUnavailable = !!(currentReaction?.kind === "message" && (currentReaction.message.deleted
     || currentReaction.message.messageId.startsWith("local:") || ["sending", "failed"].includes(currentReaction.message.delivery ?? "")));
   const initials = title.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]).join("");
+  function pinPlan(original: HistoryPage | null, service: Message) {
+    const action = service.serviceAction;
+    if (!original || !servicePins || !validServiceAction(action) || action.kind !== "pinned"
+      || !action.pinTargetMessageId || action.pinTargetMessageId === service.messageId || service.topicId !== thread.topicId
+      || !galleryHistory.current(original) || !validHistoryGeneration(original.historyGeneration)) return null;
+    const selection = senderSelection(thread, service, original.ownerContext);
+    if (!selection) return null;
+    const target = action.pinTargetMessageId;
+    const generation = original.historyGeneration;
+    if (servicePins === "original" && client.openServicePin) {
+      const open = client.openServicePin;
+      return { target, originalSource: true,
+        read: () => open.call(client, { thread, selection, historyGeneration: generation, targetMessageId: target, limit: 50 }) };
+    }
+    const cached = original.items.some(item => item.kind === "message" && item.message.messageId === target
+      && item.message.topicId === thread.topicId && !item.message.deleted);
+    return cached && client.openCachedMessage
+      ? { target, originalSource: false, read: () => client.openCachedMessage({ thread, messageId: target, limit: 50 }) } : null;
+  }
+
+  function openPinnedService(service: Message) {
+    const original = page;
+    const plan = pinPlan(original, service);
+    if (!original || !plan || !pinAccess.current || !reads.subscribed || reads.busy || previewNav.busy()
+      || !visibleConversation(scroller.current)) return;
+    reads.run(async active => {
+      const navigating = beginNavigation(active);
+      const epoch = pinNavigationEpoch.current;
+      let obscured = false;
+      const stop = watchOpenReadVisibility(() => { obscured = true; });
+      const current = () => navigating() && pinAccess.current !== null && epoch === pinNavigationEpoch.current
+        && !obscured && visibleConversation(scroller.current) && (plan.originalSource || galleryHistory.current(original));
+      try {
+        setNotice("");
+        const result = await previewNav.openWith(plan.target, current, plan.read, next => {
+          const owner = original.ownerContext;
+          const returnedOwner = next.ownerContext;
+          if (!owner || !returnedOwner || returnedOwner.accountId !== owner.accountId
+            || returnedOwner.sessionId !== owner.sessionId || returnedOwner.contextToken !== owner.contextToken
+            || next.historyGeneration !== original.historyGeneration || !next.items.some(item => item.kind === "message"
+              && item.message.messageId === plan.target && item.message.topicId === thread.topicId && !item.message.deleted)) {
+            throw { code: "conflict" };
+          }
+          retainedTargetWindow.current = true;
+          showCachedMessage(next, galleryHistory.revision());
+        });
+        if (result && current()) setNotice(result);
+      } finally { stop(); }
+    });
+  }
+
   function renderBubble(row: (typeof rows)[number]["members"][number]) {
     if (row.item.kind !== "message") return null;
+    const message = row.item.message;
+    if (Object.hasOwn(message, "serviceAction")) {
+      const action = message.serviceAction;
+      const description = message.deleted ? t("Deleted message") : validServiceAction(action)
+        ? serviceText(action, t, message.senderName || (["dm", "direct", "private"].includes(chat.kind) ? chat.title : null), message.direction)
+        : t("Service message");
+      const link = !message.deleted && pinPlan(page, message);
+      return <div className="thread-service">
+        {link ? <ServicePinButton description={description} disabled={!reads.subscribed || reads.busy || previewNav.busy()}
+          open={() => openPinnedService(message)} />
+          : <span className="thread-service-chip"><MessagePreview><span dir="auto">{description}</span></MessagePreview></span>}
+      </div>;
+    }
     return (
       <Bubble thread={thread} message={row.item.message} date={row.date} showSender={row.showSender} client={client} plugin={plugin} mediaAccess={mediaAccess}
         profileOwnerContext={page?.ownerContext ?? null}
@@ -1209,9 +1298,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   </section>;
 }
 
-export function ThreadPane({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead }:
-  ThreadPaneProps & { readOnOpen?: AutomaticReadIntent | null; automaticRead?: (() => boolean) | null }) {
+export function ThreadPane({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead, servicePins }:
+  ThreadPaneProps & { readOnOpen?: AutomaticReadIntent | null; automaticRead?: (() => boolean) | null; servicePins?: ServicePinMode }) {
   const { t } = useLocale();
   if (!chat) return <section className="thread-pane thread-empty" aria-label={t("Conversation")}>{t("Select a conversation")}</section>;
-  return <SelectedThread key={threadId(chat.thread)} client={client} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} focusedPage={focusedPage} batchForward={batchForward} unreadAttention={unreadAttention} readOnOpen={readOnOpen} automaticRead={automaticRead} />;
+  return <SelectedThread key={threadId(chat.thread)} client={client} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} focusedPage={focusedPage} batchForward={batchForward} unreadAttention={unreadAttention} readOnOpen={readOnOpen} automaticRead={automaticRead} servicePins={servicePins} />;
 }

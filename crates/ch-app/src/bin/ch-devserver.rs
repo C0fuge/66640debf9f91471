@@ -3,7 +3,7 @@ use ch_app::{App, Invalidation, valid_account_sign_out_transport_frame, valid_fo
 use ch_app::{
     FileImportOrigin, valid_channel_comment_transport_frame, valid_file_import_transport_frame,
     valid_forward_batch_transport_frame,
-    valid_scheduled_text_transport_frame, valid_unread_attention_transport_frame,
+    valid_scheduled_text_transport_frame, valid_service_pin_transport_frame, valid_unread_attention_transport_frame,
 };
 #[path="../development_transport.rs"]
 mod development_transport;

@@ -53,6 +53,7 @@ mod file_import_origin;
 pub use file_import_origin::FileImportOrigin;
 mod events;
 mod projection;
+mod service_timeline;
 mod wire;
 
 type DirectoryLifetime = (Arc<DataDirectoryLock>, Option<Arc<TempDir>>);
@@ -651,6 +652,10 @@ pub fn valid_scheduled_text_transport_frame(raw: &str) -> bool {
 #[doc(hidden)]
 pub fn valid_unread_attention_transport_frame(raw: &str) -> bool {
     wire::valid_unread_attention_transport_frame(raw)
+}
+#[doc(hidden)]
+pub fn valid_service_pin_transport_frame(raw: &str) -> bool {
+    wire::valid_service_pin_transport_frame(raw)
 }
 #[doc(hidden)]
 pub fn valid_channel_comment_transport_frame(raw: &str) -> bool {

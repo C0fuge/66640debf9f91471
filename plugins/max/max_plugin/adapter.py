@@ -18,7 +18,7 @@ from typing import Any
 from contact_hub_sdk import AuthRequired, Forbidden, InvalidParams, NotFound, NotSupported, PluginError, Unavailable
 
 from . import (groups, mapping, media, message_actions, profiles, scheduled_receive, scheduled_text,
-               typing_receive, uploads, video_note)
+               service_receive, typing_receive, uploads, video_note)
 from .discovery import drain_chat_pages, marker
 from .editing import EditPolicy, EditTarget, plain_message, writable_chat
 
@@ -176,8 +176,8 @@ class PyMaxAdapter:
         async def deliver(kind: str, raw: Any) -> None:
             if self._fatal is not None:
                 return
-            if kind == "message" and raw.delayed_attributes is not None:
-                # Delayed message IDs are not ordinary history identities.
+            if kind == "message" and (raw.delayed_attributes is not None or service_receive.rejected(raw)):
+                # Unproven service scope and delayed rows do not belong in ordinary history.
                 return
             if self.me is None:
                 if len(pending) >= 1000:
@@ -279,10 +279,12 @@ class PyMaxAdapter:
         chats = [mapping.conversation(chat, self.me) for chat in raw_chats]
         messages = {(str(cid), str(raw.id)): mapping.message(raw, self.me, cid)
                     for cid, rows in (self.client.messages or {}).items() for raw in rows
-                    if raw.sender is not None and raw.delayed_attributes is None}
+                    if raw.delayed_attributes is None and not service_receive.rejected(raw)
+                    and (raw.sender is not None or mapping.service_attachment(raw) is not None)}
         for chat in raw_chats:
             raw = chat.last_message
-            if raw is not None and raw.sender is not None and raw.delayed_attributes is None:
+            if (raw is not None and raw.delayed_attributes is None and not service_receive.rejected(raw)
+                    and (raw.sender is not None or mapping.service_attachment(raw) is not None)):
                 messages[(str(chat.id), str(raw.id))] = mapping.message(raw, self.me, chat.id)
         return me, contacts, chats, list(messages.values())
 
@@ -665,7 +667,7 @@ class PyMaxAdapter:
         rows = scoped_rows(envelope, chat_id, limit)
         originals, messages = {}, []
         for row in rows:
-            raw = native_message(row, chat_id)
+            raw = native_message(row, chat_id, view_service=True)
             if raw.id in originals:
                 if row != originals[raw.id]:
                     raise PluginError("MAX returned conflicting copies of a history message")
@@ -676,7 +678,7 @@ class PyMaxAdapter:
             messages.append(mapping.message(raw, me, chat_id))
         return messages
 
-    async def _one_message(self, invoke, check, chat_id: int, message_id: int, *, album=False):
+    async def _one_message(self, invoke, check, chat_id: int, message_id: int, *, album=False, view_service=False):
         from pymax.api.messages.payloads import GetMessagesPayload
         from pymax.api.response import require_payload_dict
         from pymax.protocol import Opcode
@@ -686,7 +688,7 @@ class PyMaxAdapter:
         rows = scoped_rows(require_payload_dict(response), chat_id, 1)
         if not rows:
             return None
-        raw = native_message(rows[0], chat_id)
+        raw = native_message(rows[0], chat_id, view_service=view_service)
         if raw.id != message_id:
             raise PluginError("MAX returned another message")
         if album and raw.status != "REMOVED":
@@ -697,11 +699,11 @@ class PyMaxAdapter:
 
     async def get_message(self, chat_id: int, message_id: int):
         invoke, me, check = self._session()
-        raw = await self._one_message(invoke, check, chat_id, message_id)
+        raw = await self._one_message(invoke, check, chat_id, message_id, view_service=True)
         if raw is None:
             return None
         item = mapping.message(raw, me, chat_id)
-        if item.reactions is None and raw.type == "USER":
+        if item.action is None and item.reactions is None and raw.type == "USER":
             try:
                 item.reactions = await message_actions.reactions_for(self, invoke, check, chat_id, message_id)
             except Exception:
@@ -1277,18 +1279,28 @@ def scoped_rows(envelope, chat_id, limit):
     return rows
 
 
-def native_message(row, chat_id):
+def native_message(row, chat_id, *, view_service=False):
     from pymax.types.domain.message import Message
 
     if not isinstance(row, dict) or any(key in row for key in ("chat_id", "post_id", "delayed_attributes")):
         raise PluginError("MAX returned invalid message data")
     response_id(row.get("id"))
-    response_id(row.get("sender"))
+    sender = row.get("sender")
+    if sender is not None or not view_service:
+        response_id(sender)
     if ((row.get("chatId") is not None and response_id(row["chatId"]) != chat_id)
             or row.get("postId") is not None or row.get("delayedAttributes") is not None
             or type(row.get("time")) is not int or row["time"] < 0):
         raise PluginError("MAX returned a message outside the requested conversation or scope")
-    return Message.model_validate(message_actions.normalize_polls(row))
+    payload = message_actions.normalize_polls(row)
+    if view_service:
+        payload = service_receive.capture(payload, parent_chat=chat_id)
+    message = Message.model_validate(payload)
+    if service_receive.rejected(message):
+        raise PluginError("MAX service message scope is contradictory")
+    if sender is None and mapping.service_attachment(message) is None:
+        raise PluginError("MAX message has no sender identity")
+    return message
 
 
 def validate_reply_ack(row: Any, chat_id: int, reply_to: int, me: int, cid: int, *, scheduled=False) -> None:

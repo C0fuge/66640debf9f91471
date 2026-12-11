@@ -638,19 +638,61 @@ impl Ingest {
         message: &Message,
         current: impl Fn(&Connection) -> bool,
     ) -> Result<Applied> {
-        let changed = || ch_db::Error::Invalid("unread attention target changed".into());
-        self.local_tx(&thread.account_id, "local.unread_attention_target", |conn, out, now| {
+        self.apply_sparse_history_target(owner, thread, generation, message, "local.unread_attention_target", current)
+    }
+
+    /// Materialize an independently received exact service-pin target without
+    /// advancing a history cursor or replacing concurrent cached observations.
+    #[cfg(target_os = "linux")]
+    pub fn apply_original_service_pin_target(
+        &self,
+        owner: &crate::runtime::AccountStorageObservation,
+        thread: &crate::history::ChatKey,
+        generation: &ch_db::HistoryGeneration,
+        message: &Message,
+        current: impl Fn(&Connection) -> bool,
+    ) -> Result<Applied> {
+        self.apply_sparse_history_target(owner, thread, generation, message, "local.service_pin_target", current)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn apply_sparse_history_target(
+        &self,
+        owner: &crate::runtime::AccountStorageObservation,
+        thread: &crate::history::ChatKey,
+        generation: &ch_db::HistoryGeneration,
+        message: &Message,
+        source: &'static str,
+        current: impl Fn(&Connection) -> bool,
+    ) -> Result<Applied> {
+        let changed = || ch_db::Error::Invalid("sparse history target changed".into());
+        self.local_tx(&thread.account_id, source, |conn, out, now| {
+            check_history_authority(conn, Some(owner), None)?;
+            ch_db::check_history_generation(conn, generation)?;
             if !current(conn) || owner.owner().account_id != thread.account_id
                 || message.chat_id != thread.chat_id || message.is_scheduled == Some(true)
+                || message.id.starts_with("local:") || !ch_protocol::common::is_valid_id(&message.id)
+                || ch_db::conversation_rowid(conn, &thread.account_id, &thread.chat_id)? != Some(generation.conversation_id)
+                || ch_db::history_message_suppressed(conn, generation.conversation_id, &message.id, false)?
                 || thread.topic_id.as_ref().is_some_and(|topic| Some(topic) != message.topic_id.as_ref())
             { return Err(changed().into()); }
             // No range cursor or gap is advanced by this singleton observation.
             // A concurrent cached target (including a tombstone) stays authoritative.
+            // The read can neither confirm a send nor alter the latest preview.
             if ch_db::get_message(conn, generation.conversation_id, &message.id)?.is_none() {
-                self.upsert_messages(conn, &owner.owner().plugin_id, &thread.account_id,
-                    std::slice::from_ref(message), now, out)?;
+                let mut message = message.clone();
+                if let Some(extension) = message.ext.as_mut()
+                    .and_then(|extensions| extensions.get_mut(&owner.owner().plugin_id))
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    extension.remove("client_id");
+                }
+                self.filter_message_paths(&thread.account_id, &mut message, out);
+                self.insert_fresh_message(conn, &thread.account_id, generation.conversation_id, &message, now)?;
+                out.push(Change::MessagesUpserted { chat_id: message.chat_id, created: vec![message.id], updated: Vec::new() });
             }
             if !current(conn) { return Err(changed().into()); }
+            check_history_authority(conn, Some(owner), None)?;
             Ok(())
         }).map(|(applied, ())| applied)
     }
