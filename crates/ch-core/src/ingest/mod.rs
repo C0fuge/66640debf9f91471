@@ -361,17 +361,19 @@ impl Ingest {
 
     /// Apply one plugin → core event for `plugin_id` inside a transaction.
     pub fn apply(&self, plugin_id: &str, event: Event) -> Result<Applied> {
-        self.apply_with_owner(plugin_id, event, None)
+        self.apply_with_owner(plugin_id, event, None, |_, _| ()).map(|(applied, ())| applied)
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn apply_owned(&self, plugin_id: &str, event: Event,
-        owners: &crate::runtime::LogicalOwners, origin: &crate::runtime::LogicalOwnerObservation) -> Result<Applied> {
-        self.apply_with_owner(plugin_id, event, Some((owners, origin)))
+    pub(crate) fn apply_owned<T: Default>(&self, plugin_id: &str, event: Event,
+        owners: &crate::runtime::LogicalOwners, origin: &crate::runtime::LogicalOwnerObservation,
+        observe: impl FnOnce(&Connection, &Applied) -> T) -> Result<(Applied, T)> {
+        self.apply_with_owner(plugin_id, event, Some((owners, origin)), observe)
     }
 
-    fn apply_with_owner(&self, plugin_id: &str, event: Event,
-        owner: Option<(&crate::runtime::LogicalOwners, &crate::runtime::LogicalOwnerObservation)>) -> Result<Applied> {
+    fn apply_with_owner<T: Default>(&self, plugin_id: &str, event: Event,
+        owner: Option<(&crate::runtime::LogicalOwners, &crate::runtime::LogicalOwnerObservation)>,
+        observe: impl FnOnce(&Connection, &Applied) -> T) -> Result<(Applied, T)> {
         let account_id = event_account(&event).to_owned();
         let name = event.name();
         let tx = self.db.transaction()?;
@@ -379,7 +381,7 @@ impl Ingest {
             && (origin.account_id() != account_id || origin.plugin_id() != plugin_id || !owners.validate(&tx, origin)?) {
             // Old queued native input is an acknowledged no-op, never a
             // lookup by ID that could adopt the replacement incarnation.
-            return Ok(Applied::new(&account_id, name));
+            return Ok((Applied::new(&account_id, name), T::default()));
         }
         self.check_account(&tx, plugin_id, &account_id)?;
         let mut out = Applied::new(&account_id, name);
@@ -486,10 +488,11 @@ impl Ingest {
         if let Some((owners, origin)) = owner
             && !owners.validate(&tx, origin)? {
             tx.rollback()?;
-            return Ok(Applied::new(&account_id, name));
+            return Ok((Applied::new(&account_id, name), T::default()));
         }
+        let observation = observe(&tx, &out);
         tx.commit()?;
-        Ok(out)
+        Ok((out, observation))
     }
 
     // ---- helpers ----------------------------------------------------------------------------

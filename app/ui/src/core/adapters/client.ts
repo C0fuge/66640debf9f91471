@@ -3,7 +3,7 @@ import { chatNotificationMethods, validChatNotificationParams, validChatNotifica
 import { fileImportMethods, validFileImportParams, validFileImportReply, validRecordingEnqueue, validRecordingOutcome, type FileImportMethod } from "../fileImport";
 import { validChatActivityChange } from "../chatActivity";
 import { validChatPreviewFields } from "../chatPreview";
-import { validConversationRead } from "../conversationRead";
+import { validConversationRead, validReadScopeToken } from "../conversationRead";
 import { validUnreadAttentionList, validUnreadAttentionParams } from "../unreadAttention";
 import { scheduledTime, validTextAcceptance } from "../textSchedule";
 import { validForwardBatchRequest, validForwardBatchResult, validForwardReview, type ForwardBatchRequest, type ForwardSource } from "../messageForward";
@@ -58,6 +58,11 @@ export function isChange(value: unknown): value is CoreChange {
   if (isObject(value) && value.kind === "chatActivity") return validChatActivityChange(value);
   if (isObject(value) && (value.kind === "accountActivityReset" || value.kind === "accountVoiceCaptureReset")) {
     return closed(value, ["kind", "accountId"]) && pinnedAccount(value.accountId);
+  }
+  if (isObject(value) && value.kind === "incomingReadTarget") {
+    return closed(value, ["kind", "thread", "messageId", "rowKey", "readScopeRevision"]) && mediaThread(value.thread)
+      && pinnedAccount(value.messageId) && !value.messageId.startsWith("local:") && emojiId(value.rowKey)
+      && validReadScopeToken(value.readScopeRevision);
   }
   if (isObject(value) && value.kind === "composerDraft") return closed(value, ["kind", "accountId", "chatId", "topicId"])
     && pinnedAccount(value.accountId) && pinnedAccount(value.chatId)

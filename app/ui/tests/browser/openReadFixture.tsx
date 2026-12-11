@@ -34,6 +34,11 @@ const inventory: Inventory = {
 };
 const key = (thread: ThreadKey) => JSON.stringify([thread.accountId, thread.chatId, thread.topicId]);
 const cleared = new Set<string>();
+const arrivals = new Map<string, number>();
+const readIncarnations = new Map<string, number>();
+const readScopeIdentity = (thread: ThreadKey) => (readIncarnations.get(key(thread)) ?? 1).toString(16).padStart(64, "0");
+const readScopeRevision = (thread: ThreadKey) =>
+  ((readIncarnations.get(key(thread)) ?? 1) * 100000 + (arrivals.get(key(thread)) ?? 0)).toString(16).padStart(64, "0");
 const unread = (thread: ThreadKey) => cleared.has(key(thread)) ? 0 : thread.chatId === "long" ? 160 : 1;
 const chat = (chatId: string): ChatSummary => {
   const thread = original(chatId);
@@ -51,7 +56,7 @@ const topic = (topicId: string): TopicSummary => {
 const proofs = new Map<string, ReplySelection>();
 let proofId = 0;
 const history = (thread: ThreadKey): HistoryPage => {
-  const count = thread.chatId === "long" ? 160 : 1;
+  const count = (thread.chatId === "long" ? 160 : 1) + (arrivals.get(key(thread)) ?? 0);
   const items = Array.from({ length: count }, (_, i) => {
     const id = String(70 + i);
     return { kind: "message" as const, message: { replyTo: null, rowKey: String(1000 + i), messageId: id,
@@ -64,7 +69,7 @@ const history = (thread: ThreadKey): HistoryPage => {
   const readSelection = { messageId: last.messageId, rowKey: last.rowKey,
     ownerContext: { ...ownerContext, contextToken: (++proofId).toString(16).padStart(32, "0") } };
   proofs.set(key(thread), readSelection);
-  return { ownerContext, readSelection, moreOlder: false, moreNewer: false, target: thread.chatId === "targeted" ? last.messageId : null,
+  return { ownerContext, readSelection, readScopeRevision: readScopeRevision(thread), readScopeIdentity: readScopeIdentity(thread), moreOlder: false, moreNewer: false, target: thread.chatId === "targeted" ? last.messageId : null,
     items, ...(thread.accountId === "other" ? { timestampHistory: "partial" as const } : {}) };
 };
 let locked = false;
@@ -128,6 +133,27 @@ Object.assign(window, { openReadFixture: {
   },
   notificationHeld: () => releaseNotification !== null,
   releaseNotification: () => { const send = releaseNotification; releaseNotification = null; send?.(); },
+  arrive: ({ thread, signal = true, wrongRow = false, badge = true }: {
+    thread: ThreadKey; signal?: boolean; wrongRow?: boolean; badge?: boolean;
+  }) => {
+    const next = (arrivals.get(key(thread)) ?? 0) + 1;
+    arrivals.set(key(thread), next);
+    if (badge) cleared.delete(key(thread));
+    const offset = (thread.chatId === "long" ? 159 : 0) + next;
+    emit({ kind: "account", accountId: thread.accountId });
+    if (thread.topicId !== null) emit({ kind: "topics", accountId: thread.accountId, chatId: thread.chatId });
+    const hint = { kind: "incomingReadTarget" as const, thread, readScopeRevision: readScopeRevision(thread),
+      messageId: String(70 + offset), rowKey: String((wrongRow ? 2000 : 1000) + offset) };
+    if (signal) emit(hint);
+    return hint;
+  },
+  readScopeIdentity,
+  replaceReadScope: (thread: ThreadKey) => {
+    readIncarnations.set(key(thread), (readIncarnations.get(key(thread)) ?? 1) + 1);
+    cleared.delete(key(thread));
+    emit({ kind: "account", accountId: thread.accountId });
+    return readScopeRevision(thread);
+  },
   requests: () => structuredClone(calls.filter(call => call.method === "markConversationRead")),
   saves: () => structuredClone(calls.filter(call => call.method === "saveAppPreferences")),
   preferences: () => structuredClone(preferences),

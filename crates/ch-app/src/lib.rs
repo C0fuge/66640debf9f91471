@@ -302,11 +302,16 @@ impl App {
         let renderer_lock=Arc::downgrade(&app_lock);
         let renderer_stop=stop.clone();
         tokio::spawn(async move {
+            let mut reset_through = None;
             loop {
                 let event=tokio::select! { _=renderer_stop.cancelled()=>break, event=renderer_source.recv()=>event };
                 let event=match event {Ok(event)=>event,Err(broadcast::error::RecvError::Lagged(_))=>Invalidation::Reset,Err(_)=>break};
                 let Some(lock)=renderer_lock.upgrade() else {break;};
+                if matches!(event, Invalidation::AppLockChanged | Invalidation::Reset | Invalidation::StorageUnavailable) {
+                    reset_through = Some(std::time::Instant::now());
+                }
                 if lock.is_locked()&&!matches!(event,Invalidation::AppLockChanged|Invalidation::Reset) {continue;}
+                if !event.fresh_incoming(reset_through) {continue;}
                 let _=renderer_sink.send(event);
             }
         });
@@ -315,7 +320,7 @@ impl App {
         // The authoritative UI read still fails; native titles retain safe EN defaults.
         let _=preferences.get().await;
         let pump = tokio::spawn(events::pump(
-            core.host().clone(),
+            core.clone(),
             core.subscribe(),
             outbox.subscribe(),
             steps.clone(),

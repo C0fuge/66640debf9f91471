@@ -93,7 +93,7 @@ function PreferencesDialog({client}: {client?: CoreClient}){
           onChange={event => store.edit({ markReadOnOpen: event.target.checked })}/>
         {t("Mark chats read when opened")}
       </label>
-      <p>{t("Sends read receipts for visible unread messages in supported chats. In ghost mode, opening a chat keeps it unread.")}</p>
+      <p>{t("Marks unread messages that are visible when you open or return to a supported chat, and while new messages arrive. Ghost mode keeps them unread.")}</p>
     </fieldset>
     {ghostAvailable && <GhostModeControl client={client}/>}
     {state.notice&&<p className="preferences-notice" role="status">{renderNotice(state.notice)}</p>}

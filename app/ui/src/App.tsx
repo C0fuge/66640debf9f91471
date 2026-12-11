@@ -12,7 +12,7 @@ import { ArrowLeft, LogIn, MessagesSquare, PanelsTopLeft, Plus, Search, Settings
 import type { AccountSummary, ChatSummary, CoreChange, CoreClient, TopicSummary, ThreadKey } from "./core";
 import { ChatListPane, initials } from "./components/ChatListPane";
 import { ThreadPane } from "./components/ThreadPane";
-import type { ReadOnOpen } from "./components/thread/openRead";
+import type { AutomaticReadIntent } from "./components/thread/openRead";
 import { conversationReadSupport } from "./core/conversationRead";
 import { Composer } from "./components/Composer";
 import { GlobalSearchPanel } from "./components/GlobalSearchPanel";
@@ -42,7 +42,7 @@ import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
 type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "privacy" | "accountSignOut" | "pinnedOrder" | "stickers" | "packs" | "savedGifs" | "emojiMedia" | "stickerHistory"; id: string };
-const anyChange = (change: CoreChange) => change.kind !== "preferences" && change.kind !== "ghostMode" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated" && change.kind !== "folderRulesInvalidated" && change.kind !== "accountSignOutInvalidated" && change.kind !== "relationshipCategories" && change.kind !== "chatActivity" && change.kind !== "accountActivityReset" && change.kind !== "accountVoiceCaptureReset";
+const anyChange = (change: CoreChange) => change.kind !== "incomingReadTarget" && change.kind !== "preferences" && change.kind !== "ghostMode" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated" && change.kind !== "folderRulesInvalidated" && change.kind !== "accountSignOutInvalidated" && change.kind !== "relationshipCategories" && change.kind !== "chatActivity" && change.kind !== "accountActivityReset" && change.kind !== "accountVoiceCaptureReset";
 
 function accountStatus(account: AccountSummary) {
   if (!account.enabled) return "Disabled";
@@ -82,12 +82,15 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   const [panel, setPanel] = useState<AccountPanel | null>(null);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [globalFocus, setGlobalFocus] = useState<GlobalDestination | null>(null);
-  const [openRead, setOpenRead] = useState<ReadOnOpen | null>(null);
-  const originalOpen = useRef<ReadOnOpen | null>(null);
+  const [openRead, setOpenRead] = useState<AutomaticReadIntent | null>(null);
+  const originalOpen = useRef<AutomaticReadIntent | null>(null);
+  const automaticNavigation = useRef(0);
+  const [automaticEpoch, setAutomaticEpoch] = useState(0);
   const cancelOpenRead = useCallback(() => {
     if (originalOpen.current) originalOpen.current.cancelled = true;
     originalOpen.current = null;
     setOpenRead(null);
+    setAutomaticEpoch(++automaticNavigation.current);
   }, []);
   const searchButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -123,9 +126,15 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   const topic = hasTopics && selectedTopic && validTopic(selectedTopic,parent.thread) ? selectedTopic : null;
   const topicKey = topic ? threadId(topic.thread) : "";
   const chat = parent && topic ? topicChat(parent,topic,topicChecked) : parent;
-  const originalThreadVisible = !error && !storageUnavailable && showThread && !panel && !topicsOpen && !globalSearchOpen
-    && !globalFocus && !preferencesState.open && preferencesState.ready && !!chat && !!openRead
-    && threadId(chat.thread) === threadId(openRead.thread);
+  const preferenceCurrent = useCallback(() => {
+    const current = preferences.snapshot();
+    return current.ready && !current.open && current.committed?.preferences.markReadOnOpen === true;
+  }, [preferences]);
+  const checkAutomaticRead = useCallback(() => automaticNavigation.current === automaticEpoch && preferenceCurrent(), [automaticEpoch, preferenceCurrent]);
+  const automaticVisible = !error && !storageUnavailable && showThread && !panel && !topicsOpen && !globalSearchOpen
+    && !globalFocus && !notificationTarget && !preferencesState.open && preferencesState.ready
+    && preferencesState.committed?.preferences.markReadOnOpen === true;
+  const originalThreadVisible = automaticVisible && !!chat && !!openRead && threadId(chat.thread) === threadId(openRead.thread);
   useLayoutEffect(() => {
     if (openRead && !originalThreadVisible) openRead.cancelled = true;
   }, [openRead, originalThreadVisible]);
@@ -135,12 +144,10 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     if (activityAccountId !== row.thread.accountId || !conversationReadSupport(row, account, platform)
       || typeof client.markConversationRead !== "function" || typeof client.getGhostMode !== "function") return;
     if (row.unreadCount <= 0 && row.markedUnread !== true) return;
-    const preferenceCurrent = () => {
-      const current = preferences.snapshot();
-      return current.ready && !current.open && current.committed?.preferences.markReadOnOpen === true;
-    };
     if (!preferenceCurrent() || document.visibilityState !== "visible" || !document.hasFocus()) return;
-    const intent = { thread: { ...row.thread }, preferenceCurrent, used: false, cancelled: false };
+    const epoch = automaticNavigation.current;
+    const intent: AutomaticReadIntent = { thread: { ...row.thread }, trigger: "open",
+      preferenceCurrent: () => automaticNavigation.current === epoch && preferenceCurrent(), used: false, cancelled: false };
     originalOpen.current = intent;
     setOpenRead(intent);
   }
@@ -350,6 +357,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
         <ThreadPane client={client} chat={chat} plugin={platform} account={account} mediaAccess={inventory?.mediaAccess}
           batchForward={!error && inventory?.composerAccess?.batchForward === true}
           readOnOpen={originalThreadVisible ? openRead : null}
+          automaticRead={automaticVisible ? checkAutomaticRead : null}
           unreadAttention={!error && showThread && inventory?.composerAccess?.unreadAttention === true
             && !panel && !topicsOpen && !globalSearchOpen}
           focusedPage={globalFocus && chat && threadId(globalFocus.topic?.thread ?? globalFocus.parent.thread) === threadId(chat.thread)

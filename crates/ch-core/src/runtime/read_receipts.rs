@@ -45,7 +45,8 @@ struct Frontier {
     watermark: Option<String>,
     last_message_at: Option<i64>,
     marked_unread: Option<bool>,
-    topic_birth: Option<(i64, i64)>,
+    parent_forum: Option<bool>,
+    topic_scope: Option<super::incoming_read::TopicReadScope>,
 }
 
 #[derive(Clone)]
@@ -61,6 +62,15 @@ struct Original {
 
 impl Original {
     fn snapshot(&self, conn: &Connection) -> Result<Option<Frontier>, ch_db::Error> {
+        self.snapshot_and_observe(conn, |_, _, _| ())
+            .map(|snapshot| snapshot.map(|(frontier, ())| frontier))
+    }
+
+    fn snapshot_and_observe<T>(
+        &self,
+        conn: &Connection,
+        observe: impl FnOnce(&ch_db::ConversationRow, &MessageRow, &Frontier) -> T,
+    ) -> Result<Option<(Frontier, T)>, ch_db::Error> {
         if self.owner.check(conn).is_err() {
             return Ok(None);
         }
@@ -101,15 +111,17 @@ impl Original {
                 watermark: topic.read_inbox_max_id,
                 last_message_at: topic.last_message_at,
                 marked_unread: None,
-                topic_birth: Some((topic.id, topic.created_at)),
+                parent_forum: chat.is_forum,
+                topic_scope: Some((topic.id, topic.created_at, topic.hidden)),
             }
         } else {
             Frontier {
                 count: chat.unread_count,
-                watermark: chat.read_inbox_max_id,
+                watermark: chat.read_inbox_max_id.clone(),
                 last_message_at: chat.last_message_at,
                 marked_unread: chat.marked_unread,
-                topic_birth: None,
+                parent_forum: chat.is_forum,
+                topic_scope: None,
             }
         };
 
@@ -149,7 +161,8 @@ impl Original {
                 return Ok(None);
             }
         }
-        Ok(Some(frontier))
+        let observed = observe(&chat, &message, &frontier);
+        Ok(Some((frontier, observed)))
     }
 }
 
@@ -159,6 +172,19 @@ pub struct ReadObservation {
     frontier: Frontier,
     run: CancellationToken,
     caps: Arc<Capabilities>,
+    scope: super::incoming_read::ReadScopeStamps,
+}
+
+impl ReadObservation {
+    /// Equality marker of the original displayed scope and cached anchor.
+    pub fn scope_revision(&self) -> &str {
+        &self.scope.revision
+    }
+
+    /// Original chat and topic identity independent of the current anchor.
+    pub fn scope_identity(&self) -> &str {
+        &self.scope.identity
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -305,6 +331,11 @@ impl ReadFrame {
         let Some(current) = self.observed.original.snapshot(conn).ok().flatten() else {
             return false;
         };
+        if current.parent_forum != self.observed.frontier.parent_forum
+            || current.topic_scope != self.observed.frontier.topic_scope
+        {
+            return false;
+        }
         if self.disposition.get() == Some(&Disposition::NativePublished) && self.plugin() == "max" {
             return self.inbox_echo.load(Ordering::Acquire) == ZERO_ECHO
                 && current == self.observed.frontier;
@@ -313,7 +344,6 @@ impl ReadFrame {
             // Some connectors send their genuine matching read.inbox update
             // before replying. Only accept that exact, fully read frontier.
             || (current.last_message_at == self.observed.frontier.last_message_at
-                && current.topic_birth == self.observed.frontier.topic_birth
                 && current.watermark.as_deref() == Some(&self.observed.original.message_id)
                 && current.count == 0
                 && current.marked_unread != Some(true))
@@ -362,11 +392,19 @@ impl Core {
             message_id: row.message_id.clone(),
         };
         let capture = original.clone();
-        let frontier = self
+        let (frontier, scope) = self
             .ingest()
             .with_ingest(move |ingest| {
                 let read = ingest.db().conn().unchecked_transaction()?;
-                capture.snapshot(&read)
+                capture.snapshot_and_observe(&read, |chat, row, frontier| {
+                    super::incoming_read::scope_stamps(
+                        capture.owner.owner(),
+                        chat,
+                        &capture.generation,
+                        frontier.topic_scope,
+                        row,
+                    )
+                })
             })
             .await
             .map_err(|_| MarkReadError::Unavailable)?
@@ -380,6 +418,7 @@ impl Core {
             frontier,
             run,
             caps,
+            scope,
         })
     }
 

@@ -46,12 +46,14 @@ pub struct DesktopIncoming {
     owner: super::LogicalOwnerObservation,
     applied: Arc<Applied>,
     observed_at: std::time::Instant,
+    read_targets: Arc<[super::IncomingReadTarget]>,
 }
 
 #[cfg(target_os = "linux")]
 impl DesktopIncoming {
-    pub(super) fn new(owner: super::LogicalOwnerObservation, applied: Arc<Applied>, observed_at: std::time::Instant) -> Self {
-        Self { owner, applied, observed_at }
+    pub(super) fn new(owner: super::LogicalOwnerObservation, applied: Arc<Applied>, observed_at: std::time::Instant,
+        read_targets: Vec<super::IncomingReadTarget>) -> Self {
+        Self { owner, applied, observed_at, read_targets: read_targets.into() }
     }
 
     /// The persisted change that prompted notification consideration.
@@ -62,6 +64,8 @@ impl DesktopIncoming {
     pub fn observed_at(&self) -> std::time::Instant { self.observed_at }
     /// A negative revocation gate. True does not authorize network or file access.
     pub fn is_current(&self) -> bool { !self.owner.is_revoked() }
+    /// The bounded exact live inbound refresh hints from this same commit.
+    pub fn read_targets(&self) -> &[super::IncomingReadTarget] { &self.read_targets }
 }
 
 /// Something changed in the core. Published after the change is persisted, so a subscriber

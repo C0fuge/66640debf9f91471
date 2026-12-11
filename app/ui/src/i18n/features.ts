@@ -1042,9 +1042,9 @@ export const featureMessages = {
   "Review limit reached. More saved messages may match; narrow the query or search again.": { en: "Review limit reached. More saved messages may match; narrow the query or search again.", ru: "Достигнут лимит просмотра. Возможны другие результаты; уточните запрос или повторите поиск." },
   "End of current saved-message results.": { en: "End of current saved-message results.", ru: "Конец текущих результатов поиска в сохранённых сообщениях." },
   "Mark chats read when opened": { en: "Mark chats read when opened", ru: "Отмечать чаты прочитанными при открытии" },
-  "Sends read receipts for visible unread messages in supported chats. In ghost mode, opening a chat keeps it unread.": {
-    en: "Sends read receipts for visible unread messages in supported chats. In ghost mode, opening a chat keeps it unread.",
-    ru: "Отправляет отметки прочтения для видимых непрочитанных сообщений в поддерживаемых чатах. В режиме невидимки чат остаётся непрочитанным.",
+  "Marks unread messages that are visible when you open or return to a supported chat, and while new messages arrive. Ghost mode keeps them unread.": {
+    en: "Marks unread messages that are visible when you open or return to a supported chat, and while new messages arrive. Ghost mode keeps them unread.",
+    ru: "Отмечает видимые сообщения при открытии поддерживаемого чата, возвращении к нему и получении новых сообщений. В режиме невидимки они остаются непрочитанными.",
   },
   "Jump to unread mention ({count})": { en: "Jump to unread mention ({count})", ru: "Перейти к непрочитанному упоминанию ({count})" },
   "Jump to unread reaction ({count})": { en: "Jump to unread reaction ({count})", ru: "Перейти к непрочитанной реакции ({count})" },

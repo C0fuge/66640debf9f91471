@@ -36,7 +36,7 @@ tags belong to the person linked to those chats.
 | Forward to several chats | Select up to 16 reviewed chats from the source account and forward one message in displayed order. Show each recipient's result. Stop at the first refusal or unconfirmed send. |
 | Keyboard chat navigation | Move within the visible chat list with Ctrl+Tab, Ctrl+Page Up/Down, or the focused row's arrow keys. Use Alt+Up/Down for unread chats, Ctrl+digits for folder tabs, and Ctrl+W to close the selected chat. Open settings with Ctrl+, and toggle ghost mode with Ctrl+Shift+G. |
 | Explicit read receipt | Mark the latest displayed incoming message read with the original history selection. In ghost mode apply the choice locally. With MAX, preserve unread counters until the matching staged zero and final acknowledgement settle. |
-| Read on conversation open | Enable the Privacy preference and explicitly open a chat or topic with its latest incoming target visible. Apply the same receipt selection as the manual action. Keep automatic receipts off until enabled and suspend them in ghost mode. |
+| Automatic read receipts | Enable the Privacy preference and open a chat or topic with its latest incoming target visible. The same receipt selection applies to an original live incoming message and when returning to the same visible conversation. Keep automatic receipts off until enabled and suspend them in ghost mode. |
 | Desktop notification policy | Apply global quiet hours and the optional exception for verified incoming mentions or replies. A separate silent category still suppresses sound when the mention bypasses another category's suppression. |
 | Desktop notification exceptions | Choose the general setting, always notify, or never notify in the original chat's options. Review and edit the same modes under Settings → Notifications → Exceptions. Keep the platform mute and custom sound on mode changes. Reject a saved form for a replaced chat. |
 | Settings search | Find available settings by English or Russian labels and keywords. Jump to the original section or field with the mouse or keyboard while retaining pending edits. |
@@ -46,7 +46,7 @@ tags belong to the person linked to those chats.
 
 | Area | Work to verify or complete from the old UI |
 |---|---|
-| Timeline | Optional automatic read receipts for incoming messages while the chat is open and when returning to the app, direct channel comments and custom service-message rows. |
+| Timeline | Direct channel comments and custom service-message rows. |
 | Chat list and navigation | Last-media thumbnails, per-sender activity labels and shared local folders. |
 | Composer and message actions | File-manager clipboard formats and dropping files over the message history, scheduled attachments and management of formatted or link-preview entries in the Telegram queue, silent media and album replies, linked mentions for members without a public username, forwarding a selection of messages, and media caption edits. |
 | Media | Copy an image or show the exact saved file in its folder, uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |
@@ -58,6 +58,12 @@ Keep the old app and its sessions available during the transition. A passing
 synthetic run verifies the build and its exercised workflows.
 
 ## Verified Linux checkpoint
+
+Run `48697777344` passed the UI, Python, Rust and native WebKit checks for
+source `d1d598f9`, including recording and attachment preparation. The release
+bundle verified all 156 files and both executable entrypoints. In the packaged
+app, an image from the system clipboard became a ready attachment without
+queuing a send.
 
 Run `48678568874` passed the UI, Python, Rust and native WebKit checks for
 source `92bf8108`, including the saved gallery controls and actions. The

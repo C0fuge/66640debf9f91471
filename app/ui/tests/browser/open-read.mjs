@@ -9,8 +9,10 @@ const server = await createServer({ server: { host: "127.0.0.1", port: 53726, st
 let browser;
 try {
   await server.listen();
-  browser = await chromium.launch({ executablePath: process.env.CH_CHROMIUM, headless: true });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  browser = await chromium.launch({ executablePath: process.env.CH_CHROMIUM, headless: true,
+    ignoreDefaultArgs: ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"] });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
   page.setDefaultTimeout(7500);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -210,8 +212,149 @@ try {
   await open("first");
   await ready();
   assert.deepEqual((await requests()).map(call => call.params.thread), [scope("first"), scope("second")]);
+  // Live events mark only their own fresh displayed target. A delayed or
+  // stale unread badge is independent of the original committed message hint.
+  await page.goto(new URL("?enabled", base).href);
+  await open("first");
+  await page.waitForFunction(() => window.openReadFixture.requests().length === 1);
+  await ready();
+  await change("hold", { method: "markConversationRead", chatId: "first" });
+  const firstLiveHint = await change("arrive", { thread: scope("first"), badge: false });
+  await held();
+  assert.equal((await requests()).at(-1).params.selection.messageId, "71");
+  assert.equal(await timeline.locator("[data-message-id='71']").isVisible(), true);
+  await exactClaim(scope("first"), 2);
+  await change("observe", firstLiveHint);
+  await change("arrive", { thread: scope("second") });
+  await change("arrive", { thread: scope("first"), signal: false });
+  await ready();
+  assert.equal((await requests()).length, 2, "duplicate, foreign and ordinary notices cannot read");
+  await change("arrive", { thread: scope("first"), wrongRow: true });
+  await ready();
+  assert.equal((await requests()).length, 2, "an equal native ID with a different row key cannot read");
+  await change("ghost", true);
+  await change("arrive", { thread: scope("first") });
+  await ready();
+  assert.equal((await requests()).length, 2, "live incoming stays unread in ghost mode");
+  await change("ghost", false);
+
+  // The actual account subscription serializes History work. The newer exact
+  // committed hint supersedes the older one while that earlier page is held.
+  await change("hold", { method: "history", chatId: "first" });
+  await change("arrive", { thread: scope("first") });
+  await held();
+  await change("arrive", { thread: scope("first") });
+  await change("release");
+  await page.waitForFunction(() => window.openReadFixture.requests().length === 3);
+  assert.equal((await requests()).at(-1).params.selection.messageId, "76");
+  await ready();
+
+  await open("forum");
+  await button("Topics").click();
+  await button("Open topic Fixture topic 42").click();
+  await page.waitForFunction(() => window.openReadFixture.requests().length === 4);
+  await ready();
+  await change("arrive", { thread: scope("forum", "43") });
+  await ready();
+  assert.equal((await requests()).length, 4, "incoming from another topic cannot read the active topic");
+  await change("arrive", { thread: scope("forum", "42") });
+  await page.waitForFunction(() => window.openReadFixture.requests().length === 5);
+  await ready();
+  assert.deepEqual((await requests()).at(-1).params.thread, scope("forum", "42"));
+
+  // A delayed hint keeps its old original scope revision even when the
+  // replacement latest page happens to reuse the message's exact two IDs.
+  await open("first");
+  await ready();
+  const old = await change("arrive", { thread: scope("first"), signal: false });
+  await timeline.locator(`[data-message-id="${old.messageId}"]`).waitFor();
+  await ready();
+  await change("hold", { method: "history", chatId: "first" });
+  const readScopeRevision = await change("replaceReadScope", scope("first"));
+  await held();
+  assert.notEqual(readScopeRevision, old.readScopeRevision);
+  await change("observe", old);
+  await change("release");
+  await ready();
+  assert.deepEqual((await change("proof", scope("first"))).messageId, old.messageId);
+  assert.deepEqual((await change("proof", scope("first"))).rowKey, old.rowKey);
+  assert.equal((await requests()).length, 5, "a prior scope revision cannot read a replacement with equal IDs");
+  await change("hold", { method: "markConversationRead", chatId: "first" });
+  await change("observe", { ...old, readScopeRevision });
+  await exactClaim(scope("first"), 6);
+
+  // Playwright emulates focus on every page by default. Turn that emulation
+  // off so switching actual tabs produces Chromium's trusted blur/focus.
+  await page.goto(new URL("?enabled", base).href);
+  const realFocus = await context.newCDPSession(page);
+  await realFocus.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+  await page.bringToFront();
+  await open("first");
+  await page.waitForFunction(() => window.openReadFixture.requests().length === 1);
+  await ready();
+  const originalScope = await change("readScopeIdentity", scope("first"));
+  const background = await context.newPage();
+  const backgroundFocus = await context.newCDPSession(background);
+  await backgroundFocus.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+  await background.bringToFront();
+  await page.waitForFunction(() => !document.hasFocus() || document.visibilityState === "hidden", undefined, { polling: 50 });
+  await change("arrive", { thread: scope("first") });
+  await page.waitForFunction(thread => window.openReadFixture.proof(thread)?.messageId === "71"
+    && document.querySelector(".thread-scroll")?.getAttribute("aria-busy") === "false", scope("first"), { polling: 50 });
+  assert.equal((await requests()).length, 1, "an incoming message in a hidden window does not send a receipt");
+  const backgroundProof = await change("proof", scope("first"));
+  assert.equal(await change("readScopeIdentity", scope("first")), originalScope,
+    "a new message can keep the exact original conversation");
+  await change("hold", { method: "markConversationRead", chatId: "first" });
+  await page.bringToFront();
+  await held();
+  assert.notDeepEqual((await requests()).at(-1).params.selection.ownerContext, backgroundProof.ownerContext);
+  await exactClaim(scope("first"), 2);
+  await page.evaluate(() => window.dispatchEvent(new FocusEvent("focus")));
+  await ready();
+  assert.equal((await requests()).length, 2, "ordinary/synthetic focus is not a departure and return");
+
+  await page.keyboard.press("Control+f");
+  await page.locator(".cached-search-panel").waitFor();
+  await background.bringToFront();
+  await page.waitForFunction(() => !document.hasFocus() || document.visibilityState === "hidden", undefined, { polling: 50 });
+  await change("arrive", { thread: scope("first") });
+  await page.bringToFront();
+  await ready();
+  assert.equal((await requests()).length, 2, "return with an inline search open does not send");
+  await page.keyboard.press("Escape");
+  await ready();
+  assert.equal((await requests()).length, 2);
+  // The account event can load a replacement while the UI still owns its
+  // identical selected thread IDs. Restore real focus with that exact
+  // latest call held and prove the prior scope cannot authorize the new one.
+  await page.goto(new URL("?enabled", base).href);
+  await realFocus.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+  await page.bringToFront();
+  await open("first");
+  await page.waitForFunction(() => window.openReadFixture.requests().length === 1);
+  await ready();
+  const departingScope = await change("readScopeIdentity", scope("first"));
+  const departingRow = await change("proof", scope("first"));
+  await background.bringToFront();
+  await page.waitForFunction(() => !document.hasFocus(), undefined, { polling: 50 });
+  await change("replaceReadScope", scope("first"));
+  await page.waitForFunction(({ thread, token }) => window.openReadFixture.proof(thread)?.ownerContext.contextToken !== token
+    && document.querySelector(".thread-scroll")?.getAttribute("aria-busy") === "false",
+  { thread: scope("first"), token: departingRow.ownerContext.contextToken }, { polling: 50 });
+  const replacementRow = await change("proof", scope("first"));
+  assert.notEqual(await change("readScopeIdentity", scope("first")), departingScope);
+  assert.deepEqual([replacementRow.messageId, replacementRow.rowKey], [departingRow.messageId, departingRow.rowKey]);
+  await change("hold", { method: "history", chatId: "first" });
+  await page.bringToFront();
+  await held();
+  await change("release");
+  await ready();
+  assert.equal((await requests()).length, 1, "foreground restoration cannot adopt a replacement scope with equal row IDs");
+
+  await background.close();
   assert.deepEqual(errors, []);
-  console.log("Explicit conversation-open read browser paths passed (EN/RU, desktop and 375px)");
+  console.log("Automatic conversation read browser paths passed (open, incoming, focus, EN/RU 1280/375)");
 } finally {
   await browser?.close();
   await server.close();

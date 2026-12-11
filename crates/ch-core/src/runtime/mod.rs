@@ -70,6 +70,12 @@ pub use accounts::{
 pub use bus::{AccountChange, ChangeBus, CoreChange};
 #[cfg(target_os = "linux")]
 pub use bus::DesktopIncoming;
+#[cfg(target_os = "linux")]
+mod incoming_read;
+#[cfg(target_os = "linux")]
+pub(crate) use incoming_read::IncomingReadSource;
+#[cfg(target_os = "linux")]
+pub use incoming_read::IncomingReadTarget;
 pub use error::{RuntimeError, SettingsProblem};
 pub use managed_proof::{ManagedProofError, ManagedProofTransaction, ManagedProofWriter};
 #[cfg(target_os="linux")]

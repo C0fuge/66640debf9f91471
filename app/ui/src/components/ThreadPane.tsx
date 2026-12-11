@@ -22,8 +22,9 @@ import { ChatAvatar } from "./thread/ChatAvatar";
 import { watchLocalHistory } from "./thread/historySignal";
 import { failureCode, failureText, threadId } from "./thread/shared";
 import { useAccountReads } from "./thread/useAccountReads";
-import { conversationReadSupport, latestConversationRead, type ConversationRead } from "../core/conversationRead";
-import { claimOpenRead, paintedReadTarget, visibleConversation, visibleReadTarget, watchOpenReadVisibility, type ReadOnOpen } from "./thread/openRead";
+import { conversationReadSupport, latestConversationRead, validReadScopeToken, type ConversationRead } from "../core/conversationRead";
+import { claimOpenRead, foreground, paintedReadTarget, regularConversation, visibleConversation, visibleReadTarget,
+  watchOpenReadVisibility, watchReadForeground, watchReadModal, type AutomaticReadIntent } from "./thread/openRead";
 import { unreadAttentionSupport } from "../core/unreadAttention";
 import { unreadAttentionSession } from "./thread/unreadAttention";
 import { actionSession, messageActions, outcomeUnknown, type MessageAction } from "./thread/actions";
@@ -183,9 +184,10 @@ type ScrollTarget = { bottom: true } | { key: string; inset: number } | { unread
 
 const readHistoryStaleNotice = "Saved history changed. Reload it before marking the conversation read.";
 
-function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen }: {
+function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead }: {
   client: CoreClient; chat: ChatSummary; plugin?: PluginSummary | null; account?: AccountSummary | null; mediaAccess?: MediaAccess; focusedPage?: HistoryPage|null;
-  batchForward?: boolean; unreadAttention?: boolean; readOnOpen?: ReadOnOpen | null;
+  batchForward?: boolean; unreadAttention?: boolean; readOnOpen?: AutomaticReadIntent | null;
+  automaticRead?: (() => boolean) | null;
 }) {
   const { t, renderNotice, locale, formatNumber } = useLocale();
   const { thread } = chat;
@@ -201,9 +203,12 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const markedUnread = chat.markedUnread === true;
   const unreadSummary = useMemo(() => ({ unreadCount, markedUnread }), [unreadCount, markedUnread]);
   const currentUnread = useRef(unreadSummary);
-  const openReadCurrent = useRef<{ intent: ReadOnOpen; stop: () => void } | null>(null);
+  const openReadCurrent = useRef<{ intent: AutomaticReadIntent; stop: () => void } | null>(null);
+  const automaticDeparture = useRef<{ readScopeIdentity: string; stop: () => void } | null>(null);
+  const liveReadTargets = useRef(new Set<string>());
+  const regularLatest = useRef<HistoryPage | null>(null);
   useLayoutEffect(() => { currentUnread.current = unreadSummary; }, [unreadSummary]);
-  const spentRead = useRef<{ proof: string; row: string; unreadSummary: typeof unreadSummary } | null>(null);
+  const spentRead = useRef<{ proof: string; row: string; readScopeRevision?: string; unreadSummary: typeof unreadSummary } | null>(null);
   const unresolvedReadRow = useRef<string | null>(null);
   const [markingRead, setMarkingRead] = useState(false);
   const [readNotice, setReadNotice] = useState("");
@@ -231,6 +236,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const [searchOpen, setSearchOpen] = useState(false);
   const focusSearchOnOpen = useRef(false);
   const [cachedFocus, setCachedFocus] = useState(false);
+  useLayoutEffect(() => {
+    regularLatest.current = page === latestReadPage.current && !cachedFocus ? page : null;
+  }, [page, cachedFocus]);
   const focusRow = useRef<string | null>(null);
   const globalPage = useRef<HistoryPage | null>(null);
   const skipFirstRead = useRef(false);
@@ -258,11 +266,32 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const [,renderPreview]=useState(0);
   useEffect(()=>previewNav.subscribe(()=>renderPreview(value=>value+1)),[previewNav]);
   useEffect(() => () => { ++navigationEpoch.current;previewNav.invalidate(); }, [previewNav]);
-  function cancelAutomaticRead() {
-    if (openReadCurrent.current) openReadCurrent.current.intent.cancelled = true;
+  function clearAutomaticDeparture() {
+    const departure = automaticDeparture.current;
+    automaticDeparture.current = null;
+    departure?.stop();
   }
-  function beginNavigation(active: () => boolean = () => true, fromOpenRead = false) {
-    if (!fromOpenRead) cancelAutomaticRead();
+  function cancelAutomaticRead() {
+    if (openReadCurrent.current) {
+      openReadCurrent.current.intent.cancelled = true;
+      openReadCurrent.current.stop();
+      openReadCurrent.current = null;
+    }
+    clearAutomaticDeparture();
+  }
+  function stageAutomaticRead(intent: AutomaticReadIntent) {
+    cancelAutomaticRead();
+    const pending = { intent, stop: watchOpenReadVisibility(() => { intent.cancelled = true; }) };
+    openReadCurrent.current = pending;
+    return pending;
+  }
+  function regularLatestViewport() {
+    const viewport = scroller.current;
+    return !!viewport && regularLatest.current && readConnectedNow.current && automaticRead?.() === true
+      && regularConversation(viewport) && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 48;
+  }
+  function beginNavigation(active: () => boolean = () => true, preserveAutomatic = false) {
+    if (!preserveAutomatic) cancelAutomaticRead();
     attentionWindow.current = false;
     const epoch = ++navigationEpoch.current;
     return () => active() && epoch === navigationEpoch.current;
@@ -427,7 +456,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     if (background && attentionWindow.current) return;
     if (skipFirstRead.current) { skipFirstRead.current = false; return; }
     const pending = background ? openReadCurrent.current : null;
-    const current = beginNavigation(active, !!pending);
+    const current = beginNavigation(active, background);
     const galleryRevision = galleryHistory.revision();
     const readEpoch = readResultEpoch.current;
     const original = pending?.intent;
@@ -447,16 +476,33 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
         setUnreadMarker(marker);
         if (marker) scrollTarget.current = { unread: marker.key };
       }
-      if (opening) await markOnOpen(opening, projected, readEpoch, current, active);
-    } finally { pending?.stop(); }
+      if (opening) await markAutomatically(opening, projected, readEpoch, current, active);
+    } finally {
+      pending?.stop();
+      if (openReadCurrent.current === pending) openReadCurrent.current = null;
+    }
   }
   function observeHistory(change: CoreChange) {
     galleryHistory.observe(change);
-    if (openReadCurrent.current && (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
+    if (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
       || change.kind === "ghostMode" || change.kind === "preferences" || change.kind === "appLockChanged"
       || change.kind === "accountVoiceCaptureReset" && change.accountId === thread.accountId
-      || (change.kind === "historyClear" || change.kind === "topics") && change.accountId === thread.accountId && change.chatId === thread.chatId)) {
-      openReadCurrent.current.intent.cancelled = true;
+      || change.kind === "historyClear" && change.accountId === thread.accountId && change.chatId === thread.chatId) {
+      cancelAutomaticRead();
+    }
+    // Only the original committed incoming event authorizes a live attempt.
+    // The usual account/topic notice can have started an earlier passive read.
+    if (change.kind === "incomingReadTarget" && automaticRead && threadId(change.thread) === threadId(thread)
+      && validReadScopeToken(change.readScopeRevision) && foreground() && regularLatestViewport()) {
+      const target = { messageId: change.messageId, rowKey: change.rowKey, readScopeRevision: change.readScopeRevision };
+      const key = JSON.stringify([target.messageId, target.rowKey, target.readScopeRevision]);
+      const seen = liveReadTargets.current;
+      if (!seen.has(key)) {
+        if (seen.size >= 32) seen.delete(seen.values().next().value!);
+        seen.add(key);
+        stageAutomaticRead({ thread, trigger: "incoming", target, preferenceCurrent: automaticRead, used: false, cancelled: false });
+        reads.reload();
+      }
     }
     if (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
       || change.kind === "accountVoiceCaptureReset" && change.accountId === thread.accountId
@@ -482,16 +528,42 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   }
   const reads = useAccountReads(client, thread.accountId, active => readCached(active, true), observeHistory);
   useLayoutEffect(() => {
+    if (!automaticRead || !readConnected) return;
+    const unwatch = watchReadForeground(() => {
+      cancelAutomaticRead();
+      const readScopeIdentity = regularLatest.current?.readScopeIdentity;
+      if (regularLatestViewport() && validReadScopeToken(readScopeIdentity)) {
+        automaticDeparture.current = { readScopeIdentity, stop: watchReadModal(clearAutomaticDeparture) };
+      }
+    }, () => {
+      const departure = automaticDeparture.current;
+      clearAutomaticDeparture();
+      if (!departure || !regularLatestViewport()) return;
+      stageAutomaticRead({ thread, trigger: "return", readScopeIdentity: departure.readScopeIdentity,
+        preferenceCurrent: automaticRead, used: false, cancelled: false });
+      reads.reload();
+    });
+    return () => {
+      unwatch();
+      clearAutomaticDeparture();
+      // The explicit parent intent can still belong to this mount during
+      // StrictMode effect setup. Its own effect handles its replacement.
+      if (openReadCurrent.current?.intent.trigger !== "open") cancelAutomaticRead();
+    };
+  }, [automaticRead, client, readConnected, reads.reload]);
+  useLayoutEffect(() => {
     if (!readOnOpen || readOnOpen.cancelled) return;
-    const stop = watchOpenReadVisibility(() => { readOnOpen.cancelled = true; });
-    openReadCurrent.current = { intent: readOnOpen, stop };
+    const pending = stageAutomaticRead(readOnOpen);
     // The initial subscription owns the first read. A new explicit open of a
     // still-mounted mobile selection needs a new exact latest page as well.
     if (reads.subscribed) reads.reload();
-    return () => { stop(); openReadCurrent.current = null; };
+    return () => {
+      pending.stop();
+      if (openReadCurrent.current === pending) openReadCurrent.current = null;
+    };
   }, [readOnOpen, reads.reload]);
   useEffect(() => watchLocalHistory(client, thread, () => {
-    if (openReadCurrent.current) openReadCurrent.current.intent.cancelled = true;
+    cancelAutomaticRead();
     galleryHistory.invalidate(); attention.invalidate(); attentionWindow.current = false; reads.reload();
   }), [client, thread, reads.reload, galleryHistory, attention]);
   useLayoutEffect(() => {
@@ -560,7 +632,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     try {
       if (await request.call(client, input) !== null) throw { outcomeUnknown: true };
       if (!current()) return;
-      spentRead.current = { proof, row, unreadSummary: originalUnread };
+      spentRead.current = { proof, row, readScopeRevision: originalPage?.readScopeRevision, unreadSummary: originalUnread };
       setReadNotice("Read status updated.");
     } catch (cause) {
       unknown = outcomeUnknown(cause);
@@ -585,13 +657,19 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     reads.run(active => submitRead(readInput, page, admittedEpoch, active));
   }
 
-  async function markOnOpen(opening: ReadOnOpen, originalPage: HistoryPage, readEpoch: number, navigationCurrent: () => boolean, active: () => boolean) {
+  async function markAutomatically(opening: AutomaticReadIntent, originalPage: HistoryPage, readEpoch: number, navigationCurrent: () => boolean, active: () => boolean) {
     const input = account && latestConversationRead(thread, originalPage, account.pluginId);
-    if (!input || !client.getGhostMode || threadId(thread) !== threadId(opening.thread)) return;
+    if (!input || !client.getGhostMode || threadId(thread) !== threadId(opening.thread)
+      || opening.trigger === "incoming" && (input.selection.messageId !== opening.target.messageId
+        || input.selection.rowKey !== opening.target.rowKey || originalPage.readScopeRevision !== opening.target.readScopeRevision)
+      || opening.trigger === "return" && originalPage.readScopeIdentity !== opening.readScopeIdentity) return;
+    const row = JSON.stringify([input.selection.messageId, input.selection.rowKey]);
+    const unused = () => unresolvedReadRow.current !== row && (spentRead.current?.row !== row
+      || spentRead.current.readScopeRevision !== originalPage.readScopeRevision || spentRead.current.unreadSummary !== currentUnread.current);
     const stillOwner = () => navigationCurrent() && openReadCurrent.current?.intent === opening && !opening.cancelled;
-    const current = () => stillOwner() && opening.preferenceCurrent() && readConnectedNow.current
+    const current = () => stillOwner() && opening.preferenceCurrent() && readConnectedNow.current && unused()
       && readEpoch === readResultEpoch.current && latestReadPage.current === originalPage && galleryHistory.current(originalPage)
-      && (currentUnread.current.unreadCount > 0 || currentUnread.current.markedUnread)
+      && (opening.trigger === "incoming" || currentUnread.current.unreadCount > 0 || currentUnread.current.markedUnread)
       && visibleConversation(scroller.current);
     const target = () => visibleReadTarget(scroller.current, input.selection);
     if (!current() || !await paintedReadTarget(current, target)) return;
@@ -1113,9 +1191,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   </section>;
 }
 
-export function ThreadPane({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen }:
-  ThreadPaneProps & { readOnOpen?: ReadOnOpen | null }) {
+export function ThreadPane({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead }:
+  ThreadPaneProps & { readOnOpen?: AutomaticReadIntent | null; automaticRead?: (() => boolean) | null }) {
   const { t } = useLocale();
   if (!chat) return <section className="thread-pane thread-empty" aria-label={t("Conversation")}>{t("Select a conversation")}</section>;
-  return <SelectedThread key={threadId(chat.thread)} client={client} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} focusedPage={focusedPage} batchForward={batchForward} unreadAttention={unreadAttention} readOnOpen={readOnOpen} />;
+  return <SelectedThread key={threadId(chat.thread)} client={client} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} focusedPage={focusedPage} batchForward={batchForward} unreadAttention={unreadAttention} readOnOpen={readOnOpen} automaticRead={automaticRead} />;
 }

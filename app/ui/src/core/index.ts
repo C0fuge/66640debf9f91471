@@ -277,6 +277,8 @@ export interface HistorySample {
 
 export interface HistoryPage {
   readSelection?: ReplySelection;
+  readScopeRevision?: string;
+  readScopeIdentity?: string;
   historyGeneration?:string|null;
   timestampHistory?: "partial" | "noProgress";
   target?: string | null;
@@ -491,6 +493,7 @@ export type CoreChange =
   | { kind: "topics"; accountId: string; chatId: string }
   | { kind: "folders"; accountId: string }
   | { kind: "historyClear";accountId:string;chatId:string }
+  | { kind: "incomingReadTarget"; thread: ThreadKey; messageId: string; rowKey: string; readScopeRevision: string }
   | ({ kind: "composerDraft" } & ThreadKey)
   | import("./chatActivity").ChatActivityChange
   | { kind: "accountActivityReset"; accountId: string }

@@ -1,35 +1,75 @@
 import type { CoreClient, ReplySelection, ThreadKey } from "../../core";
 import { threadId } from "./shared";
 
-export interface ReadOnOpen {
+export type AutomaticReadIntent = {
   readonly thread: ThreadKey;
   readonly preferenceCurrent: () => boolean;
   used: boolean;
   cancelled: boolean;
-}
+} & ({ trigger: "open" } | { trigger: "return"; readonly readScopeIdentity: string } | {
+  trigger: "incoming";
+  readonly target: Pick<ReplySelection, "messageId" | "rowKey"> & { readScopeRevision: string };
+});
 
 const dialogSelector = 'dialog[open], [role="dialog"][aria-modal="true"]';
 const visibleDialog = () => Array.from(document.querySelectorAll<HTMLElement>(dialogSelector))
   .some(dialog => dialog.getClientRects().length > 0);
 
-export function visibleConversation(viewport: HTMLElement | null) {
-  return !!viewport?.getClientRects().length && document.visibilityState === "visible" && document.hasFocus() && !visibleDialog()
+export const foreground = () => document.visibilityState === "visible" && document.hasFocus();
+
+export function regularConversation(viewport: HTMLElement | null) {
+  return !!viewport?.getClientRects().length && !visibleDialog()
     && !viewport.closest(".thread-pane")?.querySelector(".cached-search-panel");
 }
 
-export function watchOpenReadVisibility(revoke: () => void) {
-  const hidden = () => { if (document.visibilityState !== "visible") revoke(); };
+export function visibleConversation(viewport: HTMLElement | null) {
+  return foreground() && regularConversation(viewport);
+}
+
+export function watchReadModal(revoke: () => void) {
   const observer = new MutationObserver(changes => {
     if (visibleDialog() || changes.some(change => change.target instanceof HTMLDialogElement
       && change.attributeName === "open" && change.oldValue !== null)) revoke();
   });
   observer.observe(document.body, { subtree: true, childList: true, attributeFilter: ["open"], attributeOldValue: true });
+  return () => observer.disconnect();
+}
+
+export function watchOpenReadVisibility(revoke: () => void) {
+  const hidden = () => { if (document.visibilityState !== "visible") revoke(); };
+  const stop = watchReadModal(revoke);
   window.addEventListener("blur", revoke);
   document.addEventListener("visibilitychange", hidden);
   return () => {
-    observer.disconnect();
+    stop();
     window.removeEventListener("blur", revoke);
     document.removeEventListener("visibilitychange", hidden);
+  };
+}
+
+export function watchReadForeground(left: () => void, returned: () => void) {
+  let away = !foreground();
+  const blur = (event: Event) => {
+    if (!event.isTrusted || away) return;
+    away = true;
+    left();
+  };
+  const focus = (event: Event) => {
+    if (!event.isTrusted || !away || !foreground()) return;
+    away = false;
+    returned();
+  };
+  const visibility = (event: Event) => {
+    if (document.visibilityState === "visible") focus(event);
+    else blur(event);
+  };
+  window.addEventListener("blur", blur);
+  window.addEventListener("focus", focus);
+  document.addEventListener("visibilitychange", visibility);
+  return () => {
+    window.removeEventListener("blur", blur);
+    window.removeEventListener("focus", focus);
+    document.removeEventListener("visibilitychange", visibility);
   };
 }
 

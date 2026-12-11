@@ -44,12 +44,21 @@ impl App {
                 )
                 .await
                 .ok()
-                .map(|proof| (row.message_id.clone(), row.id.to_string(), proof))
+                .map(|proof| {
+                    (
+                        row.message_id.clone(),
+                        row.id.to_string(),
+                        proof.scope_revision().to_owned(),
+                        proof.scope_identity().to_owned(),
+                        proof,
+                    )
+                })
         } else {
             None
         };
         let mut value = self.project_reaction_history(page).await?;
-        if let Some((message_id, row_key, observed)) = observed
+        if let Some((message_id, row_key, read_scope_revision, read_scope_identity, observed)) =
+            observed
             && let Ok(owner_context) = serde_json::from_value(value["ownerContext"].clone())
             && let Some(selection) = self.text_admissions.replies.remember_read_anchor(
                 thread.chat_key(),
@@ -63,6 +72,8 @@ impl App {
         {
             value["readSelection"] =
                 serde_json::to_value(selection).map_err(|_| Failure::Internal)?;
+            value["readScopeRevision"] = Value::String(read_scope_revision);
+            value["readScopeIdentity"] = Value::String(read_scope_identity);
         }
         Ok(value)
     }

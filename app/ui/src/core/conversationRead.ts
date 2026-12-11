@@ -5,6 +5,7 @@ import { cachedMediaToken } from "./mediaSource";
 import { pinnedAccount } from "./pinnedOrder";
 
 export type ConversationRead = { thread: ThreadKey; selection: ReplySelection };
+export const validReadScopeToken = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 
 export function validConversationRead(value: unknown): value is ConversationRead {
   if (!closed(value, ["thread", "selection"]) || !mediaThread(value.thread)) return false;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AccountSummary, ChatSummary, CoreRequest, HistoryPage, Message, PluginSummary, ThreadKey } from "../src/core";
-import { createClient } from "../src/core/adapters/client";
+import { createClient, isChange } from "../src/core/adapters/client";
 import { conversationReadSupport, latestConversationRead, validConversationRead } from "../src/core/conversationRead";
 
 const thread: ThreadKey = { accountId: "owner", chatId: "chat", topicId: "topic" };
@@ -62,4 +62,19 @@ test("typed adapter sends only one exact read update and admits a null ACK only"
     await assert.rejects(client.markConversationRead!(params), { code: "unavailable", outcomeUnknown: true, retrySafe: false });
     assert.equal(sent.length, before + 1);
   }
+});
+
+
+test("live incoming hint is a minimal exact scope and original cached row", () => {
+  const hint = { kind: "incomingReadTarget", thread: { accountId: "owner", chatId: "peer", topicId: null }, messageId: "301", rowKey: "44", readScopeRevision: "a".repeat(64) };
+  assert.equal(isChange(hint), true);
+  assert.equal(isChange({ ...hint, thread: { ...hint.thread, topicId: "42" } }), true);
+  assert.equal(isChange({ ...hint, messageId: "local:301" }), false);
+  assert.equal(isChange({ ...hint, rowKey: "01" }), false);
+  assert.equal(isChange({ ...hint, readScopeRevision: undefined }), false);
+  assert.equal(isChange({ ...hint, readScopeRevision: "A".repeat(64) }), false);
+  assert.equal(isChange({ ...hint, readScopeRevision: "a".repeat(63) }), false);
+  assert.equal(isChange({ ...hint, thread: { accountId: "owner", chatId: "peer" } }), false);
+  assert.equal(isChange({ ...hint, ownerContext: {} }), false);
+  assert.equal(isChange({ ...hint, thread: { ...hint.thread, unrelated: true } }), false);
 });

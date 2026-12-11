@@ -48,9 +48,29 @@ pub enum Invalidation {
         action: PresenceAction,
         expires_at: Option<String>,
     },
+    #[cfg(target_os = "linux")]
+    IncomingReadTarget {
+        thread: crate::NotificationThread,
+        message_id: String,
+        row_key: String,
+        read_scope_revision: String,
+        #[serde(skip)]
+        original: Arc<ch_core::runtime::IncomingReadTarget>,
+    },
     AccountActivityReset { account_id: String },
     AccountVoiceCaptureReset { account_id: String },
 }
+impl Invalidation {
+    pub(crate) fn fresh_incoming(&self, reset_through: Option<std::time::Instant>) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Self::IncomingReadTarget { original, .. } = self {
+            return original.is_current() && reset_through.is_none_or(|reset| original.accepted_at() > reset);
+        }
+        let _ = reset_through;
+        true
+    }
+}
+
 pub(crate) type Steps = Arc<Mutex<BTreeMap<String, (String, AuthStep)>>>;
 
 pub(crate) fn notify(tx: &broadcast::Sender<Invalidation>, id: &str) {
@@ -219,7 +239,7 @@ fn applied(steps: &Steps, plugin: &str, a: &Applied) {
 
 #[allow(clippy::too_many_arguments)] // The two event streams fan out to independent scoped app services.
 pub(crate) async fn pump(
-    host: HostHandle,
+    runtime: Arc<ch_core::runtime::Core>,
     mut core: broadcast::Receiver<CoreChange>,
     mut outbox: broadcast::Receiver<OutboxChange>,
     steps: Steps,
@@ -230,11 +250,14 @@ pub(crate) async fn pump(
     tx: broadcast::Sender<Invalidation>,
     stop: CancellationToken,
 ) {
+    let host = runtime.host();
     let mut media_tick=tokio::time::interval(std::time::Duration::from_millis(250));
     media_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut activity = BTreeMap::<String, ActivityWindow>::new();
-    let mut recording = RecordingAccounts::snapshot(&host);
+    let mut recording = RecordingAccounts::snapshot(host);
     let mut reset_expiry_through = 0;
+    #[cfg(target_os = "linux")]
+    let mut reset_read_through = None;
     loop {
         tokio::select! {
             _=stop.cancelled()=>break,
@@ -245,12 +268,34 @@ pub(crate) async fn pump(
             },
             event=core.recv()=>match event {
                 #[cfg(target_os="linux")]
-                Ok(CoreChange::DesktopIncoming(_))=>{},
+                Ok(CoreChange::DesktopIncoming(source))=>{
+                    if source.read_targets().is_empty() || runtime.storage_failed() { continue; }
+                    let targets = source.read_targets().iter().filter(|target| {
+                        target.is_current() && reset_read_through.is_none_or(|reset| target.accepted_at() > reset)
+                    }).cloned().collect::<Vec<_>>();
+                    if targets.is_empty() { continue; }
+                    let current = runtime.ingest().with_ingest(move |ingest| {
+                        let Ok(snapshot) = ingest.db().conn().unchecked_transaction() else { return Vec::new(); };
+                        targets.into_iter().filter(|target| target.current_in(&snapshot)).collect::<Vec<_>>()
+                    }).await.unwrap_or_default();
+                    for original in current {
+                        if !original.is_current() || runtime.storage_failed() || stop.is_cancelled() { continue; }
+                        let thread = original.thread();
+                        let _ = tx.send(Invalidation::IncomingReadTarget {
+                            thread: crate::NotificationThread { account_id:thread.account_id.clone(),
+                                chat_id:thread.chat_id.clone(), topic_id:thread.topic_id.clone() },
+                            message_id: original.message_id().into(), row_key: original.row_key().to_string(),
+                            read_scope_revision: original.scope_revision().into(), original: Arc::new(original),
+                        });
+                    }
+                },
                 Ok(CoreChange::StorageUnavailable)=>{
                     ingress.close();media.close();reactions.close();
                     activity.clear();
                     recording = RecordingAccounts::default();
                     reset_expiry_through = ch_db::now_millis() + ACTIVITY_TTL_MS;
+                    #[cfg(target_os = "linux")]
+                    { reset_read_through = Some(std::time::Instant::now()); }
                     let _=tx.send(Invalidation::StorageUnavailable);
                 }
                 Ok(CoreChange::Ingested{plugin_id,applied:a})=>{
@@ -289,6 +334,8 @@ pub(crate) async fn pump(
                     if !state.is_running() {
                         activity.clear();
                         reset_expiry_through = ch_db::now_millis() + ACTIVITY_TTL_MS;
+                        #[cfg(target_os = "linux")]
+                        { reset_read_through = Some(std::time::Instant::now()); }
                         reactions.invalidate_plugin(&plugin_id);
                         steps.lock().unwrap_or_else(|e|e.into_inner()).retain(|_,(owner,_)|owner!=&plugin_id);
                         let _=tx.send(Invalidation::Reset);
@@ -331,8 +378,10 @@ pub(crate) async fn pump(
                     ingress.reset_progress();
                     reactions.invalidate_all();
                     activity.clear();
-                    recording = RecordingAccounts::snapshot(&host);
+                    recording = RecordingAccounts::snapshot(host);
                     reset_expiry_through = ch_db::now_millis() + ACTIVITY_TTL_MS;
+                    #[cfg(target_os = "linux")]
+                    { reset_read_through = Some(std::time::Instant::now()); }
                     steps.lock().unwrap_or_else(|e|e.into_inner()).clear();
                     let _=tx.send(Invalidation::Reset);
                 }
@@ -346,6 +395,8 @@ pub(crate) async fn pump(
                     ingress.reset_progress();
                     activity.clear();
                     reset_expiry_through = ch_db::now_millis() + ACTIVITY_TTL_MS;
+                    #[cfg(target_os = "linux")]
+                    { reset_read_through = Some(std::time::Instant::now()); }
                     let _=tx.send(Invalidation::Reset);
                 }
                 Err(RecvError::Closed)=>break,
@@ -513,3 +564,7 @@ mod clear_history_events_tests {
         applied.event="local.other".into();notify_applied(&send,&applied,true,0);assert!(matches!(receive.try_recv().unwrap(),Invalidation::Account {..}));assert!(receive.try_recv().is_err());
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "incoming_read_events_tests.rs"]
+mod incoming_read_tests;

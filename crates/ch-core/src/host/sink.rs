@@ -32,6 +32,16 @@ pub(crate) trait OwnedEventSink: Send + Sync + 'static {
         plugin_id: &str,
         origin: crate::runtime::LogicalOwnerObservation,
         event: Event,
+    ) -> Result<(), String> {
+        self.deliver_owned_with_incoming(plugin_id, origin, event, None).await
+    }
+
+    async fn deliver_owned_with_incoming(
+        &self,
+        plugin_id: &str,
+        origin: crate::runtime::LogicalOwnerObservation,
+        event: Event,
+        incoming_read: Option<crate::runtime::IncomingReadSource>,
     ) -> Result<(), String>;
 }
 

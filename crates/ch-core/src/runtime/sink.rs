@@ -183,7 +183,8 @@ impl EventSink for IngestSink {
             .with_ingest(move |i| i.apply(&pid, event))
             .await
             .map_err(|e| e.to_string())?;
-        self.publish_result(plugin_id, name, r, None, None)
+        self.publish_result(plugin_id, name, r, None, None,
+            #[cfg(target_os = "linux")] Vec::new())
 
     }
 }
@@ -191,7 +192,8 @@ impl EventSink for IngestSink {
 
 impl IngestSink {
     fn publish_result(&self, plugin_id: &str, name: &'static str,
-        r: crate::ingest::Result<crate::ingest::Applied>, origin: Option<&super::LogicalOwnerObservation>, live: Option<std::time::Instant>) -> std::result::Result<(), String> {
+        r: crate::ingest::Result<crate::ingest::Applied>, origin: Option<&super::LogicalOwnerObservation>, live: Option<std::time::Instant>,
+        #[cfg(target_os = "linux")] read_targets: Vec<super::IncomingReadTarget>) -> std::result::Result<(), String> {
         match r {
             Ok(applied) => {
                 if !applied.is_noop() && origin.is_none_or(|owner| !owner.is_revoked()) {
@@ -203,7 +205,7 @@ impl IngestSink {
                     #[cfg(target_os = "linux")]
                     if let (Some(observed_at), Some(owner)) = (live, origin) {
                         self.bus.publish(CoreChange::DesktopIncoming(
-                            super::bus::DesktopIncoming::new(owner.clone(), applied, observed_at),
+                            super::bus::DesktopIncoming::new(owner.clone(), applied, observed_at, read_targets),
                         ));
                     }
                     #[cfg(not(target_os = "linux"))]
@@ -230,8 +232,8 @@ impl IngestSink {
 #[cfg(target_os = "linux")]
 #[async_trait]
 impl crate::host::OwnedEventSink for IngestSink {
-    async fn deliver_owned(&self, plugin_id: &str, origin: super::LogicalOwnerObservation,
-        event: Event) -> std::result::Result<(), String> {
+    async fn deliver_owned_with_incoming(&self, plugin_id: &str, origin: super::LogicalOwnerObservation,
+        event: Event, incoming_read: Option<super::IncomingReadSource>) -> std::result::Result<(), String> {
         let observed_at = std::time::Instant::now();
         if self.storage_failure.is_cancelled() {return Err("storage unavailable".into());}
         let owners = self.owners.clone().ok_or("native owner issuer unavailable")?;
@@ -242,13 +244,19 @@ impl crate::host::OwnedEventSink for IngestSink {
         let failure=self.storage_failure.clone();
         #[cfg(test)]
         let checkpoint = owners.take_checkpoint("event");
-        let (r, live) = match owners.run_metadata(&origin, move || {
+        let (result, live) = match owners.run_metadata(&origin, move || {
             #[cfg(test)]
             let _completion = checkpoint.map(|checkpoint| checkpoint.enter());
             if failure.is_cancelled() {return Err(());}
             let ingest = ingest.lock().unwrap_or_else(PoisonError::into_inner);
             let live = desktop_live_hint(&ingest, &event);
-            Ok((ingest.apply_owned(&pid, event, &domain, &checked), live))
+            let result = ingest.apply_owned(&pid, event, &domain, &checked, |conn, applied| {
+                if let Some(source) = incoming_read && live {
+                    super::incoming_read::committed_targets(conn, &checked, source, applied)
+                        .unwrap_or_default()
+                } else { Vec::new() }
+            });
+            Ok((result, live))
         }).await {
             Ok(Ok(result)) => result,
             Ok(Err(()))=>return Err("storage unavailable".into()),
@@ -256,7 +264,11 @@ impl crate::host::OwnedEventSink for IngestSink {
             Err(crate::managed_sources::Error::Closed) => return Ok(()),
             Err(_) => return Err("native metadata worker failed".into()),
         };
-        self.publish_result(plugin_id, name, r, Some(&origin), live.then_some(observed_at))
+        match result {
+            Ok((applied, read_targets)) => self.publish_result(
+                plugin_id, name, Ok(applied), Some(&origin), live.then_some(observed_at), read_targets),
+            Err(error) => self.publish_result(plugin_id, name, Err(error), Some(&origin), None, Vec::new()),
+        }
     }
 }
 
