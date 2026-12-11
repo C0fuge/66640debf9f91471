@@ -558,3 +558,144 @@ async fn read_receipt_ghost_toggle_vetoes_a_queued_actual_writer_before_first_by
     drop(receipt);
     core.shutdown().await;
 }
+
+#[tokio::test]
+async fn original_voice_responses_and_cancellation_require_actual_byte_zero() {
+    use std::{future::Future, pin::Pin, task::{Context, Poll}};
+
+    struct HeldVoiceWrite {
+        entered: Option<oneshot::Sender<()>>,
+        release: Option<oneshot::Receiver<()>>,
+        flushed: Option<oneshot::Sender<()>>,
+        frames: Arc<Mutex<Vec<Vec<u8>>>>,
+    }
+    impl tokio::io::AsyncWrite for HeldVoiceWrite {
+        fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, bytes: &[u8])
+            -> Poll<std::io::Result<usize>> {
+            if self.release.as_mut().is_some_and(|release| Pin::new(release).poll(cx).is_pending()) {
+                if let Some(entered) = self.entered.take() { let _ = entered.send(()); }
+                return Poll::Pending;
+            }
+            self.release = None;
+            self.frames.lock().unwrap().push(bytes.to_vec());
+            Poll::Ready(Ok(bytes.len()))
+        }
+        fn poll_flush(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            if let Some(flushed) = self.flushed.take() { let _ = flushed.send(()); }
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    async fn reader_checkpoint(conn: &Conn, peer: &mut tokio::io::DuplexStream, deadline: Instant) {
+        let (reply, observed) = oneshot::channel();
+        conn.pending().insert(62, Pending {
+            owner: PendingOwner::default(), kind: PendingKind::Call, method: "ping",
+            deadline, timeout: Duration::from_secs(8), reply, _done: None,
+        });
+        peer.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":62,\"result\":{}}\n").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), observed).await.unwrap().unwrap().unwrap();
+    }
+
+    let (_temp, core) = fixture().await;
+    let registry = core.host().test_registry();
+    let scope = core.host().capture_start("fixture", "owner").await.unwrap();
+    let mut caps = ch_protocol::Capabilities::new();
+    caps.enable("send.voice");
+    let malformed = b"{\"jsonrpc\":\"2.0\",\"id\":61,\"result\":{},\"res\\u0075lt\":{}}\n";
+    let success = b"{\"jsonrpc\":\"2.0\",\"id\":61,\"result\":{\"message\":{\"id\":\"actual\",\"chat_id\":\"chat\",\"direction\":\"out\",\"sent_at\":\"2026-01-01T00:00:00.000Z\",\"media\":{\"kind\":\"voice\"}}}}\n";
+
+    for mode in ["final", "collision", "timeout", "cancel"] {
+        let (mut conn, queued) = connection(&registry);
+        Arc::get_mut(&mut conn).unwrap().producer =
+            super::super::managed::Instance::spawned(Some(std::process::id()));
+        let producer = super::super::NativeProducer::capture(
+            &conn.producer, scope.origin().unwrap().clone(), CancellationToken::new(), &caps,
+        ).unwrap();
+        let completion = crate::outbox::ManagedCompletion::for_voice_transport_test(&core, producer.clone());
+        let id = 61;
+        let cancel = CancellationToken::new();
+        let gate = Arc::new(VoicePublication {
+            id, producer, cancel: cancel.clone(), connection: Arc::downgrade(&conn),
+            publication: Mutex::new(()), published: AtomicBool::new(false),
+        });
+        let (reply, mut response) = oneshot::channel();
+        let (done, done_rx) = oneshot::channel();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        conn.pending().insert(id, Pending {
+            owner: PendingOwner { voice: Some(gate.clone()), ..Default::default() },
+            kind: PendingKind::ManagedFile(Box::new(completion)),
+            method: "messages.send_file", deadline, timeout: Duration::from_secs(8), reply, _done: Some(done),
+        });
+        let watcher = tokio::spawn(conn.clone().watch_managed_cancel(id, cancel.clone(), done_rx, Some(gate.clone())));
+        let (entered, at_first_poll) = oneshot::channel();
+        let (release, wait) = oneshot::channel();
+        let (flushed, after_flush) = oneshot::channel();
+        let frame = encode(&Request::new(id, "messages.send_file", serde_json::json!({
+            "account_id":"owner","kind":"voice",
+        }))).unwrap();
+        assert!(conn.send_owned_frame(frame.clone(), gate.clone(), gate.clone()));
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        let writer = tokio::spawn(writer_loop(HeldVoiceWrite {
+            entered: Some(entered), release: Some(wait), flushed: Some(flushed), frames: frames.clone(),
+        }, queued));
+        tokio::time::timeout(Duration::from_secs(5), at_first_poll).await.unwrap().unwrap();
+        let (mut peer, input) = tokio::io::duplex(8192);
+        let (deliver, _events) = mpsc::channel(1);
+        let reader = tokio::spawn(reader_loop(conn.clone(), input, registry.clone(),
+            Arc::new(MemorySecretStore::new()), deliver));
+
+        peer.write_all(malformed).await.unwrap();
+        peer.write_all(success).await.unwrap();
+        reader_checkpoint(&conn, &mut peer, deadline).await;
+        assert!(!gate.published.load(Ordering::Acquire), "{mode}");
+        assert!(matches!(response.try_recv(), Err(oneshot::error::TryRecvError::Empty)), "{mode}");
+        assert!(conn.pending().contains_key(&id) && !conn.late().contains_key(&id), "{mode}");
+
+        if mode == "timeout" {
+            conn.expire_voices(deadline);
+            peer.write_all(success).await.unwrap();
+            reader_checkpoint(&conn, &mut peer, deadline).await;
+        } else if mode == "cancel" {
+            cancel.cancel();
+            tokio::time::timeout(Duration::from_secs(5), watcher).await.unwrap().unwrap();
+            assert!(conn.pending().contains_key(&id));
+        }
+
+        release.send(()).unwrap();
+        let unpublished = matches!(mode, "timeout" | "cancel");
+        if unpublished {
+            // Queue an independent marker so a flush proves the real writer
+            // drained the original refused frame and any unwanted cancel.
+            assert!(conn.send_frame(b"{}\n".to_vec()));
+        }
+        tokio::time::timeout(Duration::from_secs(5), after_flush).await.unwrap().unwrap();
+        if mode == "collision" {
+            peer.write_all(malformed).await.unwrap();
+            reader_checkpoint(&conn, &mut peer, deadline).await;
+            assert!(response.try_recv().unwrap().is_err());
+            assert!(conn.late().get(&id).and_then(|late| late.voice.as_ref())
+                .is_some_and(|original| Arc::ptr_eq(original, &gate)));
+            peer.write_all(success).await.unwrap();
+            reader_checkpoint(&conn, &mut peer, deadline).await;
+            assert!(!conn.late().contains_key(&id));
+        } else if unpublished {
+            assert!(response.await.unwrap().is_err());
+            assert!(!conn.late().contains_key(&id));
+            assert_eq!(frames.lock().unwrap().as_slice(), &[b"{}\n".to_vec()]);
+        } else {
+            peer.write_all(success).await.unwrap();
+            let reply = tokio::time::timeout(Duration::from_secs(5), response).await.unwrap().unwrap().unwrap();
+            assert_eq!(reply["message"]["id"], "actual");
+            assert_eq!(frames.lock().unwrap().as_slice(), &[frame]);
+        }
+        drop(peer);
+        reader.await.unwrap().unwrap();
+        assert_eq!(gate.published.load(Ordering::Acquire), !unpublished);
+        writer.abort();
+        let _ = writer.await;
+    }
+    core.shutdown().await;
+}

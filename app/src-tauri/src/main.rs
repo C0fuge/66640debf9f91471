@@ -16,6 +16,8 @@ mod tray;
 mod notifications;
 #[cfg(target_os = "linux")]
 mod native_file_drop;
+#[cfg(target_os = "linux")]
+mod voice_capture;
 
 #[cfg(target_os = "linux")]
 #[tauri::command]
@@ -68,6 +70,8 @@ fn main() {
     });
     #[cfg(target_os = "linux")]
     let builder=cached_media::register(builder);
+    #[cfg(target_os = "linux")]
+    let builder = builder.on_permission_request(voice_capture::permission);
     #[cfg(target_os = "linux")]
     let builder=builder.invoke_handler(tauri::generate_handler![
         core_request, clear_history_request, take_notification_open, cached_media::cached_media_bytes,

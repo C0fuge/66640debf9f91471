@@ -48,6 +48,7 @@ pub enum Invalidation {
         expires_at: Option<String>,
     },
     AccountActivityReset { account_id: String },
+    AccountVoiceCaptureReset { account_id: String },
 }
 pub(crate) type Steps = Arc<Mutex<BTreeMap<String, (String, AuthStep)>>>;
 
@@ -73,6 +74,11 @@ fn reset_activity(tx: &broadcast::Sender<Invalidation>, active: &mut BTreeMap<St
     if std::mem::take(&mut window.visible_until) > now {
         let _ = tx.send(Invalidation::AccountActivityReset { account_id: account_id.into() });
     }
+}
+
+fn reset_account_activity(tx: &broadcast::Sender<Invalidation>, active: &mut BTreeMap<String, ActivityWindow>, account_id: &str, now: i64) {
+    reset_activity(tx, active, account_id, now);
+    let _ = tx.send(Invalidation::AccountVoiceCaptureReset { account_id: account_id.into() });
 }
 
 fn notify_applied(tx:&broadcast::Sender<Invalidation>,a:&Applied,notify_empty:bool,reject_expiry_through:i64) -> i64 {
@@ -205,7 +211,7 @@ pub(crate) async fn pump(
                         steps.lock().unwrap_or_else(|e|e.into_inner()).remove(&a.account_id);
                     }
                     if a.phase != AccountPhase::Running || a.state.as_str() != "connected" || a.reconnecting {
-                        reset_activity(&tx, &mut activity, &a.account_id, ch_db::now_millis());
+                        reset_account_activity(&tx, &mut activity, &a.account_id, ch_db::now_millis());
                     }
                     notify(&tx,&a.account_id);
                 }
@@ -223,18 +229,18 @@ pub(crate) async fn pump(
                     let id=match change {
                         AccountChange::Added{account_id,..}=>account_id,
                         AccountChange::SettingsChanged{account_id}=>{
-                            reset_activity(&tx, &mut activity, &account_id, ch_db::now_millis());
+                            reset_account_activity(&tx, &mut activity, &account_id, ch_db::now_millis());
                             account_id
                         },
                         AccountChange::Enabled{account_id,enabled}=>{
                             if !enabled {
-                                reset_activity(&tx, &mut activity, &account_id, ch_db::now_millis());
+                                reset_account_activity(&tx, &mut activity, &account_id, ch_db::now_millis());
                                 media.cancel_account(&account_id);reactions.invalidate_account(&account_id);
                             }
                             account_id
                         },
                         AccountChange::Removed{account_id,..}=>{
-                            reset_activity(&tx, &mut activity, &account_id, ch_db::now_millis());
+                            reset_account_activity(&tx, &mut activity, &account_id, ch_db::now_millis());
                             pinned.sticker_account_removed(&account_id);
                             media.cancel_account(&account_id);
                             reactions.invalidate_account(&account_id);
@@ -276,6 +282,18 @@ pub(crate) async fn pump(
 mod activity_tests {
     use super::*;
     use ch_protocol::Timestamp;
+
+    #[test]
+    fn account_lifecycle_stops_voice_capture_without_existing_chat_activity() {
+        let (send, mut receive) = broadcast::channel(8);
+        let mut active = BTreeMap::new();
+        reset_account_activity(&send, &mut active, "owner", 1_000);
+        assert_eq!(
+            serde_json::to_value(receive.try_recv().unwrap()).unwrap(),
+            serde_json::json!({"kind":"accountVoiceCaptureReset","accountId":"owner"})
+        );
+        assert!(receive.try_recv().is_err());
+    }
 
     #[test]
     fn incoming_composing_changes_are_temporary_and_scoped() {

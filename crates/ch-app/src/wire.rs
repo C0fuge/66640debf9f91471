@@ -241,6 +241,17 @@ impl MaxFolderRules {
     }
 }
 
+pub(crate) enum FileImportPurpose { Voice }
+
+fn present_file_import_purpose<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<FileImportPurpose>, D::Error> {
+    // Enum unit variants also support a map with null by default; only the wire
+    // literal can opt into a dedicated voice selection.
+    match String::deserialize(d)?.as_str() {
+        "voice" => Ok(Some(FileImportPurpose::Voice)),
+        _ => Err(serde::de::Error::custom("invalid file import purpose")),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(
     tag = "method",
@@ -459,11 +470,14 @@ pub(crate) enum Request {
     ListFileStages { thread: Thread, #[serde(deserialize_with = "Option::deserialize")] cursor: Option<String>,
         #[serde(deserialize_with = "Option::deserialize")] request_key: Option<String> },
     CancelFileSelection { thread: Thread, session_id: String, stage_id: String },
-    BeginFileImport { thread: Thread, session_id: String, request_key: String, name: String, size: String },
+    BeginFileImport { thread: Thread, session_id: String, request_key: String, name: String, size: String,
+        #[serde(default, deserialize_with = "present_file_import_purpose")]
+        purpose: Option<FileImportPurpose> },
     AppendFileImport { thread: Thread, session_id: String, import_id: String, offset: String, chunk: String },
     FinishFileImport { thread: Thread, session_id: String, import_id: String },
     CancelFileImport { thread: Thread, session_id: String, import_id: String },
     EnqueueFile { thread: Thread, session_id: String, stage_id: String, caption: String, as_file: bool, spoiler: bool },
+    EnqueueVoice { thread: Thread, session_id: String, stage_id: String, reply_to: Option<crate::replies::Selection> },
     SendStagedAlbum { thread: Thread, session_id: String, stage_ids: Vec<String>, caption: String },
     StartMediaDownload { thread: Thread, message_id: String, session_id: String, request_key: String, attachment_id: Option<String> },
     StartMediaSave { thread: Thread, message_id: String, session_id: String, request_key: String, attachment_id: Option<String> },
@@ -754,7 +768,7 @@ pub(crate) fn valid_forward_batch_request(value: &Value) -> bool {
 }
 
 fn file_import_name(name: &str) -> bool {
-    matches!(name, "beginFileImport" | "appendFileImport" | "finishFileImport" | "cancelFileImport")
+    matches!(name, "beginFileImport" | "appendFileImport" | "finishFileImport" | "cancelFileImport" | "enqueueVoice")
 }
 fn file_import_raw_method(key: &str, value: &serde_json::value::RawValue) -> bool {
     key == "method" && serde_json::from_str::<String>(value.get()).is_ok_and(|name| file_import_name(&name))
@@ -768,7 +782,7 @@ pub(crate) fn valid_file_import_request(value: &Value) -> bool {
     use ch_protocol::common::is_valid_id;
     matches!(serde_json::from_value::<Request>(value.clone()),
         Ok(Request::BeginFileImport { thread, .. } | Request::AppendFileImport { thread, .. } |
-        Request::FinishFileImport { thread, .. } | Request::CancelFileImport { thread, .. })
+        Request::FinishFileImport { thread, .. } | Request::CancelFileImport { thread, .. } | Request::EnqueueVoice { thread, .. })
         if is_valid_id(&thread.account_id) && is_valid_id(&thread.chat_id)
             && thread.topic_id.as_deref().is_none_or(is_valid_id))
 }

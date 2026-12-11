@@ -42,17 +42,31 @@ impl StagePublisher {
     pub async fn copy<I,C>(&self,binding:AccountStorageBinding,description:CopyDescription,
         input:I,checkpoint:C)->Result<Manifest>
     where I:CopyInput,C:FnMut(u64)->Result<()>+Send+'static {
-        self.copy_purpose(binding,description,input,checkpoint,false).await
+        self.copy_purpose(binding,description,input,checkpoint,super::copy::Kind::File).await
     }
     /// Same counted allocation, quota, protected birth and input contract as file copying.
     /// Only complete supported image bytes can publish a v2 Ready photo.
     pub async fn copy_group_photo<I,C>(&self,binding:AccountStorageBinding,description:CopyDescription,
         input:I,checkpoint:C)->Result<Manifest>
     where I:CopyInput,C:FnMut(u64)->Result<()>+Send+'static {
-        self.copy_purpose(binding,description,input,checkpoint,true).await
+        self.copy_purpose(binding,description,input,checkpoint,super::copy::Kind::Photo).await
     }
+    /// Validate exactly the just-copied private recording before its durable Ready birth.
+    pub async fn copy_voice_import<C, L>(&self, binding: AccountStorageBinding, description: CopyDescription,
+        input: super::ImportSpool, checkpoint: C, live: L) -> Result<Manifest>
+    where C: FnMut(u64) -> Result<()> + Send + 'static,
+        L: Fn() -> Result<()> + Send + Sync + 'static {
+        let stopped = self.jobs.stopped();
+        let revoked = binding.revocation();
+        let live = Arc::new(move || {
+            if stopped.is_cancelled() || revoked.is_cancelled() { return Err(Error::Cancelled); }
+            live()
+        });
+        self.copy_purpose(binding, description, input, checkpoint, super::copy::Kind::Voice(live)).await
+    }
+
     async fn copy_purpose<I,C>(&self,binding:AccountStorageBinding,description:CopyDescription,
-        input:I,mut checkpoint:C,photo:bool)->Result<Manifest>
+        input:I,mut checkpoint:C,kind:super::copy::Kind)->Result<Manifest>
     where I:CopyInput,C:FnMut(u64)->Result<()>+Send+'static {
         if !self.issuer.current(&binding.observation()) {return Err(Error::TargetChanged);}
         self.protection.check(&binding)?;
@@ -63,10 +77,10 @@ impl StagePublisher {
             let mut counted=CountedInput {input,_readers:binding.stage_mutations()?.read_scope()?};
             journal.preflight(&binding,&description.stage_id)?;
             journal.capacity_owned(&binding,description.size)?;
-            super::copy::copy_ready_stage(&binding,description,&mut counted.input,photo,|count| {
+            super::copy::copy_ready_stage(&binding,description,&mut counted.input,&kind,|count| {
                 if stopped.is_cancelled() {return Err(Error::Cancelled);}
                 checkpoint(count)
-            },|dir,manifest|journal.record(&binding,dir,manifest))
+            },|dir,manifest|journal.record(&binding,dir,manifest,kind.voice_liveness().cloned()))
         }).await.map_err(|error|match error {
             crate::managed_sources::Error::Busy=>Error::Busy,
             crate::managed_sources::Error::Closed=>Error::Cancelled,
@@ -181,11 +195,13 @@ impl StagePublisher {
         Ok(())
     }
 
-    fn record(&self,binding:&AccountStorageBinding,dir:&super::fd::Dir,manifest:&Manifest)
+    fn record(&self,binding:&AccountStorageBinding,dir:&super::fd::Dir,manifest:&Manifest,
+        live: Option<super::copy::VoiceLiveness>)
         ->std::result::Result<(),PublicationWriteError> {
         self.protection.check(binding).map_err(PublicationWriteError::Refused)?;
         let identity=super::PublicationIdentity::capture(binding,dir,manifest).map_err(PublicationWriteError::Refused)?;
         let json=identity.to_persisted_json().map_err(PublicationWriteError::Refused)?;
+        if let Some(live) = &live { live().map_err(PublicationWriteError::Refused)?; }
         let nonce=crate::host::managed_nonce().ok_or(PublicationWriteError::Refused(Error::Storage))?;
         let observed=binding.observation();let issuer=self.issuer.clone();let stopped=self.jobs.stopped();
         let result=tokio::runtime::Handle::current().block_on(self.proofs.with_transaction(move|scope| {
@@ -204,12 +220,14 @@ impl StagePublisher {
                 OR EXISTS(SELECT 1 FROM managed_sent_receipt WHERE stage_id=?1 OR path=?2 OR client_id=?3)",
                 rusqlite::params![m.stage_id,identity.path().to_str(),m.client_id],|row|row.get(0)).map_err(|_|Error::Storage)?;
             if historical {return Err(Error::Integrity);}
+            if let Some(live) = &live { live()?; }
             tx.execute("INSERT INTO managed_stage_publication(stage_id,nonce,client_id,account_id,plugin_id,
                 account_created_at,path,identity_json,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
                 rusqlite::params![m.stage_id,nonce,m.client_id,m.scope.account,m.scope.plugin,m.scope.account_created,
                     identity.path().to_str(),json,ch_db::now_millis()]).map_err(|_|Error::Storage)?;
             issuer.check_in(tx,&observed).map_err(|_|Error::TargetChanged)?;
             if stopped.is_cancelled() {return Err(Error::Cancelled);}
+            if let Some(live) = &live { live()?; }
             Ok(())
         }));
         match result {

@@ -19,12 +19,15 @@ import "../../src/styles.css";
 const options = new URLSearchParams(location.search);
 const importSupport = options.has("import");
 const nativeSupport = options.has("nativeDrop");
+const voiceSupport = options.has("voice");
+const voiceLock = options.has("voiceLock");
 
 // Typed synthetic receipts. The import scenario alone receives disposable fixture bytes.
 const sessionId = "1".repeat(32);
 const plugin: PluginSummary = { pluginId: importSupport ? "telegram" : "fixture", name: "Fixture", brandColor: null, phase: "running",
   capabilities: { "send.text": true, "send.file": true, "send.as_file": true, "send.spoiler": true,
-    ...(importSupport ? { "send.album": { layout: "grouped_messages", max: 10 }, "send.entities": { types: ["bold", "mention"] } } : {}) },
+    ...(importSupport ? { "send.album": { layout: "grouped_messages", max: 10 }, "send.entities": { types: ["bold", "mention"] } } : {}),
+    ...(voiceSupport && !options.has("noVoiceCap") ? { "send.voice": true } : {}) },
   ...(importSupport ? { negotiatedApi: { major: 1, minor: 17 } } : {}), authMethods: [], settingsSchema: null };
 const accounts = ["Alpha", "Beta"].map(accountId => ({ accountId, pluginId: plugin.pluginId, label: accountId,
   enabled: true, phase: "running" as const, state: "connected", reconnecting: false }));
@@ -35,6 +38,12 @@ const imports = new Map<string, { start: BeginFileImport; bytes: number[] }>();
 let holdImportStep: "begin" | "append" | "finish" | null = null;
 let releaseImport: (() => void) | null = null;
 let lostFinish = false;
+let lostVoice = false;
+let holdVoice = false;
+let releaseVoice: (() => void) | null = null;
+let locked = false;
+const lockView = () => ({ configured: true, locked, idleSeconds: 300, retryAfterMs: 0 });
+const publishLock = () => listeners.forEach(listener => listener({ kind: "appLockChanged" }));
 function transferPause(step: typeof holdImportStep) {
   if (holdImportStep !== step) return Promise.resolve();
   holdImportStep = null;
@@ -118,6 +127,18 @@ function chat(accountId: string): ChatSummary {
 }
 const unused = async () => { throw { code: "unsupported" }; };
 const client: CoreClient = {
+  ...(voiceLock ? {
+    getAppLock: async () => lockView(),
+    appLockActivity: async () => lockView(),
+    lockApp: async () => { locked = true; publishLock(); return lockView(); },
+    unlockApp: async ({ passcode }: { passcode: string }) => {
+      if (passcode !== "2468") throw { code: "conflict" };
+      locked = false;
+      publishLock();
+      return lockView();
+    },
+    configureAppLock: async () => lockView(),
+  } : {}),
   ...(nativeSupport ? { nativeFileDrop: native.nativeFileDrop } : {}),
   ...noPinnedOrder,
   ...noFolderRules,
@@ -201,7 +222,8 @@ const client: CoreClient = {
   subscribe: async listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   inventory: async () => {
     if (new URLSearchParams(location.search).has("storageFailed")) throw { code: "unavailable", reason: "storageUnavailable" };
-    return structuredClone({ plugins: [plugin], accounts, mediaAccess: { saveCopy: false }, composerAccess: { chooseFile: true, ...(importSupport ? { importFile: true as const } : {}) } });
+    return structuredClone({ plugins: [plugin], accounts, mediaAccess: { saveCopy: false }, composerAccess: { chooseFile: true,
+      ...(importSupport ? { importFile: true as const } : {}), ...(voiceSupport ? { voiceUpload: true as const } : {}) } });
   },
   listChats: async ({ accountId }) => [chat(accountId)],
   history: async ({ thread }) => ({ items: importSupport ? [{ kind: "message", message: { rowKey: "1", messageId: "reply-target", topicId: thread.topicId,
@@ -245,9 +267,13 @@ const client: CoreClient = {
     if (item.start.size !== String(item.bytes.length)) throw { code: "conflict" };
     imports.delete(params.importId);
     const png = item.bytes.slice(0, 8).join(",") === "137,80,78,71,13,10,26,10";
+    const voice = item.start.purpose === "voice";
+    if (voice && (!voiceSupport || item.start.name !== "voice.ogg" || item.bytes.slice(0, 4).join(",") !== "79,103,103,83")) {
+      throw { code: "invalid_request" };
+    }
     const stage: FileStage = { thread: params.thread, sessionId, requestKey: item.start.requestKey, stageId: params.importId, state: "ready",
       name: item.start.name, bytes: item.start.size, copiedBytes: item.start.size, format: png ? "png" : "other",
-      outboxId: null, outboxRow: null, error: null };
+      outboxId: null, outboxRow: null, error: null, ...(voice ? { voice: true as const } : {}) };
     stages.unshift(stage);
     emit(params.thread.accountId);
     await transferPause("finish");
@@ -264,6 +290,30 @@ const client: CoreClient = {
     }
     emit(params.thread.accountId);
     return null;
+  },
+  enqueueVoice: async params => {
+    requests.push(structuredClone({ method: "enqueueVoice", params }));
+    const stage = stages.find(row => row.stageId === params.stageId && row.sessionId === params.sessionId && equal(row.thread, params.thread));
+    if (!stage || stage.state !== "ready" || stage.voice !== true) throw { code: "conflict" };
+    if (holdVoice) {
+      holdVoice = false;
+      await new Promise<void>(resolve => { releaseVoice = resolve; });
+      releaseVoice = null;
+    }
+    if (lostVoice) {
+      lostVoice = false;
+      stage.state = "admissionUnknown";
+      stage.outboxId = (++serial).toString(16).padStart(32, "0");
+      stage.outboxRow = "missing";
+      stage.error = { code: "unavailable", reason: "admissionUnknown", outcomeUnknown: true };
+      emit(params.thread.accountId);
+      throw { code: "unavailable", outcomeUnknown: true };
+    }
+    stage.state = "enqueued";
+    stage.outboxId = (++serial).toString(16).padStart(32, "0");
+    stage.outboxRow = "present";
+    emit(params.thread.accountId);
+    return structuredClone(stage);
   },
   sendStagedAlbum: async params => {
     requests.push(structuredClone({ method: "sendStagedAlbum", params }));
@@ -289,7 +339,7 @@ const client: CoreClient = {
   enqueueFile: async params => {
     requests.push(structuredClone({ method: "enqueueFile", params }));
     const stage = stages.find(s => s.stageId === params.stageId && equal(s.thread, params.thread) && s.sessionId === params.sessionId);
-    if (!stage || stage.state !== "ready") throw { code: "conflict" };
+    if (!stage || stage.state !== "ready" || stage.voice === true) throw { code: "conflict" };
     stage.outboxId = (serial + 100).toString(16).padStart(32, "0"); stage.outboxRow = "missing";
     stage.state = mode === "unknown" ? "admissionUnknown" : "enqueued";
     stage.error = mode === "unknown" ? { code: "unavailable", reason: "admissionUnknown", outcomeUnknown: true } : null;
@@ -324,6 +374,7 @@ declare global { interface Window { fileFixture: {
   requests(): CoreRequest[]; ready(account: string): void; mode(value: "unknown" | "consumed"): void;
   hold(): void; release(): void; capacity(): void; removalUnknown(): void; removalCaption(): string; clearRemovalFixture(): void; storageFailure(): void; reset(): void; draft(): string;
   holdImport(step: "begin" | "append" | "finish"): void; importHeld(): boolean; releaseImport(): void; loseFinish(): void;
+  loseVoice(): void; holdVoice(): void; voiceHeld(): boolean; releaseVoice(): void; voiceReset(accountId: string): void; announce(accountId: string): void;
   nativeCommands(): typeof nativeCommands; nativeArmed(): typeof armed;
   emitNative(value: unknown): void; finishNative(): void; holdNative(): void; nativeHeld(): boolean; releaseNative(): void; failNative(): void;
   failNativeStatus(code: NonNullable<typeof nativeStatusFailure>): void; failNativeReceipt(outcomeUnknown: boolean): void;
@@ -358,6 +409,12 @@ window.fileFixture = {
   importHeld() { return releaseImport !== null; },
   releaseImport() { releaseImport?.(); releaseImport = null; },
   loseFinish() { lostFinish = true; },
+  loseVoice() { lostVoice = true; },
+  holdVoice() { holdVoice = true; },
+  voiceHeld() { return releaseVoice !== null; },
+  releaseVoice() { releaseVoice?.(); },
+  voiceReset(accountId) { listeners.forEach(listener => listener({ kind: "accountVoiceCaptureReset", accountId })); },
+  announce(accountId) { emit(accountId); },
   removalUnknown() { removalUnknown = true; },
   removalCaption() { const stage = stages.find(s => s.state === "failed" && s.error?.reason === "storage"); return stage ? fileDraft(client, stage).caption : ""; },
   // A separate synthetic scenario starts after the retained-removal assertions.

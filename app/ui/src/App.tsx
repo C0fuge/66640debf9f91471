@@ -40,7 +40,7 @@ import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
 type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "privacy" | "accountSignOut" | "pinnedOrder" | "stickers" | "packs" | "savedGifs" | "emojiMedia" | "stickerHistory"; id: string };
-const anyChange = (change: CoreChange) => change.kind !== "preferences" && change.kind !== "ghostMode" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated" && change.kind !== "folderRulesInvalidated" && change.kind !== "accountSignOutInvalidated" && change.kind !== "relationshipCategories" && change.kind !== "chatActivity" && change.kind !== "accountActivityReset";
+const anyChange = (change: CoreChange) => change.kind !== "preferences" && change.kind !== "ghostMode" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated" && change.kind !== "folderRulesInvalidated" && change.kind !== "accountSignOutInvalidated" && change.kind !== "relationshipCategories" && change.kind !== "chatActivity" && change.kind !== "accountActivityReset" && change.kind !== "accountVoiceCaptureReset";
 
 function accountStatus(account: AccountSummary) {
   if (!account.enabled) return "Disabled";
@@ -312,7 +312,9 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
             ? globalFocus.page : null} />
         <Composer client={client} chat={chat} account={account} plugin={platform}
           silentText={!error && inventory?.composerAccess?.silentText === true}
-          importFile={!error && inventory?.composerAccess?.importFile === true} />
+          importFile={!error && inventory?.composerAccess?.importFile === true}
+          voiceUpload={!error && showThread && inventory?.composerAccess?.voiceUpload === true
+            && inventory.composerAccess.importFile === true && !panel && !topicsOpen && !globalSearchOpen} />
       </div>
     </div>
     </ChatActivityProvider>

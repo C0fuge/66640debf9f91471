@@ -328,7 +328,8 @@ def test_upload_opens_a_held_regular_file_and_closes_it(tmp_path):
     other = tmp_path / "link"
     other.symlink_to(source)
     params = T.MessagesSendFileParams(account_id="owner", chat_id="10", path=str(source), filename="original.bin")
-    with uploads.upload_source(params) as (handle, info, filename, kind, _):
+    with uploads.upload_source(params) as selected:
+        handle, info, filename, kind = selected.handle, selected.info, selected.name, selected.kind
         assert handle.read() == b"abc" and info.st_size == 3 and filename == "original.bin" and kind == "document"
     assert handle.closed
     params.path = str(other)

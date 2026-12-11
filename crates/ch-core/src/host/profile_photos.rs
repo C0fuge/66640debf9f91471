@@ -681,32 +681,7 @@ pub(super) fn observe_managed_collisions(conn: &Arc<Conn>, raw: &[u8]) -> bool {
         if exact {
             continue;
         }
-        let pending = {
-            let mut pending = conn.pending();
-            if matches!(
-                pending.get(&id).map(|p| &p.kind),
-                Some(PendingKind::ManagedFile(_))
-            ) {
-                pending.remove(&id)
-            } else {
-                None
-            }
-        };
-        if let Some(pending) = pending {
-            if let PendingKind::ManagedFile(completion) = pending.kind {
-                completion.timeout();
-                conn.late().insert(id, completion);
-                let _ = pending.reply.send(Err(ErrorObject::new(
-                    ErrorCode::Unavailable,
-                    "original managed response unavailable",
-                )));
-                conn.send_cancel(id);
-                handled = true;
-            }
-        } else if let Some(completion) = conn.late().get(&id) {
-            completion.timeout();
-            handled = true;
-        }
+        handled |= conn.collide_managed_response(id);
     }
     handled
 }

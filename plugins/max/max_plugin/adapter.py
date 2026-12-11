@@ -17,7 +17,7 @@ from typing import Any
 
 from contact_hub_sdk import AuthRequired, Forbidden, InvalidParams, NotFound, NotSupported, PluginError, Unavailable
 
-from . import groups, mapping, media, message_actions, profiles, typing_receive, uploads
+from . import groups, mapping, media, message_actions, profiles, typing_receive, uploads, voice
 from .discovery import drain_chat_pages, marker
 from .editing import EditPolicy, EditTarget, plain_message, writable_chat
 
@@ -1074,10 +1074,15 @@ class PyMaxAdapter:
             dispatch()
         response = await invoke(Opcode.MSG_SEND, {"chatId": chat_id, "notify": True, "message": message})
         check()
+        is_voice = len(attachments) == 1 and attachments[0].kind == "AUDIO"
+        if is_voice:
+            voice.require_response(response, Opcode.MSG_SEND)
         envelope = require_payload_dict(response)
         payload = envelope
         if "message" in payload:
-            if response_id(payload.get("chatId")) != chat_id or payload.get("postId") is not None:
+            echoed_chat = payload.get("chatId")
+            if ((not is_voice or echoed_chat is not None) and response_id(echoed_chat) != chat_id
+                    or payload.get("postId") is not None):
                 raise PluginError("MAX returned an attachment confirmation for another conversation")
             payload = payload["message"]
         if reply_to is not None:
@@ -1091,10 +1096,20 @@ class PyMaxAdapter:
         if len(attachments) == 1:
             attachment = attachments[0]
             kind = attachment.kind
-            identity = {"PHOTO": "photoId", "FILE": "fileId", "VIDEO": "videoId"}[kind]
-            if (not isinstance(parts[0], dict) or parts[0].get("_type") != kind
-                    or response_id(parts[0].get(identity)) != attachment.id or result.media is None):
-                raise PluginError("MAX did not confirm the requested attachment")
+            if is_voice:
+                # Missing or null echoes do not weaken the original response
+                # waiter or the required sender and exact AUDIO receipt.
+                if (result.media is None or result.media.kind != "voice" or reply_to is None and raw.link is not None
+                        or payload.get("chatId") is not None and response_id(payload["chatId"]) != chat_id
+                        or payload.get("cid") is not None and response_id(payload["cid"]) != cid
+                        or payload is not envelope and envelope.get("cid") is not None and response_id(envelope["cid"]) != cid):
+                    raise PluginError("MAX did not confirm the requested voice message")
+                result.media.duration = uploads.voice_receipt(parts[0], attachment, response_id)
+            else:
+                identity = {"PHOTO": "photoId", "FILE": "fileId", "VIDEO": "videoId"}[kind]
+                if (not isinstance(parts[0], dict) or parts[0].get("_type") != kind
+                        or response_id(parts[0].get(identity)) != attachment.id or result.media is None):
+                    raise PluginError("MAX did not confirm the requested attachment")
         else:
             expected = [f"{item.kind.lower()}:{item.id}" for item in attachments]
             if (reply_to is None and raw.link is not None or not (

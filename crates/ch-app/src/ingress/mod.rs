@@ -3,6 +3,7 @@ mod storage;
 mod work;
 mod album;
 mod import;
+mod voice;
 pub(crate) mod photo;
 pub(crate) use work::DropAuthority;
 
@@ -111,6 +112,7 @@ impl From<fs::Error> for Problem {
             UnsafeSource => Self::new("invalid_request", "unsafeSource"),
             SourceChanged => Self::new("conflict", "sourceChanged"),
             StageChanged => Self::new("conflict", "stageChanged"),
+            InvalidVoice => Self::new("invalid_request", "invalidVoice"),
             TooLarge => Self::new("unsupported", "tooLarge"),
             Integrity => Self::new("conflict", "integrity"),
             Storage => Self::new("unavailable", "storage"),
@@ -137,6 +139,7 @@ struct Entry {
     generation: CancellationToken,
     retired: bool,
     import_origin: Option<crate::FileImportOrigin>,
+    voice: bool,
     state: State,
     name: Option<String>,
     bytes: Option<u64>,
@@ -161,15 +164,18 @@ impl Entry {
         let id = self
             .outbox_row
             .and_then(|_| self.bound.as_ref().map(|b| &b.manifest.client_id));
-        json!({"sessionId":session,"stageId":self.stage,"requestKey":self.key,"thread":self.thread,
+        let mut stage = json!({"sessionId":session,"stageId":self.stage,"requestKey":self.key,"thread":self.thread,
             "state":self.state,"name":self.name,"bytes":self.bytes.map(|n|n.to_string()),"format":self.format,
-            "copiedBytes":self.copied.map(|n|n.to_string()),"outboxId":id,"outboxRow":self.outbox_row,"error":self.problem})
+            "copiedBytes":self.copied.map(|n|n.to_string()),"outboxId":id,"outboxRow":self.outbox_row,"error":self.problem});
+        if self.voice { stage["voice"] = json!(true); }
+        stage
     }
     fn bind(&mut self, binding: Binding) {
         let m = &binding.manifest;
         self.name = Some(m.name.clone());
         self.bytes = Some(m.size);
         self.format = Some(m.format);
+        self.voice = m.is_voice();
         self.copied = Some(m.size);
         match &m.phase {
             fs::Phase::Ready => {

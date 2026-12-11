@@ -1,7 +1,7 @@
 use super::{Error, Result, VerifiedStageBinding, fd, manifest::{Intent, Manifest, Phase}, verify::{check_layout, read_manifest_file}};
 use crate::outbox::{Outbox, OutboxError, OutboxRequest};
 use crate::runtime::AccountStorageBinding;
-use ch_protocol::methods::MessagesSendFileParams;
+use ch_protocol::methods::{FileKind, MessagesSendFileParams};
 use std::{fs::File, io::{self, Write}, path::PathBuf};
 
 mod preparation;
@@ -27,7 +27,7 @@ impl VerifiedStageBinding {
     }
 
     fn claim_with(mut self, intent: Intent, sync: impl Fn(&File, bool) -> io::Result<()>) -> Result<LiveStageClaim> {
-        intent.check()?;
+        self.manifest.check_intent(&intent)?;
         self.recheck_ready()?;
         let mut next = self.manifest.clone();
         next.phase = Phase::Claimed(intent);
@@ -133,10 +133,20 @@ impl LiveStageClaim {
 
 pub(super) fn canonical_request(m: &Manifest, path: &std::path::Path) -> Result<OutboxRequest> {
     let Phase::Claimed(intent) = &m.phase else { return Err(Error::Integrity); };
+    checked_file_request(m, intent, path)
+}
+
+/// Canonical guarded request shared by initial admission and retained lookup.
+pub fn checked_file_request(m: &Manifest, intent: &Intent, path: &std::path::Path) -> Result<OutboxRequest> {
+    m.check_intent(intent)?;
     Ok(OutboxRequest::SendFile(MessagesSendFileParams {
         account_id: m.scope.account.clone(), chat_id: m.scope.chat.clone(),
         topic_id: m.scope.topic.clone(), path: path.to_str().ok_or(Error::Integrity)?.into(),
-        filename: Some(m.name.clone()), kind: Some(m.format.file_kind(intent.as_file)),
+        filename: Some(m.name.clone()),
+        kind: Some(if m.is_voice() { FileKind::Voice } else { m.format.file_kind(intent.as_file) }),
+        mime: m.is_voice().then(|| "audio/ogg".into()),
+        duration: m.voice_duration,
+        reply_to: intent.voice_reply.as_ref().map(super::manifest::VoiceReply::target),
         caption: (!intent.caption.is_empty()).then(|| intent.caption.clone()),
         as_file: intent.as_file.then_some(true), spoiler: intent.spoiler.then_some(true),
         ..Default::default()
@@ -194,7 +204,7 @@ mod tests {
             let bytes = stage.join("bytes");
             std::fs::write(&bytes, content).unwrap();
             std::fs::set_permissions(&bytes, std::fs::Permissions::from_mode(0o400)).unwrap();
-            let manifest = Manifest { purpose:None,image:None,
+            let manifest = Manifest { voice_duration: None, purpose:None,image:None,
                 version:1,stage_id:STAGE.into(),client_id:CLIENT.into(),
                 scope:Scope { account:"owner".into(),plugin:"fixture".into(),account_created:owner.created_at,
                     chat:"chat".into(),topic:Some("topic".into()) },
@@ -221,7 +231,7 @@ mod tests {
         }
         async fn close(self) { self.outbox.shutdown().await; self.core.shutdown().await; }
     }
-    fn intent() -> Intent { Intent { caption:" literal ".into(),as_file:true,spoiler:true } }
+    fn intent() -> Intent { Intent { caption:" literal ".into(),as_file:true,spoiler:true, voice_reply: None } }
     fn fail_directory(file:&File,directory:bool)->io::Result<()> {
         if directory { Err(io::Error::other("synthetic sync failure")) } else { file.sync_all() }
     }
@@ -355,7 +365,7 @@ mod tests {
                 for caption in ["", " literal 🦀 "] {
                     let f = Fixture::with_format(format).await;
                     let spoiler = !caption.is_empty();
-                    let options = Intent { caption: caption.into(), as_file, spoiler };
+                    let options = Intent { caption: caption.into(), as_file, spoiler, voice_reply: None };
                     let mut claim = f.proof().await.claim(options.clone()).unwrap();
                     let path = claim.checked_path().unwrap();
                     let kind = match (format, as_file) {

@@ -229,7 +229,7 @@ impl Store {
             dir.bind(c"bytes", &bytes)?;
             drop(bytes);
             dir.file.sync_all()?;
-            let manifest = Manifest {
+            let manifest = Manifest { voice_duration: None,
                 purpose: None,
                 image: None,
                 version: 1,

@@ -444,6 +444,14 @@ pub(crate) fn is_control(value: &Value) -> bool {
     )
 }
 impl App {
+    #[cfg(target_os = "linux")]
+    pub fn can_capture_voice(&self) -> bool {
+        !self.app_lock.expired()
+            && !self.app_lock.is_locked()
+            && !self.stop.is_cancelled()
+            && !self.core.storage_failed()
+    }
+
     pub(crate) async fn app_lock_request(&self, mut value: Value) -> Value {
         let request = Control::deserialize(&value);
         scrub(&mut value);

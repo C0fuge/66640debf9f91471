@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createClient } from "../src/core/adapters/client";
-import { fileImportChunkSize, validFileImportParams } from "../src/core/fileImport";
+import { createClient, isChange } from "../src/core/adapters/client";
+import { fileImportChunkSize, maxVoiceBytes, validFileImportParams } from "../src/core/fileImport";
 import type { CoreRequest, FileStage } from "../src/core";
 import { fileImportQueue } from "../src/components/composer/fileImport";
 const thread = { accountId: "owner", chatId: "chat", topicId: "topic" };
@@ -88,4 +88,44 @@ test("rejects foreign final or nonadvancing append and never retries the origina
       ["beginFileImport", "appendFileImport", ...(kind === "append" ? [] : ["finishFileImport"]), "cancelFileImport"]);
     assert.deepEqual(calls.at(-1), { method: "cancelFileImport", params: target });
   }
+});
+
+test("voice file ingress is explicit, bounded and binds the same protected stage", async () => {
+  const voice = { ...begin, name: "voice.ogg", purpose: "voice" };
+  assert.equal(validFileImportParams("beginFileImport", voice), true);
+  for (const change of [{ purpose: false }, { name: "arbitrary.ogg" }, { size: String(maxVoiceBytes + 1) }, { durationMs: 1 }]) {
+    assert.equal(validFileImportParams("beginFileImport", { ...voice, ...change }), false);
+  }
+  const replyTo = { messageId: "original-reply", rowKey: "1",
+    ownerContext: { accountId: thread.accountId, sessionId: "9".repeat(32), contextToken: "8".repeat(32) } };
+  const input = { ...scope, stageId: target.importId, replyTo };
+  const receipt = { ...ack(1), voice: true, state: "verifying" };
+  let actual: unknown = receipt;
+  let transportLost = false;
+  const calls: CoreRequest[] = [];
+  const client = createClient(async request => {
+    calls.push(request);
+    if (transportLost) throw Error("original transport lost");
+    return ok(actual);
+  }, subscribe);
+  assert.deepEqual(await client.enqueueVoice!(input), receipt);
+  assert.deepEqual(calls, [{ method: "enqueueVoice", params: input }]);
+  await assert.rejects(() => client.enqueueVoice!({ ...input, thread: { ...thread, accountId: "foreign" } }),
+    error => (error as { code: string }).code === "invalid_request");
+  assert.equal(calls.length, 1);
+  for (const forged of [{ voice: undefined }, { stageId: "c".repeat(32) }, { state: "ready" }, { thread: { ...thread, topicId: null } }]) {
+    actual = { ...receipt, ...forged };
+    await assert.rejects(() => client.enqueueVoice!(input), error => {
+      const failure = error as { outcomeUnknown: boolean; retrySafe: boolean };
+      return failure.outcomeUnknown === true && failure.retrySafe === false;
+    });
+  }
+  transportLost = true;
+  await assert.rejects(() => client.enqueueVoice!(input), error => {
+    const failure = error as { outcomeUnknown: boolean; retrySafe: boolean };
+    return failure.outcomeUnknown === true && failure.retrySafe === false;
+  });
+  assert.equal(calls.length, 6);
+  assert.equal(isChange({ kind: "accountVoiceCaptureReset", accountId: "owner" }), true);
+  assert.equal(isChange({ kind: "accountVoiceCaptureReset", accountId: "owner", chatId: "foreign" }), false);
 });

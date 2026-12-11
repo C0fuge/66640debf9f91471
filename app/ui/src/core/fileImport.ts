@@ -1,4 +1,5 @@
-import type { CoreClient, CoreOperations, ThreadKey } from "./index";
+import type { CoreClient, CoreOperations, ReplySelection, ThreadKey } from "./index";
+import { validConversationRead } from "./conversationRead";
 import { closed } from "./groupCreate";
 import { mediaThread } from "./emojiMedia";
 
@@ -7,11 +8,14 @@ export type FileImportMethod = (typeof fileImportMethods)[number];
 export type FileImportClient = CoreClient & Pick<CoreOperations, FileImportMethod>;
 export interface FileImportSession { thread: ThreadKey; sessionId: string }
 export interface FileImportTarget extends FileImportSession { importId: string }
-export interface BeginFileImport extends FileImportSession { requestKey: string; name: string; size: string }
+export interface BeginFileImport extends FileImportSession { requestKey: string; name: string; size: string; purpose?: "voice" }
 export interface AppendFileImport extends FileImportTarget { offset: string; chunk: string }
+export interface VoiceEnqueue extends FileImportSession { stageId: string; replyTo?: ReplySelection | null }
 
 export const fileImportChunkSize = 48 * 1024;
 export const fileImportMaxBytes = 2 ** 31;
+export const maxVoiceBytes = 32 * 1024 * 1024;
+export const maxVoiceDuration = 15 * 60 * 1000;
 const base64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const token = (value: unknown): value is string => typeof value === "string" && value.length === 32 && /^[0-9a-f]{32}$/u.test(value);
 const decimal = (value: unknown): value is string => typeof value === "string" && /^(0|[1-9][0-9]{0,9})$/u.test(value)
@@ -40,10 +44,13 @@ export function validFileImportParams(method: FileImportMethod, value: unknown):
   const identity = ["thread", "sessionId"];
   const fields = method === "beginFileImport" ? [...identity, "requestKey", "name", "size"]
     : method === "appendFileImport" ? [...identity, "importId", "offset", "chunk"] : [...identity, "importId"];
-  if (!closed(value, fields) || !mediaThread(value.thread) || value.thread.chatId.startsWith("local:") || !token(value.sessionId)) return false;
+  const withPurpose = method === "beginFileImport" && closed(value, [...fields, "purpose"]);
+  if (!closed(value, withPurpose ? [...fields, "purpose"] : fields) || (withPurpose && value.purpose !== "voice")
+    || !mediaThread(value.thread) || value.thread.chatId.startsWith("local:") || !token(value.sessionId)) return false;
   if (method === "beginFileImport") {
     return typeof value.requestKey === "string" && value.requestKey.length >= 1 && value.requestKey.length <= 64 && !/[^A-Za-z0-9_-]/u.test(value.requestKey)
-      && validFileImportName(value.name) && decimal(value.size) && value.size !== "0";
+      && validFileImportName(value.name) && decimal(value.size) && value.size !== "0"
+      && (!withPurpose || value.name === "voice.ogg" && Number(value.size) <= maxVoiceBytes);
   }
   if (!token(value.importId)) return false;
   if (method !== "appendFileImport") return true;
@@ -59,15 +66,35 @@ export function validFileImportOffset(value: unknown, next: number): value is { 
   return closed(value, ["nextOffset"]) && value.nextOffset === String(next);
 }
 
+export function validVoiceEnqueue(value: unknown): value is VoiceEnqueue {
+  const scope = ["thread", "sessionId", "stageId"];
+  if ((!closed(value, scope) && !closed(value, [...scope, "replyTo"])) || !mediaThread(value.thread)
+    || value.thread.chatId.startsWith("local:") || !token(value.sessionId) || !token(value.stageId)) return false;
+  return !Object.hasOwn(value, "replyTo") || value.replyTo === null
+    || validConversationRead({ thread: value.thread, selection: value.replyTo });
+}
+
+const fileStageFields = ["thread", "sessionId", "stageId", "requestKey", "state", "name", "bytes", "copiedBytes", "format", "outboxId", "outboxRow", "error"];
+type StageIdentity = FileImportSession & { stageId: string };
+function exactStage(value: Record<string, unknown>, target: StageIdentity) {
+  return value.sessionId === target.sessionId && value.stageId === target.stageId && mediaThread(value.thread)
+    && value.thread.accountId === target.thread.accountId && value.thread.chatId === target.thread.chatId
+    && value.thread.topicId === target.thread.topicId;
+}
+
+export function validVoiceOutcome(value: unknown, target: StageIdentity) {
+  return closed(value, [...fileStageFields, "voice"]) && value.voice === true && exactStage(value, target)
+    && (value.state === "verifying" || value.state === "enqueuing" || value.state === "enqueued" || value.state === "admissionUnknown"
+      || (value.state === "ready" || value.state === "failed") && value.error !== null);
+}
+
 export function validFileImportReply(method: FileImportMethod, value: unknown, input: unknown): boolean {
   if (method === "beginFileImport") return validFileImportBegin(value);
   if (method === "cancelFileImport") return value === null;
   if (method === "finishFileImport") {
     const target = input as FileImportTarget;
-    return closed(value, ["thread", "sessionId", "stageId", "requestKey", "state", "name", "bytes", "copiedBytes", "format", "outboxId", "outboxRow", "error"])
-      && value.sessionId === target.sessionId && value.stageId === target.importId && mediaThread(value.thread)
-      && value.thread.accountId === target.thread.accountId && value.thread.chatId === target.thread.chatId
-      && value.thread.topicId === target.thread.topicId;
+    return (closed(value, fileStageFields) || closed(value, [...fileStageFields, "voice"]) && value.voice === true)
+      && exactStage(value, { ...target, stageId: target.importId });
   }
   const { offset, chunk } = input as AppendFileImport;
   return validFileImportOffset(value, Number(offset) + decodeLength(chunk));

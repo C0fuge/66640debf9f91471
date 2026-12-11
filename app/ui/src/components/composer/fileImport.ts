@@ -1,4 +1,4 @@
-import type { CoreClient } from "../../core";
+import type { CoreClient, FileStage } from "../../core";
 import {
   fileImportAvailable, fileImportChunkSize, validFileImportBegin, validFileImportOffset,
   type FileImportSession, type FileImportTarget,
@@ -8,6 +8,7 @@ import { outcomeUnknown } from "../thread/actions";
 import { isFileStage } from "./fileIngress";
 
 export type FileImportSource = "paste" | "drop";
+type TransferSource = FileImportSource | "voice";
 export interface FileImportInput {
   available: () => boolean;
   receive: (files: ArrayLike<File>, source: FileImportSource) => boolean;
@@ -15,7 +16,7 @@ export interface FileImportInput {
 export const maxFilesPerImport = 10;
 type FileBytes = Pick<File, "name" | "size" | "slice">;
 interface Progress extends FileImportSession {
-  source: FileImportSource;
+  source: TransferSource;
   position: number;
   total: number;
   cancelling: boolean;
@@ -38,9 +39,11 @@ function createFileImportQueue(client: CoreClient) {
   return {
     snapshot: () => progress,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    start(files: readonly FileBytes[], source: FileImportSource, session: FileImportSession,
-      current: () => boolean, newKey: () => string = () => crypto.randomUUID()) {
+    start(files: readonly FileBytes[], source: TransferSource, session: FileImportSession,
+      current: () => boolean, newKey: () => string = () => crypto.randomUUID(), onVoicePrepared?: (stage: FileStage) => void) {
       if (progress || !fileImportAvailable(client) || !files.length || files.length > maxFilesPerImport || !current()) return null;
+      const voice = source === "voice";
+      if (voice && (files.length !== 1 || !onVoicePrepared)) return null;
       const cancelImport = client.cancelFileImport.bind(client);
       const scope = { thread: { ...session.thread }, sessionId: session.sessionId };
       let completed = 0, cancelled = false, began = false;
@@ -74,7 +77,8 @@ function createFileImportQueue(client: CoreClient) {
             const requestKey = newKey();
             if (completed) publish({ ...scope, source, position: completed + 1, total: files.length, cancelling: false });
             began = true;
-            const started = await client.beginFileImport({ ...scope, requestKey, name: file.name, size: String(file.size) });
+            const started = await client.beginFileImport({ ...scope, requestKey, name: file.name, size: String(file.size),
+              ...(voice ? { purpose: "voice" as const } : {}) });
             if (!validFileImportBegin(started)) return { status: "unknown", completed };
             target = { ...scope, importId: started.importId };
             let offset = 0;
@@ -92,8 +96,9 @@ function createFileImportQueue(client: CoreClient) {
             const stage = await client.finishFileImport(target);
             if (!active()) return await checkpoint();
             if (!isFileStage(stage) || !sameFileImportSession(scope, stage) || stage.stageId !== target.importId || stage.requestKey !== requestKey
-              || stage.bytes !== String(file.size) && stage.state === "ready") throw { outcomeUnknown: true };
-            if (stage.state !== "ready") throw { code: "conflict" };
+              || (stage.voice === true) !== voice || stage.bytes !== String(file.size) && stage.state === "ready") throw { outcomeUnknown: true };
+            if (stage.state !== "ready") throw stage.error?.outcomeUnknown === true ? { outcomeUnknown: true } : { code: "conflict" };
+            if (voice) onVoicePrepared?.(stage);
             ++completed;
             target = null;
             cancellation = null;

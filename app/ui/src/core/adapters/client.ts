@@ -1,6 +1,6 @@
 import { chatNotificationMethods, validChatNotificationParams, validChatNotificationView, validNotificationExceptions,
   type ChatNotificationMethod, type SetChatNotificationMode } from "../chatNotifications";
-import { fileImportMethods, validFileImportParams, validFileImportReply, type FileImportMethod } from "../fileImport";
+import { fileImportMethods, validFileImportParams, validFileImportReply, validVoiceEnqueue, validVoiceOutcome, type FileImportMethod } from "../fileImport";
 import { validChatActivityChange } from "../chatActivity";
 import { validChatPreviewFields } from "../chatPreview";
 import { validConversationRead } from "../conversationRead";
@@ -54,7 +54,9 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 
 export function isChange(value: unknown): value is CoreChange {
   if (isObject(value) && value.kind === "chatActivity") return validChatActivityChange(value);
-  if (isObject(value) && value.kind === "accountActivityReset") return closed(value, ["kind", "accountId"]) && pinnedAccount(value.accountId);
+  if (isObject(value) && (value.kind === "accountActivityReset" || value.kind === "accountVoiceCaptureReset")) {
+    return closed(value, ["kind", "accountId"]) && pinnedAccount(value.accountId);
+  }
   if (isObject(value) && value.kind === "composerDraft") return closed(value, ["kind", "accountId", "chatId", "topicId"])
     && pinnedAccount(value.accountId) && pinnedAccount(value.chatId)
     && (value.topicId === null || pinnedAccount(value.topicId));
@@ -153,6 +155,22 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   authorityAdmissions.add("setMaxChatFolderRules");
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
+      if (name === "enqueueVoice") {
+        if (!validVoiceEnqueue(params)) throw { ...failure("invalid_request"), retrySafe: false };
+        const input = structuredClone(params);
+        const unknown = { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
+        let reply: unknown;
+        try { reply = await send({ method: name, params: input }); }
+        catch { throw unknown; }
+        let value: unknown;
+        try { value = unpack(reply, true); }
+        catch (cause) {
+          if (isObject(cause)) throw { ...cause, retrySafe: false };
+          throw unknown;
+        }
+        if (!closed(reply, ["ok", "value"]) || !validVoiceOutcome(value, input)) throw unknown;
+        return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
+      }
       if (fileImportMethods.includes(name as FileImportMethod)) {
         const method = name as FileImportMethod;
         if (!validFileImportParams(method, params)) throw { ...failure("invalid_request"), retrySafe: false };
@@ -847,6 +865,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     listFileStages: method("listFileStages"),
     cancelFileSelection: method("cancelFileSelection"),
     enqueueFile: method("enqueueFile"),
+    enqueueVoice: method("enqueueVoice"),
     sendStagedAlbum: method("sendStagedAlbum"),
     listOutbox: method("listOutbox"),
     cancelOutbox: method("cancelOutbox"),

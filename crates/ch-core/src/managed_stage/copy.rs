@@ -2,7 +2,7 @@
 use super::{Error,Result,MAX_BYTES,fd,manifest::{Manifest,Scope,Phase,Fingerprint,Format,hex},verify::open_uploads};
 use crate::runtime::AccountStorageBinding;
 use sha2::{Digest,Sha256};
-use std::{fs::Permissions,io::{Read,Write},os::unix::fs::PermissionsExt};
+use std::{fs::Permissions,io::{Read,Seek,SeekFrom,Write},os::unix::fs::PermissionsExt};
 
 /// An owned input stream. Input checks do not assert output birth or grant IO.
 pub trait CopyInput:Read+Send+'static {
@@ -22,15 +22,29 @@ pub struct CopyDescription {
     pub mp4_video:bool,
 }
 
+pub(super) type VoiceLiveness = std::sync::Arc<dyn Fn() -> Result<()> + Send + Sync>;
+
+pub(super) enum Kind { File, Photo, Voice(VoiceLiveness) }
+impl Kind {
+    pub(super) fn voice_liveness(&self) -> Option<&VoiceLiveness> {
+        match self {
+            Self::Voice(live) => Some(live),
+            _ => None,
+        }
+    }
+}
+
 /// Create a new private inode and publish a v1 Ready manifest under the actual
 /// Accounts binding. Call only inside the counted local FS job. The checkpoint
 /// validates the original input and cancellation at each chunk/publication edge.
 /// All created byte descriptors/flocks drop before returning metadata. This is
 /// exclusive creation; the Core publisher records protected birth before Ready.
 pub(super) fn copy_ready_stage(owner:&AccountStorageBinding,description:CopyDescription,
-    reader:&mut impl CopyInput,photo:bool,mut checkpoint:impl FnMut(u64)->Result<()>,
+    reader:&mut impl CopyInput,kind:&Kind,mut checkpoint:impl FnMut(u64)->Result<()>,
     before_ready:impl FnOnce(&fd::Dir,&Manifest)->std::result::Result<(),super::publisher::PublicationWriteError>)
     ->Result<Manifest> {
+    let photo = matches!(kind, Kind::Photo);
+    let voice_liveness = kind.voice_liveness();
     let _readers=owner.stage_mutations()?.read_scope()?;
     let CopyDescription {stage_id,scope,created,name,size,limit,mp4_video}=description;
     let account=owner.owner();
@@ -41,6 +55,7 @@ pub(super) fn copy_ready_stage(owner:&AccountStorageBinding,description:CopyDesc
     if photo && size>1_048_576 {return Err(Error::TooLarge);}
     if photo && scope.topic.is_some() {return Err(Error::Integrity);}
     if size>limit.min(MAX_BYTES) {return Err(Error::TooLarge);}
+    if voice_liveness.is_some() && size > super::MAX_VOICE_BYTES { return Err(Error::TooLarge); }
     if size==0 {return Err(Error::Integrity);}
     let client_id=crate::host::managed_nonce().ok_or(Error::Storage)?;
     if client_id==stage_id || super::manifest::sanitize(Some(&name))!=name
@@ -78,6 +93,18 @@ pub(super) fn copy_ready_stage(owner:&AccountStorageBinding,description:CopyDesc
         reader.publication_check()?;checkpoint(size)?;dir.check()?;
         if owner.is_revoked() {return Err(Error::TargetChanged);}
         if bytes.metadata()?.len()!=size {return Err(Error::Storage);}
+        let voice_duration = if let Some(live) = voice_liveness {
+            bytes.seek(SeekFrom::Start(0))?;
+            let duration = super::voice::duration(std::io::BufReader::new(&bytes), size, || live())?;
+            // Validation may have crossed the original control deadline or
+            // watched chat interval. Recheck before any named byte/birth.
+            checkpoint(size)?;
+            reader.publication_check()?;
+            live()?;
+            Some(duration)
+        } else {
+            None
+        };
         fd::link(&dir,&bytes,c"bytes")?;published=Some(fd::id(&bytes)?);
         bytes.set_permissions(Permissions::from_mode(0o400))?;bytes.sync_all()?;
         let fingerprint=Fingerprint::from(bytes.metadata()?);
@@ -88,13 +115,14 @@ pub(super) fn copy_ready_stage(owner:&AccountStorageBinding,description:CopyDesc
                 || Fingerprint::from(bytes.metadata()?)!=fingerprint {return Err(Error::StageChanged);}
             Some(descriptor)
         } else {None};
-        let manifest=Manifest {purpose:descriptor.as_ref().map(|_|super::manifest::PhotoPurpose::GroupPhoto),
+        let manifest=Manifest {voice_duration,purpose:descriptor.as_ref().map(|_|super::manifest::PhotoPurpose::GroupPhoto),
             image:descriptor.map(|source|super::manifest::PhotoImage {format:source.format,width:source.width as u32,height:source.height as u32}),
             version:if photo {2} else {1},stage_id:stage_id.clone(),client_id,scope,created,
             name:display_name,size,format:Format::detect(&prefix,mp4_video&&!photo),
             fingerprint,sha256,phase:Phase::Ready};
         manifest.check()?;dir.bind(c"bytes",&bytes)?;dir.file.sync_all()?;
         if photo && Fingerprint::from(bytes.metadata()?)!=manifest.fingerprint {return Err(Error::StageChanged);}
+        if let Some(live) = voice_liveness { live()?; }
         match before_ready(&dir,&manifest) {
             Ok(())=>birth_committed=true,
             Err(super::publisher::PublicationWriteError::Refused(error))=>return Err(error),

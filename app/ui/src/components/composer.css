@@ -101,7 +101,15 @@
 .thread-column > .thread-composer { display: flex; flex-direction: column; min-height: 0; max-height: 40%; overflow: hidden; }
 .composer-auxiliary { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .composer-auxiliary:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
-.thread-composer > .composer-form { flex: none; }
+.composer-inputs { display: flex; flex: none; flex-wrap: wrap; align-items: flex-end; gap: 6px; min-width: 0; }
+.composer-inputs > .composer-form { flex: 1; min-width: 0; }
+.composer-voice { order: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; font-size: .83rem; }
+.composer-voice[data-expanded="true"] { order: -1; flex-basis: 100%; }
+.composer-voice > span { min-width: 0; overflow-wrap: anywhere; }
+.composer-voice audio { width: min(100%, 300px); height: 38px; }
+.composer-voice time { color: var(--accent-text); font-variant-numeric: tabular-nums; }
+.composer-voice button { min-height: 34px; }
+.composer-voice .composer-voice-start { width: 38px; min-height: 38px; display: grid; place-items: center; color: var(--accent-text); }
 
 .composer-poll { display: grid; gap: .45rem; max-width: 32rem; padding: .5rem; border: 1px solid var(--border); border-radius: .5rem; }
 .composer-poll label, .composer-poll-mode { display: grid; gap: .2rem; }

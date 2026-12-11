@@ -688,3 +688,179 @@ async fn cancellation_or_origin_loss_before_settlement_never_exposes_committed_r
         app.shutdown().await;
     }
 }
+
+const VOICE: &[u8] = include_bytes!("../../tests/fixtures/voice-tone.ogg");
+
+async fn voice_import(f: &Fixture, app: &App, bytes: &[u8]) -> Value {
+    let origin = FileImportOrigin::default();
+    let mut params = begin(f, app, "voice-test", bytes.len());
+    params["purpose"] = json!("voice");
+    params["name"] = json!("voice.ogg");
+    let started = call(app, &origin, "beginFileImport", params).await;
+    assert_eq!(started["ok"], true, "{started}");
+    let id = started["value"]["importId"].as_str().unwrap();
+    let appended = call(app, &origin, "appendFileImport", chunk(f, app, id, 0, bytes)).await;
+    assert_eq!(appended["ok"], true, "{appended}");
+    call(app, &origin, "finishFileImport", next(f, app, id)).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn durable_voice_purpose_and_exact_reply_reach_the_original_native_writer() {
+    let mut capabilities = caps();
+    capabilities["send.voice"] = json!(true);
+    let (f, app) = Fixture::new(capabilities).await;
+    connected(&app).await;
+    let ready = voice_import(&f, &app, VOICE).await;
+    assert_eq!(ready["ok"], true, "{ready}");
+    assert_eq!(ready["value"]["voice"], true);
+    assert_eq!(ready["value"]["state"], "ready");
+    assert_eq!(ready["value"]["format"], "other");
+    let id = ready["value"]["stageId"].as_str().unwrap();
+    assert!(app.outbox.list("fixture").unwrap().is_empty());
+    assert!(f.calls().is_empty());
+    app.shutdown().await;
+    drop(app);
+    let app = f.reopen().await;
+    connected(&app).await;
+    let recovered = f.page(&app, None).await;
+    assert_eq!(recovered["items"][0]["stageId"], id);
+    assert_eq!(recovered["items"][0]["voice"], true);
+    assert_eq!(super::call(&app, "enqueueFile", f.enqueue(&app, id)).await["error"]["code"], "unsupported");
+
+    let thread = f.thread.clone();
+    let row = app.read(move |db| {
+        let c = ch_db::get_conversation(db.conn(), &thread.account_id, &thread.chat_id)?.unwrap();
+        Ok(ch_db::insert_message(db.conn(), &ch_db::MessageRow {
+            conversation_id: c.id, message_id: "voice-parent".into(), topic_id: thread.topic_id,
+            direction: "in".into(), sent_at: 1, created_at: 1, text: Some("Reply here".into()),
+            ..Default::default()
+        })?)
+    }).await.unwrap();
+    let history = super::call(&app, "history", json!({"thread":f.thread,"window":{"kind":"latest"},"limit":32})).await;
+    assert!(history["value"]["ownerContext"].is_object(), "{history}");
+    let mut params = f.scope(&app);
+    params["stageId"] = json!(id);
+    params["replyTo"] = json!({"messageId":"voice-parent","rowKey":row.to_string(),
+        "ownerContext":history["value"]["ownerContext"]});
+    let mut foreign = params.clone();
+    foreign["thread"]["topicId"] = json!("other-topic");
+    assert_eq!(super::call(&app, "enqueueVoice", foreign).await["error"]["code"], "conflict");
+    let mut extra = params.clone();
+    extra["duration"] = json!(12);
+    assert_eq!(super::call(&app, "enqueueVoice", extra).await["error"]["code"], "invalid_request");
+    assert!(f.calls().is_empty());
+    assert!(app.outbox.list("fixture").unwrap().is_empty());
+
+    let admitted = super::call(&app, "enqueueVoice", params.clone()).await;
+    assert_eq!(admitted["ok"], true, "{admitted}");
+    assert_eq!(admitted["value"]["voice"], true);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let rows = app.outbox.list("fixture").unwrap();
+            if rows.iter().any(|row| row.state == ch_core::outbox::OutboxState::Sent) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("verified original native voice settlement");
+    let bytes = VOICE.iter().map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join("");
+    assert_eq!(f.calls(), vec![json!({"account_id":"fixture","chat_id":"chat","topic_id":"topic",
+        "filename":"voice.ogg","kind":"voice","mime":"audio/ogg","duration":1,"body":bytes,
+        "reply_to":{"message_id":"voice-parent"}})]);
+    let repeated = super::call(&app, "enqueueVoice", params).await;
+    assert_eq!(repeated["value"]["state"], "enqueued", "{repeated}");
+    assert_eq!(f.calls().len(), 1);
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn corrupt_voice_and_parameterized_voice_capability_cannot_publish_or_send() {
+    let mut capabilities = caps();
+    capabilities["send.voice"] = json!({"version":1});
+    let (f, app) = Fixture::new(capabilities).await;
+    connected(&app).await;
+    let origin = FileImportOrigin::default();
+    let mut params = begin(&f, &app, "unsupported-voice", VOICE.len());
+    params["purpose"] = json!("voice");
+    assert_eq!(call(&app, &origin, "beginFileImport", params).await["error"]["code"], "unsupported");
+    app.shutdown().await;
+
+    let mut capabilities = caps();
+    capabilities["send.voice"] = json!(true);
+    let (f, app) = Fixture::new(capabilities).await;
+    connected(&app).await;
+    let mut bytes = VOICE.to_vec();
+    *bytes.last_mut().unwrap() ^= 1;
+    let malformed = voice_import(&f, &app, &bytes).await;
+    assert_eq!(malformed["error"]["code"], "invalid_request", "{malformed}");
+    assert!(f.calls().is_empty());
+    assert!(app.outbox.list("fixture").unwrap().is_empty());
+    empty_upload(&app, &app.core.host().config().upload_dir("fixture")).await;
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn lost_original_caller_and_idle_deadline_inside_voice_validation_publish_no_birth() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    for expire in [false, true] {
+        let mut capabilities = caps();
+        capabilities["send.voice"] = json!(true);
+        let (f, app) = Fixture::new(capabilities).await;
+        let app = Arc::new(app);
+        connected(&app).await;
+        let origin = FileImportOrigin::default();
+        let mut params = begin(&f, &app, "voice-held", VOICE.len());
+        params["purpose"] = json!("voice");
+        let started = call(&app, &origin, "beginFileImport", params).await;
+        assert_eq!(started["ok"], true, "{started}");
+        let id = started["value"]["importId"].as_str().unwrap();
+        assert_eq!(call(&app, &origin, "appendFileImport", chunk(&f, &app, id, 0, VOICE)).await["ok"], true);
+
+        let (reached, at_second_page) = tokio::sync::oneshot::channel();
+        let reached = Mutex::new(Some(reached));
+        let (release, wait) = std::sync::mpsc::channel();
+        let wait = Mutex::new(wait);
+        let validation_points = AtomicUsize::new(0);
+        *lock(&app.ingress.checkpoint) = Some(Arc::new(move |point| {
+            if point == "voice-validation"
+                && validation_points.fetch_add(1, Ordering::Relaxed) == 1
+            {
+                lock(&reached).take().unwrap().send(()).unwrap();
+                lock(&wait).recv_timeout(Duration::from_secs(8)).unwrap();
+            }
+            Ok(())
+        }));
+        let finish = {
+            let app = app.clone();
+            let origin = origin.clone();
+            let params = next(&f, &app, id);
+            tokio::spawn(async move { call(&app, &origin, "finishFileImport", params).await })
+        };
+        tokio::time::timeout(Duration::from_secs(8), at_second_page).await.unwrap().unwrap();
+        let uploads = app.core.host().config().upload_dir("fixture");
+        assert!(!uploads.join(id).join("bytes").exists());
+        if expire {
+            lock(&app.ingress.ledger).import.as_ref().unwrap().expire_for_test();
+        } else {
+            origin.close();
+        }
+        assert!(!finish.is_finished());
+        assert_eq!(app.ingress.scan.available_permits(), 0);
+        release.send(()).unwrap();
+
+        let result = finish.await.unwrap();
+        assert_eq!(result["error"]["code"], "conflict", "{result}");
+        assert!(result["error"].get("outcomeUnknown").is_none());
+        empty_upload(&app, &uploads).await;
+        assert!(!lock(&app.ingress.ledger).unsettled_charge);
+        let count: i64 = app.read(|db| {
+            Ok(db.conn().query_row("SELECT count(*) FROM managed_stage_publication", [], |row| row.get(0))
+                .map_err(ch_db::Error::from)?)
+        }).await.unwrap();
+        assert_eq!(count, 0);
+        assert!(f.calls().is_empty());
+        assert!(app.outbox.list("fixture").unwrap().is_empty());
+        app.shutdown().await;
+    }
+}

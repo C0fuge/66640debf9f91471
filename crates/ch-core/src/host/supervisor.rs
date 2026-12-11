@@ -25,7 +25,7 @@ use ch_protocol::methods::{AccountStartParams, InitializeParams, InitializeResul
 use ch_protocol::{Empty, ErrorCode, ErrorObject};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdout};
+use tokio::process::Child;
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -721,6 +721,8 @@ enum PendingKind {
 struct PendingOwner {
     #[cfg(target_os = "linux")]
     origin: Option<Arc<LogicalOwnerObservation>>,
+    #[cfg(target_os = "linux")]
+    voice: Option<Arc<VoicePublication>>,
 }
 struct Pending {
     owner: PendingOwner,
@@ -749,6 +751,49 @@ trait FramePublication: Send + Sync {
         None
     }
     fn refuse_publication(&self) {}
+}
+
+#[cfg(target_os = "linux")]
+struct VoicePublication {
+    connection: std::sync::Weak<Conn>,
+    producer: super::NativeProducer,
+    cancel: CancellationToken,
+    id: i64,
+    publication: Mutex<()>,
+    published: AtomicBool,
+}
+
+#[cfg(target_os = "linux")]
+struct LateManagedFile {
+    completion: Box<crate::outbox::ManagedCompletion>,
+    voice: Option<Arc<VoicePublication>>,
+}
+
+#[cfg(target_os = "linux")]
+impl FramePublication for VoicePublication {
+    fn publication_gate(&self) -> Option<&Mutex<()>> { Some(&self.publication) }
+
+    fn admit(&self) -> bool {
+        let Some(conn) = self.connection.upgrade() else { return false; };
+        let mut pending = conn.pending();
+        let Some(record) = pending.get(&self.id).filter(|record|
+            record.owner.voice.as_ref().is_some_and(|voice| std::ptr::eq(voice.as_ref(), self))
+        ) else { return false; };
+        if !self.cancel.is_cancelled() && Instant::now() < record.deadline
+            && self.producer.supports_voice() && self.producer.same_connection(&conn.producer)
+        {
+            return true;
+        }
+        let original = pending.remove(&self.id).expect("same original pending voice");
+        drop(pending);
+        if let PendingKind::ManagedFile(completion) = original.kind {
+            completion.no_wire();
+        }
+        let _ = original.reply.send(Err(ErrorObject::new(ErrorCode::Cancelled, "voice frame was not published")));
+        false
+    }
+
+    fn published(&self) { self.published.store(true, Ordering::Release); }
 }
 
 enum Out {
@@ -829,7 +874,7 @@ struct Conn {
     #[cfg(target_os="linux")]
     photo_callback_timeout:Duration,
     #[cfg(target_os="linux")]
-    late:Mutex<HashMap<i64,Box<crate::outbox::ManagedCompletion>>>,
+    late:Mutex<HashMap<i64,LateManagedFile>>,
     #[cfg(target_os = "linux")]
     producer:Option<Arc<super::managed::Instance>>,
     #[cfg(target_os = "linux")]
@@ -899,9 +944,119 @@ impl Conn {
         {let _=id;None}
     }
     #[cfg(target_os="linux")]
-    fn late(&self)->std::sync::MutexGuard<'_,HashMap<i64,Box<crate::outbox::ManagedCompletion>>> {
+    fn late(&self)->std::sync::MutexGuard<'_,HashMap<i64,LateManagedFile>> {
         self.late.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+    #[cfg(target_os = "linux")]
+    fn with_response_owner<T>(&self, id: i64,
+        response: impl FnOnce(&mut HashMap<i64, Pending>, &mut HashMap<i64, LateManagedFile>) -> T,
+    ) -> Option<T> {
+        let voice = {
+            let pending = self.pending();
+            match pending.get(&id) {
+                Some(record) => record.owner.voice.clone(),
+                None => self.late().get(&id).and_then(|record| record.voice.clone()),
+            }
+        };
+        // Same lock order as actual byte zero and timeout hand-off. A match from
+        // the first lookup alone cannot grant authority over a newer entry.
+        let _publication = voice.as_ref().map(|voice| voice.publication.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner));
+        if voice.as_ref().is_some_and(|voice| !voice.published.load(Ordering::Acquire)) {
+            return None;
+        }
+        let mut pending = self.pending();
+        let mut late = self.late();
+        let current = match pending.get(&id) {
+            Some(record) => record.owner.voice.as_ref(),
+            None => late.get(&id).and_then(|record| record.voice.as_ref()),
+        };
+        let same = match (voice.as_ref(), current) {
+            (None, None) => true,
+            (Some(original), Some(current)) => Arc::ptr_eq(original, current),
+            _ => false,
+        };
+        same.then(|| response(&mut pending, &mut late))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn collide_managed_response(&self, id: i64) -> bool {
+        let mut notify = None;
+        let handled = self.with_response_owner(id, |pending, late| {
+            if matches!(pending.get(&id).map(|p| &p.kind), Some(PendingKind::ManagedFile(_)))
+                && let Some(p) = pending.remove(&id)
+                && let PendingKind::ManagedFile(completion) = p.kind
+            {
+                completion.timeout();
+                let voice = p.owner.voice;
+                if voice.is_none() || late.len() < 4 {
+                    late.insert(id, LateManagedFile { completion, voice });
+                }
+                notify = Some(p.reply);
+                true
+            } else if let Some(record) = late.get(&id) {
+                record.completion.timeout();
+                true
+            } else {
+                false
+            }
+        }).unwrap_or(true);
+        if let Some(reply) = notify {
+            let _ = reply.send(Err(ErrorObject::new(ErrorCode::Unavailable,
+                "original managed response unavailable")));
+            self.send_cancel(id);
+        }
+        handled
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn watch_managed_cancel(self: Arc<Self>, id: i64, cancel: CancellationToken,
+        done: oneshot::Receiver<()>, voice: Option<Arc<VoicePublication>>) {
+        tokio::select! {
+            _ = cancel.cancelled() => {
+                let allowed = if let Some(voice) = voice {
+                    let _publication = voice.publication.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    voice.published.load(Ordering::Acquire) && self.pending().get(&id).is_some_and(|p|
+                        p.owner.voice.as_ref().is_some_and(|current| Arc::ptr_eq(&voice, current)))
+                } else {
+                    self.pending().contains_key(&id)
+                };
+                if allowed { self.send_cancel(id); }
+            },
+            _ = done => {},
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn expire_voices(&self, now: Instant) {
+        let overdue = self.pending().values().filter(|p| p.deadline <= now)
+            .filter_map(|p| p.owner.voice.clone()).collect::<Vec<_>>();
+        for voice in overdue {
+            // Same order as writer and reader. Keep Pending locked until the
+            // positively published observer is inserted in the bounded late map.
+            let _publication = voice.publication.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut pending = self.pending();
+            let Some(p) = pending.remove(&voice.id) else { continue; };
+            let published = voice.published.load(Ordering::Acquire);
+            if let PendingKind::ManagedFile(completion) = p.kind {
+                if published {
+                    completion.timeout();
+                    let mut late = self.late();
+                    if late.len() < 4 {
+                        late.insert(voice.id, LateManagedFile { completion, voice: voice.clone() });
+                    }
+                } else {
+                    completion.no_wire();
+                }
+            }
+            drop(pending);
+            if published {
+                self.send_cancel(voice.id);
+            }
+            let _ = p.reply.send(Err(timeout_error(p.method)));
+        }
+    }
+
     fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<i64, Pending>> {
         self.pending
             .lock()
@@ -1033,7 +1188,8 @@ impl Conn {
             id,
             Pending {
                 owner: PendingOwner { #[cfg(target_os = "linux")]
-                    origin: origin_reservation.as_ref().map(|reservation| Arc::new(reservation.origin().clone())) },
+                    origin: origin_reservation.as_ref().map(|reservation| Arc::new(reservation.origin().clone())),
+                    ..PendingOwner::default() },
                 kind,
                 method,
                 deadline: Instant::now() + timeout,
@@ -1075,8 +1231,8 @@ impl Conn {
     /// Fail every pending request (process died).
     fn fail_all(&self, registry: &Registry, reason: &str) {
         #[cfg(target_os="linux")]
-        for (_,completion) in self.late().drain() {
-            completion.observe(Err(ErrorObject::new(ErrorCode::Internal,"native process ended; holders remain unknown")));
+        for (_,late) in self.late().drain() {
+            late.completion.observe(Err(ErrorObject::new(ErrorCode::Internal,"native process ended; holders remain unknown")));
         }
         let drained: Vec<(i64, Pending)> = self.pending().drain().collect();
         for (id, p) in drained {
@@ -1205,27 +1361,38 @@ impl Supervisor {
             permit.split().1.no_wire();let _=reply.send(Err(HostError::ShuttingDown));return;
         }
         let id=NEXT_REQUEST_ID.fetch_add(1,Ordering::Relaxed);
+        let permit_producer = permit.producer().clone();
         let (grant,completion)=permit.split();
         if request_id.set(id).is_err() {
             completion.no_wire();let _=reply.send(Err(HostError::ShuttingDown));return;
         }
+        let voice = (grant.params()["kind"] == "voice").then(|| Arc::new(VoicePublication {
+            connection: Arc::downgrade(conn), producer: permit_producer,
+            cancel: cancel.clone(), id, publication: Mutex::new(()), published: AtomicBool::new(false),
+        }));
         let frame=match encode(&Request::new(id,"messages.send_file",grant.params())) {
             Ok(frame)=>frame,Err(error)=>{completion.no_wire();let _=reply.send(Err(HostError::Json(error)));return;}
         };
         let (tx,rx)=oneshot::channel();let (done_tx,done_rx)=oneshot::channel();
         let timeout=self.config.request_timeout("messages.send_file");
-        conn.pending().insert(id,Pending {owner:PendingOwner::default(),kind:PendingKind::ManagedFile(Box::new(completion)),
+        conn.pending().insert(id,Pending {owner:PendingOwner { voice: voice.clone(), ..Default::default() },
+            kind:PendingKind::ManagedFile(Box::new(completion)),
             method:"messages.send_file",deadline:Instant::now()+timeout,timeout,reply:tx,_done:Some(done_tx)});
-        if !grant.publish(|producer|!cancel.is_cancelled() && producer.same_connection(&conn.producer) && conn.send_frame(frame)) {
+        if !grant.publish(|producer| {
+            if cancel.is_cancelled() || !producer.same_connection(&conn.producer) {
+                return false;
+            }
+            if let Some(gate) = &voice {
+                conn.send_owned_frame(frame, gate.clone(), gate.clone())
+            } else {
+                conn.send_frame(frame)
+            }
+        }) {
             if let Some(pending)=conn.pending().remove(&id)
                 && let PendingKind::ManagedFile(completion)=pending.kind {completion.no_wire();}
             let _=reply.send(Err(HostError::code(ErrorCode::Internal,"managed frame was not queued")));return;
         }
-        let connection=conn.clone();
-        tokio::spawn(async move {tokio::select! {
-            _=cancel.cancelled()=>{if connection.pending().contains_key(&id) {connection.send_cancel(id);}},
-            _=done_rx=>{},
-        }});
+        tokio::spawn(conn.clone().watch_managed_cancel(id, cancel, done_rx, voice));
         tokio::spawn(async move {
             let result=match rx.await {Ok(Ok(value))=>Ok(value),Ok(Err(error))=>Err(HostError::rpc(error)),Err(_)=>Err(HostError::ShuttingDown)};
             let _=reply.send(result);
@@ -2020,11 +2187,17 @@ impl Supervisor {
     /// Expire overdue requests. Returns a reason when the process must be restarted.
     fn sweep(&self, conn: &Arc<Conn>) -> Option<String> {
         let now = Instant::now();
+        #[cfg(target_os = "linux")]
+        conn.expire_voices(now);
         let expired: Vec<(i64, Pending)> = {
             let mut g = conn.pending();
             let ids: Vec<i64> = g
                 .iter()
-                .filter(|(_, p)| p.deadline <= now)
+                .filter(|(_, p)| {
+                    #[cfg(target_os = "linux")]
+                    if p.owner.voice.is_some() { return false; }
+                    p.deadline <= now
+                })
                 .map(|(id, _)| *id)
                 .collect();
             ids.into_iter()
@@ -2087,7 +2260,7 @@ impl Supervisor {
                     completion.timeout();
                     // Keep the exact actual observer after the ordinary RPC
                     // deadline. No re-read/re-send or replacement producer.
-                    if conn.late().len()<4 {conn.late().insert(id,completion);}
+                    if conn.late().len()<4 {conn.late().insert(id,LateManagedFile {completion,voice:None});}
                     let _=p.reply.send(Err(timeout_error(p.method)));
                 }
                 PendingKind::Ping => {
@@ -2759,9 +2932,9 @@ async fn stderr_loop(
 // Reader: stdout → pending replies, plugin requests, events
 // ---------------------------------------------------------------------------------------
 
-async fn reader_loop(
+async fn reader_loop<R: tokio::io::AsyncRead + Unpin>(
     conn: Arc<Conn>,
-    stdout: ChildStdout,
+    stdout: R,
     registry: Arc<Registry>,
     secrets: Arc<dyn SecretStore>,
     deliver: mpsc::Sender<Delivery>,
@@ -2907,12 +3080,19 @@ fn resolve(
         debug!(plugin = %conn.plugin_id, %id, "response with a string id (we never send those)");
         return;
     };
-    let Some(p) = conn.pending().remove(&n) else {
-        #[cfg(target_os="linux")]
-        {
-            let completion={conn.late().remove(&n)};
-            if let Some(completion)=completion {completion.observe(result);return;}
-        }
+    #[cfg(target_os = "linux")]
+    let pending = match conn.with_response_owner(n, |pending, late| {
+        let original = pending.remove(&n);
+        let late = if original.is_none() { late.remove(&n) } else { None };
+        (original, late)
+    }) {
+        Some((_, Some(late))) => { late.completion.observe(result); return; },
+        Some((pending, None)) => pending,
+        None => return,
+    };
+    #[cfg(not(target_os = "linux"))]
+    let pending = conn.pending().remove(&n);
+    let Some(p) = pending else {
         #[cfg(target_os="linux")]
         {
             let record={conn.photos().get(&n).cloned()};

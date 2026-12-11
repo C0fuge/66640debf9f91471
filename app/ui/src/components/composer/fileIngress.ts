@@ -25,7 +25,7 @@ const actionKey = (s: Pick<FileStage, "sessionId" | "thread" | "stageId">) => JS
 export const fileInProgress = (s: FileStage) => ["choosing", "copying", "verifying", "enqueuing", "cancelling", "albumSending"].includes(s.state);
 
 export function isFileStage(v: unknown): v is FileStage {
-  if (!isObject(v) || !isObject(v.thread) || !hex(v.stageId) || !hex(v.sessionId)
+  if (!isObject(v) || Object.hasOwn(v, "voice") && v.voice !== true || !isObject(v.thread) || !hex(v.stageId) || !hex(v.sessionId)
     || !(v.requestKey === null || key(v.requestKey)) || !opaque(v.thread.accountId) || !opaque(v.thread.chatId)
     || !(v.thread.topicId === null || opaque(v.thread.topicId)) || !(typeof v.state === "string" && states.has(v.state))) return false;
   if (!(v.name === null || typeof v.name === "string" && v.name.length > 0 && new TextEncoder().encode(v.name).length <= 255
@@ -106,14 +106,17 @@ export async function changeFile(client: CoreClient, stage: FileStage, kind: "se
   } catch (cause) { if (definite(cause)) { if (previous) l.actions.set(id, previous); else l.actions.delete(id); } throw cause; }
   finally { a.pending = false; }
 }
+export function fileSendMaxBytes(cap: unknown) {
+  if (cap === true || isObject(cap) && !Object.hasOwn(cap, "max_bytes")) return 2147483648;
+  return isObject(cap) && typeof cap.max_bytes === "number" && Number.isInteger(cap.max_bytes) && cap.max_bytes > 0
+    && BigInt(cap.max_bytes) <= 18446744073709551615n ? Math.min(cap.max_bytes, 2147483648) : null;
+}
+
 export function fileAccess(inventory: Inventory | null, thread: ThreadKey) {
   const a = inventory?.accounts.find(a => a.accountId === thread.accountId);
   const p = inventory?.plugins.find(p => p.pluginId === a?.pluginId);
   const cap = p?.capabilities?.["send.file"];
-  let maxBytes: number | null = null;
-  if (cap === true || isObject(cap) && !Object.hasOwn(cap, "max_bytes")) maxBytes = 2147483648;
-  else if (isObject(cap) && typeof cap.max_bytes === "number" && Number.isInteger(cap.max_bytes) && cap.max_bytes > 0
-    && BigInt(cap.max_bytes) <= 18446744073709551615n) maxBytes = Math.min(cap.max_bytes, 2147483648);
+  const maxBytes = fileSendMaxBytes(cap);
   const enabled = (k: string) => p?.capabilities?.[k] === true || isObject(p?.capabilities?.[k]);
   const album = p?.capabilities?.["send.album"];
   const albumPlugin = a?.pluginId === "telegram" ? "telegram" as const
@@ -127,7 +130,7 @@ export function fileAccess(inventory: Inventory | null, thread: ThreadKey) {
     canChoose: inventory?.composerAccess?.chooseFile === true, canImport: inventory?.composerAccess?.importFile === true, maxBytes, asFile: enabled("send.as_file"), spoiler: enabled("send.spoiler") };
 }
 export function isAlbumStage(stage: FileStage, plugin: "max" | "telegram" | null, mp4Video = true) {
-  if (plugin === null) return false;
+  if (plugin === null || stage.voice === true) return false;
   return (mp4Video && stage.format === "mp4") || (stage.format === "jpeg" || stage.format === "png")
     && stage.bytes !== null && (plugin === "telegram" || BigInt(stage.bytes) <= 16n * 1024n * 1024n);
 }

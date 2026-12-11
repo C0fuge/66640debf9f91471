@@ -40,15 +40,20 @@ for line in sys.stdin:
         assert len(content) <= 4096
         sequence += 1
         trace = {k: v for k, v in p.items() if k != "path"}
-        trace["body"] = content.decode("ascii")
+        trace["body"] = content.hex() if p["kind"] == "voice" else content.decode("ascii")
         with open(os.environ["CH_FIXTURE_TRACE"], "a", encoding="utf-8") as out:
             out.write(json.dumps(trace) + "\n")
         if Path(os.environ["CH_FIXTURE_TRACE"]).with_name("lose-reply").is_file():
             sys.exit(0)
-        write({"id": key, "result": {"message": {"id": f"fixture-{sequence}", "chat_id": p["chat_id"],
-               "topic_id": p.get("topic_id"), "direction": "out", "sent_at": "2026-01-01T00:00:00.000Z",
-               "text": p.get("caption", ""), "media": {"kind": p["kind"],
-               "filename": p.get("filename"), "bytes": len(content)}}}})
+        message = {"id": f"fixture-{sequence}", "chat_id": p["chat_id"],
+                   "topic_id": p.get("topic_id"), "direction": "out", "sent_at": "2026-01-01T00:00:00.000Z",
+                   "text": p.get("caption", ""), "media": {"kind": p["kind"],
+                   "filename": p.get("filename"), "bytes": len(content)}}
+        if p["kind"] == "voice":
+            message["media"].update(duration=p["duration"], mime=p["mime"])
+            if "reply_to" in p:
+                message["reply_to"] = p["reply_to"]
+        write({"id": key, "result": {"message": message}})
     elif method == "messages.send_album":
         trace = {"caption": p.get("caption"), "files": []}
         attachments = []

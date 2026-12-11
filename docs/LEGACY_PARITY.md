@@ -28,6 +28,7 @@ tags belong to the person linked to those chats.
 | Composer send keys | Keep Enter as the default send key. Save the Ctrl+Enter-only mode and verify plain Enter inserts a line break until the setting is changed again. |
 | Composer suggestions | Complete Unicode emoji from legacy shortcodes. Complete public usernames from the exact selected group when its connector supports mentions. Apply the result to the draft at the current caret and preserve its formatting. |
 | Composer file input | Paste an image or file, or drop files over the active editor. Prepare files in order in the original conversation and wait for an explicit send. Stop pending files on conversation change and allow review of any files already prepared. |
+| Voice recording | Record with the microphone, stop and listen, then explicitly send a native voice message in the original Telegram or MAX chat. Preserve the selected reply, stop recording when the chat or connection changes, and keep an unconfirmed send visible in the original chat after remount. |
 | Send text silently | Send one text message or reply without sound when the current connector advertises support. Keep the one-shot setting in the admitted outbox item and retain the draft if admission cannot be confirmed. |
 | Forward to several chats | Select up to 16 reviewed chats from the source account and forward one message in displayed order. Show each recipient's result. Stop at the first refusal or unconfirmed send. |
 | Keyboard chat navigation | Move within the visible chat list with Ctrl+Tab, Ctrl+Page Up/Down, or the focused row's arrow keys. Use Alt+Up/Down for unread chats, Ctrl+digits for folder tabs, and Ctrl+W to close the selected chat. Open settings with Ctrl+, and toggle ghost mode with Ctrl+Shift+G. |
@@ -43,7 +44,7 @@ tags belong to the person linked to those chats.
 |---|---|
 | Timeline | Mention and reaction jumps, optional automatic read receipts, direct channel comments and custom service-message rows. |
 | Chat list and navigation | Last-media thumbnails, per-sender activity labels and shared local folders. |
-| Composer and message actions | File-manager clipboard formats and dropping files over the message history, voice and round-video recording, scheduled sending, silent media and album replies, linked mentions for members without a public username, forwarding a selection of messages, and media caption edits. |
+| Composer and message actions | File-manager clipboard formats and dropping files over the message history, round-video recording, scheduled sending, silent media and album replies, linked mentions for members without a public username, forwarding a selection of messages, and media caption edits. |
 | Media | Copy an image or show the exact saved file in its folder, uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |
 | Desktop and privacy | Per-chat notification sounds, notification reply and mark-read actions, and global switches by chat kind. Review passcode, tray, activity history and cache controls against the old workflows. |
 | Appearance and installation | Per-chat wallpaper, configurable shortcuts and a standalone AppImage. |

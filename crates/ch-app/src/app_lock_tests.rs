@@ -158,7 +158,14 @@ async fn startup_explicit_idle_and_every_private_renderer_entry_are_guarded() {
         .await["value"]["locked"],
         false
     );
+    #[cfg(target_os = "linux")]
+    assert!(app.can_capture_voice());
     app.app_lock.state.lock().unwrap().last_activity = Instant::now() - Duration::from_secs(61);
+    #[cfg(target_os = "linux")]
+    {
+        assert!(!app.app_lock.is_locked());
+        assert!(!app.can_capture_voice());
+    }
     assert_eq!(
         call(&app, "appLockActivity", json!({})).await["value"]["locked"],
         true,

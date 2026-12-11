@@ -3,7 +3,7 @@ use super::{storage::{StageTarget, budget}, *};
 use crate::FileImportOrigin;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ch_core::{
-    managed_stage::{CopyDescription, ImportSpool, manifest::sanitize},
+    managed_stage::{CopyDescription, ImportSpool, MAX_VOICE_BYTES, manifest::sanitize},
     runtime::AccountStorageObservation,
 };
 use futures_util::FutureExt;
@@ -38,6 +38,7 @@ pub(super) struct Transfer {
     deadline: watch::Sender<Instant>,
     name: String,
     size: u64,
+    voice: bool,
     finishing: AtomicBool,
     spool: Mutex<Option<ImportSpool>>,
     _scan: OwnedSemaphorePermit,
@@ -96,7 +97,7 @@ fn canonical_chunk(value: &str) -> Result<Vec<u8>> {
 fn failure(error: fs::Error) -> Failure {
     use fs::Error::*;
     match error {
-        UnsafeSource | Integrity => Failure::Invalid,
+        UnsafeSource | Integrity | InvalidVoice => Failure::Invalid,
         TooLarge => Failure::Unsupported,
         Storage => Failure::Unavailable,
         Unknown => Failure::OutcomeUnknown,
@@ -114,10 +115,11 @@ impl Service {
         thread: Thread,
         session: String,
         key: String,
-        name: String,
-        size: String,
+        description: (String, String),
+        voice: bool,
         origin: FileImportOrigin,
     ) -> Result<Value> {
+        let (name, size) = description;
         self.session(&session)?;
         if origin.is_closed() {
             return Err(Failure::Conflict);
@@ -130,7 +132,8 @@ impl Service {
         if size == 0 {
             return Err(Failure::Invalid);
         }
-        if size > fs::MAX_BYTES {
+        let byte_limit = if voice { MAX_VOICE_BYTES } else { fs::MAX_BYTES };
+        if size > byte_limit {
             return Err(Failure::Unsupported);
         }
         let _start = self.starts.try_lock().map_err(|_| Failure::Conflict)?;
@@ -146,6 +149,7 @@ impl Service {
                             && t.origin.same(&origin)
                             && t.name == name
                             && t.size == size
+                            && t.voice == voice
                             && t.check().is_ok()
                     })
                     .ok_or(Failure::Conflict)?;
@@ -186,6 +190,9 @@ impl Service {
         let (target, caps, scan) = blocking(move || {
             let target = setup.stage_target(&selected)?;
             let (limit, caps) = setup.eligible(&owner, &selected, None)?;
+            if voice && !super::voice::supported(&caps) {
+                return Err(Failure::Unsupported);
+            }
             if size > limit {
                 return Err(Failure::Unsupported);
             }
@@ -232,6 +239,7 @@ impl Service {
             generation: original.revocation(),
             retired: false,
             import_origin: Some(origin.clone()),
+            voice,
             state: State::Copying,
             name: Some(name.clone()),
             bytes: Some(size),
@@ -260,6 +268,7 @@ impl Service {
             deadline,
             name,
             size,
+            voice,
             finishing: AtomicBool::new(false),
             spool: Mutex::new(Some(spool)),
             _scan: scan,
@@ -457,20 +466,35 @@ impl Service {
             mp4_video: t.caps.file_picker_mp4_video(),
         };
         let service = self.clone();
-        self.core
-            .stage_publisher()
-            .copy(binding, description, spool, move |n| {
-                t.check()?;
-                if n == 0 || n == t.size {
-                    #[cfg(test)]
-                    if n == t.size {
-                        service.at("import-publication")?;
-                    }
-                    service.check_import_target(&t)?;
+        let voice = t.voice.then(|| t.clone());
+        let checkpoint = move |n| {
+            t.check()?;
+            if n == 0 || n == t.size {
+                #[cfg(test)]
+                if n == t.size {
+                    service.at("import-publication")?;
+                }
+                service.check_import_target(&t)?;
+            }
+            Ok(())
+        };
+        let publisher = self.core.stage_publisher();
+        if let Some(original) = voice {
+            #[cfg(test)]
+            let service = self.clone();
+            let live = move || {
+                original.check()?;
+                #[cfg(test)]
+                {
+                    service.at("voice-validation")?;
+                    original.check()?;
                 }
                 Ok(())
-            })
-            .await
+            };
+            publisher.copy_voice_import(binding, description, spool, checkpoint, live).await
+        } else {
+            publisher.copy(binding, description, spool, checkpoint).await
+        }
     }
 
     fn check_import_target(&self, t: &Transfer) -> FsResult<u64> {
@@ -478,7 +502,7 @@ impl Service {
         let (limit, caps) = self
             .eligible(t.owner.owner(), &t.thread, None)
             .map_err(|_| fs::Error::TargetChanged)?;
-        if !Arc::ptr_eq(&t.caps, &caps)
+        if !Arc::ptr_eq(&t.caps, &caps) || t.voice && !super::voice::supported(&caps)
             || self.stage_target(&t.thread).ok().as_ref() != Some(&t.target)
         {
             return Err(fs::Error::TargetChanged);

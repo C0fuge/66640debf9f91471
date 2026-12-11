@@ -18,7 +18,7 @@ from contact_hub_sdk import profile_update as profile_contract
 from contact_hub_sdk.transport import Connection, RequestContext
 from contact_hub_sdk.wire import from_wire, to_wire
 
-from . import folders, groups, media, message_actions, profiles, uploads
+from . import folders, groups, media, message_actions, profiles, uploads, voice
 from .adapter import PyMaxAdapter
 from .settings import Settings
 from .state import PrivateState
@@ -198,6 +198,8 @@ class MaxPlugin(Plugin):
 
     def get_capabilities(self) -> dict[str, Any]:
         capabilities = super().get_capabilities()
+        if self._voice_enabled():
+            capabilities["send.voice"] = True
         if self._albums_enabled():
             capabilities["send.album"] = {"max": media.MAX_ALBUM_ITEMS, "layout": "single_message"}
             capabilities["media.attachments"] = True
@@ -220,6 +222,12 @@ class MaxPlugin(Plugin):
                 and self.adapter_factory is PyMaxAdapter):
             capabilities["history.sample_before"] = True
         return capabilities
+
+    def _voice_enabled(self) -> bool:
+        return (self.core_api_version is not None and self.core_api_version[0] == 1
+                and self.manifest is not None and self.manifest.id == "max"
+                and self.manifest.api_version == self.api_version and self.adapter_factory is PyMaxAdapter
+                and voice.supported())
 
     def _albums_enabled(self) -> bool:
         core = self.core_api_version
@@ -1634,10 +1642,15 @@ class MaxPlugin(Plugin):
         state = self._ready(account)
         adapter, current = self._operation_owner(account, state)
         chat = numeric_id(params.chat_id, "chat_id")
+        is_voice = params.kind == "voice"
+        if is_voice and not self._voice_enabled():
+            raise NotSupported("MAX voice sending requires the pinned native client", capability="send.voice")
         if (params.topic_id is not None or params.entities or params.spoiler is not None
                 or params.silent is not None or params.schedule_at is not None or params.ttl_seconds is not None
-                or params.mime is not None or params.duration is not None or params.waveform is not None):
+                or params.waveform is not None or not is_voice and (params.mime is not None or params.duration is not None)):
             raise NotSupported("MAX attachment options are unavailable for this request")
+        if is_voice and params.mime not in (None, "audio/ogg"):
+            raise InvalidParams("Voice recordings use audio/ogg", field="mime")
         if params.reply_to is not None and (params.reply_to.quote_text is not None or params.reply_to.quote_offset is not None):
             raise NotSupported("MAX attachment replies do not support quotes")
         reply = numeric_id(params.reply_to.message_id, "reply_to.message_id") if params.reply_to is not None else None
@@ -1662,7 +1675,7 @@ class MaxPlugin(Plugin):
                 result = await adapter.send_attachment(chat, text, reply, attachment)
                 current()
                 if (result.chat_id != params.chat_id or result.direction != "out" or result.text != text
-                        or result.media is None or params.reply_to is not None
+                        or result.media is None or is_voice and result.media.kind != "voice" or params.reply_to is not None
                         and not reply_confirmation(to_wire(result), params.chat_id, params.reply_to.message_id)):
                     raise PluginError("MAX did not confirm the requested attachment message")
                 await account.messages_upsert([result])

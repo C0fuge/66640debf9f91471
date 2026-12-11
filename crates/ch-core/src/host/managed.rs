@@ -29,6 +29,7 @@ pub(crate) struct NativeProducer {
     origin:LogicalOwnerObservation,
     run:CancellationToken,
     releases_source:bool,
+    supports_voice: bool,
 }
 impl NativeProducer {
     pub(super) fn capture(instance:&Option<Arc<Instance>>,origin:LogicalOwnerObservation,
@@ -37,8 +38,10 @@ impl NativeProducer {
         let promised=matches!(capabilities.get("send.file"),Some(ch_protocol::Flag::Params(params))
             if params.get("source_release").and_then(serde_json::Value::as_str)==Some("on_success"));
         if origin.is_revoked() || run.is_cancelled() {return None;}
-        Some(Self {instance:instance.clone()?,origin,run,releases_source:promised})
+        let supports_voice = matches!(capabilities.get("send.voice"), Some(ch_protocol::Flag::Bool(true)));
+        Some(Self {instance:instance.clone()?,origin,run,releases_source:promised,supports_voice})
     }
+    pub(crate) fn supports_voice(&self) -> bool { self.supports_voice }
     pub(crate) fn releases_source(&self)->bool {self.releases_source}
     pub(crate) fn nonce(&self) -> &str {&self.instance.nonce}
     pub(crate) fn native_pid(&self) -> u32 {self.instance.pid}

@@ -1,9 +1,6 @@
 use super::*;
 use ch_core::{host::AccountPhase, outbox::OutboxRequest};
-use ch_protocol::{
-    Flag,
-    methods::MessagesSendFileParams,
-};
+use ch_protocol::Flag;
 use std::path::Path;
 
 /// Original parent generation and optional topic incarnation of a file selection.
@@ -268,6 +265,7 @@ impl Service {
                 generation,
                 retired: false,
                 import_origin: None,
+                voice: m.is_voice(),
                 state: State::Ready,
                 name: None,
                 bytes: None,
@@ -437,18 +435,7 @@ pub(super) fn request(
     i: &fs::Intent,
     path: &Path,
 ) -> std::result::Result<OutboxRequest, fs::Error> {
-    Ok(OutboxRequest::SendFile(MessagesSendFileParams {
-        account_id: m.scope.account.clone(),
-        chat_id: m.scope.chat.clone(),
-        topic_id: m.scope.topic.clone(),
-        path: path.to_str().ok_or(fs::Error::Integrity)?.to_owned(),
-        filename: Some(m.name.clone()),
-        kind: Some(m.format.file_kind(i.as_file)),
-        caption: (!i.caption.is_empty()).then(|| i.caption.clone()),
-        as_file: i.as_file.then_some(true),
-        spoiler: i.spoiler.then_some(true),
-        ..Default::default()
-    }))
+    ch_core::managed_stage::checked_file_request(m, i, path)
 }
 pub(super) fn budget(
     inv: &fs::Inventory,

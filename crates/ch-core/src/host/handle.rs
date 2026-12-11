@@ -97,6 +97,7 @@ pub(crate) struct FileAdmissionScope {
     host: HostHandle,
     plugin: String,
     account: String,
+    voice: bool,
 }
 
 #[cfg(target_os = "linux")]
@@ -113,6 +114,11 @@ impl FileAdmissionScope {
             || record.info.phase != super::state::AccountPhase::Running
             || self.run.is_cancelled()
         { return Err(HostError::ShuttingDown); }
+        if self.voice && !entry.state.capabilities().is_some_and(|caps| {
+            matches!(caps.get("send.voice"), Some(ch_protocol::Flag::Bool(true)))
+        }) {
+            return Err(HostError::rpc(ErrorObject::not_supported("send.voice")));
+        }
         Ok(())
     }
 }
@@ -313,7 +319,8 @@ impl HostHandle {
         }
         // A process/account replacement between snapshots permanently revokes the
         // captured old interval. Never substitute a newer run with matching IDs.
-        let scope = FileAdmissionScope { run, host: self.clone(), plugin: plugin.into(), account: account.into() };
+        let scope = FileAdmissionScope { run, host: self.clone(), plugin: plugin.into(), account: account.into(),
+            voice: params["kind"] == "voice" };
         scope.check()?;
         Ok(scope)
     }

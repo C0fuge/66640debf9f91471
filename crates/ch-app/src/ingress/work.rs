@@ -229,6 +229,7 @@ impl Service {
             generation,
             retired: false,
             import_origin: None,
+            voice: false,
             state,
             name: None,
             bytes: None,
@@ -252,19 +253,22 @@ impl Service {
         as_file: bool,
         spoiler: bool,
     ) -> Result<Value> {
+        self.send_intent(thread, session, id, fs::Intent {
+            caption, as_file, spoiler, voice_reply: None,
+        }, false).await
+    }
+
+    pub(super) async fn send_intent(self: &Arc<Self>, thread: Thread, session: String, id: String,
+        intent: fs::Intent, voice: bool) -> Result<Value> {
         self.session(&session)?;
-        if caption.len() > 4096 || caption.chars().count() > 1024 {
-            return Err(Failure::Invalid);
-        }
+        intent.check().map_err(|_| Failure::Invalid)?;
         let owner = self.owner(&thread).await?;
-        let intent = fs::Intent {
-            caption,
-            as_file,
-            spoiler,
-        };
         let existing = |l: &Ledger| -> Result<Option<Value>> {
             let n = Self::sequence(l, &id, &thread, &owner)?;
             let e = &l.entries[&n];
+            if e.voice != voice {
+                return Err(Failure::Unsupported);
+            }
             if let Some(frozen) = &e.intent {
                 if frozen != &intent {
                     return Err(Failure::Conflict);
@@ -313,6 +317,9 @@ impl Service {
         let handshake = self
             .gates(owner.clone(), thread.clone(), Some(intent.clone()))
             .await?;
+        if voice && !super::voice::supported(&handshake.capabilities) {
+            return Err(Failure::Unsupported);
+        }
         let mut l = lock(&self.ledger);
         if let Some(v) = existing(&l)? {
             return Ok(v);
@@ -669,6 +676,9 @@ impl Job {
         let stage = self.stage(store, owner)?;
         let limit = self.effective(Some(i))?;
         let m = stage.manifest();
+        if m.is_voice() && !self.run.as_ref().is_some_and(|run| super::voice::supported(&run.capabilities)) {
+            return Err(Problem::new("unsupported", "voiceUnavailable"));
+        }
         if !matches!(m.phase, fs::Phase::Ready)
             || self
                 .s

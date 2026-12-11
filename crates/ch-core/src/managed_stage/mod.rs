@@ -28,7 +28,9 @@ pub use publisher::StagePublisher;
 pub use mutations::{StageMutations, StageMutation};
 pub(crate) use claim::PreparedStageClaim;
 pub(crate) use identity::{StageIdentity,PublicationIdentity};
-pub use claim::LiveStageClaim;
+pub use claim::{LiveStageClaim, checked_file_request};
+mod voice;
+pub use voice::MAX_VOICE_BYTES;
 pub use verify::VerifiedStageBinding;
 
 pub const MAX_BYTES: u64 = 1 << 31;
@@ -38,7 +40,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     UnsafeSource, SourceChanged, StageChanged, TooLarge, Storage, Integrity,
-    Unknown, Cancelled, TargetChanged, Busy,
+    Unknown, Cancelled, TargetChanged, Busy, InvalidVoice,
 }
 impl From<std::io::Error> for Error {
     fn from(_: std::io::Error) -> Self { Self::Storage }
