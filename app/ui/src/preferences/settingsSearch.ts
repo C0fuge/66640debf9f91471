@@ -28,6 +28,9 @@ const settings = {
   relationships: { label: "Manage relationship categories", keywords: { en: "contacts tags people labels", ru: "контакты метки категории отношений" } },
   notifications: { label: "Desktop notifications", keywords: { en: "alerts", ru: "оповещения" } },
   "notifications-enabled": { label: "Enable notifications" },
+  "notification-exceptions": { label: "Notification exceptions", keywords: {
+    en: "per chat always never notify", ru: "исключения отдельные чаты всегда никогда уведомления",
+  } },
   "reaction-notifications": { label: "Reaction notifications" },
   "notification-sound": { label: "Notification sound", keywords: { en: "audio mute", ru: "звук громкость" } },
   "muted-notifications": { label: "Notify about mentions and replies in muted chats" },

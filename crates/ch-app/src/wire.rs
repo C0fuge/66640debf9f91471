@@ -436,6 +436,9 @@ pub(crate) enum Request {
     RemoveGroupPhoto {thread:Thread,context:String},
     SetGroupTitle {thread:Thread,context:String,title:String},
     SetGroupAbout {thread:Thread,context:String,about:String},
+    GetChatNotificationMode { thread: Thread },
+    SetChatNotificationMode { thread: Thread, mode: crate::chat_notifications::Mode, expected_mode: crate::chat_notifications::Mode, expected_revision: String },
+    ListChatNotificationExceptions { #[serde(default)] cursor: Option<String> },
     RefreshChatFlags { thread: Thread },
     SetChatFlag { thread: Thread, session_id: String, context_token: String, flag: crate::chat_flags::Flag, value: bool, #[serde(default)] mute_until:crate::chat_flags::End },
     SetChatAutoDelete {thread:Thread,session_id:String,context_token:String,seconds:u64},
@@ -822,6 +825,34 @@ pub(crate) fn leave_lookup_raw(raw:&str)->bool {raw_methods_all(raw,pure_authori
 pub(crate) fn retained_lookup_raw(raw:&str)->bool {
     raw_methods_all(raw,|name|matches!(name,"getGhostMode"|"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"|"accountSignOutStatus"|"discardAccountSignOut"))
 }
+/// Only an exact, closed local request can bypass remote authority admission.
+pub(crate) fn local_chat_notification_raw(raw: &str) -> bool {
+    if raw.len() > 128 * 1024 || !raw_methods_all(raw, |name| matches!(name,
+        "getChatNotificationMode" | "setChatNotificationMode" | "listChatNotificationExceptions"))
+    {
+        return false;
+    }
+    let Ok(value) = raw_value(raw) else { return false; };
+    let request = if value.get("request").is_some() {
+        if !value.as_object().is_some_and(|members| members.len() == 2)
+            || !value["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 128)
+        {
+            return false;
+        }
+        value["request"].clone()
+    } else {
+        value
+    };
+    use crate::chat_notifications::{valid_cursor, valid_revision, validated};
+    match serde_json::from_value::<Request>(request) {
+        Ok(Request::GetChatNotificationMode {thread}) => validated(&thread).is_ok(),
+        Ok(Request::SetChatNotificationMode {thread,expected_revision,..}) => {
+            validated(&thread).is_ok() && valid_revision(&expected_revision)
+        }
+        Ok(Request::ListChatNotificationExceptions {cursor}) => valid_cursor(cursor.as_deref()),
+        _ => false,
+    }
+}
 fn raw_methods_all(raw:&str,predicate:impl Fn(&str)->bool)->bool {
     fn methods(raw:&str,found:&mut Vec<String>)->bool {
         let Ok(fields)=serde_json::from_str::<ch_protocol::group_create::RawMembers<'_>>(raw) else {return false;};
@@ -964,6 +995,7 @@ pub(crate) fn valid_account_sign_out_transport_frame(raw:&str)->bool {
 /// Every original account candidate is considered before duplicate collapse.
 /// Pure retained lookup/exact cleanup never becomes a new admission on failure.
 pub(crate) fn account_sign_out_raw_scope(raw:&str)->Option<Option<String>> {
+    if local_chat_notification_raw(raw) { return None; }
     #[derive(Default)] struct Scan {methods:Vec<String>,accounts:Vec<String>,bad:bool}
     fn walk(raw:&str,scan:&mut Scan,depth:usize) {
         if depth>16 {scan.bad=true;return;}

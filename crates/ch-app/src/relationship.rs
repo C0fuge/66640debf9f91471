@@ -310,7 +310,7 @@ struct TargetKey {
 }
 
 impl TargetKeys {
-    fn key(&self, owner: AccountStorageObservation) -> Result<[u8; 32]> {
+    pub(crate) fn key(&self, owner: AccountStorageObservation) -> Result<[u8; 32]> {
         if owner.is_revoked() {
             return Err(Failure::Conflict);
         }
@@ -432,7 +432,7 @@ impl Resolved {
     }
 }
 
-fn check_binding(conn: &Connection, binding: &AccountStorageBinding) -> Result<()> {
+pub(crate) fn check_binding(conn: &Connection, binding: &AccountStorageBinding) -> Result<()> {
     let owner = binding.owner();
     if binding.is_revoked()
         || !ch_db::get_account(conn, &owner.account_id)?.is_some_and(|row| {

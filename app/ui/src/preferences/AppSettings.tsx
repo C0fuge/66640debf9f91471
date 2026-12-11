@@ -1,10 +1,11 @@
+import { NotificationExceptionsDialog } from "../components/notifications/NotificationExceptionsDialog";
 import { SettingsSearch } from "./SettingsSearch";
 import { settingAnchor, type SettingTarget } from "./settingsSearch";
 import { AppearanceFields } from "./AppearanceFields";
 import { defaultChatAppearance } from "./appearance";
 import type { CoreClient } from "../core";
 import { GhostModeControl, hasGhostMode } from "./GhostModeControl";
-import { useCallback,useId,useLayoutEffect,useRef,useState } from "react";
+import { useCallback,useId,useLayoutEffect,useRef,useState,type ReactNode } from "react";
 import { localeSelectionReady,useLocale } from "../i18n";
 import { useAppPreferences } from "./PreferencesProvider";
 import { themeTokens } from "./theme";
@@ -23,11 +24,15 @@ function PreferencesDialog({client}: {client?: CoreClient}){
   const suggestions=accentPresets(palette),selectedAccent=suggestions.indexOf(preferences.accent);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const categoryOpener = useRef<HTMLButtonElement>(null);
+  const [exceptionsOpen, setExceptionsOpen] = useState(false);
+  const exceptionsOpener = useRef<HTMLButtonElement>(null);
+  const exceptionsAvailable = !!(client?.listChatNotificationExceptions && client.getChatNotificationMode && client.setChatNotificationMode);
   const ghostAvailable = hasGhostMode(client);
   const categoryAvailable = !!(client?.listRelationshipCategories && client.saveRelationshipCategories);
   const unavailable: SettingTarget[] = [];
   if (!localeSelectionReady) unavailable.push("language");
   if (!categoryAvailable) unavailable.push("relationships");
+  if (!exceptionsAvailable) unavailable.push("notification-exceptions");
   if (!ghostAvailable) unavailable.push("ghost");
   useLayoutEffect(() => {
     const element = dialog.current!;
@@ -76,7 +81,10 @@ function PreferencesDialog({client}: {client?: CoreClient}){
         onChange={event=>store.edit({sendWithCtrlEnter:event.target.checked})}/>{t("Send messages with Ctrl+Enter")}</label>
       {categoryAvailable && <button className="preferences-palette-accent" type="button" data-setting="relationships"
         ref={categoryOpener} aria-haspopup="dialog" onClick={() => setCategoriesOpen(true)}>{t("Manage relationship categories")}</button>}
-      <NotificationSettings/>
+      <NotificationSettings>
+        {exceptionsAvailable && <button type="button" className="preferences-palette-accent" data-setting="notification-exceptions"
+          ref={exceptionsOpener} aria-haspopup="dialog" onClick={() => setExceptionsOpen(true)}>{t("Notification exceptions")}</button>}
+      </NotificationSettings>
     </fieldset>
     {ghostAvailable && <GhostModeControl client={client}/>}
     {state.notice&&<p className="preferences-notice" role="status">{renderNotice(state.notice)}</p>}
@@ -89,10 +97,14 @@ function PreferencesDialog({client}: {client?: CoreClient}){
   {categoriesOpen && client && <RelationshipCategoriesDialog client={client} close={() => {
     setCategoriesOpen(false);
     queueMicrotask(() => categoryOpener.current?.focus());
+  }}/>}
+  {exceptionsOpen && client && <NotificationExceptionsDialog client={client} close={() => {
+    setExceptionsOpen(false);
+    queueMicrotask(() => exceptionsOpener.current?.focus());
   }}/>}</>;
 }
 
-function NotificationSettings(){
+function NotificationSettings({ children }: { children?: ReactNode }){
   const {client,store,state}=useAppPreferences(),{locale,t}=useLocale();
   const read=useCallback(()=>client.inventory({}),[client]);
   const {data:inventory,error,retry}=useSnapshot(client,read,inventoryChanged);
@@ -129,5 +141,6 @@ function NotificationSettings(){
             ?settings.excludedAccounts.filter(id=>id!==account.accountId):[...settings.excludedAccounts,account.accountId]})}/><span>{label}{account.label?.trim()?` · ${platform}`:""}</span></label>;
       })}
     {settings.excludedAccounts.length>=64&&<p role="status">{text("The limit is 64 excluded accounts. Enable an account to exclude another.","Можно исключить до 64 аккаунтов. Включите один аккаунт, чтобы исключить другой.")}</p>}
+    {children}
   </section>;
 }

@@ -981,6 +981,15 @@ async fn rejection_socket(
     reply
 }
 
+fn local_notification_requests(account: &str) -> [(&'static str, Value); 3] {
+    let thread = json!({"accountId":account,"chatId":"-42","topicId":null});
+    [
+        ("getChatNotificationMode", json!({"thread":thread})),
+        ("setChatNotificationMode", json!({"thread":thread,"mode":"never","expectedMode":"default","expectedRevision":"a".repeat(64)})),
+        ("listChatNotificationExceptions", json!({})),
+    ]
+}
+
 fn retained_requests() -> Vec<(&'static str, Value)> {
     vec![
         ("accountSignOutStatus", json!({"attempt":"e".repeat(32)})),
@@ -1036,7 +1045,10 @@ async fn original_socket_rejected_pure_calls_keep_new_review_pending_final_and_a
         } else {
             None
         };
-        for (method, params) in retained_requests() {
+        for (method, params) in retained_requests().into_iter()
+            .chain(local_notification_requests("owner"))
+            .chain(local_notification_requests("pending-owner"))
+        {
             let rpc = f.trace().len();
             let reply =
                 rejection_socket(&f, operations.clone(), blockers, duplicate, method, params).await;
@@ -1528,5 +1540,86 @@ async fn direct_pure_old_profile_cleanup_and_status_keep_original_new_review_and
         f.settled(&pending["attempt"]).await["status"],
         "acknowledged"
     );
+    f.app.shutdown().await;
+}
+
+#[test]
+fn exact_local_notification_only_exemption_cannot_hide_ambiguous_remote_ancestors() {
+    use crate::wire::{account_sign_out_raw_scope, local_chat_notification_raw};
+    for (method, params) in local_notification_requests("owner") {
+        let request = json!({"method":method,"params":params});
+        let socket = json!({"id":"local","request":request});
+        assert!(local_chat_notification_raw(&request.to_string()));
+        assert!(local_chat_notification_raw(&socket.to_string()));
+        assert_eq!(account_sign_out_raw_scope(&request.to_string()), None);
+        assert_eq!(account_sign_out_raw_scope(&socket.to_string()), None);
+    }
+    for raw in [
+        r#"{"method":"getOwnProfile","meth\u006fd":"getChatNotificationMode","params":{"thread":{"accountId":"owner","chatId":"-42","topicId":null}}}"#,
+        r#"{"id":"local","request":{"method":"getOwnProfile","params":{"accountId":"other"}},"requ\u0065st":{"method":"listChatNotificationExceptions","params":{}}}"#,
+        r#"{"id":"local","request":{"method":"getChatNotificationMode","params":{"thread":{"accountId":"owner","account\u0049d":"other","chatId":"-42","topicId":null}}}}"#,
+        r#"{"method":"setChatNotificationMode","params":{"thread":{"accountId":"owner","chatId":"-42","topicId":null},"mode":"never","expectedMode":"default"}}"#,
+        r#"{"method":"getChatNotificationMode","params":{"thread":{"accountId":"owner","chatId":"-42","topicId":"topic"}}}"#,
+    ] {
+        assert!(!local_chat_notification_raw(raw));
+        assert!(account_sign_out_raw_scope(raw).is_some());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn actual_raw_and_socket_local_notification_calls_preserve_signout_review_and_pending_watch()
+{
+    let f = Fixture::new("valid").await;
+    f.account("pending-owner").await;
+    let review = f.review().await;
+    let pending = f.final_for(&f.review_for("pending-owner").await).await;
+    f.final_published(&pending, 1, "original final before local notifications")
+        .await;
+    let mut events = f.app.subscribe();
+    let (mut client, server, operations) = socket(&f).await;
+    let before = f.trace().len();
+    for (method, params) in local_notification_requests("owner")
+        .into_iter()
+        .chain(local_notification_requests("pending-owner"))
+    {
+        let direct = f.call(method, params.clone()).await;
+        let over_socket = socket_call(&mut client, "local", method, params).await;
+        if method == "listChatNotificationExceptions" {
+            assert_eq!(direct, json!({"ok":true,"value":{"items":[]}}));
+            assert_eq!(over_socket, direct);
+        } else {
+            // The synthetic sign-out plugin deliberately has no Telegram/MAX
+            // identity. Both valid local requests reach that cached-app gate.
+            assert_eq!(direct["ok"], false);
+            assert_eq!(over_socket, direct);
+        }
+        no_admission(&mut events, &["owner", "pending-owner"]);
+        assert!(
+            f.app
+                .chat_flags
+                .state()
+                .account_sign_out_reviews
+                .contains_key(review["context"].as_str().unwrap())
+        );
+        assert_eq!(f.status(&pending["attempt"]).await["status"], "pending");
+        assert_eq!(f.trace().len(), before);
+    }
+    let _ = f.call("getOwnProfile", json!({"accountId":"owner"})).await;
+    assert!(
+        !f.app
+            .chat_flags
+            .state()
+            .account_sign_out_reviews
+            .contains_key(review["context"].as_str().unwrap())
+    );
+    assert_eq!(f.status(&pending["attempt"]).await["status"], "pending");
+    f.control("account.sign_out", "complete").await;
+    assert_eq!(
+        f.settled(&pending["attempt"]).await["status"],
+        "acknowledged"
+    );
+    client.close(None).await.unwrap();
+    server.await.unwrap();
+    operations.drain().await;
     f.app.shutdown().await;
 }

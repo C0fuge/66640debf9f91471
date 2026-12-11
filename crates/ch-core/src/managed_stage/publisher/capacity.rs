@@ -15,7 +15,7 @@ impl StagePublisher {
             publisher.capacity_owned(&owner,size)
         }).await.map_err(|_|Error::Busy)?
     }
-    pub(super) fn capacity_owned(&self,owner:&AccountStorageBinding,size:u64)->Result<()> {
+    pub(in crate::managed_stage) fn capacity_owned(&self,owner:&AccountStorageBinding,size:u64)->Result<()> {
         if size>super::super::MAX_BYTES {return Err(Error::TooLarge);}
         if self.jobs.stopped().is_cancelled() || !self.issuer.current(&owner.observation()) {return Err(Error::TargetChanged);}
         self.protection.check(owner)?;

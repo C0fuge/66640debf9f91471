@@ -323,16 +323,17 @@ fn delivery_rule(
     prefs: &NotificationPreferences,
     now: &Clock,
 ) -> Result<Rule> {
-    if chat.notify_override.as_deref() == Some("off") {
+    use crate::chat_notifications::Mode;
+    let mode = Mode::from_stored(chat.notify_override.as_deref());
+    if mode == Mode::Never {
         return Ok(Rule::Suppress);
     }
-    let always = chat.notify_override.as_deref() == Some("on");
+    let always = mode == Mode::Always;
     let mention_exception = !always
         && !reaction
         && prefs.mention_muted == Some(true)
         && mentions_self(conn, chat, message)?;
-    let muted = chat.mute_until.is_some_and(|until| until > now.millis)
-        || chat.muted == Some(true) && chat.mute_until.is_none();
+    let muted = crate::chat_notifications::mute_in_effect(chat.muted, chat.mute_until, now.millis);
     if muted && !always && !mention_exception {
         return Ok(Rule::Suppress);
     }
@@ -547,6 +548,85 @@ mod tests {
             Some(4)
         );
     }
+    #[tokio::test]
+    async fn stored_app_modes_drive_current_delivery_while_silent_and_quiet_still_apply() {
+        use crate::chat_notifications::tests::{fixture, raw};
+        let app = fixture().await;
+        app.read(|db| {
+            ch_db::insert_conversation(
+                db.conn(),
+                &ConversationRow {
+                    account_id: "tg".into(),
+                    chat_id: "10".into(),
+                    kind: "group".into(),
+                    muted: Some(true),
+                    mute_until: Some(200),
+                    ..Default::default()
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        async fn verdict(app: &crate::App, silent: bool, minute: &'static str) -> Rule {
+            app.read(move |db| {
+                let chat = ch_db::get_conversation(db.conn(), "tg", "10")?.unwrap();
+                let message = MessageRow {
+                    direction: "in".into(),
+                    silent: Some(silent),
+                    ..Default::default()
+                };
+                let prefs = NotificationPreferences {
+                    quiet_hours: Some(NotificationQuietHours {
+                        enabled: true,
+                        start: "22:00".into(),
+                        end: "07:00".into(),
+                    }),
+                    ..Default::default()
+                };
+                delivery_rule(
+                    db.conn(),
+                    &chat,
+                    &message,
+                    false,
+                    &prefs,
+                    &clock(minute, 100),
+                )
+            })
+            .await
+            .unwrap()
+        }
+        let thread = serde_json::json!({"accountId":"tg","chatId":"10","topicId":null});
+        let read = raw(
+            &app,
+            "getChatNotificationMode",
+            serde_json::json!({"thread":thread}),
+        )
+        .await;
+        assert_eq!(read["ok"], true);
+        let revision = &read["value"]["revision"];
+        assert_eq!(verdict(&app, false, "12:00").await, Rule::Suppress);
+        for (old, new, expected) in [
+            ("default", "always", Rule::Notify),
+            ("always", "never", Rule::Suppress),
+            ("never", "default", Rule::Suppress),
+        ] {
+            let reply = raw(
+                &app,
+                "setChatNotificationMode",
+                serde_json::json!({"thread":thread,"expectedMode":old,"mode":new,"expectedRevision":revision}),
+            )
+            .await;
+            assert_eq!(reply["value"]["mode"], new, "{reply}");
+            assert_eq!(verdict(&app, false, "12:00").await, expected);
+            if new == "always" {
+                assert_eq!(verdict(&app, true, "12:00").await, Rule::Silent);
+                assert_eq!(verdict(&app, false, "23:00").await, Rule::Silent);
+            }
+        }
+        app.shutdown().await;
+    }
+
     #[test]
     fn notification_precedence_preserves_explicit_never_and_silent_windows() {
         let db = Db::open_in_memory().unwrap();

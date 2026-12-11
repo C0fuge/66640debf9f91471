@@ -10,6 +10,7 @@ mod actions;
 mod polls;
 mod reactions;
 mod chat_flags;
+mod chat_notifications;
 mod text_admission;
 mod composer_drafts;
 mod replies;
@@ -98,7 +99,7 @@ pub struct RequestAdmission {
 }
 #[derive(Clone)]
 struct TransportAdmission {
-    retained_lookup:bool,
+    authority_neutral:bool,
     sign_out_scope:Option<Option<String>>,
     scope:Option<Option<String>>,
 }
@@ -553,7 +554,7 @@ impl App {
             // request. Never rediscover purity or widen a known scope from the
             // transport's empty failure sentinel or current mutable authorities.
             let admission=original.clone();
-            if original.transport_origin.as_ref().is_some_and(|origin|origin.retained_lookup) {return admission;}
+            if original.transport_origin.as_ref().is_some_and(|origin|origin.authority_neutral) {return admission;}
             let account=original.transport_origin.as_ref().and_then(|origin|origin.scope.as_ref()).and_then(|scope|scope.as_deref());
             let sign_out_account=original.transport_origin.as_ref().and_then(|origin|origin.sign_out_scope.as_ref()).and_then(|scope|scope.as_deref());
             self.chat_flags.invalidate_account_sign_out_account(&self.core,sign_out_account,None,&admission);
@@ -566,7 +567,7 @@ impl App {
         }
         let mut admission=RequestAdmission::new();
         admission.transport_origin=Some(TransportAdmission {
-            retained_lookup:wire::retained_lookup_raw(raw),
+            authority_neutral:wire::retained_lookup_raw(raw)||wire::local_chat_notification_raw(raw),
             sign_out_scope:wire::account_sign_out_raw_scope(raw),
             scope:wire::pinned_order_raw_scope(raw),
         });

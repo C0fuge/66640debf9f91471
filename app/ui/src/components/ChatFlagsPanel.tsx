@@ -1,3 +1,4 @@
+import { ChatNotificationEditor } from "./notifications/ChatNotificationEditor";
 import { ChatExportButton } from "./ChatExportButton";
 import { chatNoticeRead } from "./chatNoticeRead";
 import { ChatLeavePanel } from "./ChatLeavePanel";
@@ -79,6 +80,7 @@ export function ChatFlagsPanel({ client, row, account, plugin, close, exportAvai
     <button type="button" ref={closeButton} onClick={close}>{t("Close")}</button>
     <strong>{row.title || t("Chat")}</strong>
     <p>{t("Whole-chat preferences, including all topics.")}</p>
+    {topicId === null && <ChatNotificationEditor client={client} thread={{ accountId, chatId, topicId }}/>}
     <ChatExportButton client={client} row={row} available={exportAvailable}/>
     {topicId === null && (row.kind === "dm" || row.kind === "secret") && <PersonCategoryEditor client={client} target={{ accountId, chatId }}/>}
     {groupMetadataAccess(client,account,plugin,row).read&&<button type="button" aria-haspopup="dialog" onClick={event=>{metadataOpener.current=event.currentTarget;setMetadataOpen(true);}}>{t("Group title and description")}</button>}

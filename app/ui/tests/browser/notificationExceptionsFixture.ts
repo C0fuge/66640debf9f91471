@@ -1,0 +1,62 @@
+import type { CoreChange, CoreClient } from "../../src/core";
+import {
+  notificationThreadKey,
+  type ChatNotificationMode, type NotificationException, type NotificationExceptionsParams,
+  type NotificationThread, type SetChatNotificationMode,
+} from "../../src/core/chatNotifications";
+
+export function notificationExceptionsFixture(publish: (change: CoreChange) => void) {
+  const values: NotificationException[] = [
+    { thread: { accountId: "Alpha", chatId: "chat", topicId: null }, title: "Shared private title <literal>",
+      mode: "always", muted: true, customSound: false },
+    { thread: { accountId: "Beta", chatId: "chat", topicId: null }, title: "Shared private title <literal>",
+      mode: "always", muted: false, customSound: true },
+    { thread: { accountId: "Beta", chatId: "older-chat", topicId: null }, title: "Older mute-only title",
+      mode: "default", muted: true, customSound: false },
+  ];
+  let lineage = 0;
+  const revisions = new Map(values.map(item => [notificationThreadKey(item.thread), (++lineage).toString(16).padStart(64, "0")]));
+  const writes: SetChatNotificationMode[] = [];
+  const lists: NotificationExceptionsParams[] = [];
+  let outgoing: (() => void) | undefined, hold = false;
+  function find(thread: NotificationThread) {
+    const row = values.find(item => notificationThreadKey(item.thread) === notificationThreadKey(thread));
+    if (!row || thread.topicId !== null) throw { code: "not_found" };
+    return row;
+  }
+  function change(thread: NotificationThread, mode: ChatNotificationMode) {
+    find(thread).mode = mode;
+    publish({ kind: "chatNotificationModeChanged", accountId: thread.accountId, chatId: thread.chatId });
+  }
+  return {
+    enable(client: CoreClient) {
+      client.getChatNotificationMode = async ({ thread }) => ({
+        thread: structuredClone(thread), mode: find(thread).mode, revision: revisions.get(notificationThreadKey(thread))!,
+      });
+      client.setChatNotificationMode = async request => {
+        writes.push(structuredClone(request));
+        if (hold) { hold = false; await new Promise<void>(resolve => { outgoing = resolve; }); }
+        const { thread, expectedMode, mode, expectedRevision } = request;
+        if (find(thread).mode !== expectedMode || revisions.get(notificationThreadKey(thread)) !== expectedRevision) throw { code: "conflict" };
+        change(thread, mode);
+        return { thread: structuredClone(thread), mode, revision: expectedRevision };
+      };
+      client.listChatNotificationExceptions = async params => {
+        lists.push(structuredClone(params));
+        if (params.cursor === "older-page") return { items: structuredClone(values.slice(2)) };
+        if (params.cursor) throw { code: "invalid_request" };
+        return { items: structuredClone(values.slice(0, 2)), nextCursor: "older-page" };
+      };
+      publish({ kind: "inventory" });
+    },
+    writes: () => writes,
+    lists: () => lists,
+    holdNext() { hold = true; },
+    release() { const resume = outgoing; outgoing = undefined; resume?.(); },
+    held: () => !!outgoing,
+    replace(thread: NotificationThread) {
+      revisions.set(notificationThreadKey(thread), (++lineage).toString(16).padStart(64, "0"));
+      change(thread, find(thread).mode);
+    },
+  };
+}

@@ -1,0 +1,35 @@
+.chat-notification-mode {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+.chat-notification-mode label { display: grid; min-width: 0; gap: 4px; }
+.chat-notification-mode select {
+  max-width: 100%;
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+  padding: 7px;
+  background: var(--control-bg);
+  color: var(--text);
+  font: inherit;
+}
+.chat-notification-mode p { margin: 0; }
+.chat-notification-mode button { justify-self: start; max-width: 100%; }
+.notification-exceptions-dialog { width: min(520px, calc(100vw - 24px)); }
+.notification-exception-list { display: grid; gap: 6px; list-style: none; padding: 0; margin: 0 0 10px; }
+.notification-exceptions-dialog .notification-exception-list button {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.notification-exception-list strong, .notification-exception-list small { max-width: 100%; }
+.notification-exception-list button[aria-pressed=true] { border-color: var(--accent-text); }
+.notification-exception-summary { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: .85rem; }
+.notification-exception-detail { margin-top: 15px; padding-top: 12px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.notification-exception-detail p { margin: 4px 0 10px; }
+.notification-exceptions-dialog :is(button, select):focus-visible,
+.chat-notification-mode :is(button, select):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }

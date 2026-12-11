@@ -1,3 +1,4 @@
+import { notificationExceptionsFixture } from "./notificationExceptionsFixture";
 import { accountSignOutFixture } from "./accountSignOutFixture";
 import { savedGifsFixture } from "./savedGifsFixture";
 import { folderRulesFixture } from "./folderRulesFixture";
@@ -39,6 +40,7 @@ const plugin: PluginSummary = { pluginId: "fixture", name: "Fixture", brandColor
   capabilities: { edit: true, "send.entities": true, delete: true, "delete.for_me": false, pin: true, unpin: true } };
 const accounts: AccountSummary[] = ["Alpha", "Beta"].map(accountId => ({ accountId, label: accountId, pluginId: "fixture", enabled: true, phase: "running" as const, state: "connected", reconnecting: false }));
 const listeners = new Set<(event: CoreChange) => void>();
+const notificationExceptions = notificationExceptionsFixture(change => listeners.forEach(listener => listener(change)));
 let subscriptionMode: "normal" | "hold" | "error" = "normal";
 const heldSubscriptions: {resolve:()=>void;reject:(cause:unknown)=>void}[] = [];
 const pinnedOrder=pinnedOrderFixture(plugin,listeners);
@@ -1458,6 +1460,10 @@ Object.assign(window, { actionFixture: {
     }else if(!enabled&&contrastOriginal!==null){records.set("Alpha",contrastOriginal);contrastOriginal=null;}
     publish("Alpha");
   },
+  notificationExceptions() { notificationExceptions.enable(client); },
+  notificationModeWrites: notificationExceptions.writes, notificationExceptionLists: notificationExceptions.lists,
+  holdNotificationMode: notificationExceptions.holdNext, releaseNotificationMode: notificationExceptions.release,
+  notificationModeHeld: notificationExceptions.held, replaceNotificationScope: notificationExceptions.replace,
   preferencesCalls:()=>preferencesCalls,preferences:()=>appPreferences,
   preferencesMode(mode:typeof preferencesMode){preferencesMode=mode;},releasePreferences(){releasePreferences?.();releasePreferences=undefined;},
   preferenceReadMode(mode:typeof preferenceReadMode){preferenceReadMode=mode;},releasePreferenceRead(){releasePreferenceRead?.();releasePreferenceRead=undefined;},

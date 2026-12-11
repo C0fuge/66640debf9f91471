@@ -1,3 +1,5 @@
+import type { ChatNotificationMethod, NotificationExceptionsPage, NotificationExceptionsParams, NotificationModeView,
+  NotificationThread, SetChatNotificationMode } from "./chatNotifications";
 import type { NativeFileDrop } from "./nativeFileDrop";
 import type { AppendFileImport, BeginFileImport, FileImportMethod, FileImportTarget } from "./fileImport";
 import type { ConversationRead } from "./conversationRead";
@@ -484,6 +486,7 @@ export type CoreChange =
   | import("./chatActivity").ChatActivityChange
   | { kind: "accountActivityReset"; accountId: string }
   | { kind: "chatInvalidated";accountId:string;chatId:string }
+  | { kind: "chatNotificationModeChanged"; accountId: string; chatId: string }
   | {kind:"pinnedOrderInvalidated";accountId:string}
   | {kind:"folderRulesInvalidated";accountId:string}
   | {kind:"accountSignOutInvalidated";accountId:string}
@@ -602,6 +605,9 @@ export interface CoreOperations {
   readGroupMetadata(params:InThread):Promise<GroupMetadataView>;
   setGroupTitle(params:InThread & {context:string;title:string}):Promise<null>;
   setGroupAbout(params:InThread & {context:string;about:string}):Promise<null>;
+  getChatNotificationMode(params: { thread: NotificationThread }): Promise<NotificationModeView>;
+  setChatNotificationMode(params: SetChatNotificationMode): Promise<NotificationModeView>;
+  listChatNotificationExceptions(params: NotificationExceptionsParams): Promise<NotificationExceptionsPage>;
   refreshChatFlags(params: InThread): Promise<ChatFlagContext>;
   setChatFlag(params: SetChatFlagParams): Promise<null>;
   setChatAutoDelete(params: InThread & { sessionId: string; contextToken: string; seconds: number }): Promise<null>;
@@ -745,7 +751,7 @@ export type ProfileStoriesView = {
   accountId:string; userId:string;
   items:{storyId:string;kind:"photo"|"video";caption:string|null;postedAt:number;expiresAt:number}[];
 };
-type OptionalOperation = FileImportMethod | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
+type OptionalOperation = ChatNotificationMethod | FileImportMethod | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
 export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
   Partial<Pick<CoreOperations, OptionalOperation>> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;

@@ -1,3 +1,5 @@
+import { chatNotificationMethods, validChatNotificationParams, validChatNotificationView, validNotificationExceptions,
+  type ChatNotificationMethod, type SetChatNotificationMode } from "../chatNotifications";
 import { fileImportMethods, validFileImportParams, validFileImportReply, type FileImportMethod } from "../fileImport";
 import { validChatActivityChange } from "../chatActivity";
 import { validChatPreviewFields } from "../chatPreview";
@@ -60,6 +62,8 @@ export function isChange(value: unknown): value is CoreChange {
   if(isObject(value)&&value.kind==="accountSignOutInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="folderRulesInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="pinnedOrderInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
+  if (isObject(value) && value.kind === "chatNotificationModeChanged")
+    return closed(value, ["kind", "accountId", "chatId"]) && pinnedAccount(value.accountId) && pinnedAccount(value.chatId);
   if(isObject(value)&&value.kind==="chatInvalidated")return closed(value,["kind","accountId","chatId"])&&typeof value.accountId==="string"&&value.accountId.length>0&&new TextEncoder().encode(value.accountId).length<=256&&typeof value.chatId==="string"&&value.chatId.length>0&&new TextEncoder().encode(value.chatId).length<=256;
   if(isObject(value)&&value.kind==="profileInvalidated")return closed(value,["kind","accountId","userId"])&&typeof value.accountId==="string"&&value.accountId.length>0&&new TextEncoder().encode(value.accountId).length<=256&&ownProfileUser(value.userId);
   return isObject(value) && (value.kind === "preferences" || value.kind === "ghostMode" || value.kind === "storageUnavailable" || value.kind === "appLockChanged" || value.kind === "reset" || value.kind === "inventory" ||
@@ -203,6 +207,27 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
             || sameCategoryIds(value.categoryIds, (input as SetPersonCategories).categoryIds));
         } else valid = validRelationshipCategories(value) && (method === "listRelationshipCategories"
           || matchesRelationshipSave(value, input as SaveRelationshipCategories));
+        if (!valid) throw unavailable();
+        return value as Awaited<ReturnType<CoreOperations[K]>>;
+      }
+      if (chatNotificationMethods.includes(name as ChatNotificationMethod)) {
+        const method = name as ChatNotificationMethod;
+        if (!validChatNotificationParams(method, params)) throw failure("invalid_request");
+        const input = structuredClone(params);
+        const mutation = method === "setChatNotificationMode";
+        const unavailable = () => ({ ...failure("unavailable"), ...(mutation ? { outcomeUnknown: true, retrySafe: false as const } : {}) });
+        let reply: unknown;
+        try { reply = await send({ method, params: input } as CoreRequest); }
+        catch { throw unavailable(); }
+        let value: unknown;
+        try { value = unpack(reply, mutation); }
+        catch (cause) {
+          if (mutation && isObject(cause) && cause.outcomeUnknown === true) throw { ...cause, retrySafe: false };
+          throw cause;
+        }
+        const valid = method === "listChatNotificationExceptions" ? validNotificationExceptions(value)
+          : validChatNotificationView(value, (input as SetChatNotificationMode).thread,
+            mutation ? input as SetChatNotificationMode : undefined);
         if (!valid) throw unavailable();
         return value as Awaited<ReturnType<CoreOperations[K]>>;
       }
@@ -796,6 +821,9 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     readGroupMetadata: method("readGroupMetadata"),
     setGroupTitle: method("setGroupTitle"),
     setGroupAbout: method("setGroupAbout"),
+    getChatNotificationMode: method("getChatNotificationMode"),
+    setChatNotificationMode: method("setChatNotificationMode"),
+    listChatNotificationExceptions: method("listChatNotificationExceptions"),
     refreshChatFlags: method("refreshChatFlags"),
     setChatFlag: method("setChatFlag"),
     setChatAutoDelete: method("setChatAutoDelete"),

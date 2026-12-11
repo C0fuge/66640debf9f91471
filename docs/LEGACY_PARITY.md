@@ -33,6 +33,7 @@ tags belong to the person linked to those chats.
 | Keyboard chat navigation | Move within the visible chat list with Ctrl+Tab, Ctrl+Page Up/Down, or the focused row's arrow keys. Use Alt+Up/Down for unread chats, Ctrl+digits for folder tabs, and Ctrl+W to close the selected chat. Open settings with Ctrl+, and toggle ghost mode with Ctrl+Shift+G. |
 | Explicit read receipt | Mark the latest displayed incoming message read with the original history selection. In ghost mode apply the choice locally. With MAX, preserve unread counters until the matching staged zero and final acknowledgement settle. |
 | Desktop notification policy | Apply global quiet hours and the optional exception for verified incoming mentions or replies. A separate silent category still suppresses sound when the mention bypasses another category's suppression. |
+| Desktop notification exceptions | Choose the general setting, always notify, or never notify in the original chat's options. Review and edit the same modes under Settings → Notifications → Exceptions. Keep the platform mute and custom sound on mode changes. Reject a saved form for a replaced chat. |
 | Settings search | Find available settings by English or Russian labels and keywords. Jump to the original section or field with the mouse or keyboard while retaining pending edits. |
 | Desktop bundle | Install a verified Linux bundle into the user menu, update without replacing the active release before setup succeeds, opt into autostart, and uninstall while preserving application data. |
 
@@ -42,9 +43,9 @@ tags belong to the person linked to those chats.
 |---|---|
 | Timeline | Mention and reaction jumps, optional automatic read receipts, direct channel comments and custom service-message rows. |
 | Chat list and navigation | Last-media thumbnails, per-sender activity labels and shared local folders. |
-| Composer and message actions | Voice and round-video recording, scheduled sending, silent media and album replies, linked mentions for members without a public username, forwarding a selection of messages, and media caption edits. |
+| Composer and message actions | File-manager clipboard formats and dropping files over the message history, voice and round-video recording, scheduled sending, silent media and album replies, linked mentions for members without a public username, forwarding a selection of messages, and media caption edits. |
 | Media | Copy an image or show the exact saved file in its folder, uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |
-| Desktop and privacy | Per-chat notification exceptions and notification reply and mark-read actions. Review passcode, tray, activity history and cache controls against the old workflows. |
+| Desktop and privacy | Per-chat notification sounds, notification reply and mark-read actions, and global switches by chat kind. Review passcode, tray, activity history and cache controls against the old workflows. |
 | Appearance and installation | Per-chat wallpaper, configurable shortcuts and a standalone AppImage. |
 | Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |
 
@@ -53,9 +54,9 @@ synthetic run verifies the build and its exercised workflows.
 
 ## Verified Linux checkpoint
 
-Run `48674402873` passed the UI, Python, Rust and native WebKit checks for
-source `f2ab6367`, including the composer suggestions. The Linux package
-checks verified the archive manifest and both executable entrypoints.
+Run `48678568874` passed the UI, Python, Rust and native WebKit checks for
+source `92bf8108`, including the saved gallery controls and actions. The
+gallery's full-screen transitions were also exercised directly on WebKitGTK.
 
 An earlier isolated installation from run `48659465227` checked both plugin
 manifest entrypoints, menu and autostart entries, and uninstall with data
