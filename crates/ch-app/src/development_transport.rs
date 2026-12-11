@@ -2,8 +2,8 @@
 //! App regression tests. Cancellation vetoes creation/join adoption, never actual work.
 use super::{valid_file_import_transport_frame, valid_account_sign_out_transport_frame, valid_folder_rules_transport_frame, valid_pinned_order_transport_frame, valid_chat_leave_transport_frame, valid_own_profile_transport_frame, Invalidation, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
 use super::{
-    FileImportOrigin, valid_forward_batch_transport_frame, valid_scheduled_text_transport_frame,
-    valid_unread_attention_transport_frame,
+    FileImportOrigin, valid_channel_comment_transport_frame, valid_forward_batch_transport_frame,
+    valid_scheduled_text_transport_frame, valid_unread_attention_transport_frame,
 };
 use futures_util::{SinkExt, StreamExt, stream::FuturesUnordered};
 use serde::Deserialize;
@@ -102,6 +102,9 @@ pub(crate) async fn dispatch_frames_admitted_with_import_origin<A: Clone, F: Fut
                         if !valid_unread_attention_transport_frame(&data) {
                             return Err(io::Error::other("Invalid unread attention request").into());
                         }
+                        if !valid_channel_comment_transport_frame(&data) {
+                            return Err(io::Error::other("Invalid channel comment request").into());
+                        }
                         let admission=admit(&data,None);
                         if !valid_account_sign_out_transport_frame(&data) {return Err(io::Error::other("Invalid account sign-out request").into());}
                         if !valid_folder_rules_transport_frame(&data) {return Err(io::Error::other("Invalid folder rules request").into());}
@@ -115,15 +118,15 @@ pub(crate) async fn dispatch_frames_admitted_with_import_origin<A: Clone, F: Fut
                         if !frame.request.is_object() {admit("",Some(&admission));return Err(io::Error::other("Invalid request object").into());}
                         if matches!(frame.request["method"].as_str(),Some("startGroupPhotoSelection"|"getGroupPhotoSelection"|"cancelGroupPhotoSelection"|"discardGroupPhotoSelection"|"readGroupPhotoSelection"|"previewGroupPhotoUpload"|"uploadGroupPhoto")) && !valid_group_photo_transport_frame(&data) {return Err(io::Error::other("Invalid group photo request").into());}
                         if frame.id.is_empty() || frame.id.len()>128 || active.len()>=16 || !active.insert(frame.id.clone()){admit("",Some(&admission));break;}
-                        let mutation = matches!(frame.request["method"].as_str(), Some("markUnreadAttentionRead" | "forwardMessage" | "forwardMessageToChats" | "setGhostMode" | "setAccountPrivacy" | "setAccountTwoFactor" | "signOutAccount" | "setChatFolderRules" | "reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "enqueueVoice" | "enqueueVideoNote" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
-                        let nonretryable = matches!(frame.request["method"].as_str(), Some("markUnreadAttentionRead" | "forwardMessage" | "forwardMessageToChats" | "enqueueVoice" | "enqueueVideoNote" | "setAccountPrivacy" | "setAccountTwoFactor" | "signOutAccount" | "setChatFolderRules" | "reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"))
+                        let mutation = matches!(frame.request["method"].as_str(), Some("sendChannelComment" | "markUnreadAttentionRead" | "forwardMessage" | "forwardMessageToChats" | "setGhostMode" | "setAccountPrivacy" | "setAccountTwoFactor" | "signOutAccount" | "setChatFolderRules" | "reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "enqueueVoice" | "enqueueVideoNote" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
+                        let nonretryable = matches!(frame.request["method"].as_str(), Some("sendChannelComment" | "markUnreadAttentionRead" | "forwardMessage" | "forwardMessageToChats" | "enqueueVoice" | "enqueueVideoNote" | "setAccountPrivacy" | "setAccountTwoFactor" | "signOutAccount" | "setChatFolderRules" | "reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"))
                             || frame.request["method"] == "enqueueText"
                                 && frame.request["params"].get("scheduleAt").is_some();
                         let joining=frame.request["method"]=="joinGroupByLink";
                         let creation=frame.request["method"]=="createGroup";
                         let import = matches!(frame.request["method"].as_str(),Some("beginFileImport"|"appendFileImport"|"finishFileImport"|"cancelFileImport"))
                             .then(|| connection.import.clone());
-                        let account_family=matches!(frame.request["method"].as_str(),Some("forwardMessageToChats"|"setAccountTwoFactor"|"reviewAccountSignOut"|"signOutAccount"|"reviewFolderRules"|"setChatFolderRules"|"reviewPinnedOrder"|"reorderPinnedChats"|"reviewChatLeave"|"leaveChat"|"readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"openProfilePhoto"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus"|"readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"openCreatedGroup"|"reviewGroupJoin"|"joinGroupByLink"|"openJoinedGroup"));
+                        let account_family=matches!(frame.request["method"].as_str(),Some("sendChannelComment"|"forwardMessageToChats"|"setAccountTwoFactor"|"reviewAccountSignOut"|"signOutAccount"|"reviewFolderRules"|"setChatFolderRules"|"reviewPinnedOrder"|"reorderPinnedChats"|"reviewChatLeave"|"leaveChat"|"readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"openProfilePhoto"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus"|"readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"openCreatedGroup"|"reviewGroupJoin"|"joinGroupByLink"|"openJoinedGroup"));
                         let caller=if account_family {connection.caller.child_token()}else{CancellationToken::new()};
                         // Destructive requests retain a raw-string seam; the generic
                         // Value App entry explicitly refuses these operations.

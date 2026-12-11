@@ -5,7 +5,7 @@ from contact_hub_sdk import METHODS, Plugin, errors as rpc, method, current_requ
 from contact_hub_sdk import types as dto
 from telethon.sessions import SQLiteSession
 
-from . import live_updates, round_video_transport, scheduled_create
+from . import channel_comments, live_updates, round_video_transport, scheduled_create
 from . import sign_out, sign_out_boundary, sign_out_session, chat_leave, chat_leave_boundary, pinned_order, pinned_order_boundary, folder_rules, folder_rules_boundary
 from . import account_controls, actions, activity, bot_replies, chat_flags, clear_history, clear_history_boundary, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, group_join, group_join_boundary, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, profile_photos, profile_photo_boundary, own_profile_update, own_profile_update_boundary, reactions, saved_gifs, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from . import emoji_media, ghost, gif_search, gif_send, paid_reactions, reaction_effects
@@ -42,7 +42,7 @@ class TelegramPlugin(Plugin):
         "pins.list": True,
         "contacts.info": True, "profile": True, "sessions": True, "members": True, "members.invite": True, "common_chats": True, "blocked": True,
         "stories": True,
-        "lookup.username": True, "lookup.phone": True, "contacts.edit": True, "bots.commands": True, "replies.list": True,
+        "lookup.username": True, "lookup.phone": True, "contacts.edit": True, "bots.commands": True, "replies.list": True, "comments.send": True,
         "seen_by": True, "translate": True, "transcribe": True, "bots.buttons": True,
         "privacy": account_controls.PRIVACY_CAPABILITY, "two_factor": True,
         **({"gifs": True} if saved_gifs.supported() else {}),
@@ -67,6 +67,7 @@ class TelegramPlugin(Plugin):
         if not round_video_transport.supported():
             self.capabilities.pop("send.video_note", None)
             self.capabilities.pop(scheduled_create.CAPABILITY, None)
+            self.capabilities.pop(channel_comments.CAPABILITY, None)
         for key, available in (
             ("gifs", saved_gifs.supported()),
             ("gifs.search", saved_gifs.supported() and gif_search.supported()),
@@ -882,6 +883,9 @@ class TelegramPlugin(Plugin):
         sign_out.handler_admission(self,account,'messages.send')
         with platform_errors():
             client = self.ready(account)
+            if params.comment_to is not None or params.comment_review is not None:
+                current = self._original_send_scope(account, params, client, channel_comments.CAPABILITY)
+                return await channel_comments.send(client, params, current)
             if params.schedule_at is not None:
                 current = self._original_send_scope(account, params, client, scheduled_create.CAPABILITY)
                 return await scheduled_create.create(account, client, params, current)

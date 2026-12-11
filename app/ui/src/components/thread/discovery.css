@@ -9,3 +9,10 @@
 .message-replies-panel > .account-dialog-body { min-height: 0; flex: 1 1 auto; }
 .message-replies-panel footer { padding: 15px 22px; }
 .message-replies-panel :is(button,a):focus-visible,.bot-commands-box :is(button,select):focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.channel-comment-form { padding: 10px clamp(12px, 5vw, 22px); border-top: 1px solid var(--border); min-width: 0; max-height: 45vh; overflow: auto; overflow-wrap: anywhere; }
+.channel-comment-form p { margin: 0 0 8px; }
+.channel-comment-entry { display: flex; gap: 8px; align-items: flex-end; }
+.channel-comment-entry textarea { flex: 1; min-width: 0; box-sizing: border-box; resize: vertical; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 7px; }
+.channel-comment-entry button { min-height: 44px; max-width: 45%; white-space: normal; }
+.channel-comment-format-preview { max-height: 5rem; overflow: auto; }
+.channel-comment-echo { margin-bottom: 8px; color: var(--muted); white-space: pre-wrap; }

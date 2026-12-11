@@ -184,6 +184,8 @@ impl PluginBuilder {
         F: Fn(Call<P>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<R, PluginError>> + Send + 'static,
     {
+        let comment_send = name == "messages.send";
+        let replies_list = name == "replies.list";
         let sign_out_final = name == "account.sign_out";
         let sign_out_preview = name == "account.preview_sign_out";
         let folder_final = name == "folders.set_rules";
@@ -200,6 +202,11 @@ impl PluginBuilder {
         let join_preview = name == "group.preview_join_by_link";
         let h: Handler = Arc::new(
             move |call: Call<Value>| -> BoxFuture<Result<Value, PluginError>> {
+                if comment_send && call.params.get("comment_review").is_some()
+                    && let Err(e) = ch_protocol::comments::validate_send_params(&call.params.to_string())
+                {
+                    return Box::pin(std::future::ready(Err(params_error(&e))));
+                }
                 let original_review = if clear_final {
                     call.params.get("review").cloned()
                 } else {
@@ -248,7 +255,17 @@ impl PluginBuilder {
                         let fut = f(call);
                         Box::pin(async move {
                             let result = fut.await?;
-                            if sign_out_preview || sign_out_final {
+                            if replies_list {
+                                let raw = serde_json::to_string(&result)
+                                    .map_err(|_| error::internal("invalid replies result"))?;
+                                if raw != "null" {
+                                    ch_protocol::comments::validate_replies_list_result(&raw)
+                                        .map_err(|_| error::internal("invalid discussion root result"))?;
+                                }
+                                let value: Value = serde_json::from_str(&raw)
+                                    .map_err(|_| error::internal("invalid replies result"))?;
+                                result_object(value)
+                            } else if sign_out_preview || sign_out_final {
                                 let raw=serde_json::to_string(&result).map_err(|_|error::internal("invalid sign-out result"))?;
                                 if raw=="null" && sign_out_review.is_none() && !sign_out_preview {return result_object(result);}
                                 if sign_out_preview {
@@ -648,6 +665,10 @@ impl Ctx {
         initialized: &mut bool,
         done: &mut Option<oneshot::Sender<()>>,
     ) {
+        if let Err(failure) = crate::transport::check_comment_review_frame(frame) {
+            self.reply(failure.id, Err(failure.error));
+            return;
+        }
         if let Err(failure) = crate::transport::check_sign_out_frame(frame) {
             self.reply(failure.id, Err(failure.error));
             return;
@@ -1715,6 +1736,10 @@ mod profile_update_wire_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "comment_wire_tests.rs"]
+mod comment_wire_tests;
 
 #[cfg(test)]
 mod chat_leave_wire_tests {

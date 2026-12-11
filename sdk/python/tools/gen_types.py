@@ -203,6 +203,9 @@ class Gen:
         if s.get("x-profile-update-validation"):
             lines.append("    __wire_profile_update__ = True")
             lines.append("")
+        if s.get("x-comments-validation"):
+            lines.append("    __wire_comments__ = True")
+            lines.append("")
         if not props:
             lines.append("    pass")
         for pname, (pfile, ps) in props.items():

@@ -15,7 +15,11 @@ pub(crate) enum CommandSource {
 #[derive(Clone,PartialEq)]
 struct SourceIdentity {parent:(i64,i64,String),topic:Option<(i64,i64)>,row:i64,birth:i64,conversation:i64,message:String,message_topic:Option<String>,sent_at:i64,direction:String,sender:Option<String>}
 #[derive(Clone)]
-pub(in crate::pinned) struct HistorySource {thread:Thread,selection:crate::replies::Selection,identity:SourceIdentity}
+pub(in crate::pinned) struct HistorySource {
+    thread:Thread,selection:crate::replies::Selection,identity:SourceIdentity,
+    #[cfg(target_os = "linux")]
+    generation:ch_db::HistoryGeneration,
+}
 impl HistorySource {
     pub(in crate::pinned) fn capture(db:&Db,thread:&Thread,selection:&crate::replies::Selection)->Result<Self> {
         let parent=Target::capture(db,thread)?;
@@ -25,7 +29,9 @@ impl HistorySource {
             ||thread.topic_id.is_some()&&row.topic_id!=thread.topic_id {return Err(Failure::Conflict);}
         let topic=row.topic_id.as_deref().map(|id|ch_db::get_topic(db.conn(),parent.chat.id,id)).transpose()?.flatten();
         if row.topic_id.is_some()&&topic.as_ref().is_none_or(|row|row.is_gone) {return Err(Failure::Missing);}
-        Ok(Self {thread:thread.clone(),selection:selection.clone(),identity:SourceIdentity {
+        Ok(Self {thread:thread.clone(),selection:selection.clone(),
+            #[cfg(target_os = "linux")] generation:parent.generation,
+            identity:SourceIdentity {
             parent:(parent.chat.id,parent.chat.created_at,parent.chat.kind),topic:topic.map(|row|(row.id,row.created_at)),row:row.id,birth:row.created_at,
             conversation:row.conversation_id,message:row.message_id,message_topic:row.topic_id,sent_at:row.sent_at,direction:row.direction,sender:row.sender_id,
         }})
@@ -40,10 +46,16 @@ struct BotProof {original:Original,user:String,expires:Instant}
 #[derive(Clone)]
 struct ReplyProof {original:Original,source:HistorySource,peer:Option<String>,native:Option<String>,pages:u32,seen_ids:BTreeSet<String>,seen_cursors:BTreeSet<String>,expires:Instant,used:bool}
 #[derive(Clone)]
-enum Entry {Bot(Box<BotProof>),Replies(Box<ReplyProof>)}
+enum Entry {
+    Bot(Box<BotProof>),Replies(Box<ReplyProof>),
+    #[cfg(target_os = "linux")]
+    Comment(Box<comments::Proof>),
+}
 impl Entry {
-    fn original(&self)->&Original {match self {Self::Bot(proof)=>&proof.original,Self::Replies(proof)=>&proof.original}}
-    fn expires(&self)->Instant {match self {Self::Bot(proof)=>proof.expires,Self::Replies(proof)=>proof.expires}}
+    fn original(&self)->&Original {match self {Self::Bot(proof)=>&proof.original,Self::Replies(proof)=>&proof.original,
+        #[cfg(target_os = "linux")] Self::Comment(proof)=>&proof.original}}
+    fn expires(&self)->Instant {match self {Self::Bot(proof)=>proof.expires,Self::Replies(proof)=>proof.expires,
+        #[cfg(target_os = "linux")] Self::Comment(proof)=>proof.expires}}
 }
 #[derive(Default)]
 pub(in crate::pinned) struct Controls {entries:BTreeMap<String,Entry>}
@@ -163,8 +175,21 @@ impl Service {
         if previous.expires<=Instant::now() {return Err(Failure::Conflict);}
         let original=previous.original.clone();self.bot_check(&original,Some(&previous.source),life.clone()).await?;
         if previous.expires<=Instant::now() {return Err(Failure::Conflict);}
-        let params=serde_json::to_value(RepliesListParams {account_id:previous.source.thread.account_id.clone(),chat_id:previous.source.thread.chat_id.clone(),message_id:previous.source.selection.message_id.clone(),limit:32,cursor:previous.native.clone()}).map_err(|_|Failure::Invalid)?;
-        let page:RepliesListResult=self.bot_call(&original,"replies.list",params).await?;
+        let params=RepliesListParams {account_id:previous.source.thread.account_id.clone(),chat_id:previous.source.thread.chat_id.clone(),message_id:previous.source.selection.message_id.clone(),limit:32,cursor:previous.native.clone()};
+        #[cfg(target_os = "linux")]
+        let comment = if previous.pages == 0 {
+            self.comment_source(&original, &previous.source, life.clone()).await?
+        } else { None };
+        #[cfg(target_os = "linux")]
+        let page: RepliesListResult = if let Some(comment) = &comment {
+            self.comment_list(comment, params).await?
+        } else {
+            self.bot_call(&original,"replies.list",serde_json::to_value(params).map_err(|_|Failure::Invalid)?).await?
+        };
+        #[cfg(not(target_os = "linux"))]
+        let page: RepliesListResult = self.bot_call(&original,"replies.list",serde_json::to_value(params).map_err(|_|Failure::Invalid)?).await?;
+        #[cfg(target_os = "linux")]
+        let root = page.thread_root_message_id.clone();
         let peer=page.thread_chat_id.filter(|id|valid_user(id)).ok_or(Failure::Internal)?;
         if page.messages.len()>32||previous.peer.as_ref().is_some_and(|old|old!=&peer)||page.next_cursor.as_deref().is_some_and(|value|!valid_token(value)) {return Err(Failure::Internal);}
         validate_messages(&page.messages)?;let mut seen_ids=previous.seen_ids.clone();let mut seen_cursors=previous.seen_cursors.clone();
@@ -180,8 +205,19 @@ impl Service {
         let value=self.read("bot_read_projection",life,binding,move|db| {
             known.current(&service.core,&service.stop)?;source.check(db)?;if proof.expires<=Instant::now() {return Err(Failure::Conflict);}
             let next=if next_native.is_some() {Some(lock(&controls).issue(Entry::Replies(Box::new(proof))).ok_or(Failure::Conflict)?)}else{None};
-            let value=bounded(json!({"source":source.thread,"sourceMessageId":source.selection.message_id,"threadChatId":peer,"items":items,"nextCursor":next}))?;
-            known.current(&service.core,&service.stop)?;Ok(value)
+            let value = json!({"source":source.thread,"sourceMessageId":source.selection.message_id,"threadChatId":peer,"items":items,"nextCursor":next});
+            #[cfg(target_os = "linux")]
+            let value = {
+                let mut value = value;
+                if let Some(proof) = comment.and_then(|scope| scope.review(db, &service, peer, root)) {
+                    // Inability to mint a write review leaves the normal read usable.
+                    if let Some(context) = lock(&controls).issue(Entry::Comment(Box::new(proof))) {
+                        value["commentContext"] = json!(context);
+                    }
+                }
+                value
+            };
+            known.current(&service.core,&service.stop)?;bounded(value)
         }).await?;original.current(&self.core,&self.stop)?;Ok(value)
     }
 }
@@ -192,3 +228,7 @@ mod tests;
 
 #[path="message_extras.rs"]
 pub(in crate::pinned) mod message_extras;
+
+#[cfg(target_os = "linux")]
+#[path="channel_comments.rs"]
+pub(in crate::pinned) mod comments;

@@ -92,11 +92,35 @@ impl App {
 }
 
 pub(crate) fn project_cached_history(db:&Db,page:ch_core::history::Page)->Result<Value> {
-    let mut cached=BTreeMap::new();
-    for message in page.messages(){cached.insert(message.id.to_string(),cached_snapshot(db,message)?);}
+    let source = if let (Some(owner), Some(generation)) = (page.owner_observation(), page.history_generation())
+        && owner.owner().plugin_id == "telegram"
+    {
+        ch_db::get_conversation_by_id(db.conn(), generation.conversation_id)?
+            .filter(|chat| chat.account_id == owner.owner().account_id && chat.kind == "channel" && !chat.is_gone)
+    } else { None };
+    let mut cached = BTreeMap::new();
+    for message in page.messages() {
+        let comments = source.as_ref().and_then(|chat| {
+            let discussion = message.replies_chat_id.as_deref()?;
+            (message.conversation_id == chat.id && discussion != chat.chat_id && !message.is_deleted()
+                && !message.is_scheduled && message.topic_id.is_none() && message.action.is_none()
+                && matches!(message.direction.as_str(), "in" | "out")
+                && !matches!(message.delivery.as_deref(), Some("sending" | "failed"))
+                && ch_db::canonical_history_id(&message.message_id).is_some()
+                && ch_protocol::clear_history::canonical_chat_id(discussion)
+                && discussion.parse::<i64>().is_ok_and(|id| id < -1_000_000_000_000))
+                .then_some(message.replies_count)
+                .flatten()
+                .filter(|count| (0..=((1i64 << 53)-1)).contains(count))
+        });
+        cached.insert(message.id.to_string(), (cached_snapshot(db,message)?, comments));
+    }
     let mut value=crate::projection::history(page);
     if let Some(items)=value["items"].as_array_mut(){for item in items{if let Some(message)=item.get_mut("message"){
-        let key=message["rowKey"].as_str().unwrap_or("");message["reactions"]=cached.get(key).cloned().unwrap_or(Value::Null);
+        let key=message["rowKey"].as_str().unwrap_or("");
+        let observation = cached.get(key);
+        message["reactions"] = observation.map(|entry| entry.0.clone()).unwrap_or(Value::Null);
+        if let Some(count) = observation.and_then(|entry| entry.1) { message["commentCount"] = json!(count); }
     }}}
     Ok(value)
 }

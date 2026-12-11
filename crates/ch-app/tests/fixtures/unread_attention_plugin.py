@@ -65,16 +65,20 @@ for line in sys.stdin:
                 column = "unread_mentions" if mode == "equal-matching-count" else "unread_reactions"
                 print(json.dumps({"jsonrpc": "2.0", "id": "count-update", "method": "topics.upsert", "params": {
                     "account_id": params["account_id"], "chat_id": params["chat_id"],
-                    "topics": [{"id": params["topic_id"], "title": "Topic", column: 2}]}}), flush=True)
+                    "topics": [{"id": params["topic_id"], "chat_id": params["chat_id"], "title": "Topic", column: 2}]}}), flush=True)
                 for event_ack in sys.stdin:
                     incoming = json.loads(event_ack)
                     if incoming.get("id") == "count-update" and "method" not in incoming:
-                        assert "error" not in incoming, incoming
+                        assert incoming == {"jsonrpc": "2.0", "id": "count-update", "result": {}}, incoming
+                        with (root / "trace").open("a", encoding="utf-8") as trace:
+                            trace.write(json.dumps({"eventAck": incoming["id"], "result": incoming["result"]}) + "\n")
                         break
                     if incoming.get("method") == "ping":
                         send(incoming["id"], {})
                     else:
                         raise AssertionError(incoming)
+                else:
+                    raise AssertionError("the count update was not acknowledged")
             if mode == "held":
                 (root / "held").touch()
                 deadline = time.monotonic() + 10

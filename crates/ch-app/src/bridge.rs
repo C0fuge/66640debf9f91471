@@ -362,6 +362,13 @@ impl App {
                 let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
                 self.pinned.sender_profile(thread,selection,owner).await
             },
+            #[cfg(target_os = "linux")]
+            Request::SendChannelComment {thread,selection,context,text,entities} => {
+                let guard = self.action_lock(&thread).await?;
+                self.pinned.send_channel_comment(thread,selection,context,text,entities,caller,guard).await
+            }
+            #[cfg(not(target_os = "linux"))]
+            Request::SendChannelComment {..} => Err(Failure::Unsupported),
             Request::ListPinnedMessages {thread,limit,cursor}=>self.pinned.list(thread,limit,cursor).await,
             Request::ListOutbox { thread } => {
                 self.thread(&thread).await?;

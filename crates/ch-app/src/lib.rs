@@ -652,6 +652,10 @@ pub fn valid_scheduled_text_transport_frame(raw: &str) -> bool {
 pub fn valid_unread_attention_transport_frame(raw: &str) -> bool {
     wire::valid_unread_attention_transport_frame(raw)
 }
+#[doc(hidden)]
+pub fn valid_channel_comment_transport_frame(raw: &str) -> bool {
+    wire::valid_channel_comment_transport_frame(raw)
+}
 
 #[doc(hidden)]
 pub fn valid_own_profile_transport_frame(raw:&str)->bool {wire::valid_own_profile_transport_frame(raw)}

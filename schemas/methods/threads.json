@@ -21,8 +21,16 @@
       "properties": {
         "messages": { "type": "array", "items": { "$ref": "../dto/message.json#/$defs/Message" } },
         "thread_chat_id": { "anyOf": [ { "$ref": "../common.json#/$defs/Id" }, { "type": "null" } ] },
+        "thread_root_message_id": { "$ref": "../common.json#/$defs/Id" },
         "next_cursor": { "anyOf": [ { "$ref": "../common.json#/$defs/Cursor" }, { "type": "null" } ] }
       },
+      "dependentSchemas": {
+        "thread_root_message_id": {
+          "required": ["thread_chat_id"],
+          "properties": { "thread_chat_id": { "$ref": "../common.json#/$defs/Id" } }
+        }
+      },
+      "x-comments-validation": true,
       "additionalProperties": true
     },
     "topics.list.params": {

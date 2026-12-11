@@ -303,3 +303,6 @@
 .forward-results li span { text-align: end; color: var(--muted); }
 .forward-message-dialog .message-action-buttons button { min-height: 36px; padding: 6px 10px; border-radius: 6px; }
 .forward-recipient-confirm .message-action-buttons button[type=submit]:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+
+.thread-comments { width: 100%; min-height: 36px; display: flex; gap: 7px; align-items: center; padding: 5px 0; border: 0; border-top: 1px solid var(--border); color: var(--accent-text); background: transparent; text-align: start; font: inherit; }
+.thread-comments svg:last-child { margin-inline-start: auto; }

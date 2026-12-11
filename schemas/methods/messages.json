@@ -33,15 +33,35 @@
         "reply_to": { "anyOf": [ { "$ref": "common.json#/$defs/ReplyTarget" }, { "type": "null" } ] },
         "topic_id": { "anyOf": [ { "$ref": "../common.json#/$defs/Id" }, { "type": "null" } ] },
         "comment_to": { "anyOf": [ { "$ref": "../common.json#/$defs/Id" }, { "type": "null" } ] },
+        "comment_review": { "$ref": "#/$defs/CommentReview" },
         "silent": { "type": ["boolean", "null"] },
         "schedule_at": { "anyOf": [ { "$ref": "../common.json#/$defs/Timestamp" }, { "type": "null" } ] },
         "no_webpage": { "type": ["boolean", "null"] },
         "effect_id": { "anyOf": [ { "$ref": "../common.json#/$defs/Id" }, { "type": "null" } ] },
         "client_id": { "type": ["string", "null"] }
       },
+      "dependentSchemas": {
+        "comment_review": {
+          "required": ["comment_to"],
+          "properties": { "comment_to": { "$ref": "../common.json#/$defs/Id" } }
+        }
+      },
+      "x-comments-validation": true,
       "additionalProperties": true
     },
     "messages.send.result": { "$ref": "common.json#/$defs/MessageResult" },
+
+    "CommentReview": {
+      "description": "Exact discussion target observed for an original channel post.",
+      "type": "object",
+      "required": ["thread_chat_id", "root_message_id"],
+      "properties": {
+        "thread_chat_id": { "$ref": "../common.json#/$defs/Id" },
+        "root_message_id": { "$ref": "../common.json#/$defs/Id" }
+      },
+      "x-comments-validation": true,
+      "additionalProperties": false
+    },
 
     "FileKind": { "type": "string", "enum": ["auto", "voice", "video_note", "photo", "video", "document"] },
     "messages.send_file.params": {

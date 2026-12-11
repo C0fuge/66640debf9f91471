@@ -11,6 +11,41 @@ use crate::common::*;
 use crate::dto::*;
 use crate::events::AvatarKind;
 
+// Let Serde decode the usual fields through a private remote view of the same
+// declaration, then check the companion ID on just the reviewed shapes.
+macro_rules! reviewed_comment_pair {
+    ($wire_name:literal, $review:ident => $paired:ident,
+     $(#[$doc:meta])* pub struct $name:ident {
+         $($(#[$attr:meta])* pub $field:ident: $ty:ty,)*
+     }) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, PartialEq, Serialize, Default)]
+        pub struct $name {
+            $($(#[$attr])* pub $field: $ty,)*
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                #[derive(Deserialize)]
+                #[serde(remote = $wire_name, rename = $wire_name)]
+                struct Fields {
+                    $($(#[$attr])* $field: $ty,)*
+                }
+
+                let value = Fields::deserialize(d)?;
+                if value.$review.is_some()
+                    && !value.$paired.as_deref().is_some_and(crate::comments::valid_id)
+                {
+                    return Err(serde::de::Error::custom(concat!(
+                        stringify!($review), " requires a bounded nonempty ", stringify!($paired)
+                    )));
+                }
+                Ok(value)
+            }
+        }
+    };
+}
+
 // ---- methods/common.json ----
 
 /// reply_to on sending methods. quote_* need the quote_reply capability.
@@ -1279,30 +1314,47 @@ pub type MessagesGetParams = ChatMessageParams;
 
 pub type MessagesGetResult = OptionalMessageResult;
 
-/// Required method; the optional fields are each gated by a capability.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct MessagesSendParams {
-    pub account_id: AccountId,
-    pub chat_id: Id,
-    pub text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entities: Option<Vec<Entity>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reply_to: Option<ReplyTarget>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub topic_id: Option<Id>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub comment_to: Option<Id>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub silent: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schedule_at: Option<Timestamp>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub no_webpage: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effect_id: Option<Id>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub client_id: Option<String>,
+/// Exact discussion target observed for an original channel post.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommentReview {
+    /// Discussion chat returned by the original replies read.
+    #[serde(deserialize_with = "crate::comments::deserialize_id")]
+    pub thread_chat_id: Id,
+    /// Discussion message that roots replies to the original channel post.
+    #[serde(deserialize_with = "crate::comments::deserialize_id")]
+    pub root_message_id: Id,
+}
+
+reviewed_comment_pair! {
+    "MessagesSendParams", comment_review => comment_to,
+    /// Required method; the optional fields are each gated by a capability.
+    pub struct MessagesSendParams {
+        pub account_id: AccountId,
+        pub chat_id: Id,
+        pub text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub entities: Option<Vec<Entity>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub reply_to: Option<ReplyTarget>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub topic_id: Option<Id>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub comment_to: Option<Id>,
+        /// If supplied, the plugin must match both discussion IDs before sending the comment.
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::comments::deserialize_review")]
+        pub comment_review: Option<CommentReview>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub silent: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub schedule_at: Option<Timestamp>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub no_webpage: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub effect_id: Option<Id>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub client_id: Option<String>,
+    }
 }
 
 pub type MessagesSendResult = MessageResult;
@@ -1900,13 +1952,18 @@ pub struct RepliesListParams {
     pub cursor: Option<Cursor>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct RepliesListResult {
-    pub messages: Vec<Message>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread_chat_id: Option<Id>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<Cursor>,
+reviewed_comment_pair! {
+    "RepliesListResult", thread_root_message_id => thread_chat_id,
+    pub struct RepliesListResult {
+        pub messages: Vec<Message>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub thread_chat_id: Option<Id>,
+        /// Native discussion root, when supported and paired with `thread_chat_id`.
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::comments::deserialize_root")]
+        pub thread_root_message_id: Option<Id>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub next_cursor: Option<Cursor>,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

@@ -98,6 +98,7 @@ def test_exact_supergroup_and_forum_roots_page_by_native_exclusive_id_with_fixed
         plugin, owner, _, native = fixture(forum=forum)
         first = await plugin.list_replies(owner,replies())
         assert first.thread_chat_id == GROUP and [row.id for row in first.messages] == ["90","70"] and first.next_cursor
+        assert first.thread_root_message_id is None
         assert all(row.topic_id == ("50" if forum else None) for row in first.messages)
         expiry = owner.data["bot_reply_work"]["contexts"][first.next_cursor]["expires"]
         second = await plugin.list_replies(owner,replies(cursor=first.next_cursor))
@@ -116,7 +117,8 @@ def test_broadcast_namespace_is_correlated_to_actual_last_discussion_root_before
     async def run():
         plugin, owner, _, native = fixture()
         value = await plugin.list_replies(owner,replies(chat_id=POST,message_id="30"))
-        assert value.thread_chat_id == GROUP and all(row.chat_id==GROUP and row.topic_id is None for row in value.messages)
+        assert value.thread_chat_id == GROUP and value.thread_root_message_id == "50"
+        assert all(row.chat_id==GROUP and row.topic_id is None for row in value.messages)
         get = next(req for req in native.calls if isinstance(req,functions.messages.GetDiscussionMessageRequest))
         actual = next(req for req in native.calls if isinstance(req,functions.messages.GetRepliesRequest))
         assert get.CONSTRUCTOR_ID==0x446972fd and get.peer.channel_id==9 and get.msg_id==30
@@ -332,6 +334,7 @@ def test_real_sdk_schema_wire_personal_command_contexts_and_reply_namespaces(cor
     second=core.call("replies.list",{**params,"cursor":first["next_cursor"]});assert [row["id"] for row in second["messages"]]==["60","50"]
     end=core.call("replies.list",{**params,"cursor":second["next_cursor"]});assert end["messages"]==[] and end.get("next_cursor") is None
     comments=core.call("replies.list",{**params,"chat_id":POST,"message_id":"30"});assert comments["thread_chat_id"]==GROUP
+    assert comments["thread_root_message_id"] == "50" and "thread_root_message_id" not in first
     assert all(row["chat_id"]==GROUP and row.get("topic_id") is None for row in comments["messages"])
     assert core.error("replies.list",{**params,"message_id":"70"})["data"]["code"]=="INVALID_PARAMS"
     assert core.error("replies.list",{**params,"chat_id":POST,"cursor":first["next_cursor"]})["data"]["code"]=="INVALID_PARAMS"

@@ -1,4 +1,5 @@
 import type { BotCommandSource,BotCommandsView,CoreClient,MessageRepliesView,ReplyPreview,ReplySelection,ThreadKey } from "../../core";
+import { commentContext } from "../../core/channelComments";
 import { isObject } from "../../core/adapters/client";
 import { validPinnedPage } from "./pinnedPages";
 import { failureText } from "./shared";
@@ -21,7 +22,8 @@ export function validBotCommands(value:unknown,source:BotCommandSource):value is
 function boundary(text:string,at:number){return at>=0&&at<=text.length&&!(at>0&&at<text.length&&/[\uD800-\uDBFF]/.test(text[at-1])&&/[\uDC00-\uDFFF]/.test(text[at]));}
 export function validMessageReplies(value:unknown,thread:ThreadKey,selection:ReplySelection):value is MessageRepliesView{
   if(!isObject(value)||!sameThread(value.source,thread)||value.sourceMessageId!==selection.messageId||!id(value.threadChatId)||!bounded(value)
-    ||!(value.nextCursor===null||discoveryProof(value.nextCursor)))return false;
+    ||!(value.nextCursor===null||discoveryProof(value.nextCursor))
+    ||Object.hasOwn(value,"commentContext")&&!commentContext(value.commentContext))return false;
   if(!validPinnedPage({thread:{...thread,chatId:value.threadChatId,topicId:null},items:value.items,nextCursor:value.nextCursor},{...thread,chatId:value.threadChatId,topicId:null}))return false;
   const seen=new Set<string>();return (value.items as ReplyPreview[]).every(item=>{
     if(seen.has(item.messageId)||item.sentAt==="-0"||Object.hasOwn(item,"rowKey")||Object.hasOwn(item,"ownerContext")||("cachedContext" in item&&item.cachedContext!==null&&item.cachedContext!==undefined)
@@ -59,33 +61,53 @@ export function commandRead(client:CoreClient,input:BotCommandSource){
     },
   };
 }
+export interface CommentReview { readonly context: string; readonly discussion: string; used: boolean }
 export function replyPages(client:CoreClient,inputThread:ThreadKey,inputSelection:ReplySelection){
   const thread=structuredClone(inputThread),selection=structuredClone(inputSelection),work=discoveryWork(client);
   let epoch=0,generation=0,items:ReplyPreview[]=[],cursor:string|null=null,chatId:string|null=null,pages=0,loaded=false,stale=false,notice="";
-  const cursors=new Set<string>(),snapshot=()=>({items,generation,loaded,stale,notice,chatId,busy:work.busy("replies",thread.accountId),more:cursor!==null,
+  let review: CommentReview | null = null;
+  const cursors=new Set<string>(),snapshot=()=>({items,generation,loaded,stale,notice,chatId,review,busy:work.busy("replies",thread.accountId),more:cursor!==null,
     capped:cursor!==null&&(pages>=8||items.length>=256),canLoad:loaded&&!stale&&!work.busy("replies",thread.accountId)&&cursor!==null&&pages<8&&items.length<256});
-  return {snapshot,
-    invalidate(){++epoch;++generation;items=[];cursor=null;chatId=null;pages=0;loaded=false;stale=true;cursors.clear();notice="The reply source changed. Refresh replies.";},
+  function currentComment(candidate: CommentReview) {
+    return candidate === review && loaded && !stale && !work.busy("replies", thread.accountId);
+  }
+  return {snapshot,currentComment,
+    consumeComment(candidate: CommentReview) {
+      if (!currentComment(candidate) || candidate.used) return false;
+      candidate.used = true;
+      return true;
+    },
+    appendComment(candidate: CommentReview, item: ReplyPreview) {
+      if (!currentComment(candidate) || !candidate.used) return;
+      if (!items.some(row => row.messageId === item.messageId)) items = [...items, item];
+    },
+    invalidate(){++epoch;++generation;items=[];cursor=null;chatId=null;review=null;pages=0;loaded=false;stale=true;cursors.clear();notice="The reply source changed. Refresh replies.";},
     async read(reset:boolean){
       if(work.busy("replies",thread.accountId)||!reset&&!snapshot().canLoad)return;
       const current=++epoch,previous=reset?[]:items,requested=reset?null:cursor,previousChat=reset?null:chatId;notice="";
-      if(reset){++generation;items=[];cursor=null;chatId=null;pages=0;loaded=false;cursors.clear();}stale=false;
+      if(reset){++generation;items=[];cursor=null;chatId=null;review=null;pages=0;loaded=false;cursors.clear();}stale=false;
       try{const value=await work.run("replies",thread.accountId,()=>current===epoch,()=>client.listMessageReplies({thread,selection,limit:32,cursor:requested}));if(current!==epoch||value===null)return;
-        if(!validMessageReplies(value,thread,selection)||previousChat!==null&&value.threadChatId!==previousChat)throw {code:"internal"};
+        if(!validMessageReplies(value,thread,selection)||previousChat!==null&&value.threadChatId!==previousChat
+          ||!reset&&Object.hasOwn(value,"commentContext"))throw {code:"internal"};
         const seen=new Set(previous.map(row=>row.messageId));for(const row of value.items){if(seen.has(row.messageId))throw {code:"conflict"};seen.add(row.messageId);}
         if(value.nextCursor!==null&&(value.nextCursor===requested||cursors.has(value.nextCursor)))throw {code:"conflict"};if(value.nextCursor!==null)cursors.add(value.nextCursor);
         items=[...previous,...value.items];chatId=value.threadChatId;cursor=value.nextCursor;pages=reset?1:pages+1;loaded=true;stale=false;
+        if (reset && thread.topicId === null && value.threadChatId !== thread.chatId && commentContext(value.commentContext)) {
+          review = { context: value.commentContext, discussion: value.threadChatId, used: false };
+        }
       }catch(cause){if(current===epoch){stale=true;notice=failureText(cause);}}
     },
   };
 }
-export function watchDiscovery(client:CoreClient,accountId:string,invalidate:()=>void,changed:()=>void,available:()=>boolean,initial?:()=>Promise<void>,chatId?:string){
+export function watchDiscovery(client:CoreClient,accountId:string,invalidate:()=>void,changed:()=>void,available:()=>boolean,initial?:()=>Promise<void>,chatId?:string, channelComments=false){
   let disposed=false,watching=false,failed=false,stop:(()=>void)|undefined;
   const unwatch=discoveryWork(client).subscribe(id=>{if(!disposed&&id===accountId)changed();});
   async function read(work:()=>Promise<void>){if(disposed||!watching||!available())return;const pending=work();changed();await pending;changed();}
   void(async()=>{try{const unsubscribe=await client.subscribe(change=>{
     if(!disposed&&(change.kind==="reset"||change.kind==="inventory"||change.kind==="storageUnavailable"||change.kind==="account"&&change.accountId===accountId
-      ||change.kind==="topics"&&change.accountId===accountId&&change.chatId===chatId)){invalidate();changed();}
+      ||change.kind==="topics"&&change.accountId===accountId&&change.chatId===chatId
+      || channelComments && (change.kind==="historyClear"&&change.accountId===accountId&&change.chatId===chatId
+        || change.kind==="accountVoiceCaptureReset"&&change.accountId===accountId || change.kind==="appLockChanged"))){invalidate();changed();}
   });if(disposed){unsubscribe();return;}stop=unsubscribe;watching=true;changed();if(initial)await read(initial);}
   catch{if(!disposed){watching=false;failed=true;invalidate();changed();}}})();
   return {snapshot:()=>({watching,failed}),read,dispose(){disposed=true;watching=false;invalidate();stop?.();unwatch();}};

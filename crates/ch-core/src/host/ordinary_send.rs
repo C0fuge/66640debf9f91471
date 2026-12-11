@@ -79,6 +79,7 @@ impl Record {
 
     pub(super) fn requires_raw_reply(&self) -> bool {
         self.scheduled.is_some() || self.attention.is_some()
+            || self.forward.as_ref().is_some_and(|frame| frame.is_comment())
     }
 
     pub(super) fn can_request_cancel(&self) -> bool {
@@ -258,6 +259,7 @@ fn success(record: &Record, raw: &[u8]) -> bool {
     };
     let matches_target = |message: &ch_protocol::dto::Message| message.chat_id == chat;
     if let Some(forward) = &record.forward {
+        if forward.is_comment() { return forward.confirms_comment(raw); }
         return photo_raw::members(raw).is_some_and(|fields| fields.len() == 1)
             && serde_json::from_slice::<MessagesResult>(raw).is_ok_and(|result| {
                 matches!(result.messages.as_slice(), [message] if matches_target(message) && forward.accepts(message))

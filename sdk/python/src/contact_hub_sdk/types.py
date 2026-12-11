@@ -85,6 +85,7 @@ __all__ = [
     'ClearHistoryProfileResult',
     'ClearHistoryReadParams',
     'ClearHistoryReview',
+    'CommentReview',
     'Contact',
     'ContactCard',
     'ContactsCommonChatsParams',
@@ -3038,6 +3039,8 @@ class MessagesFetchRecentParams:
 class MessagesSendParams:
     """Required method; the optional fields are each gated by a capability."""
 
+    __wire_comments__ = True
+
     account_id: str
     chat_id: str
     text: str
@@ -3045,11 +3048,24 @@ class MessagesSendParams:
     reply_to: ReplyTarget | None = None
     topic_id: str | None = None
     comment_to: str | None = None
+    comment_review: CommentReview | None = None
     silent: bool | None = None
     schedule_at: datetime | None = None
     no_webpage: bool | None = None
     effect_id: str | None = None
     client_id: str | None = None
+
+
+@dataclass(kw_only=True, slots=True)
+class CommentReview:
+    """Exact discussion target observed for an original channel post."""
+
+    __wire_strict__ = True
+
+    __wire_comments__ = True
+
+    thread_chat_id: str
+    root_message_id: str
 
 
 @dataclass(kw_only=True, slots=True)
@@ -3505,8 +3521,11 @@ class RepliesListParams:
 class RepliesListResult:
     """replies.list.result (methods/threads.json)."""
 
+    __wire_comments__ = True
+
     messages: list[Message]
     thread_chat_id: str | None = None
+    thread_root_message_id: str | None = None
     next_cursor: str | None = None
 
 

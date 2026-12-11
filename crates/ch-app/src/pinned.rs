@@ -61,6 +61,8 @@ enum Job {
     MessageExtra(Box<contacts_controls::bot_reads::message_extras::Job>),
     EditHistory(Box<edit_history::Job>),
     BotRead(Box<contacts_controls::bot_reads::Job>),
+    #[cfg(target_os = "linux")]
+    ChannelComment(Box<contacts_controls::bot_reads::comments::Job>),
     AccountSessions(Box<account_sessions::Job>),
     AccountControl(Box<account_controls::Job>),
     ContactControl(Box<contacts_controls::contact_management::Job>),
@@ -226,6 +228,8 @@ impl Service {
                     Job::MessageExtra(job)=>service.message_extra_work(*job,life).await,
                     Job::EditHistory(job)=>service.edit_history_work(*job,life).await,
                     Job::BotRead(job)=>service.bot_read_work(*job,life).await,
+                    #[cfg(target_os = "linux")]
+                    Job::ChannelComment(job)=>service.channel_comment_work(*job,life).await,
                     Job::AccountSessions(job)=>service.account_sessions_work(*job,life).await,
                     Job::AccountControl(job)=>service.account_control_work(*job,life).await,
                     Job::StickerFavorite(job)=>service.sticker_favorite_work(*job,life).await,

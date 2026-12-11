@@ -250,9 +250,11 @@ def root_only(raw):
             raise rpc.InvalidParams("Select the actual thread root, not a reply within another thread.", field="message_id")
 
 
-async def reply_scope(guard, p):
+async def reply_scope(guard, p, *, broadcast_required=False):
     peer = await resolve_chat(guard, p.chat_id)
     result, entity = await full_channel(guard, peer)
+    if broadcast_required and not flag(entity.broadcast):
+        raise rpc.NotSupported("Direct comments require a broadcast channel post.", capability=guard.method)
     source = await addressed(guard, peer, identifier(p.message_id, "message_id"))
     root_only(source)
     if flag(entity.megagroup):
@@ -289,7 +291,7 @@ async def reply_scope(guard, p):
     target = await resolve_chat(guard, target_id)
     _, group = await full_channel(guard, target)
     if not flag(group.megagroup) or flag(group.forum):
-        raise rpc.NotSupported("This discussion group scope is unsupported.", capability="replies.list")
+        raise rpc.NotSupported("This discussion group scope is unsupported.", capability=guard.method)
     fresh = await addressed(guard, target, root.id)
     observed = getattr(fresh, "fwd_from", None)
     if (fresh.date != root.date or not same_channel(fresh.from_id, peer.channel_id) or not isinstance(observed, tl.MessageFwdHeader)
@@ -389,7 +391,8 @@ async def replies(guard, p):
     # Validate the complete page before issuing any cursor. Reserve bounded JSON
     # space for the fixed64-character token; never consume live capacity on an
     # oversized/malformed projected result.
-    value = dto.RepliesListResult(messages=values, thread_chat_id=chat_id, next_cursor=None)
+    value = dto.RepliesListResult(messages=values, thread_chat_id=chat_id, next_cursor=None,
+                                  thread_root_message_id=str(root.id) if source.peer_id != root.peer_id else None)
     bounded(value, 2 * 1024**2 - (128 if not terminal else 0))
     value.next_cursor = None if terminal else cursor_output(guard, p, target, previous, expires)
     return bounded(value, 2 * 1024**2)

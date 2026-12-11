@@ -1200,12 +1200,18 @@ that started them.
 - params: `account_id`, `chat_id`, `text: string`, `entities?: [Entity]`
   (`send.entities`), `reply_to?: ReplyTarget`, `topic_id?`, `comment_to?: id`
   (`comments.send`: post as a comment under channel post `comment_to`; the result
-  then belongs to the discussion chat), `silent?`, `schedule_at?`, `no_webpage?: bool`
+  then belongs to the discussion chat), `comment_review?: CommentReview`,
+  `silent?`, `schedule_at?`, `no_webpage?: bool`
   (`send.no_webpage`), `effect_id?: id` (`send.effects`), `client_id?: string` (an
   id the plugin MAY echo in `Message.ext` for de-duplication; optional).
 - result: `message: Message`.
 - errors: `FORBIDDEN` (cannot post here), `NOT_FOUND`, `NOT_SUPPORTED` (an option
   whose capability is missing was set).
+
+`CommentReview` contains exactly `thread_chat_id: id` and `root_message_id: id`.
+It requires a non-null `comment_to`. For this form, the plugin must resolve the
+original channel post and confirm that both discussion IDs still match before
+the send. An absent `comment_review` retains the ordinary send contract.
 
 **`messages.send_file`** (`send.file`)
 - params: `account_id`, `chat_id`, `path: string` (absolute, readable by the
@@ -1418,7 +1424,13 @@ result: `message?: Message`.
 
 **`replies.list`** (`replies.list`) — params: `account_id`, `chat_id`,
 `message_id`, `limit`, `cursor?`. result: `messages: [Message]` (newest first;
-their `chat_id` is the discussion chat's), `thread_chat_id?: id`, `next_cursor?`.
+their `chat_id` is the discussion chat's), `thread_chat_id?: id`,
+`thread_root_message_id?: id`, `next_cursor?`. A plugin that can verify reviewed
+comments returns the original discussion message ID in `thread_root_message_id`
+alongside the non-null `thread_chat_id`. A core must obtain this pair from the
+same live plugin run before using `comment_review`. An absent root leaves the
+result usable for reading. The two new optional reviewed members are omitted
+when unavailable and reject explicit nulls when sent.
 
 ### 11.14 Forum topics
 

@@ -802,15 +802,16 @@ impl HostHandle {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) async fn call_reviewed_forward(
+    pub(crate) async fn call_reviewed_frame(
         &self,
         plugin: &str,
-        params: ch_protocol::methods::MessagesForwardParams,
+        method: &'static str,
+        params: impl serde::Serialize,
         cancel: CancellationToken,
         publication: Arc<ForwardPublication>,
     ) -> Result<Value, HostError> {
         let params = serde_json::to_value(params)?;
-        self.call_raw_owned(plugin, "messages.forward", params, Some(cancel), None,
+        self.call_raw_owned(plugin, method, params, Some(cancel), None,
             Some(OrdinaryPublication::Forward(publication))).await
     }
 
@@ -941,7 +942,7 @@ impl HostHandle {
             Some(OrdinaryPublication::QueuedSilentText) | None => (None, None, None, None),
         };
         #[cfg(target_os="linux")]
-        let ordinary = if receipt.is_some() || attention.is_some() {
+        let ordinary = if receipt.is_some() || attention.is_some() || forward.as_ref().is_some_and(|frame| frame.is_comment()) {
             Some(self.original_chat_work_lease(plugin_id, method, &params)?
                 .ok_or(HostError::ShuttingDown)?)
         } else {

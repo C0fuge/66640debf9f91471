@@ -355,14 +355,21 @@ async fn ghost_navigation_remains_available_and_bad_native_ack_is_unknown() {
         }
         let review = visit(&app, &thread, "reaction").await;
         let reply = mark(&app, &thread, "reaction", &review).await;
+        let expected = if mode == "good" {
+            json!({"ok":false,"error":{
+                "code":"unsupported","message":"This feature is unavailable for this account."
+            }})
+        } else {
+            json!({"ok":false,"error":{
+                "code":"unavailable","message":"The action may have completed. Reload before trying again.",
+                "outcomeUnknown":true,"retrySafe":false
+            }})
+        };
+        assert_eq!(reply, expected, "{mode}");
+        assert_eq!(counts(&app).await, (8, 9, 5, 6, 2, 2));
         assert_eq!(
-            reply["error"]["code"],
-            if mode == "good" {
-                "unsupported"
-            } else {
-                "outcome_unknown"
-            },
-            "{reply}"
+            mark(&app, &thread, "reaction", &review).await["error"]["code"],
+            "conflict"
         );
         assert_eq!(
             trace(&root)
@@ -372,10 +379,6 @@ async fn ghost_navigation_remains_available_and_bad_native_ack_is_unknown() {
             if mode == "malformed" { 1 } else { 0 }
         );
         assert_eq!(counts(&app).await, (8, 9, 5, 6, 2, 2));
-        assert_eq!(
-            mark(&app, &thread, "reaction", &review).await["error"]["code"],
-            "conflict"
-        );
         app.shutdown().await;
     }
 }
@@ -612,16 +615,22 @@ async fn acknowledged_equal_count_update_vetoes_only_the_original_badge() {
         let (root, app, thread) = fixture(mode).await;
         let review = visit(&app, &thread, "mention").await;
         let reply = mark(&app, &thread, "mention", &review).await;
+        let calls = trace(&root);
+        assert!(
+            calls.contains(&json!({"eventAck":"count-update","result":{}})),
+            "{mode}: fixture did not receive the committed original count event ACK; reply={reply}"
+        );
         if mode == "equal-matching-count" {
-            assert_eq!(reply["error"]["code"], "conflict", "{reply}");
+            assert_eq!(reply, json!({"ok":false,"error":{
+                "code":"conflict","message":"The item changed. Reload its current state."
+            }}));
             assert_eq!(counts(&app).await, (8, 9, 5, 6, 2, 2));
         } else {
             assert_eq!(reply, json!({"ok":true,"value":null}));
             assert_eq!(counts(&app).await, (8, 9, 5, 6, 0, 2));
         }
         assert_eq!(
-            trace(&root)
-                .iter()
+            calls.iter()
                 .filter(|call| call["method"] == "mentions.read")
                 .count(),
             1

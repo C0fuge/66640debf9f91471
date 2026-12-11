@@ -1,6 +1,6 @@
 //! Public sealed ADR0071 API. No caller-supplied tuple or generic DTO is authority.
 use super::*;
-use crate::clear_history::{ClearHistoryConversation, ClearHistoryGuard};
+use crate::clear_history::{ClearHistoryConversation, ClearHistoryGuard, SendFence, SendLease};
 use crate::host::supervisor::clear_history::{Call, Input, Output};
 use crate::host::{ClearHistoryAck, ClearHistoryOrigin, ClearHistoryReview, ClearHistoryWorkOwner};
 use std::time::{Duration, Instant};
@@ -78,15 +78,29 @@ impl HostHandle {
                 "ordinary send target is not an original canonical chat",
             ));
         }
-        domain
-            .send(account, chat)
-            .map(|lease| Some(Arc::new(lease)))
-            .map_err(|_| {
-                HostError::code(
-                    ch_protocol::ErrorCode::Unavailable,
-                    "ordinary chat work is busy",
-                )
-            })
+        Self::acquire_chat_work_lease(domain, account, chat).map(|lease| Some(Arc::new(lease)))
+    }
+
+    pub(crate) fn reviewed_comment_target_lease(
+        &self,
+        account: &str,
+        discussion: &str,
+    ) -> Result<SendLease, HostError> {
+        let domain = self.0.ordinary_sends.get().ok_or(HostError::ShuttingDown)?;
+        Self::acquire_chat_work_lease(domain, account, discussion)
+    }
+
+    fn acquire_chat_work_lease(
+        domain: &SendFence,
+        account: &str,
+        chat: &str,
+    ) -> Result<SendLease, HostError> {
+        domain.send(account, chat).map_err(|_| {
+            HostError::code(
+                ch_protocol::ErrorCode::Unavailable,
+                "ordinary chat work is busy",
+            )
+        })
     }
     /// Capture one actual canonical conversation incarnation and original owner.
     pub async fn capture_clear_history_origin(

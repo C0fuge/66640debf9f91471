@@ -86,6 +86,8 @@ pub mod pinned_order;
 pub mod folder_rules;
 /// Strict API1.16 sign-out syntax, never a cleanup capability.
 pub mod sign_out;
+/// Optional reviewed channel-comment syntax.
+pub mod comments;
 pub mod manifest;
 pub mod methods;
 pub mod registry;

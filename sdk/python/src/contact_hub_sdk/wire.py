@@ -101,6 +101,11 @@ def _method_result_payload(value: Any, schema: type | None) -> Any:
     """Normalize declared semantic nulls before encoding an actual method result."""
     from . import types as T
 
+    if schema is T.RepliesListResult and isinstance(value, dict):
+        # A declared root must be checked before generic dictionaries omit None.
+        from .comments import validate_wire
+        validate_wire("RepliesListResult", value)
+
     if schema in (T.MembersPreviewInviteResult, T.MembersPreviewBanResult,
                   T.MembersPreviewAdminResult, T.JoinRequestsPreviewAnswerResult,
                   T.GroupPreviewPhotoResult, T.SourcesGroupPhotoResult, T.GroupPreviewCreateResult, T.GroupPreviewJoinByLinkResult):
@@ -189,6 +194,9 @@ def to_wire(v: Any) -> Any:
             out[f.name] = to_wire(_required_preview_payload(x, _required_preview_hints(type(v)).get(f.name)))
         if getattr(type(v), "__wire_strict__", False):
             from_wire(type(v), out)
+        elif getattr(type(v), "__wire_comments__", False):
+            from .comments import validate_wire
+            validate_wire(type(v).__name__, out)
         return _WireObject(out, null_fields) if null_fields else out
     if isinstance(v, dict):
         null_fields = v.null_fields if isinstance(v, _WireObject) else frozenset()
@@ -246,6 +254,9 @@ def from_wire(cls: type[T], value: Any, path: str = "") -> T:
         validate_wire(cls.__name__, value, path)
     if getattr(cls, "__wire_profile_update__", False):
         from .profile_update import validate_wire
+        validate_wire(cls.__name__, value, path)
+    if getattr(cls, "__wire_comments__", False):
+        from .comments import validate_wire
         validate_wire(cls.__name__, value, path)
     hints = _hints(cls)
     required = _required(cls)

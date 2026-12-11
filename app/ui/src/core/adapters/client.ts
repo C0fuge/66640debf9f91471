@@ -3,6 +3,7 @@ import { chatNotificationMethods, validChatNotificationParams, validChatNotifica
 import { fileImportMethods, validFileImportParams, validFileImportReply, validRecordingEnqueue, validRecordingOutcome, type FileImportMethod } from "../fileImport";
 import { validChatActivityChange } from "../chatActivity";
 import { validChatPreviewFields } from "../chatPreview";
+import { validChannelCommentRequest, validChannelCommentReceipt } from "../channelComments";
 import { validConversationRead, validReadScopeToken } from "../conversationRead";
 import { validUnreadAttentionList, validUnreadAttentionParams } from "../unreadAttention";
 import { scheduledTime, validTextAcceptance } from "../textSchedule";
@@ -162,6 +163,29 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   authorityAdmissions.add("setMaxChatFolderRules");
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
+      if (name === "sendChannelComment") {
+        if (!validChannelCommentRequest(params)) throw { ...failure("invalid_request"), retrySafe: false };
+        const input = structuredClone(params);
+        const unknown = { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
+        let reply: unknown;
+        try { reply = await send({ method: name, params: input }); }
+        catch { throw unknown; }
+        if (isObject(reply) && reply.ok === false) {
+          const error = reply.error;
+          if (!closed(reply, ["ok", "error"]) || !isObject(error) || typeof error.message !== "string"
+            || !Object.keys(error).every(key => ["code", "message", "outcomeUnknown", "retrySafe", "reason"].includes(key))
+            || (Object.hasOwn(error, "retrySafe") && error.retrySafe !== false)
+            || (Object.hasOwn(error, "reason") && error.reason !== "appLocked" && error.reason !== "storageUnavailable")) throw unknown;
+        } else if (!closed(reply, ["ok", "value"])) throw unknown;
+        let value: unknown;
+        try { value = unpack(reply, true); }
+        catch (cause) {
+          if (isObject(cause)) throw { ...cause, retrySafe: false };
+          throw unknown;
+        }
+        if (!validChannelCommentReceipt(value, input)) throw unknown;
+        return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
+      }
       if (name === "enqueueText" && isObject(params) && Object.hasOwn(params, "scheduleAt")) {
         const input = structuredClone(params) as Parameters<CoreOperations["enqueueText"]>[0];
         if (!scheduledTime(input.scheduleAt) || !mediaThread(input.thread) || Object.hasOwn(input, "silent")) {
@@ -772,6 +796,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     terminateAccountSessions: method("terminateAccountSessions"),
     listBotCommands: method("listBotCommands"),
     listMessageReplies: method("listMessageReplies"),
+    sendChannelComment: method("sendChannelComment"),
     reviewMessageForward: method("reviewMessageForward"),
     forwardMessage: method("forwardMessage"),
     forwardMessageToChats: method("forwardMessageToChats"),

@@ -234,6 +234,12 @@ class Connection:
             return
         try:
             text = line.decode("utf-8")
+            from .comments import request_admission as comment_admission
+            comment = comment_admission(text)
+            if comment is not None and not comment[1]:
+                await self._respond(comment[0] if _valid_id(comment[0]) else None,
+                                    error=PluginError("invalid reviewed comment params", code="INVALID_PARAMS"))
+                return
             from .sign_out import request_admission as sign_out_admission
             sign_out = sign_out_admission(text)
             if sign_out is not None and not sign_out[1]:
@@ -482,6 +488,9 @@ class Connection:
             if ctx.method == "group.preview_photo":
                 raw_result = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
                 validate_body(raw_result, source=False, result=True)
+            if ctx.method == "replies.list" and isinstance(result, dict):
+                from .comments import validate_wire
+                validate_wire("RepliesListResult", result)
             if not isinstance(result, dict):
                 raise Internal(f"{ctx.method} returned {type(result).__name__}, not an object")
         except asyncio.CancelledError:

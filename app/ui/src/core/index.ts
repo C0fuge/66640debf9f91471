@@ -255,6 +255,7 @@ export interface Message {
   groupedId?: string;
   attachments?: AlbumAttachment[];
   attachmentCount?: number;
+  commentCount?: number;
   poll?: PollSnapshot | null;
   reactions?: ReactionSnapshot | null;
   edited: boolean;
@@ -344,7 +345,9 @@ export interface LookupView {photoContext:string|null;accountId:string;contact:L
 export type BotCommandSource={kind:"sender";thread:ThreadKey;selection:ReplySelection;scope:"private"|"conversation"}|{kind:"lookup";accountId:string;botContext:string};
 export interface BotCommandsView {accountId:string;scope:"private"|"conversation";sourceChatId:string|null;commands:{command:string;description:string}[]}
 export type ReplyPreview=Omit<PinnedPreview,"cachedContext">;
-export interface MessageRepliesView {source:ThreadKey;sourceMessageId:string;threadChatId:string;items:ReplyPreview[];nextCursor:string|null}
+export interface MessageRepliesView {source:ThreadKey;sourceMessageId:string;threadChatId:string;items:ReplyPreview[];nextCursor:string|null;commentContext?:string}
+export interface ChannelCommentRequest {thread:ThreadKey;selection:ReplySelection;context:string;text:string;entities?:TextEntity[]}
+export interface ChannelCommentReceipt {source:ThreadKey;sourceMessageId:string;threadChatId:string;item:ReplyPreview}
 export interface MessageReadersView {source:ThreadKey;sourceMessageId:string;users:{userId:string;name:string|null;at:Millis|null}[]}
 export interface MessageTranscriptionView {source:ThreadKey;sourceMessageId:string;text:string;pending:boolean}
 export interface InlineCallbackButton {row:number;column:number;label:string;revision:string}
@@ -645,6 +648,7 @@ export interface CoreOperations {
   terminateAccountSessions(params:Account & {sessionContext:string;sessionId:string|null}):Promise<null>;
   listBotCommands(params:{source:BotCommandSource}):Promise<BotCommandsView>;
   listMessageReplies(params:InThread & {selection:ReplySelection;limit:32;cursor:string|null}):Promise<MessageRepliesView>;
+  sendChannelComment(params: ChannelCommentRequest): Promise<ChannelCommentReceipt>;
   reviewMessageForward(params:InThread & {selection:ReplySelection; query:string}):Promise<ForwardReview>;
   forwardMessage(params:InThread & {context:string; targetChatId:string}):Promise<null>;
   forwardMessageToChats(params: ForwardBatchRequest): Promise<ForwardBatchResult>;
@@ -769,7 +773,7 @@ export type ProfileStoriesView = {
   accountId:string; userId:string;
   items:{storyId:string;kind:"photo"|"video";caption:string|null;postedAt:number;expiresAt:number}[];
 };
-type OptionalOperation = UnreadAttentionMethod | ChatNotificationMethod | FileImportMethod | "enqueueVoice" | "enqueueVideoNote" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
+type OptionalOperation = "sendChannelComment" | UnreadAttentionMethod | ChatNotificationMethod | FileImportMethod | "enqueueVoice" | "enqueueVideoNote" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
 export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
   Partial<Pick<CoreOperations, OptionalOperation>> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;

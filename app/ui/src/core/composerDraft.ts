@@ -26,7 +26,7 @@ export function draftBoundary(text: string, offset: number): boolean {
     && (offset === 0 || !/[\uDC00-\uDFFF]/.test(text[offset] ?? ""));
 }
 
-function isEntity(value: unknown, text: string): value is TextEntity {
+export function isDraftTextEntity(value: unknown, text: string): value is TextEntity {
   if (!object(value) || typeof value.type !== "string" || value.type.length > 32
     || typeof value.offset !== "number" || typeof value.length !== "number" || value.length <= 0
     || !draftBoundary(text, value.offset) || !draftBoundary(text, value.offset + value.length)) return false;
@@ -50,7 +50,7 @@ export function isComposerDraft(value: unknown, thread: ThreadKey): value is Com
     || typeof value.text !== "string" || [...value.text].length > 4096 || /[\uD800-\uDFFF]/u.test(value.text)
     || !(value.replyMessageId === null || id(value.replyMessageId) && !value.replyMessageId.startsWith("local:"))) return false;
   const text = value.text;
-  if (!Array.isArray(value.entities) || value.entities.length > 256 || !value.entities.every(e => isEntity(e, text))) return false;
+  if (!Array.isArray(value.entities) || value.entities.length > 256 || !value.entities.every(e => isDraftTextEntity(e, text))) return false;
   const reply = value.reply;
   if (reply === null) return true;
   return value.replyMessageId !== null && object(reply) && reply.messageId === value.replyMessageId

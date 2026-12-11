@@ -1,4 +1,5 @@
-import { AtSign, Heart } from "lucide-react";
+import { AtSign, ChevronRight, Heart, MessageCircle } from "lucide-react";
+import { channelCommentCount } from "../core/channelComments";
 import { chatActivityFor } from "../core/chatActivity";
 import { ChatActivityLabel, useChatActivities } from "./ChatActivity";
 import { forwardSupported, type ForwardSource } from "../core/messageForward";
@@ -87,14 +88,15 @@ function messageEmoji(thread: ThreadKey, message: Message, context: ReplyOwnerCo
   });
 }
 
-function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile,selectReplies,selectReaders,selectTranslation,selectTranscription,selectBotButton,selectViewer,viewerBusy,selectEmoji,selectForward,selectEditHistory }: {
+function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile,selectReplies,channelComments,selectReaders,selectTranslation,selectTranscription,selectBotButton,selectViewer,viewerBusy,selectEmoji,selectForward,selectEditHistory }: {
   thread: ThreadKey; message: Message; date: ReturnType<typeof messageDate>; showSender: boolean;
   client: CoreClient; plugin?: PluginSummary | null; disabled: boolean; select: (action: ActionSelection) => void; selectPoll: (poll: PollSelection) => void;
   mediaAccess?: MediaAccess; selectMedia: (media: MediaSelection) => void;
   selectReactions: (selection: ReactionSelection) => void;
   ownerContext: ReplyOwnerContext | null; profileOwnerContext: ReplyOwnerContext | null;
   selectProfile?: (selection: ReplySelection) => void;
-  selectReplies?: (selection: ReplySelection) => void;
+  selectReplies?: (selection: ReplySelection, comments: boolean) => void;
+  channelComments?: boolean;
   selectReaders?: (target: MessageExtraTarget) => void;
   selectTranslation?: (target: MessageExtraTarget) => void;
   selectTranscription?: (target: MessageExtraTarget) => void;
@@ -104,7 +106,7 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
   selectForward?: (source: ForwardSource) => void;
   selectEditHistory?: (selection: ReplySelection) => void;
 }) {
-  const { t, renderNotice } = useLocale();
+  const { t, renderNotice, locale, formatNumber } = useLocale();
   const streamerMode = useStreamerMode();
   const sender = message.direction === "out" ? t("You") : message.senderName;
   const profile = senderSelection(thread, message, profileOwnerContext);
@@ -128,6 +130,8 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
   }
   const reply = replySelection(thread, message, ownerContext);
   const draft = draftFor(client, thread);
+  const comments = channelComments && message.topicId === null && channelCommentCount(message.commentCount) ? message.commentCount : null;
+  const commentPlural = comments && new Intl.PluralRules(locale).select(comments);
   return <article className={'thread-bubble thread-bubble-' + message.direction} aria-label={sender || t("Incoming message")}>
     {showSender && sender && <div className="thread-sender" dir="auto">{sender}</div>}
     {message.deleted ? <span className="thread-secondary">{t("Deleted message")}</span> : <>
@@ -171,7 +175,16 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
       const current = draft.snapshot();
       if (!current.pending && !current.uncertain && current.storage !== "loading") draft.update({ reply, error: null });
     } : undefined} />
-    {profile&&selectReplies&&<div className="thread-message-actions"><button type="button" disabled={disabled} onClick={()=>selectReplies(profile)}>{t("Check replies")}</button></div>}
+    {profile && selectReplies && (comments !== null
+      ? <button type="button" className="thread-comments" disabled={disabled} onClick={() => selectReplies(profile, true)}>
+        <MessageCircle size={16} aria-hidden="true"/>
+        {comments === 0 ? t("Leave a comment") : t(
+          commentPlural === "one" ? "{count} comment" : commentPlural === "few" ? "Comment count (few)" : "{count} comments",
+          { count: formatNumber(comments) })}
+        <ChevronRight size={16} aria-hidden="true"/>
+      </button>
+      : <div className="thread-message-actions"><button type="button" disabled={disabled}
+        onClick={() => selectReplies(profile, false)}>{t("Check replies")}</button></div>)}
     {(readers||translation||transcription)&&<div className="thread-message-actions">
       {readers&&selectReaders&&<button type="button" disabled={disabled} onClick={()=>selectReaders(readers)}>{t("Check readers")}</button>}
       {translation&&selectTranslation&&<button type="button" disabled={disabled} onClick={()=>selectTranslation(translation)}>{t("Translate message")}</button>}
@@ -225,7 +238,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const [unreadMarker, setUnreadMarker] = useState<ReturnType<typeof unreadStart>>(null);
   const [emojiPreview, setEmojiPreview] = useState<MessageEmoji | null>(null);
   const [profile, setProfile] = useState<ReplySelection | null>(null);
-  const [replySource,setReplySource]=useState<ReplySelection|null>(null);
+  const [replyPanel,setReplySource]=useState<{ selection: ReplySelection; comments: boolean }|null>(null);
+  const replySource = replyPanel?.selection ?? null;
   const [extraSource,setExtraSource]=useState<MessageExtraTarget|null>(null);
   const [editHistory,setEditHistory]=useState<ReplySelection|null>(null);
   const [requestsOpen,setRequestsOpen]=useState(false);
@@ -919,6 +933,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     &&JSON.stringify(page?.ownerContext)===JSON.stringify(replySource.ownerContext));
   const hasReplies=plugin?.capabilities?.["replies.list"]===true&&["group","channel"].includes(chat.kind);
   const canReadReplies=hasReplies&&plugin?.phase==="running"&&account?.enabled===true&&account.phase==="running"&&account.state==="connected"&&!account.reconnecting;
+  const channelComments = canReadReplies && chat.kind === "channel" && thread.topicId === null && plugin?.pluginId === "telegram"
+    && account?.pluginId === "telegram" && account.accountId === thread.accountId;
   const extrasReady=plugin?.phase==="running"&&account?.enabled===true&&account.phase==="running"&&account.state==="connected"&&!account.reconnecting;
   const canReadEmoji = emojiSupported(plugin, "custom_emoji") && emojiMediaAvailable(account, plugin)
     && !!client.openEmojiMedia && !!client.cachedMediaSource;
@@ -1027,7 +1043,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
         viewerBusy={viewerWork.busy()} selectViewer={openViewer}
         selectEmoji={canReadEmoji ? setEmojiPreview : undefined}
         selectProfile={canReadProfile ? setProfile : undefined}
-        selectReplies={canReadReplies?setReplySource:undefined}
+        channelComments={channelComments} selectReplies={canReadReplies?(selection, comments)=>setReplySource({selection, comments}):undefined}
         selectReaders={canReadReaders?setExtraSource:undefined} selectTranslation={canTranslate?setExtraSource:undefined}
         selectTranscription={canTranscribe?setExtraSource:undefined}
         selectBotButton={canPressBotButton?setExtraSource:undefined}
@@ -1153,7 +1169,9 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     </div>
     {profile && <ProfileCard client={client} target={{ kind: "sender", thread, selection: profile }} account={account} plugin={plugin}
       available={canReadProfile && profileCurrent && reads.subscribed} close={() => setProfile(null)} />}
-    {replySource&&<MessageRepliesPanel client={client} thread={thread} selection={replySource} available={canReadReplies&&replyCurrent&&reads.subscribed}
+    {replySource&&<MessageRepliesPanel key={JSON.stringify([thread, replySource])} client={client} thread={thread} selection={replySource}
+      available={canReadReplies&&replyCurrent&&reads.subscribed} comments={replyPanel?.comments}
+      canComment={channelComments && plugin?.capabilities?.["comments.send"] === true} commentFormatting={plugin?.capabilities?.["send.entities"]}
       title={chat.title} context={`${account?.label||t("Selected account")} · ${plugin?.name||t("Messenger")}`} close={()=>setReplySource(null)}/>}
     {extraSource&&<MessageExtrasPanel client={client} target={extraSource} available={extraCurrent&&reads.subscribed&&(extraSource.kind==="readers"?canReadReaders:extraSource.kind==="translation"?canTranslate:extraSource.kind==="transcription"?canTranscribe:canPressBotButton)}
       title={chat.title} context={`${account?.label||t("Selected account")} · ${plugin?.name||t("Messenger")}`} close={()=>setExtraSource(null)}/>}

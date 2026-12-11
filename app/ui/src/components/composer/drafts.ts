@@ -297,6 +297,34 @@ export async function sendScheduledDraft(entry: DraftEntry, client: CoreClient, 
   } finally { entry.update({ pending: false }); }
 }
 
+const draftFormatting = [
+  ["bold", "Bold", "b", false], ["italic", "Italic", "i", false], ["underline", "Underline", "u", false],
+  ["strikethrough", "Strikethrough", "x", true], ["code", "Monospace", "m", true], ["spoiler", "Spoiler", "p", true],
+] as const;
+export type DraftFormatting = typeof draftFormatting[number][0];
+export function supportedDraftFormatting(capability: unknown) {
+  return capability === true ? draftFormatting : draftFormatting.filter(([style]) =>
+    capability !== null && typeof capability === "object" && "types" in capability
+      && Array.isArray(capability.types) && capability.types.includes(style));
+}
+
+export function toggleDraftFormatting(text: string, original: TextEntity[], type: DraftFormatting, start: number, end: number) {
+  if (start >= end || !draftBoundary(text, start) || !draftBoundary(text, end)) return null;
+  const related = original.filter(span => span.type === type && span.offset < end && span.offset + span.length > start);
+  const entities = original.filter(span => !related.includes(span));
+  if (related.some(span => span.offset <= start && span.offset + span.length >= end)) {
+    for (const span of related) {
+      if (span.offset < start) entities.push({ ...span, length: start - span.offset });
+      if (span.offset + span.length > end) entities.push({ ...span, offset: end, length: span.offset + span.length - end });
+    }
+  } else {
+    const offset = Math.min(start, ...related.map(span => span.offset));
+    const finish = Math.max(end, ...related.map(span => span.offset + span.length));
+    entities.push({ type, offset, length: finish - offset });
+  }
+  return entities.length <= 256 ? entities : original;
+}
+
 /** Project entity offsets through one contiguous textarea replacement. */
 export function editDraftEntities(previous: string, next: string, entities: TextEntity[]): TextEntity[] {
   let start = 0;

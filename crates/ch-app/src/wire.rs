@@ -419,6 +419,7 @@ pub(crate) enum Request {
     PressBotButton {thread:Thread,selection:crate::replies::Selection,button:crate::pinned::BotButtonSelection},
     ListBotCommands {source:crate::pinned::BotCommandSource},
     ListMessageReplies {thread:Thread,selection:crate::replies::Selection,limit:u32,#[serde(deserialize_with="Option::deserialize")] cursor:Option<String>},
+    SendChannelComment {thread:Thread,selection:crate::replies::Selection,context:String,text:String,#[serde(default)] entities:Vec<Span>},
     GetOwnProfile {account_id:String},
     GetSenderProfile {thread:Thread,selection:crate::replies::Selection},
     ListPinnedMessages {thread:Thread,limit:u32,cursor:Option<String>},
@@ -858,6 +859,23 @@ pub(crate) fn valid_unread_attention_transport_frame(raw: &str) -> bool {
         && value["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 128)
         && matches!(serde_json::from_value::<Request>(value["request"].clone()),
             Ok(Request::ListUnreadAttention {..} | Request::OpenUnreadAttention {..} | Request::MarkUnreadAttentionRead {..}))
+}
+
+pub(crate) fn valid_channel_comment_transport_frame(raw: &str) -> bool {
+    use ch_protocol::group_create::RawMembers;
+    let present = serde_json::from_str::<RawMembers<'_>>(raw).is_ok_and(|fields| {
+        fields.0.iter().any(|(name, value)| name == "request"
+            && serde_json::from_str::<RawMembers<'_>>(value.get()).is_ok_and(|request| {
+                request.0.iter().any(|(name, value)| name == "method"
+                    && serde_json::from_str::<String>(value.get()).is_ok_and(|method| method == "sendChannelComment"))
+            }))
+    });
+    if !present { return true; }
+    if raw.len() > 128 * 1024 { return false; }
+    let Ok(value) = raw_value(raw) else { return false; };
+    value.as_object().is_some_and(|members| members.len() == 2)
+        && value["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 128)
+        && matches!(serde_json::from_value::<Request>(value["request"].clone()), Ok(Request::SendChannelComment {..}))
 }
 
 pub(crate) fn raw_value(raw:&str)->Result<Value> {serde_json::from_str::<Unique>(raw).map(|v|v.0).map_err(|_|Failure::Invalid)}

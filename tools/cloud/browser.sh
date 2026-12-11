@@ -37,4 +37,5 @@ node tests/browser/video-note-recording.mjs
 node tests/browser/scheduled-text.mjs
 node tests/browser/unread-attention.mjs
 node tests/browser/open-read.mjs
+node tests/browser/channel-comments.mjs
 node tests/browser/chatFlags.mjs

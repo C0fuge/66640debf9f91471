@@ -5,10 +5,9 @@ import type { AccountSummary,ChatSummary, ComposerProps, CoreChange, CoreClient,
 import { maxVideoNoteBytes, maxVoiceBytes } from "../core/fileImport";
 import { scheduledTextOutboxStatus, scheduledTime } from "../core/textSchedule";
 import { captureScheduledDraft, changeOutbox, checkAcceptance, currentScheduledDraft, draftFor, editDraftEntities, sendDraft, sendScheduledDraft,
-  type ScheduledDraft } from "./composer/drafts";
+  supportedDraftFormatting, toggleDraftFormatting, type DraftFormatting, type ScheduledDraft } from "./composer/drafts";
 import { PlannedTextTime, ScheduleTextDialog } from "./composer/ScheduleTextDialog";
 import { ScheduledMessagesPanel } from "./thread/ScheduledMessagesPanel";
-import { draftBoundary } from "../core/composerDraft";
 import { RichText } from "./thread/RichText";
 import { useSendWithCtrlEnter } from "../preferences/PreferencesProvider";
 import { MessagePreview } from "../preferences/MessagePreview";
@@ -29,11 +28,6 @@ import "./composer.css";
 const stateLabel: Record<OutboxItem["state"], string> = {
   queued: "Queued", sending: "Sending", sent: "Sent", failed: "Failed", cancelled: "Cancelled",
 };
-const formatting = [
-  ["bold", "Bold", "b", false], ["italic", "Italic", "i", false], ["underline", "Underline", "u", false],
-  ["strikethrough", "Strikethrough", "x", true], ["code", "Monospace", "m", true], ["spoiler", "Spoiler", "p", true],
-] as const;
-
 function offeredFiles(data: DataTransfer): ArrayLike<File> {
   if (data.files.length) return data.files;
   const files: File[] = [];
@@ -162,10 +156,7 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
   const scheduleUnknown = draft.scheduleStatus?.phase === "unknown";
   const canSend = !restricted && !recordingBusy && !scheduleUnknown && draft.outboxPhase !== "reconcile" && outbox.subscribed && !draft.pending && !!draft.text.trim()
     && (draft.replyMessageId === null || draft.reply !== null);
-  const entityCapability = plugin?.capabilities?.["send.entities"];
-  const supportedStyles = entityCapability === true ? formatting :
-    formatting.filter(([style]) => entityCapability && typeof entityCapability === "object"
-      && Array.isArray(entityCapability.types) && entityCapability.types.includes(style));
+  const supportedStyles = supportedDraftFormatting(plugin?.capabilities?.["send.entities"]);
   const canEdit = !restricted && !recordingBusy && !draft.pending && !scheduleUnknown && draft.uncertain === null && draft.storage !== "loading";
   const recordingLimit = fileSendMaxBytes(plugin?.capabilities?.["send.file"]);
   const canLoadRecording = !restricted && connectedFiles && recordingLimit !== null && plugin.negotiatedApi?.major === 1;
@@ -205,24 +196,12 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
     setScheduleReview(null);
     void sendScheduledDraft(entry, client, thread, scheduleReview.draft, time);
   }
-  function format(type: typeof formatting[number][0]) {
+  function format(type: DraftFormatting) {
     const el = textarea.current;
     if (!el || !canEdit) return;
-    const start = el.selectionStart, end = el.selectionEnd;
-    if (start >= end || !draftBoundary(draft.text, start) || !draftBoundary(draft.text, end)) return;
-    const related = draft.entities.filter(span => span.type === type && span.offset < end && span.offset + span.length > start);
-    const entities = draft.entities.filter(span => !related.includes(span));
-    if (related.some(span => span.offset <= start && span.offset + span.length >= end)) {
-      for (const span of related) {
-        if (span.offset < start) entities.push({ ...span, length: start - span.offset });
-        if (span.offset + span.length > end) entities.push({ ...span, offset: end, length: span.offset + span.length - end });
-      }
-    } else {
-      const offset = Math.min(start, ...related.map(span => span.offset));
-      const finish = Math.max(end, ...related.map(span => span.offset + span.length));
-      entities.push({ type, offset, length: finish - offset });
-    }
-    if (entities.length <= 256) entry.update({ entities, error: null });
+    const entities = toggleDraftFormatting(draft.text, draft.entities, type, el.selectionStart, el.selectionEnd);
+    if (!entities) return;
+    if (entities !== draft.entities) entry.update({ entities, error: null });
     el.focus();
   }
   function send(duplicateConfirmed = false) {

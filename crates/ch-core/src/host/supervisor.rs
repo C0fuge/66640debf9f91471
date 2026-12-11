@@ -2105,8 +2105,6 @@ impl Supervisor {
                         match encode(&Request::new(id, &frame_method, &params)) {
                             Err(e) => { let _ = reply.send(Err(HostError::Json(e))); }
                             Ok(frame) => {
-                                #[cfg(target_os = "linux")]
-                                let cancel_scheduled = scheduled.clone();
                                 #[cfg(target_os="linux")]
                                 let ordinary=ordinary.map(|lease|ordinary_send::Record::new(conn.clone(),id,name,&params,Instant::now()+timeout,cancel.as_ref(),ordinary_send::Owners {
                                     lease, sign_out_work: sign_out_work.clone(), album: album.clone(),
@@ -2114,6 +2112,8 @@ impl Supervisor {
                                     forward, scheduled,
                                     attention: attention.map(|attention| (attention, self.registry.clone())),
                                 }));
+                                #[cfg(target_os = "linux")]
+                                let cancel_original = ordinary.clone();
                                 #[cfg(target_os="linux")]
                                 if let Some(record)=&ordinary {conn.ordinary_sends().insert(id,record.clone());}
                                 #[cfg(target_os="linux")]
@@ -2174,7 +2174,7 @@ impl Supervisor {
                                     tokio::select! {
                                         _ = cancelled => {
                                             #[cfg(target_os = "linux")]
-                                            if cancel_scheduled.as_ref().is_some_and(|frame| !frame.published()) {
+                                            if cancel_original.as_ref().is_some_and(|record| !record.can_request_cancel()) {
                                                 return;
                                             }
                                             if c2.pending().contains_key(&id) { c2.send_cancel(id); }

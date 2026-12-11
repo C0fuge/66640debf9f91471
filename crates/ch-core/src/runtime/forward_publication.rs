@@ -1,4 +1,5 @@
-//! First-write guard for one member of a reviewed forward batch.
+//! First-write guard for reviewed forward and direct-comment requests.
+use std::collections::BTreeSet;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -7,14 +8,17 @@ use std::sync::{
 use ch_db::Db;
 use ch_protocol::{
     common::is_valid_id,
-    dto::{Direction, Message},
-    methods::MessagesForwardParams,
+    dto::{Delivery, Direction, Entity, EntityType, Message},
+    methods::{
+        MessageResult, MessagesForwardParams, MessagesSendParams, RepliesListParams,
+        RepliesListResult,
+    },
 };
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::Core;
-use crate::{host::HostError, ingest::Ingest};
+use crate::{clear_history::SendLease, host::HostError, ingest::Ingest};
 
 type Check = dyn Fn(&Db) -> bool + Send + Sync;
 
@@ -23,7 +27,24 @@ pub(crate) struct ForwardPublication {
     current: Box<Check>,
     sealed: Mutex<bool>,
     published: AtomicBool,
-    source: (String, String),
+    purpose: Purpose,
+}
+
+enum Purpose {
+    Forward {
+        chat: String,
+        message: String,
+    },
+    CommentReview,
+    Comment {
+        discussion: String,
+        // The actual ordinary record retains this publication through writer
+        // flush and native settlement or drain, independently of the waiter.
+        _discussion_lease: SendLease,
+        root: String,
+        text: String,
+        entities: Option<Vec<Entity>>,
+    },
 }
 
 impl ForwardPublication {
@@ -42,17 +63,149 @@ impl ForwardPublication {
     }
 
     pub(crate) fn accepts(&self, message: &Message) -> bool {
+        let Purpose::Forward {
+            chat,
+            message: source,
+        } = &self.purpose
+        else {
+            return false;
+        };
         message.direction == Direction::Out
             && message.topic_id.is_none()
             && is_valid_id(&message.id)
             && !message.id.starts_with("local:")
             && message.is_scheduled != Some(true)
-            && (message.chat_id != self.source.0 || message.id != self.source.1)
+            && (&message.chat_id != chat || &message.id != source)
+    }
+
+    pub(crate) fn is_comment(&self) -> bool {
+        !matches!(&self.purpose, Purpose::Forward { .. })
+    }
+
+    pub(crate) fn confirms_comment(&self, raw: &[u8]) -> bool {
+        // Called only after original raw duplicate-sensitive validation.
+        let Ok(value) = serde_json::from_slice::<Value>(raw) else {
+            return false;
+        };
+        let Some(fields) = value.as_object() else {
+            return false;
+        };
+        match &self.purpose {
+            Purpose::Forward { .. } => false,
+            Purpose::CommentReview => {
+                fields.keys().all(|field| {
+                    matches!(
+                        field.as_str(),
+                        "messages" | "thread_chat_id" | "thread_root_message_id" | "next_cursor"
+                    )
+                }) && std::str::from_utf8(raw).is_ok_and(|raw| {
+                    ch_protocol::comments::validate_replies_list_result(raw).is_ok()
+                }) && serde_json::from_value::<RepliesListResult>(value).is_ok()
+            }
+            Purpose::Comment {
+                discussion,
+                root,
+                text,
+                entities,
+                ..
+            } => {
+                if fields.len() != 1 {
+                    return false;
+                }
+                serde_json::from_value::<MessageResult>(value).is_ok_and(|result| {
+                    let msg = result.message;
+                    msg.direction == Direction::Out
+                        && &msg.chat_id == discussion
+                        && msg.topic_id.is_none()
+                        && ch_db::canonical_history_id(&msg.id).is_some()
+                        && &msg.id != root
+                        && msg.text.as_deref() == Some(text.as_str())
+                        && msg.is_scheduled != Some(true)
+                        && msg.media.is_none()
+                        && msg.action.is_none()
+                        && msg.forward_from.is_none()
+                        && msg.grouped_id.is_none()
+                        && msg.poll.is_none()
+                        && msg.location.is_none()
+                        && msg.contact_card.is_none()
+                        && msg.dice.is_none()
+                        && msg.silent != Some(true)
+                        && msg.effect_id.is_none()
+                        && msg.buttons.is_none()
+                        && msg.via_bot_id.is_none()
+                        && msg.ttl_seconds.is_none()
+                        && msg.edited != Some(true)
+                        && msg.edited_at.is_none()
+                        && !matches!(msg.delivery, Some(Delivery::Sending | Delivery::Failed))
+                        && msg.reply_to.is_some_and(|reply| {
+                            &reply.message_id == root
+                                && reply.chat_id.as_ref() == Some(discussion)
+                                && reply.quote_text.is_none()
+                                && reply.quote_offset.is_none()
+                                && reply.quote_entities.is_none()
+                        })
+                        && comment_entities_match(
+                            text,
+                            entities.as_deref().unwrap_or_default(),
+                            msg.entities.as_deref().unwrap_or_default(),
+                        )
+                })
+            }
+        }
     }
 
     pub(crate) fn note_publication(&self) {
         self.published.store(true, Ordering::Release);
     }
+}
+
+fn comment_entities_match(text: &str, required: &[Entity], returned: &[Entity]) -> bool {
+    if returned.len() > 1024 || required.len() > returned.len() {
+        return false;
+    }
+    let mut boundaries = vec![0u64];
+    let mut units = 0;
+    for ch in text.chars() {
+        units += ch.len_utf16() as u64;
+        boundaries.push(units);
+    }
+    let mut remaining = required.iter().collect::<Vec<_>>();
+    let mut detected = BTreeSet::new();
+    for span in returned {
+        let Some(end) = span.offset.checked_add(span.length) else {
+            return false;
+        };
+        if span.length == 0
+            || boundaries.binary_search(&span.offset).is_err()
+            || boundaries.binary_search(&end).is_err()
+        {
+            return false;
+        }
+        if let Some(index) = remaining.iter().position(|requested| *requested == span) {
+            remaining.swap_remove(index);
+        } else if required.contains(span)
+            || !matches!(
+                span.kind,
+                EntityType::Url
+                    | EntityType::Mention
+                    | EntityType::Hashtag
+                    | EntityType::Cashtag
+                    | EntityType::BotCommand
+                    | EntityType::Email
+                    | EntityType::Phone
+                    | EntityType::BankCard
+            )
+            || span.url.is_some()
+            || span.user_id.is_some()
+            || span.language.is_some()
+            || span.custom_emoji_id.is_some()
+            || span.collapsed.is_some()
+            || !detected.insert((&span.kind, span.offset, span.length))
+        {
+            return false;
+        }
+    }
+    remaining.is_empty()
 }
 
 impl Core {
@@ -75,20 +228,110 @@ impl Core {
                 false,
             );
         };
+        let purpose = Purpose::Forward {
+            chat: params.from_chat_id.clone(),
+            message: message.clone(),
+        };
+        self.call_reviewed_frame(plugin, "messages.forward", params, cancel, current, purpose)
+            .await
+    }
+
+    /// Check the exact original first comments list before it can mint a write review.
+    pub async fn review_channel_comments(
+        &self,
+        plugin: &str,
+        params: RepliesListParams,
+        cancel: CancellationToken,
+        current: impl Fn(&Db) -> bool + Send + Sync + 'static,
+    ) -> Result<Value, HostError> {
+        self.call_reviewed_frame(
+            plugin,
+            "replies.list",
+            params,
+            cancel,
+            current,
+            Purpose::CommentReview,
+        )
+        .await
+        .0
+    }
+
+    /// Send only the reviewed channel post and exact linked discussion/root.
+    /// The boolean indicates whether the original request reached byte zero.
+    pub async fn send_reviewed_channel_comment(
+        &self,
+        plugin: &str,
+        params: MessagesSendParams,
+        cancel: CancellationToken,
+        current: impl Fn(&Db) -> bool + Send + Sync + 'static,
+    ) -> (Result<Value, HostError>, bool) {
+        let Some(review) = params.comment_review.as_ref().filter(|review| {
+            plugin == "telegram"
+                && ch_protocol::clear_history::canonical_chat_id(&params.chat_id)
+                && ch_protocol::clear_history::canonical_chat_id(&review.thread_chat_id)
+                && review.thread_chat_id != params.chat_id
+                && ch_db::canonical_history_id(&review.root_message_id).is_some()
+                && params
+                    .comment_to
+                    .as_deref()
+                    .and_then(ch_db::canonical_history_id)
+                    .is_some()
+                && params.reply_to.is_none()
+                && params.topic_id.is_none()
+                && params.silent.is_none()
+                && params.schedule_at.is_none()
+                && params.client_id.is_none()
+                && params.no_webpage.is_none()
+                && params.effect_id.is_none()
+        }) else {
+            return (
+                Err(HostError::InvalidMethod(
+                    "messages.send".into(),
+                    "requires one reviewed channel comment",
+                )),
+                false,
+            );
+        };
+        let discussion_lease = match self
+            .host()
+            .reviewed_comment_target_lease(&params.account_id, &review.thread_chat_id)
+        {
+            Ok(lease) => lease,
+            Err(error) => return (Err(error), false),
+        };
+        let purpose = Purpose::Comment {
+            discussion: review.thread_chat_id.clone(),
+            _discussion_lease: discussion_lease,
+            root: review.root_message_id.clone(),
+            text: params.text.clone(),
+            entities: params.entities.clone(),
+        };
+        self.call_reviewed_frame(plugin, "messages.send", params, cancel, current, purpose)
+            .await
+    }
+
+    async fn call_reviewed_frame(
+        &self,
+        plugin: &str,
+        method: &'static str,
+        params: impl serde::Serialize,
+        cancel: CancellationToken,
+        current: impl Fn(&Db) -> bool + Send + Sync + 'static,
+        purpose: Purpose,
+    ) -> (Result<Value, HostError>, bool) {
         let publication = Arc::new(ForwardPublication {
             ingest: self.ingest().shared_ingest(),
             current: Box::new(current),
             sealed: Mutex::new(false),
             published: AtomicBool::new(false),
-            source: (params.from_chat_id.clone(), message.clone()),
+            purpose,
         });
         let result = self
             .host()
-            .call_reviewed_forward(plugin, params, cancel, publication.clone())
+            .call_reviewed_frame(plugin, method, params, cancel, publication.clone())
             .await;
-        // Serialize a terminal waiter result with the original first poll.
-        // A timeout racing a positive write must report exposure, while a
-        // timed-out frame still in the queue can never write afterward.
+        // A terminal result racing a positive write must report exposure, while
+        // a timed-out frame still in the queue can never write afterward.
         let mut sealed = publication
             .sealed
             .lock()
