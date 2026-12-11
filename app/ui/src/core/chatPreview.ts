@@ -1,3 +1,4 @@
+import { validChatThumbnail } from "./chatThumbnails";
 import { validServiceAction } from "./serviceActions";
 
 function previewText(value: unknown): value is string {
@@ -8,6 +9,8 @@ function previewText(value: unknown): value is string {
 
 export function validChatPreviewFields(row: Record<string, unknown>): boolean {
   return (!Object.hasOwn(row, "lastMessageServiceAction") || validServiceAction(row.lastMessageServiceAction, true))
+    && (!Object.hasOwn(row, "lastMessageThumbnail") || validChatThumbnail(row.lastMessageThumbnail)
+      && row.lastMessageThumbnail.kind === row.lastMessageKind && !Object.hasOwn(row, "lastMessageServiceAction"))
     && (row.draftPreview === undefined || previewText(row.draftPreview))
     && (row.lastMessageSender === undefined || row.kind === "group" && previewText(row.lastMessageSender))
     && (row.lastMessageFromSelf === undefined || row.kind === "group" && row.lastMessageFromSelf === true && row.lastMessageSender === undefined);

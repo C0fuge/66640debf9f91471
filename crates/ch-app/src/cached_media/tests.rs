@@ -357,3 +357,288 @@ async fn reaction_effect_purpose_serves_only_shapes_and_rechecks_original_anchor
     let refused=bytes(&app,token,None,false).await;assert_eq!(refused.status,409);assert_ne!(refused.body,data);
     app.cached_media.close_session(token).unwrap();assert_eq!(bytes(&app,token,None,false).await.status,404);app.shutdown().await;
 }
+
+async fn thumbnail_fixture() -> (Arc<App>, Value) {
+    let (app, _) = fixture().await;
+    app.core.ingest().with_ingest(|ingest| {
+        let event = ch_protocol::Event::from_params("folders.synced", json!({
+            "account_id":"owner", "folders":[{"id":"fixtures","title":"Local fixture","chat_ids":["chat"]}]
+        })).unwrap().unwrap();
+        ingest.apply("media_fixture", event).unwrap();
+    }).await.unwrap();
+    app.read(|db| {
+        let chat = ch_db::conversation_rowid(db.conn(), "owner", "chat")?.unwrap();
+        ch_db::set_conversation_last_message(db.conn(), chat, Some(1), Some("photo"), None)?;
+        Ok(())
+    }).await.unwrap();
+    let thread = json!({"accountId":"owner","chatId":"chat","topicId":null});
+    (app, thread)
+}
+
+async fn chat_thumbnail(app: &App, archived: bool) -> Value {
+    let rows = app.request(json!({"method":"listChats","params":{"accountId":"owner","archived":archived}})).await;
+    assert_eq!(rows["ok"], true, "{rows}");
+    rows["value"][0]["lastMessageThumbnail"].clone()
+}
+
+async fn open_thumbnail(app: &App, thread: &Value, thumbnail: &Value) -> Value {
+    app.request_raw(json!({"method":"openChatThumbnail","params":{"thread":thread,"thumbnail":thumbnail}}).to_string()).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn chat_thumbnail_uses_the_same_offline_inbox_archive_folder_and_protected_bytes() {
+    let (app, thread) = thumbnail_fixture().await;
+    let ghost = app.request(json!({"method":"setGhostMode","params":{"enabled":true}})).await;
+    assert_eq!(ghost["ok"], true, "{ghost}");
+    let cache = app.core.host().config().cache_dir("owner");
+    let path = cache.join("chat-thumbnail.png");
+    let mut thumbnail_png = PNG.to_vec();
+    // One CRC-checked ancillary tEXt chunk makes the thumbnail and fallback distinguishable.
+    let tail = thumbnail_png.len()-12;
+    thumbnail_png.splice(tail..tail,[0,0,0,13,116,69,88,116,102,105,120,116,117,114,101,0,116,104,117,109,98,198,211,183,187]);
+    std::fs::write(&path, &thumbnail_png).unwrap();
+    let candidate = path.to_string_lossy().into_owned();
+    app.read(move |db| {
+        let chat = ch_db::conversation_rowid(db.conn(), "owner", "chat")?.unwrap();
+        let mut row = ch_db::get_message(db.conn(), chat, "media-0")?.unwrap();
+        row.media.as_mut().unwrap().thumb_path = Some(candidate);
+        row.updated_at += 1;
+        ch_db::update_message(db.conn(), &row)?;
+        Ok(())
+    }).await.unwrap();
+
+    let thumbnail = chat_thumbnail(&app, false).await;
+    assert_eq!(thumbnail["kind"], "photo");
+    assert_eq!(thumbnail["messageId"], "media-0");
+    assert_eq!(thumbnail["revision"].as_str().unwrap().len(), 64);
+    assert_eq!(thumbnail.as_object().unwrap().len(), 4);
+    for request in [json!({"method":"openChatThumbnail","params":{"thread":thread,"thumbnail":thumbnail}}),
+        json!({"method":"closeCachedMedia","params":{"sessionId":"0".repeat(32)}})] {
+        let frame=json!({"id":"local","request":request}).to_string();
+        assert!(crate::wire::retained_lookup_raw(&frame));
+        assert_eq!(crate::wire::account_sign_out_raw_scope(&frame),None);
+        assert_eq!(crate::wire::pinned_order_raw_scope(&frame),None);
+    }
+    let folders = app.request(json!({"method":"listChatFolders","params":{"accountId":"owner"}})).await;
+    let folder = app.request(json!({"method":"listFolderChats","params":{"accountId":"owner","folderId":"fixtures","context":folders["value"]["context"],"query":""}})).await;
+    assert_eq!(folder["value"]["items"][0]["chat"]["lastMessageThumbnail"], thumbnail, "{folder}");
+    app.read(|db| {
+        db.conn().execute("UPDATE conversation SET archived=1 WHERE chat_id='chat'", []).map_err(ch_db::Error::from)?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(chat_thumbnail(&app, true).await, thumbnail);
+
+    let before = footprint(&app).await;
+    let opened = open_thumbnail(&app, &thread, &thumbnail).await;
+    let original = id(&opened);
+    assert_eq!(opened["value"]["mime"], "image/png");
+    assert_eq!(opened["value"].as_object().unwrap().len(), 4);
+    assert_eq!(app.cached_media.capacity.available_permits(), SESSIONS);
+    assert_eq!(bytes(&app, &original, None, false).await.body, thumbnail_png);
+    assert!(app.core.bind_data_directory_lock(&app._lock).is_err());
+    assert_eq!(close(&app, &original).await["ok"], true);
+    assert_eq!(bytes(&app, &original, None, false).await.status, 404);
+    std::fs::remove_file(path).unwrap();
+    let fallback = id(&open_thumbnail(&app, &thread, &thumbnail).await);
+    assert_eq!(bytes(&app, &fallback, None, false).await.body, PNG);
+    close(&app, &fallback).await;
+    assert_eq!(footprint(&app).await, before);
+    assert!(app.core.host().running_account_token("media_fixture", "owner").is_none());
+
+    let active = id(&open_thumbnail(&app, &thread, &thumbnail).await);
+    let configured = app.request_raw(json!({"method":"configureAppLock","params":{
+        "existingPasscode":null,"passcode":"synthetic-only-passcode","idleSeconds":60
+    }}).to_string()).await;
+    assert_eq!(configured["ok"], true, "{configured}");
+    let locked = app.request_raw(json!({"method":"lockApp","params":{}}).to_string()).await;
+    assert_eq!(locked["value"]["locked"], true, "{locked}");
+    assert_eq!(open_thumbnail(&app, &thread, &thumbnail).await["error"]["code"], "locked");
+    assert_eq!(bytes(&app, &active, None, false).await.status, 423);
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn stale_latest_thumbnail_cannot_publish_across_clear_spoiler_or_ambiguous_tail() {
+    let (app, thread) = thumbnail_fixture().await;
+    let original = chat_thumbnail(&app, false).await;
+    let mut foreign = thread.clone();
+    foreign["chatId"] = json!("other-chat");
+    assert_eq!(open_thumbnail(&app, &foreign, &original).await, json!({"ok":true,"value":null}));
+    let mut forged = original.clone();
+    forged["path"] = json!("/anything");
+    assert_eq!(open_thumbnail(&app, &thread, &forged).await["error"]["code"], "invalid_request");
+
+    let session = id(&open_thumbnail(&app, &thread, &original).await);
+    let gate = checkpoint(&app, "range_final");
+    let pending = {
+        let app = app.clone();
+        let session = session.clone();
+        tokio::spawn(async move { bytes(&app, &session, None, false).await })
+    };
+    gate.reached(1).await;
+    app.core.ingest().with_ingest(|ingest| {
+        ingest.db().conn().execute("UPDATE conversation_clear_state SET generation=generation+1", []).unwrap();
+    }).await.unwrap();
+    gate.release();
+    clear(&app);
+    assert_eq!(pending.await.unwrap().status, 409);
+    assert_eq!(open_thumbnail(&app, &thread, &original).await, json!({"ok":true,"value":null}));
+    let current = chat_thumbnail(&app, false).await;
+    assert_ne!(current["revision"], original["revision"]);
+    let late = checkpoint(&app, "thumbnail_opened");
+    let pending = {
+        let app = app.clone();
+        let thread = thread.clone();
+        let current = current.clone();
+        tokio::spawn(async move { open_thumbnail(&app, &thread, &current).await })
+    };
+    late.reached(1).await;
+    app.read(|db| {
+        let chat = ch_db::conversation_rowid(db.conn(), "owner", "chat")?.unwrap();
+        let mut row = ch_db::get_message(db.conn(), chat, "media-0")?.unwrap();
+        row.media.as_mut().unwrap().has_spoiler = true;
+        row.updated_at += 1;
+        ch_db::update_message(db.conn(), &row)?;
+        Ok(())
+    }).await.unwrap();
+    late.release();
+    clear(&app);
+    assert_eq!(pending.await.unwrap(), json!({"ok":true,"value":null}));
+    assert_eq!(chat_thumbnail(&app, false).await, Value::Null);
+
+    for (message_id, sent_at) in [("tie", 1), ("newer", 2)] {
+        let message_id = message_id.to_owned();
+        app.read(move |db| {
+            let chat = ch_db::conversation_rowid(db.conn(), "owner", "chat")?.unwrap();
+            let mut row = ch_db::get_message(db.conn(), chat, "media-0")?.unwrap();
+            row.media.as_mut().unwrap().has_spoiler = false;
+            row.updated_at += 1;
+            ch_db::update_message(db.conn(), &row)?;
+            db.conn().execute("DELETE FROM message WHERE message_id='tie'", []).map_err(ch_db::Error::from)?;
+            ch_db::insert_message(db.conn(), &MessageRow {
+                conversation_id:chat, message_id, sent_at, direction:"in".into(),text:Some("changed latest".into()),..Default::default()
+            })?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(chat_thumbnail(&app, false).await, Value::Null);
+    }
+
+    app.read(|db| {
+        let chat = ch_db::conversation_rowid(db.conn(), "owner", "chat")?.unwrap();
+        db.conn().execute("DELETE FROM message WHERE message_id='newer'", []).map_err(ch_db::Error::from)?;
+        let mut row = ch_db::get_message(db.conn(), chat, "media-0")?.unwrap();
+        row.topic_id = Some("42".into());
+        ch_db::update_message(db.conn(), &row)?;
+        Ok(())
+    }).await.unwrap();
+    assert_eq!(chat_thumbnail(&app, false).await, Value::Null);
+    let mut original_topic = None;
+    for (birth, gone) in [(11, false), (11, true), (12, false)] {
+        app.read(move |db| {
+            let chat = ch_db::conversation_rowid(db.conn(), "owner", "chat")?.unwrap();
+            // Replace the exact topic row, retaining the native topic/message
+            // keys and existing conversation preview.
+            db.conn().execute("DELETE FROM topic WHERE conversation_id=?1 AND topic_id='42'", [chat]).map_err(ch_db::Error::from)?;
+            ch_db::insert_topic(db.conn(), &ch_db::TopicRow {
+                conversation_id:chat, topic_id:"42".into(), title:"Fixture topic".into(),
+                created_at:birth, is_gone:gone,..Default::default()
+            })?;
+            Ok(())
+        }).await.unwrap();
+        let observed = chat_thumbnail(&app, false).await;
+        if birth == 11 && !gone {
+            original_topic = Some(observed);
+        } else {
+            assert_eq!(open_thumbnail(&app,&thread,original_topic.as_ref().unwrap()).await,json!({"ok":true,"value":null}));
+            if gone { assert_eq!(observed,Value::Null); }
+            else {
+                assert_ne!(observed["revision"],original_topic.as_ref().unwrap()["revision"]);
+                let fresh=id(&open_thumbnail(&app,&thread,&observed).await);
+                assert_eq!(bytes(&app,&fresh,None,false).await.body,PNG);
+                close(&app,&fresh).await;
+            }
+        }
+    }
+    app.shutdown().await;
+}
+
+type ThumbnailTestSocket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn thumbnail_socket(app: &Arc<App>, operations: crate::development_transport::Operations)
+    -> (ThumbnailTestSocket, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = app.clone();
+    let server = tokio::spawn(async move {
+        let (peer, _) = listener.accept().await.unwrap();
+        let peer = tokio_tungstenite::accept_async(peer).await.unwrap();
+        let admission = app.clone();
+        let events = app.subscribe_renderer();
+        crate::development_transport::dispatch_frames_admitted(
+            peer, events, operations,
+            move |raw, previous| admission.admit_transport_frame_reused(raw, previous),
+            move |request, caller, admission| {
+                let app = app.clone();
+                async move { app.request_with_admitted_liveness(request,caller,admission).await }
+            },
+        ).await.unwrap();
+    });
+    let (client,_) = tokio_tungstenite::connect_async(format!("ws://{address}")).await.unwrap();
+    (client,server)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn original_socket_loss_revokes_both_pending_and_installed_chat_thumbnails() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (app,thread) = thumbnail_fixture().await;
+    let thumbnail = chat_thumbnail(&app,false).await;
+    let frame = json!({"id":"preview","request":{"method":"openChatThumbnail","params":{"thread":thread,"thumbnail":thumbnail}}}).to_string();
+    let operations = crate::development_transport::Operations::new();
+    let (mut client,server) = thumbnail_socket(&app,operations.clone()).await;
+    let gate = checkpoint(&app,"chat_thumbnail_opened");
+    client.send(Message::Text(frame.clone().into())).await.unwrap();
+    gate.reached(1).await;
+    client.close(None).await.unwrap();
+    drop(client);
+    tokio::time::timeout(Duration::from_secs(5),server).await.unwrap().unwrap();
+    assert!(lock(&app.cached_media.state).entries.is_empty());
+    assert_eq!(app.cached_media.thumbnail_jobs.available_permits(), CHAT_THUMBNAIL_JOBS as usize-1);
+    assert_eq!(app.cached_media.thumbnail_capacity.available_permits(), CHAT_THUMBNAIL_SESSIONS-1);
+    assert!(app.core.bind_data_directory_lock(&app._lock).is_err());
+    gate.release();
+    clear(&app);
+    tokio::time::timeout(Duration::from_secs(5),operations.drain()).await.unwrap();
+    assert!(lock(&app.cached_media.state).entries.is_empty());
+    assert_eq!(app.cached_media.thumbnail_jobs.available_permits(), CHAT_THUMBNAIL_JOBS as usize);
+    assert_eq!(app.cached_media.thumbnail_capacity.available_permits(), CHAT_THUMBNAIL_SESSIONS);
+
+    let (mut client,server) = thumbnail_socket(&app,operations).await;
+    client.send(Message::Text(frame.into())).await.unwrap();
+    let reply = tokio::time::timeout(Duration::from_secs(5),async {
+        while let Some(Ok(Message::Text(raw))) = client.next().await {
+            let value:Value = serde_json::from_str(&raw).unwrap();
+            if value["id"]=="preview" {return value["reply"].clone();}
+        }
+        panic!("the fresh socket did not receive a genuine thumbnail")
+    }).await.unwrap();
+    let fresh=id(&reply);
+    assert_eq!(bytes(&app,&fresh,None,false).await.body,PNG);
+    client.close(None).await.unwrap();
+    drop(client);
+    tokio::time::timeout(Duration::from_secs(5),server).await.unwrap().unwrap();
+    wait_for(||app.cached_media.thumbnail_capacity.available_permits()==CHAT_THUMBNAIL_SESSIONS).await;
+    assert_eq!(bytes(&app,&fresh,None,false).await.status,404);
+
+    let page = crate::FileImportOrigin::default();
+    let opened = app.request_raw_with_import_origin(
+        json!({"method":"openChatThumbnail","params":{"thread":thread,"thumbnail":thumbnail}}).to_string(),
+        CancellationToken::new(), page.clone(),
+    ).await;
+    let native = id(&opened);
+    page.close();
+    wait_for(||app.cached_media.thumbnail_capacity.available_permits()==CHAT_THUMBNAIL_SESSIONS).await;
+    assert_eq!(bytes(&app,&native,None,false).await.status,404);
+    app.shutdown().await;
+}

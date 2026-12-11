@@ -14,6 +14,10 @@ struct Origin {
 }
 
 impl FileImportOrigin {
+    pub(crate) fn liveness(&self) -> CancellationToken {
+        self.0.disconnected.child_token()
+    }
+
     pub fn close(&self) {
         let _settlement = self
             .0

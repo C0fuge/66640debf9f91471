@@ -1,4 +1,6 @@
 import { chatServiceAction, serviceText } from "./thread/serviceText";
+import { ChatThumbnail } from "./ChatThumbnail";
+import { validChatThumbnailParams } from "../core/chatThumbnails";
 import { chatActivityFor } from "../core/chatActivity";
 import { ChatActivityLabel, useChatActivities } from "./ChatActivity";
 import { useChatAppearance, useStreamerMode } from "../preferences/PreferencesProvider";
@@ -85,17 +87,28 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
   const opener = useRef<HTMLButtonElement | null>(null);
   const [stalePreviews,setStalePreviews]=useState<Set<string>|null>(()=>new Set());
   const previewEpoch = useRef(0);
+  const thumbnailEpoch = useRef(0);
+  const [thumbnailGeneration, setThumbnailGeneration] = useState(0);
+  const supportsThumbnails = !!client.openChatThumbnail && !!client.cachedMediaSource && !!client.closeCachedMedia;
   const draftEpoch = useRef(0);
   const [draftInvalidations, setDraftInvalidations] = useState(() => new Map<string, number>());
   const read = useCallback(async () => {
     const preview = previewEpoch.current;
     const draft = draftEpoch.current;
+    const thumbnails = thumbnailEpoch.current;
     const rows = await client.listChats({ accountId, archived: null });
     if (preview !== previewEpoch.current) throw { code: "conflict" };
     setStalePreviews(new Set());
-    return { rows, draft };
+    return { rows, draft, thumbnails };
   }, [client, accountId]);
   const relevant = useCallback((e: CoreChange) => {
+    const accountRefresh = "accountId" in e && e.accountId === accountId && (e.kind === "account" || e.kind === "topics");
+    const accountReplaced = supportsThumbnails && "accountId" in e && e.accountId === accountId
+      && (e.kind === "accountActivityReset" || e.kind === "accountVoiceCaptureReset");
+    const thumbnailsChanged = accountRefresh || accountReplaced || e.kind === "reset" || e.kind === "storageUnavailable"
+      || e.kind === "appLockChanged" || "accountId" in e && e.accountId === accountId
+        && (e.kind === "historyClear" || e.kind === "composerDraft" && e.topicId === null);
+    if (supportsThumbnails && thumbnailsChanged) setThumbnailGeneration(++thumbnailEpoch.current);
     if (e.kind === "reset") { ++previewEpoch.current;setMenu(null);setStalePreviews(null);return true; }
     if(e.kind==="historyClear"&&e.accountId===accountId){++previewEpoch.current;setStalePreviews(current=>current===null?null:new Set([...current,e.chatId]));return true;}
     if (e.kind === "composerDraft" && e.accountId === accountId && e.topicId === null) {
@@ -103,8 +116,8 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
       setDraftInvalidations(current => new Map(current).set(e.chatId, draft));
       return true;
     }
-    return (e.kind === "account" || e.kind === "topics") && e.accountId === accountId;
-  }, [accountId]);
+    return accountRefresh || accountReplaced;
+  }, [accountId, supportsThumbnails]);
   const { data: snapshot, error, retry } = useSnapshot(client, read, relevant);
   // A read already in flight can update the list, but only a newer read can
   // restore an invalidated draft. Keep its ordinary message preview available.
@@ -159,6 +172,10 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
   const term = query.trim().toLocaleLowerCase();
   const memberView=scoped&&!folders.state.cacheStale&&folders.state.members?.folderId===folderId
     &&folders.state.members.context===folders.state.cache?.context&&folders.state.members.query===query?folders.state.members:null;
+  const thumbnailsReady = supportsThumbnails && !!account && !error && !streamerMode && snapshot?.thumbnails === thumbnailGeneration;
+  const thumbnailView = JSON.stringify([thumbnailGeneration, filter, categoryId, query]);
+  const stillThumbnailView = () => thumbnailEpoch.current === thumbnailGeneration
+    && (!scoped || !!memberView && folders.session.snapshot().members === memberView);
   const candidates = scoped?(memberView?.items.map(item=>item.chat)??[]):(data ?? []).filter(row => row.archived === archive &&
     (!term || (row.title || row.thread.chatId).toLocaleLowerCase().includes(term) ||
       stalePreviews!==null&&!stalePreviews.has(row.thread.chatId)
@@ -303,6 +320,9 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
           const fallback = row.lastMessageKind || t("No messages");
           const service = chatServiceAction(row);
           const composing = chatActivityFor(activities, row.thread, true, performance.now());
+          const thumbnail = row.lastMessageThumbnail;
+          const showThumbnail = thumbnailsReady && !loadingPreview && !row.draftPreview && !service && !composing
+            && row.thread.accountId === accountId && validChatThumbnailParams({ thread: row.thread, thumbnail });
           let preview;
           if (composing) preview = <ChatActivityLabel action={composing} />;
           else if (loadingPreview) preview = t("Loading history…");
@@ -335,7 +355,11 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
               </span>
               <span className="row-copy">
                 <span className="row-title-line"><strong>{title}</strong><time>{rowDate(row.lastMessageAt, locale)}</time></span>
-                <span className="row-preview-line"><span className="preview">{preview}</span>
+                <span className="row-preview-line">
+                  {showThumbnail && thumbnail && <ChatThumbnail
+                    key={JSON.stringify([thumbnailView, thumbnail.messageId, thumbnail.rowKey, thumbnail.revision, thumbnail.kind])}
+                    client={client} thread={row.thread} thumbnail={thumbnail} scroller={scroller} current={stillThumbnailView} />}
+                  <span className="preview">{preview}</span>
                   {row.pinned && <Pin size={13} aria-label={t("Pinned")} />}
                   {folderPins.has(row.thread.chatId)&&<Pin size={13} aria-label={t("Pinned in this folder")}/>}
                   {row.muted && <VolumeX size={14} aria-label={t("Muted")} />}

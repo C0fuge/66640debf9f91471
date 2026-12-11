@@ -204,6 +204,38 @@
     try { await mustRefuse(staleThumbnail, 'load', `ch-media://localhost/${closedThumbnail}`); }
     finally { staleThumbnail.removeAttribute('src'); staleThumbnail.remove(); }
     kind = 'image'; mediaError = 0; coreError = 'none';
+    await at('chat_thumbnail_list');
+    const previewAccount = selections[0].thread.accountId;
+    const chatRows = await request('listChats', {accountId: previewAccount, archived: null});
+    const previewRow = chatRows.find(row => row.thread.chatId === 'chat-list-preview');
+    const preview = previewRow?.lastMessageThumbnail;
+    check(previewRow?.thread.accountId === previewAccount && previewRow.thread.topicId === null);
+    check(preview?.kind === 'photo' && preview.messageId === 'preview-image'
+      && /^[a-f0-9]{64}$/.test(preview.revision) && /^[1-9][0-9]*$/.test(preview.rowKey));
+    await at('chat_thumbnail_open');
+    const wrongRevision = (preview.revision[0] === 'a' ? 'b' : 'a') + preview.revision.slice(1);
+    check(await request('openChatThumbnail', {thread: previewRow.thread, thumbnail: {...preview, revision: wrongRevision}}) === null);
+    const chatThumbnail = await request('openChatThumbnail', {thread: previewRow.thread, thumbnail: preview});
+    check(chatThumbnail?.kind === 'image' && chatThumbnail.mime === 'image/png' && Object.keys(chatThumbnail).length === 4);
+    check(/^[a-f0-9]{32}$/.test(chatThumbnail.sessionId) && /^[1-9][0-9]*$/.test(chatThumbnail.byteLength));
+    active = chatThumbnail.sessionId;
+    const chatImage = document.createElement('img'); document.body.append(chatImage);
+    try {
+      await at('chat_thumbnail_decode');
+      await event(chatImage, 'load', () => { chatImage.src = `ch-media://localhost/${active}`; });
+      check(chatImage.naturalWidth > 0 && chatImage.naturalHeight > 0);
+      check(await invoke('smoke_media_probe', {sessionId: active, assetIndex: 6, closed: false}) === null);
+      await mustRefuseBinary(binaryArgs(chatThumbnail));
+    } finally { chatImage.removeAttribute('src'); chatImage.remove(); }
+    await at('chat_thumbnail_close');
+    check(await request('closeCachedMedia', {sessionId: active}) === null);
+    const closedChatThumbnail = active; active = null;
+    await at('chat_thumbnail_closed');
+    check(await invoke('smoke_media_probe', {sessionId: closedChatThumbnail, assetIndex: 6, closed: true}) === null);
+    const staleChatImage = document.createElement('img'); document.body.append(staleChatImage);
+    try { await mustRefuse(staleChatImage, 'load', `ch-media://localhost/${closedChatThumbnail}`); }
+    finally { staleChatImage.removeAttribute('src'); staleChatImage.remove(); }
+    kind = 'image'; mediaError = 0; coreError = 'none';
     await at('profile_read');
     const profileView = await request('getOwnProfile', { accountId: profilePhotoRecipe.accountId });
     check(profileView.profile.userId === profilePhotoRecipe.userId && /^[a-f0-9]{32}$/.test(profileView.photoContext));

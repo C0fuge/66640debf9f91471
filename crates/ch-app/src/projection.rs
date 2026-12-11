@@ -100,6 +100,8 @@ impl App {
 #[path = "chat_rows.rs"]
 mod chat_rows;
 pub(crate) use chat_rows::{cached_chat, cached_chats};
+pub(crate) use chat_rows::ChatThumbnail;
+pub(crate) use chat_rows::chat_thumbnail_paths;
 
 pub(crate) fn chat(c: ConversationRow) -> Value {
     let service_kind = c.last_message_kind.as_deref().and_then(service_preview_kind);

@@ -277,6 +277,12 @@ impl App {
                 self.cached_media.open(thread,selection,attachment_id,gallery_fingerprint,owner).await
             },
             Request::CloseCachedMedia {session_id}=>self.cached_media.close_session(&session_id),
+            Request::OpenChatThumbnail {thread,thumbnail}=>{
+                // Native origin rotates on page navigation. Browser dispatch
+                // instead supplies the original authenticated socket lifetime.
+                let caller=admission.import_origin.as_ref().map_or(caller,crate::FileImportOrigin::liveness);
+                self.cached_media.open_chat_thumbnail(thread,thumbnail,caller).await
+            },
             Request::OpenChatAvatar {thread}=>{
                 let owner=self.core.accounts().storage_observation_for(&thread.account_id).await?;
                 self.pinned.open_chat_avatar(thread,owner).await

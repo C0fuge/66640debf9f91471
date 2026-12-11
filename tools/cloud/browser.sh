@@ -39,4 +39,5 @@ node tests/browser/unread-attention.mjs
 node tests/browser/open-read.mjs
 node tests/browser/channel-comments.mjs
 node tests/browser/service-rows.mjs
+node tests/browser/chat-thumbnails.mjs
 node tests/browser/chatFlags.mjs

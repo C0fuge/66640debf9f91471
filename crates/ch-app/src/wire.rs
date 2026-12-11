@@ -338,6 +338,7 @@ pub(crate) enum Request {
         gallery_fingerprint: Option<String>,
     },
     OpenChatAvatar {thread:Thread},
+    OpenChatThumbnail {thread:Thread,thumbnail:crate::projection::ChatThumbnail},
     CloseCachedMedia {session_id:String},
     FillGap {
         thread: Thread,
@@ -935,8 +936,9 @@ pub(crate) fn leave_lookup_raw(raw:&str)->bool {raw_methods_all(raw,pure_authori
 /// Only established retained lookups/exact unused-token cleanup are globally
 /// side-effect free on rejection. Managed file-selection cleanup is not one.
 pub(crate) fn retained_lookup_raw(raw:&str)->bool {
-    raw_methods_all(raw,|name|matches!(name,"getGhostMode"|"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"|"accountSignOutStatus"|"discardAccountSignOut"))
+    raw_methods_all(raw,|name|cached_thumbnail_read_or_cleanup(name)||matches!(name,"getGhostMode"|"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"|"accountSignOutStatus"|"discardAccountSignOut"))
 }
+fn cached_thumbnail_read_or_cleanup(name:&str)->bool {matches!(name,"openChatThumbnail"|"closeCachedMedia")}
 /// Only an exact, closed local request can bypass remote authority admission.
 pub(crate) fn local_chat_notification_raw(raw: &str) -> bool {
     if raw.len() > 128 * 1024 || !raw_methods_all(raw, |name| matches!(name,
@@ -1007,7 +1009,7 @@ pub(crate) fn pinned_order_method(value: &Value) -> bool {
         "reviewPinnedOrder"|"discardPinnedOrder"|"reorderPinnedChats"|"pinnedOrderStatus"))
 }
 pub(crate) fn pure_authority_name(name: &str) -> bool {
-    matches!(name,"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|
+    cached_thumbnail_read_or_cleanup(name)||matches!(name,"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|
         "ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"|"accountSignOutStatus"|"discardAccountSignOut"|
         "discardGroupPhotoSelection"|"listStickerSendReceipts")
 }

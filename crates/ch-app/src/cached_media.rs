@@ -30,6 +30,8 @@ pub use smoke::CachedMediaSmokeAsset;
 const FILE_LIMIT:u64=64*1024*1024;
 const JOBS:u32=4;
 const SESSIONS:usize=2;
+const CHAT_THUMBNAIL_JOBS:u32=8;
+const CHAT_THUMBNAIL_SESSIONS:usize=24;
 const IDLE:Duration=Duration::from_secs(60);
 const HARD:Duration=Duration::from_secs(30*60);
 
@@ -227,12 +229,23 @@ pub(crate) struct ScopedPreviewTarget {
     pub(crate) check:Arc<dyn Fn()->Result<()>+Send+Sync>,
     pub(crate) db_check:Arc<ProfilePhotoDbCheck>,
 }
-enum Target {ReactionEffect(Box<ReactionEffectTarget>),History(Box<HistoryTarget>),StickerThumbnail(Box<StickerThumbnailTarget>),StickerClip(Box<StickerClipTarget>),ProfilePhoto(Box<ProfilePhotoTarget>),SavedGif(Box<SavedGifTarget>),Emoji(Box<EmojiTarget>),ScopedPreview(Box<ScopedPreviewTarget>)}
+struct ChatThumbnailTarget {
+    owner: AccountStorageObservation,
+    thread: Thread,
+    thumbnail: crate::projection::ChatThumbnail,
+    privacy: CancellationToken,
+    caller: CancellationToken,
+}
+enum Target {ReactionEffect(Box<ReactionEffectTarget>),History(Box<HistoryTarget>),StickerThumbnail(Box<StickerThumbnailTarget>),StickerClip(Box<StickerClipTarget>),ProfilePhoto(Box<ProfilePhotoTarget>),SavedGif(Box<SavedGifTarget>),Emoji(Box<EmojiTarget>),ScopedPreview(Box<ScopedPreviewTarget>),ChatThumbnail(Box<ChatThumbnailTarget>)}
 impl Target {
-    fn uses_scoped_snapshot(&self)->bool {matches!(self,Self::ProfilePhoto(_)|Self::Emoji(_)|Self::ScopedPreview(_)|Self::ReactionEffect(_))}
-    fn purpose_owner(&self)->Result<&AccountStorageObservation> {match self {Self::ReactionEffect(t)=>Ok(&t.owner),Self::StickerThumbnail(t)=>Ok(&t.owner),Self::StickerClip(t)=>Ok(&t.owner),Self::ProfilePhoto(t)=>Ok(&t.owner),Self::SavedGif(t)=>Ok(&t.owner),Self::Emoji(t)=>Ok(&t.owner),Self::ScopedPreview(t)=>Ok(&t.owner),_=>Err(Failure::Internal)}}
-    fn admission(&self)->Result<()> {match self {Self::ReactionEffect(target)=>(target.admission)(),Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.admission)(),Self::StickerClip(target)=>(target.admission)(),Self::ProfilePhoto(target)=>(target.admission)(),Self::SavedGif(target)=>(target.admission)(),Self::Emoji(target)=>(target.admission)(),Self::ScopedPreview(_)=>Ok(())}}
-    fn control(&self)->Result<()> {match self {Self::ReactionEffect(target)=>(target.check)(),Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.check)(),Self::StickerClip(target)=>(target.check)(),Self::ProfilePhoto(target)=>(target.check)(),Self::SavedGif(target)=>(target.check)(),Self::Emoji(target)=>(target.check)(),Self::ScopedPreview(target)=>(target.check)()}}
+    fn is_chat_thumbnail(&self) -> bool { matches!(self, Self::ChatThumbnail(_)) }
+    fn clear_thread(&self) -> Option<&Thread> {
+        match self { Self::History(target) => Some(&target.thread), Self::ChatThumbnail(target) => Some(&target.thread), _ => None }
+    }
+    fn uses_scoped_snapshot(&self)->bool {matches!(self,Self::ProfilePhoto(_)|Self::Emoji(_)|Self::ScopedPreview(_)|Self::ReactionEffect(_)|Self::ChatThumbnail(_))}
+    fn purpose_owner(&self)->Result<&AccountStorageObservation> {match self {Self::ReactionEffect(t)=>Ok(&t.owner),Self::StickerThumbnail(t)=>Ok(&t.owner),Self::StickerClip(t)=>Ok(&t.owner),Self::ProfilePhoto(t)=>Ok(&t.owner),Self::SavedGif(t)=>Ok(&t.owner),Self::Emoji(t)=>Ok(&t.owner),Self::ScopedPreview(t)=>Ok(&t.owner),Self::ChatThumbnail(t)=>Ok(&t.owner),_=>Err(Failure::Internal)}}
+    fn admission(&self)->Result<()> {match self {Self::ReactionEffect(target)=>(target.admission)(),Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.admission)(),Self::StickerClip(target)=>(target.admission)(),Self::ProfilePhoto(target)=>(target.admission)(),Self::SavedGif(target)=>(target.admission)(),Self::Emoji(target)=>(target.admission)(),Self::ScopedPreview(_)|Self::ChatThumbnail(_)=>Ok(())}}
+    fn control(&self)->Result<()> {match self {Self::ReactionEffect(target)=>(target.check)(),Self::History(_)=>Ok(()),Self::StickerThumbnail(target)=>(target.check)(),Self::StickerClip(target)=>(target.check)(),Self::ProfilePhoto(target)=>(target.check)(),Self::SavedGif(target)=>(target.check)(),Self::Emoji(target)=>(target.check)(),Self::ScopedPreview(target)=>(target.check)(),Self::ChatThumbnail(target)=>if target.owner.is_revoked()||target.privacy.is_cancelled()||target.caller.is_cancelled(){Err(Failure::Conflict)}else{Ok(())}}}
     fn revocations(&self)->(CancellationToken,CancellationToken) {match self {
         Self::History(_)=>(CancellationToken::new(),CancellationToken::new()),
         Self::ReactionEffect(target)=>(target.run.clone(),target.scope.clone()),
@@ -242,6 +255,7 @@ impl Target {
         Self::SavedGif(target)=>(target.run.clone(),target.scope.clone()),
         Self::Emoji(target)=>(target.run.clone(),target.scope.clone()),
         Self::ScopedPreview(target)=>(target.run.clone(),target.scope.clone()),
+        Self::ChatThumbnail(target)=>(target.caller.clone(),target.privacy.clone()),
     }}
     fn check(&self,db:&Db,binding:&AccountStorageBinding)->Result<()> {match self {
         Self::History(target)=>target.check(db,binding),
@@ -275,6 +289,12 @@ impl Target {
             owner_check(db,binding)?;
             if target.owner.is_revoked()||target.owner!=binding.observation() {return Err(Failure::Conflict);}
             (target.check)()?;(target.db_check)(db)
+        },
+        Self::ChatThumbnail(target)=>{
+            owner_check(db,binding)?;
+            if target.owner.is_revoked()||target.owner!=binding.observation() {return Err(Failure::Conflict);}
+            self.control()?;
+            crate::projection::chat_thumbnail_paths(db.conn(), &target.thread, &target.thumbnail).map(|_| ())
         },
         Self::SavedGif(target)=>{
             owner_check(db,binding)?;
@@ -314,16 +334,17 @@ struct Life {_job:OwnedSemaphorePermit,_directory:DirectoryLifetime}
 #[cfg(test)]
 type MediaCheckpoint=Arc<dyn Fn(&'static str)+Send+Sync>;
 #[derive(Default)]
-struct State {closed:bool,entries:BTreeMap<String,Arc<Session>>,tasks:Vec<JoinHandle<()>>}
+struct State {closed:bool,entries:BTreeMap<String,Arc<Session>>,tasks:Vec<JoinHandle<()>>,thumbnail_privacy:CancellationToken}
 pub(crate) struct Service {
     core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History,stop:CancellationToken,
     jobs:Arc<Semaphore>,capacity:Arc<Semaphore>,state:Mutex<State>,
+    thumbnail_jobs:Arc<Semaphore>,thumbnail_capacity:Arc<Semaphore>,
     #[cfg(test)] checkpoint:Mutex<Option<MediaCheckpoint>>,
 }
 impl Service {
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,history:ch_core::history::History)->Arc<Self> {
         let mut changes=core.subscribe();
-        let service=Arc::new(Self {core,db,directory,history,stop:CancellationToken::new(),jobs:Arc::new(Semaphore::new(JOBS as usize)),capacity:Arc::new(Semaphore::new(SESSIONS)),state:Mutex::default(),#[cfg(test)] checkpoint:Mutex::default()});
+        let service=Arc::new(Self {core,db,directory,history,stop:CancellationToken::new(),jobs:Arc::new(Semaphore::new(JOBS as usize)),capacity:Arc::new(Semaphore::new(SESSIONS)),state:Mutex::default(),thumbnail_jobs:Arc::new(Semaphore::new(CHAT_THUMBNAIL_JOBS as usize)),thumbnail_capacity:Arc::new(Semaphore::new(CHAT_THUMBNAIL_SESSIONS)),#[cfg(test)] checkpoint:Mutex::default()});
         let weak=Arc::downgrade(&service);let stop=service.stop.clone();
         lock(&service.state).tasks.push(tokio::spawn(async move {
             loop {tokio::select! {
@@ -332,7 +353,7 @@ impl Service {
                     Ok(CoreChange::StorageUnavailable)=>{if let Some(service)=weak.upgrade() {service.close();}break;},
                     Ok(CoreChange::Local {applied,..}) if applied.event=="local.history_clear"=>{if let Some(service)=weak.upgrade() {
                         let mut state=lock(&service.state);state.entries.retain(|_,session| {
-                            if matches!(&session.target,Target::History(target) if target.thread.account_id==applied.account_id&&applied.changes.iter().any(|change|matches!(change,ch_core::ingest::Change::ConversationUpserted {chat_id,..} if chat_id==&target.thread.chat_id))) {session.cancel.cancel();false}else{true}
+                            if session.target.clear_thread().is_some_and(|thread| thread.account_id==applied.account_id&&applied.changes.iter().any(|change|matches!(change,ch_core::ingest::Change::ConversationUpserted {chat_id,..} if chat_id==&thread.chat_id))) {session.cancel.cancel();false}else{true}
                         });
                     }},
                     Err(tokio::sync::broadcast::error::RecvError::Closed)=>break,
@@ -353,23 +374,28 @@ impl Service {
     }
     #[cfg(test)] pub(crate) fn test_checkpoint(&self,hook:Option<MediaCheckpoint>) {*lock(&self.checkpoint)=hook;}
     #[cfg(test)] fn at(&self,phase:&'static str) {let hook=lock(&self.checkpoint).clone();if let Some(hook)=hook {hook(phase);}}
-    fn life(&self,state:&State)->Result<Arc<Life>> {
+    fn life(&self,state:&State,thumbnail:bool)->Result<Arc<Life>> {
         self.control()?;if state.closed {return Err(Failure::Unavailable);}
-        let job=self.jobs.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;
+        let jobs=if thumbnail {&self.thumbnail_jobs}else{&self.jobs};
+        let job=jobs.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;
         Ok(Arc::new(Life {_job:job,_directory:self.directory.clone()}))
     }
     pub(crate) fn invalidate_all(&self) {
         let mut state=lock(&self.state);
+        state.thumbnail_privacy.cancel();
+        state.thumbnail_privacy=CancellationToken::new();
         for session in state.entries.values() {session.cancel.cancel();}
         state.entries.clear();
     }
     pub(crate) fn close(&self) {
         let mut state=lock(&self.state);state.closed=true;self.stop.cancel();
+        state.thumbnail_privacy.cancel();
         for session in state.entries.values() {session.cancel.cancel();}state.entries.clear();
     }
     pub(crate) async fn drain(&self) {
         self.close();let tasks=std::mem::take(&mut lock(&self.state).tasks);for task in tasks {let _=task.await;}
         let _settled=self.jobs.clone().acquire_many_owned(JOBS).await;
+        let _thumbnails=self.thumbnail_jobs.clone().acquire_many_owned(CHAT_THUMBNAIL_JOBS).await;
     }
     pub(crate) fn invalidate_profile_photo(&self,account:&str,user:&str) {
         lock(&self.state).entries.retain(|_,session| {
@@ -394,7 +420,7 @@ impl Service {
             };
             let (send,receive)=oneshot::channel();
             {
-                let mut state=lock(&self.state);let life=self.life(&state)?;
+                let mut state=lock(&self.state);let life=self.life(&state,false)?;
                 let capacity=self.capacity.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;let service=self.clone();
                 state.tasks.retain(|task|!task.is_finished());
                 state.tasks.push(tokio::spawn(async move {
@@ -437,35 +463,58 @@ impl Service {
         self.control()?;session.control(self)?;self.install(session)
     }
     pub(crate) async fn open_reaction_effect(self:&Arc<Self>,target:ReactionEffectTarget,path:PathBuf,actual:Arc<dyn Send+Sync>)->Result<Value> {
-        self.open_purpose(Target::ReactionEffect(Box::new(target)),path,Some(actual)).await
+        self.open_purpose(Target::ReactionEffect(Box::new(target)),Some(path),Some(actual)).await
     }
     pub(crate) async fn open_sticker_thumbnail(self:&Arc<Self>,target:StickerThumbnailTarget,path:PathBuf)->Result<Value> {
-        self.open_purpose(Target::StickerThumbnail(Box::new(target)),path,None).await
+        self.open_purpose(Target::StickerThumbnail(Box::new(target)),Some(path),None).await
     }
     pub(crate) async fn open_sticker_clip(self:&Arc<Self>,target:StickerClipTarget,path:PathBuf)->Result<Value> {
-        self.open_purpose(Target::StickerClip(Box::new(target)),path,None).await
+        self.open_purpose(Target::StickerClip(Box::new(target)),Some(path),None).await
     }
     pub(crate) async fn open_saved_gif_media(self: &Arc<Self>, target: SavedGifTarget, path: PathBuf, actual: Arc<dyn Send + Sync>) -> Result<Value> {
-        self.open_purpose(Target::SavedGif(Box::new(target)), path, Some(actual)).await
+        self.open_purpose(Target::SavedGif(Box::new(target)), Some(path), Some(actual)).await
     }
     pub(crate) async fn open_emoji_media(self: &Arc<Self>, target: EmojiTarget, path: PathBuf, actual: Arc<dyn Send + Sync>) -> Result<Value> {
-        self.open_purpose(Target::Emoji(Box::new(target)), path, Some(actual)).await
+        self.open_purpose(Target::Emoji(Box::new(target)), Some(path), Some(actual)).await
     }
     pub(crate) async fn open_profile_photo(self:&Arc<Self>,target:ProfilePhotoTarget,path:PathBuf,actual:Arc<dyn Send+Sync>)->Result<Value> {
-        self.open_purpose(Target::ProfilePhoto(Box::new(target)),path,Some(actual)).await
+        self.open_purpose(Target::ProfilePhoto(Box::new(target)),Some(path),Some(actual)).await
     }
     pub(crate) async fn open_scoped_preview(self:&Arc<Self>,target:ScopedPreviewTarget,path:PathBuf,actual:Arc<dyn Send+Sync>)->Result<Value> {
-        self.open_purpose(Target::ScopedPreview(Box::new(target)),path,Some(actual)).await
+        self.open_purpose(Target::ScopedPreview(Box::new(target)),Some(path),Some(actual)).await
     }
-    async fn open_purpose(self:&Arc<Self>,target:Target,path:PathBuf,actual:Option<Arc<dyn Send+Sync>>)->Result<Value> {
+
+    pub(crate) async fn open_chat_thumbnail(self: &Arc<Self>, thread: Thread, thumbnail: crate::projection::ChatThumbnail, caller: CancellationToken) -> Result<Value> {
+        if !is_valid_id(&thread.account_id) || !is_valid_id(&thread.chat_id) || thread.topic_id.is_some() || !thumbnail.valid() {
+            return Err(Failure::Invalid);
+        }
+        if !cfg!(target_os = "linux") || caller.is_cancelled() { return Ok(Value::Null); }
+        let privacy = lock(&self.state).thumbnail_privacy.child_token();
+        let owner = match self.core.accounts().storage_observation_for(&thread.account_id).await {
+            Ok(owner) => owner,
+            Err(error) => return match Failure::from(error) {
+                Failure::Missing | Failure::Conflict => Ok(Value::Null),
+                error => Err(error),
+            },
+        };
+        let target = Target::ChatThumbnail(Box::new(ChatThumbnailTarget { owner, thread, thumbnail, privacy, caller }));
+        match self.open_purpose(target, None, None).await {
+            Err(Failure::Missing | Failure::Conflict | Failure::Unsupported) => Ok(Value::Null),
+            result => result,
+        }
+    }
+
+    async fn open_purpose(self:&Arc<Self>,target:Target,path:Option<PathBuf>,actual:Option<Arc<dyn Send+Sync>>)->Result<Value> {
         #[cfg(not(target_os="linux"))] {let _=(target,path,actual);return Err(Failure::Unsupported);}
         #[cfg(target_os="linux")]
         {
             target.control()?;target.admission()?;
             let (send,receive)=oneshot::channel();
             {
-                let mut state=lock(&self.state);let life=self.life(&state)?;
-                let capacity=self.capacity.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;let service=self.clone();
+                let is_thumbnail = target.is_chat_thumbnail();
+                let mut state=lock(&self.state);let life=self.life(&state,is_thumbnail)?;
+                let slots=if is_thumbnail {&self.thumbnail_capacity}else{&self.capacity};
+                let capacity=slots.clone().try_acquire_owned().map_err(|_|Failure::Conflict)?;let service=self.clone();
                 state.tasks.retain(|task|!task.is_finished());
                 state.tasks.push(tokio::spawn(async move {
                     let result=AssertUnwindSafe(service.open_purpose_work(target,path,capacity,life,actual)).catch_unwind().await.unwrap_or(Err(Failure::Internal));
@@ -476,7 +525,7 @@ impl Service {
         }
     }
     #[cfg(target_os="linux")]
-    async fn open_purpose_work(self:&Arc<Self>,target:Target,path:PathBuf,capacity:OwnedSemaphorePermit,life:Arc<Life>,external:Option<Arc<dyn Send+Sync>>)->Result<Value> {
+    async fn open_purpose_work(self:&Arc<Self>,target:Target,path:Option<PathBuf>,capacity:OwnedSemaphorePermit,life:Arc<Life>,external:Option<Arc<dyn Send+Sync>>)->Result<Value> {
         self.control()?;target.control()?;target.admission()?;
         let binding=Arc::new(self.core.accounts().storage_binding_for_observation(target.purpose_owner()?).await?);
         self.control()?;target.control()?;target.admission()?;
@@ -484,34 +533,62 @@ impl Service {
         let session=tokio::task::spawn_blocking(move||->Result<Arc<Session>> {
             let (_actual,_external)=(actual,external_worker);service.control()?;target.control()?;target.admission()?;
             service.core.stage_mutations().check_binding(&binding).map_err(|_|Failure::Conflict)?;
-            service.check_target(&binding,&target)?;
-            let root=service.core.host().config().cache_dir(&binding.owner().account_id);
-            let source=CacheRead::open(&service.core,service.directory.clone(),&root,&path).map_err(cache_error)?;
-            let length=source.file.metadata().byte_len;
-            let clip=matches!(target,Target::StickerClip(_));
-            let gif_clip=matches!(&target,Target::SavedGif(t) if matches!(t.mode,crate::pinned::SavedGifMode::Clip));
-            let video_preview=matches!(&target,Target::ScopedPreview(t) if t.video);
-            let limit=if gif_clip||video_preview {16*1024*1024}else if clip {8*1024*1024}else{2*1024*1024};
-            if length==0||length>limit {return Err(Failure::Unsupported);}
-            let bytes=source.file.read_range(0,length as u32,|| {
-                #[cfg(test)] service.at(if clip {"clip_chunk"}else{"thumbnail_chunk"});
-                service.control().is_ok()&&!binding.is_revoked()&&target.control().is_ok()&&target.admission().is_ok()
-                    &&(!target.uses_scoped_snapshot()||service.check_target(&binding,&target).is_ok())
-            }).map_err(cache_error)?;
-            let format=if matches!(target,Target::ReactionEffect(_)) {reaction_effect::recognize(&bytes)?}else if gif_clip||video_preview {format::saved_gif_mp4(&bytes)?}else if clip {sticker_webm::recognize(&bytes)?}
-                else if let Target::Emoji(emoji)=&target {
-                    if bytes.starts_with(b"\x1a\x45\xdf\xa3") {sticker_webm::recognize_emoji(&bytes)?}
-                    else if let Ok(format)=emoji_animation::recognize(&bytes) {format}
-                    else if !emoji.animated_only {static_image::recognize(&bytes)?}
-                    else {return Err(Failure::Unsupported);}
-                }else{static_image::recognize(&bytes)?};
+            let paths = match &target {
+                Target::ChatThumbnail(target) => service.snapshot(&binding, |db| {
+                    crate::projection::chat_thumbnail_paths(db.conn(), &target.thread, &target.thumbnail)
+                })?,
+                _ => vec![path.ok_or(Failure::Internal)?],
+            };
+            let mut paths = paths.into_iter();
+            let first = paths.next().ok_or(Failure::Missing)?;
+            let mut opened = service.open_purpose_source(&binding, &target, &first);
+            if opened.is_err() && let Some(fallback) = paths.next() {
+                opened = service.open_purpose_source(&binding, &target, &fallback);
+            }
+            let (source,length,format) = opened?;
             let now=Instant::now();let session=Arc::new(Session {source,binding,_capacity:capacity,target,format,length,cancel:CancellationToken::new(),born:now,last:Mutex::new(now),wake:Arc::new(Notify::new()),_directory:service.directory.clone()});
+            #[cfg(test)] if session.target.is_chat_thumbnail() { service.at("chat_thumbnail_opened"); }
             service.check_target(&session.binding,&session.target)?;
             session.source.file.check_unchanged().map_err(cache_error)?;session.io_control(&service)?;
-            #[cfg(test)] service.at(if clip {"clip_opened"}else{"thumbnail_opened"});
+            #[cfg(test)] service.at(if matches!(session.target,Target::StickerClip(_)) {"clip_opened"}else{"thumbnail_opened"});
             Ok(session)
         }).await.map_err(|_|Failure::Internal)??;
-        self.control()?;session.control(self)?;session.target.admission()?;self.install(session)
+        self.control()?;session.control(self)?;session.target.admission()?;
+        if session.target.is_chat_thumbnail() {
+            let service = self.clone();
+            return self.core.ingest().with_ingest(move |ingest| {
+                let db = ingest.db();
+                let _snapshot = db.conn().unchecked_transaction().map_err(ch_db::Error::from)?;
+                service.check_thumbnail_publication(db, &session)?;
+                service.install(session)
+            }).await?;
+        }
+        self.install(session)
+    }
+    #[cfg(target_os="linux")]
+    fn open_purpose_source(&self,binding:&AccountStorageBinding,target:&Target,path:&std::path::Path)->Result<(CacheRead,u64,format::Format)> {
+        self.check_target(binding,target)?;
+        let root=self.core.host().config().cache_dir(&binding.owner().account_id);
+        let source=CacheRead::open(&self.core,self.directory.clone(),&root,path).map_err(cache_error)?;
+        let length=source.file.metadata().byte_len;
+        let clip=matches!(target,Target::StickerClip(_));
+        let gif_clip=matches!(target,Target::SavedGif(t) if matches!(t.mode,crate::pinned::SavedGifMode::Clip));
+        let video_preview=matches!(target,Target::ScopedPreview(t) if t.video);
+        let limit=if gif_clip||video_preview {16*1024*1024}else if clip {8*1024*1024}else{2*1024*1024};
+        if length==0||length>limit {return Err(Failure::Unsupported);}
+        let bytes=source.file.read_range(0,length as u32,|| {
+            #[cfg(test)] self.at(if clip {"clip_chunk"}else{"thumbnail_chunk"});
+            self.control().is_ok()&&!binding.is_revoked()&&target.control().is_ok()&&target.admission().is_ok()
+                &&(!target.uses_scoped_snapshot()||self.check_target(binding,target).is_ok())
+        }).map_err(cache_error)?;
+        let format=if matches!(target,Target::ReactionEffect(_)) {reaction_effect::recognize(&bytes)?}else if gif_clip||video_preview {format::saved_gif_mp4(&bytes)?}else if clip {sticker_webm::recognize(&bytes)?}
+            else if let Target::Emoji(emoji)=target {
+                if bytes.starts_with(b"\x1a\x45\xdf\xa3") {sticker_webm::recognize_emoji(&bytes)?}
+                else if let Ok(format)=emoji_animation::recognize(&bytes) {format}
+                else if !emoji.animated_only {static_image::recognize(&bytes)?}
+                else {return Err(Failure::Unsupported);}
+            }else{static_image::recognize(&bytes)?};
+        Ok((source,length,format))
     }
     fn check_target(&self,binding:&AccountStorageBinding,target:&Target)->Result<()> {
         if target.uses_scoped_snapshot() {
@@ -528,6 +605,12 @@ impl Service {
         self.control()?;let db=lock(&self.db);let tx=db.conn().unchecked_transaction().map_err(ch_db::Error::from)?;
         owner_check(&db,binding)?;let value=read(&db)?;owner_check(&db,binding)?;self.control()?;
         tx.commit().map_err(ch_db::Error::from)?;Ok(value)
+    }
+    fn check_thumbnail_publication(&self, db: &Db, session: &Session) -> Result<()> {
+        session.io_control(self)?;
+        session.target.check(db, &session.binding)?;
+        session.source.file.check_unchanged().map_err(cache_error)?;
+        session.io_control(self)
     }
     fn install(self:&Arc<Self>,session:Arc<Session>)->Result<Value> {
         let id=random_token()?;let answer=session.descriptor(&id);let mut state=lock(&self.state);
@@ -557,12 +640,39 @@ impl Service {
         if !valid_token(&request.session_id) {return CachedMediaResponse::error(404,request.head);}
         let head=request.head;let (send,receive)=oneshot::channel();
         {
-            let mut state=lock(&self.state);let life=match self.life(&state) {Ok(life)=>life,Err(error)=>return CachedMediaResponse::error(status(error),head)};
+            let mut state=lock(&self.state);
+            if let Err(error)=self.control() {return CachedMediaResponse::error(status(error),head);}
+            if state.closed {return CachedMediaResponse::error(status(Failure::Unavailable),head);}
             let Some(session)=state.entries.get(&request.session_id).cloned() else {return CachedMediaResponse::error(404,head);};
+            let life=match self.life(&state,session.target.is_chat_thumbnail()) {Ok(life)=>life,Err(error)=>return CachedMediaResponse::error(status(error),head)};
             let service=self.clone();state.tasks.retain(|task|!task.is_finished());
             state.tasks.push(tokio::spawn(async move {
-                let result=AssertUnwindSafe(service.response_work(session.clone(),request,life)).catch_unwind().await.unwrap_or(Err(Failure::Internal));
-                let answer=match result {Ok(answer)=>answer,Err(error)=>{session.cancel.cancel();CachedMediaResponse::error(status(error),head)}};let _=send.send(answer);
+                let result=AssertUnwindSafe(service.response_work(session.clone(),request,life.clone())).catch_unwind().await.unwrap_or(Err(Failure::Internal));
+                let answer=match result {Ok(answer)=>answer,Err(error)=>{session.cancel.cancel();CachedMediaResponse::error(status(error),head)}};
+                if session.target.is_chat_thumbnail() && matches!(answer.status, 200 | 206) {
+                    // Publish browser bytes inside the original serialized
+                    // writer snapshot, after the actual blocking range worker.
+                    let publisher = service.clone();
+                    let _ = service.core.ingest().with_ingest(move |ingest| {
+                        let _life = life;
+                        let db = ingest.db();
+                        let snapshot = db.conn().unchecked_transaction();
+                        let valid = match &snapshot {
+                            Ok(_) => publisher.check_thumbnail_publication(db, &session),
+                            Err(_) => Err(Failure::Internal),
+                        };
+                        let answer = match valid {
+                            Ok(()) => answer,
+                            Err(error) => {
+                                session.cancel.cancel();
+                                CachedMediaResponse::error(status(error), head)
+                            }
+                        };
+                        let _ = send.send(answer);
+                    }).await;
+                } else {
+                    let _=send.send(answer);
+                }
             }));
         }
         receive.await.unwrap_or_else(|_|CachedMediaResponse::error(503,head))

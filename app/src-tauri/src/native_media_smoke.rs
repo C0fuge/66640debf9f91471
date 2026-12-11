@@ -31,6 +31,7 @@ mod linux {
     #[tauri::command]
     async fn core_request(request:Value,app:tauri::State<'_,Arc<App>>)->Result<Value,()> {Ok(app.request(request).await)}
     static THUMB_PROBES:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+    static CHAT_THUMB_PROBES:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
     static PHOTO_PROBES:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
     static CLIP_PROBES:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
     static RANGE_PROBES:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
@@ -40,15 +41,23 @@ mod linux {
     async fn smoke_media_probe(window:tauri::WebviewWindow,app:tauri::State<'_,Arc<App>>,
         session_id:String,asset_index:usize,closed:bool)->Result<(),()> {
         if !transport::trusted_window(&window) {return Err(());}
-        let expected=if asset_index==4 {CLIP_BYTES}else{INPUTS.get(if matches!(asset_index,3|5) {0}else{asset_index}).ok_or(())?.bytes};
+        let expected=if asset_index==4 {CLIP_BYTES}else{INPUTS.get(if matches!(asset_index,3|5|6) {0}else{asset_index}).ok_or(())?.bytes};
         let response=app.cached_media_response(ch_app::CachedMediaRequest {session_id,
             range:if closed {None}else{Some("bytes=0-63".into())},head:false}).await;
         if !transport::trusted_window(&window) {return Err(());}
         if closed {return if response.status==404 {Ok(())}else{Err(())};}
-        let mime=match asset_index {0|3|5=>"image/png",1=>"audio/wav",2|4=>"video/webm",_=>return Err(())};
+        let mime=match asset_index {0|3|5|6=>"image/png",1=>"audio/wav",2|4=>"video/webm",_=>return Err(())};
         if response.status!=206 || response.content_type!=mime || response.content_length!=64
             || response.content_range!=Some(format!("bytes 0-63/{}",expected.len())) || response.body.as_slice()!=expected.get(..64).ok_or(())? {return Err(());}
-        if asset_index==5 {PHOTO_PROBES.fetch_add(1,std::sync::atomic::Ordering::Relaxed);}else if asset_index==4 {CLIP_PROBES.fetch_add(1,std::sync::atomic::Ordering::Relaxed);}else if asset_index==3 {THUMB_PROBES.fetch_add(1,std::sync::atomic::Ordering::Relaxed);}else{RANGE_PROBES.fetch_add(1,std::sync::atomic::Ordering::Relaxed);}Ok(())
+        let counter = match asset_index {
+            3 => &THUMB_PROBES,
+            4 => &CLIP_PROBES,
+            5 => &PHOTO_PROBES,
+            6 => &CHAT_THUMB_PROBES,
+            _ => &RANGE_PROBES,
+        };
+        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
     }
     fn tag<'a>(value:&'a Value,key:&str,allowed:&[&str])->&'a str {
         value[key].as_str().filter(|value|allowed.contains(value)).unwrap_or("invalid")
@@ -60,6 +69,7 @@ mod linux {
             "untrusted_binary","bad_binary_expectations","range_probe","binary","binary_length","blob_create","blob_dispose","revoked_blob",
             "controls","playing","seek","seek_position","replay","close","closed_decode","closed_native","complete",
             "thumbnail_list","thumbnail_open","thumbnail_decode","thumbnail_close","thumbnail_closed",
+            "chat_thumbnail_list","chat_thumbnail_open","chat_thumbnail_decode","chat_thumbnail_close","chat_thumbnail_closed",
             "profile_read","profile_open","profile_decode","profile_close","profile_closed",
             "clip_list","clip_open","clip_binary","clip_metadata","clip_pixels","clip_play","clip_seek",
             "clip_loop_seek","clip_loop_play","clip_loop_wrap","clip_close","clip_closed",
@@ -98,8 +108,10 @@ mod linux {
     async fn smoke_result(passed:bool,diagnostic:Value,handle:tauri::AppHandle) {
         let (full,_)=transport::probe::counts();
         let binary=transport::probe::binary_count();let probes=RANGE_PROBES.load(std::sync::atomic::Ordering::Relaxed);
-        let thumbnails=THUMB_PROBES.load(std::sync::atomic::Ordering::Relaxed);let clips=CLIP_PROBES.load(std::sync::atomic::Ordering::Relaxed);let photos=PHOTO_PROBES.load(std::sync::atomic::Ordering::Relaxed);let counters=full>0 && binary==3 && probes==2 && thumbnails==1 && clips==1 && photos==1;
-        eprintln!("native-media-smoke: thumbnail_probes={thumbnails} clip_probes={clips} profile_photo_probes={photos}");
+        let thumbnails=THUMB_PROBES.load(std::sync::atomic::Ordering::Relaxed);let clips=CLIP_PROBES.load(std::sync::atomic::Ordering::Relaxed);let photos=PHOTO_PROBES.load(std::sync::atomic::Ordering::Relaxed);
+        let chat_thumbnails=CHAT_THUMB_PROBES.load(std::sync::atomic::Ordering::Relaxed);
+        let counters=full>0 && binary==3 && probes==2 && thumbnails==1 && clips==1 && photos==1 && chat_thumbnails==1;
+        eprintln!("native-media-smoke: thumbnail_probes={thumbnails} clip_probes={clips} profile_photo_probes={photos} chat_thumbnail_probes={chat_thumbnails}");
         report(&diagnostic,&handle,passed && !counters);
         if passed && counters {println!("native-media-smoke: actual image route200; raw binary audio/video Blob metadata/play/seek/dispose/Close; fixed actual range206 probes and genuine static-thumbnail purpose/decode/Close; original-owned VP9 alpha pixels/play/seek/loop/Close passed");println!("native-profile-photo-smoke: PASS genuine ProfilePhoto purpose descriptor/route/Close/old-token refusal");handle.exit(0);}
         else {eprintln!("native-media-smoke: failed actual WebKit media assertions or native range observation");handle.exit(1);}

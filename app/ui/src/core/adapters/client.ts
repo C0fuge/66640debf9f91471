@@ -3,6 +3,7 @@ import { chatNotificationMethods, validChatNotificationParams, validChatNotifica
 import { fileImportMethods, validFileImportParams, validFileImportReply, validRecordingEnqueue, validRecordingOutcome, type FileImportMethod } from "../fileImport";
 import { validChatActivityChange } from "../chatActivity";
 import { validChatPreviewFields } from "../chatPreview";
+import { validChatThumbnailDescriptor, validChatThumbnailParams } from "../chatThumbnails";
 import { servicePinTarget, validServiceAction } from "../serviceActions";
 import { validChannelCommentRequest, validChannelCommentReceipt } from "../channelComments";
 import { validConversationRead, validReadScopeToken } from "../conversationRead";
@@ -527,6 +528,32 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         }
         return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
       }
+      if (name === "openChatThumbnail") {
+        if (!validChatThumbnailParams(params)) throw failure("invalid_request");
+        const input = structuredClone(params);
+        const admittedTransport = transportProjectionEpoch;
+        const chat = projectionKey(input.thread);
+        const admittedChat = projectionEpoch.get(chat) ?? 0;
+        let reply: unknown;
+        try {
+          reply = await send({ method: name, params: input });
+          if (typeof reply === "string") {
+            if (new TextEncoder().encode(reply).length > 16384) throw Error();
+            reply = parseUniqueJson(reply);
+          }
+        } catch { throw failure("unavailable"); }
+        const value = unpack(reply, false);
+        const valid = closed(reply, ["ok", "value"]) && (value === null || validChatThumbnailDescriptor(value));
+        const latest = admittedTransport === transportProjectionEpoch && admittedChat === (projectionEpoch.get(chat) ?? 0);
+        if (!valid || !latest) {
+          if (isObject(value) && cachedMediaToken(value.sessionId)) {
+            try { await send({ method: "closeCachedMedia", params: { sessionId: value.sessionId } }); }
+            catch { /* The original native session expires independently. */ }
+          }
+          throw failure(valid ? "conflict" : "unavailable");
+        }
+        return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
+      }
       if (name === "listSavedGifs" || name === "openSavedGif") {
         const mode = name === "openSavedGif" && validSavedGifSelection(params) ? params.mode : null;
         if (name === "openSavedGif" ? !mode : !validSavedGifsParams(params)) throw failure("invalid_request");
@@ -872,6 +899,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     markUnreadAttentionRead: method("markUnreadAttentionRead"),
     openCachedMedia: method("openCachedMedia"),
     openChatAvatar: method("openChatAvatar"),
+    openChatThumbnail: method("openChatThumbnail"),
     closeCachedMedia: method("closeCachedMedia"),
     listChatTopics: method("listChatTopics"),
     getChatTopic: method("getChatTopic"),

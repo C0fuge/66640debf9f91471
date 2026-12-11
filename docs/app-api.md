@@ -29,6 +29,19 @@ DTO member names use camelCase. Required nullable members are present with JSON 
 
 `listChats` exposes required nullable `pinned` and `markedUnread` values. Null means the core has no stored observation. The unread count remains independent of the manual mark.
 
+Chat-list rows may include `lastMessageThumbnail` with `messageId`, `rowKey`,
+`revision` and `kind`. The field describes an exact latest cached photo, video,
+GIF, video note or sticker without a spoiler. The same projection is available
+in the inbox, archive, category results and folder results.
+
+`openChatThumbnail({thread,thumbnail})` takes the whole-chat thread and its
+original projected thumbnail. It returns an image descriptor for
+`cachedMediaSource`, or null for a thumbnail that is absent or has changed.
+Only account-owned cached static image files are eligible, including a cached
+full photo when its thumbnail is unavailable. The operation reads the cache
+without contacting the messenger. The renderer closes the descriptor after
+loading the image and hides thumbnails in streamer mode.
+
 - ADR0010 adds exactly two operations, bringing `CoreOperations` to 36. `refreshChatFlags({thread})` requests one exact whole chat from the current account run. It requires `chat.get`. A successful result contains `{thread, sessionId, contextToken, pinned, markedUnread, archived}` after ADR0011. The three flags are nullable observations from that response. Missing fields preserve stored values and return null. A null token means no field was observed.
 - `setChatFlag({thread, sessionId, contextToken, flag, value})` accepts `pinned`, `markedUnread` or `archived` and a boolean. The context authorizes only freshly observed fields on the same row and run. The setter requires `chat.flags` and the matching `chat.pin`, `chat.mark_unread` or `chat.archive` capability. An acknowledged result resolves to null. A committed plugin event or explicit targeted refresh supplies display evidence.
 - A review supersedes the previous proof for the same thread. Proofs expire after 60 seconds and authorize a single attempt. At most 64 proofs and four concurrent operations are admitted. Request a new review explicitly after reconnect, a new panel, or an ambiguous write. A lost acknowledgement can leave the platform outcome unknown. Never retry the write automatically.
