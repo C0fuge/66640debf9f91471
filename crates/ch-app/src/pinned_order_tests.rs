@@ -1253,7 +1253,7 @@ async fn consumer_c1_unknown_first_ingress_still_fences_original_authority_and_p
     let held = f.held_rejection_scopes().await;
     let rpc = f.rpc_count();
     let unknown = f.app.admit_transport_frame("");
-    assert!(!unknown.transport_origin.as_ref().unwrap().retained_lookup);
+    assert!(!unknown.transport_origin.as_ref().unwrap().authority_neutral);
     assert_eq!(unknown.transport_origin.as_ref().unwrap().scope, Some(None));
     assert!(
         !f.app
