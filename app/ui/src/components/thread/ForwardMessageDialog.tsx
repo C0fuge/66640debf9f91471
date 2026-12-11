@@ -28,8 +28,8 @@ function definiteRefusal(error: unknown) {
     && ["invalid_request", "not_found", "conflict", "unsupported", "unavailable"].includes(error.code);
 }
 
-export function ForwardMessageDialog({ client, source, available, batchForward = false, onBatchAttempt, close }: {
-  client: ForwardClient; source: ForwardSource; available: boolean; batchForward?: boolean;
+export function ForwardMessageDialog({ client, source, available, current, batchForward = false, onBatchAttempt, close }: {
+  client: ForwardClient; source: ForwardSource; available: boolean; current?: () => boolean; batchForward?: boolean;
   onBatchAttempt?: (begun: boolean) => void; close: () => void;
 }) {
   const { t, formatNumber } = useLocale();
@@ -58,14 +58,18 @@ export function ForwardMessageDialog({ client, source, available, batchForward =
     let active = true;
     setReview(null);
     setTargets([]);
-    if (!available) return;
+    if (!available || current?.() === false) return;
     setState("reading");
-    void client.reviewMessageForward({...source, query:request.query}).then(value => {
-      if (!active) return;
-      if (!validForwardReview(value, source)) { setState("readError"); return; }
-      setReview(structuredClone(value));
-      setState("ready");
-    }, () => { if (active) setState("readError"); });
+    // Disposed mounts (including StrictMode replay) own no recipient read.
+    queueMicrotask(() => {
+      if (!active || current?.() === false) return;
+      void client.reviewMessageForward({...source, query:request.query}).then(value => {
+        if (!active || current?.() === false) return;
+        if (!validForwardReview(value, source)) { setState("readError"); return; }
+        setReview(structuredClone(value));
+        setState("ready");
+      }, () => { if (active && current?.() !== false) setState("readError"); });
+    });
     return () => { active = false; };
   }, [client, source, request, available, batchSend]);
   useLayoutEffect(() => {
@@ -87,7 +91,7 @@ export function ForwardMessageDialog({ client, source, available, batchForward =
   }
   async function send(event: FormEvent) {
     event.preventDefault();
-    if (!canSend || !review?.context || pending.current) return;
+    if (!canSend || !review?.context || pending.current || current?.() === false) return;
     const context = review.context;
     pending.current = true;
     setState("sending");

@@ -13,7 +13,7 @@ import { useAccountReads } from "./useAccountReads";
 export interface MediaSelection { thread: ThreadKey; message: Message | null; attachmentId?: string }
 interface Props {
   selection: MediaSelection; client: CoreClient; plugin?: PluginSummary | null; account?: AccountSummary | null;
-  mediaAccess?: MediaAccess; changed: boolean; close: () => void;
+  mediaAccess?: MediaAccess; changed: boolean; saveOnly?: boolean; current?: () => boolean; close: () => void;
 }
 
 export function AttachmentActions({ thread, message, attachmentId, client, plugin, mediaAccess, disabled, select }: {
@@ -66,7 +66,7 @@ function JobRow({ job, client, disabled, showMember, cancel, check }: {
   </li>;
 }
 
-function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, changed, close, scopes, chooseScope }: Props & {
+function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, changed, saveOnly, current, close, scopes, chooseScope }: Props & {
   scopes: ThreadKey[]; chooseScope: (scope: ThreadKey) => void;
 }) {
   const { t, renderNotice } = useLocale();
@@ -123,7 +123,7 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
   const startsBlocked = blocked || !page || page.remainingRequestKeys === 0 || !!unresolved || !!activeTarget || changed;
 
   function start(kind: "download" | "save") {
-    if (!message || !page || startsBlocked) return;
+    if (!message || !page || startsBlocked || current?.() === false) return;
     reads.run(async active => {
       try {
         const job = await startMediaIntent(client, thread, message.messageId, kind, page, undefined, attachmentId);
@@ -170,7 +170,7 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
 
   return <dialog ref={dialog} className="message-action-dialog media-jobs-panel" aria-labelledby={heading}
     onCancel={event => { event.preventDefault(); close(); }}>
-    <h2 id={heading}>{message ? t("Attachment actions") : t("Attachment jobs")}</h2>
+    <h2 id={heading}>{saveOnly ? t("Save a copy") : message ? t("Attachment actions") : t("Attachment jobs")}</h2>
     {albumNumber > 0 && !changed && <p>{t("Attachment {number}", { number: albumNumber })}</p>}
     {!message && scopes.length > 1 && <label>{t("Job scope")} <select value={threadId(thread)} disabled={reads.busy}
       onChange={event => { const scope = scopes.find(scope => threadId(scope) === event.target.value); if (scope) chooseScope(scope); }}>
@@ -179,7 +179,7 @@ function MediaJobsDialog({ selection, client, plugin, account, mediaAccess, chan
     {message?.text && !changed && <p className="media-job-caption" dir="auto"><MessagePreview>{message.text}</MessagePreview></p>}
     {changed && <p role="status">{t("The attachment changed. Close and reopen its actions before starting an operation.")}</p>}
     {message && <div className="media-job-starts">
-      <button type="button" disabled={startsBlocked || !permissions.download} onClick={() => start("download")}>{t("Download attachment")}</button>
+      {!saveOnly && <button type="button" disabled={startsBlocked || !permissions.download} onClick={() => start("download")}>{t("Download attachment")}</button>}
       {mediaAccess?.saveCopy === true && <>
         <p>{t("Save a new copy — existing files will not be replaced. Saving never downloads implicitly; a completed download may later be evicted from the cache.")}</p>
         <button type="button" disabled={startsBlocked || !permissions.save} onClick={() => start("save")}>{t("Save a new copy")}</button>

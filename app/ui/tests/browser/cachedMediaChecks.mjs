@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { checkCachedAudioPlaylist } from "./cachedAudioPlaylistChecks.mjs";
+import { checkCachedGalleryActions } from "./cachedGalleryActionsChecks.mjs";
 import { checkCachedImageControls } from "./cachedImageControlsChecks.mjs";
+import { checkCachedFullscreen, checkStaleFullscreenSettlement, ownsCachedFullscreen } from "./cachedFullscreenChecks.mjs";
 
 // Explicitly synthetic Blob transport. App FD containment/native scheme/CSP and
 // native WebKit seeking have a separate actual native verification gate.
@@ -69,6 +71,13 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
         await page.keyboard.press('Space');await page.waitForFunction(()=>document.querySelector('.cached-media-viewer video')?.dataset.fixturePlayed==="true");
         await video.evaluate(element=>element.pause());
       }
+      if(kind==="audio") assert.equal(await dialog().getByRole("button",{name:"Full screen",exact:true}).count(),0);
+      else {
+        const beforeFullscreen=await resources();
+        await checkCachedFullscreen({page,dialog:dialog(),kind,screenshotDir});
+        assert.deepEqual(await resources(),beforeFullscreen,"fullscreen does not request, recreate or release the original source");
+        assert.equal((await calls()).length,beforeOpen+1);assert.equal((await closes()).length,beforeClose);
+      }
       assert.deepEqual(await snapshot(),original);if(screenshotDir)await page.screenshot({path:join(screenshotDir,`cached-${kind}-synthetic-desktop.png`),fullPage:true});
       if(kind==="audio"){
         const before=await resources();await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"ru"}));await page.setViewportSize({width:375,height:667});
@@ -76,7 +85,16 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
         assert.equal((await resources()).created,before.created);if(screenshotDir)await page.screenshot({path:join(screenshotDir,"cached-audio-owned-blob-russian-375.png"),fullPage:true});
         await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"en"}));await page.setViewportSize({width:1280,height:900});
       }
-      const count=(await closes()).length;await close();await page.waitForFunction(count=>window.actionFixture.viewerCloses().length===count+1,count);assert.equal(await page.evaluate(()=>window.actionFixture.viewerLive()),0);
+      const count=(await closes()).length;
+      if(kind==="video") {
+        await dialog().getByRole("button",{name:"Full screen",exact:true}).click();
+        await ownsCachedFullscreen(page);
+        await dialog().getByRole("button",{name:"Close viewer",exact:true}).focus();
+        await page.keyboard.press("Space");
+        await dialog().waitFor({state:"hidden"});
+      } else await close();
+      await page.waitForFunction(count=>window.actionFixture.viewerCloses().length===count+1,count);assert.equal(await page.evaluate(()=>window.actionFixture.viewerLive()),0);
+      await ownsCachedFullscreen(page,false);
       const after=await resources();assert.equal(after.disposed,after.created);assert.equal(after.unsafeRevocations,0,"player src is detached before every owned URL revocation");
     }
     const galleryBaseline=(await calls()).length,historyBaseline=await page.evaluate(()=>window.actionFixture.topicHistoryCalls().length);
@@ -91,6 +109,7 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
     assert.deepEqual(nested,{thread:scope,selection:{messageId:"viewer-album",rowKey:"20003",ownerContext:{accountId:"Alpha",
       sessionId:"a".repeat(32),contextToken:nested.selection.ownerContext.contextToken}},attachmentId:"video:4"});
     const closeBaseline=(await closes()).length;
+    await galleryButton("Full screen").click();await ownsCachedFullscreen(page);
     await page.evaluate(()=>window.actionFixture.holdViewerClose());
     await galleryButton("Previous attachment").click();
     await firstVideo.waitFor({state:"detached"});
@@ -98,21 +117,24 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
     await page.keyboard.press("ArrowLeft");
     assert.equal((await calls()).length,galleryBaseline+1,"actual Close owns the lane while its result is held");
     assert.equal(await page.evaluate(()=>window.actionFixture.viewerLive()),1);
+    await ownsCachedFullscreen(page);
     await page.evaluate(()=>window.actionFixture.releaseViewerClose());
     await dialog().getByText("Nested cached photo.fixture",{exact:true}).waitFor();
     await dialog().locator('img').waitFor();
     assert.equal((await calls()).at(-1).params.attachmentId,"photo:4");
+    await ownsCachedFullscreen(page);
     await galleryButton("Zoom in").click();await galleryButton("Rotate left").click();
     assert.match(await dialog().locator('img').getAttribute('style'), /rotate\(-90deg\) scale\(1\.5\)/);
-    await galleryButton("Close viewer").focus();await page.keyboard.press("ArrowLeft");
+    await galleryButton("Close viewer").focus();await page.keyboard.press("PageUp");
     await dialog().getByText("Literal <cached> video.fixture",{exact:true}).waitFor();
     const video=dialog().locator('video');await video.focus();await page.keyboard.press("r");await page.keyboard.press("ArrowLeft");
     assert.equal((await calls()).length,galleryBaseline+3,"arrows on video remain available for native controls");
-    await galleryButton("Close viewer").focus();await page.keyboard.press("ArrowLeft");
+    await galleryButton("Close viewer").focus();await page.keyboard.press("ArrowUp");
     await dialog().getByText("Literal <cached> image.fixture",{exact:true}).waitFor();
     await dialog().locator('img').waitFor();
     assert.match(await dialog().locator('img').getAttribute('style'), /rotate\(0deg\) scale\(1\)/,"another exact attachment starts upright at fit");
     assert.equal(await galleryButton("Previous attachment").isDisabled(),true);
+    await galleryButton("Exit full screen").click();await ownsCachedFullscreen(page,false);
     await page.evaluate(()=>window.actionFixture.externalPreferences({locale:"ru"}));await page.setViewportSize({width:375,height:667});
     const narrowNext=galleryButton("Следующее вложение");await narrowNext.waitFor();
     assert.equal(await narrowNext.evaluate(element=>{
@@ -134,6 +156,7 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
       assert.equal(fingerprint[8],attachmentId);
     }
     assert.equal(await page.evaluate(()=>window.actionFixture.topicHistoryCalls().length),historyBaseline,"gallery navigation never expands loaded history");
+    await checkStaleFullscreenSettlement({page,dialog:dialog(),open,close});
     await open("album",2);await dialog().locator('video').waitFor();
     await galleryButton("Next attachment").click();
     await dialog().getByText("This attachment is not saved here. Download it explicitly first, then open it again.",{exact:true}).waitFor();
@@ -143,6 +166,7 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
 
     await open("image");await dialog().locator('img').waitFor();
     const beforeStale=(await calls()).length,resourcesBeforeStale=await resources(),closeBeforeStale=(await closes()).length;
+    await galleryButton("Full screen").click();await ownsCachedFullscreen(page);
     await page.evaluate(()=>window.actionFixture.holdViewerClose());await galleryButton("Next attachment").click();
     await page.waitForFunction(count=>window.actionFixture.viewerCloses().length===count+1,closeBeforeStale);
     await page.evaluate(scope=>{
@@ -152,6 +176,7 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
     },scope);
     await page.waitForFunction(()=>window.actionFixture.viewerHistoryHeld());
     await dialog().getByText("History changed during navigation. Wait for it to reload before choosing another attachment.",{exact:true}).waitFor();
+    await ownsCachedFullscreen(page,false);
     await page.evaluate(()=>window.actionFixture.releaseViewerClose());
     await dialog().getByText("Opening saved attachment…",{exact:true}).waitFor({state:"hidden"});
     assert.equal(await page.evaluate(()=>window.actionFixture.viewerHistoryHeld()),true,"Close completes before updated history is observed");
@@ -225,9 +250,11 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
     await page.evaluate(()=>window.actionFixture.viewerReplaceOwner("Alpha",true));await ready();
     await open("image");await dialog().locator('img').waitFor();await page.evaluate(()=>window.actionFixture.viewerTargetChanged("Alpha","viewer-image"));
     await dialog().getByText("This saved attachment changed. Close the viewer and open it again.",{exact:true}).waitFor();assert.equal(await dialog().locator('img').count(),0);await close();
-    await open("audio");await dialog().locator('audio').waitFor();
+    await open("video");await dialog().locator('video').waitFor();
+    await galleryButton("Full screen").click();await ownsCachedFullscreen(page);
     const resetOpens=(await calls()).length,resetCloses=(await closes()).length,resetResources=await resources();
     await page.evaluate(()=>window.actionFixture.viewerReset());await dialog().waitFor({state:"hidden"});
+    await ownsCachedFullscreen(page,false);
     assert.equal(await dialog().count(),0,"hard reset discards the old viewer selection with its history page");
     await page.waitForFunction(count=>window.actionFixture.viewerCloses().length===count+1,resetCloses);
     assert.equal(await page.evaluate(()=>window.actionFixture.viewerLive()),0,"discarding the viewer closes its native media session");
@@ -239,6 +266,7 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
     await page.evaluate(()=>window.actionFixture.releaseViewer());await page.waitForFunction(()=>window.actionFixture.viewerLive()===0);assert.equal(await dialog().count(),0);assert.equal((await calls()).length,oldAccount);
     await button("Alpha, Fixture, connected").click();await page.getByRole("button").filter({hasText:"Alpha chat"}).click();await chooseTopic("Alpha Remote <topic>");await ready();await files();
     const finalResources=await resources();assert.equal(finalResources.created,finalResources.disposed);assert.equal(finalResources.unsafeRevocations,0);assert.deepEqual(await snapshot(),original);
+    await checkCachedGalleryActions({page,scope,open,close,ready,screenshotDir});
     await checkCachedAudioPlaylist({page,scope,ready});
     assert.deepEqual(await snapshot(),original);
   }finally{

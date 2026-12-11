@@ -20,6 +20,8 @@ tags belong to the person linked to those chats.
 | Telegram albums | Group adjacent observed photo/video messages and preserve actions and cached navigation for each member. Send staged photo and MP4 files immediately as one ordered group with a single caption. Adopt the returned group atomically, and leave the stages reusable when local validation fails before dispatch. |
 | Cached gallery | Move between the observed photo/video attachments in the same contiguous topic interval. Require the exact attachment owner and close the previous file before opening another. Use the existing explicit download action when the bytes are missing. |
 | Saved photo controls | Fit, zoom, pan and rotate a decoded photo with pointer controls or the original shortcuts. Reset the transform when opening another attachment. |
+| Saved gallery full screen | Open the current saved photo or video in the browser's full-screen mode. Leave with Escape and keep the same viewer and file. Navigate cached attachments with arrow or page keys, and use M, J/L or Space on the current video. |
+| Saved gallery actions | Focus the open attachment's original message, save a copy of the exact selected attachment, or open the original message's forward or delete confirmation after the viewer's close is acknowledged. |
 | Cached audio playlist | Start a saved voice note or song explicitly. Advance to the next observed track of the same kind after playback ends, or use the track buttons. Keep playback inside the current unchanged topic and stop when the next attachment is unavailable. |
 | Chat-list activity | Show separately cached unread message, mention and reaction counts. Display the saved chat draft or the sender of the exact latest cached group message in the inbox, archive, category views and account folders. Hide draft text and sender labels in streamer mode. |
 | Inbound composing indicators | Show received composing actions in the correct account and chat for at most six seconds from receipt. The open thread shows only its exact topic. Telegram can cancel an individual person's indicator. MAX uses its original chat-level typing event. Labels are generic and the view sends no status updates. |
@@ -40,7 +42,7 @@ tags belong to the person linked to those chats.
 | Timeline | Mention and reaction jumps, optional automatic read receipts, direct channel comments and custom service-message rows. |
 | Chat list and navigation | Last-media thumbnails, per-sender activity labels and shared local folders. |
 | Composer and message actions | Clipboard and drag-and-drop file input, voice and round-video recording, scheduled sending, silent media and album replies, linked mentions for members without a public username, forwarding a selection of messages, and media caption edits. |
-| Media | Gallery full-screen and attachment actions, uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |
+| Media | Copy an image or show the exact saved file in its folder, uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |
 | Desktop and privacy | Per-chat notification exceptions and notification reply and mark-read actions. Review passcode, tray, activity history and cache controls against the old workflows. |
 | Appearance and installation | Per-chat wallpaper, configurable shortcuts and a standalone AppImage. |
 | Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |
@@ -49,6 +51,10 @@ Keep the old app and its sessions available during the transition. A passing
 synthetic run verifies the build and its exercised workflows.
 
 ## Verified Linux checkpoint
+
+Run `48671357443` passed the UI, Python, Rust and native WebKit checks for
+source `89be0d9e`, including localized settings search, batch forwarding and
+silent text sending.
 
 Run `48664089297` passed the UI, Python, Rust and native WebKit checks for
 source `827ef56f`, including the updated chat rows and incoming composing

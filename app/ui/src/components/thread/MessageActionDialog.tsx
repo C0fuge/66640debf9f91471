@@ -23,8 +23,8 @@ export function MessageActionButtons({ client, plugin, message, disabled, select
   </div>;
 }
 
-export function MessageActionDialog({ selection, busy, close, submit }: {
-  selection: ActionSelection; busy: boolean; close: () => void; submit: (action: MessageAction) => void;
+export function MessageActionDialog({ selection, busy, unavailable = false, close, submit }: {
+  selection: ActionSelection; busy: boolean; unavailable?: boolean; close: () => void; submit: (action: MessageAction) => void;
 }) {
   const { t, renderNotice } = useLocale();
   const ref = useRef<HTMLDialogElement>(null);
@@ -44,16 +44,17 @@ export function MessageActionDialog({ selection, busy, close, submit }: {
     onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
     <form onSubmit={event => {
       event.preventDefault();
-      if (busy) return;
+      if (busy || unavailable) return;
       if (kind === "edit") submit({ kind, messageId: message.messageId, text, entities: text === message.text ? message.entities : [] });
       else if (kind === "delete" && scope) submit({ kind, messageIds: [message.messageId], revoke: scope === "everyone" });
       else if (kind === "pin") submit({ kind, messageId: message.messageId, silent });
       else if (kind === "unpin") submit({ kind, messageId: message.messageId });
     }}>
       <h2 id={heading}>{renderNotice(title)}</h2>
+      {unavailable && <p role="status">{t("This saved attachment changed. Open it again before taking another action.")}</p>}
       {kind === "edit" && <><label>{t("Message text")}<textarea autoFocus value={text} disabled={busy} onChange={event => setText(event.target.value)} /></label>
         {message.entities.length > 0 && text !== message.text && <p>{t("Replacing the text clears its formatting.")}</p>}</>}
-      {kind === "delete" && <fieldset disabled={busy}><legend>{t("Choose who this deletion affects")}</legend>
+      {kind === "delete" && <fieldset disabled={busy || unavailable}><legend>{t("Choose who this deletion affects")}</legend>
         {selection.deleteForMe && <label><input type="radio" name="delete-scope" value="me" checked={scope === "me"} onChange={() => setScope("me")} />{t("Only me")}</label>}
         <label><input type="radio" name="delete-scope" value="everyone" checked={scope === "everyone"} onChange={() => setScope("everyone")} />{t("Everyone")}</label>
         <p>{t("This permanently deletes the selected message from your local history.")}</p>
@@ -61,7 +62,7 @@ export function MessageActionDialog({ selection, busy, close, submit }: {
       {kind === "pin" && <label><input type="checkbox" checked={silent} disabled={busy} onChange={event => setSilent(event.target.checked)} />{t("Pin silently")}</label>}
       {kind === "unpin" && <p>{t("Unpin this message?")}</p>}
       <div className="message-action-buttons"><button type="button" disabled={busy} onClick={close}>{t("Cancel")}</button>
-        <button type="submit" disabled={busy || kind === "delete" && !scope || kind === "edit" && !text.trim()}>{busy ? t("Applying…") : renderNotice(title)}</button></div>
+        <button type="submit" disabled={busy || unavailable || kind === "delete" && !scope || kind === "edit" && !text.trim()}>{busy ? t("Applying…") : renderNotice(title)}</button></div>
     </form>
   </dialog>;
 }

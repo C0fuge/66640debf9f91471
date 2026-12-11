@@ -62,6 +62,12 @@ export function cachedMediaObserved(target: CachedMediaTarget, page: HistoryPage
   return observed?.fingerprint === target.fingerprint;
 }
 
+export function cachedMediaMessage(target: CachedMediaTarget, page: HistoryPage | null) {
+  if (!page || !cachedMediaObserved(target, page, true)) return null;
+  const row = page.items[galleryRow(target, page)];
+  return row?.kind === "message" ? row.message : null;
+}
+
 // Scope the gallery's authority to a History request started after the last
 // relevant change. A response started before that change cannot clear the fence.
 export function cachedGalleryHistory(thread: ThreadKey) {
@@ -169,7 +175,7 @@ export function cachedMediaGallery(original: CachedMediaTarget, page: HistoryPag
   });
 }
 
-// Only a gallery replacement needs positive acknowledgement. Other consumers
+// Gallery replacements and handoffs need positive acknowledgement. Other consumers
 // keep their existing best-effort, one-shot disposal interface.
 type SessionClose = {
   (): Promise<void>;
@@ -179,7 +185,15 @@ type SessionClose = {
 const lanes=new WeakMap<CoreClient,{busy:boolean;listeners:Set<()=>void>}>();
 export function cachedMediaWork(client:CoreClient){
   let lane=lanes.get(client);if(!lane){lane={busy:false,listeners:new Set()};lanes.set(client,lane);}const value=lane;
+  const changed=()=>value.listeners.forEach(listener=>listener());
   return {busy:()=>value.busy,subscribe(listener:()=>void){value.listeners.add(listener);return()=>{value.listeners.delete(listener);};},
+    async closeForHandoff(close: SessionClose, retire: () => void) {
+      if (value.busy) return false;
+      value.busy = true;
+      changed();
+      try { retire(); return await close(true); }
+      finally { value.busy = false; changed(); }
+    },
     async open(target:CachedMediaOpenTarget|CachedMediaPurpose,current:()=>boolean,onDescriptor:(close:SessionClose)=>void,onEmpty?:()=>void,beforeOpen?:()=>Promise<boolean>){
       if(value.busy)throw {code:"conflict"};value.busy=true;value.listeners.forEach(listener=>listener());
       let opened:unknown,resource:unknown,nativeId:string|null=null,closing:Promise<boolean>|null=null;
@@ -278,6 +292,15 @@ export function cachedMediaView(client:CoreClient,initialTarget:CachedMediaTarge
     snapshot:()=>({target,descriptor,source:resource?.url??null,notice,busy:opening||work.busy(),navigationBlocked}),
     subscribe(listener:()=>void){listeners.add(listener);const stop=work.subscribe(listener);return()=>{listeners.delete(listener);stop();};},
     invalidate:clear,
+    closeForHandoff(clearPlayer: () => void) {
+      if (opening || !descriptor || !resource || !closeSession) return Promise.resolve(false);
+      return work.closeForHandoff(closeSession, () => {
+        ++epoch;
+        clearPlayer();
+        detach();
+        changed();
+      });
+    },
     decodeFailed(){clear("This saved file cannot be displayed or played by this app.");},
     open:(current:()=>boolean)=>load(target,current),
     move:(next:CachedMediaTarget,current:()=>boolean,clearPlayer:()=>void)=>load(next,current,clearPlayer),

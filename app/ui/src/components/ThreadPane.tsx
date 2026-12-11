@@ -22,7 +22,7 @@ import { watchLocalHistory } from "./thread/historySignal";
 import { failureCode, failureText, threadId } from "./thread/shared";
 import { useAccountReads } from "./thread/useAccountReads";
 import { conversationReadSupport, latestConversationRead } from "../core/conversationRead";
-import { actionSession, outcomeUnknown, type MessageAction } from "./thread/actions";
+import { actionSession, messageActions, outcomeUnknown, type MessageAction } from "./thread/actions";
 import { MessageActionButtons, MessageActionDialog, type ActionSelection } from "./thread/MessageActionDialog";
 import { AlbumAttachments, AttachmentSummary, attachmentRevealKey } from "./thread/AttachmentSummary";
 import { MessagePreview } from "../preferences/MessagePreview";
@@ -38,8 +38,9 @@ import { mediaKinds } from "./thread/sharedMedia";
 import { ScheduledMessagesPanel } from "./thread/ScheduledMessagesPanel";
 import { PinnedPanel } from "./thread/PinnedPanel";
 import { CachedSearchPanel } from "./thread/CachedSearchPanel";
-import { CachedMediaViewer } from "./thread/CachedMediaViewer";
-import { cachedGalleryHistory,cachedMediaGallery,cachedMediaTarget,cachedMediaWork,type CachedMediaTarget } from "./thread/cachedMedia";
+import { CachedMediaViewer, type CachedViewerAction } from "./thread/CachedMediaViewer";
+import { cachedGalleryHistory,cachedMediaGallery,cachedMediaMessage,cachedMediaTarget,cachedMediaWork,type CachedMediaTarget } from "./thread/cachedMedia";
+import { mediaPermissions } from "./thread/mediaJobs";
 import { previewNavigation } from "./thread/previewNavigation";
 import { ProfileCard, profileAvailable } from "./profiles/ProfileCard";
 import { senderSelection } from "./profiles/profileRead";
@@ -250,9 +251,27 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     && account.state === "connected" && !account.reconnecting;
   const [poll, setPoll] = useState<PollSelection | null>(null);
   const [media, setMedia] = useState<MediaSelection | null>(null);
-  const [viewer,setViewer]=useState<{target:CachedMediaTarget;gallery:CachedMediaTarget[]}|null>(null);
+  const [viewer, setViewer] = useState<{ id: number; target: CachedMediaTarget; gallery: CachedMediaTarget[] } | null>(null);
+  const viewerId = useRef(0);
+  const activeViewer = useRef<typeof viewer>(null);
+  function openViewer(target: CachedMediaTarget) {
+    const next = { id: ++viewerId.current, target, gallery: cachedMediaGallery(target, page) };
+    activeViewer.current = next;
+    setViewer(next);
+  }
+  function closeViewer() {
+    activeViewer.current = null;
+    setViewer(null);
+  }
+  useLayoutEffect(() => () => { activeViewer.current = null; }, [client]);
   const viewerWork=useMemo(()=>cachedMediaWork(client),[client]);
   const galleryHistory=useMemo(()=>cachedGalleryHistory(thread),[client,thread.accountId,thread.chatId,thread.topicId]);
+  type GalleryOrigin = { target: CachedMediaTarget; revision: number; epoch: number };
+  const galleryActionEpoch = useRef(0);
+  const galleryOrigins = useRef(new WeakMap<object, GalleryOrigin>());
+  const galleryAccess = useRef(galleryActionDetails);
+  useLayoutEffect(() => { galleryAccess.current = galleryActionDetails; });
+
   const [,renderViewer]=useState(0);
   useEffect(()=>viewerWork.subscribe(()=>renderViewer(value=>value+1)),[viewerWork]);
   const [reaction, setReaction] = useState<ReactionSelection | null>(null);
@@ -389,6 +408,12 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   function observeHistory(change: CoreChange) {
     galleryHistory.observe(change);
     if (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
+      || change.kind === "accountActivityReset" && change.accountId === thread.accountId
+      || change.kind === "chatInvalidated" && change.accountId === thread.accountId && change.chatId === thread.chatId) {
+      ++galleryActionEpoch.current;
+      renderViewer(value => value + 1);
+    }
+    if (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
       || (change.kind === "topics" || change.kind === "historyClear")
         && change.accountId === thread.accountId && change.chatId === thread.chatId) {
       latestReadPage.current = null;
@@ -426,7 +451,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
         startedForwardBatch.current = receiptSource;
         setForwardSource(current => current === receiptSource ? current : null);
         setPage(null);setCachedFocus(false);setFocusedHistoryKey(null);setAction(null);setProfile(null);
-        setReplySource(null);setExtraSource(null);setPoll(null);setReaction(null);setMedia(null);setViewer(null);
+        setReplySource(null);setExtraSource(null);setPoll(null);setReaction(null);setMedia(null);closeViewer();
         setSearchOpen(false);setSharedMediaOpen(false);setPinned(false);setNotice("");reads.reload();
         setEditHistory(null); setUnreadMarker(null); unreadAtOpen.current = 0; setFloatingDate(null);
       }
@@ -482,6 +507,12 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   }
 
   function submitAction(mutation: MessageAction) {
+    const origin = action && galleryOrigins.current.get(action);
+    if (origin && action) {
+      const current = currentGalleryAction(origin, "delete");
+      if (!current || mutation.kind !== "delete" || mutation.messageIds.length !== 1
+        || mutation.messageIds[0] !== action.message.messageId || !mutation.revoke && !current.deletion.deleteForMe) return;
+    }
     reads.run(async active => {
       beginNavigation();
       setActionBusy(true);
@@ -686,6 +717,71 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     && account.phase === "running" && account.state === "connected" && !account.reconnecting;
   const canReadPins = typeof client.listPinnedMessages === "function" && plugin?.capabilities?.["pins.list"] === true
     && plugin.phase === "running" && account?.phase === "running" && account.state === "connected" && !account.reconnecting;
+  function galleryActionDetails(target: CachedMediaTarget) {
+    if (!page || !galleryHistory.current(page)
+      || !reads.subscribed || reads.busy || reads.error || reloadRequired || actionBusy) return null;
+    const message = cachedMediaMessage(target, page);
+    if (!message) return null;
+    const exact = { ...target.thread, topicId: message.topicId };
+    const source = replySelection(exact, message, target.selection.ownerContext);
+    const deletion = messageActions(client, plugin, message);
+    const accountCurrent = account?.accountId === exact.accountId && account.enabled;
+    const connected = accountCurrent && account.phase === "running" && account.state === "connected" && !account.reconnecting
+      && account.pluginId === plugin?.pluginId;
+    const allowed: CachedViewerAction[] = ["show"];
+    if (accountCurrent && typeof client.listMediaJobs === "function"
+      && mediaPermissions(client, plugin, account, mediaAccess, message, target.attachmentId).save) allowed.push("save");
+    if (connected && canForward && source) allowed.push("forward");
+    if (connected && deletion.delete) allowed.push("delete");
+    return { page, exact, message, source, deletion, allowed };
+  }
+
+  function currentGalleryAction(origin: GalleryOrigin, kind: CachedViewerAction, resolve = galleryAccess.current) {
+    if (galleryHistory.revision() !== origin.revision || galleryActionEpoch.current !== origin.epoch) return null;
+    const current = resolve(origin.target);
+    return current?.allowed.includes(kind) ? current : null;
+  }
+
+  function gallerySelectionCurrent(selection: object, kind: CachedViewerAction, resolve = galleryAccess.current) {
+    const origin = galleryOrigins.current.get(selection);
+    return !origin || !!currentGalleryAction(origin, kind, resolve);
+  }
+
+  function prepareGalleryAction(kind: CachedViewerAction, target: CachedMediaTarget) {
+    const origin: GalleryOrigin = { target, revision: galleryHistory.revision(), epoch: galleryActionEpoch.current };
+    const original = activeViewer.current;
+    if (!original || original !== viewer || !currentGalleryAction(origin, kind)) return null;
+    return () => {
+      if (activeViewer.current !== original) return false;
+      const current = currentGalleryAction(origin, kind);
+      if (!current) return false;
+      const { exact, message, source, deletion } = current;
+      if (kind === "show") {
+        beginNavigation();
+        focusRow.current = message.messageId;
+        scrollTarget.current = null;
+        const focused = galleryHistory.record({ ...current.page, target: message.messageId }, origin.revision);
+        if (latestReadPage.current === current.page) latestReadPage.current = focused;
+        setPage(focused);
+      } else if (kind === "save") {
+        const selection: MediaSelection = { thread: exact, message, attachmentId: target.attachmentId };
+        galleryOrigins.current.set(selection, origin);
+        setMedia(selection);
+      } else if (kind === "delete") {
+        const selection: ActionSelection = { kind: "delete", message, deleteForMe: deletion.deleteForMe };
+        galleryOrigins.current.set(selection, origin);
+        setAction(selection);
+      } else if (source) {
+        const { messageId, rowKey, ownerContext } = source;
+        const selection: ForwardSource = { thread: exact, selection: { messageId, rowKey, ownerContext } };
+        galleryOrigins.current.set(selection, origin);
+        setForwardSource(selection);
+      } else return false;
+      closeViewer();
+      return true;
+    };
+  }
+
   const currentMedia = media?.message && page?.items.find(item => item.kind === "message" && item.message.messageId === media.message?.messageId
     && item.message.topicId === media.thread.topicId);
   const mediaChanged = !!(media?.message && currentMedia?.kind === "message" &&
@@ -702,7 +798,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     return (
       <Bubble thread={thread} message={row.item.message} date={row.date} showSender={row.showSender} client={client} plugin={plugin} mediaAccess={mediaAccess}
         profileOwnerContext={page?.ownerContext ?? null}
-        viewerBusy={viewerWork.busy()} selectViewer={target=>setViewer({target,gallery:cachedMediaGallery(target,page)})}
+        viewerBusy={viewerWork.busy()} selectViewer={openViewer}
         selectEmoji={canReadEmoji ? setEmojiPreview : undefined}
         selectProfile={canReadProfile ? setProfile : undefined}
         selectReplies={canReadReplies?setReplySource:undefined}
@@ -832,18 +928,23 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       historyReady={reads.subscribed&&!reads.busy} openSaved={(id,context,current)=>openPreview("pins",id,context,current)} close={() => setPinned(false)} />
     {poll && <PollPanel selection={poll} client={client} plugin={plugin} close={() => setPoll(null)} />}
     {media && <MediaJobsPanel selection={media} client={client} plugin={plugin} account={account} mediaAccess={mediaAccess}
-      changed={mediaChanged} close={() => setMedia(null)} />}
+      changed={mediaChanged || !gallerySelectionCurrent(media, "save", galleryActionDetails)}
+      saveOnly={galleryOrigins.current.has(media)} current={() => gallerySelectionCurrent(media, "save")}
+      close={() => setMedia(null)} />}
     {emojiPreview && <AccountDialog title={t("Emoji preview")} close={() => setEmojiPreview(null)}>
       <EmojiPreview client={client} accountId={thread.accountId} source={emojiPreview.source} label={emojiPreview.label}
         available={canReadEmoji && reads.subscribed}/>
     </AccountDialog>}
-    {viewer&&<CachedMediaViewer client={client} target={viewer.target} gallery={viewer.gallery} page={page} history={galleryHistory} close={()=>setViewer(null)}/>}
+    {viewer && <CachedMediaViewer key={viewer.id} client={client} target={viewer.target} gallery={viewer.gallery} page={page} history={galleryHistory}
+      actions={target => galleryActionDetails(target)?.allowed ?? []} prepareAction={prepareGalleryAction} close={closeViewer} />}
     {reaction && <ReactionPanel selection={reaction} client={client} plugin={plugin} account={account} unavailable={reactionUnavailable} close={() => setReaction(null)} />}
     {forwardSource && forwardSupported(client) && <ForwardMessageDialog client={client} source={forwardSource}
-      available={canForward && reads.subscribed && !reloadRequired} batchForward={batchForward === true}
+      available={canForward && reads.subscribed && !reloadRequired && gallerySelectionCurrent(forwardSource, "forward", galleryActionDetails)}
+      current={() => gallerySelectionCurrent(forwardSource, "forward")} batchForward={batchForward === true}
       onBatchAttempt={begun => { startedForwardBatch.current = begun ? forwardSource : null; }}
       close={() => { startedForwardBatch.current = null; setForwardSource(null); }}/>}
-    {action && <MessageActionDialog selection={action} busy={actionBusy} close={() => setAction(null)} submit={submitAction} />}
+    {action && <MessageActionDialog selection={action} busy={actionBusy}
+      unavailable={!gallerySelectionCurrent(action, "delete", galleryActionDetails)} close={() => setAction(null)} submit={submitAction} />}
   </section>;
 }
 

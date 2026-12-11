@@ -1,7 +1,12 @@
 .cached-media-viewer { display: none; width: min(880px,calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 24px 80px var(--shadow); }
-.cached-media-viewer[open] { display: flex; flex-direction: column; }
+.cached-media-viewer[open] { display: flex; }
+.cached-media-stage { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
+.cached-media-stage:fullscreen { background: var(--surface); color: var(--text); }
+.cached-media-stage:fullscreen .cached-image-canvas { flex: 1 1 auto; }
+.cached-media-stage:fullscreen .cached-media-video-body { display: flex; flex-direction: column; }
+.cached-media-stage:fullscreen video { flex: 1 1 0; min-height: 0; max-height: none; }
 .cached-media-viewer::backdrop { background: var(--overlay); }
-.cached-media-viewer > header,.cached-media-viewer > footer { flex: none; padding: 14px 18px; }
+.cached-media-stage > header,.cached-media-stage > footer { flex: none; padding: 14px 18px; }
 .cached-media-viewer h2 { font-size: 1.1rem; margin: 0; }
 .cached-media-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 18px 14px; overflow-wrap: anywhere; }
 .cached-media-body p { color: var(--muted); line-height: 1.45; }
@@ -10,9 +15,18 @@
 .cached-media-body audio { display: block; width: 100%; min-width: 0; }
 .cached-media-viewer button { color: var(--text); background: var(--control-bg); border: 1px solid var(--control-border); border-radius: 7px; padding: 8px 12px; }
 .cached-media-viewer button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
-.cached-media-viewer > footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.cached-media-stage > footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.cached-media-actions { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: 8px; }
 .cached-media-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-inline-end: auto; }
 .cached-media-viewer button[aria-disabled="true"] { opacity: .53; }
+@media (max-width: 520px) {
+  .cached-media-actions, .cached-media-navigation {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cached-media-navigation { flex-basis: 100%; margin-inline-end: 0; }
+  .cached-media-actions button, .cached-media-navigation button { overflow-wrap: anywhere; }
+}
 
 .cached-media-image-body { display: flex; flex-direction: column; }
 .cached-media-image-body > p, .cached-image-controls { flex: none; }

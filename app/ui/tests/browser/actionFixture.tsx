@@ -30,7 +30,7 @@ import { cachedMediaFingerprint } from "../../src/components/thread/cachedMedia"
 import { stickerSends } from "../../src/components/composer/stickerSends";
 import { draftFor, replySelection } from "../../src/components/composer/drafts";
 import { binaryMediaSource,blobMediaSource,disposeMediaResource,validMediaResource } from "../../src/core/mediaSource";
-import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ReplySelection, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor,LookupContact,LookupView,AccountSessionsView,SessionSummary,BotCommandsView,MessageRepliesView } from "../../src/core";
+import type { AccountSummary, Attachment, ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, MediaJob, MediaSearchPage, MemberPage, MemberPreview, Message, PinnedPage, PinnedPreview, PluginSummary, ProfileSummary, ProfileView, ReplySelection, ThreadKey, TopicPage, TopicSummary, AppPreferences, SearchPage, HistoryPage, OutboxItem,BlockedUsersPage,BlockedUserSummary,CommonChatsView,CachedMediaDescriptor,LookupContact,LookupView,AccountSessionsView,SessionSummary,BotCommandsView,MessageRepliesView } from "../../src/core";
 import "../../src/styles.css";
 import type { MessageReadersView,MessageTranslationView } from "../../src/core";
 import type { InstalledStickerPacks,StickerPackSummary,StickerPackChoices,StickerPackSearch,PastStickerReceipt,PastStickerReceiptPage,StickerSendIntent,StickerSendReceipt,StickerSendTarget,FolderCacheView,FolderChatsView,FolderSummary,StickerChoice,StickerChoicesView,StickerSource } from "../../src/core";
@@ -326,6 +326,9 @@ let readHistoryShape: { thread: ThreadKey; shape: "earlierGap" | "tailGap" | "ta
 let viewerEnabled=false,viewerSerial=0,nextViewer:"normal"|"hold"|"missing"|"unsupported"|"malformed"|"decode"="normal",releaseViewer:(()=>void)|undefined;
 let viewerOriginal:Map<string,Message[]>|null=null;
 let holdViewerClose=false,releaseViewerClose:(()=>void)|undefined;
+let galleryActionsEnabled=false, galleryForwardReview: ThreadKey | null = null;
+const galleryActionCalls: CoreRequest[] = [], gallerySaveJobs: MediaJob[] = [];
+const gallerySaveSession = "gallery-save-session", galleryForwardContext = "f".repeat(32);
 let heldViewerHistory: { thread: ThreadKey; release?: () => void } | null = null;
 const viewerCalls:CoreRequest[]=[],viewerCloses:string[]=[];
 const viewerSources=new Map<string,{blob:Blob;kind:CachedMediaDescriptor["kind"]}>(),viewerAssets=new Map<string,Promise<Blob>>();
@@ -504,6 +507,23 @@ const client: CoreClient = {
       if(holdViewerClose){holdViewerClose=false;await new Promise<void>(resolve=>{releaseViewerClose=resolve;});}
       viewerSources.delete(sessionId);
     }
+    return null;
+  },
+  reviewMessageForward: async params => {
+    galleryActionCalls.push(structuredClone({ method: "reviewMessageForward", params }));
+    const item = cachedRows(params.thread).find(row => row.messageId === params.selection.messageId && row.rowKey === params.selection.rowKey);
+    if (!galleryActionsEnabled || viewerSources.size || !item || item.topicId !== params.thread.topicId
+      || JSON.stringify(params.selection.ownerContext) !== JSON.stringify(historyOwner(params.thread.accountId))) throw { code: "conflict" };
+    galleryForwardReview = structuredClone(params.thread);
+    return { accountId: params.thread.accountId, messageId: item.messageId, recipients: [
+      { chatId: "gallery-recipient", title: "Gallery recipient", kind: "dm" },
+    ], context: galleryForwardContext, more: false };
+  },
+  forwardMessage: async params => {
+    galleryActionCalls.push(structuredClone({ method: "forwardMessage", params }));
+    if (!galleryActionsEnabled || viewerSources.size || params.context !== galleryForwardContext
+      || params.targetChatId !== "gallery-recipient" || JSON.stringify(params.thread) !== JSON.stringify(galleryForwardReview)) throw { code: "conflict" };
+    galleryForwardReview = null;
     return null;
   },
   listCommonChats:async params=>{
@@ -923,8 +943,24 @@ const client: CoreClient = {
   enqueueFile: async () => { throw { code: "unsupported" }; },
   refreshChatFlags: unused, setChatFlag: unused, setChatAutoDelete: unused,
   refreshMessageReactions: unused, setMessageReactions: unused, listMessageReactors: unused,
-  startMediaDownload: unused, startMediaSave: unused, cancelMediaJob: unused,
-  listMediaJobs: async () => ({ sessionId: "fixture-session", jobs: [], nextCursor: null, remainingRequestKeys: 4096 }),
+  startMediaDownload: unused, cancelMediaJob: unused,
+  startMediaSave: async params => {
+    galleryActionCalls.push(structuredClone({ method: "startMediaSave", params }));
+    if (!galleryActionsEnabled || viewerSources.size || params.sessionId !== gallerySaveSession
+      || !cachedRows(params.thread).some(row => row.messageId === params.messageId && row.topicId === params.thread.topicId
+        && (!params.attachmentId || row.attachments?.some(member => member.attachmentId === params.attachmentId)))) throw { code: "conflict" };
+    const job: MediaJob = { ...structuredClone(params), id: "gallery-save-" + (gallerySaveJobs.length + 1), kind: "save",
+      state: "choosing", cancelRequested: false, doneBytes: null, totalBytes: null, error: null };
+    gallerySaveJobs.push(job);
+    return structuredClone(job);
+  },
+  listMediaJobs: async params => {
+    if (!galleryActionsEnabled) return { sessionId: "fixture-session", jobs: [], nextCursor: null, remainingRequestKeys: 4096 };
+    galleryActionCalls.push(structuredClone({ method: "listMediaJobs", params }));
+    return { sessionId: gallerySaveSession, jobs: gallerySaveJobs.filter(job =>
+      JSON.stringify(job.thread) === JSON.stringify(params.thread) && (params.requestKey === null || job.requestKey === params.requestKey)),
+      nextCursor: null, remainingRequestKeys: 4096 - gallerySaveJobs.length };
+  },
   votePoll: unused, closePoll: unused, refreshPoll: unused,
   subscribe: async listener => {
     const mode=subscriptionMode;
@@ -932,7 +968,7 @@ const client: CoreClient = {
     if(mode === "error") throw Error("sensitive subscription fixture");
     listeners.add(listener); return () => { listeners.delete(listener); };
   },
-  inventory: async () => {++pinnedIsolationInventoryReads;const value=structuredClone({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: false }, plugins: [plugin], accounts:accountsVisible?accounts:[] });
+  inventory: async () => {++pinnedIsolationInventoryReads;const value=structuredClone({ composerAccess: { chooseFile: false }, mediaAccess: { saveCopy: galleryActionsEnabled }, plugins: [plugin], accounts:accountsVisible?accounts:[] });
     if(conversationReadEnabled){
       value.plugins[0].pluginId="telegram";
       Object.assign(value.plugins[0].capabilities!, { read_receipts: true, "chat.get": true, "chat.flags": true, "chat.mark_unread": true });
@@ -984,10 +1020,19 @@ const client: CoreClient = {
   editText: params => mutate({ method: "editText", params }, () => {
     const message = target(params.thread, params.messageId); message.text = params.text; message.entities = params.entities; message.edited = true;
   }),
-  deleteMessages: params => mutate({ method: "deleteMessages", params }, () => {
-    params.messageIds.forEach(id => target(params.thread, id));
-    records.set(params.thread.accountId, records.get(params.thread.accountId)!.filter(row => !params.messageIds.includes(row.messageId)));
-  }),
+  deleteMessages: async params => {
+    if (galleryActionsEnabled && params.messageIds.some(id => id.startsWith("viewer-"))) {
+      galleryActionCalls.push(structuredClone({ method: "deleteMessages", params }));
+      if (viewerSources.size || params.messageIds.length !== 1) throw { code: "conflict" };
+      target(params.thread, params.messageIds[0]).deleted = true;
+      publish(params.thread.accountId);
+      return null;
+    }
+    return mutate({ method: "deleteMessages", params }, () => {
+      params.messageIds.forEach(id => target(params.thread, id));
+      records.set(params.thread.accountId, records.get(params.thread.accountId)!.filter(row => !params.messageIds.includes(row.messageId)));
+    });
+  },
   pinMessage: params => mutate({ method: "pinMessage", params }, () => { target(params.thread, params.messageId).isPinned = true; }),
   unpinMessage: params => mutate({ method: "unpinMessage", params }, () => { target(params.thread, params.messageId).isPinned = false; }),
   enqueueText: async params => {
@@ -1158,6 +1203,20 @@ Object.assign(window, { actionFixture: {
     row.attachment={...row.attachment!,hasSpoiler:value};
     publish(accountId);
   },
+  galleryActions(enabled: boolean) {
+    galleryActionsEnabled = enabled;
+    if (enabled) plugin.capabilities!.forward = true;
+    else {
+      delete plugin.capabilities!.forward;
+      gallerySaveJobs.length = 0;
+      galleryForwardReview = null;
+    }
+    listeners.forEach(listener => listener({ kind: "inventory" }));
+  },
+  viewerChatInvalidated(thread: ThreadKey) {
+    listeners.forEach(listener => listener({ kind: "chatInvalidated", accountId: thread.accountId, chatId: thread.chatId }));
+  },
+  galleryActionCalls: () => structuredClone(galleryActionCalls),
   holdViewerClose(){holdViewerClose=true;},releaseViewerClose(){holdViewerClose=false;releaseViewerClose?.();releaseViewerClose=undefined;},
   nextViewerSource(mode:typeof nextViewerSource){nextViewerSource=mode;},releaseViewerSource(){releaseViewerSource?.();releaseViewerSource=undefined;},
   nextViewer(mode:typeof nextViewer){nextViewer=mode;},releaseViewer(){releaseViewer?.();releaseViewer=undefined;},

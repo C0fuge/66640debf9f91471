@@ -1,33 +1,42 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CachedMediaDescriptor, CoreClient, HistoryPage } from "../../core";
-import { useLocale } from "../../i18n";
+import { useLocale, type MessageKey } from "../../i18n";
 import { attachmentBytes } from "./AttachmentSummary";
 import { cachedMediaMoveObserved, cachedMediaObserved, cachedMediaView, type CachedMediaTarget, type cachedGalleryHistory } from "./cachedMedia";
 import { CachedImageCanvas } from "./CachedImageCanvas";
 import { cachedMediaPlayer } from "./cachedMediaPlayer";
+import { useCachedFullscreen } from "./useCachedFullscreen";
 import "./cached-media.css";
 
+export type CachedViewerAction = "show" | "save" | "forward" | "delete";
+const actionLabels: Record<CachedViewerAction, MessageKey> = {
+  show: "Show in chat", save: "Save a copy", forward: "Forward message", delete: "Delete message",
+};
 interface ViewerProps {
   client: CoreClient;
   target: CachedMediaTarget;
   gallery: readonly CachedMediaTarget[];
   page: HistoryPage | null;
   history: ReturnType<typeof cachedGalleryHistory>;
+  actions: (target: CachedMediaTarget) => readonly CachedViewerAction[];
+  prepareAction: (action: CachedViewerAction, target: CachedMediaTarget) => (() => boolean) | null;
   close: () => void;
 }
 
-export function CachedMediaViewer({ client, target, gallery, page, history, close }: ViewerProps) {
+export function CachedMediaViewer({ client, target, gallery, page, history, actions, prepareAction, close }: ViewerProps) {
   const { t, renderNotice, locale } = useLocale();
   const heading = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const live = useRef(false);
   const revoked = useRef(false);
   const observed = useRef(page);
+  const handingOff = useRef(false);
   const pending = useRef<{ from: CachedMediaTarget; to: CachedMediaTarget; revision: number } | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   const playedAudio = useRef<CachedMediaDescriptor | null>(null);
   const continuousAudio = useRef<{ to: CachedMediaTarget; valid: () => boolean } | null>(null);
   const controller = useMemo(() => cachedMediaView(client, target), [client, target]);
+  const fullscreen = useCachedFullscreen(controller);
   const [, render] = useState(0);
   const [watching, setWatching] = useState(false);
   const state = controller.snapshot();
@@ -44,6 +53,7 @@ export function CachedMediaViewer({ client, target, gallery, page, history, clos
   }
   function revoke(notice?: string) {
     revoked.current = true;
+    fullscreen.leave();
     disarmAudio();
     clearPlayer();
     controller.invalidate(notice);
@@ -61,17 +71,19 @@ export function CachedMediaViewer({ client, target, gallery, page, history, clos
   useLayoutEffect(() => history.subscribe(() => {
     disarmAudio();
     if (pending.current && !revoked.current) {
+      fullscreen.leave();
       clearPlayer();
       controller.invalidate("History changed during navigation. Wait for it to reload before choosing another attachment.");
     }
     render(value => value + 1);
-  }), [history, clearPlayer, controller]);
+  }), [history, clearPlayer, controller, fullscreen.leave]);
   useLayoutEffect(() => {
     const element = dialog.current!;
     live.current = true;
     element.showModal();
+    fullscreen.stage.current?.focus();
     return () => { live.current = false; disarmAudio(); clearPlayer(); element.close(); };
-  }, [clearPlayer]);
+  }, [clearPlayer, fullscreen.stage]);
 
   useEffect(() => controller.subscribe(() => render(value => value + 1)), [controller]);
   useEffect(() => {
@@ -101,6 +113,7 @@ export function CachedMediaViewer({ client, target, gallery, page, history, clos
   function closeViewer() { revoke(); close(); }
   function failed() {
     if (controller.snapshot().descriptor !== state.descriptor) return;
+    fullscreen.leave();
     disarmAudio();
     clearPlayer();
     controller.decodeFailed();
@@ -110,7 +123,7 @@ export function CachedMediaViewer({ client, target, gallery, page, history, clos
   const previous = index < 0 ? undefined : gallery[index - 1];
   const next = index < 0 ? undefined : gallery[index + 1];
   function canMove(to: CachedMediaTarget | undefined): to is CachedMediaTarget {
-    return !!to && watching && !state.busy && !state.navigationBlocked && !revoked.current
+    return !!to && watching && !state.busy && !handingOff.current && !state.navigationBlocked && !revoked.current
       && history.current(page) && cachedMediaMoveObserved(state.target, to, page);
   }
   function navigate(to: CachedMediaTarget | undefined, keepPlaying = false) {
@@ -129,6 +142,46 @@ export function CachedMediaViewer({ client, target, gallery, page, history, clos
     });
   }
   const { descriptor, source } = state;
+  function canHandoff() {
+    return live.current && !revoked.current && watching && !state.busy && !pending.current && !handingOff.current
+      && !!descriptor && !!source && controller.snapshot().descriptor === descriptor
+      && history.current(observed.current) && cachedMediaObserved(state.target, observed.current, true);
+  }
+  async function handoff(action: CachedViewerAction) {
+    if (!canHandoff()) return;
+    const finish = prepareAction(action, state.target);
+    if (!finish) return;
+    handingOff.current = true;
+    disarmAudio();
+    try {
+      const [closed] = await Promise.all([controller.closeForHandoff(clearPlayer), fullscreen.leave()]);
+      if (!live.current || revoked.current) return;
+      if (!closed) revoke("Could not close the previous attachment. Close the viewer and open it again.");
+      else if (!finish()) revoke("This saved attachment changed. Close the viewer and open it again.");
+    } finally { handingOff.current = false; }
+  }
+  const availableActions = canHandoff() ? actions(state.target) : [];
+  function currentVisualMedia() {
+    return live.current && !revoked.current && watching && !state.busy && !!source && !!descriptor
+      && (descriptor.kind === "image" || descriptor.kind === "video") && controller.snapshot().descriptor === descriptor;
+  }
+  useLayoutEffect(() => {
+    if (!state.busy && !descriptor) fullscreen.leave();
+  }, [state.busy, descriptor, fullscreen.leave]);
+  function videoKeyboard(key: string) {
+    if (!currentVisualMedia() || descriptor?.kind !== "video") return false;
+    const video = fullscreen.stage.current?.querySelector("video");
+    if (!video || video.readyState < 1 || video.getAttribute("src") !== source) return false;
+    if (key === "m") video.muted = !video.muted;
+    else if (key === "j" || key === "l") {
+      if (!Number.isFinite(video.duration)) return false;
+      video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + (key === "j" ? -10 : 10)));
+    } else if (key === " ") {
+      if (video.paused) void video.play().catch(() => {});
+      else video.pause();
+    } else return false;
+    return true;
+  }
   function audioCurrent(element: HTMLAudioElement) {
     return live.current && !revoked.current && audio.current === element && state.target.audioKind !== undefined && descriptor?.kind === "audio"
       && controller.snapshot().descriptor === descriptor && source !== null && element.getAttribute("src") === source;
@@ -151,42 +204,68 @@ export function CachedMediaViewer({ client, target, gallery, page, history, clos
     });
   }, [descriptor, source, state.target]);
   return <dialog ref={dialog} className="cached-media-viewer" aria-labelledby={heading}
-    onCancel={event => { event.preventDefault(); closeViewer(); }}
+    onCancel={event => {
+      event.preventDefault();
+      const native = event.currentTarget.ownerDocument.fullscreenElement;
+      if (!fullscreen.escape() && !(native && fullscreen.stage.current?.contains(native))) closeViewer();
+    }}
     onKeyDown={event => {
+      if (!event.defaultPrevented && event.key === "Escape" && fullscreen.escape()) { event.preventDefault(); return; }
+      const origin = event.target instanceof Element ? event.target : null;
       if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-        || event.target instanceof Element && event.target.closest("video,audio,input,textarea,select,[contenteditable=true]")) return;
-      const to = event.key === "ArrowLeft" ? previous : event.key === "ArrowRight" ? next : undefined;
+        || origin?.closest("video,audio,input,textarea,select,[contenteditable=true]")) return;
+      const key = event.key.toLowerCase();
+      if (key === " " && origin?.closest("button,a[href],summary,[role=button],[role=link]")) return;
+      if (event.nativeEvent.isTrusted
+        && (key === "f" ? fullscreen.toggle(currentVisualMedia) : ["m", "j", "l", " "].includes(key) && videoKeyboard(key))) {
+        event.preventDefault(); return;
+      }
+      const to = ["ArrowLeft", "ArrowUp", "PageUp"].includes(event.key) ? previous
+        : ["ArrowRight", "ArrowDown", "PageDown"].includes(event.key) ? next : undefined;
       if (canMove(to)) { event.preventDefault(); navigate(to, playingAudio()); }
     }}>
-    <header><h2 id={heading}>{t("Saved attachment")}</h2></header>
-    <div className={"cached-media-body" + (descriptor?.kind === "image" && source ? " cached-media-image-body" : "")}>
-      {state.target.name && <p className="cached-media-name" dir="auto">{state.target.name}</p>}
-      {!watching && !state.notice && <p role="status">{t("Preparing the cached viewer…")}</p>}
-      {state.busy && <p role="status">{t("Opening saved attachment…")}</p>}
-      {state.notice && <p role="status">{renderNotice(state.notice)}</p>}
-      {descriptor && source && <>
-        <p>{t(descriptor.kind === "image" ? "Saved image" : descriptor.kind === "audio" ? "Saved audio" : "Saved video")} · {attachmentBytes(descriptor.byteLength, locale)}</p>
-        {descriptor.kind === "image" ? <CachedImageCanvas key={`${descriptor.sessionId}:${state.target.fingerprint}`} source={source} retainPlayer={retainPlayer} onError={failed}/>
-          : descriptor.kind === "audio" ? <audio key={descriptor.sessionId} ref={retainAudio} src={source} controls preload="metadata" autoPlay={false}
-            aria-label={t("Saved audio")} onError={failed}
-            onPlay={event => {
-              if (event.nativeEvent.isTrusted && audioCurrent(event.currentTarget) && history.current(observed.current)
-                && cachedMediaObserved(state.target, observed.current, true)) playedAudio.current = descriptor;
-            }}
-            onEnded={event => {
-              if (!event.nativeEvent.isTrusted || !event.currentTarget.ended || descriptor !== playedAudio.current || !audioCurrent(event.currentTarget)) return;
-              playedAudio.current = null;
-              navigate(next, true);
-            }}/>
-          : <video ref={retainPlayer} src={source} controls preload="metadata" autoPlay={false} playsInline aria-label={t("Saved video")} onError={failed}/>}
-      </>}
+    <div className="cached-media-stage" ref={fullscreen.stage} tabIndex={-1}>
+      <header><h2 id={heading}>{t("Saved attachment")}</h2></header>
+      <div className={`cached-media-body${descriptor?.kind === "image" && source ? " cached-media-image-body"
+        : descriptor?.kind === "video" && source ? " cached-media-video-body" : ""}`}>
+        {state.target.name && <p className="cached-media-name" dir="auto">{state.target.name}</p>}
+        {!watching && !state.notice && <p role="status">{t("Preparing the cached viewer…")}</p>}
+        {state.busy && <p role="status">{t(handingOff.current ? "Closing saved attachment…" : "Opening saved attachment…")}</p>}
+        {state.notice && <p role="status">{renderNotice(state.notice)}</p>}
+        {fullscreen.failed && descriptor && source && <p role="status">{t("Could not enter full screen.")}</p>}
+        {descriptor && source && <>
+          <p>{t(descriptor.kind === "image" ? "Saved image" : descriptor.kind === "audio" ? "Saved audio" : "Saved video")} · {attachmentBytes(descriptor.byteLength, locale)}</p>
+          {descriptor.kind === "image" ? <CachedImageCanvas key={`${descriptor.sessionId}:${state.target.fingerprint}`} source={source} retainPlayer={retainPlayer} onError={failed}/>
+            : descriptor.kind === "audio" ? <audio key={descriptor.sessionId} ref={retainAudio} src={source} controls preload="metadata" autoPlay={false}
+              aria-label={t("Saved audio")} onError={failed}
+              onPlay={event => {
+                if (event.nativeEvent.isTrusted && audioCurrent(event.currentTarget) && history.current(observed.current)
+                  && cachedMediaObserved(state.target, observed.current, true)) playedAudio.current = descriptor;
+              }}
+              onEnded={event => {
+                if (!event.nativeEvent.isTrusted || !event.currentTarget.ended || descriptor !== playedAudio.current || !audioCurrent(event.currentTarget)) return;
+                playedAudio.current = null;
+                navigate(next, true);
+              }}/>
+            : <video ref={retainPlayer} src={source} controls preload="metadata" autoPlay={false} playsInline aria-label={t("Saved video")} onError={failed}/>}
+        </>}
+      </div>
+      <footer>
+        {availableActions.length > 0 && <div className="cached-media-actions">
+          {availableActions.map(action => <button type="button" key={action} onClick={() => void handoff(action)}>
+            {t(actionLabels[action])}
+          </button>)}
+        </div>}
+        {index >= 0 && gallery.length > 1 && <div className="cached-media-navigation">
+          <button type="button" aria-disabled={!canMove(previous)} onClick={() => navigate(previous, playingAudio())}>{t(target.audioKind ? "Previous track" : "Previous attachment")}</button>
+          <button type="button" aria-disabled={!canMove(next)} onClick={() => navigate(next, playingAudio())}>{t(target.audioKind ? "Next track" : "Next attachment")}</button>
+        </div>}
+        {fullscreen.available && (fullscreen.active || currentVisualMedia()) && <button type="button" aria-keyshortcuts="F"
+          aria-disabled={fullscreen.busy} onClick={() => fullscreen.toggle(currentVisualMedia)}>
+          {t(fullscreen.active ? "Exit full screen" : "Full screen")}
+        </button>}
+        <button type="button" onClick={closeViewer}>{t("Close viewer")}</button>
+      </footer>
     </div>
-    <footer>
-      {index >= 0 && gallery.length > 1 && <div className="cached-media-navigation">
-        <button type="button" aria-disabled={!canMove(previous)} onClick={() => navigate(previous, playingAudio())}>{t(target.audioKind ? "Previous track" : "Previous attachment")}</button>
-        <button type="button" aria-disabled={!canMove(next)} onClick={() => navigate(next, playingAudio())}>{t(target.audioKind ? "Next track" : "Next attachment")}</button>
-      </div>}
-      <button type="button" autoFocus onClick={closeViewer}>{t("Close viewer")}</button>
-    </footer>
   </dialog>;
 }
