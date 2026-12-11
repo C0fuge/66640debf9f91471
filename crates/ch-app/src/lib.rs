@@ -42,8 +42,14 @@ mod ingress;
 #[cfg(not(target_os = "linux"))]
 #[path = "ingress_unsupported.rs"]
 mod ingress;
+#[cfg(target_os = "linux")]
+mod native_file_drop;
+#[cfg(target_os = "linux")]
+pub use native_file_drop::{NativeDropBounds, NativeDropNotice};
 mod file_dialog;
 pub use file_dialog::OpenFileDialog;
+mod file_import_origin;
+pub use file_import_origin::FileImportOrigin;
 mod events;
 mod projection;
 mod wire;
@@ -88,6 +94,7 @@ pub struct RequestAdmission {
     account_sign_out_notified:Arc<Mutex<std::collections::BTreeSet<String>>>,
     started:std::time::Instant,
     transport_origin:Option<TransportAdmission>,
+    import_origin:Option<FileImportOrigin>,
 }
 #[derive(Clone)]
 struct TransportAdmission {
@@ -96,7 +103,12 @@ struct TransportAdmission {
     scope:Option<Option<String>>,
 }
 impl RequestAdmission {
-    fn new()->Self {Self {notified:Arc::default(),pinned_notified:Arc::default(),folder_rules_notified:Arc::default(),account_sign_out_notified:Arc::default(),started:std::time::Instant::now(),transport_origin:None}}
+    fn new()->Self {Self {notified:Arc::default(),pinned_notified:Arc::default(),folder_rules_notified:Arc::default(),account_sign_out_notified:Arc::default(),started:std::time::Instant::now(),transport_origin:None,import_origin:None}}
+    #[doc(hidden)]
+    pub fn with_import_origin(mut self, origin: Option<FileImportOrigin>) -> Self {
+        self.import_origin = origin;
+        self
+    }
     fn notify_account_sign_out(&self,changes:&broadcast::Sender<Invalidation>,account:&str) {
         if self.account_sign_out_notified.lock().unwrap_or_else(|e|e.into_inner()).insert(account.to_owned()) {let _=changes.send(Invalidation::AccountSignOutInvalidated {account_id:account.into()});}
     }
@@ -131,6 +143,8 @@ pub struct App {
     #[cfg(target_os="linux")]
     notification_open:Mutex<Option<DesktopNotification>>,
     app_lock:Arc<app_lock::Service>,
+    #[cfg(target_os = "linux")]
+    native_file_drop: Arc<native_file_drop::NativeDrops>,
     renderer_changes:broadcast::Sender<Invalidation>,
     history: History,
     db: Arc<Mutex<ch_db::Db>>,
@@ -272,9 +286,13 @@ impl App {
         let text_admissions = text_admission::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone(), directory.clone());
         let sticker_ready=ch_core::sticker_sends::recover(&core).await;
         let pinned=pinned::Service::new(core.clone(),db.clone(),directory.clone(),history.clone(),text_admissions.clone(),sticker_ready,(changes.clone(),cached_media.clone(),&chat_flags));
+        #[cfg(target_os = "linux")]
+        let native_file_drop = Arc::new(native_file_drop::NativeDrops::default());
         let app_lock=app_lock::Service::new(db.clone(),changes.clone(),cached_media.clone(),stop.clone(),
             #[cfg(target_os="linux")]
             notification_suppression.clone(),
+            #[cfg(target_os="linux")]
+            native_file_drop.clone(),
         )
             .map_err(|_|io::Error::other("Could not load application lock settings"))?;
         let (renderer_changes,_) = broadcast::channel(256);
@@ -319,6 +337,8 @@ impl App {
             #[cfg(target_os="linux")]
             notification_open:Mutex::default(),
             app_lock,
+            #[cfg(target_os = "linux")]
+            native_file_drop,
             renderer_changes,
             ingress,
             media,
@@ -437,6 +457,8 @@ impl App {
         if let Some(pump) = tasks.pump.take() {
             self.stop.cancel();
             self.ingress.close();
+            #[cfg(target_os = "linux")]
+            self.native_file_drop.clear(false);
             self.media.close();
             self.cached_media.close();
             self.reactions.close();
@@ -569,18 +591,37 @@ impl App {
         if let Some(account)=wire::clear_sibling_scope(value) {self.chat_flags.invalidate_clear_account(account.as_deref());}
     }
     pub async fn request_raw(&self,raw:String)->Value {
+        self.request_raw_with_liveness(raw, CancellationToken::new()).await
+    }
+
+    pub async fn request_raw_with_liveness(&self, raw: String, caller: CancellationToken) -> Value {
+        self.request_raw_from_origin(raw, caller, None).await
+    }
+
+    /// The shell owns the original WebView lifetime. Renderer input cannot set it.
+    #[doc(hidden)]
+    pub async fn request_raw_with_import_origin(&self, raw: String, caller: CancellationToken, origin: FileImportOrigin) -> Value {
+        self.request_raw_from_origin(raw, caller, Some(origin)).await
+    }
+
+    async fn request_raw_from_origin(&self, raw: String, caller: CancellationToken, origin: Option<FileImportOrigin>) -> Value {
         let raw=zeroize::Zeroizing::new(raw);
         let parsed = match wire::raw_value(&raw) {
             Ok(value) if app_lock::is_control(&value) => return self.app_lock_request(value).await,
             rest => rest,
         };
         if self.app_lock.is_locked() {return Failure::Locked.reply();}
+        if wire::file_import_raw_present(&raw)
+            && (raw.len() > 128 * 1024 || !parsed.as_ref().is_ok_and(wire::valid_file_import_request))
+        {
+            return Failure::Invalid.reply();
+        }
         if wire::forward_batch_raw_present(&raw)
             && (raw.len() > 128 * 1024 || !parsed.as_ref().is_ok_and(wire::valid_forward_batch_request))
         {
             return Failure::Invalid.reply();
         }
-        let admission=RequestAdmission::new();self.admit_account_sign_out_raw(&raw,&admission);self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
+        let admission=RequestAdmission::new().with_import_origin(origin);self.admit_account_sign_out_raw(&raw,&admission);self.admit_folder_rules_raw(&raw,&admission);self.admit_pinned_raw(&raw,&admission);self.admit_leave_raw(&raw,&admission);
         let value=match parsed {Ok(v)=>v,Err(e)=>{if !wire::leave_lookup_raw(&raw) {self.chat_flags.invalidate_clear_account(None);}return e.reply();}};
         if !value.is_object() {self.chat_flags.invalidate_leave_account(None,None,&admission,None);return Failure::Invalid.reply();}
         self.admit_raw_value(&value);
@@ -589,10 +630,13 @@ impl App {
         if wire::pinned_order_method(&value) {return self.pinned_order_request_with_liveness(&raw,CancellationToken::new(),admission).await;}
         if wire::leave_method(&value) {return self.chat_leave_request_with_liveness(&raw,CancellationToken::new(),admission).await;}
         if wire::own_profile_method(&value) {return self.own_profile_request_with_liveness(&raw,CancellationToken::new()).await;}
-        self.request_with_admitted_liveness(value,CancellationToken::new(),admission).await
+        self.request_with_admitted_liveness(value,caller,admission).await
     }
 }
 
+
+#[doc(hidden)]
+pub fn valid_file_import_transport_frame(raw:&str)->bool {wire::valid_file_import_transport_frame(raw)}
 
 #[doc(hidden)]
 pub fn valid_own_profile_transport_frame(raw:&str)->bool {wire::valid_own_profile_transport_frame(raw)}

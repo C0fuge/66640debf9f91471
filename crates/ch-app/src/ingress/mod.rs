@@ -2,7 +2,9 @@
 mod storage;
 mod work;
 mod album;
+mod import;
 pub(crate) mod photo;
+pub(crate) use work::DropAuthority;
 
 use crate::{
     OpenFileDialog, events, ingress_fs as fs,
@@ -32,19 +34,19 @@ const MAX_REPLY: usize = 128 * 1024;
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
-fn token() -> std::io::Result<String> {
+pub(crate) fn token() -> std::io::Result<String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes)
         .map_err(|_| std::io::Error::other("Cannot generate an ingress identifier"))?;
     Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.len() == 32
         && id
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-fn valid_key(key: &str) -> bool {
+pub(crate) fn valid_key(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= 64
         && key
@@ -134,6 +136,7 @@ struct Entry {
     birth: i64,
     generation: CancellationToken,
     retired: bool,
+    import_origin: Option<crate::FileImportOrigin>,
     state: State,
     name: Option<String>,
     bytes: Option<u64>,
@@ -219,6 +222,7 @@ struct Ledger {
     keys: HashMap<String, u64>,
     next: u64,
     tasks: Vec<tokio::task::JoinHandle<()>>,
+    import: Option<Arc<import::Transfer>>,
     dirty: BTreeSet<String>,
     closed: bool,
     unsettled_charge: bool,
@@ -255,7 +259,7 @@ impl Ledger {
         self.tasks.retain(|t| !t.is_finished());
         if self.closed {
             Err(Failure::Unavailable)
-        } else if self.tasks.len() >= JOBS {
+        } else if self.tasks.len() + usize::from(self.import.as_ref().is_some_and(|t| !t.finishing())) >= JOBS {
             Err(Failure::Conflict)
         } else {
             Ok(())

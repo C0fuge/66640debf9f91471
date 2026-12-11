@@ -70,6 +70,8 @@ pub(crate) struct Service {
     media: Arc<cached_media::Service>,
     #[cfg(target_os = "linux")]
     notifications: crate::NotificationSuppression,
+    #[cfg(target_os = "linux")]
+    native_file_drop: Arc<crate::native_file_drop::NativeDrops>,
 }
 impl Service {
     pub(crate) fn new(
@@ -78,6 +80,7 @@ impl Service {
         media: Arc<cached_media::Service>,
         stop: CancellationToken,
         #[cfg(target_os = "linux")] notifications: crate::NotificationSuppression,
+        #[cfg(target_os = "linux")] native_file_drop: Arc<crate::native_file_drop::NativeDrops>,
     ) -> Result<Arc<Self>> {
         let stored = {
             let db = db.lock().map_err(|_| Failure::Internal)?;
@@ -117,6 +120,8 @@ impl Service {
             media,
             #[cfg(target_os = "linux")]
             notifications,
+            #[cfg(target_os = "linux")]
+            native_file_drop,
         });
         let weak = Arc::downgrade(&service);
         tokio::spawn(async move {
@@ -147,6 +152,8 @@ impl Service {
         #[cfg(target_os = "linux")]
         if value { self.notifications.set_suppressed(true); }
         self.locked.store(value, Ordering::Release);
+        #[cfg(target_os = "linux")]
+        if value { self.native_file_drop.clear(false); }
         #[cfg(target_os = "linux")]
         if !value { self.notifications.set_suppressed(false); }
     }

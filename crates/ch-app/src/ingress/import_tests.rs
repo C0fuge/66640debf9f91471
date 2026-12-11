@@ -1,0 +1,690 @@
+use super::*;
+use crate::FileImportOrigin;
+use base64::{Engine, engine::general_purpose::STANDARD};
+
+async fn call(app: &App, origin: &FileImportOrigin, method: &str, params: Value) -> Value {
+    app.request_raw_with_import_origin(
+        json!({"method":method,"params":params}).to_string(),
+        CancellationToken::new(),
+        origin.clone(),
+    )
+    .await
+}
+
+async fn connected(app: &App) {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while app
+            .core
+            .host()
+            .connected_account_token("ingress_fixture", "fixture")
+            .is_none()
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("original fixture's connected epoch");
+}
+
+fn begin(f: &Fixture, app: &App, key: &str, size: usize) -> Value {
+    let mut params = f.scope(app);
+    params["requestKey"] = json!(key);
+    params["name"] = json!("pasted.bin");
+    params["size"] = json!(size.to_string());
+    params
+}
+
+fn next(f: &Fixture, app: &App, id: &str) -> Value {
+    let mut params = f.scope(app);
+    params["importId"] = json!(id);
+    params
+}
+
+fn chunk(f: &Fixture, app: &App, id: &str, offset: usize, bytes: &[u8]) -> Value {
+    let mut params = next(f, app, id);
+    params["offset"] = json!(offset.to_string());
+    params["chunk"] = json!(STANDARD.encode(bytes));
+    params
+}
+
+async fn empty_upload(app: &App, dir: &Path) {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let empty = std::fs::read_dir(dir).is_ok_and(|mut items| items.next().is_none());
+            if empty
+                && app.ingress.scan.available_permits() == 1
+                && lock(&app.ingress.ledger).import.is_none()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("anonymous original import drained");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pathless_original_bytes_publish_managed_ready_and_never_admit_a_send() {
+    let (f, app) = Fixture::new(caps()).await;
+    connected(&app).await;
+    let origin = FileImportOrigin::default();
+    assert_eq!(
+        call(&app, &origin, "inventory", json!({})).await["value"]["composerAccess"]["importFile"],
+        true
+    );
+    let bytes = (0..48 * 1024 + 19)
+        .map(|i| (i % 251) as u8)
+        .collect::<Vec<_>>();
+    let begin = begin(&f, &app, "paste-exact", bytes.len());
+    let first = call(&app, &origin, "beginFileImport", begin.clone()).await;
+    assert_eq!(first["ok"], true, "{first}");
+    let id = first["value"]["importId"].as_str().unwrap();
+    assert_eq!(first["value"]["nextOffset"], "0");
+    assert_eq!(
+        call(&app, &origin, "beginFileImport", begin.clone()).await,
+        first
+    );
+    assert_eq!(
+        call(
+            &app,
+            &origin,
+            "beginFileImport",
+            self::begin(&f, &app, "held-another", 1)
+        )
+        .await["error"]["code"],
+        "conflict"
+    );
+    let uploads = app.core.host().config().upload_dir("fixture");
+    assert_eq!(std::fs::read_dir(&uploads).unwrap().count(), 0);
+    for (offset, part) in [(0, &bytes[..48 * 1024]), (48 * 1024, &bytes[48 * 1024..])] {
+        let reply = call(
+            &app,
+            &origin,
+            "appendFileImport",
+            chunk(&f, &app, id, offset, part),
+        )
+        .await;
+        assert_eq!(
+            reply,
+            json!({"ok":true,"value":{"nextOffset":(offset+part.len()).to_string()}})
+        );
+        assert_eq!(std::fs::read_dir(&uploads).unwrap().count(), 0);
+    }
+    assert_eq!(
+        call(&app, &origin, "beginFileImport", begin).await["error"]["code"],
+        "conflict"
+    );
+    let done = call(&app, &origin, "finishFileImport", next(&f, &app, id)).await;
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!(done["value"]["stageId"], id);
+    assert_eq!(done["value"]["name"], "pasted.bin");
+    assert_eq!(done["value"]["state"], "ready");
+    assert_eq!(done["value"]["bytes"], bytes.len().to_string());
+    assert_eq!(
+        std::fs::read(uploads.join(id).join("bytes")).unwrap(),
+        bytes
+    );
+    assert_eq!(
+        f.page(&app, Some("paste-exact")).await["items"][0],
+        done["value"]
+    );
+    let owner = app
+        .core
+        .accounts()
+        .storage_binding_for("fixture")
+        .await
+        .unwrap();
+    let proof = ch_core::managed_stage::VerifiedStageBinding::verify_ready(
+        &owner,
+        id,
+        fs::MAX_BYTES,
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(proof.manifest().stage_id, id);
+    drop((proof, owner));
+    assert!(f.calls().is_empty());
+    assert!(app.outbox.list("fixture").unwrap().is_empty());
+
+    assert_eq!(
+        call(&app, &origin, "cancelFileImport", next(&f, &app, id)).await,
+        json!({"ok":true,"value":null})
+    );
+    empty_upload(&app, &uploads).await;
+    assert_eq!(
+        f.page(&app, Some("paste-exact")).await["items"][0]["state"],
+        "cancelled"
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn malformed_duplicate_foreign_and_out_of_sequence_appends_write_no_extra_bytes() {
+    let (f, app) = Fixture::new(caps()).await;
+    connected(&app).await;
+    let origin = FileImportOrigin::default();
+    let mut injected_path = begin(&f, &app, "unsafe-path", 1);
+    injected_path["path"] = json!("/untrusted/renderer/path");
+    assert_eq!(
+        call(&app, &origin, "beginFileImport", injected_path).await["error"]["code"],
+        "invalid_request"
+    );
+    let first = call(
+        &app,
+        &origin,
+        "beginFileImport",
+        begin(&f, &app, "strict-sequence", 3),
+    )
+    .await;
+    assert_eq!(first["ok"], true, "{first}");
+    let id = first["value"]["importId"].as_str().unwrap();
+    let mut foreign = chunk(&f, &app, id, 0, b"z");
+    foreign["thread"]["topicId"] = json!("other-topic");
+    assert_eq!(
+        call(&app, &origin, "appendFileImport", foreign).await["error"]["code"],
+        "not_found"
+    );
+    for invalid in ["", "YQ", "YR==", "YQ== ", "YQ__"] {
+        let mut malformed = chunk(&f, &app, id, 0, b"z");
+        malformed["chunk"] = json!(invalid);
+        assert_eq!(
+            call(&app, &origin, "appendFileImport", malformed).await["error"]["code"],
+            "invalid_request"
+        );
+    }
+    let bytes = vec![0; 48 * 1024 + 1];
+    assert_eq!(
+        call(
+            &app,
+            &origin,
+            "appendFileImport",
+            chunk(&f, &app, id, 0, &bytes)
+        )
+        .await["error"]["code"],
+        "invalid_request"
+    );
+    let mut duplicate_params = next(&f, &app, id).to_string();
+    duplicate_params.pop().unwrap();
+    let duplicate = format!(
+        r#"{{"method":"appendFileImport","params":{duplicate_params},"offset":"0","chunk":"YQ==","ch\u0075nk":"eg=="}}}}"#
+    );
+    assert_eq!(
+        app.request_raw(duplicate.clone()).await["error"]["code"],
+        "invalid_request"
+    );
+    assert!(!crate::valid_file_import_transport_frame(&format!(
+        r#"{{"id":"import","request":{duplicate}}}"#
+    )));
+    assert_eq!(
+        call(
+            &app,
+            &origin,
+            "appendFileImport",
+            chunk(&f, &app, id, 2, b"z")
+        )
+        .await["error"]["code"],
+        "conflict"
+    );
+    assert_eq!(
+        call(
+            &app,
+            &origin,
+            "appendFileImport",
+            chunk(&f, &app, id, 0, b"ab")
+        )
+        .await["value"]["nextOffset"],
+        "2"
+    );
+    assert_eq!(
+        call(
+            &app,
+            &origin,
+            "appendFileImport",
+            chunk(&f, &app, id, 0, b"xx")
+        )
+        .await["error"]["code"],
+        "conflict"
+    );
+    assert_eq!(
+        call(&app, &origin, "finishFileImport", next(&f, &app, id)).await["error"]["code"],
+        "conflict"
+    );
+    assert_eq!(
+        call(
+            &app,
+            &origin,
+            "appendFileImport",
+            chunk(&f, &app, id, 2, b"c")
+        )
+        .await["value"]["nextOffset"],
+        "3"
+    );
+    assert_eq!(
+        call(&app, &origin, "finishFileImport", next(&f, &app, id)).await["ok"],
+        true
+    );
+    assert_eq!(
+        std::fs::read(
+            app.core
+                .host()
+                .config()
+                .upload_dir("fixture")
+                .join(id)
+                .join("bytes")
+        )
+        .unwrap(),
+        b"abc"
+    );
+    assert!(f.calls().is_empty());
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replaced_thread_cannot_publish_the_original_spool() {
+    let (f, app) = Fixture::new(caps()).await;
+    connected(&app).await;
+    let origin = FileImportOrigin::default();
+    let mut original = f;
+    original.thread.topic_id = None;
+    let first = call(
+        &app,
+        &origin,
+        "beginFileImport",
+        begin(&original, &app, "replaced", 3),
+    )
+    .await;
+    assert_eq!(first["ok"], true, "{first}");
+    let id = first["value"]["importId"].as_str().unwrap();
+    assert_eq!(
+        call(
+            &app,
+            &origin,
+            "appendFileImport",
+            chunk(&original, &app, id, 0, b"abc")
+        )
+        .await["ok"],
+        true
+    );
+    app.read(|db| {
+        let stored = ch_db::get_conversation(db.conn(), "fixture", "chat")?.unwrap();
+        db.conn()
+            .execute("DELETE FROM conversation WHERE id=?1", [stored.id])
+            .map_err(ch_db::Error::from)?;
+        ch_db::insert_conversation(db.conn(), &stored)?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        call(&app, &origin, "finishFileImport", next(&original, &app, id)).await["error"]["code"],
+        "conflict"
+    );
+    empty_upload(&app, &app.core.host().config().upload_dir("fixture")).await;
+    assert!(original.calls().is_empty());
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancellation_transport_loss_timeout_and_shutdown_drop_the_anonymous_original() {
+    let (f, app) = Fixture::new(caps()).await;
+    connected(&app).await;
+    let uploads = app.core.host().config().upload_dir("fixture");
+    for label in ["cancel", "lost", "expiry", "shutdown"] {
+        let origin = FileImportOrigin::default();
+        let reply = call(&app, &origin, "beginFileImport", begin(&f, &app, label, 12)).await;
+        assert_eq!(reply["ok"], true, "{label}: {reply}");
+        let id = reply["value"]["importId"].as_str().unwrap();
+        assert_eq!(
+            call(
+                &app,
+                &origin,
+                "appendFileImport",
+                chunk(&f, &app, id, 0, b"abc")
+            )
+            .await["ok"],
+            true
+        );
+        match label {
+            "cancel" => assert_eq!(
+                call(&app, &origin, "cancelFileImport", next(&f, &app, id)).await["ok"],
+                true
+            ),
+            "lost" => origin.close(),
+            "expiry" => lock(&app.ingress.ledger)
+                .import
+                .as_ref()
+                .unwrap()
+                .expire_for_test(),
+            _ => app.shutdown().await,
+        }
+        empty_upload(&app, &uploads).await;
+        if label != "shutdown" {
+            assert_eq!(
+                call(&app, &origin, "finishFileImport", next(&f, &app, id)).await["error"]["code"],
+                "not_found"
+            );
+            assert_eq!(
+                f.page(&app, Some(label)).await["items"][0]["state"],
+                "cancelled"
+            );
+        }
+    }
+    assert!(f.calls().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn cancel_during_original_stage_copy_vetoes_publication_until_actual_worker_drains() {
+    let (f, app) = Fixture::new(caps()).await;
+    let app = Arc::new(app);
+    connected(&app).await;
+    let origin = FileImportOrigin::default();
+    let first = call(
+        &app,
+        &origin,
+        "beginFileImport",
+        begin(&f, &app, "held-copy", 3),
+    )
+    .await;
+    assert_eq!(first["ok"], true, "{first}");
+    let id = first["value"]["importId"].as_str().unwrap();
+    assert_eq!(
+        call(
+            &app,
+            &origin,
+            "appendFileImport",
+            chunk(&f, &app, id, 0, b"abc")
+        )
+        .await["ok"],
+        true
+    );
+    let (reached, rx) = tokio::sync::oneshot::channel();
+    let reached = Mutex::new(Some(reached));
+    let (release, end) = std::sync::mpsc::channel();
+    let end = Mutex::new(end);
+    *lock(&app.ingress.checkpoint) = Some(Arc::new(move |point| {
+        if point == "import-publication"
+            && let Some(signal) = lock(&reached).take()
+        {
+            let _ = signal.send(());
+            lock(&end).recv_timeout(Duration::from_secs(8)).unwrap();
+        }
+        Ok(())
+    }));
+    let finish = {
+        let app = app.clone();
+        let origin = origin.clone();
+        let params = next(&f, &app, id);
+        tokio::spawn(async move { call(&app, &origin, "finishFileImport", params).await })
+    };
+    tokio::time::timeout(Duration::from_secs(8), rx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        call(&app, &origin, "cancelFileImport", next(&f, &app, id)).await["ok"],
+        true
+    );
+    assert!(!finish.is_finished());
+    assert_eq!(app.ingress.scan.available_permits(), 0);
+    assert!(f.calls().is_empty());
+    release.send(()).unwrap();
+    assert_eq!(finish.await.unwrap()["error"]["code"], "conflict");
+    empty_upload(&app, &app.core.host().config().upload_dir("fixture")).await;
+    assert_eq!(
+        f.page(&app, Some("held-copy")).await["items"][0]["state"],
+        "cancelled"
+    );
+    app.shutdown().await;
+}
+
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn original_socket(app: Arc<App>) -> (Socket, tokio::task::JoinHandle<()>) {
+    use crate::development_transport::{Operations, dispatch_frames_admitted_with_import_origin};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let admission = app.clone();
+        let operations = Operations::new();
+        dispatch_frames_admitted_with_import_origin(
+            socket,
+            app.subscribe_renderer(),
+            operations.clone(),
+            move |raw, previous| admission.admit_transport_frame_reused(raw, previous),
+            move |request, caller, admission, origin| {
+                let app = app.clone();
+                async move {
+                    app.request_with_admitted_liveness(
+                        request,
+                        caller,
+                        admission.with_import_origin(origin),
+                    )
+                    .await
+                }
+            },
+        )
+        .await
+        .unwrap();
+        operations.drain().await;
+    });
+    let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{address}"))
+        .await
+        .unwrap();
+    (ws, server)
+}
+
+async fn socket_call(ws: &mut Socket, method: &str, params: Value) -> Value {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    ws.send(Message::text(
+        json!({
+            "id":"import","request":{"method":method,"params":params}
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let frame = ws.next().await.unwrap().unwrap();
+            let value: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+            if value["id"] == "import" {
+                break value["reply"].clone();
+            }
+        }
+    })
+    .await
+    .expect("original socket import reply")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn authenticated_foreign_socket_cannot_replay_append_finish_or_cancel_import() {
+    let (f, app) = Fixture::new(caps()).await;
+    let app = Arc::new(app);
+    connected(&app).await;
+    let (mut original, owned) = original_socket(app.clone()).await;
+    let (mut foreign, other) = original_socket(app.clone()).await;
+    let setup = begin(&f, &app, "owned-socket", 3);
+    let begun = socket_call(&mut original, "beginFileImport", setup.clone()).await;
+    assert_eq!(begun["ok"], true, "{begun}");
+    let id = begun["value"]["importId"].as_str().unwrap();
+    assert_eq!(
+        socket_call(&mut foreign, "beginFileImport", setup.clone()).await["error"]["code"],
+        "conflict"
+    );
+    assert_eq!(
+        socket_call(&mut original, "beginFileImport", setup).await,
+        begun
+    );
+
+    for (method, params) in [
+        ("appendFileImport", chunk(&f, &app, id, 0, b"xyz")),
+        ("finishFileImport", next(&f, &app, id)),
+        ("cancelFileImport", next(&f, &app, id)),
+    ] {
+        assert_eq!(
+            socket_call(&mut foreign, method, params).await["error"]["code"],
+            "not_found"
+        );
+    }
+    let mut legacy_cancel = f.scope(&app);
+    legacy_cancel["stageId"] = json!(id);
+    assert_eq!(
+        socket_call(&mut foreign, "cancelFileSelection", legacy_cancel.clone()).await["error"]["code"],
+        "conflict"
+    );
+    assert_eq!(
+        socket_call(
+            &mut original,
+            "appendFileImport",
+            chunk(&f, &app, id, 0, b"abc")
+        )
+        .await["value"]["nextOffset"],
+        "3"
+    );
+    assert_eq!(
+        socket_call(&mut original, "finishFileImport", next(&f, &app, id)).await["value"]["state"],
+        "ready"
+    );
+    assert_eq!(
+        socket_call(&mut foreign, "cancelFileImport", next(&f, &app, id)).await["error"]["code"],
+        "not_found"
+    );
+    original.close(None).await.unwrap();
+    owned.await.unwrap();
+    assert_eq!(
+        f.page(&app, Some("owned-socket")).await["items"][0]["state"],
+        "ready"
+    );
+    let uploads = app.core.host().config().upload_dir("fixture");
+    assert_eq!(
+        std::fs::read(uploads.join(id).join("bytes")).unwrap(),
+        b"abc"
+    );
+    assert_eq!(
+        socket_call(&mut foreign, "cancelFileSelection", legacy_cancel).await["ok"],
+        true
+    );
+    empty_upload(&app, &uploads).await;
+    foreign.close(None).await.unwrap();
+    other.await.unwrap();
+    assert!(f.calls().is_empty());
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn cancellation_or_origin_loss_before_settlement_never_exposes_committed_ready() {
+    for mode in ["cancel", "lost"] {
+        let (f, app) = Fixture::new(caps()).await;
+        let app = Arc::new(app);
+        connected(&app).await;
+        let origin = FileImportOrigin::default();
+        let first = call(
+            &app,
+            &origin,
+            "beginFileImport",
+            begin(&f, &app, "settlement", 3),
+        )
+        .await;
+        assert_eq!(first["ok"], true, "{first}");
+        let id = first["value"]["importId"].as_str().unwrap();
+        assert_eq!(
+            call(
+                &app,
+                &origin,
+                "appendFileImport",
+                chunk(&f, &app, id, 0, b"abc")
+            )
+            .await["ok"],
+            true
+        );
+        let (settlement, reached_settlement) = tokio::sync::oneshot::channel();
+        let settlement = Mutex::new(Some(settlement));
+        let (retirement, reached_retirement) = tokio::sync::oneshot::channel();
+        let retirement = Mutex::new(Some(retirement));
+        let (settle, await_settle) = std::sync::mpsc::channel();
+        let await_settle = Mutex::new(await_settle);
+        let (retire, await_retire) = std::sync::mpsc::channel();
+        let await_retire = Mutex::new(await_retire);
+        *lock(&app.ingress.checkpoint) = Some(Arc::new(move |point| {
+            if point == "import-settlement"
+                && let Some(signal) = lock(&settlement).take()
+            {
+                let _ = signal.send(());
+                lock(&await_settle)
+                    .recv_timeout(Duration::from_secs(8))
+                    .unwrap();
+            }
+            if point == "import-retirement"
+                && let Some(signal) = lock(&retirement).take()
+            {
+                let _ = signal.send(());
+                lock(&await_retire)
+                    .recv_timeout(Duration::from_secs(8))
+                    .unwrap();
+            }
+            Ok(())
+        }));
+        let mut notices = app.subscribe_renderer();
+        let pending = {
+            let app = app.clone();
+            let origin = origin.clone();
+            let params = next(&f, &app, id);
+            tokio::spawn(async move { call(&app, &origin, "finishFileImport", params).await })
+        };
+        tokio::time::timeout(Duration::from_secs(8), reached_settlement)
+            .await
+            .unwrap()
+            .unwrap();
+        let uploads = app.core.host().config().upload_dir("fixture");
+        assert_eq!(
+            std::fs::read(uploads.join(id).join("bytes")).unwrap(),
+            b"abc"
+        );
+        assert_eq!(
+            f.page(&app, Some("settlement")).await["items"][0]["state"],
+            "copying"
+        );
+        if mode == "cancel" {
+            assert_eq!(
+                call(&app, &origin, "cancelFileImport", next(&f, &app, id)).await["ok"],
+                true
+            );
+        } else {
+            origin.close();
+        }
+        settle.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(8), reached_retirement)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            f.page(&app, Some("settlement")).await["items"][0]["state"],
+            "cancelling"
+        );
+        assert_eq!(
+            call(&app, &origin, "enqueueFile", f.enqueue(&app, id)).await["error"]["code"],
+            "conflict"
+        );
+        while notices.try_recv().is_ok() {
+            assert_ne!(
+                f.page(&app, Some("settlement")).await["items"][0]["state"],
+                "ready"
+            );
+        }
+        retire.send(()).unwrap();
+        assert_eq!(pending.await.unwrap()["error"]["code"], "conflict");
+        empty_upload(&app, &uploads).await;
+        assert_eq!(
+            f.page(&app, Some("settlement")).await["items"][0]["state"],
+            "cancelled"
+        );
+        assert!(f.calls().is_empty());
+        assert!(app.outbox.list("fixture").unwrap().is_empty());
+        app.shutdown().await;
+    }
+}

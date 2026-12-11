@@ -1,8 +1,9 @@
-use ch_app::{App, Invalidation};
+use ch_app::{App, FileImportOrigin, Invalidation};
 use serde_json::Value;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use tauri::{Emitter, Manager, RunEvent};
 use tokio::sync::broadcast::error::RecvError;
+use tokio_util::sync::CancellationToken;
 
 #[cfg(target_os = "linux")]
 mod save_dialog;
@@ -13,6 +14,8 @@ mod launch;
 mod tray;
 #[cfg(target_os = "linux")]
 mod notifications;
+#[cfg(target_os = "linux")]
+mod native_file_drop;
 
 #[cfg(target_os = "linux")]
 #[tauri::command]
@@ -20,9 +23,27 @@ async fn take_notification_open(app: tauri::State<'_, Arc<App>>) -> Result<Optio
     Ok(app.take_notification_open().await)
 }
 
+struct RendererLifetime {
+    caller: CancellationToken,
+    import: Mutex<FileImportOrigin>,
+}
+
 #[tauri::command]
-async fn core_request(raw:String, app: tauri::State<'_, Arc<App>>) -> Result<Value, ()> {
-    Ok(app.request_raw(raw).await)
+async fn core_request(raw:String, app: tauri::State<'_, Arc<App>>, renderer: tauri::State<'_, RendererLifetime>) -> Result<Value, ()> {
+    let import = renderer.import.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    Ok(app.request_raw_with_import_origin(raw, renderer.caller.clone(), import).await)
+}
+
+fn renderer_page_load(webview: &tauri::Webview, page: &tauri::webview::PageLoadPayload<'_>) {
+    if webview.label() == "main"
+        && webview.window().label() == "main"
+        && matches!(page.event(), tauri::webview::PageLoadEvent::Started)
+        && let Some(renderer) = webview.try_state::<RendererLifetime>()
+    {
+        let mut origin = renderer.import.lock().unwrap_or_else(PoisonError::into_inner);
+        origin.close();
+        *origin = FileImportOrigin::default();
+    }
 }
 
 #[tauri::command]
@@ -40,15 +61,24 @@ fn main() {
         eprintln!("{}", launch::USAGE);
         std::process::exit(2);
     };
-    let builder=tauri::Builder::default();
+    let builder = tauri::Builder::default().on_page_load(|webview, page| {
+        #[cfg(target_os = "linux")]
+        native_file_drop::page_load(webview, page);
+        renderer_page_load(webview, page);
+    });
     #[cfg(target_os = "linux")]
     let builder=cached_media::register(builder);
     #[cfg(target_os = "linux")]
-    let builder=builder.invoke_handler(tauri::generate_handler![core_request,clear_history_request,take_notification_open,cached_media::cached_media_bytes]);
+    let builder=builder.invoke_handler(tauri::generate_handler![
+        core_request, clear_history_request, take_notification_open, cached_media::cached_media_bytes,
+        native_file_drop::native_file_drop_document, native_file_drop::arm_native_file_drop, native_file_drop::disarm_native_file_drop,
+        native_file_drop::stage_native_file_drop, native_file_drop::discard_native_file_drop_batch,
+    ]);
     #[cfg(not(target_os = "linux"))]
     let builder=builder.invoke_handler(tauri::generate_handler![core_request,clear_history_request]);
     #[cfg(target_os = "linux")]
-    let builder = builder.on_window_event(tray::window_event);
+    let builder = builder.on_window_event(tray::window_event)
+        .on_window_event(native_file_drop::window_event);
     let app=builder
         .setup(move|tauri_app|{
             let plugins = match &options.plugins_dir {
@@ -82,6 +112,10 @@ fn main() {
                     let _=handle.emit("core-change",event);
                 }
             });
+            tauri_app.manage(RendererLifetime {
+                caller: app.shutdown_signal(),
+                import: Mutex::new(FileImportOrigin::default()),
+            });
             let app=Arc::new(app);
             tauri_app.manage(app.clone());
             #[cfg(target_os = "linux")]
@@ -100,10 +134,19 @@ fn main() {
         }
     };
     app.run(|handle, event| {
-        if let RunEvent::Exit = event
-            && let Some(app) = handle.try_state::<Arc<App>>()
-        {
-            tauri::async_runtime::block_on(app.shutdown());
+        match event {
+            RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "main" => {
+                if let Some(renderer) = handle.try_state::<RendererLifetime>() {
+                    renderer.import.lock().unwrap_or_else(PoisonError::into_inner).close();
+                    renderer.caller.cancel();
+                }
+            }
+            RunEvent::Exit => {
+                if let Some(app) = handle.try_state::<Arc<App>>() {
+                    tauri::async_runtime::block_on(app.shutdown());
+                }
+            }
+            _ => {}
         }
     });
 }

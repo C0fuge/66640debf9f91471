@@ -6,23 +6,111 @@ import { noPhotoUpload } from "./noPhotoUpload";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/App";
+import { createNativeClient } from "../../src/core/adapters/native";
+import type { listen } from "@tauri-apps/api/event";
+import type { NativeDropBounds, NativeDropNotice } from "../../src/core/nativeFileDrop";
 import { defaultPreferencesView } from "../../src/preferences/model";
 import { draftFor } from "../../src/components/composer/drafts";
 import { fileDraft } from "../../src/components/composer/fileIngress";
-import type { ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, OutboxItem, ThreadKey } from "../../src/core";
+import type { ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, OutboxItem, PluginSummary, ThreadKey } from "../../src/core";
+import type { BeginFileImport, FileImportTarget } from "../../src/core/fileImport";
 import "../../src/styles.css";
 
-// Typed receipt fixture only. No files, native dialogs, remote accounts or bytes.
+const options = new URLSearchParams(location.search);
+const importSupport = options.has("import");
+const nativeSupport = options.has("nativeDrop");
+
+// Typed synthetic receipts. The import scenario alone receives disposable fixture bytes.
 const sessionId = "1".repeat(32);
-const plugin = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running" as const,
-  capabilities: { "send.text": true, "send.file": true, "send.as_file": true, "send.spoiler": true }, authMethods: [], settingsSchema: null };
-const accounts = ["Alpha", "Beta"].map(accountId => ({ accountId, pluginId: "fixture", label: accountId,
+const plugin: PluginSummary = { pluginId: importSupport ? "telegram" : "fixture", name: "Fixture", brandColor: null, phase: "running",
+  capabilities: { "send.text": true, "send.file": true, "send.as_file": true, "send.spoiler": true,
+    ...(importSupport ? { "send.album": { layout: "grouped_messages", max: 10 }, "send.entities": { types: ["bold", "mention"] } } : {}) },
+  ...(importSupport ? { negotiatedApi: { major: 1, minor: 17 } } : {}), authMethods: [], settingsSchema: null };
+const accounts = ["Alpha", "Beta"].map(accountId => ({ accountId, pluginId: plugin.pluginId, label: accountId,
   enabled: true, phase: "running" as const, state: "connected", reconnecting: false }));
 const listeners = new Set<(c: CoreChange) => void>();
 const requests: CoreRequest[] = [];
 const stages: FileStage[] = [];
+const imports = new Map<string, { start: BeginFileImport; bytes: number[] }>();
+let holdImportStep: "begin" | "append" | "finish" | null = null;
+let releaseImport: (() => void) | null = null;
+let lostFinish = false;
+function transferPause(step: typeof holdImportStep) {
+  if (holdImportStep !== step) return Promise.resolve();
+  holdImportStep = null;
+  return new Promise<void>(resolve => { releaseImport = resolve; });
+}
+function matchedImport(target: FileImportTarget) {
+  const item = imports.get(target.importId);
+  if (!item || item.start.sessionId !== target.sessionId || !equal(item.start.thread, target.thread)) throw { code: "conflict" };
+  return item;
+}
+
 let serial = 2, mode: "unknown" | "consumed" = "unknown", hold = false, removalUnknown = false, release: (() => void) | null = null;
 const equal = (a: ThreadKey, b: ThreadKey) => JSON.stringify(a) === JSON.stringify(b);
+const nativeCommands: { command: string; args: Record<string, unknown> }[] = [];
+const nativeHandlers = new Set<(value: unknown) => void>();
+const nativeDocument = "d".repeat(32);
+let armed: { thread: ThreadKey; sessionId: string; viewId: string; bounds: NativeDropBounds } | null = null;
+let sequence = 0, failNative = false, holdNative = false;
+let nativeStatusFailure: "unavailable" | "conflict" | null = null;
+let releaseNative: (() => void) | null = null;
+const nativeTargets = new Map<string, { viewId: string; batchId: string; index: number }>();
+const nativeStages = new Map<string, { stage: FileStage; viewId: string }>();
+const mockNativeListen: typeof listen = async (event, listener, options) => {
+  if (event !== "native-file-drop" || JSON.stringify(options?.target) !== JSON.stringify({ kind: "WebviewWindow", label: "main" })) {
+    throw Error("wrong native event target");
+  }
+  const callback = (value: unknown) => listener({ event, id: 1, payload: value as never });
+  nativeHandlers.add(callback);
+  return () => { nativeHandlers.delete(callback); };
+};
+const native = createNativeClient(async (command, args) => {
+  nativeCommands.push(structuredClone({ command, args }));
+  if (command === "native_file_drop_document") return nativeDocument;
+  if (args.documentId !== nativeDocument || typeof args.viewId !== "string") throw Error("wrong native document");
+  if (command === "arm_native_file_drop" || command === "disarm_native_file_drop") {
+    if (typeof args.sequence !== "number" || args.sequence <= sequence) return false;
+    sequence = args.sequence;
+    if (command === "arm_native_file_drop") {
+      armed = args as unknown as NonNullable<typeof armed>;
+    } else if (armed?.viewId === args.viewId) {
+      armed = null;
+      for (const [id, file] of nativeTargets) if (file.viewId === args.viewId) nativeTargets.delete(id);
+      for (const { stage, viewId } of nativeStages.values()) {
+        if (viewId === args.viewId && stage.state === "copying") stage.state = "cancelled";
+      }
+    }
+    return true;
+  }
+  if (command === "discard_native_file_drop_batch") {
+    for (const [id, file] of nativeTargets) if (file.viewId === args.viewId && file.batchId === args.batchId) nativeTargets.delete(id);
+    return true;
+  }
+  if (command === "stage_native_file_drop") {
+    const target = nativeTargets.get(String(args.dropId));
+    if (!target || !armed || target.viewId !== armed.viewId || armed.viewId !== args.viewId
+      || args.sessionId !== sessionId || !equal(args.thread as ThreadKey, armed.thread) || typeof args.requestKey !== "string"
+      || [...nativeTargets.values()].some(file => file.batchId === target.batchId && file.index < target.index)) {
+      return { ok:false, error:{ code:"conflict" } };
+    }
+    nativeTargets.delete(String(args.dropId));
+    if (failNative) { failNative = false; return { ok:false, error:{ code:"conflict" } }; }
+    const stage: FileStage = { thread: structuredClone(armed.thread), sessionId, requestKey: args.requestKey,
+      stageId: (++serial).toString(16).padStart(32, "0"), state: "copying", name: `desktop-file-${target.index + 1}.png`,
+      bytes: "7", copiedBytes: "0", format: "png", outboxId: null, outboxRow: null, error: null };
+    nativeStages.set(stage.stageId, { stage, viewId: armed.viewId });
+    stages.unshift(stage);
+    emit(stage.thread.accountId);
+    if (holdNative) {
+      holdNative = false;
+      await new Promise<void>(resolve => { releaseNative = resolve; });
+    }
+    return { ok:true, value:structuredClone(stage) };
+  }
+  throw Error("unexpected native command");
+}, mockNativeListen);
+
 const emit = (accountId: string) => listeners.forEach(l => l({ kind: "account", accountId }));
 function chat(accountId: string): ChatSummary {
   return { thread: { accountId, chatId: "chat", topicId: "42" }, title: `${accountId} files`, kind: "group", archived: false,
@@ -30,6 +118,7 @@ function chat(accountId: string): ChatSummary {
 }
 const unused = async () => { throw { code: "unsupported" }; };
 const client: CoreClient = {
+  ...(nativeSupport ? { nativeFileDrop: native.nativeFileDrop } : {}),
   ...noPinnedOrder,
   ...noFolderRules,
   ...noAccountSignOut,
@@ -93,7 +182,11 @@ const client: CoreClient = {
   setContact: async () => { throw Error("Unexpected contact write"); },
   setUserBlocked: async () => { throw Error("Unexpected blocked-user fixture write"); },
   createChatTopic: unused, editChatTopic: unused, pinChatTopic: unused,
-  getAppPreferences: async()=>defaultPreferencesView(), saveAppPreferences: async()=>{throw {code:"unsupported"};},
+  getAppPreferences: async()=> {
+    const view = defaultPreferencesView();
+    if (options.has("ru")) view.preferences.locale = "ru";
+    return view;
+  }, saveAppPreferences: async()=>{throw {code:"unsupported"};},
   reviewChatLeave:unused,discardChatLeave:unused,leaveChat:unused,chatLeaveStatus:unused,
   readOwnProfileEdit:unused,reviewOwnProfileUpdate:unused,updateOwnProfile:unused,ownProfileUpdateStatus:unused,discardOwnProfileUpdate:unused,
   openProfilePhoto: unused, getOwnProfile: unused, getSenderProfile: unused,
@@ -108,17 +201,79 @@ const client: CoreClient = {
   subscribe: async listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   inventory: async () => {
     if (new URLSearchParams(location.search).has("storageFailed")) throw { code: "unavailable", reason: "storageUnavailable" };
-    return structuredClone({ plugins: [plugin], accounts, mediaAccess: { saveCopy: false }, composerAccess: { chooseFile: true } });
+    return structuredClone({ plugins: [plugin], accounts, mediaAccess: { saveCopy: false }, composerAccess: { chooseFile: true, ...(importSupport ? { importFile: true as const } : {}) } });
   },
   listChats: async ({ accountId }) => [chat(accountId)],
-  history: async () => ({ items: [], moreOlder: false, moreNewer: false, ownerContext: null }),
+  history: async ({ thread }) => ({ items: importSupport ? [{ kind: "message", message: { rowKey: "1", messageId: "reply-target", topicId: thread.topicId,
+    direction: "in", senderName: "Fixture sender", text: "Source message for reply", sentAt: "42", entities: [], mediaKind: null,
+    edited: false, deleted: false, delivery: null, replyTo: null } }] : [], moreOlder: false, moreNewer: false,
+    ownerContext: importSupport ? { accountId: thread.accountId, sessionId: "a".repeat(32), contextToken: "b".repeat(32) } : null }),
   listOutbox: async ({ thread }): Promise<OutboxItem[]> => [
     { kind: "sendFile", id: "previous-file", thread, state: "sending", doneBytes: "5", totalBytes: "12", echoRowKey: null, nextAttemptAt: null, outcomeUnknown: false },
     { kind: "sendFile", id: "failed-file", thread, state: "failed", doneBytes: null, totalBytes: null, echoRowKey: null, nextAttemptAt: null, outcomeUnknown: true },
   ],
   listFileStages: async params => {
     const items = stages.filter(s => equal(s.thread, params.thread) && (params.requestKey === null || s.requestKey === params.requestKey));
+    if (nativeStatusFailure && params.requestKey !== null
+      && items.some(item => item.state === "copying" && nativeStages.has(item.stageId))) {
+      const code = nativeStatusFailure;
+      nativeStatusFailure = null;
+      throw { code };
+    }
     return structuredClone({ sessionId, items: items.slice(0, 16), nextCursor: null, remainingRequestKeys: 4096 - stages.length });
+  },
+  beginFileImport: async params => {
+    requests.push(structuredClone({ method: "beginFileImport", params }));
+    if (!importSupport || imports.size || params.sessionId !== sessionId || !equal(params.thread, chat(params.thread.accountId).thread)) throw { code: "conflict" };
+    const importId = (++serial).toString(16).padStart(32, "0");
+    imports.set(importId, { start: structuredClone(params), bytes: [] });
+    await transferPause("begin");
+    return { importId, nextOffset: "0" };
+  },
+  appendFileImport: async params => {
+    requests.push(structuredClone({ method: "appendFileImport", params }));
+    await transferPause("append");
+    const item = matchedImport(params);
+    const bytes = atob(params.chunk);
+    if (params.offset !== String(item.bytes.length) || bytes.length < 1 || bytes.length > 48 * 1024) throw { code: "conflict" };
+    for (const byte of bytes) item.bytes.push(byte.charCodeAt(0));
+    return { nextOffset: String(item.bytes.length) };
+  },
+  finishFileImport: async params => {
+    requests.push(structuredClone({ method: "finishFileImport", params }));
+    const item = matchedImport(params);
+    if (item.start.size !== String(item.bytes.length)) throw { code: "conflict" };
+    imports.delete(params.importId);
+    const png = item.bytes.slice(0, 8).join(",") === "137,80,78,71,13,10,26,10";
+    const stage: FileStage = { thread: params.thread, sessionId, requestKey: item.start.requestKey, stageId: params.importId, state: "ready",
+      name: item.start.name, bytes: item.start.size, copiedBytes: item.start.size, format: png ? "png" : "other",
+      outboxId: null, outboxRow: null, error: null };
+    stages.unshift(stage);
+    emit(params.thread.accountId);
+    await transferPause("finish");
+    if (lostFinish) { lostFinish = false; throw { code: "unavailable", outcomeUnknown: true }; }
+    return structuredClone(stage);
+  },
+  cancelFileImport: async params => {
+    requests.push(structuredClone({ method: "cancelFileImport", params }));
+    if (imports.has(params.importId)) { matchedImport(params); imports.delete(params.importId); }
+    else {
+      const stage = stages.find(row => row.stageId === params.importId && row.sessionId === params.sessionId && equal(row.thread, params.thread));
+      if (!stage || stage.state !== "ready") throw { code: "conflict" };
+      stage.state = "cancelled";
+    }
+    emit(params.thread.accountId);
+    return null;
+  },
+  sendStagedAlbum: async params => {
+    requests.push(structuredClone({ method: "sendStagedAlbum", params }));
+    for (const id of params.stageIds) {
+      const stage = stages.find(row => row.stageId === id && row.sessionId === params.sessionId && equal(row.thread, params.thread));
+      if (!stage || stage.state !== "ready") throw { code: "conflict" };
+      stage.state = "albumSent";
+    }
+    emit(params.thread.accountId);
+    return { status: "sent", messageId: "album-ack" };
   },
   startFileSelection: async params => {
     requests.push(structuredClone({ method: "startFileSelection", params }));
@@ -153,7 +308,13 @@ const client: CoreClient = {
     stage.state = "cancelled"; emit(stage.thread.accountId); return structuredClone(stage);
   },
   retryOutbox: unused, cancelOutbox: unused,
-  fillGap: unused, enqueueText: unused, editText: unused, deleteMessages: unused, pinMessage: unused, unpinMessage: unused,
+  enqueueText: async params => {
+    requests.push(structuredClone({ method: "enqueueText", params }));
+    if (!importSupport) return unused();
+    return { thread: params.thread, kind: "sendText", id: "text-ack", state: "queued", echoRowKey: null,
+      nextAttemptAt: null, doneBytes: null, totalBytes: null, outcomeUnknown: false };
+  },
+  fillGap: unused, editText: unused, deleteMessages: unused, pinMessage: unused, unpinMessage: unused,
   refreshChatFlags: unused, setChatFlag: unused, setChatAutoDelete: unused,
   votePoll: unused, closePoll: unused, refreshPoll: unused, refreshMessageReactions: unused, setMessageReactions: unused, listMessageReactors: unused,
   startMediaDownload: unused, startMediaSave: unused, listMediaJobs: unused, cancelMediaJob: unused, openCachedMessage: unused, search: unused,
@@ -162,8 +323,41 @@ const client: CoreClient = {
 declare global { interface Window { fileFixture: {
   requests(): CoreRequest[]; ready(account: string): void; mode(value: "unknown" | "consumed"): void;
   hold(): void; release(): void; capacity(): void; removalUnknown(): void; removalCaption(): string; clearRemovalFixture(): void; storageFailure(): void; reset(): void; draft(): string;
+  holdImport(step: "begin" | "append" | "finish"): void; importHeld(): boolean; releaseImport(): void; loseFinish(): void;
+  nativeCommands(): typeof nativeCommands; nativeArmed(): typeof armed;
+  emitNative(value: unknown): void; finishNative(): void; holdNative(): void; nativeHeld(): boolean; releaseNative(): void; failNative(): void;
+  failNativeStatus(code: NonNullable<typeof nativeStatusFailure>): void; failNativeReceipt(outcomeUnknown: boolean): void;
+
 } } }
 window.fileFixture = {
+  nativeCommands() { return structuredClone(nativeCommands); },
+  nativeArmed() { return armed ? structuredClone(armed) : null; },
+  emitNative(value) {
+    const notice = value as NativeDropNotice;
+    if (notice && typeof notice.dropId === "string") nativeTargets.set(notice.dropId, { viewId: notice.viewId, batchId: notice.batchId, index: notice.index });
+    nativeHandlers.forEach(listener => listener(value));
+  },
+  finishNative() {
+    const item = [...nativeStages.values()].find(record => record.stage.state === "copying");
+    if (item) { item.stage.state = "ready"; item.stage.copiedBytes = "7"; emit(item.stage.thread.accountId); }
+  },
+  holdNative() { holdNative = true; },
+  nativeHeld() { return releaseNative !== null; },
+  releaseNative() { releaseNative?.(); releaseNative = null; },
+  failNative() { failNative = true; },
+  failNativeStatus(code) { nativeStatusFailure = code; },
+  failNativeReceipt(outcomeUnknown) {
+    const item = [...nativeStages.values()].find(record => record.stage.state === "copying");
+    if (!item) throw Error("missing original native transfer");
+    item.stage.state = "failed";
+    item.stage.error = { code: "unavailable", reason: "storage", outcomeUnknown };
+    emit(item.stage.thread.accountId);
+  },
+
+  holdImport(step) { holdImportStep = step; },
+  importHeld() { return releaseImport !== null; },
+  releaseImport() { releaseImport?.(); releaseImport = null; },
+  loseFinish() { lostFinish = true; },
   removalUnknown() { removalUnknown = true; },
   removalCaption() { const stage = stages.find(s => s.state === "failed" && s.error?.reason === "storage"); return stage ? fileDraft(client, stage).caption : ""; },
   // A separate synthetic scenario starts after the retained-removal assertions.

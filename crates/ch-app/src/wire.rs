@@ -456,6 +456,10 @@ pub(crate) enum Request {
     ListFileStages { thread: Thread, #[serde(deserialize_with = "Option::deserialize")] cursor: Option<String>,
         #[serde(deserialize_with = "Option::deserialize")] request_key: Option<String> },
     CancelFileSelection { thread: Thread, session_id: String, stage_id: String },
+    BeginFileImport { thread: Thread, session_id: String, request_key: String, name: String, size: String },
+    AppendFileImport { thread: Thread, session_id: String, import_id: String, offset: String, chunk: String },
+    FinishFileImport { thread: Thread, session_id: String, import_id: String },
+    CancelFileImport { thread: Thread, session_id: String, import_id: String },
     EnqueueFile { thread: Thread, session_id: String, stage_id: String, caption: String, as_file: bool, spoiler: bool },
     SendStagedAlbum { thread: Thread, session_id: String, stage_ids: Vec<String>, caption: String },
     StartMediaDownload { thread: Thread, message_id: String, session_id: String, request_key: String, attachment_id: Option<String> },
@@ -744,6 +748,37 @@ pub(crate) fn valid_forward_batch_request(value: &Value) -> bool {
     matches!(serde_json::from_value::<Request>(value.clone()), Ok(Request::ForwardMessageToChats { thread, .. })
         if is_valid_id(&thread.account_id) && is_valid_id(&thread.chat_id)
             && thread.topic_id.as_deref().is_none_or(is_valid_id))
+}
+
+fn file_import_name(name: &str) -> bool {
+    matches!(name, "beginFileImport" | "appendFileImport" | "finishFileImport" | "cancelFileImport")
+}
+fn file_import_raw_method(key: &str, value: &serde_json::value::RawValue) -> bool {
+    key == "method" && serde_json::from_str::<String>(value.get()).is_ok_and(|name| file_import_name(&name))
+}
+pub(crate) fn file_import_raw_present(raw: &str) -> bool {
+    serde_json::from_str::<ch_protocol::group_create::RawMembers<'_>>(raw).is_ok_and(|members| {
+        members.0.iter().any(|(key, value)| file_import_raw_method(key, value))
+    })
+}
+pub(crate) fn valid_file_import_request(value: &Value) -> bool {
+    use ch_protocol::common::is_valid_id;
+    matches!(serde_json::from_value::<Request>(value.clone()),
+        Ok(Request::BeginFileImport { thread, .. } | Request::AppendFileImport { thread, .. } |
+        Request::FinishFileImport { thread, .. } | Request::CancelFileImport { thread, .. })
+        if is_valid_id(&thread.account_id) && is_valid_id(&thread.chat_id)
+            && thread.topic_id.as_deref().is_none_or(is_valid_id))
+}
+pub(crate) fn valid_file_import_transport_frame(raw: &str) -> bool {
+    let present = serde_json::from_str::<ch_protocol::group_create::RawMembers<'_>>(raw)
+        .is_ok_and(|members| members.0.iter().any(|(key, value)| file_import_raw_method(key, value)
+            || key == "request" && file_import_raw_present(value.get())));
+    if !present { return true; }
+    if raw.len() > 128 * 1024 { return false; }
+    let Ok(value) = raw_value(raw) else { return false; };
+    value.as_object().is_some_and(|members| members.len() == 2)
+        && value["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 128)
+        && valid_file_import_request(&value["request"])
 }
 
 pub(crate) fn raw_value(raw:&str)->Result<Value> {serde_json::from_str::<Unique>(raw).map(|v|v.0).map_err(|_|Failure::Invalid)}

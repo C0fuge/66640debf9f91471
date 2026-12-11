@@ -81,6 +81,10 @@ impl App {
         composer_access.insert("silentText".into(), json!(true));
         #[cfg(target_os = "linux")]
         composer_access.insert("batchForward".into(), json!(true));
+        #[cfg(target_os = "linux")]
+        if self.ingress.import_available() {
+            composer_access.insert("importFile".into(), json!(true));
+        }
         Ok(json!({"plugins":plugins.into_values().collect::<Vec<_>>(),"accounts":rows,"mediaAccess":{"saveCopy":self.media.save_available()},"composerAccess":composer_access}))
     }
 }

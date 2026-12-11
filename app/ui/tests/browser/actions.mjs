@@ -830,3 +830,5 @@ await import("./settings-search.mjs");
 await import("./batch-forward.mjs");
 await import("./silent-text.mjs");
 await import("./composer-suggestions.mjs");
+await import("./file-import.mjs");
+await import("./native-file-drop.mjs");

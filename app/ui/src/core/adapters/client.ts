@@ -1,3 +1,4 @@
+import { fileImportMethods, validFileImportParams, validFileImportReply, type FileImportMethod } from "../fileImport";
 import { validChatActivityChange } from "../chatActivity";
 import { validChatPreviewFields } from "../chatPreview";
 import { validConversationRead } from "../conversationRead";
@@ -148,6 +149,23 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   authorityAdmissions.add("setMaxChatFolderRules");
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
+      if (fileImportMethods.includes(name as FileImportMethod)) {
+        const method = name as FileImportMethod;
+        if (!validFileImportParams(method, params)) throw { ...failure("invalid_request"), retrySafe: false };
+        const input = structuredClone(params);
+        const unknown = { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
+        let reply: unknown;
+        try { reply = await send({ method, params: input } as CoreRequest); }
+        catch { throw unknown; }
+        let value: unknown;
+        try { value = unpack(reply, true); }
+        catch (cause) {
+          if (isObject(cause)) throw { ...cause, retrySafe: false };
+          throw unknown;
+        }
+        if (!closed(reply, ["ok", "value"]) || !validFileImportReply(method, value, input)) throw unknown;
+        return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
+      }
       if (name === "forwardMessageToChats") {
         if (!validForwardBatchRequest(params)) throw failure("invalid_request");
         params = structuredClone(params);
@@ -794,6 +812,10 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     listMediaJobs: method("listMediaJobs"),
     cancelMediaJob: method("cancelMediaJob"),
     startFileSelection: method("startFileSelection"),
+    beginFileImport: method("beginFileImport"),
+    appendFileImport: method("appendFileImport"),
+    finishFileImport: method("finishFileImport"),
+    cancelFileImport: method("cancelFileImport"),
     listFileStages: method("listFileStages"),
     cancelFileSelection: method("cancelFileSelection"),
     enqueueFile: method("enqueueFile"),

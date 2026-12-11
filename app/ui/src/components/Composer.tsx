@@ -11,6 +11,7 @@ import { threadId } from "./thread/shared";
 import { notifyLocalHistory } from "./thread/historySignal";
 import { useAccountReads } from "./thread/useAccountReads";
 import { uploadNotice } from "./composer/fileIngress";
+import { maxFilesPerImport, type FileImportInput } from "./composer/fileImport";
 import { FileComposer } from "./composer/FileComposer";
 import { SavedGifsPanel, savedGifsAvailable } from "./accounts/SavedGifsPanel";
 import { StickerComposer } from "./composer/StickerComposer";
@@ -27,8 +28,20 @@ const formatting = [
   ["strikethrough", "Strikethrough", "x", true], ["code", "Monospace", "m", true], ["spoiler", "Spoiler", "p", true],
 ] as const;
 
-function SelectedComposer({ client, chat, account, plugin, silentText }: {
-  client: CoreClient; chat: ChatSummary; account?: AccountSummary | null; plugin?: PluginSummary | null; silentText?: boolean;
+function offeredFiles(data: DataTransfer): ArrayLike<File> {
+  if (data.files.length) return data.files;
+  const files: File[] = [];
+  for (const item of data.items) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file) files.push(file);
+    if (files.length > maxFilesPerImport) break;
+  }
+  return files;
+}
+
+function SelectedComposer({ client, chat, account, plugin, silentText, importFile }: {
+  client: CoreClient; chat: ChatSummary; account?: AccountSummary | null; plugin?: PluginSummary | null; silentText?: boolean; importFile?: boolean;
 }) {
   const { t, renderNotice, locale, formatNumber } = useLocale();
   const { thread } = chat;
@@ -45,6 +58,12 @@ function SelectedComposer({ client, chat, account, plugin, silentText }: {
   const [observedOutbox, setObservedOutbox] = useState(-1);
   const [confirmItem, setConfirmItem] = useState<string | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const composer = useRef<HTMLElement>(null);
+  const fileImportInput = useRef<FileImportInput | null>(null);
+  const connectedFiles = account?.accountId === thread.accountId && account.enabled
+    && account.phase === "running" && account.state === "connected" && !account.reconnecting
+    && plugin?.pluginId === account.pluginId && plugin.phase === "running";
+  const importEnabled = importFile === true && connectedFiles;
   const canSyncDraft = !!(account?.enabled && account.phase === "running" && account.state === "connected"
     && plugin?.pluginId === "telegram" && plugin.capabilities?.["drafts.sync"] === true);
   useEffect(() => {
@@ -173,7 +192,27 @@ function SelectedComposer({ client, chat, account, plugin, silentText }: {
   }
 
   const attention = items.filter(item => item.state === "failed" || item.state === "queued" || item.state === "sending").length;
-  return <section className="thread-composer" aria-label={t("Message composer")}>
+  return <section ref={composer} className="thread-composer" aria-label={t("Message composer")}
+    onDragOver={event => {
+      if (!event.nativeEvent.isTrusted) return;
+      const types = event.dataTransfer.types;
+      if (!types.includes("Files") && !(client.nativeFileDrop && types.includes("text/uri-list"))) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = canEdit && (client.nativeFileDrop ? connectedFiles : fileImportInput.current?.available())
+        ? "copy" : "none";
+    }}
+    onDrop={event => {
+      if (!event.nativeEvent.isTrusted) return;
+      if (client.nativeFileDrop) {
+        // The desktop drop action receives only an opaque main-webview notice.
+        if (event.dataTransfer.types.some(type => type === "Files" || type === "text/uri-list")) event.preventDefault();
+        return;
+      }
+      const files = offeredFiles(event.dataTransfer);
+      if (!files.length && !event.dataTransfer.types.includes("Files")) return;
+      event.preventDefault();
+      if (canEdit && files.length && fileImportInput.current?.receive(files, "drop")) textarea.current?.focus({ preventScroll: true });
+    }}>
     <div className="composer-auxiliary" role="region" tabIndex={0} aria-label={t("Composer details")}>
     <StickerComposer client={client} chat={chat} account={account} plugin={plugin} reply={draft.reply} onActivity={supportsSilent ? setStickerActive : undefined}/>
     <PollComposer client={client} chat={chat} account={account} plugin={plugin} onActivity={supportsSilent ? setPollActive : undefined}/>
@@ -231,7 +270,8 @@ function SelectedComposer({ client, chat, account, plugin, silentText }: {
       {canSyncDraft && <button type="button" onClick={() => entry.retrySync()}>{t("Sync draft")}</button>}
     </div>}
     {restricted && <div className="composer-status">{t("This conversation is read-only.")}</div>}
-    <FileComposer client={client} chat={chat} onActivity={supportsSilent ? setFileActive : undefined} />
+    <FileComposer client={client} chat={chat} importEnabled={importEnabled} importInput={fileImportInput}
+      nativeDropEnabled={connectedFiles && canEdit} composer={composer} onActivity={supportsSilent ? setFileActive : undefined} />
     {draft.reply && <div className="composer-reply" aria-label={t("Selected reply")}>
       <div><strong>{t("Reply to message")}</strong><div dir="auto"><MessagePreview>
         {draft.reply.previewLabel ? renderNotice(draft.reply.previewLabel) : draft.reply.preview}
@@ -264,6 +304,11 @@ function SelectedComposer({ client, chat, account, plugin, silentText }: {
             suggestions.input(event.currentTarget);
           }
         }}
+        onPaste={event => {
+          if (!event.nativeEvent.isTrusted || !canEdit || !fileImportInput.current?.available()) return;
+          const files = offeredFiles(event.clipboardData);
+          if (files.length && fileImportInput.current.receive(files, "paste")) event.preventDefault();
+        }}
         onSelect={event => suggestions.selection(event.currentTarget)} onBlur={suggestions.blur}
         onCompositionStart={event => suggestions.compositionStart(event.currentTarget)}
         onCompositionEnd={event => suggestions.compositionEnd(event.currentTarget)}
@@ -287,8 +332,8 @@ function SelectedComposer({ client, chat, account, plugin, silentText }: {
   </section>;
 }
 
-export function Composer({ client, chat, account, plugin, silentText }: ComposerProps) {
+export function Composer({ client, chat, account, plugin, silentText, importFile }: ComposerProps) {
 
   if (!chat) return null;
-  return <SelectedComposer key={threadId(chat.thread)} client={client} chat={chat} account={account} plugin={plugin} silentText={silentText} />;
+  return <SelectedComposer key={threadId(chat.thread)} client={client} chat={chat} account={account} plugin={plugin} silentText={silentText} importFile={importFile} />;
 }

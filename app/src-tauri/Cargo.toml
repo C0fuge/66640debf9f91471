@@ -24,6 +24,7 @@ tauri = "2.12"
 ch-app = { path = "../../crates/ch-app" }
 serde_json.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

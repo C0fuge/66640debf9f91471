@@ -76,6 +76,8 @@
 .composer-warning > div { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
 .composer-warning > button { margin-inline: 6px; }
 
+.composer-import-progress { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.composer-import-progress button { min-height: 34px; }
 .composer-files { margin-block: 4px 8px; }
 .composer-file-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .composer-file-panel { max-height: min(45vh, 400px); overflow: auto; margin-block: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 8px; }

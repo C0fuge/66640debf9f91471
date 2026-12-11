@@ -18,6 +18,8 @@ pub(crate) use photo::check_retained_source;
 pub use photo::{VerifiedPhotoStage,PhotoStageClaim,PhotoSnapshot,RetainedPhotoSource};
 mod copy;
 pub use copy::{CopyDescription,CopyInput};
+mod import_spool;
+pub use import_spool::ImportSpool;
 mod publisher;
 mod retirement;
 pub(crate) mod source_retirement;

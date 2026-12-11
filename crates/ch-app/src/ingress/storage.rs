@@ -6,7 +6,37 @@ use ch_protocol::{
 };
 use std::path::Path;
 
+/// Original parent generation and optional topic incarnation of a file selection.
+#[derive(PartialEq, Eq)]
+pub(super) struct StageTarget {
+    chat: ch_db::HistoryGeneration,
+    topic: Option<(i64, i64)>,
+}
+
 impl Service {
+    pub(super) fn stage_target(&self, thread: &Thread) -> Result<StageTarget> {
+        let db = lock(&self.db);
+        let snapshot = db.conn().unchecked_transaction().map_err(ch_db::Error::from)?;
+        let conn = &snapshot;
+        let chat = ch_db::get_conversation(conn, &thread.account_id, &thread.chat_id)?
+            .filter(|row| !row.is_gone && row.can_post != Some(false))
+            .ok_or(Failure::Missing)?;
+        let topic = thread
+            .topic_id
+            .as_deref()
+            .map(|id| {
+                let topic = ch_db::get_topic(conn, chat.id, id)?
+                    .filter(|row| !row.is_gone && !row.closed)
+                    .ok_or(Failure::Missing)?;
+                Ok::<_, Failure>((topic.id, topic.created_at))
+            })
+            .transpose()?;
+        Ok(StageTarget {
+            chat: ch_db::history_generation(conn, chat.id)?,
+            topic,
+        })
+    }
+
     pub(super) fn fs_owner(&self, a: &AccountRow) -> fs::Owner {
         fs::Owner {
             account: a.account_id.clone(),
@@ -237,6 +267,7 @@ impl Service {
                 birth: owner.created_at,
                 generation,
                 retired: false,
+                import_origin: None,
                 state: State::Ready,
                 name: None,
                 bytes: None,

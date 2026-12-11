@@ -1,9 +1,9 @@
 //! Browser development transport. This entry point only opens an isolated demo.
 use ch_app::{App, Invalidation, valid_account_sign_out_transport_frame, valid_folder_rules_transport_frame, valid_pinned_order_transport_frame, valid_chat_leave_transport_frame, valid_own_profile_transport_frame, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
-use ch_app::valid_forward_batch_transport_frame;
+use ch_app::{FileImportOrigin, valid_file_import_transport_frame, valid_forward_batch_transport_frame};
 #[path="../development_transport.rs"]
 mod development_transport;
-use development_transport::{Operations,dispatch_frames_admitted};
+use development_transport::{Operations,dispatch_frames_admitted_with_import_origin};
 #[cfg(test)] use development_transport::dispatch_frames;
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -181,9 +181,9 @@ async fn serve(
     let events = app.subscribe_renderer();
     ws.send(Message::text(r#"{"ready":true}"#)).await?;
     let admission=app.clone();
-    dispatch_frames_admitted(ws, events, operations, move|raw,previous|admission.admit_transport_frame_reused(raw,previous),move |request, caller, admission| {
+    dispatch_frames_admitted_with_import_origin(ws, events, operations, move|raw,previous|admission.admit_transport_frame_reused(raw,previous),move |request, caller, admission, origin| {
         let app = app.clone();
-        async move { app.request_with_admitted_liveness(request,caller,admission).await }
+        async move { app.request_with_admitted_liveness(request,caller,admission.with_import_origin(origin)).await }
     })
     .await
 }

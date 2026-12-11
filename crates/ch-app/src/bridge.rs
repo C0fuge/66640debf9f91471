@@ -72,6 +72,20 @@ impl App {
             Request::StartFileSelection {thread,session_id,request_key}=>self.ingress.start(thread,session_id,request_key).await,
             Request::ListFileStages {thread,request_key,cursor}=>self.ingress.list(thread,request_key,cursor).await,
             Request::CancelFileSelection {thread,session_id,stage_id}=>self.ingress.cancel(thread,session_id,stage_id).await,
+            #[cfg(target_os = "linux")]
+            Request::BeginFileImport {thread,session_id,request_key,name,size}=>self.ingress.begin_import(thread,session_id,request_key,name,size,admission.import_origin.clone().ok_or(Failure::Unavailable)?).await,
+            #[cfg(target_os = "linux")]
+            Request::AppendFileImport {thread,session_id,import_id,offset,chunk}=>self.ingress.append_import(thread,session_id,import_id,offset,chunk,admission.import_origin.as_ref().ok_or(Failure::Unavailable)?).await,
+            #[cfg(target_os = "linux")]
+            Request::FinishFileImport {thread,session_id,import_id}=>self.ingress.finish_import(thread,session_id,import_id,admission.import_origin.as_ref().ok_or(Failure::Unavailable)?).await,
+            #[cfg(target_os = "linux")]
+            Request::CancelFileImport {thread,session_id,import_id}=>self.ingress.cancel_import(thread,session_id,import_id,admission.import_origin.as_ref().ok_or(Failure::Unavailable)?).await,
+            #[cfg(not(target_os = "linux"))]
+            Request::BeginFileImport {thread,session_id,request_key,name,size}=>{let _=(thread,session_id,request_key,name,size);Err(Failure::Unsupported)},
+            #[cfg(not(target_os = "linux"))]
+            Request::AppendFileImport {thread,session_id,import_id,offset,chunk}=>{let _=(thread,session_id,import_id,offset,chunk);Err(Failure::Unsupported)},
+            #[cfg(not(target_os = "linux"))]
+            Request::FinishFileImport {thread,session_id,import_id}|Request::CancelFileImport {thread,session_id,import_id}=>{let _=(thread,session_id,import_id);Err(Failure::Unsupported)},
             Request::EnqueueFile {thread,session_id,stage_id,caption,as_file,spoiler}=>self.ingress.send(thread,session_id,stage_id,caption,as_file,spoiler).await,
             #[cfg(target_os = "linux")]
             Request::SendStagedAlbum {thread,session_id,stage_ids,caption}=>self.ingress.send_album(thread,session_id,stage_ids,caption).await,

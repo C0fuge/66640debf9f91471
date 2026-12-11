@@ -1,6 +1,10 @@
 import { useLocale, translate, type Locale } from "../../i18n";
-import { useLayoutEffect, useRef, useState } from "react";
-import type { ChatSummary, CoreClient, FileStage, FileStagePage, Inventory } from "../../core";
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import type { ChatSummary, CoreChange, CoreClient, FileStage, FileStagePage, Inventory } from "../../core";
+import { useNativeFileDrop, type NativeDropOffer } from "./useNativeFileDrop";
+import { nativeDropBusy, nativeDropChanges, stageNativeBatch, type NativeDropResult } from "./nativeDropTransfer";
+import { fileImportAvailable, validFileImportName } from "../../core/fileImport";
+import { fileImportQueue, maxFilesPerImport, type FileImportInput, type FileImportSource } from "./fileImport";
 import { failureText, threadId } from "../thread/shared";
 import { useAccountReads } from "../thread/useAccountReads";
 import { changeFile, fileAccess, fileAction, fileDraft, fileInProgress, isAlbumStage, isFileStagePage, learnFilePage,
@@ -61,7 +65,11 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album }: {
   </li>;
 }
 
-export function FileComposer({ client, chat, onActivity }: { client: CoreClient; chat: ChatSummary; onActivity?: (active: boolean) => void }) {
+export function FileComposer({ client, chat, importEnabled = false, importInput, nativeDropEnabled, composer, onActivity }: {
+  client: CoreClient; chat: ChatSummary; importEnabled?: boolean; importInput?: RefObject<FileImportInput | null>;
+  nativeDropEnabled?: boolean; composer?: RefObject<HTMLElement | null>;
+  onActivity?: (active: boolean) => void;
+}) {
   const { t, renderNotice, formatNumber } = useLocale();
   const [inventory, setInventory] = useState<Inventory | null>(null);
   const [page, setPage] = useState<FileStagePage | null>(null);
@@ -72,7 +80,34 @@ export function FileComposer({ client, chat, onActivity }: { client: CoreClient;
   const sending = useRef(false);
   const cursor = useRef<string | null>(null);
   const { thread } = chat;
+  const imports = useMemo(() => fileImportQueue(client), [client]);
+  const activeImport = useSyncExternalStore(imports.subscribe, imports.snapshot);
+  const ownImport = activeImport && threadId(activeImport.thread) === threadId(thread) ? activeImport : null;
+  const nativeChanges = useMemo(nativeDropChanges, [client, thread.accountId, thread.chatId, thread.topicId]);
+  const nativeRun = useRef<NativeDropOffer | null>(null);
+  const [nativeProgress, setNativeProgress] = useState<{ source: "drop"; position: number; total: number; cancelling: boolean } | null>(null);
+  const progress = ownImport ?? nativeProgress;
+  const importEpoch = useRef(0);
+  const [observedImport, setObservedImport] = useState(-1);
+  const importRun = useRef<{ cancel(): void } | null>(null);
+  const [importNotice, setImportNotice] = useState<NativeDropResult | null>(null);
+  const [importRefusal, setImportRefusal] = useState<"count" | "size" | "name" | null>(null);
+  useLayoutEffect(() => () => { importRun.current?.cancel(); }, [client, thread.accountId, thread.chatId, thread.topicId]);
+
+  function observeImport(change: CoreChange) {
+    if (change.kind === "account" && change.accountId === thread.accountId) nativeChanges.observe();
+    if (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
+      || change.kind === "accountActivityReset" && change.accountId === thread.accountId
+      || (change.kind === "topics" || change.kind === "historyClear")
+        && change.accountId === thread.accountId && change.chatId === thread.chatId) {
+      ++importEpoch.current;
+      setObservedImport(-1);
+      importRun.current?.cancel();
+      invalidateNativeDrop();
+    }
+  }
   async function read(active: () => boolean) {
+    const epoch = importEpoch.current;
     const [inv, next] = await Promise.all([client.inventory({}), client.listFileStages({ thread, requestKey: null, cursor: cursor.current })]);
     if (!isFileStagePage(next, thread, null)) throw { code: "unavailable" };
     const items = [...next.items];
@@ -87,15 +122,17 @@ export function FileComposer({ client, chat, onActivity }: { client: CoreClient;
       learnFilePage(client, { ...next, items });
       if (recoveredSelection || observedActions.some(s => !fileAction(client, s))) setNotice(null);
       setInventory(inv); setPage({ ...next, items }); changed(n => n + 1);
+      if (epoch === importEpoch.current) setObservedImport(epoch);
     }
   }
-  const reads = useAccountReads(client, thread.accountId, read);
+  const reads = useAccountReads(client, thread.accountId, read, observeImport);
   const access = fileAccess(inventory, thread);
   const starts = pendingFileStarts(client, thread);
   const pageKey = page ? JSON.stringify([page.sessionId, threadId(thread), cursor.current]) : "";
   const albumDraft = album?.pageKey === pageKey ? album : null;
   const albumIds = (albumDraft?.ids ?? []).filter(id => page?.items.some(stage => stage.stageId === id && stage.state === "ready" && isAlbumStage(stage, access.albumPlugin, access.albumVideo)));
-  const albumAvailable = !!client.sendStagedAlbum && page !== null && access.canChoose && access.canSend && access.albumMax !== null;
+  const albumAvailable = !!client.sendStagedAlbum && page !== null && (access.canChoose || access.canImport && importEnabled || nativeDropEnabled && !!client.nativeFileDrop)
+    && access.canSend && access.albumMax !== null;
   function toggleAlbum(id: string) {
     const next = albumIds.includes(id) ? albumIds.filter(item => item !== id) : [...albumIds, id];
     setAlbum({ pageKey, ids: next, caption: albumDraft?.caption ?? "" });
@@ -127,14 +164,96 @@ export function FileComposer({ client, chat, onActivity }: { client: CoreClient;
   }
   const hasActive = page?.items.some(fileInProgress) ?? false;
   const unsettled = page?.items.some(s => s.state === "failed" && s.error?.reason === "storage" && s.error.outcomeUnknown) ?? false;
-  const fileActive = reads.busy || hasActive || unsettled || starts.length > 0
+  const fileActive = !!progress || reads.busy || hasActive || unsettled || starts.length > 0
     || (page?.items.some(stage => stage.state === "ready" || stage.state === "admissionUnknown" || stage.state === "albumUnknown") ?? false);
   useLayoutEffect(() => { onActivity?.(fileActive); }, [fileActive, onActivity]);
   const choose = access.canChoose && access.canSend && chat.canPost !== false && page !== null && page.remainingRequestKeys > 0
     && starts.length === 0 && !hasActive && !unsettled && reads.subscribed && !reads.busy && !reads.error;
+  const nativeReady = nativeDropEnabled && !!client.nativeFileDrop && access.canSend && chat.canPost !== false
+    && reads.subscribed && observedImport === importEpoch.current;
+  const nativeCurrent = useRef({ ready: nativeReady, sessionId: page?.sessionId });
+  useLayoutEffect(() => { nativeCurrent.current = { ready: nativeReady, sessionId: page?.sessionId }; }, [nativeReady, page?.sessionId]);
+  const invalidateNativeDrop = useNativeFileDrop({ desktop: client.nativeFileDrop, composer, thread, epoch: observedImport,
+    sessionId: nativeReady ? page?.sessionId ?? null : null, onOffer: receiveNative });
+
+  function receiveNative(offer: NativeDropOffer) {
+    if (!nativeReady || observedImport !== importEpoch.current || !page || page.sessionId !== offer.scope.sessionId
+      || reads.busy || reads.error || starts.length || hasActive || unsettled || imports.snapshot() || nativeDropBusy(client)) return false;
+    setOpen(true);
+    setImportNotice(null);
+    const refused = offer.dropIds.length > page.remainingRequestKeys;
+    setImportRefusal(refused ? "count" : null);
+    if (refused) return false;
+    const epoch = importEpoch.current;
+    return reads.run(async active => {
+      nativeRun.current = offer;
+      try {
+        const result = await stageNativeBatch(client, offer, nativeChanges, () => active() && nativeCurrent.current.ready === true
+          && nativeCurrent.current.sessionId === offer.scope.sessionId && epoch === importEpoch.current, position => {
+          setNativeProgress({ source: "drop", position, total: offer.dropIds.length, cancelling: false });
+        });
+        if (active()) setImportNotice(result);
+      } finally {
+        offer.done();
+        if (nativeRun.current === offer) nativeRun.current = null;
+        if (active()) { setNativeProgress(null); cursor.current = null; reads.reload(); }
+      }
+    });
+  }
+  function cancelImport() {
+    if (nativeRun.current) {
+      setNativeProgress(value => value && { ...value, cancelling: true });
+      nativeRun.current.cancel();
+    } else importRun.current?.cancel();
+  }
+
+  const importReady = importEnabled && access.canImport && access.canSend && fileImportAvailable(client) && chat.canPost !== false
+    && reads.subscribed && observedImport === importEpoch.current;
+  const currentImport = useRef({ ready: importReady, sessionId: page?.sessionId });
+  useLayoutEffect(() => {
+    currentImport.current = { ready: importReady, sessionId: page?.sessionId };
+    if (!importReady || !page || ownImport && ownImport.sessionId !== page.sessionId) importRun.current?.cancel();
+  }, [importReady, page?.sessionId, ownImport?.sessionId]);
+  function canReceive() {
+    return importReady && observedImport === importEpoch.current && !imports.snapshot() && !nativeDropBusy(client) && !!page && page.remainingRequestKeys > 0
+      && !reads.busy && !reads.error && starts.length === 0 && !hasActive && !unsettled;
+  }
+  function receive(files: ArrayLike<File>, source: FileImportSource) {
+    if (!canReceive() || !page || !files.length) return false;
+    setOpen(true);
+    setImportNotice(null);
+    const count = Math.min(maxFilesPerImport, page.remainingRequestKeys);
+    const selected = files.length <= count ? Array.from(files) : [];
+    const refusal = selected.length === 0 ? "count"
+      : selected.some(file => !Number.isSafeInteger(file.size) || file.size < 1 || file.size > (access.maxBytes ?? 0)) ? "size"
+      : selected.some(file => !validFileImportName(file.name)) ? "name" : null;
+    setImportRefusal(refusal);
+    if (refusal) return true;
+    const session = { thread, sessionId: page.sessionId };
+    const epoch = importEpoch.current;
+    return reads.run(async active => {
+      const transfer = imports.start(selected, source, session, () => active() && currentImport.current.ready
+        && currentImport.current.sessionId === session.sessionId && epoch === importEpoch.current);
+      if (!transfer) return;
+      importRun.current = transfer;
+      try {
+        const result = await transfer.done;
+        if (active()) setImportNotice(result);
+      } finally {
+        if (importRun.current === transfer) importRun.current = null;
+        if (active()) { cursor.current = null; reads.reload(); }
+      }
+    });
+  }
+  useLayoutEffect(() => {
+    if (!importInput) return;
+    const input = { available: canReceive, receive };
+    importInput.current = input;
+    return () => { if (importInput.current === input) importInput.current = null; };
+  });
   function begin() {
     if (!choose || !page) return;
-    setNotice(null); setOpen(true);
+    setNotice(null); setImportNotice(null); setImportRefusal(null); setOpen(true);
     reads.run(async active => {
       try { await selectFile(client, thread, page); }
       catch (cause) { if (active()) setNotice(failureText(cause)); }
@@ -160,7 +279,24 @@ export function FileComposer({ client, chat, onActivity }: { client: CoreClient;
     </div>
     {open && <div className="composer-file-panel" aria-label={t("Files for this conversation")}>
       <p className="composer-file-meta">{t("Choose a file, review it, then send. Each account can hold up to 16 temporary files. Copies with uncertain delivery are kept.")}</p>
-      {!access.canChoose && <p className="composer-status">{t("File selection is available in the desktop app.")}</p>}
+      {!access.canChoose && !importEnabled && <p className="composer-status">{t("File selection is available in the desktop app.")}</p>}
+      {(importEnabled && access.canImport || nativeReady) && <p className="composer-file-meta">
+        {t(importEnabled && access.canImport ? "Paste or drop files into the message composer." : "Drop files into the message composer.")}
+      </p>}
+      {progress && <div className="composer-status composer-import-progress">
+        <span role="status">{progress.cancelling ? t("Cancelling file import…") : t(progress.source === "paste" ? "Preparing pasted file {current} of {total}…"
+          : "Preparing dropped file {current} of {total}…", { current: formatNumber(progress.position), total: formatNumber(progress.total) })}</span>
+        <button type="button" disabled={progress.cancelling} onClick={cancelImport}>{t("Cancel file import")}</button>
+      </div>}
+      {importRefusal && <p className="composer-warning" role="status">{t(importRefusal === "count" ? "Too many files for one import."
+        : importRefusal === "size" ? "An empty file or a file over the account limit cannot be imported." : "A file name cannot be used for import.")}</p>}
+      {importNotice && <div className="composer-status" role="status">
+        <p>{t(importNotice.status === "ready" ? "Files prepared. Review them before sending."
+          : importNotice.status === "cancelled" ? "File import cancelled."
+            : importNotice.status === "stopped" ? "Stopped requesting dropped files. Check the prepared files." : importNotice.status === "unknown"
+            ? "File import could not be confirmed. Check the prepared files before importing again." : "Could not import the file.")}</p>
+        {importNotice.status !== "ready" && importNotice.completed > 0 && <p>{t("Previously prepared files are still available for review.")}</p>}
+      </div>}
       {page && page.remainingRequestKeys === 0 && <p className="composer-status">{t("The selection limit for this app session was reached.")}</p>}
       {starts.map(intent => <div key={intent.requestKey} className="composer-warning" role="status">
         {intent.pending ? t("Waiting for the selection request…") : t("Selection could not be confirmed. Reload to find the original request; choosing again may open another dialog.")}
@@ -179,7 +315,7 @@ export function FileComposer({ client, chat, onActivity }: { client: CoreClient;
         album={albumAvailable && isAlbumStage(stage, access.albumPlugin, access.albumVideo) ? {
           checked: albumIds.includes(stage.stageId), full: albumIds.length >= (access.albumMax ?? 0), toggle: () => toggleAlbum(stage.stageId),
         } : undefined} />)}</ul>
-      {page?.items.length === 0 && !starts.length && <p className="composer-status">{t("No prepared files for this conversation.")}</p>}
+      {page?.items.length === 0 && !starts.length && !progress && <p className="composer-status">{t("No prepared files for this conversation.")}</p>}
       <div className="composer-file-toolbar">
         <button type="button" disabled={reads.busy} onClick={reads.reload}>{t("Reload file status")}</button>
         {cursor.current !== null && <button type="button" disabled={reads.busy} onClick={() => move(null)}>{t("Newest files")}</button>}

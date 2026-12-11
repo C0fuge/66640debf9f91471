@@ -1,7 +1,7 @@
 //! Same production socket dispatch source used by the dev binary and isolated
 //! App regression tests. Cancellation vetoes creation/join adoption, never actual work.
-use super::{valid_account_sign_out_transport_frame, valid_folder_rules_transport_frame, valid_pinned_order_transport_frame, valid_chat_leave_transport_frame, valid_own_profile_transport_frame, Invalidation, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
-use super::valid_forward_batch_transport_frame;
+use super::{valid_file_import_transport_frame, valid_account_sign_out_transport_frame, valid_folder_rules_transport_frame, valid_pinned_order_transport_frame, valid_chat_leave_transport_frame, valid_own_profile_transport_frame, Invalidation, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
+use super::{FileImportOrigin, valid_forward_batch_transport_frame};
 use futures_util::{SinkExt, StreamExt, stream::FuturesUnordered};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -52,25 +52,32 @@ impl Operations {
     }
 }
 
-pub(crate) async fn dispatch_frames_admitted<A: Clone, F: Future<Output = Value> + Send + 'static>(
+pub(crate) async fn dispatch_frames_admitted_with_import_origin<A: Clone, F: Future<Output = Value> + Send + 'static>(
     mut ws: WebSocketStream<TcpStream>,
     mut events: tokio::sync::broadcast::Receiver<Invalidation>,
     operations: Operations,
     admit:impl Fn(&str,Option<&A>)->A,
-    dispatch: impl Fn(Value, CancellationToken, A) -> F,
+    dispatch: impl Fn(Value, CancellationToken, A, Option<FileImportOrigin>) -> F,
 ) -> Result<()> {
     // Every return, ? error, malformed frame, send failure and dropped dispatcher
     // loses adoption authority. This never aborts an Operations/Host/DB task.
-    struct Connection(CancellationToken);
+    struct Connection {
+        caller: CancellationToken,
+        import: FileImportOrigin,
+    }
     impl Drop for Connection {
         fn drop(&mut self) {
-            self.0.cancel();
+            self.import.close();
+            self.caller.cancel();
         }
     }
     let mut pending = FuturesUnordered::new();
     let mut active = std::collections::BTreeSet::new();
     // Declared last so cancellation precedes dropping detached reply waiters.
-    let connection = Connection(CancellationToken::new());
+    let connection = Connection {
+        caller: CancellationToken::new(),
+        import: FileImportOrigin::default(),
+    };
     loop {
         let frame = tokio::select! {
             Some((id,reply))=pending.next(),if !pending.is_empty()=>{
@@ -80,6 +87,9 @@ pub(crate) async fn dispatch_frames_admitted<A: Clone, F: Future<Output = Value>
             next=ws.next()=>{
                 match next {
                     Some(Ok(Message::Text(data)))=>{
+                        if !valid_file_import_transport_frame(&data) {
+                            return Err(io::Error::other("Invalid file import request").into());
+                        }
                         if !valid_forward_batch_transport_frame(&data) {
                             return Err(io::Error::other("Invalid batch forward request").into());
                         }
@@ -100,13 +110,15 @@ pub(crate) async fn dispatch_frames_admitted<A: Clone, F: Future<Output = Value>
                         let nonretryable = matches!(frame.request["method"].as_str(), Some("forwardMessage" | "forwardMessageToChats" | "setAccountPrivacy" | "setAccountTwoFactor" | "signOutAccount" | "setChatFolderRules" | "reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
                         let joining=frame.request["method"]=="joinGroupByLink";
                         let creation=frame.request["method"]=="createGroup";
+                        let import = matches!(frame.request["method"].as_str(),Some("beginFileImport"|"appendFileImport"|"finishFileImport"|"cancelFileImport"))
+                            .then(|| connection.import.clone());
                         let account_family=matches!(frame.request["method"].as_str(),Some("forwardMessageToChats"|"setAccountTwoFactor"|"reviewAccountSignOut"|"signOutAccount"|"reviewFolderRules"|"setChatFolderRules"|"reviewPinnedOrder"|"reorderPinnedChats"|"reviewChatLeave"|"leaveChat"|"readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"openProfilePhoto"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus"|"readGroupCreateChoices"|"reviewGroupCreate"|"createGroup"|"openCreatedGroup"|"reviewGroupJoin"|"joinGroupByLink"|"openJoinedGroup"));
-                        let caller=if account_family {connection.0.child_token()}else{CancellationToken::new()};
+                        let caller=if account_family {connection.caller.child_token()}else{CancellationToken::new()};
                         // Destructive requests retain a raw-string seam; the generic
                         // Value App entry explicitly refuses these operations.
                         let request=if matches!(frame.request["method"].as_str(),Some("reviewAccountSignOut"|"discardAccountSignOut"|"signOutAccount"|"accountSignOutStatus"|"reviewFolderRules"|"discardFolderRules"|"setChatFolderRules"|"folderRulesStatus"|"reviewPinnedOrder"|"discardPinnedOrder"|"reorderPinnedChats"|"pinnedOrderStatus"|"reviewChatLeave"|"discardChatLeave"|"leaveChat"|"chatLeaveStatus"|"readOwnProfileEdit"|"reviewOwnProfileUpdate"|"updateOwnProfile"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"reviewClearHistory"|"clearHistory"|"clearHistoryStatus")) {Value::String(serde_json::to_string(&frame.request)?)}else{frame.request};
                         let rejected=admission.clone();
-                        if let Some(task)=operations.start(dispatch(request,caller,admission)){
+                        if let Some(task)=operations.start(dispatch(request,caller,admission,import)){
                             pending.push(async move {
                                 let reply=task.await.unwrap_or_else(|_| {
                                     if joining {return json!({"ok":false,"error":{"code":"unavailable","message":"Joining may have occurred or a request may have been sent. This action is not retried.","outcomeUnknown":true,"retrySafe":false}});}
@@ -143,6 +155,15 @@ pub(crate) async fn dispatch_frames_admitted<A: Clone, F: Future<Output = Value>
         .await??;
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) async fn dispatch_frames_admitted<A: Clone, F: Future<Output = Value> + Send + 'static>(
+    ws:WebSocketStream<TcpStream>,events:tokio::sync::broadcast::Receiver<Invalidation>,operations:Operations,
+    admit:impl Fn(&str,Option<&A>)->A,dispatch:impl Fn(Value,CancellationToken,A)->F,
+)->Result<()> {
+    dispatch_frames_admitted_with_import_origin(ws,events,operations,admit,move |value,caller,admission,_origin|
+        dispatch(value,caller,admission)).await
 }
 
 #[cfg(test)]

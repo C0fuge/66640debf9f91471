@@ -311,7 +311,8 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
           focusedPage={globalFocus && chat && threadId(globalFocus.topic?.thread ?? globalFocus.parent.thread) === threadId(chat.thread)
             ? globalFocus.page : null} />
         <Composer client={client} chat={chat} account={account} plugin={platform}
-          silentText={!error && inventory?.composerAccess?.silentText === true} />
+          silentText={!error && inventory?.composerAccess?.silentText === true}
+          importFile={!error && inventory?.composerAccess?.importFile === true} />
       </div>
     </div>
     </ChatActivityProvider>

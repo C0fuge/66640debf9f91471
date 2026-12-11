@@ -1,3 +1,5 @@
+import type { NativeFileDrop } from "./nativeFileDrop";
+import type { AppendFileImport, BeginFileImport, FileImportMethod, FileImportTarget } from "./fileImport";
 import type { ConversationRead } from "./conversationRead";
 import type { ForwardBatchRequest, ForwardBatchResult, ForwardReview } from "./messageForward";
 import type { AppPreferences, PreferencesView } from "../preferences/model";
@@ -47,7 +49,7 @@ export interface Inventory {
   plugins: PluginSummary[];
   accounts: AccountSummary[];
   mediaAccess: MediaAccess;
-  composerAccess: { chooseFile: boolean; batchForward?: true; silentText?: true };
+  composerAccess: { chooseFile: boolean; batchForward?: true; silentText?: true; importFile?: true };
 }
 
 export interface MediaAccess { saveCopy: boolean }
@@ -712,6 +714,10 @@ export interface CoreOperations {
   listMediaJobs(params: InThread & { cursor: string | null; requestKey: string | null }): Promise<MediaJobPage>;
   cancelMediaJob(params: InThread & { sessionId: string; jobId: string }): Promise<MediaJob>;
   startFileSelection(params: InThread & { sessionId: string; requestKey: string }): Promise<FileStage>;
+  beginFileImport(params: BeginFileImport): Promise<{ importId: string; nextOffset: "0" }>;
+  appendFileImport(params: AppendFileImport): Promise<{ nextOffset: string }>;
+  finishFileImport(params: FileImportTarget): Promise<FileStage>;
+  cancelFileImport(params: FileImportTarget): Promise<null>;
   listFileStages(params: InThread & { requestKey: string | null; cursor: string | null }): Promise<FileStagePage>;
   cancelFileSelection(params: InThread & { sessionId: string; stageId: string }): Promise<FileStage>;
   enqueueFile(params: InThread & { sessionId: string; stageId: string; caption: string; asFile: boolean; spoiler: boolean }): Promise<FileStage>;
@@ -739,10 +745,11 @@ export type ProfileStoriesView = {
   accountId:string; userId:string;
   items:{storyId:string;kind:"photo"|"video";caption:string|null;postedAt:number;expiresAt:number}[];
 };
-type OptionalOperation = RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
+type OptionalOperation = FileImportMethod | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
 export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
   Partial<Pick<CoreOperations, OptionalOperation>> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;
+  nativeFileDrop?: NativeFileDrop;
   subscribe(onChange: (change: CoreChange) => void): Promise<() => void>;
   onNotificationOpen?(listener: (thread: ThreadKey) => void): Promise<() => void>;
 }
@@ -773,4 +780,4 @@ export interface ThreadPaneProps {
   batchForward?: boolean;
 }
 
-export type ComposerProps = ThreadPaneProps & { silentText?: boolean };
+export type ComposerProps = ThreadPaneProps & { silentText?: boolean; importFile?: boolean };

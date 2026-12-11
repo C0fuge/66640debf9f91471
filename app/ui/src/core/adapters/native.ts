@@ -1,9 +1,56 @@
 import { clearHistoryMethods,type ClearHistoryMethod } from "../clearHistory";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { createClient, failure, isChange } from "./client";
-import type { CachedMediaDescriptor, ThreadKey } from "../index";
+import { createClient, failure, isChange, isObject } from "./client";
+import type { CachedMediaDescriptor, CoreFailure, ThreadKey } from "../index";
+import { closed } from "../groupCreate";
+import { nativeDropId, validNativeDropBounds, validNativeDropNotice, type NativeFileDrop } from "../nativeFileDrop";
 import { binaryMediaSource,nativeImageSource,validCachedMedia } from "../mediaSource";
+
+const dropErrors = new Set<CoreFailure["code"]>(["invalid_request", "unsupported", "conflict", "not_found", "unavailable", "internal"]);
+function nativeFileDropAdapter(invokeCore: (command: string, args: Record<string, unknown>) => Promise<unknown>, listenCore: typeof listen): NativeFileDrop {
+  let sequence = 0;
+  let document: Promise<string | null> | null = null;
+  const documentId = () => document ??= invokeCore("native_file_drop_document", {}).then(value => nativeDropId(value) ? value : null, () => null);
+  const unknown = () => ({ ...failure("unavailable"), outcomeUnknown: true, retrySafe: false });
+  return {
+    listen(listener) {
+      return listenCore<unknown>("native-file-drop", ({ payload }) => {
+        if (validNativeDropNotice(payload)) listener(payload);
+      }, { target: { kind: "WebviewWindow", label: "main" } });
+    },
+    async arm(scope, bounds) {
+      const current = ++sequence;
+      const owner = await documentId();
+      if (!owner || !validNativeDropBounds(bounds) || !Number.isSafeInteger(current)) return false;
+      return await invokeCore("arm_native_file_drop", { ...scope, documentId: owner, sequence: current, bounds }) === true;
+    },
+    async disarm(viewId) {
+      const current = ++sequence;
+      const owner = await documentId();
+      if (!owner || !Number.isSafeInteger(current)) return false;
+      return await invokeCore("disarm_native_file_drop", { viewId, documentId: owner, sequence: current }) === true;
+    },
+    async discard(viewId, batchId) {
+      const owner = await documentId();
+      return !!owner && await invokeCore("discard_native_file_drop_batch", { viewId, batchId, documentId: owner }) === true;
+    },
+    async stage(scope, dropId, requestKey) {
+      const owner = await documentId();
+      if (!owner) throw failure("unavailable");
+      let reply: unknown;
+      try { reply = await invokeCore("stage_native_file_drop", { ...scope, documentId: owner, dropId, requestKey }); }
+      catch { throw unknown(); }
+      if (closed(reply, ["ok", "value"]) && reply.ok === true) return reply.value;
+      if (closed(reply, ["ok", "error"]) && reply.ok === false && isObject(reply.error)
+        && typeof reply.error.code === "string" && dropErrors.has(reply.error.code as CoreFailure["code"])) {
+        throw { ...failure(reply.error.code as CoreFailure["code"]), retrySafe: false,
+          ...(reply.error.outcomeUnknown === true ? { outcomeUnknown: true } : {}) };
+      }
+      throw unknown();
+    },
+  };
+}
 
 export function createNativeClient(invokeCore: (command: string, args: Record<string, unknown>) => Promise<unknown> = invoke, listenCore: typeof listen = listen) {
   const client=createClient(request => clearHistoryMethods.includes(request.method as ClearHistoryMethod)?invokeCore("clear_history_request",{raw:JSON.stringify(request)}):invokeCore("core_request", {raw:JSON.stringify(request)}), async listener => {
@@ -22,7 +69,7 @@ export function createNativeClient(invokeCore: (command: string, args: Record<st
       throw failure("unavailable");
     }
   });
-  return {...client,async onNotificationOpen(listener:(thread:ThreadKey)=>void){
+  return {...client,nativeFileDrop:nativeFileDropAdapter(invokeCore,listenCore),async onNotificationOpen(listener:(thread:ThreadKey)=>void){
     let active=true;
     const take=async()=>{
       try {

@@ -1,4 +1,4 @@
-use super::storage::budget;
+use super::storage::{StageTarget, budget};
 use super::*;
 use crate::SaveDialogError;
 use futures_util::FutureExt;
@@ -6,14 +6,40 @@ use std::panic::AssertUnwindSafe;
 
 enum Action {
     Choose(Arc<dyn OpenFileDialog>),
+    NativeDrop(PathBuf, Arc<DropAuthority>),
     Send(fs::Intent),
     Discard,
 }
 type Work<T> = std::result::Result<T, Problem>;
 
+#[derive(Clone)]
 struct Run {
     capabilities: Arc<ch_protocol::Capabilities>,
     token: CancellationToken,
+}
+
+/// Exact account birth, original plugin run, storage and mounted view for a native drop.
+pub(crate) struct DropAuthority {
+    owner: AccountRow,
+    thread: Thread,
+    target: StageTarget,
+    generation: CancellationToken,
+    connected: CancellationToken,
+    run: Run,
+    view: CancellationToken,
+}
+impl DropAuthority {
+    pub(crate) fn live(&self) -> bool {
+        !self.view.is_cancelled()
+            && !self.generation.is_cancelled()
+            && !self.connected.is_cancelled()
+            && !self.run.token.is_cancelled()
+    }
+    fn current_target(&self, service: &Service) -> bool {
+        self.live()
+            && service.stage_target(&self.thread).is_ok_and(|target| target == self.target)
+            && self.live()
+    }
 }
 
 struct Job {
@@ -25,6 +51,7 @@ struct Job {
     cancel: CancellationToken,
     generation: CancellationToken,
     run: Option<Run>,
+    drop_authority: Option<Arc<DropAuthority>>,
 }
 impl Service {
     async fn gates(
@@ -51,11 +78,41 @@ impl Service {
         })
         .await
     }
+    pub(crate) async fn drop_authority(
+        self: &Arc<Self>,
+        thread: Thread,
+        session: &str,
+        view: CancellationToken,
+    ) -> Result<Arc<DropAuthority>> {
+        self.session(session)?;
+        let owner = self.owner(&thread).await?;
+        let connected = self.core.host().connected_account_token(&owner.plugin_id, &owner.account_id)
+            .ok_or(Failure::Unavailable)?;
+        let run = self.gates(owner.clone(), thread.clone(), None).await?;
+        let (generation, _guard) = self.core.accounts().storage_lease(&owner).await?;
+        let service = self.clone();
+        let target_thread = thread.clone();
+        let target = blocking(move || service.stage_target(&target_thread)).await?;
+        let authority = DropAuthority { owner, thread, target, generation, connected, run, view };
+        if self.stop.is_cancelled() || !authority.live() {
+            return Err(Failure::Conflict);
+        }
+        Ok(Arc::new(authority))
+    }
     pub(crate) async fn start(
         self: &Arc<Self>,
         thread: Thread,
         session: String,
         key: String,
+    ) -> Result<Value> {
+        self.start_with(thread, session, key, None).await
+    }
+    pub(crate) async fn start_with(
+        self: &Arc<Self>,
+        thread: Thread,
+        session: String,
+        key: String,
+        dropped: Option<(PathBuf, Arc<DropAuthority>)>,
     ) -> Result<Value> {
         self.session(&session)?;
         if !valid_key(&key) {
@@ -64,6 +121,9 @@ impl Service {
         let owner = self.owner(&thread).await?;
         let existing = |l: &Ledger| -> Result<Option<Value>> {
             if let Some(seq) = l.keys.get(&key) {
+                if dropped.is_some() {
+                    return Err(Failure::Conflict);
+                }
                 let e = l.entries.get(seq).ok_or(Failure::Missing)?;
                 if e.key.as_deref() != Some(key.as_str()) || !e.owned(&thread, &owner) {
                     return Err(Failure::Missing);
@@ -83,6 +143,15 @@ impl Service {
             return Ok(v);
         }
         let handshake = self.gates(owner.clone(), thread.clone(), None).await?;
+        if let Some((_, authority)) = &dropped
+            && (!authority.live() || authority.thread != thread
+                || authority.owner.plugin_id != owner.plugin_id
+                || authority.owner.account_id != owner.account_id
+                || authority.owner.created_at != owner.created_at
+                || !Arc::ptr_eq(&authority.run.capabilities, &handshake.capabilities))
+        {
+            return Err(Failure::Conflict);
+        }
         let (generation, guard) = self.core.accounts().storage_lease(&owner).await?;
         if lock(&self.ledger).unsettled_charge {
             return Err(Failure::Conflict);
@@ -102,8 +171,14 @@ impl Service {
         }
         let service = self.clone();
         let owner_copy = owner.clone();
+        let original = dropped.as_ref().map(|(_, original)| original.clone());
         let (_slot, _guard) = blocking(move || {
             let _reader = reader;
+            if let Some(original) = &original
+                && !original.current_target(&service)
+            {
+                return Err(Failure::Conflict);
+            }
             let inv = service
                 .store()
                 .map_err(|_| Failure::Unavailable)?
@@ -118,7 +193,11 @@ impl Service {
         }
         self.core.stage_publisher().check_capacity(&binding,1).await.map_err(|_|Failure::Conflict)?;
         drop(binding); // No storage binding is retained by the user dialog.
-        let provider = lock(&self.provider).clone().ok_or(Failure::Unsupported)?;
+        let chooser = if dropped.is_none() {
+            Some(lock(&self.provider).clone().ok_or(Failure::Unsupported)?)
+        } else {
+            None
+        };
         let mut l = lock(&self.ledger);
         if let Some(v) = existing(&l)? {
             return Ok(v);
@@ -127,9 +206,16 @@ impl Service {
         if l.keys.len() + l.photo_keys.len() >= KEYS || l.unsettled_charge {
             return Err(Failure::Conflict);
         }
-        if generation.is_cancelled() || handshake.token.is_cancelled() {
+        if generation.is_cancelled() || handshake.token.is_cancelled()
+            || dropped.as_ref().is_some_and(|(_, authority)| !authority.live())
+        {
             return Err(Failure::Conflict);
         }
+        let (action, state) = if let Some((path, authority)) = dropped {
+            (Action::NativeDrop(path, authority), State::Copying)
+        } else {
+            (Action::Choose(chooser.ok_or(Failure::Unsupported)?), State::Choosing)
+        };
         let stage = token().map_err(|_| Failure::Internal)?;
         if l.ids.contains_key(&stage) || l.photos.contains_key(&stage) {
             return Err(Failure::Conflict);
@@ -142,7 +228,8 @@ impl Service {
             birth: owner.created_at,
             generation,
             retired: false,
-            state: State::Choosing,
+            import_origin: None,
+            state,
             name: None,
             bytes: None,
             format: None,
@@ -154,13 +241,7 @@ impl Service {
             problem: None,
             active: None,
         });
-        Ok(self.launch(
-            &mut l,
-            seq,
-            owner,
-            Action::Choose(provider),
-            Some(handshake),
-        ))
+        Ok(self.launch(&mut l, seq, owner, action, Some(handshake)))
     }
     pub(crate) async fn send(
         self: &Arc<Self>,
@@ -253,11 +334,29 @@ impl Service {
         session: String,
         id: String,
     ) -> Result<Value> {
+        self.cancel_with_origin(t, session, id, None).await
+    }
+
+    pub(super) async fn cancel_with_origin(
+        self: &Arc<Self>, t: Thread, session: String, id: String,
+        origin: Option<&crate::FileImportOrigin>,
+    ) -> Result<Value> {
         self.session(&session)?;
         let owner = self.owner(&t).await?;
         let mut l = lock(&self.ledger);
         let n = Self::sequence(&l, &id, &t, &owner)?;
+        if l.import.as_ref().is_some_and(|transfer| transfer.sequence() == n) {
+            return Err(Failure::Conflict);
+        }
         let e = l.entries.get_mut(&n).ok_or(Failure::Missing)?;
+        if let Some(origin) = origin {
+            if !e.import_origin.as_ref().is_some_and(|original| original.same(origin)) {
+                return Err(Failure::Missing);
+            }
+            if origin.is_closed() {
+                return Err(Failure::Conflict);
+            }
+        }
         match e.state {
             State::Choosing | State::Copying | State::Verifying => {
                 if let Some(c) = &e.active {
@@ -297,6 +396,10 @@ impl Service {
             cancel,
             generation: e.generation.clone(),
             run,
+            drop_authority: match &action {
+                Action::NativeDrop(_, authority) => Some(authority.clone()),
+                _ => None,
+            },
         });
         let value = e.render(&self.session);
         events::notify(&self.changes, &e.thread.account_id);
@@ -324,6 +427,7 @@ impl Job {
         if self.cancel.is_cancelled()
             || self.generation.is_cancelled()
             || self.run.as_ref().is_some_and(|r| r.token.is_cancelled())
+            || self.drop_authority.as_ref().is_some_and(|authority| !authority.live())
             || life.is_cancelled()
         {
             Err(fs::Error::Cancelled)
@@ -343,6 +447,9 @@ impl Job {
         {
             return Err(fs::Error::TargetChanged);
         }
+        if self.drop_authority.as_ref().is_some_and(|authority| !authority.current_target(&self.s)) {
+            return Err(fs::Error::TargetChanged);
+        }
         Ok(limit)
     }
     fn mp4_video(&self) -> bool {
@@ -354,7 +461,7 @@ impl Job {
             None => std::future::pending::<()>().await,
         }
     }
-    async fn run(self: &Arc<Self>, action: Action) -> Work<()> {
+    async fn run(self: &Arc<Self>, action: Action) -> Work<Option<Binding>> {
         let lease = self
             .s
             .core
@@ -405,7 +512,7 @@ impl Job {
                 Ok(Ok(Some(path))) => Some(path),
                 Ok(Ok(None)) => {
                     self.update(|e| e.state = State::Cancelled);
-                    return Ok(());
+                    return Ok(None);
                 }
                 Ok(Err(SaveDialogError::Uncertain)) | Err(_) => {
                     return Err(Problem::new("unavailable", "chooserUncertain"));
@@ -443,13 +550,27 @@ impl Job {
             match action {
                 Action::Choose(_) => {
                     let store=j.s.store()?;let a=j.s.fs_owner(&j.owner);
-                    j.copy(&store, &a, source.ok_or(fs::Error::UnsafeSource)?, &life, binding)
+                    let copied = j.copy(&store, &a, source.ok_or(fs::Error::UnsafeSource)?, &life, binding)?;
+                    j.update(|e| {
+                        e.problem = None;
+                        e.bind(copied);
+                    });
+                    Ok(None)
+                }
+                Action::NativeDrop(path, _) => {
+                    let store=j.s.store()?;let a=j.s.fs_owner(&j.owner);
+                    let copied = j.copy(&store, &a, path, &life, binding)?;
+                    #[cfg(test)]
+                    j.s.at("native-copy-scan-held").expect("native copy scanner checkpoint");
+                    // The next member may start on Ready. Only the async settlement
+                    // may report Ready, after this actual worker drops the scan slot.
+                    Ok(Some(copied))
                 }
                 Action::Send(i) => {
                     let store=j.s.store()?;let a=j.s.fs_owner(&j.owner);
-                    j.admit(&store, &a, &i, &life, &binding)
+                    j.admit(&store, &a, &i, &life, &binding).map(|()| None)
                 },
-                Action::Discard => j.discard(&life, &binding),
+                Action::Discard => j.discard(&life, &binding).map(|()| None),
             }
         })
         .await
@@ -462,7 +583,7 @@ impl Job {
         path: PathBuf,
         life: &CancellationToken,
         binding: ch_core::runtime::AccountStorageBinding,
-    ) -> Work<()> {
+    ) -> Work<Binding> {
         let limit = self.effective(None)?;
         let readers=self.s.core.stage_mutations().read_scope()?;
         let source = fs::Source::open_counted(&path,&self.s.private_roots(),limit,readers)?;
@@ -509,6 +630,7 @@ impl Job {
                 if n == size && size > job.effective(None)? {
                     return Err(fs::Error::TooLarge);
                 }
+                job.check(&copy_life)?;
                 let mut l = lock(&job.s.ledger);
                 if let Some(e) = l.entries.get_mut(&job.seq) {
                     e.copied = Some(n);
@@ -522,15 +644,10 @@ impl Job {
         }
         let manifest = staged?;
         self.s.inventory_changed();
-        let b = Binding {
+        Ok(Binding {
             path:owner.uploads.join(&manifest.stage_id).join("bytes"),
             manifest,
-        };
-        self.update(|e| {
-            e.problem = None;
-            e.bind(b);
-        });
-        Ok(())
+        })
     }
     fn stage(&self, store: &fs::Store, owner: &fs::Owner) -> Work<fs::Stage> {
         let entry = self.entry();
@@ -669,41 +786,48 @@ impl Job {
         });
         Ok(())
     }
-    fn finish(&self, res: Work<()>) {
+    fn finish(&self, res: Work<Option<Binding>>) {
         let album_sent = res.as_ref().is_err_and(|problem| !problem.outcome_unknown)
             && self.entry().state == State::Cancelling
             && self.s.album_stage_status(&self.owner, &self.stage)
                 .is_ok_and(|status| status == ch_core::album_sends::StageStatus::Sent);
         self.update(|e| {
-            if let Err(mut problem) = res {
-                if matches!(e.state, State::Enqueuing | State::AdmissionUnknown) {
-                    e.state = State::AdmissionUnknown;
-                    e.outbox_row = Some("unchecked");
-                    problem.outcome_unknown = true;
-                } else if e.proven {
-                    e.state = State::Enqueued;
-                } else if e.bound.is_some() {
-                    if album_sent {
-                        e.state = State::AlbumSent;
-                    } else if matches!(
-                        problem.reason,
-                        "sourceChanged" | "stageChanged" | "integrity" | "storage"
-                    ) {
-                        e.state = State::Failed;
-                    } else {
-                        e.state = State::Ready;
-                    }
-                    e.intent = None;
-                } else if problem.outcome_unknown {
-                    // A protected birth/Ready write may survive cancellation.
-                    // Its unknown charged copy cannot be shown as a free cancel.
-                    e.state = State::Failed;
-                } else if e.state == State::Cancelling || problem.reason == "interrupted" {
-                    e.state = State::Cancelled;
-                } else {
-                    e.state = State::Failed;
+            match res {
+                Ok(Some(copied)) => {
+                    e.problem = None;
+                    e.bind(copied);
                 }
-                e.problem = Some(problem);
+                Ok(None) => {}
+                Err(mut problem) => {
+                    if matches!(e.state, State::Enqueuing | State::AdmissionUnknown) {
+                        e.state = State::AdmissionUnknown;
+                        e.outbox_row = Some("unchecked");
+                        problem.outcome_unknown = true;
+                    } else if e.proven {
+                        e.state = State::Enqueued;
+                    } else if e.bound.is_some() {
+                        if album_sent {
+                            e.state = State::AlbumSent;
+                        } else if matches!(
+                            problem.reason,
+                            "sourceChanged" | "stageChanged" | "integrity" | "storage"
+                        ) {
+                            e.state = State::Failed;
+                        } else {
+                            e.state = State::Ready;
+                        }
+                        e.intent = None;
+                    } else if problem.outcome_unknown {
+                        // A protected birth/Ready write may survive cancellation.
+                        // Its unknown charged copy cannot be shown as a free cancel.
+                        e.state = State::Failed;
+                    } else if e.state == State::Cancelling || problem.reason == "interrupted" {
+                        e.state = State::Cancelled;
+                    } else {
+                        e.state = State::Failed;
+                    }
+                    e.problem = Some(problem);
+                }
             }
             e.active = None;
         });

@@ -124,7 +124,7 @@ export function fileAccess(inventory: Inventory | null, thread: ThreadKey) {
     && album.layout === albumLayout && typeof album.max === "number" && Number.isInteger(album.max)
     && album.max >= 2 && album.max <= 10 ? album.max : null;
   return { albumMax, albumPlugin, albumVideo: isObject(cap) && cap.mp4_video === true, canSend: !!a?.enabled && a.phase === "running" && p?.phase === "running" && maxBytes !== null,
-    canChoose: inventory?.composerAccess?.chooseFile === true, maxBytes, asFile: enabled("send.as_file"), spoiler: enabled("send.spoiler") };
+    canChoose: inventory?.composerAccess?.chooseFile === true, canImport: inventory?.composerAccess?.importFile === true, maxBytes, asFile: enabled("send.as_file"), spoiler: enabled("send.spoiler") };
 }
 export function isAlbumStage(stage: FileStage, plugin: "max" | "telegram" | null, mp4Video = true) {
   if (plugin === null) return false;

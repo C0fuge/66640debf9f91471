@@ -1517,3 +1517,478 @@ async fn malformed_telegram_mp4_keeps_original_stages_ready_without_allocating_s
     assert_eq!(f.calls().len(), 1);
     app.shutdown().await;
 }
+
+fn drop_bounds() -> crate::NativeDropBounds {
+    serde_json::from_value(json!({"left":20,"top":30,"right":200,"bottom":100})).unwrap()
+}
+
+async fn wait_for_connected_drop_host(app: &App) {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while app
+            .core
+            .host()
+            .connected_account_token("ingress_fixture", "fixture")
+            .is_none()
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+fn hold_native_drop_copy(
+    app: &App,
+    checkpoint_name: &'static str,
+) -> (
+    tokio::sync::oneshot::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let (reached, checkpoint) = tokio::sync::oneshot::channel();
+    let reached = Mutex::new(Some(reached));
+    let (resume, waiter) = std::sync::mpsc::channel();
+    let waiter = Mutex::new(waiter);
+    *lock(&app.ingress.checkpoint) = Some(Arc::new(move |point| {
+        if point == checkpoint_name
+            && let Some(signal) = lock(&reached).take()
+        {
+            signal.send(()).unwrap();
+            lock(&waiter).recv_timeout(Duration::from_secs(8)).unwrap();
+        }
+        Ok(())
+    }));
+    (checkpoint, resume)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn desktop_drop_is_one_use_bound_to_original_composer_and_requires_explicit_send() {
+    let (f, mut app) = Fixture::new(caps()).await;
+    wait_for_connected_drop_host(&app).await;
+    let chooser = Arc::new(Held::default());
+    app.set_open_file_dialog(chooser.clone());
+    let path = f.source.path().join("report.txt");
+    let session = app.ingress.session.clone();
+    let document = app.native_file_drop_document().unwrap();
+    let thread = json!(f.thread);
+    let view = "1".repeat(32);
+    let later = "2".repeat(32);
+
+    let delayed = app.arm_native_file_drop(
+        &document,
+        thread.clone(),
+        session.clone(),
+        view.clone(),
+        42,
+        drop_bounds(),
+    );
+    app.reset_native_file_drop(true);
+    assert!(!delayed.await);
+    let next_document = app.native_file_drop_document().unwrap();
+    assert_ne!(document, next_document);
+    assert!(!app.disarm_native_file_drop(&document, &view, 43));
+    let document = next_document;
+    assert!(!app.disarm_native_file_drop(&document, &view, 2));
+    assert!(
+        !app.arm_native_file_drop(
+            &document,
+            thread.clone(),
+            session.clone(),
+            view.clone(),
+            1,
+            drop_bounds()
+        )
+        .await
+    );
+    assert!(
+        app.arm_native_file_drop(
+            &document,
+            thread.clone(),
+            session.clone(),
+            view.clone(),
+            3,
+            drop_bounds()
+        )
+        .await
+    );
+    assert!(
+        app.capture_native_file_drop(std::slice::from_ref(&path), 25.0, 40.0)
+            .is_empty()
+    );
+    app.enter_native_file_drop();
+    assert!(
+        app.capture_native_file_drop(std::slice::from_ref(&path), 200.0, 40.0)
+            .is_empty()
+    );
+    app.enter_native_file_drop();
+    assert!(
+        app.arm_native_file_drop(
+            &document,
+            thread.clone(),
+            session.clone(),
+            later.clone(),
+            4,
+            drop_bounds()
+        )
+        .await
+    );
+    assert!(
+        app.capture_native_file_drop(std::slice::from_ref(&path), 25.0, 40.0)
+            .is_empty()
+    );
+    app.enter_native_file_drop();
+    assert!(
+        app.capture_native_file_drop(&[PathBuf::from("https://invalid/path")], 25.0, 40.0)
+            .is_empty()
+    );
+    app.enter_native_file_drop();
+    let paths: [PathBuf; 11] = std::array::from_fn(|_| path.clone());
+    assert!(app.capture_native_file_drop(&paths, 25.0, 40.0).is_empty());
+    app.enter_native_file_drop();
+    let notices = app.capture_native_file_drop(&paths[..10], 25.0, 40.0);
+    assert_eq!(notices.len(), 10);
+    let notice = serde_json::to_value(&notices[0]).unwrap();
+    let id = notice["dropId"].as_str().unwrap();
+    let batch = notice["batchId"].as_str().unwrap();
+    assert!(valid_id(batch));
+    let mut unique = BTreeSet::new();
+    for (index, item) in notices.iter().enumerate() {
+        let item = serde_json::to_value(item).unwrap();
+        let member = item["dropId"].as_str().unwrap();
+        assert!(valid_id(member) && unique.insert(member.to_owned()));
+        assert_eq!(
+            item,
+            json!({"dropId":member,"viewId":later,"batchId":batch,"index":index,"total":10,"x":25.0,"y":40.0})
+        );
+    }
+
+    let mut other = thread.clone();
+    other["topicId"] = json!("other-topic");
+    assert_eq!(
+        app.stage_native_file_drop(
+            &document,
+            other,
+            session.clone(),
+            later.clone(),
+            id.into(),
+            "other".into()
+        )
+        .await["ok"],
+        false
+    );
+    assert_eq!(
+        app.stage_native_file_drop(
+            &document,
+            thread.clone(),
+            session.clone(),
+            view,
+            id.into(),
+            "old".into()
+        )
+        .await["ok"],
+        false
+    );
+    assert_eq!(
+        app.stage_native_file_drop(
+            &document,
+            thread.clone(),
+            "0".repeat(32),
+            later.clone(),
+            id.into(),
+            "wrong-session".into()
+        )
+        .await["ok"],
+        false
+    );
+    let sibling = serde_json::to_value(&notices[1]).unwrap();
+    let sibling = sibling["dropId"].as_str().unwrap();
+    let last = serde_json::to_value(notices.last().unwrap()).unwrap();
+    let last = last["dropId"].as_str().unwrap();
+    let select = |id: &str, key: &str| {
+        app.stage_native_file_drop(
+            &document,
+            thread.clone(),
+            session.clone(),
+            later.clone(),
+            id.into(),
+            key.into(),
+        )
+    };
+    assert_eq!(select(sibling, "wrong-order").await["ok"], false);
+    let (checkpoint, resume) = hold_native_drop_copy(&app, "native-copy-scan-held");
+    let admitted = select(id, "dropped").await;
+    assert_eq!(admitted["ok"], true);
+    let stage = admitted["value"]["stageId"].as_str().unwrap();
+    tokio::time::timeout(Duration::from_secs(8), checkpoint)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(app.ingress.scan.available_permits(), 0);
+    assert!(
+        app.core
+            .host()
+            .config()
+            .upload_dir("fixture")
+            .join(stage)
+            .join("manifest.json")
+            .is_file()
+    );
+    assert_eq!(
+        f.page(&app, Some("dropped")).await["items"][0]["state"],
+        "copying"
+    );
+    assert_eq!(select(id, "replay").await["ok"], false);
+    app.enter_native_file_drop();
+    assert!(
+        app.capture_native_file_drop(&paths[..1], 25.0, 40.0)
+            .is_empty()
+    );
+    let moved =
+        serde_json::from_value(json!({"left":30,"top":30,"right":200,"bottom":100})).unwrap();
+    assert!(
+        app.arm_native_file_drop(
+            &document,
+            thread.clone(),
+            session.clone(),
+            later.clone(),
+            5,
+            moved
+        )
+        .await
+    );
+    resume.send(()).unwrap();
+
+    let ready = f.state(&app, "dropped", "ready").await;
+    assert_eq!(ready["stageId"], stage);
+    assert_eq!(ready["thread"], json!(f.thread));
+    assert_eq!(ready["name"], "report.txt");
+    assert_eq!(
+        std::fs::read(
+            app.core
+                .host()
+                .config()
+                .upload_dir("fixture")
+                .join(stage)
+                .join("bytes")
+        )
+        .unwrap(),
+        b"reviewed bytes"
+    );
+    assert_eq!(select(sibling, "next").await["ok"], true);
+    assert_eq!(f.state(&app, "next", "ready").await["name"], "report.txt");
+    assert!(!app.discard_native_file_drop_batch(&document, &later, &"0".repeat(32)));
+    assert!(app.discard_native_file_drop_batch(&document, &later, batch));
+    assert_eq!(select(last, "discarded").await["ok"], false);
+    assert!(lock(&chooser.0).is_none());
+    assert!(app.outbox.list("fixture").unwrap().is_empty());
+    assert!(f.calls().is_empty());
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn leaving_composer_vetoes_pending_native_copy_and_revokes_unused_drop() {
+    let (f, app) = Fixture::new(caps()).await;
+    wait_for_connected_drop_host(&app).await;
+    let view = "3".repeat(32);
+    let thread = json!(f.thread);
+    let session = app.ingress.session.clone();
+    let document = app.native_file_drop_document().unwrap();
+    assert!(
+        app.arm_native_file_drop(
+            &document,
+            thread.clone(),
+            session.clone(),
+            view.clone(),
+            1,
+            drop_bounds()
+        )
+        .await
+    );
+    let (checkpoint, resume) = hold_native_drop_copy(&app, "copy-publication");
+
+    let source = f.source.path().join("report.txt");
+    app.enter_native_file_drop();
+    let notices = app.capture_native_file_drop(&[source.clone(), source], 25.0, 40.0);
+    let ids = notices
+        .iter()
+        .map(|notice| {
+            serde_json::to_value(notice).unwrap()["dropId"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 2);
+    let selection = app
+        .stage_native_file_drop(
+            &document,
+            thread.clone(),
+            session.clone(),
+            view.clone(),
+            ids[0].clone(),
+            "blocked-copy".into(),
+        )
+        .await;
+    assert_eq!(selection["ok"], true);
+    tokio::time::timeout(Duration::from_secs(8), checkpoint)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(app.disarm_native_file_drop(&document, &view, 2));
+    resume.send(()).unwrap();
+    let cancelled = f.state(&app, "blocked-copy", "cancelled").await;
+    let stage = cancelled["stageId"].as_str().unwrap();
+    assert!(
+        !app.core
+            .host()
+            .config()
+            .upload_dir("fixture")
+            .join(stage)
+            .exists()
+    );
+    assert!(
+        app.arm_native_file_drop(
+            &document,
+            thread.clone(),
+            session.clone(),
+            view.clone(),
+            3,
+            drop_bounds()
+        )
+        .await
+    );
+    assert_eq!(
+        app.stage_native_file_drop(
+            &document,
+            thread,
+            session,
+            view,
+            ids[1].clone(),
+            "old-drop".into()
+        )
+        .await["ok"],
+        false
+    );
+    assert!(app.outbox.list("fixture").unwrap().is_empty());
+    assert!(f.calls().is_empty());
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn native_drop_refuses_the_replaced_chat_cleared_interval_or_replaced_topic() {
+    enum Change {
+        Chat,
+        Clear,
+        Topic,
+    }
+    for change in [Change::Chat, Change::Clear, Change::Topic] {
+        let (mut f, app) = Fixture::new(caps()).await;
+        wait_for_connected_drop_host(&app).await;
+        if !matches!(change, Change::Topic) {
+            f.thread.topic_id = None;
+            app.read(|db| {
+                db.conn()
+                    .execute("DELETE FROM topic", [])
+                    .map_err(ch_db::Error::from)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+        let document = app.native_file_drop_document().unwrap();
+        let session = app.ingress.session.clone();
+        let thread = json!(f.thread);
+        let view = "4".repeat(32);
+        assert!(
+            app.arm_native_file_drop(
+                &document,
+                thread.clone(),
+                session.clone(),
+                view.clone(),
+                1,
+                drop_bounds()
+            )
+            .await
+        );
+        app.enter_native_file_drop();
+        let notices =
+            app.capture_native_file_drop(&[f.source.path().join("report.txt")], 25.0, 40.0);
+        let notice = serde_json::to_value(&notices[0]).unwrap();
+        let id = notice["dropId"].as_str().unwrap();
+        let stage = || {
+            app.stage_native_file_drop(
+                &document,
+                thread.clone(),
+                session.clone(),
+                view.clone(),
+                id.into(),
+                "native-generation".into(),
+            )
+        };
+        let hold = if matches!(change, Change::Chat) {
+            None
+        } else {
+            let (checkpoint, resume) = hold_native_drop_copy(&app, "copy-publication");
+            assert_eq!(stage().await["ok"], true);
+            tokio::time::timeout(Duration::from_secs(8), checkpoint)
+                .await
+                .unwrap()
+                .unwrap();
+            Some(resume)
+        };
+        app.read(move |db| {
+            let conn = db.conn();
+            let tx = conn.unchecked_transaction().map_err(ch_db::Error::from)?;
+            let chat = ch_db::get_conversation(&tx, "fixture", "chat")?.unwrap();
+            let original = ch_db::history_generation(&tx, chat.id)?;
+            match change {
+                Change::Chat => {
+                    ch_db::delete_conversation(&tx, chat.id)?;
+                    let replacement = ch_db::insert_conversation(&tx, &chat)?;
+                    assert_ne!(ch_db::history_generation(&tx, replacement)?, original);
+                }
+                Change::Clear => {
+                    ch_db::clear_history_in_transaction(&tx, &original, 201)?;
+                    assert_ne!(ch_db::history_generation(&tx, chat.id)?, original);
+                }
+                Change::Topic => {
+                    let mut topic = ch_db::get_topic(&tx, chat.id, "topic")?.unwrap();
+                    tx.execute("DELETE FROM topic WHERE id=?1", [topic.id])
+                        .map_err(ch_db::Error::from)?;
+                    topic.created_at += 1;
+                    ch_db::insert_topic(&tx, &topic)?;
+                    assert_eq!(ch_db::history_generation(&tx, chat.id)?, original);
+                }
+            }
+            tx.commit().map_err(ch_db::Error::from)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        if let Some(resume) = hold {
+            resume.send(()).unwrap();
+            let failed = f.state(&app, "native-generation", "failed").await;
+            assert_eq!(failed["error"]["reason"], "targetChanged");
+            let stage = failed["stageId"].as_str().unwrap();
+            assert!(
+                !app.core
+                    .host()
+                    .config()
+                    .upload_dir("fixture")
+                    .join(stage)
+                    .exists()
+            );
+        } else {
+            assert_eq!(stage().await["ok"], false);
+            assert_eq!(
+                f.page(&app, Some("native-generation")).await["items"],
+                json!([])
+            );
+        }
+        assert!(app.outbox.list("fixture").unwrap().is_empty());
+        assert!(f.calls().is_empty());
+        app.shutdown().await;
+    }
+}
+
+#[path = "import_tests.rs"]
+mod byte_import;
