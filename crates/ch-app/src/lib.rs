@@ -639,6 +639,14 @@ impl App {
 
 #[doc(hidden)]
 pub fn valid_file_import_transport_frame(raw:&str)->bool {wire::valid_file_import_transport_frame(raw)}
+#[doc(hidden)]
+pub fn valid_scheduled_text_transport_frame(raw: &str) -> bool {
+    wire::valid_scheduled_text_transport_frame(raw)
+}
+#[doc(hidden)]
+pub fn valid_unread_attention_transport_frame(raw: &str) -> bool {
+    wire::valid_unread_attention_transport_frame(raw)
+}
 
 #[doc(hidden)]
 pub fn valid_own_profile_transport_frame(raw:&str)->bool {wire::valid_own_profile_transport_frame(raw)}

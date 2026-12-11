@@ -1,7 +1,10 @@
 //! Same production socket dispatch source used by the dev binary and isolated
 //! App regression tests. Cancellation vetoes creation/join adoption, never actual work.
 use super::{valid_file_import_transport_frame, valid_account_sign_out_transport_frame, valid_folder_rules_transport_frame, valid_pinned_order_transport_frame, valid_chat_leave_transport_frame, valid_own_profile_transport_frame, Invalidation, valid_clear_history_transport_frame, valid_group_create_transport_frame, valid_group_join_transport_frame, valid_group_photo_transport_frame};
-use super::{FileImportOrigin, valid_forward_batch_transport_frame};
+use super::{
+    FileImportOrigin, valid_forward_batch_transport_frame, valid_scheduled_text_transport_frame,
+    valid_unread_attention_transport_frame,
+};
 use futures_util::{SinkExt, StreamExt, stream::FuturesUnordered};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -93,10 +96,10 @@ pub(crate) async fn dispatch_frames_admitted_with_import_origin<A: Clone, F: Fut
                         if !valid_forward_batch_transport_frame(&data) {
                             return Err(io::Error::other("Invalid batch forward request").into());
                         }
-                        if !crate::wire::valid_scheduled_text_transport_frame(&data) {
+                        if !valid_scheduled_text_transport_frame(&data) {
                             return Err(io::Error::other("Invalid scheduled text request").into());
                         }
-                        if !crate::wire::valid_unread_attention_transport_frame(&data) {
+                        if !valid_unread_attention_transport_frame(&data) {
                             return Err(io::Error::other("Invalid unread attention request").into());
                         }
                         let admission=admit(&data,None);

@@ -119,11 +119,11 @@ impl Source {
             .collect::<Result<Vec<_>>>()
             .map_err(|_| Error::UnsafeSource)?;
         mounts.protect_descendants(&mut bindings);
-        let check = |identity: Identity, parent: Option<u64>, at: &Path| {
+        let check = |identity: Identity, parent: Option<Identity>, at: &Path| {
             if private.iter().any(|p| p.excludes(identity)) {
                 return Err(Error::UnsafeSource);
             }
-            mounts.check(identity.mount, identity.dev, parent, at, &bindings)
+            mounts.check(identity, parent, at, &bindings)
         };
         let mut parent = Dir::root()?;
         check(parent.identity, None, &parent.path)?;
@@ -131,7 +131,7 @@ impl Source {
             let next = parent
                 .child(&fd::cname(part)?, Policy::Any)
                 .map_err(|_| Error::UnsafeSource)?;
-            check(next.identity, Some(parent.identity.mount), &next.path)?;
+            check(next.identity, Some(parent.identity), &next.path)?;
             parent = next;
         }
         let name = fd::cname(last)?;
@@ -145,7 +145,7 @@ impl Source {
         }
         check_size(initial.len(), limit)?;
         let identity = fd::id(&probe)?;
-        check(identity, Some(parent.identity.mount), path)?;
+        check(identity, Some(parent.identity), path)?;
         let file =
             fd::openat(parent.fd(), &name, libc::O_RDONLY, 0).map_err(|_| Error::UnsafeSource)?;
         if fd::id(&file)? != identity {
@@ -201,9 +201,8 @@ impl Source {
         while let Some(dir) = cursor {
             let parent = dir.parent();
             mounts.check(
-                dir.identity.mount,
-                dir.identity.dev,
-                parent.map(|p| p.identity.mount),
+                dir.identity,
+                parent.map(|p| p.identity),
                 &dir.path,
                 &bindings,
             )?;
@@ -214,13 +213,7 @@ impl Source {
             .parent
             .path
             .join(std::ffi::OsStr::from_bytes(self.name.to_bytes()));
-        mounts.check(
-            leaf.mount,
-            leaf.dev,
-            Some(self.parent.identity.mount),
-            &path,
-            &bindings,
-        )?;
+        mounts.check(leaf, Some(self.parent.identity), &path, &bindings)?;
         Ok(())
     }
 }

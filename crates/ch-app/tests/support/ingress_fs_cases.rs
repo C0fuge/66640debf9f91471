@@ -343,32 +343,30 @@ fn mount_boundaries_check_every_crossing_and_leaf_id() {
     let m = Mounts::parse(table).unwrap();
     let mut p = vec![(1, "/private".into())];
     m.protect_descendants(&mut p);
-    let d = libc::makedev;
-    assert!(m.check(1, d(8, 1), None, Path::new("/"), &p).is_ok());
-    assert!(m.check(3, d(8, 2), Some(1), Path::new("/home"), &p).is_ok());
+    let root = identity(1, 8, 1);
+    let home = identity(3, 0, 40);
+    assert!(m.check(root, None, Path::new("/"), &p).is_ok());
+    assert!(m.check(home, Some(root), Path::new("/home"), &p).is_ok());
     assert!(
-        m.check(3, d(8, 2), Some(3), Path::new("/home/file"), &p)
+        m.check(home, Some(home), Path::new("/home/file"), &p)
             .is_ok()
     );
     assert!(
-        m.check(3, d(8, 2), Some(99), Path::new("/home"), &p)
+        m.check(home, Some(identity(99, 8, 1)), Path::new("/home"), &p)
             .is_err()
     );
-    assert!(
-        m.check(3, d(8, 4), Some(1), Path::new("/home"), &p)
-            .is_err()
-    );
-    for (id, dev, path) in [
-        (2, d(8, 1), "/alias"),
-        (4, d(8, 2), "/bad"),
-        (5, d(8, 1), "/duplicate"),
-        (6, d(0, 67), "/docs"),
-        (8, d(8, 3), "/other"),
+    assert!(m.check(identity(1, 8, 4), None, Path::new("/"), &p).is_err());
+    for (entry, path) in [
+        (identity(2, 8, 1), "/alias"),
+        (identity(4, 0, 40), "/bad"),
+        (identity(5, 8, 1), "/duplicate"),
+        (identity(6, 0, 67), "/docs"),
+        (identity(8, 8, 3), "/other"),
     ] {
-        assert!(m.check(id, dev, Some(1), Path::new(path), &p).is_err());
+        assert!(m.check(entry, Some(root), Path::new(path), &p).is_err());
     }
     assert!(
-        m.check(2, d(8, 1), Some(1), Path::new("/selected-file"), &p)
+        m.check(identity(2, 8, 1), Some(root), Path::new("/selected-file"), &p)
             .is_err()
     );
     let mut too_many = String::new();
@@ -607,39 +605,51 @@ fn strict_manifest_decode_and_bounded_inventory_do_not_modify_anomalies() {
 
 #[test]
 fn verified_btrfs_sibling_roots_and_private_subvolume_aliases() {
-    let records=b"1 0 0:31 /@ / rw - btrfs /dev/d rw,subvolid=256,subvol=/@\n2 1 0:32 /@home /home rw - btrfs /dev/d rw,subvolid=257,subvol=/@home\n3 1 0:33 /@/var/private/nested /alias rw - btrfs /dev/d rw,subvolid=258,subvol=/@/var/private/nested\n";
+    let records = b"1 0 0:31 /@ / rw - btrfs /dev/d rw,subvolid=256,subvol=/@\n\
+        2 1 0:31 /@home /home rw - btrfs /dev/d rw,subvolid=257,subvol=/@home\n\
+        3 1 0:31 /@/var/private/nested /alias rw - btrfs /dev/d rw,subvolid=258,subvol=/@/var/private/nested\n\
+        4 1 0:31 /@ /same rw - btrfs /dev/d rw,subvolid=256,subvol=/@\n\
+        5 1 0:67 / /tmp rw - tmpfs tmpfs rw\n\
+        6 1 0:31 /@noid /unproven rw - btrfs /dev/d rw,subvol=/@noid\n";
     let m = Mounts::parse(records).unwrap();
-    let private = vec![(1, "/var/private".into())];
-    assert!(
-        m.check(
-            2,
-            libc::makedev(0, 32),
-            Some(1),
-            Path::new("/home"),
-            &private
-        )
-        .is_ok()
-    );
-    assert!(
-        m.check(
-            2,
-            libc::makedev(0, 32),
-            Some(2),
-            Path::new("/home/file"),
-            &private
-        )
-        .is_ok()
-    );
-    assert!(
-        m.check(
-            3,
-            libc::makedev(0, 33),
-            Some(1),
-            Path::new("/alias"),
-            &private
-        )
-        .is_err()
-    );
+    let private = [(1, "/var/private".into()), (5, "/tmp/profile".into())];
+    // Statx devices identify each subvolume. The mount table uses the same
+    // superblock device for all four Btrfs mounts.
+    let root = identity(1, 0, 38);
+    let home = identity(2, 0, 52);
+    let tmp = identity(5, 0, 67);
+    for (entry, parent, path) in [
+        (root, None, "/"),
+        (home, Some(root), "/home"),
+        (home, Some(home), "/home/file"),
+        (tmp, Some(root), "/tmp"),
+        (tmp, Some(tmp), "/tmp/file"),
+    ] {
+        assert!(
+            m.check(entry, parent, Path::new(path), &private).is_ok(),
+            "{path}"
+        );
+    }
+    for (entry, parent, path) in [
+        (identity(3, 0, 54), root, "/alias"),
+        (identity(4, 0, 38), root, "/same"),
+        (identity(6, 0, 55), root, "/unproven"),
+        (identity(2, 0, 59), home, "/home/implicit-subvolume"),
+        (home, root, "/wrong-mountpoint"),
+    ] {
+        assert!(
+            m.check(entry, Some(parent), Path::new(path), &private).is_err(),
+            "{path}"
+        );
+    }
+}
+
+fn identity(mount: u64, major: u32, minor: u32) -> fd::Identity {
+    fd::Identity {
+        mount,
+        dev: libc::makedev(major, minor),
+        ino: 1,
+    }
 }
 
 #[test]

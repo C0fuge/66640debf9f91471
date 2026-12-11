@@ -1,6 +1,6 @@
 //! Read the calling thread's mount namespace at selection and publication. Held mount IDs,
 //! including the leaf's, must still match their named entries on subsequent checks.
-use super::{Error, Result};
+use super::{Error, Result, fd::Identity};
 use std::{
     collections::HashMap,
     ffi::OsStr,
@@ -21,6 +21,13 @@ struct Mount {
     fs: Vec<u8>,
     subvolume: Option<PathBuf>,
     subvolume_id: Option<u64>,
+}
+impl Mount {
+    fn verified_btrfs_subvolume(&self) -> bool {
+        self.fs == b"btrfs"
+            && self.subvolume.as_ref() == Some(&self.root)
+            && self.subvolume_id.is_some_and(|id| id > 0)
+    }
 }
 pub(super) struct Mounts(HashMap<u64, Mount>);
 fn number(bytes: &[u8]) -> Result<u64> {
@@ -145,25 +152,27 @@ impl Mounts {
 
     pub fn check(
         &self,
-        id: u64,
-        device: u64,
-        parent: Option<u64>,
+        identity: Identity,
+        parent: Option<Identity>,
         at: &Path,
         private: &[(u64, PathBuf)],
     ) -> Result<()> {
+        let id = identity.mount;
         let m = self.0.get(&id).ok_or(Error::UnsafeSource)?;
-        if m.device != device {
-            return Err(Error::UnsafeSource);
-        }
-        let boundary = parent != Some(id);
-        if boundary && (m.point != at || parent.is_some_and(|p| p != m.parent)) {
+        let parent_mount = parent.map(|p| p.mount);
+        let boundary = parent_mount != Some(id);
+        if boundary && (m.point != at || parent_mount.is_some_and(|p| p != m.parent)) {
             return Err(Error::UnsafeSource);
         }
         let verified = match m.fs.as_slice() {
             b"ext2" | b"ext3" | b"ext4" | b"xfs" | b"f2fs" | b"vfat" | b"exfat" | b"ntfs3"
-            | b"tmpfs" => m.root == Path::new("/"),
+            | b"tmpfs" => m.device == identity.dev && m.root == Path::new("/"),
             b"btrfs" => {
-                m.subvolume.as_ref() == Some(&m.root) && m.subvolume_id.is_some_and(|v| v > 0)
+                // Mountinfo reports the superblock device. Btrfs statx reports the
+                // subvolume's anonymous device, which stays constant below the
+                // exact named mount unless the path crosses an implicit subvolume.
+                m.verified_btrfs_subvolume()
+                    && (boundary || parent.is_some_and(|p| p.dev == identity.dev))
             }
             _ => false,
         };
@@ -181,10 +190,8 @@ impl Mounts {
                 // paths relative to the filesystem's top-level tree. Siblings
                 // are distinct. A mounted private descendant remains forbidden.
                 if m.fs == b"btrfs"
-                    && pm.fs == b"btrfs"
+                    && pm.verified_btrfs_subvolume()
                     && m.subvolume_id != pm.subvolume_id
-                    && pm.subvolume.as_ref() == Some(&pm.root)
-                    && pm.subvolume_id.is_some_and(|v| v > 0)
                 {
                     let physical = m
                         .root
