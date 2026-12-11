@@ -312,7 +312,7 @@ fn exceptions(conn: &Connection, cursor: Option<Cursor>, now: i64) -> ch_db::Res
                 now,
                 cursor.map(|c| c.row_id),
                 cursor.and_then(|c| c.at),
-                PAGE + 1,
+                (PAGE + 1) as i64,
                 SOUND_WHITESPACE
             ],
             |row| {

@@ -3,7 +3,7 @@ use super::{storage::{StageTarget, budget}, *};
 use crate::FileImportOrigin;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ch_core::{
-    managed_stage::{CopyDescription, ImportSpool},
+    managed_stage::{CopyDescription, ImportSpool, manifest::sanitize},
     runtime::AccountStorageObservation,
 };
 use futures_util::FutureExt;
@@ -125,7 +125,7 @@ impl Service {
         if !valid_thread(&thread) || !valid_key(&key) || name.is_empty() || name.len() > 255 {
             return Err(Failure::Invalid);
         }
-        let name = fs::sanitize(Some(&name));
+        let name = sanitize(Some(&name));
         let size = decimal(&size)?;
         if size == 0 {
             return Err(Failure::Invalid);
