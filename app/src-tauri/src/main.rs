@@ -112,7 +112,8 @@ fn main() {
             tauri::async_runtime::spawn(async move{
                 loop{
                     let next=tokio::select!{_=stop.cancelled()=>break, result=rx.recv()=>result};
-                    let event=match next{Ok(e)=>e,Err(RecvError::Lagged(_))=>Invalidation::Reset,Err(RecvError::Closed)=>break};
+                    let mut event=match next{Ok(e)=>e,Err(RecvError::Lagged(_))=>Invalidation::Reset,Err(RecvError::Closed)=>break};
+                    event.redact_stale_activity_actor();
                     let _=handle.emit("core-change",event);
                 }
             });

@@ -45,6 +45,10 @@ pub enum Invalidation {
         chat_id: String,
         topic_id: Option<String>,
         user_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        actor_name: Option<String>,
+        #[serde(skip)]
+        original_actor: Option<ch_core::ingest::ChatActivityActor>,
         action: PresenceAction,
         expires_at: Option<String>,
     },
@@ -68,6 +72,17 @@ impl Invalidation {
         }
         let _ = reset_through;
         true
+    }
+
+    /// Recheck the original connected epoch at the renderer transport.
+    #[doc(hidden)]
+    pub fn redact_stale_activity_actor(&mut self) {
+        if let Self::ChatActivity { actor_name, original_actor: Some(actor), expires_at, .. } = self
+            && (!actor.is_current() || expires_at.as_deref().and_then(|expiry| expiry.parse::<i64>().ok())
+                .is_none_or(|expiry| expiry <= ch_db::now_millis()))
+        {
+            *actor_name = None;
+        }
     }
 }
 
@@ -167,6 +182,13 @@ impl RecordingAccounts {
 }
 
 fn notify_applied(tx:&broadcast::Sender<Invalidation>,a:&Applied,notify_empty:bool,reject_expiry_through:i64) -> i64 {
+    notify_applied_in(tx, a, notify_empty, reject_expiry_through, None)
+}
+
+fn notify_applied_in(
+    tx: &broadcast::Sender<Invalidation>, a: &Applied, notify_empty: bool, reject_expiry_through: i64,
+    db: Option<&ch_db::Db>,
+) -> i64 {
     if a.event=="local.history_clear" {
         let chats:std::collections::BTreeSet<_>=a.changes.iter().filter_map(|change|match change {Change::ConversationUpserted {chat_id,..}=>Some(chat_id.clone()),_=>None}).collect();
         for chat_id in chats {let _=tx.send(Invalidation::HistoryClear {account_id:a.account_id.clone(),chat_id});}
@@ -181,7 +203,7 @@ fn notify_applied(tx:&broadcast::Sender<Invalidation>,a:&Applied,notify_empty:bo
             Change::DraftChanged {chat_id,topic_id,..}=>{
                 let _ = tx.send(Invalidation::ComposerDraft {account_id:a.account_id.clone(), chat_id:chat_id.clone(), topic_id:topic_id.clone()});
             },
-            Change::Presence {user_id,chat_id,topic_id,online,action,expires_at} => {
+            Change::Presence {user_id,chat_id,topic_id,online,action,expires_at,actor} => {
                 account |= online.is_some();
                 if let (Some(chat_id), Some(action), Some(expires_at)) = (chat_id,action,expires_at) {
                     let now = ch_db::now_millis();
@@ -192,11 +214,15 @@ fn notify_applied(tx:&broadcast::Sender<Invalidation>,a:&Applied,notify_empty:bo
                     {
                         let deadline = (action != &PresenceAction::Cancel).then_some(deadline.min(now + ACTIVITY_TTL_MS));
                         last_activity_expiry = last_activity_expiry.max(deadline.unwrap_or_default());
+                        let original_actor = deadline.and(actor.as_ref());
+                        let actor_name = db.zip(original_actor).and_then(|(db, actor)| actor.current_name_in(db));
                         let _ = tx.send(Invalidation::ChatActivity {
                             account_id: a.account_id.clone(),
                             chat_id: chat_id.clone(),
                             topic_id: topic_id.clone(),
                             user_id: user_id.clone(),
+                            actor_name: actor_name.map(str::to_owned),
+                            original_actor: original_actor.cloned(),
                             action: action.clone(),
                             expires_at: deadline.map(|value| value.to_string()),
                         });
@@ -210,6 +236,26 @@ fn notify_applied(tx:&broadcast::Sender<Invalidation>,a:&Applied,notify_empty:bo
     if folders {let _=tx.send(Invalidation::Folders {account_id:a.account_id.clone()});}
     if account {notify(tx,&a.account_id);}
     last_activity_expiry
+}
+
+async fn notify_ingested(
+    runtime: &ch_core::runtime::Core, tx: &broadcast::Sender<Invalidation>, applied: &Arc<Applied>,
+    reject_expiry_through: i64,
+) -> i64 {
+    if applied.changes.iter().any(|change| matches!(
+        change, Change::Presence { actor: Some(actor), .. } if actor.is_current()
+    )) {
+        let scoped = applied.clone();
+        let scoped_tx = tx.clone();
+        // Keep the committed scope check and initial publication on the same worker.
+        // Renderer transports independently check the live epoch after their queues.
+        if let Ok(deadline) = runtime.ingest().with_ingest(move |ingest| {
+            notify_applied_in(&scoped_tx, &scoped, false, reject_expiry_through, Some(ingest.db()))
+        }).await {
+            return deadline;
+        }
+    }
+    notify_applied(tx, applied, false, reject_expiry_through)
 }
 
 fn applied(steps: &Steps, plugin: &str, a: &Applied) {
@@ -303,7 +349,7 @@ pub(crate) async fn pump(
                     let reject_expiry_through = activity.get(&a.account_id).map_or(reset_expiry_through, |window| {
                         window.reject_expiry_through.max(reset_expiry_through)
                     });
-                    let deadline = notify_applied(&tx,&a,false,reject_expiry_through);
+                    let deadline = notify_ingested(&runtime, &tx, &a, reject_expiry_through).await;
                     if deadline > 0 {
                         let window = activity.entry(a.account_id.clone()).or_default();
                         window.visible_until = window.visible_until.max(deadline);
@@ -454,6 +500,7 @@ mod activity_tests {
             online: None,
             action: Some(action),
             expires_at: deadline.and_then(Timestamp::from_unix_millis),
+            actor: None,
         };
         let far = Some(start + 60_000);
         let applied = Applied {
@@ -568,3 +615,7 @@ mod clear_history_events_tests {
 #[cfg(all(test, target_os = "linux"))]
 #[path = "incoming_read_events_tests.rs"]
 mod incoming_read_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "activity_actor_tests.rs"]
+mod activity_actor_tests;

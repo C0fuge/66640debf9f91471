@@ -1308,7 +1308,7 @@ struct Delivery {
     #[cfg(target_os = "linux")]
     receipt_echo: Option<ordinary_send::InboxEcho>,
     #[cfg(target_os = "linux")]
-    incoming_read: Option<crate::runtime::IncomingReadSource>,
+    source: Option<super::OwnedEventSource>,
     /// Answer this id after delivery (the event was sent as a request).
     ack: Option<(RequestId, Arc<Conn>)>,
 }
@@ -3459,16 +3459,28 @@ async fn handle_incoming(
                     None
                 };
                 #[cfg(target_os = "linux")]
-                let incoming_read = if let Some(origin) = &origin
-                    && matches!(&event, Event::MessagesUpsert(messages) if messages.live)
-                    && registry.plugin_state(pid).and_then(|state| state.capabilities().cloned())
-                        .is_some_and(|caps| matches!(caps.get("read_receipts"), Some(ch_protocol::Flag::Bool(true))))
-                {
-                    registry.connected_account_token(pid, account_id, |record| {
+                let source = origin.as_ref().and_then(|origin| {
+                    use super::OwnedEventSource;
+                    let connected = || registry.connected_account_token(pid, account_id, |record| {
                         record.removal.can_stop_current_peer(&conn.identity)
                             && record.logical_origin().is_some_and(|current| current.same(origin))
-                    }).map(crate::runtime::IncomingReadSource::capture)
-                } else { None };
+                    });
+                    match &event {
+                        Event::MessagesUpsert(messages) if messages.live
+                            && registry.plugin_state(pid).and_then(|state| state.capabilities().cloned())
+                                .is_some_and(|caps| matches!(caps.get("read_receipts"), Some(ch_protocol::Flag::Bool(true)))) =>
+                        {
+                            connected().map(crate::runtime::IncomingReadSource::capture)
+                                .map(OwnedEventSource::IncomingRead)
+                        }
+                        Event::Presence(presence) if pid == "telegram"
+                            && crate::ingest::telegram_group_activity(presence, ch_db::now_millis()).is_some() =>
+                        {
+                            connected().map(OwnedEventSource::ChatActivity)
+                        }
+                        _ => None,
+                    }
+                });
                 let item = Delivery {
                     #[cfg(target_os="linux")]
                     actual,
@@ -3477,7 +3489,7 @@ async fn handle_incoming(
                     #[cfg(target_os = "linux")]
                     receipt_echo,
                     #[cfg(target_os = "linux")]
-                    incoming_read,
+                    source,
                     event,
                     ack: id.map(|id| (id, Arc::clone(conn))),
                 };
@@ -3514,8 +3526,8 @@ async fn delivery_loop(
             echo.stage(item.origin.as_ref())
         } else if let Some(sink) = &target.owned {
             match item.origin {
-                Some(origin) => match item.incoming_read {
-                    Some(source) => sink.deliver_owned_with_incoming(&plugin_id, origin, item.event, Some(source)).await,
+                Some(origin) => match item.source {
+                    Some(source) => sink.deliver_owned_with_source(&plugin_id, origin, item.event, Some(source)).await,
                     None => sink.deliver_owned(&plugin_id, origin, item.event).await,
                 },
                 None => Err("account event has no original owner context".into()),

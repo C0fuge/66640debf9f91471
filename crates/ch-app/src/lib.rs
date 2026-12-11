@@ -306,13 +306,14 @@ impl App {
             let mut reset_through = None;
             loop {
                 let event=tokio::select! { _=renderer_stop.cancelled()=>break, event=renderer_source.recv()=>event };
-                let event=match event {Ok(event)=>event,Err(broadcast::error::RecvError::Lagged(_))=>Invalidation::Reset,Err(_)=>break};
+                let mut event=match event {Ok(event)=>event,Err(broadcast::error::RecvError::Lagged(_))=>Invalidation::Reset,Err(_)=>break};
                 let Some(lock)=renderer_lock.upgrade() else {break;};
                 if matches!(event, Invalidation::AppLockChanged | Invalidation::Reset | Invalidation::StorageUnavailable) {
                     reset_through = Some(std::time::Instant::now());
                 }
                 if lock.is_locked()&&!matches!(event,Invalidation::AppLockChanged|Invalidation::Reset) {continue;}
                 if !event.fresh_incoming(reset_through) {continue;}
+                event.redact_stale_activity_actor();
                 let _=renderer_sink.send(event);
             }
         });

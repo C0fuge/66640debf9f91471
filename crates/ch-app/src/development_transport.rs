@@ -161,7 +161,8 @@ pub(crate) async fn dispatch_frames_admitted_with_import_origin<A: Clone, F: Fut
                 }
             }
             event=events.recv()=>{
-                let change=match event{Ok(e)=>e,Err(RecvError::Lagged(_))=>Invalidation::Reset,Err(RecvError::Closed)=>break};
+                let mut change=match event{Ok(e)=>e,Err(RecvError::Lagged(_))=>Invalidation::Reset,Err(RecvError::Closed)=>break};
+                change.redact_stale_activity_actor();
                 json!({"change":change})
             }
         };

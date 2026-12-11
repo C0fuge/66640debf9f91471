@@ -1,7 +1,7 @@
 import { chatServiceAction, serviceText } from "./thread/serviceText";
 import { ChatThumbnail } from "./ChatThumbnail";
 import { validChatThumbnailParams } from "../core/chatThumbnails";
-import { chatActivityFor } from "../core/chatActivity";
+import { latestChatActivity } from "../core/chatActivity";
 import { ChatActivityLabel, useChatActivities } from "./ChatActivity";
 import { useChatAppearance, useStreamerMode } from "../preferences/PreferencesProvider";
 import { MessagePreview } from "../preferences/MessagePreview";
@@ -77,6 +77,7 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
   categoryId, setCategoryId }: Props & { accountId: string; categoryId: string | null; setCategoryId: (id: string | null) => void }) {
   const { t, locale, formatNumber,renderNotice } = useLocale();
   const streamerMode = useStreamerMode();
+  const namedActivity = !streamerMode && account?.accountId === accountId && account.pluginId === "telegram" && plugin?.pluginId === "telegram";
   const activities = useChatActivities();
   const rowHeight = useChatAppearance().compactChatList ? 60 : 78;
   const [joinOpen,setJoinOpen]=useState(false),joinOpener=useRef<HTMLButtonElement|null>(null);
@@ -319,12 +320,13 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
             : null;
           const fallback = row.lastMessageKind || t("No messages");
           const service = chatServiceAction(row);
-          const composing = chatActivityFor(activities, row.thread, true, performance.now());
+          const composing = latestChatActivity(activities, row.thread, true, performance.now());
           const thumbnail = row.lastMessageThumbnail;
           const showThumbnail = thumbnailsReady && !loadingPreview && !row.draftPreview && !service && !composing
             && row.thread.accountId === accountId && validChatThumbnailParams({ thread: row.thread, thumbnail });
           let preview;
-          if (composing) preview = <ChatActivityLabel action={composing} />;
+          if (composing) preview = <ChatActivityLabel action={composing.action}
+            actorName={namedActivity && row.kind === "group" ? composing.actorName : undefined} />;
           else if (loadingPreview) preview = t("Loading history…");
           else if (row.draftPreview) {
             preview = <MessagePreview><span className="chat-draft-label">{t("Draft:")}</span> {row.draftPreview}</MessagePreview>;

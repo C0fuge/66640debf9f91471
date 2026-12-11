@@ -9,13 +9,18 @@ const listeners = new Set<(change: CoreChange) => void>();
 const emit = (change: CoreChange) => listeners.forEach(listener => listener(change));
 const accounts = ["Alpha", "Beta"];
 const activityScenario = new URLSearchParams(location.search).has("activity");
+const plugins: Inventory["plugins"] = activityScenario
+  ? [
+    { pluginId: "telegram", name: "Telegram", brandColor: null, phase: "running", capabilities: { topics: true }, authMethods: [], settingsSchema: null },
+    { pluginId: "max", name: "MAX", brandColor: null, phase: "running", capabilities: {}, authMethods: [], settingsSchema: null },
+  ]
+  : [{ pluginId: "fixture", name: "Fixture", brandColor: null, phase: "stopped", capabilities: {}, authMethods: [], settingsSchema: null }];
 const inventory: Inventory = {
   accounts: accounts.map(accountId => ({
-    accountId, pluginId: "fixture", label: accountId, enabled: true,
+    accountId, pluginId: activityScenario ? (accountId === "Alpha" ? "telegram" : "max") : "fixture", label: accountId, enabled: true,
     phase: activityScenario ? "running" : "stopped", state: activityScenario ? "connected" : "disconnected", reconnecting: false,
   })),
-  plugins: [{ pluginId: "fixture", name: "Fixture", brandColor: null, phase: activityScenario ? "running" : "stopped", capabilities: activityScenario ? { topics: true } : {},
-    authMethods: [], settingsSchema: null }],
+  plugins,
   mediaAccess: { saveCopy: false },
   composerAccess: { chooseFile: false },
 };
@@ -31,6 +36,7 @@ const rows = new Map(accounts.map(account => [account, [
   make(account, "outgoing", account + " Outgoing", { lastMessageFromSelf: true }),
   make(account, "media", account + " Photo", { lastMessagePreview: null, lastMessageKind: "photo", lastMessageSender: "Photo<sender>" }),
   make(account, "archived", account + " Archive", { archived: true, draftPreview: "Archived<draft>" }),
+  ...(activityScenario ? [make(account, "direct", account + " Direct", { kind: "dm" })] : []),
 ]]));
 const makeTopic = (thread: ThreadKey, topicId: string): TopicSummary => ({
   thread: { ...thread, topicId }, title: topicId === "1" ? "One topic" : "Another topic", iconEmoji: null,
@@ -48,7 +54,7 @@ const client = createClient(async request => {
     case "inventory": return success(inventory);
     case "getAppLock": return success({ configured: false, locked: false, idleSeconds: 300, retryAfterMs: 0 });
     case "getAppPreferences": return success(preferences);
-    case "getGhostMode": return success({ enabled: false, deliveryIncomplete: false, limitedPlatforms: [] });
+    case "getGhostMode": return success({ enabled: activityScenario, deliveryIncomplete: false, limitedPlatforms: [] });
     case "listChats": {
       const current = success(rows.get(request.params.accountId) ?? []);
       const held = holdNext;

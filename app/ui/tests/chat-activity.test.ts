@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { isChange } from "../src/core/adapters/client";
-import { chatActivityFor, expireChatActivity, noChatActivity, projectChatActivity, type ChatActivityChange } from "../src/core/chatActivity";
+import { chatActivityFor, expireChatActivity, latestChatActivity, noChatActivity, projectChatActivity, type ChatActivityChange } from "../src/core/chatActivity";
 
 const wall = 1_700_000_000_000;
 const now = 123;
@@ -29,6 +29,34 @@ test("chat activity admits only the closed raw variant with bounded identities, 
   ]) {
     assert.equal(isChange(invalid), false);
   }
+});
+
+test("actor names are optional first words and never belong to cancellation", () => {
+  for (const actorName of ["Ada", "نورا", "Мария", "<literal>", "😀".repeat(64)]) {
+    assert.equal(isChange({ ...typing, actorName }), true);
+  }
+  for (const actorName of [
+    "", null, undefined, "Ada May", "A\u00a0B", "A\u0085B", "\rA", "A\u061c", "Ada\u202e",
+    "A\u2066B", "A\ufeffB", "A\ud800", "字".repeat(65), "😀".repeat(65),
+  ]) assert.equal(isChange({ ...typing, actorName }), false);
+  assert.equal(isChange({ ...cancel, actorName: "Ada" }), false);
+  assert.equal(isChange({ ...cancel, actorName: undefined }), false);
+});
+
+test("latest action carries only its own proven actor and cancellation restores the other exact observation", () => {
+  let activity = update(noChatActivity, { ...typing, actorName: "Ada" });
+  activity = update(activity, { ...typing, userId: "20", action: "speaking", actorName: "نورا" });
+  activity = update(activity, { ...typing, chatId: "foreign", actorName: "Private" });
+  assert.equal(latestChatActivity(activity, root, true, now)?.actorName, "نورا");
+  assert.equal(latestChatActivity(activity, root, true, now)?.action, "speaking");
+  assert.equal(update(activity, { ...cancel, accountId: "foreign", userId: "20" }), activity);
+  const remaining = update(activity, { ...cancel, userId: "20" });
+  assert.equal(latestChatActivity(remaining, root, true, now)?.actorName, "Ada");
+  assert.equal(chatActivityFor(remaining, root, false, now), "typing");
+  const anonymous = update(remaining, { ...typing, action: "uploading" });
+  assert.equal(latestChatActivity(anonymous, root, true, now)?.actorName, undefined);
+  assert.equal(latestChatActivity(anonymous, root, true, now)?.action, "uploading");
+  assert.equal(latestChatActivity(activity, root, true, now + 6000), null);
 });
 
 test("cancel changes only the original actor, account, chat and topic and reveals other live actors", () => {

@@ -232,8 +232,14 @@ impl IngestSink {
 #[cfg(target_os = "linux")]
 #[async_trait]
 impl crate::host::OwnedEventSink for IngestSink {
-    async fn deliver_owned_with_incoming(&self, plugin_id: &str, origin: super::LogicalOwnerObservation,
-        event: Event, incoming_read: Option<super::IncomingReadSource>) -> std::result::Result<(), String> {
+    async fn deliver_owned_with_source(&self, plugin_id: &str, origin: super::LogicalOwnerObservation,
+        event: Event, source: Option<crate::host::OwnedEventSource>) -> std::result::Result<(), String> {
+        use crate::host::OwnedEventSource;
+        let (incoming_read, activity_run) = match source {
+            Some(OwnedEventSource::IncomingRead(source)) => (Some(source), None),
+            Some(OwnedEventSource::ChatActivity(run)) => (None, Some(run)),
+            None => (None, None),
+        };
         let observed_at = std::time::Instant::now();
         if self.storage_failure.is_cancelled() {return Err("storage unavailable".into());}
         let owners = self.owners.clone().ok_or("native owner issuer unavailable")?;
@@ -250,7 +256,7 @@ impl crate::host::OwnedEventSink for IngestSink {
             if failure.is_cancelled() {return Err(());}
             let ingest = ingest.lock().unwrap_or_else(PoisonError::into_inner);
             let live = desktop_live_hint(&ingest, &event);
-            let result = ingest.apply_owned(&pid, event, &domain, &checked, |conn, applied| {
+            let result = ingest.apply_owned(&pid, event, &domain, &checked, activity_run.as_ref(), |conn, applied| {
                 if let Some(source) = incoming_read && live {
                     super::incoming_read::committed_targets(conn, &checked, source, applied)
                         .unwrap_or_default()

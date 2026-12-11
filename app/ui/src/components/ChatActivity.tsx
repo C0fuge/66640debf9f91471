@@ -3,6 +3,7 @@ import type { CoreClient } from "../core";
 import {
   expireChatActivity, noChatActivity, projectChatActivity, type ChatActivity, type ChatActivityAction,
 } from "../core/chatActivity";
+import { useStreamerMode } from "../preferences/PreferencesProvider";
 import { useLocale, type MessageKey } from "../i18n";
 import "./chat-activity.css";
 
@@ -64,7 +65,20 @@ const labels: Record<ChatActivityAction, MessageKey> = {
   speaking: "Speaking…",
 };
 
-export function ChatActivityLabel({ action }: { action: ChatActivityAction }) {
+const namedActions: Record<ChatActivityAction, MessageKey> = {
+  typing: "is typing…",
+  recording_voice: "is recording a voice message…",
+  recording_video: "is recording a video message…",
+  uploading: "is uploading…",
+  choosing_sticker: "is choosing a sticker…",
+  playing: "is playing a game…",
+  speaking: "is speaking…",
+};
+
+export function ChatActivityLabel({ action, actorName }: { action: ChatActivityAction; actorName?: string }) {
   const { t } = useLocale();
-  return <span className="chat-activity-label">{t(labels[action])}</span>;
+  const hideName = useStreamerMode();
+  return <span className="chat-activity-label">{actorName && !hideName
+    ? <><bdi dir="auto">{actorName}</bdi> {t(namedActions[action])}</>
+    : t(labels[action])}</span>;
 }

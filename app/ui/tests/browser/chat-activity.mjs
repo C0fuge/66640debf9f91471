@@ -25,13 +25,15 @@ try {
   const header = page.locator(".thread-heading");
   const headerActivity = header.locator(".chat-activity-label");
   const calls = () => page.evaluate(() => window.chatRowPreviewFixture.calls());
-  const activity = (action, { accountId = "Alpha", chatId = "room", topicId = null, userId = "typing-actor-one", lifetime = 6000 } = {}) =>
-    page.evaluate(({ action, accountId, chatId, topicId, userId, lifetime }) => {
+  const activity = (action, { accountId = "Alpha", chatId = "room", topicId = null, userId = "typing-actor-one",
+    lifetime = 6000, actorName } = {}) =>
+    page.evaluate(({ action, accountId, chatId, topicId, userId, lifetime, actorName }) => {
       window.chatRowPreviewFixture.activity({
         kind: "chatActivity", action, accountId, chatId, topicId, userId,
         expiresAt: action === "cancel" ? null : String(Date.now() + lifetime),
+        ...(actorName === undefined ? {} : { actorName }),
       });
-    }, { action, accountId, chatId, topicId, userId, lifetime });
+    }, { action, accountId, chatId, topicId, userId, lifetime, actorName });
   const visible = (target, text) => target.getByText(text, { exact: true }).waitFor();
   const absent = target => target.waitFor({ state: "detached" });
   const snapshot = async name => {
@@ -45,21 +47,37 @@ try {
   await page.waitForFunction(() => window.chatRowPreviewFixture.calls().some(call => call.method === "history"));
   // With the view already open, inbound activity itself may not read or write.
   const baseline = await calls();
-  await activity("typing");
-  await visible(listActivity("room"), "Typing…");
+  const firstName = "Alice<sample>";
+  const secondName = "نورا";
+  await activity("typing", { actorName: firstName });
+  await visible(listActivity("room"), firstName + " is typing…");
   await visible(headerActivity, "Typing…");
+  assert.equal(await listActivity("room").locator('bdi[dir="auto"]').textContent(), firstName);
+  assert.equal(await header.getByText(firstName, { exact: true }).count(), 0);
   assert.doesNotMatch(await row("room").innerHTML(), /typing-actor-one|draft&lt;sample&gt;|Cached message/);
   assert.equal(await listActivity("outgoing").count(), 0);
-  await activity("recording_voice", { userId: "typing-actor-two" });
+
+  await activity("recording_voice", { userId: "typing-actor-two", actorName: secondName });
+  await visible(listActivity("room"), secondName + " is recording a voice message…");
   await visible(headerActivity, "Recording a voice message…");
+  assert.equal(await listActivity("room").locator("bdi").evaluate(node => getComputedStyle(node).direction), "rtl");
+  await activity("cancel", { userId: "typing-actor-two" });
+  await visible(listActivity("room"), firstName + " is typing…");
+  await visible(headerActivity, "Typing…");
+
+  await activity("typing", { chatId: "direct", actorName: "PrivateDM" });
+  await visible(listActivity("direct"), "Typing…");
+  assert.doesNotMatch(await row("direct").innerHTML(), /PrivateDM/);
+  await activity("cancel", { chatId: "direct" });
+
+  await activity("recording_voice", { userId: "typing-actor-two", actorName: secondName });
   await activity("cancel");
-  await visible(listActivity("room"), "Recording a voice message…");
-  await visible(headerActivity, "Recording a voice message…");
+  await visible(listActivity("room"), secondName + " is recording a voice message…");
+  await snapshot("chat-activity-en-desktop.png");
   await activity("recording_video", { topicId: "2" });
   await visible(listActivity("room"), "Recording a video message…");
   await visible(headerActivity, "Recording a voice message…");
-  assert.deepEqual(await calls(), baseline);
-  await snapshot("chat-activity-en-desktop.png");
+  assert.deepEqual(await calls(), baseline, "observed names and actions issue no read, presence or send, including in Ghost mode");
 
   // A forum row can show generic activity across its own topics. Its active
   // header does not blend root chat, sibling topic or another account.
@@ -92,10 +110,13 @@ try {
   await activity("speaking");
   await visible(listActivity("room"), "Speaking…");
   await visible(headerActivity, "Speaking…");
-  await button("Beta, Fixture, connected").click();
+  await button("Beta, MAX, connected").click();
   await visible(row("room"), "Beta Studio");
   await absent(listActivity("room"));
-  await button("Alpha, Fixture, connected").click();
+  await activity("typing", { accountId: "Beta", actorName: "PrivateMAX" });
+  await visible(listActivity("room"), "Typing…");
+  assert.doesNotMatch(await row("room").innerHTML(), /PrivateMAX/);
+  await button("Alpha, Telegram, connected").click();
   await visible(row("room"), "Alpha Studio");
   await absent(listActivity("room"));
   await absent(listActivity("archived"));
@@ -152,17 +173,26 @@ try {
   await absent(listActivity("room"));
   await visible(preview("room"), "Draft:");
 
-  await page.evaluate(() => window.chatRowPreviewFixture.setPreferences({ locale: "ru", streamerMode: true }));
-  await visible(preview("room"), "Сообщение скрыто");
+  await page.evaluate(() => window.chatRowPreviewFixture.setPreferences({ locale: "ru" }));
+  await visible(preview("room"), "Черновик:");
   await page.setViewportSize({ width: 375, height: 667 });
-  await activity("recording_voice");
-  await visible(listActivity("room"), "Записывает голосовое сообщение…");
-  assert.equal(await row("room").evaluate(element => {
+  const russianName = "Мария";
+  await activity("recording_voice", { actorName: russianName });
+  await visible(listActivity("room"), russianName + " записывает голосовое сообщение…");
+  assert.equal(await listActivity("room").locator("bdi").textContent(), russianName);
+  const narrowFits = () => row("room").evaluate(element => {
     const rect = element.getBoundingClientRect();
     const text = element.querySelector(".preview"), badge = element.querySelector(".unread");
     return rect.left >= 0 && rect.right <= innerWidth && text.getBoundingClientRect().right <= badge.getBoundingClientRect().left
       && getComputedStyle(text).textOverflow === "ellipsis";
-  }), true);
+  });
+  assert.equal(await narrowFits(), true);
+  await snapshot("chat-activity-ru-375.png");
+  await page.evaluate(() => window.chatRowPreviewFixture.setPreferences({ streamerMode: true }));
+  await visible(listActivity("room"), "Записывает голосовое сообщение…");
+  assert.equal(await listActivity("room").locator("bdi").count(), 0);
+  assert.doesNotMatch(await pane.innerHTML(), /Мария/);
+  assert.equal(await narrowFits(), true);
   assert.doesNotMatch(await pane.innerHTML(), /typing-actor|draft&lt;sample&gt;|Cached message|Sender&lt;sample&gt;/);
   await snapshot("chat-activity-streamer-ru-375.png");
   await page.evaluate(() => window.chatRowPreviewFixture.removeAccount("Alpha"));

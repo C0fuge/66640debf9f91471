@@ -25,6 +25,12 @@ pub trait EventSink: Send + Sync + 'static {
 }
 
 #[cfg(target_os = "linux")]
+pub(crate) enum OwnedEventSource {
+    IncomingRead(crate::runtime::IncomingReadSource),
+    ChatActivity(tokio_util::sync::CancellationToken),
+}
+
+#[cfg(target_os = "linux")]
 #[async_trait]
 pub(crate) trait OwnedEventSink: Send + Sync + 'static {
     async fn deliver_owned(
@@ -33,15 +39,15 @@ pub(crate) trait OwnedEventSink: Send + Sync + 'static {
         origin: crate::runtime::LogicalOwnerObservation,
         event: Event,
     ) -> Result<(), String> {
-        self.deliver_owned_with_incoming(plugin_id, origin, event, None).await
+        self.deliver_owned_with_source(plugin_id, origin, event, None).await
     }
 
-    async fn deliver_owned_with_incoming(
+    async fn deliver_owned_with_source(
         &self,
         plugin_id: &str,
         origin: crate::runtime::LogicalOwnerObservation,
         event: Event,
-        incoming_read: Option<crate::runtime::IncomingReadSource>,
+        source: Option<OwnedEventSource>,
     ) -> Result<(), String>;
 }
 

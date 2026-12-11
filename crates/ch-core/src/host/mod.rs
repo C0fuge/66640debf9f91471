@@ -45,7 +45,7 @@ pub(crate) use inputs::ProtectedInputs;
 #[cfg(target_os = "linux")]
 pub(crate) use owned::{OwnedAccountSnapshot, OwnedStateChange};
 #[cfg(target_os = "linux")]
-pub(crate) use sink::OwnedEventSink;
+pub(crate) use sink::{OwnedEventSink, OwnedEventSource};
 mod state;
 mod supervisor;
 pub mod transport;

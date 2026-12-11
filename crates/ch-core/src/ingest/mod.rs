@@ -35,6 +35,7 @@ use ch_protocol::dto::*;
 use ch_protocol::events::*;
 use ch_protocol::{Event, Id};
 use rusqlite::Connection;
+use tokio_util::sync::CancellationToken;
 
 pub use local::{ChatFlags, LocalEcho};
 pub use owned_actions::{MessageActionEffect, MessageActionTarget};
@@ -155,6 +156,54 @@ impl From<rusqlite::Error> for IngestError {
 /// Result alias.
 pub type Result<T> = std::result::Result<T, IngestError>;
 
+/// A cached Telegram actor resolved during an original connected epoch.
+#[derive(Clone, Debug)]
+pub struct ChatActivityActor(Arc<ObservedChatActor>);
+
+#[derive(Debug)]
+struct ObservedChatActor {
+    name: String,
+    run: CancellationToken,
+    account_id: Id,
+    chat_id: Id,
+    topic_id: Option<Id>,
+    scope: ChatActivityScope,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ChatActivityScope {
+    chat_id: i64,
+    chat_birth: Millis,
+    chat_incarnation: i64,
+    topic: Option<(i64, Millis, Millis)>,
+}
+
+impl PartialEq for ChatActivityActor {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl ChatActivityActor {
+    /// The original connected account remains current.
+    pub fn is_current(&self) -> bool {
+        !self.0.run.is_cancelled()
+    }
+
+    /// Check the exact original chat and optional topic before delivering the label.
+    pub fn current_name_in(&self, db: &Db) -> Option<&str> {
+        if !self.is_current() {
+            return None;
+        }
+        let actor = &self.0;
+        let snapshot = db.conn().unchecked_transaction().ok()?;
+        let scope = chat_activity_scope(
+            &snapshot, &actor.account_id, &actor.chat_id, actor.topic_id.as_deref(),
+        )?;
+        (self.is_current() && scope == actor.scope).then_some(actor.name.as_str())
+    }
+}
+
 /// One thing that changed in the database.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
@@ -226,6 +275,7 @@ pub enum Change {
         online: Option<OnlineStatus>,
         action: Option<PresenceAction>,
         expires_at: Option<ch_protocol::Timestamp>,
+        actor: Option<ChatActivityActor>,
     },
     /// A draft was written (`cleared` = removed).
     DraftChanged {
@@ -361,18 +411,20 @@ impl Ingest {
 
     /// Apply one plugin → core event for `plugin_id` inside a transaction.
     pub fn apply(&self, plugin_id: &str, event: Event) -> Result<Applied> {
-        self.apply_with_owner(plugin_id, event, None, |_, _| ()).map(|(applied, ())| applied)
+        self.apply_with_owner(plugin_id, event, None, None, |_, _| ()).map(|(applied, ())| applied)
     }
 
     #[cfg(target_os = "linux")]
     pub(crate) fn apply_owned<T: Default>(&self, plugin_id: &str, event: Event,
         owners: &crate::runtime::LogicalOwners, origin: &crate::runtime::LogicalOwnerObservation,
+        activity_run: Option<&CancellationToken>,
         observe: impl FnOnce(&Connection, &Applied) -> T) -> Result<(Applied, T)> {
-        self.apply_with_owner(plugin_id, event, Some((owners, origin)), observe)
+        self.apply_with_owner(plugin_id, event, Some((owners, origin)), activity_run, observe)
     }
 
     fn apply_with_owner<T: Default>(&self, plugin_id: &str, event: Event,
         owner: Option<(&crate::runtime::LogicalOwners, &crate::runtime::LogicalOwnerObservation)>,
+        activity_run: Option<&CancellationToken>,
         observe: impl FnOnce(&Connection, &Applied) -> T) -> Result<(Applied, T)> {
         let account_id = event_account(&event).to_owned();
         let name = event.name();
@@ -468,7 +520,7 @@ impl Ingest {
                     &mut out,
                 )?;
             }
-            Event::Presence(e) => self.on_presence(&tx, &account_id, &e, now, &mut out)?,
+            Event::Presence(e) => self.on_presence(&tx, &account_id, &e, now, activity_run, &mut out)?,
             Event::DraftChanged(e) => {
                 self.set_draft(
                     &tx,
@@ -1424,6 +1476,7 @@ impl Ingest {
         account_id: &str,
         e: &PresenceEvent,
         now: Millis,
+        activity_run: Option<&CancellationToken>,
         out: &mut Applied,
     ) -> Result<()> {
         if e.online.is_none() && e.action.is_none() {
@@ -1474,6 +1527,7 @@ impl Ingest {
             online: e.online.clone(),
             action: e.action.clone(),
             expires_at: e.expires_at,
+            actor: activity_run.and_then(|run| cached_activity_actor(conn, &h, e, now, run)),
         });
         Ok(())
     }
@@ -1663,6 +1717,91 @@ impl Ingest {
         });
         Ok(())
     }
+}
+
+/// Classifies just the activity eligible for a Telegram group actor label.
+pub(crate) fn telegram_group_activity(event: &PresenceEvent, now: Millis) -> Option<&str> {
+    let chat_id = event.chat_id.as_deref()?;
+    let chat = chat_id.parse::<i64>().ok()?;
+    let sender = event.user_id.parse::<i64>().ok()?;
+    let action = event.action.as_ref()?;
+    (chat < 0 && chat.to_string() == chat_id
+        && sender > 0 && sender.to_string() == event.user_id
+        && event.topic_id.as_deref().is_none_or(|id| {
+            id.parse::<i32>().ok().is_some_and(|topic| topic > 0 && topic.to_string() == id)
+        })
+        && event.online.is_none() && action.is_known() && *action != PresenceAction::Cancel
+        && event.expires_at.is_some_and(|expiry| expiry.unix_millis() > now))
+        .then_some(chat_id)
+}
+
+fn activity_first_word(value: &str) -> Option<&str> {
+    let (start, _) = value.char_indices().take(65).find(|(_, c)| !c.is_whitespace())?;
+    let remaining = &value[start..];
+    let end = remaining.char_indices().take(65).find(|(_, c)| c.is_whitespace())
+        .map_or(remaining.len(), |(end, _)| end);
+    let word = &remaining[..end];
+    (word.len() <= 256 && word.chars().take(65).count() <= 64
+        && !word.chars().any(|c| c.is_control() || matches!(c,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' | '\u{feff}')))
+        .then_some(word)
+}
+
+fn cached_activity_actor(
+    conn: &Connection, handle: &HandleRow, event: &PresenceEvent, now: Millis,
+    run: &CancellationToken,
+) -> Option<ChatActivityActor> {
+    let chat_id = telegram_group_activity(event, now)?;
+    if run.is_cancelled() || handle.is_deleted == Some(true) {
+        return None;
+    }
+    let name = handle.display_name.as_deref().and_then(activity_first_word)
+        .or_else(|| handle.username.as_deref().and_then(activity_first_word))?;
+    let account = ch_db::get_account(conn, &event.account_id).ok()??;
+    let own = account.me_user_id.as_deref()?.parse::<i64>().ok()?;
+    if account.plugin_id != "telegram" || !account.enabled || account.state != "connected"
+        || account.reconnecting || own <= 0 || own.to_string() == event.user_id
+    {
+        return None;
+    }
+    let scope = chat_activity_scope(conn, &event.account_id, chat_id, event.topic_id.as_deref())?;
+    (!run.is_cancelled()).then(|| ChatActivityActor(Arc::new(ObservedChatActor {
+        name: name.into(),
+        run: run.clone(),
+        account_id: event.account_id.clone(),
+        chat_id: chat_id.into(),
+        topic_id: event.topic_id.clone(),
+        scope,
+    })))
+}
+
+fn chat_activity_scope(
+    conn: &Connection, account_id: &str, chat_id: &str, topic_id: Option<&str>,
+) -> Option<ChatActivityScope> {
+    let chat = ch_db::get_conversation(conn, account_id, chat_id).ok()??;
+    if chat.kind != "group" || chat.is_gone || chat.is_self_chat {
+        return None;
+    }
+    let topic = if let Some(topic_id) = topic_id {
+        if chat.is_forum != Some(true) {
+            return None;
+        }
+        let topic = ch_db::get_topic(conn, chat.id, topic_id).ok()??;
+        if topic.is_gone || topic.hidden {
+            return None;
+        }
+        // A fresh cache revision after retirement has to earn its own activity event.
+        Some((topic.id, topic.created_at, topic.updated_at))
+    } else {
+        None
+    };
+    Some(ChatActivityScope {
+        chat_id: chat.id,
+        chat_birth: chat.created_at,
+        chat_incarnation: ch_db::history_generation(conn, chat.id).ok()?.incarnation,
+        topic,
+    })
 }
 
 /// The `account_id` every event carries.
