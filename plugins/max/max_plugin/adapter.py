@@ -17,7 +17,8 @@ from typing import Any
 
 from contact_hub_sdk import AuthRequired, Forbidden, InvalidParams, NotFound, NotSupported, PluginError, Unavailable
 
-from . import groups, mapping, media, message_actions, profiles, typing_receive, uploads, video_note
+from . import (groups, mapping, media, message_actions, profiles, scheduled_receive, scheduled_text,
+               typing_receive, uploads, video_note)
 from .discovery import drain_chat_pages, marker
 from .editing import EditPolicy, EditTarget, plain_message, writable_chat
 
@@ -175,6 +176,9 @@ class PyMaxAdapter:
         async def deliver(kind: str, raw: Any) -> None:
             if self._fatal is not None:
                 return
+            if kind == "message" and raw.delayed_attributes is not None:
+                # Delayed message IDs are not ordinary history identities.
+                return
             if self.me is None:
                 if len(pending) >= 1000:
                     # The upstream connection catches/logs handler errors. Latch
@@ -275,10 +279,10 @@ class PyMaxAdapter:
         chats = [mapping.conversation(chat, self.me) for chat in raw_chats]
         messages = {(str(cid), str(raw.id)): mapping.message(raw, self.me, cid)
                     for cid, rows in (self.client.messages or {}).items() for raw in rows
-                    if raw.sender is not None}
+                    if raw.sender is not None and raw.delayed_attributes is None}
         for chat in raw_chats:
             raw = chat.last_message
-            if raw is not None and raw.sender is not None:
+            if raw is not None and raw.sender is not None and raw.delayed_attributes is None:
                 messages[(str(chat.id), str(raw.id))] = mapping.message(raw, self.me, chat.id)
         return me, contacts, chats, list(messages.values())
 
@@ -1159,6 +1163,48 @@ class PyMaxAdapter:
             raise PluginError("MAX send response did not confirm this conversation and sender")
         return result
 
+    async def send_scheduled(self, chat_id: int, text: str, reply_to: int | None, millis: int):
+        from pymax.api.messages.payloads import (DelayedAttributes, ReplyLink, SendMessagePayload,
+                                                SendMessagePayloadMessage)
+        from pymax.protocol import Opcode
+        from pymax.types.domain.message import Message
+
+        invoke, me, check = self._session()
+        app = self.client._app
+        connection = app.connection
+        cid = self._next_cid()
+        payload = SendMessagePayload(chat_id=chat_id, notify=True, message=SendMessagePayloadMessage(
+            text=text, cid=cid, elements=[], attaches=[],
+            link=ReplyLink(message_id=reply_to) if reply_to is not None else None,
+            delayed_attributes=DelayedAttributes(time_to_fire=millis, notify_sender=True),
+        ))
+        request = payload.to_payload()
+        check()
+        scheduled_text.require_future(millis)
+        with scheduled_receive.original_response(connection, invoke, request) as confirm_original:
+            response = await invoke(Opcode.MSG_SEND, request)
+            confirm_original(response)
+        check()
+        if self.client._app is not app or app.connection is not connection:
+            raise Unavailable("MAX connection changed during the scheduled send")
+        row = scheduled_text.require_response(response, millis)
+        if reply_to is not None:
+            validate_reply_ack(row, chat_id, reply_to, me, cid, scheduled=True)
+        if (response_id(row.get("id")) == 0 or response_id(row.get("sender")) != me
+                or row.get("chatId") is not None and response_id(row["chatId"]) != chat_id
+                or row.get("cid") is not None and response_id(row["cid"]) != cid
+                or any(key in row for key in ("chat_id", "post_id", "delayed_attributes", "message"))
+                or row.get("postId") is not None or row.get("error") is not None
+                or row.get("type") != "USER" or row.get("status") in ("REMOVED", "EDITED")
+                or row.get("text") != text or type(row.get("time")) is not int or row["time"] < 0
+                or row.get("attaches", []) != [] or row.get("elements", []) != []
+                or reply_to is None and row.get("link") is not None):
+            raise PluginError("MAX did not confirm the requested scheduled message")
+        result = mapping.message(Message.model_validate(row), me, chat_id)
+        result.sent_at = scheduled_text.fire_time(millis)
+        result.is_scheduled = True
+        return result
+
     async def deletion_preflight(self, chat_id: int, message_ids: list[int], revoke: bool) -> None:
         from pymax.api.messages.payloads import GetMessagesPayload
         from pymax.api.response import require_payload_dict
@@ -1245,7 +1291,7 @@ def native_message(row, chat_id):
     return Message.model_validate(message_actions.normalize_polls(row))
 
 
-def validate_reply_ack(row: Any, chat_id: int, reply_to: int, me: int, cid: int) -> None:
+def validate_reply_ack(row: Any, chat_id: int, reply_to: int, me: int, cid: int, *, scheduled=False) -> None:
     """Validate observed wire relation before models can coerce/omit its fields."""
     if not isinstance(row, dict):
         raise PluginError("MAX did not confirm the sent reply")
@@ -1254,7 +1300,7 @@ def validate_reply_ack(row: Any, chat_id: int, reply_to: int, me: int, cid: int)
             or row.get("chatId") is not None and response_id(row["chatId"]) != chat_id
             or response_id(row.get("sender")) != me
             or row.get("type") != "USER" or row.get("postId") is not None
-            or row.get("delayedAttributes") is not None or row.get("status") == "REMOVED"
+            or (row.get("delayedAttributes") is not None) != scheduled or row.get("status") == "REMOVED"
             or row.get("cid") is not None and response_id(row["cid"]) != cid):
         raise PluginError("MAX did not confirm the sent reply scope")
     link = row.get("link")

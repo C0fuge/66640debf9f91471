@@ -1,9 +1,13 @@
-import { BellOff } from "lucide-react";
+import { BellOff, CalendarClock } from "lucide-react";
 import { useLocale } from "../i18n";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AccountSummary,ChatSummary, ComposerProps, CoreChange, CoreClient, OutboxItem,PluginSummary } from "../core";
 import { maxVideoNoteBytes, maxVoiceBytes } from "../core/fileImport";
-import { changeOutbox, checkAcceptance, draftFor, editDraftEntities, sendDraft } from "./composer/drafts";
+import { scheduledTextOutboxStatus, scheduledTime } from "../core/textSchedule";
+import { captureScheduledDraft, changeOutbox, checkAcceptance, currentScheduledDraft, draftFor, editDraftEntities, sendDraft, sendScheduledDraft,
+  type ScheduledDraft } from "./composer/drafts";
+import { PlannedTextTime, ScheduleTextDialog } from "./composer/ScheduleTextDialog";
+import { ScheduledMessagesPanel } from "./thread/ScheduledMessagesPanel";
 import { draftBoundary } from "../core/composerDraft";
 import { RichText } from "./thread/RichText";
 import { useSendWithCtrlEnter } from "../preferences/PreferencesProvider";
@@ -42,9 +46,9 @@ function offeredFiles(data: DataTransfer): ArrayLike<File> {
   return files;
 }
 
-function SelectedComposer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload }: {
+function SelectedComposer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload, scheduleText }: {
   client: CoreClient; chat: ChatSummary; account?: AccountSummary | null; plugin?: PluginSummary | null;
-  silentText?: boolean; importFile?: boolean; voiceUpload?: boolean; videoNoteUpload?: boolean;
+  silentText?: boolean; importFile?: boolean; voiceUpload?: boolean; videoNoteUpload?: boolean; scheduleText?: boolean;
 }) {
   const { t, renderNotice, locale, formatNumber } = useLocale();
   const { thread } = chat;
@@ -59,6 +63,10 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
   const [pollActive, setPollActive] = useState(false);
   const [recordingBusy, setRecordingBusy] = useState(false);
   const [recordingSession, setRecordingSession] = useState<string | null>(null);
+  const [scheduleReview, setScheduleReview] = useState<{ draft: ScheduledDraft; epoch: number } | null>(null);
+  const [scheduleQueueOpen, setScheduleQueueOpen] = useState(false);
+  const scheduleEpoch = useRef(0);
+  const scheduleButton = useRef<HTMLButtonElement>(null);
   const outboxGeneration = useRef(0);
   const [observedOutbox, setObservedOutbox] = useState(-1);
   const [confirmItem, setConfirmItem] = useState<string | null>(null);
@@ -107,7 +115,12 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
     }
     if (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
       || change.kind === "appLockChanged" || change.kind === "accountVoiceCaptureReset" && sameAccount
-      || (change.kind === "historyClear" || change.kind === "topics" && thread.topicId !== null) && sameChat) cancelRecording.current?.();
+      || (change.kind === "historyClear" || change.kind === "topics" && thread.topicId !== null) && sameChat) {
+      cancelRecording.current?.();
+      ++scheduleEpoch.current;
+      setScheduleReview(null);
+      setScheduleQueueOpen(false);
+    }
   }
   const outbox = useAccountReads(client, thread.accountId, async active => {
     const generation = outboxGeneration.current;
@@ -146,19 +159,25 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
     && typeof client.listThreadGifs === "function" && typeof client.sendGif === "function";
   const canSendGif = !!(hasGifSend && !restricted && !recordingBusy && savedGifsAvailable(account, plugin));
   const outboxLocked = outbox.busy || !!outbox.error || draft.outboxPhase !== null;
-  const canSend = !restricted && !recordingBusy && draft.outboxPhase !== "reconcile" && outbox.subscribed && !draft.pending && !!draft.text.trim()
+  const scheduleUnknown = draft.scheduleStatus?.phase === "unknown";
+  const canSend = !restricted && !recordingBusy && !scheduleUnknown && draft.outboxPhase !== "reconcile" && outbox.subscribed && !draft.pending && !!draft.text.trim()
     && (draft.replyMessageId === null || draft.reply !== null);
   const entityCapability = plugin?.capabilities?.["send.entities"];
   const supportedStyles = entityCapability === true ? formatting :
     formatting.filter(([style]) => entityCapability && typeof entityCapability === "object"
       && Array.isArray(entityCapability.types) && entityCapability.types.includes(style));
-  const canEdit = !restricted && !recordingBusy && !draft.pending && draft.uncertain === null && draft.storage !== "loading";
+  const canEdit = !restricted && !recordingBusy && !draft.pending && !scheduleUnknown && draft.uncertain === null && draft.storage !== "loading";
   const recordingLimit = fileSendMaxBytes(plugin?.capabilities?.["send.file"]);
   const canLoadRecording = !restricted && connectedFiles && recordingLimit !== null && plugin.negotiatedApi?.major === 1;
   const voiceEnabled = voiceUpload === true && canLoadRecording && plugin.capabilities?.["send.voice"] === true;
   const videoNoteEnabled = videoNoteUpload === true && canLoadRecording && plugin.capabilities?.["send.video_note"] === true;
   const recordingEnabled = voiceEnabled || videoNoteEnabled;
-  const watchAttachmentActivity = supportsSilent || recordingEnabled;
+  const hasSchedule = scheduleText === true && plugin?.pluginId === account?.pluginId && plugin?.capabilities?.["send.schedule"] === true;
+  const scheduleScope = plugin?.pluginId !== "max" || thread.topicId === null && draft.entities.length === 0;
+  const scheduleAvailable = hasSchedule && connectedFiles && !restricted && scheduleScope;
+  const canReadScheduled = connectedFiles && (plugin.capabilities?.scheduled === true || typeof plugin.capabilities?.scheduled === "object"
+    && plugin.capabilities.scheduled !== null && !Array.isArray(plugin.capabilities.scheduled));
+  const watchAttachmentActivity = supportsSilent || recordingEnabled || hasSchedule;
   const canRecord = canEdit && !outboxLocked && outbox.subscribed && observedOutbox >= 0
     && (draft.replyMessageId === null || draft.reply !== null) && !fileActive && !stickerActive && !pollActive && !gifsOpen;
   const otherMediaChat = recordingBusy ? { ...chat, canPost: false } : chat;
@@ -170,6 +189,22 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
   const canSendSilently = supportsSilent && account.enabled && account.phase === "running" && account.state === "connected"
     && !account.reconnecting && plugin.phase === "running" && canSend && canEdit && !outboxLocked && observedOutbox >= 0
     && !fileActive && !stickerActive && !pollActive && !gifsOpen;
+  const canSchedule = scheduleAvailable && canSend && canEdit && !outboxLocked && observedOutbox >= 0
+    && !fileActive && !stickerActive && !pollActive && !gifsOpen;
+  useLayoutEffect(() => {
+    if (scheduleReview && (!scheduleAvailable || !currentScheduledDraft(entry, scheduleReview.draft))) setScheduleReview(null);
+  }, [scheduleAvailable, scheduleReview, entry, draft]);
+  useLayoutEffect(() => { if (!canReadScheduled) setScheduleQueueOpen(false); }, [canReadScheduled]);
+  function closeSchedule() {
+    setScheduleReview(null);
+    requestAnimationFrame(() => { if (scheduleButton.current?.isConnected) scheduleButton.current.focus(); });
+  }
+  function confirmSchedule(time: string) {
+    if (!canSchedule || !scheduleReview || scheduleReview.epoch !== scheduleEpoch.current
+      || observedOutbox !== outboxGeneration.current) return;
+    setScheduleReview(null);
+    void sendScheduledDraft(entry, client, thread, scheduleReview.draft, time);
+  }
   function format(type: typeof formatting[number][0]) {
     const el = textarea.current;
     if (!el || !canEdit) return;
@@ -198,7 +233,7 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
   }
 
   function updateOutbox(item: OutboxItem, action: "cancel" | "retry", confirmed = false) {
-    if (action === "retry" && (restricted || item.kind === "sendFile")) return;
+    if (action === "retry" && (restricted || item.kind === "sendFile" || item.scheduleAt !== undefined)) return;
     if (action === "retry" && item.outcomeUnknown && !confirmed) {
       setConfirmItem(item.id);
       return;
@@ -243,27 +278,47 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
         {t("Outbox")}{attention ? " · " + t("{count} pending or failed", { count: formatNumber(attention) }) : " · " + formatNumber(items.length)} {open ? "▴" : "▾"}
       </button>
       {open && <ul className="composer-outbox-list" aria-label={t("Message outbox")}>
-        {items.map(item => <li key={JSON.stringify([threadId(item.thread), item.id])}>
-          <div className="composer-outbox-row">
-            <span className="composer-item-label">{item.kind === "sendFile" ? t("File · ") : ""}{renderNotice(stateLabel[item.state])} <small title={item.id}>{item.id}</small>
-              {thread.topicId === null && item.thread.topicId !== null && <small>{t("Topic {id}", { id: item.thread.topicId })}</small>}
-            </span>
-            {(item.state === "queued" || item.state === "sending") &&
-              <button type="button" disabled={outboxLocked} onClick={() => updateOutbox(item, "cancel")}>{t("Cancel")}</button>}
-            {item.kind === "sendText" && item.state === "failed" && confirmItem !== item.id &&
-              <button type="button" disabled={outboxLocked || restricted} onClick={() => updateOutbox(item, "retry")}>{t("Retry")}</button>}
-          </div>
-          {uploadNotice(item, locale) && <div className="composer-file-meta">{uploadNotice(item, locale)}</div>}
-          {item.kind === "sendFile" && item.outcomeUnknown && <div className="composer-warning">{t("Delivery could not be confirmed. Sending this file again could duplicate it.")}</div>}
-          {item.kind === "sendText" && item.state === "failed" && confirmItem === item.id && <div className="composer-warning">{t("This message may already have been delivered. Retrying could send a duplicate.")}<div><button type="button" disabled={outboxLocked || restricted} onClick={() => updateOutbox(item, "retry", true)}>{t("Retry anyway")}</button>
-              <button type="button" onClick={() => setConfirmItem(null)}>{t("Keep failed")}</button></div>
-          </div>}
-        </li>)}
+        {items.map(item => {
+          const schedule = scheduledTextOutboxStatus(item, thread);
+          return <li key={JSON.stringify([threadId(item.thread), item.id])}>
+            <div className="composer-outbox-row">
+              <span className="composer-item-label">{item.kind === "sendFile" ? t("File · ") : ""}
+                {schedule === "unconfirmed" ? t("Admission unconfirmed")
+                  : schedule === "confirmed" ? t("Scheduled for delivery") : renderNotice(stateLabel[item.state])} <small title={item.id}>{item.id}</small>
+                {thread.topicId === null && item.thread.topicId !== null && <small>{t("Topic {id}", { id: item.thread.topicId })}</small>}
+              </span>
+              {(item.state === "queued" || item.state === "sending") &&
+                <button type="button" disabled={outboxLocked} onClick={() => updateOutbox(item, "cancel")}>{t("Cancel")}</button>}
+              {item.kind === "sendText" && item.scheduleAt === undefined && item.state === "failed" && confirmItem !== item.id &&
+                <button type="button" disabled={outboxLocked || restricted} onClick={() => updateOutbox(item, "retry")}>{t("Retry")}</button>}
+            </div>
+            {scheduledTime(item.scheduleAt) && <div className="composer-file-meta">{t("Scheduled for")} <PlannedTextTime scheduleAt={item.scheduleAt} /></div>}
+            {schedule === "unconfirmed" && <div className="composer-warning">{t("Scheduling could not be confirmed for this outbox item.")}</div>}
+            {uploadNotice(item, locale) && <div className="composer-file-meta">{uploadNotice(item, locale)}</div>}
+            {item.kind === "sendFile" && item.outcomeUnknown && <div className="composer-warning">{t("Delivery could not be confirmed. Sending this file again could duplicate it.")}</div>}
+            {item.kind === "sendText" && item.scheduleAt === undefined && item.state === "failed" && confirmItem === item.id && <div className="composer-warning">{t("This message may already have been delivered. Retrying could send a duplicate.")}<div><button type="button" disabled={outboxLocked || restricted} onClick={() => updateOutbox(item, "retry", true)}>{t("Retry anyway")}</button>
+                <button type="button" onClick={() => setConfirmItem(null)}>{t("Keep failed")}</button></div>
+            </div>}
+          </li>;
+        })}
         {!items.length && <li>{t("No messages in the outbox.")}</li>}
       </ul>}
     </div>}
     {(outbox.error || draft.outboxNotice) && <div className="composer-status" role="status">
       {renderNotice(outbox.error || draft.outboxNotice || "")} <button type="button" disabled={outbox.busy} onClick={outbox.reload}>{t("Reload outbox")}</button>
+    </div>}
+    {draft.scheduleStatus && <div className={scheduleUnknown ? "composer-warning" : "composer-status"} role="status">
+      <span>{t(draft.scheduleStatus.phase === "pending" ? "Submitting scheduled message…"
+        : draft.scheduleStatus.phase === "accepted" ? "Message accepted for scheduling."
+        : "The schedule request could not be confirmed. Your draft was kept.")}</span>
+      {" "}<PlannedTextTime scheduleAt={draft.scheduleStatus.scheduleAt} />
+      {draft.scheduleStatus.phase !== "pending" && <div className="composer-file-toolbar">
+        <button type="button" onClick={() => { setOpen(true); outbox.reload(); }}>{t("Check outbox")}</button>
+        {canReadScheduled && <button type="button" onClick={() => setScheduleQueueOpen(true)}>{t("Open scheduled messages")}</button>}
+        {scheduleUnknown && <button type="button" onClick={() => entry.update({ scheduleStatus: null, text: "", entities: [], reply: null })}>
+          {t("Discard draft")}
+        </button>}
+      </div>}
     </div>}
     {draft.uncertain && <div className="composer-warning" role="status">
       <span>{draft.uncertainSilent ? t("The silent send may have been accepted. Check the conversation and outbox.")
@@ -349,17 +404,28 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
         }} />
       {supportsSilent && <button type="button" className="composer-send-silent" aria-label={t("Send without sound")}
         title={t("Send without sound")} disabled={!canSendSilently} onClick={sendSilently}><BellOff size={17} aria-hidden="true"/></button>}
+      {hasSchedule && <button type="button" ref={scheduleButton} className="composer-send-schedule" aria-label={t("Schedule message")}
+        title={t(scheduleScope ? "Schedule message" : "Scheduling here supports plain text and plain replies.")}
+        disabled={!canSchedule} onClick={event => {
+          if (event.nativeEvent.isTrusted && canSchedule && observedOutbox === outboxGeneration.current) {
+            setScheduleReview({ draft: captureScheduledDraft(entry), epoch: scheduleEpoch.current });
+          }
+        }}><CalendarClock size={17} aria-hidden="true" /></button>}
       <button type="submit" className="composer-send" disabled={!canSend || draft.uncertain !== null}>
         {draft.pending ? t("Sending…") : t("Send")}
       </button>
     </form>
     </div>
+    {scheduleReview && <ScheduleTextDialog draft={scheduleReview.draft} title={chat.title ?? ""}
+      enabled={canSchedule && currentScheduledDraft(entry, scheduleReview.draft)} close={closeSchedule} confirm={confirmSchedule} />}
+    {scheduleQueueOpen && canReadScheduled && <ScheduledMessagesPanel client={client} thread={thread} available={canReadScheduled}
+      canEdit={plugin.capabilities?.["scheduled.edit"] === true} canDelete canSendNow close={() => setScheduleQueueOpen(false)} />}
   </section>;
 }
 
-export function Composer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload }: ComposerProps) {
+export function Composer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload, scheduleText }: ComposerProps) {
 
   if (!chat) return null;
   return <SelectedComposer key={threadId(chat.thread)} client={client} chat={chat} account={account} plugin={plugin}
-    silentText={silentText} importFile={importFile} voiceUpload={voiceUpload} videoNoteUpload={videoNoteUpload} />;
+    silentText={silentText} importFile={importFile} voiceUpload={voiceUpload} videoNoteUpload={videoNoteUpload} scheduleText={scheduleText} />;
 }

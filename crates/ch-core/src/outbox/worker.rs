@@ -171,6 +171,32 @@ fn pass(
             continue;
         };
         let recovery = row.state == outbox_state::SENDING;
+        let scheduling = super::is_scheduled_text_row(&row);
+        if scheduling && recovery {
+            fail(inner, &g, &row, &Inner::unknown_outcome_error("the original scheduling request was interrupted"))?;
+            wake = Some(inner.now());
+            continue;
+        }
+        #[cfg(not(target_os = "linux"))]
+        if scheduling {
+            fail(inner, &g, &row, &ErrorObject::not_supported("send.schedule"))?;
+            wake = Some(inner.now());
+            continue;
+        }
+        #[cfg(target_os = "linux")]
+        let scheduled = if scheduling {
+            let frame = super::scheduled_text::lock(&inner.scheduled_text).get(&row.client_id).cloned();
+            if let Some(frame) = frame.filter(|frame| frame.eligible(conn, &row)) {
+                Some(frame)
+            } else {
+                super::scheduled_text::lock(&inner.scheduled_text).remove(&row.client_id);
+                fail(inner, &g, &row, &super::scheduled_text::not_performed())?;
+                wake = Some(inner.now());
+                continue;
+            }
+        } else {
+            None
+        };
         if !recovery {
             if !online || count >= inner.policy.max_parallel_per_account.max(1) {
                 continue;
@@ -197,6 +223,10 @@ fn pass(
             if claimed != 1 {
                 continue;
             }
+            #[cfg(target_os = "linux")]
+            if scheduled.is_some() {
+                super::scheduled_text::lock(&inner.scheduled_text).remove(&row.client_id);
+            }
             inner.publish(OutboxChange::Item(Inner::item_in(&g, row.id)?));
             count += 1;
         }
@@ -221,6 +251,20 @@ fn pass(
             let _send_lease=send_lease;
             let inner = &slot.0;
             if !matches!(owned_attempt(&inner.ingest(), &row, &plugin), Ok(Some(_))) {
+                return;
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(frame) = scheduled {
+                let scheduled_result = match inner.managed.as_ref() {
+                    Some(context) => context.host.call_scheduled_text(frame.clone(), cancel, request_id).await,
+                    None => Err(HostError::ShuttingDown),
+                };
+                let exposed = frame.seal();
+                if let Err(error) = metadata_work(inner.clone(), move |inner| {
+                    finish_scheduled(inner, &plugin, &row, &frame, exposed, scheduled_result)
+                }).await {
+                    warn!(error=%error, "scheduled text receipt could not be persisted");
+                }
                 return;
             }
             let result = if recovery {
@@ -324,6 +368,35 @@ async fn finish_owned(
     res:std::result::Result<serde_json::Value,HostError>,cancel:CancellationToken,
 )->Result<Option<&'static str>> {
     metadata_work(inner,move|owner|finish(owner,&plugin,&row,kind,res,&cancel)).await
+}
+
+#[cfg(target_os = "linux")]
+fn finish_scheduled(
+    inner: &Inner, plugin: &str, row: &OutboxRow, frame: &super::ScheduledTextFrame,
+    exposed: bool, result: std::result::Result<serde_json::Value, HostError>,
+) -> Result<()> {
+    let g = inner.ingest();
+    let tx = g.db().transaction()?;
+    let Some(current) = owned_attempt(&g, row, plugin)? else { return Ok(()); };
+    let confirmed = result.ok().and_then(|value| serde_json::from_value::<MessageResult>(value).ok())
+        .filter(|reply| frame.accepts(&reply.message) && frame.accepts_owner(&tx, &current));
+    if let Some(reply) = confirmed {
+        // The schedule ID belongs to the platform's scheduled namespace.
+        // Persist its own acknowledgement without creating/merging a History row.
+        ch_db::set_outbox_sent(&tx, current.id, &[reply.message.id])?;
+        let item = Inner::item_in(&g, row.id)?;
+        tx.commit().map_err(ch_db::Error::from)?;
+        inner.publish(OutboxChange::Item(item));
+        Ok(())
+    } else {
+        tx.rollback().map_err(ch_db::Error::from)?;
+        let error = if exposed {
+            Inner::unknown_outcome_error("The original scheduled acknowledgement could not be verified.")
+        } else {
+            super::scheduled_text::not_performed()
+        };
+        fail(inner, &g, &current, &error)
+    }
 }
 
 fn finish(

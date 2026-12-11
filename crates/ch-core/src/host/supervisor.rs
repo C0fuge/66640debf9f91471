@@ -660,6 +660,8 @@ pub(crate) enum Command {
         receipt: Option<Arc<crate::runtime::read_receipts::ReadFrame>>,
         #[cfg(target_os = "linux")]
         forward: Option<Arc<crate::runtime::forward_publication::ForwardPublication>>,
+        #[cfg(target_os = "linux")]
+        scheduled: Option<Arc<crate::outbox::ScheduledTextFrame>>,
         sticker: Option<Box<crate::sticker_sends::StickerFramePermit>>,
         #[cfg(target_os = "linux")]
         input: Option<super::inputs::InputScope>,
@@ -748,6 +750,9 @@ trait FramePublication: Send + Sync {
         None
     }
     fn forward_publication(&self) -> Option<&crate::runtime::forward_publication::ForwardPublication> {
+        None
+    }
+    fn scheduled_publication(&self) -> Option<&crate::outbox::ScheduledTextFrame> {
         None
     }
     fn refuse_publication(&self) {}
@@ -2021,6 +2026,7 @@ impl Supervisor {
                         #[cfg(target_os="linux")] album,
                         #[cfg(target_os="linux")] receipt,
                         #[cfg(target_os="linux")] forward,
+                        #[cfg(target_os="linux")] scheduled,
                         #[cfg(target_os="linux")] sign_out_work,
                         #[cfg(target_os="linux")] ordinary,
                         #[cfg(target_os = "linux")] input }) => {
@@ -2091,11 +2097,13 @@ impl Supervisor {
                         match encode(&Request::new(id, &frame_method, &params)) {
                             Err(e) => { let _ = reply.send(Err(HostError::Json(e))); }
                             Ok(frame) => {
+                                #[cfg(target_os = "linux")]
+                                let cancel_scheduled = scheduled.clone();
                                 #[cfg(target_os="linux")]
                                 let ordinary=ordinary.map(|lease|ordinary_send::Record::new(conn.clone(),id,name,&params,Instant::now()+timeout,cancel.as_ref(),ordinary_send::Owners {
                                     lease, sign_out_work: sign_out_work.clone(), album: album.clone(),
                                     receipt: receipt.map(|receipt|(receipt, self.registry.clone())),
-                                    forward,
+                                    forward, scheduled,
                                 }));
                                 #[cfg(target_os="linux")]
                                 if let Some(record)=&ordinary {conn.ordinary_sends().insert(id,record.clone());}
@@ -2156,6 +2164,10 @@ impl Supervisor {
                                     };
                                     tokio::select! {
                                         _ = cancelled => {
+                                            #[cfg(target_os = "linux")]
+                                            if cancel_scheduled.as_ref().is_some_and(|frame| !frame.published()) {
+                                                return;
+                                            }
                                             if c2.pending().contains_key(&id) { c2.send_cancel(id); }
                                         }
                                         _ = done_rx => {}
@@ -2220,7 +2232,9 @@ impl Supervisor {
             match p.kind {
                 #[cfg(target_os="linux")]
                 PendingKind::OrdinarySend(record)=>{
-                    record.retain();conn.send_cancel(id);let _=p.reply.send(Err(timeout_error(p.method)));
+                    record.retain();
+                    if record.can_request_cancel() { conn.send_cancel(id); }
+                    let _=p.reply.send(Err(timeout_error(p.method)));
                 },
                 #[cfg(target_os="linux")]
                 PendingKind::ProfilePhotos(record)=>{record.retain();conn.send_cancel(id);let _=p.reply.send(Err(timeout_error(p.method)));},
@@ -2857,6 +2871,12 @@ async fn writer_loop<W:tokio::io::AsyncWrite+Unpin>(mut stdin: W, mut rx: mpsc::
                         publication.refuse_publication();
                         return Poll::Ready(Ok(None));
                     }
+                    if let Some(scheduled) = publication.scheduled_publication() {
+                        return scheduled.with_current(write).unwrap_or_else(|| {
+                            publication.refuse_publication();
+                            Poll::Ready(Ok(None))
+                        });
+                    }
                     if let Some(forward) = publication.forward_publication() {
                         return forward.with_current(write).unwrap_or_else(|| {
                             publication.refuse_publication();
@@ -3083,14 +3103,24 @@ fn resolve(
         return;
     };
     #[cfg(target_os = "linux")]
-    let pending = match conn.with_response_owner(n, |pending, late| {
-        let original = pending.remove(&n);
-        let late = if original.is_none() { late.remove(&n) } else { None };
-        (original, late)
-    }) {
-        Some((_, Some(late))) => { late.completion.observe(result); return; },
-        Some((pending, None)) => pending,
-        None => return,
+    let pending = {
+        let Some((original, late)) = conn.with_response_owner(n, |pending, late| {
+            // The original raw observer is the only claimant for a scheduled
+            // result. A record may have been installed after raw inspection.
+            if matches!(pending.get(&n).map(|p| &p.kind),
+                Some(PendingKind::OrdinarySend(record)) if record.is_scheduled())
+            {
+                return None;
+            }
+            let original = pending.remove(&n);
+            let late = if original.is_none() { late.remove(&n) } else { None };
+            Some((original, late))
+        }).flatten() else { return; };
+        if let Some(late) = late {
+            late.completion.observe(result);
+            return;
+        }
+        original
     };
     #[cfg(not(target_os = "linux"))]
     let pending = conn.pending().remove(&n);
@@ -3164,6 +3194,7 @@ fn resolve(
                             #[cfg(target_os="linux")] album: None,
                             #[cfg(target_os="linux")] receipt: None,
                             #[cfg(target_os="linux")] forward: None,
+                            #[cfg(target_os="linux")] scheduled: None,
                             #[cfg(target_os="linux")] input: None,
                         });
                     }

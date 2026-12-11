@@ -68,7 +68,6 @@ def test_list_complete_scheduled_provenance_marked_peer_and_readonly_rows():
         assert isinstance(native.calls[0], functions.messages.GetScheduledHistoryRequest)
         assert native.calls[0].peer == tl.InputPeerChannel(8, 0) and native.calls[0].hash == 0
         assert client.get_me.await_count == 2 and not writes(native)
-        assert "send.schedule" not in plugin.capabilities
         # No ordinary lookup, events, fake row keys or delivery receipt.
         assert all(isinstance(req, functions.messages.GetScheduledHistoryRequest) for req in native.calls)
     asyncio.run(asyncio.wait_for(run(), 5))
@@ -314,7 +313,8 @@ def test_edit_unchanged_field_mismatch_after_write_is_unknown_not_fabricated_mes
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-def test_four_scheduled_methods_cross_real_sdk_stdio_and_keep_creation_disabled(core):
+def test_four_scheduled_methods_cross_real_sdk_stdio_with_independent_creation_boundary(core):
+    assert core.initialize()["capabilities"]["send.schedule"] is True
     start(core, mode=201)
     params = {"account_id": "a", "chat_id": CHAT}
     result = core.call("scheduled.list", params)
@@ -331,7 +331,8 @@ def test_four_scheduled_methods_cross_real_sdk_stdio_and_keep_creation_disabled(
     core.call("scheduled.list", other)
     assert core.call("scheduled.delete", {**other, "message_ids": ["30"]}) == {}
     assert core.error("scheduled.delete", {**params, "message_ids": ["30"]})["data"]["code"] in ("UNAVAILABLE", "NOT_SUPPORTED")
-    assert core.error("messages.send", {**params, "text": "Future", "schedule_at": PLANNED.isoformat()})["data"]["code"] == "NOT_SUPPORTED"
+    future = (datetime.now(UTC).replace(microsecond=0) + timedelta(days=1)).isoformat()
+    assert core.error("messages.send", {**params, "text": "Future", "schedule_at": future})["data"]["code"] == "UNAVAILABLE"
 
 
 @pytest.mark.parametrize("core", ["without-scheduled"], indirect=True)
@@ -357,3 +358,20 @@ def test_opaque_media_survives_pinned_codec_and_never_grants_write_authority(kin
         with pytest.raises(rpc.NotSupported): await mutation(plugin, owner, kind)
         assert not writes(native)
     asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_scheduled_text_capability_does_not_enable_other_scheduled_sends(core, tmp_path):
+    assert core.initialize()["capabilities"]["send.schedule"] is True
+    start(core)
+    base = {"account_id": "a", "chat_id": "17", "schedule_at": "2030-01-02T03:04:05Z"}
+    for method, params in [
+        ("messages.send_file", {"path": str(tmp_path / "absent")}),
+        ("messages.send_album", {"items": [{"path": str(tmp_path / "absent")}] * 2}),
+        ("messages.forward", {"from_chat_id": "18", "to_chat_id": "17", "message_ids": ["7"]}),
+        ("polls.create", {"question": "Schedule?", "options": ["Yes", "No"]}),
+        ("stickers.send", {"sticker_id": "synthetic-sticker"}),
+    ]:
+        scope = {k: v for k, v in base.items() if k != "chat_id" or method != "messages.forward"}
+        data = core.error(method, {**scope, **params})["data"]
+        assert data == {"code": "NOT_SUPPORTED", "capability": "send.schedule"}
+    assert core.shutdown() == 0

@@ -26,7 +26,7 @@ export async function checkScheduledMessages({ page, screenshotDir, chooseTopic 
     await button("Scheduled").hover(); assert.equal((await calls()).length, before);
     await open(); assert.equal((await calls()).length, before, "opening and subscribing never fetches a scheduled queue");
     assert.equal(await refresh().evaluate(element => document.activeElement === element), true);
-    await panel().getByText("Whole-chat scheduled queue, including all topics. Created in another Telegram client.", { exact: true }).waitFor();
+    await panel().getByText("Whole-chat scheduled queue, including all topics.", { exact: true }).waitFor();
     await read(); assert.equal((await calls()).at(-1).params.thread.topicId, "forum-remote", "topic origin is retained while scope remains chat-wide");
     assert.equal(await panel().locator('script,img').count(), 0, "literal queue text is escaped");
     await select(); assert.equal(await panel().getByRole("textbox", { name: "Scheduled plain text", exact: true }).isDisabled(), false);

@@ -28,10 +28,15 @@ def conversation(chat: Any, me: int) -> T.Conversation:
     peers = [uid for uid in chat.participants if uid != me]
     has_bots = getattr(chat, "has_bots", None)
     evidence = {"max": {"has_bots": has_bots}} if kind == "dm" else None
+    last_time = chat.last_event_time
+    last = chat.last_message
+    if (last is not None and last.delayed_attributes is not None
+            and last_time in (last.time, last.delayed_attributes.time_to_fire)):
+        last_time = None
     return T.Conversation(id=str(chat.id), kind=kind, title=chat.title,
                           peer_user_id=str(peers[0]) if kind == "dm" and len(peers) == 1 else None,
                           unread_count=chat.new_messages,
-                          last_message_at=timestamp(chat.last_event_time) if chat.last_event_time else None,
+                          last_message_at=timestamp(last_time) if last_time else None,
                           member_count=chat.participants_count if kind != "dm" else None,
                           about=chat.description, ext=evidence)
 

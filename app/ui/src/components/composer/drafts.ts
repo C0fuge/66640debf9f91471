@@ -1,6 +1,7 @@
 import type { CoreClient, Message, OutboxItem, ReplyOwnerContext, TextEntity, ThreadKey } from "../../core";
 import { draftBoundary, isComposerDraft, type ComposerDraftReply } from "../../core/composerDraft";
 import { creationUsername } from "../../core/groupCreate";
+import { validSchedulePlan, validTextAcceptance } from "../../core/textSchedule";
 import { failureCode, failureText, threadId } from "../thread/shared";
 import { outcomeUnknown } from "../thread/actions";
 import { notifyLocalHistory } from "../thread/historySignal";
@@ -14,6 +15,7 @@ interface Draft {
   pending: boolean;
   uncertain: "checking" | "unverified" | "review" | null;
   uncertainSilent: boolean;
+  scheduleStatus: { phase: "pending" | "accepted" | "unknown"; scheduleAt: string } | null;
   error: string | null;
   outboxPhase: "updating" | "reload" | "reconcile" | null;
   outboxNotice: string | null;
@@ -23,12 +25,13 @@ interface Draft {
 
 export class DraftEntry {
   private state: Draft = { reply: null, replyMessageId: null, entities: [], revision: 0, text: "", pending: false,
-    uncertain: null, uncertainSilent: false, error: null, outboxPhase: null, outboxNotice: null, storage: null, syncError: false };
+    uncertain: null, uncertainSilent: false, scheduleStatus: null, error: null, outboxPhase: null, outboxNotice: null, storage: null, syncError: false };
   private readonly listeners = new Set<() => void>();
   private savedRevision: string | null = null;
   private cleanEdit = 0;
   private refreshing = false;
   private refreshQueued = false;
+  private scheduleEpoch = 0;
   private writing = false;
   private writeQueued = false;
   private syncEnabled = false;
@@ -46,14 +49,16 @@ export class DraftEntry {
     return () => { this.listeners.delete(listener); };
   };
   update(change: Partial<Draft>) {
+    if (change.scheduleStatus?.phase === "pending") ++this.scheduleEpoch;
     const editableContent = "text" in change || "reply" in change || "entities" in change;
     const edited = editableContent && (this.state.text.length > 0 || (change.text?.length ?? 0) > 0
       || this.state.replyMessageId !== null && this.state.reply === null);
     const reply = "reply" in change ? { replyMessageId: change.reply?.messageId ?? null } : {};
-    this.publish({ ...change, ...reply, ...(change.uncertain === null ? { uncertainSilent: false } : {}),
+    this.publish({ ...(editableContent && this.state.scheduleStatus?.phase === "accepted" ? { scheduleStatus: null } : {}),
+      ...change, ...reply, ...(change.uncertain === null ? { uncertainSilent: false } : {}),
       revision: this.state.revision + (edited ? 1 : 0) });
     if (edited) this.queueSave();
-    if (change.pending === false || change.uncertain === null) this.runDeferredRefresh();
+    if (change.pending === false || change.uncertain === null || change.scheduleStatus === null) this.runDeferredRefresh();
   }
 
   private publish(change: Partial<Draft>) {
@@ -64,15 +69,17 @@ export class DraftEntry {
   // Read only from the current Core and adopt only if no uncommitted edit exists.
   async refresh(keepEdits = false) {
     if (!this.client?.getComposerDraft || !this.client.saveComposerDraft || !this.thread) return;
-    if (this.refreshing || this.writing || this.state.pending || this.state.uncertain) {
+    if (this.refreshing || this.writing || this.state.pending || this.state.uncertain || this.state.scheduleStatus?.phase === "unknown") {
       this.refreshQueued = true;
       return;
     }
     if (this.state.revision !== this.cleanEdit && !keepEdits && this.savedRevision !== null) return;
     this.refreshing = true;
     const revision = this.state.revision;
+    const scheduleEpoch = this.scheduleEpoch;
     try {
       const current = await this.client.getComposerDraft({ thread: this.thread });
+      if (scheduleEpoch !== this.scheduleEpoch) { this.refreshQueued = true; return; }
       if (!isComposerDraft(current, this.thread)) throw { code: "unavailable" };
       this.savedRevision = current.revision;
       if (!keepEdits && revision === this.state.revision && revision === this.cleanEdit) {
@@ -84,7 +91,7 @@ export class DraftEntry {
         this.publish({ storage: keepEdits ? null : "conflict" });
       }
     } catch {
-      this.publish({ storage: "failed" });
+      if (scheduleEpoch === this.scheduleEpoch) this.publish({ storage: "failed" });
     } finally {
       this.refreshing = false;
       if (keepEdits && this.state.storage === null) this.queueSave();
@@ -201,22 +208,22 @@ export function draftFor(client: CoreClient, thread: ThreadKey) {
 
 type Recover = () => Promise<void>;
 
-const object = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-function decimal(value: unknown): value is string {
-  return typeof value === "string" && /^-?(0|[1-9]\d{0,18})$/.test(value)
-    && BigInt(value) >= -9223372036854775808n && BigInt(value) <= 9223372036854775807n;
+export type ScheduledDraft = Pick<Draft, "revision" | "text" | "entities" | "reply" | "replyMessageId">;
+
+export function captureScheduledDraft(entry: DraftEntry): ScheduledDraft {
+  const { revision, text, entities, reply, replyMessageId } = entry.snapshot();
+  return structuredClone({ revision, text, entities, reply, replyMessageId });
 }
-function textAcceptance(value: unknown, thread: ThreadKey): value is OutboxItem {
-  if (!object(value) || !object(value.thread)) return false;
-  return value.kind === "sendText" && typeof value.id === "string" && value.id.length > 0 && value.id.length <= 256
-    && new TextEncoder().encode(value.id).length <= 256
-    && value.thread.accountId === thread.accountId && value.thread.chatId === thread.chatId
-    && value.thread.topicId === thread.topicId
-    && typeof value.state === "string" && ["queued", "sending", "sent", "failed", "cancelled"].includes(value.state)
-    && typeof value.outcomeUnknown === "boolean" && value.doneBytes === null && value.totalBytes === null
-    && (value.echoRowKey === null || decimal(value.echoRowKey) && BigInt(value.echoRowKey) > 0n)
-    && (value.nextAttemptAt === null || value.state === "queued" && decimal(value.nextAttemptAt));
+
+export function currentScheduledDraft(entry: DraftEntry, reviewed: ScheduledDraft) {
+  const { revision, text, entities, reply, replyMessageId } = entry.snapshot();
+  return revision === reviewed.revision && text === reviewed.text && replyMessageId === reviewed.replyMessageId
+    && JSON.stringify(entities) === JSON.stringify(reviewed.entities) && JSON.stringify(reply) === JSON.stringify(reviewed.reply);
+}
+
+function textRequest(thread: ThreadKey, { text, entities, reply }: ScheduledDraft) {
+  const replyTo = reply ? { messageId: reply.messageId, rowKey: reply.rowKey, ownerContext: reply.ownerContext } : undefined;
+  return { thread, text, ...(entities.length ? { entities } : {}), ...(replyTo ? { replyTo } : {}) };
 }
 
 export async function checkAcceptance(entry: DraftEntry, client: CoreClient, thread: ThreadKey) {
@@ -238,16 +245,15 @@ export async function checkAcceptance(entry: DraftEntry, client: CoreClient, thr
 // switches conversations or the composer is unmounted before the reply arrives.
 export async function sendDraft(entry: DraftEntry, client: CoreClient, thread: ThreadKey,
   recover: Recover, duplicateConfirmed = false, mode?: "silent") {
-  const { text, entities, reply, replyMessageId, revision, pending, uncertain, uncertainSilent, outboxPhase } = entry.snapshot();
+  const draft = entry.snapshot();
+  const { text, reply, replyMessageId, revision, pending, uncertain, uncertainSilent, outboxPhase, scheduleStatus } = draft;
   if (outboxPhase === "reconcile") return;
-  if (pending || !text.trim() || replyMessageId !== null && reply === null
+  if (pending || scheduleStatus?.phase === "unknown" || !text.trim() || replyMessageId !== null && reply === null
     || (uncertain && (uncertainSilent || !(duplicateConfirmed && uncertain === "review")))) return;
   entry.update({ pending: true, uncertain: null, error: null });
   try {
-    const replyTo = reply ? { messageId: reply.messageId, rowKey: reply.rowKey, ownerContext: reply.ownerContext } : undefined;
-    const acceptance = await client.enqueueText({ thread, text, ...(entities.length ? { entities } : {}),
-      ...(replyTo ? { replyTo } : {}), ...(mode === "silent" ? { silent: true } : {}) });
-    if (!textAcceptance(acceptance, thread)) throw { code: "unavailable", outcomeUnknown: true };
+    const acceptance = await client.enqueueText({ ...textRequest(thread, draft), ...(mode === "silent" ? { silent: true } : {}) });
+    if (!validTextAcceptance(acceptance, thread)) throw { code: "unavailable", outcomeUnknown: true };
     if (entry.snapshot().revision === revision) entry.update({ text: "", entities: [], reply: null });
   } catch (cause) {
     const code = failureCode(cause);
@@ -261,6 +267,34 @@ export async function sendDraft(entry: DraftEntry, client: CoreClient, thread: T
   } finally {
     entry.update({ pending: false });
   }
+}
+
+export async function sendScheduledDraft(entry: DraftEntry, client: CoreClient, thread: ThreadKey, reviewed: ScheduledDraft, scheduleAt: string) {
+  const draft = entry.snapshot();
+  if (draft.pending || draft.uncertain || draft.outboxPhase || draft.scheduleStatus?.phase === "unknown"
+    || !reviewed.text.trim() || reviewed.replyMessageId !== null && reviewed.reply === null
+    || !currentScheduledDraft(entry, reviewed) || !validSchedulePlan(scheduleAt)) return;
+  const input = { ...textRequest({ ...thread }, reviewed), scheduleAt };
+  entry.update({ pending: true, scheduleStatus: { phase: "pending", scheduleAt }, error: null });
+  try {
+    const acceptance = await client.enqueueText(input);
+    if (!validTextAcceptance(acceptance, input.thread, scheduleAt) || acceptance.outcomeUnknown) {
+      throw { code: "unavailable", outcomeUnknown: true };
+    }
+    if (acceptance.state === "failed" || acceptance.state === "cancelled") {
+      entry.update({ scheduleStatus: null, error: "Could not schedule the message. Your draft was kept.", outboxPhase: "reload" });
+      return;
+    }
+    entry.update({ ...(currentScheduledDraft(entry, reviewed) ? { text: "", entities: [], reply: null } : {}),
+      scheduleStatus: { phase: "accepted", scheduleAt }, outboxPhase: "reload" });
+  } catch (cause) {
+    const code = failureCode(cause);
+    if (outcomeUnknown(cause) || code === undefined || code === "unavailable") {
+      entry.update({ scheduleStatus: { phase: "unknown", scheduleAt } });
+    } else {
+      entry.update({ scheduleStatus: null, error: "Could not schedule the message. Your draft was kept." });
+    }
+  } finally { entry.update({ pending: false }); }
 }
 
 /** Project entity offsets through one contiguous textarea replacement. */
@@ -306,7 +340,7 @@ export function replaceDraftEntities(entities: readonly TextEntity[], start: num
 
 export async function changeOutbox(entry: DraftEntry, client: CoreClient, item: OutboxItem,
   action: "cancel" | "retry", confirmed: boolean) {
-  if (action === "retry" && item.kind === "sendFile") throw { code: "unsupported" };
+  if (action === "retry" && (item.kind === "sendFile" || item.scheduleAt !== undefined)) throw { code: "unsupported" };
   if (entry.snapshot().outboxPhase || (action === "retry" && item.outcomeUnknown && !confirmed)) return;
   entry.update({ outboxPhase: "updating", outboxNotice: null });
   try {

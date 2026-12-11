@@ -4,6 +4,7 @@ import { fileImportMethods, validFileImportParams, validFileImportReply, validRe
 import { validChatActivityChange } from "../chatActivity";
 import { validChatPreviewFields } from "../chatPreview";
 import { validConversationRead } from "../conversationRead";
+import { scheduledTime, validTextAcceptance } from "../textSchedule";
 import { validForwardBatchRequest, validForwardBatchResult, validForwardReview, type ForwardBatchRequest, type ForwardSource } from "../messageForward";
 import { validPaidReceipt,validPaidReview,paidCount,starAmount,paidToken } from "../paidReactions";
 import { isReactionKey } from "../../components/thread/reactions";
@@ -155,6 +156,25 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   authorityAdmissions.add("setMaxChatFolderRules");
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
+      if (name === "enqueueText" && isObject(params) && Object.hasOwn(params, "scheduleAt")) {
+        const input = structuredClone(params) as Parameters<CoreOperations["enqueueText"]>[0];
+        if (!scheduledTime(input.scheduleAt) || !mediaThread(input.thread) || Object.hasOwn(input, "silent")) {
+          throw { ...failure("invalid_request"), retrySafe: false };
+        }
+        const unknown = { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
+        let reply: unknown;
+        try { reply = await send({ method: name, params: input }); }
+        catch { throw unknown; }
+        if (!closed(reply, ["ok", "value"]) && !closed(reply, ["ok", "error"])) throw unknown;
+        let value: unknown;
+        try { value = unpack(reply, true); }
+        catch (cause) {
+          if (isObject(cause)) throw { ...cause, retrySafe: false };
+          throw unknown;
+        }
+        if (!validTextAcceptance(value, input.thread, input.scheduleAt)) throw unknown;
+        return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
+      }
       if (name === "enqueueVoice" || name === "enqueueVideoNote") {
         if (!validRecordingEnqueue(params)) throw { ...failure("invalid_request"), retrySafe: false };
         const input = structuredClone(params);

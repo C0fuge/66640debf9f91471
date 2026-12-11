@@ -26,6 +26,12 @@ mod transport;
 mod worker;
 mod text_admission;
 #[cfg(target_os = "linux")]
+mod scheduled_text;
+#[cfg(target_os = "linux")]
+pub use scheduled_text::TextSchedule;
+#[cfg(target_os = "linux")]
+pub(crate) use scheduled_text::ScheduledTextFrame;
+#[cfg(target_os = "linux")]
 mod managed_admission;
 #[cfg(target_os="linux")]
 mod managed_dispatch;
@@ -366,6 +372,7 @@ impl OutboxRequest {
             })
         };
         Some(match self {
+            Self::SendText(p) if p.schedule_at.is_some() => return None,
             Self::SendText(p) => LocalEcho {
                 text: Some(p.text.clone()),
                 entities: p.entities.clone(),
@@ -493,6 +500,9 @@ pub struct OutboxItem {
     pub attempts: u32,
     /// When `queued` and set: not before this (unix ms).
     pub next_attempt_at: Option<Millis>,
+    /// Original scheduling date, when this is a scheduled text receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_at: Option<Millis>,
     /// The last error, if any attempt failed.
     pub last_error: Option<ErrorObject>,
     /// The local echo's message rowid.
@@ -521,6 +531,9 @@ impl OutboxItem {
             state: OutboxState::parse(&r.state).unwrap_or(OutboxState::Failed),
             attempts: u32::try_from(r.attempts).unwrap_or(u32::MAX),
             next_attempt_at: r.next_attempt_at,
+            schedule_at: is_scheduled_text_row(r).then_some(r.params["schedule_at"].as_str())
+                .flatten().and_then(|date| ch_protocol::common::Timestamp::parse(date).ok())
+                .map(|date| date.unix_millis()),
             last_error: r
                 .last_error
                 .clone()
@@ -599,6 +612,8 @@ pub(crate) struct Inner {
     workers: Mutex<HashMap<String, Worker>>,
     inflight: Mutex<HashMap<String, Inflight>>,
     paused: Mutex<HashSet<String>>,
+    #[cfg(target_os = "linux")]
+    scheduled_text: Mutex<HashMap<String, Arc<ScheduledTextFrame>>>,
     stopping: CancellationToken,
     wall_start: Millis,
     clock_start: tokio::time::Instant,
@@ -634,6 +649,17 @@ fn validate_admission_id(id: &str) -> Result<()> {
     } else {
         Err(OutboxError::InvalidRequest("invalid local client ID".into()))
     }
+}
+
+pub(crate) fn is_scheduled_text_row(row: &OutboxRow) -> bool {
+    row.method == "messages.send" && row.params.get("schedule_at").is_some()
+}
+
+/// The concrete whole-second date understood by the scheduling connectors.
+pub fn valid_text_schedule(date: ch_protocol::common::Timestamp, now: Millis) -> bool {
+    let ms = date.unix_millis();
+    ms >= now.saturating_add(60_000) && ms > 0 && ms % 1_000 == 0
+        && ms <= 2_147_483_647_000 && ms != 2_147_483_646_000
 }
 
 // Descriptive indexed barrier only; this never creates a source/read/dispatch permit.
@@ -698,6 +724,8 @@ impl Outbox {
                 workers: Mutex::new(HashMap::new()),
                 inflight: Mutex::new(HashMap::new()),
                 paused: Mutex::new(HashSet::new()),
+                #[cfg(target_os = "linux")]
+                scheduled_text: Mutex::default(),
                 stopping,
                 wall_start: now_millis(),
                 clock_start: tokio::time::Instant::now(),
@@ -899,6 +927,9 @@ impl Outbox {
         request: OutboxRequest,
         sender: Option<EchoSender>,
     ) -> Result<OutboxItem> {
+        if matches!(&request, OutboxRequest::SendText(params) if params.schedule_at.is_some()) {
+            return Err(OutboxError::InvalidRequest("scheduled text requires original admission".into()));
+        }
         request.validate()?;
         let kind = request.kind();
         let (applied, item) = {
@@ -1021,6 +1052,10 @@ impl Outbox {
         match state {
             OutboxState::Queued => {
                 let item = self.inner.finish_cancelled(&g, &row)?;
+                #[cfg(target_os = "linux")]
+                if is_scheduled_text_row(&row) {
+                    scheduled_text::lock(&self.inner.scheduled_text).remove(&row.client_id);
+                }
                 self.inner.wake(&row.account_id);
                 Ok(item)
             }
@@ -1058,7 +1093,7 @@ impl Outbox {
         let _send=g.ordinary_send_fence().send(&row.account_id,&row.chat_id)?;
         if managed_row(g.db().conn(), &row)? { return Err(OutboxError::ManagedUnavailable); }
         let state = OutboxState::parse(&row.state).unwrap_or(OutboxState::Failed);
-        if state != OutboxState::Failed {
+        if is_scheduled_text_row(&row) || state != OutboxState::Failed {
             return Err(OutboxError::WrongState {
                 id,
                 state,
@@ -1355,7 +1390,7 @@ impl Inner {
     }
 
     fn adopted_id(g: &Ingest, row: &OutboxRow) -> Result<Option<Id>> {
-        if managed_row(g.db().conn(), row)? { return Ok(None); }
+        if is_scheduled_text_row(row) || managed_row(g.db().conn(), row)? { return Ok(None); }
         let Some(echo) = row.echo_message_id else {
             return Ok(None);
         };

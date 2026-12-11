@@ -789,6 +789,7 @@ impl Ingest {
                 Some(item)
                     if item.account_id == account_id
                         && item.method == "messages.send"
+                        && !crate::outbox::is_scheduled_text_row(&item)
                         && item.params["client_id"] == cid
                         && matches!(item.state.as_str(), "queued" | "sending" | "failed")
                         && !matches!(m.delivery, Some(Delivery::Sending | Delivery::Failed))

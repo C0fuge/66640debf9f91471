@@ -313,6 +313,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
             ? globalFocus.page : null} />
         <Composer client={client} chat={chat} account={account} plugin={platform}
           silentText={!error && inventory?.composerAccess?.silentText === true}
+          scheduleText={!error && inventory?.composerAccess?.scheduleText === true}
           importFile={!error && inventory?.composerAccess?.importFile === true}
           voiceUpload={recordingAvailable && inventory?.composerAccess.voiceUpload === true}
           videoNoteUpload={recordingAvailable && inventory?.composerAccess.videoNoteUpload === true} />

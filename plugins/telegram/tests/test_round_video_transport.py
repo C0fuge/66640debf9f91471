@@ -96,14 +96,16 @@ class Harness:
         await progress_callback(file_size, file_size)
         return tl.InputFile(1, 1, file_name, "fixture")
 
-    def read_packet(self, packet):
+    def read_packet(self, packet, *, expected_sequence=None):
         encrypted = packet[8:-4]  # Original FullPacketCodec header and CRC.
         key, iv = self.sender._state._calc_key(self.sender.auth_key.key, encrypted[8:24], True)
         with BinaryReader(AES.decrypt_ige(encrypted[24:], key, iv)) as reader:
             reader.read_long()  # server salt
             reader.read_long()  # session ID
             msg_id = reader.read_long()
-            reader.read_int()  # content sequence
+            sequence = reader.read_int()
+            if expected_sequence is not None:
+                assert sequence == expected_sequence
             size = reader.read_int()
             with BinaryReader(reader.read(size)) as body:
                 # The original packer may gzip any request that gets smaller.

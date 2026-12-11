@@ -538,7 +538,7 @@ async fn read_receipt_ghost_toggle_vetoes_a_queued_actual_writer_before_first_by
     let expires = Instant::now() + timeout;
     let (reply, result) = oneshot::channel();
     let record = ordinary_send::Record::new(conn.clone(), id, method, &params, expires, None,
-        ordinary_send::Owners {lease, sign_out_work: None, album: None, receipt: Some((receipt.clone(), registry.clone())), forward: None});
+        ordinary_send::Owners {lease, sign_out_work: None, album: None, receipt: Some((receipt.clone(), registry.clone())), forward: None, scheduled: None});
     conn.ordinary_sends().insert(id, record.clone());
     conn.pending().insert(id, Pending {owner: PendingOwner::default(), kind: PendingKind::OrdinarySend(record.clone()),
         method, deadline: expires, timeout, reply, _done: None});
@@ -707,5 +707,100 @@ async fn original_recording_responses_and_cancellation_require_actual_byte_zero(
         writer.abort();
         let _ = writer.await;
     }
+    core.shutdown().await;
+}
+
+#[tokio::test]
+async fn scheduled_response_decoded_before_pending_birth_cannot_steal_original_writer() {
+    use serde_json::json;
+    let (_temp, core) = fixture().await;
+    let registry = core.host().test_registry();
+    let (mut conn, frames) = connection(&registry);
+    let account = core.accounts().storage_observation_for("owner").await.unwrap();
+    let scope = core.host().capture_start("fixture", "owner").await.unwrap();
+    Arc::get_mut(&mut conn).unwrap().producer = super::super::managed::Instance::spawned(Some(1));
+    let capabilities = serde_json::from_value(json!({"send.schedule":true})).unwrap();
+    let connected = CancellationToken::new();
+    let producer = super::super::NativeProducer::capture(
+        &conn.producer, scope.origin().unwrap().clone(), connected.clone(), &capabilities,
+    ).unwrap();
+    let at = ch_protocol::common::Timestamp::from_unix_millis(
+        ch_db::now_millis() / 1000 * 1000 + 300_000,
+    ).unwrap();
+    let (row, conversation) = {
+        let db = core.open_db().unwrap();
+        ch_db::insert_conversation(db.conn(), &ch_db::ConversationRow {
+            account_id: "owner".into(), chat_id: "chat".into(), kind: "group".into(),
+            created_at: 1, ..Default::default()
+        }).unwrap();
+        let row_id = ch_db::insert_outbox(db.conn(), &ch_db::OutboxRow {
+            account_id: "owner".into(), chat_id: "chat".into(), client_id: "scheduling-race".into(),
+            kind: "send_text".into(), method: "messages.send".into(),
+            params: json!({"account_id":"owner","chat_id":"chat","client_id":"scheduling-race",
+                "text":"original https://example.test","schedule_at":at}),
+            created_at: 1, ..Default::default()
+        }).unwrap();
+        db.conn().execute("UPDATE outbox SET state='sending' WHERE id=?1", [row_id]).unwrap();
+        (ch_db::get_outbox(db.conn(), row_id).unwrap().unwrap(),
+            ch_db::get_conversation(db.conn(), "owner", "chat").unwrap().unwrap())
+    };
+    let scheduled = crate::outbox::ScheduledTextFrame::for_host_test(
+        core.ingest().shared_ingest(), account, producer, connected, conversation, row,
+    );
+    let id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+    let reply = |message_id: &str| json!({"message":{"id":message_id,"direction":"out","chat_id":"chat",
+        "text":"original https://example.test","is_scheduled":true,"sent_at":at,
+        "link_preview":{"url":"https://example.test","media":{"kind":"photo"}}}});
+    let premature = format!("{}\n", json!({"jsonrpc":"2.0","id":id,"result":reply("premature")}));
+    let mut decoder = FrameReader::new(premature.as_bytes());
+    let decoded = decoder.next_checked(|bytes| {
+        assert!(!ordinary_send::observe_response(&conn, bytes), "the original reader saw no record yet");
+        None
+    }).await.unwrap().unwrap();
+    let Frame::Envelope(Envelope::Success(decoded)) = decoded else { panic!("premature result was decodable"); };
+
+    // Install and queue the actual ordinary writer only after the raw snapshot.
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let lease = Arc::new(crate::clear_history::SendFence::default().send("owner", "chat").unwrap());
+    let record = ordinary_send::Record::new(conn.clone(), id, "messages.send", scheduled.wire(),
+        deadline, None, ordinary_send::Owners { lease, sign_out_work: None, album: None,
+            receipt: None, forward: None, scheduled: Some(scheduled.clone()) });
+    let (send, mut received) = oneshot::channel();
+    conn.ordinary_sends().insert(id, record.clone());
+    conn.pending().insert(id, Pending { owner: PendingOwner::default(),
+        kind: PendingKind::OrdinarySend(record.clone()), method: "messages.send",
+        deadline, timeout: Duration::from_secs(8), reply: send, _done: None });
+    assert!(record.queue(encode(&Request::new(id, "messages.send", scheduled.wire())).unwrap()));
+
+    resolve(&conn, &registry, decoded.id.clone(), Ok(decoded.result.clone()));
+    assert!(matches!(received.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+    assert!(conn.pending().contains_key(&id) && !scheduled.published());
+
+    let (delivery, _) = mpsc::channel(1);
+    let secrets: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::new());
+    let malformed = format!(r#"{{"jsonrpc":"2.0","id":{id},"id":{id},"result":{{}}}}"#) + "\n";
+    reader_loop(conn.clone(), malformed.as_bytes(), registry.clone(), secrets.clone(), delivery.clone())
+        .await.unwrap();
+    assert!(matches!(received.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+    assert!(conn.pending().contains_key(&id) && !scheduled.published());
+
+    let (output, input) = tokio::io::duplex(8192);
+    let writer = tokio::spawn(writer_loop(output, frames));
+    let mut native = FrameReader::new(input);
+    let command = tokio::time::timeout(Duration::from_secs(5), native.next()).await.unwrap().unwrap().unwrap();
+    assert!(matches!(command, Frame::Envelope(Envelope::Request(command))
+        if command.id == RequestId::Number(id) && command.method == "messages.send"));
+    // The old decoded snapshot stays unauthorized even after real publication.
+    resolve(&conn, &registry, decoded.id, Ok(decoded.result));
+    assert!(matches!(received.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+
+    let positive = format!("{}\n", json!({"jsonrpc":"2.0","id":id,"result":reply("genuine")}));
+    reader_loop(conn.clone(), positive.as_bytes(), registry.clone(), secrets, delivery).await.unwrap();
+    assert!(scheduled.published());
+    assert_eq!(received.try_recv().expect("raw observer settled original").unwrap(), reply("genuine"));
+    assert!(!conn.pending().contains_key(&id));
+    assert!(!conn.ordinary_sends().contains_key(&id));
+    writer.abort();
+    let _ = writer.await;
     core.shutdown().await;
 }

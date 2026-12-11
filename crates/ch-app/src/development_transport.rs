@@ -93,6 +93,9 @@ pub(crate) async fn dispatch_frames_admitted_with_import_origin<A: Clone, F: Fut
                         if !valid_forward_batch_transport_frame(&data) {
                             return Err(io::Error::other("Invalid batch forward request").into());
                         }
+                        if !crate::wire::valid_scheduled_text_transport_frame(&data) {
+                            return Err(io::Error::other("Invalid scheduled text request").into());
+                        }
                         let admission=admit(&data,None);
                         if !valid_account_sign_out_transport_frame(&data) {return Err(io::Error::other("Invalid account sign-out request").into());}
                         if !valid_folder_rules_transport_frame(&data) {return Err(io::Error::other("Invalid folder rules request").into());}
@@ -107,7 +110,9 @@ pub(crate) async fn dispatch_frames_admitted_with_import_origin<A: Clone, F: Fut
                         if matches!(frame.request["method"].as_str(),Some("startGroupPhotoSelection"|"getGroupPhotoSelection"|"cancelGroupPhotoSelection"|"discardGroupPhotoSelection"|"readGroupPhotoSelection"|"previewGroupPhotoUpload"|"uploadGroupPhoto")) && !valid_group_photo_transport_frame(&data) {return Err(io::Error::other("Invalid group photo request").into());}
                         if frame.id.is_empty() || frame.id.len()>128 || active.len()>=16 || !active.insert(frame.id.clone()){admit("",Some(&admission));break;}
                         let mutation = matches!(frame.request["method"].as_str(), Some("forwardMessage" | "forwardMessageToChats" | "setGhostMode" | "setAccountPrivacy" | "setAccountTwoFactor" | "signOutAccount" | "setChatFolderRules" | "reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "enqueueText" | "editText" | "deleteMessages" | "pinMessage" | "unpinMessage" | "votePoll" | "closePoll" | "setChatFlag" | "setChatAutoDelete" | "setMessageReactions" | "startMediaDownload" | "startMediaSave" | "cancelMediaJob" | "startFileSelection" | "startGroupPhotoSelection" | "cancelGroupPhotoSelection" | "discardGroupPhotoSelection" | "cancelFileSelection" | "enqueueFile" | "enqueueVoice" | "enqueueVideoNote" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
-                        let nonretryable = matches!(frame.request["method"].as_str(), Some("forwardMessage" | "forwardMessageToChats" | "enqueueVoice" | "enqueueVideoNote" | "setAccountPrivacy" | "setAccountTwoFactor" | "signOutAccount" | "setChatFolderRules" | "reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"));
+                        let nonretryable = matches!(frame.request["method"].as_str(), Some("forwardMessage" | "forwardMessageToChats" | "enqueueVoice" | "enqueueVideoNote" | "setAccountPrivacy" | "setAccountTwoFactor" | "signOutAccount" | "setChatFolderRules" | "reorderPinnedChats" | "leaveChat" | "updateOwnProfile" | "setGroupMemberAdmin" | "answerGroupJoinRequest" | "removeGroupPhoto" | "uploadGroupPhoto" | "createGroup" | "joinGroupByLink"))
+                            || frame.request["method"] == "enqueueText"
+                                && frame.request["params"].get("scheduleAt").is_some();
                         let joining=frame.request["method"]=="joinGroupByLink";
                         let creation=frame.request["method"]=="createGroup";
                         let import = matches!(frame.request["method"].as_str(),Some("beginFileImport"|"appendFileImport"|"finishFileImport"|"cancelFileImport"))

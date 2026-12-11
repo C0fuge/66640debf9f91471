@@ -80,6 +80,8 @@ impl App {
         composer_access.insert("chooseFile".into(), json!(self.ingress.available()));
         composer_access.insert("silentText".into(), json!(true));
         #[cfg(target_os = "linux")]
+        composer_access.insert("scheduleText".into(), json!(true));
+        #[cfg(target_os = "linux")]
         composer_access.insert("batchForward".into(), json!(true));
         #[cfg(target_os = "linux")]
         if self.ingress.import_available() {
@@ -227,9 +229,18 @@ pub(crate) fn outbox(i: OutboxItem) -> Value {
     let file = i.kind == OutboxKind::SendFile;
     let done = i.done_bytes.filter(|n| file && *n >= 0);
     let total = i.total_bytes.filter(|n| file && *n >= 0 && done.is_none_or(|d| d <= *n));
-    json!({"kind":if file {"sendFile"} else {"sendText"},"doneBytes":done.map(|n|n.to_string()),"totalBytes":total.map(|n|n.to_string()),"id":i.client_id,"thread":Thread{account_id:i.account_id,chat_id:i.chat_id,topic_id:i.topic_id},
+    let mut result = json!({"kind":if file {"sendFile"} else {"sendText"},"doneBytes":done.map(|n|n.to_string()),"totalBytes":total.map(|n|n.to_string()),"id":i.client_id,"thread":Thread{account_id:i.account_id,chat_id:i.chat_id,topic_id:i.topic_id},
         "echoRowKey":i.echo_message_id.map(|id|id.to_string()),"state":i.state.as_str(),
-        "nextAttemptAt":i.next_attempt_at.map(|t|t.to_string()),"outcomeUnknown":unknown})
+        "nextAttemptAt":i.next_attempt_at.map(|t|t.to_string()),"outcomeUnknown":unknown});
+    if let Some(date) = i.schedule_at {
+        result["scheduleAt"] = json!(date.to_string());
+        if let Some([id]) = i.result_message_ids.as_deref()
+            && i.state == ch_core::outbox::OutboxState::Sent
+        {
+            result["scheduledMessageId"] = json!(id);
+        }
+    }
+    result
 }
 
 pub(crate) fn search(p: SearchPage) -> Value {

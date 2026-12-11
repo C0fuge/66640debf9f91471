@@ -18,7 +18,7 @@ from contact_hub_sdk import profile_update as profile_contract
 from contact_hub_sdk.transport import Connection, RequestContext
 from contact_hub_sdk.wire import from_wire, to_wire
 
-from . import folders, groups, media, message_actions, profiles, uploads, video_note, voice
+from . import folders, groups, media, message_actions, profiles, scheduled_text, uploads, video_note, voice
 from .adapter import PyMaxAdapter
 from .settings import Settings
 from .state import PrivateState
@@ -70,6 +70,22 @@ def reply_confirmation(message: Any, chat_id: str, reply_to: str) -> bool:
             and (message.get("is_scheduled") is None or message.get("is_scheduled") is False)
             and isinstance(reply, dict) and reply.get("message_id") == reply_to
             and reply.get("chat_id") == chat_id)
+
+
+def scheduled_confirmation(message: Any, params: T.MessagesSendParams, millis: int, sender: str) -> bool:
+    if not isinstance(message, dict):
+        return False
+    try:
+        item = from_wire(T.Message, message)
+        numeric_id(item.id, "message_id")
+    except Exception:
+        return False
+    return (item.chat_id == params.chat_id and item.direction == "out" and item.topic_id is None
+            and item.sender_id == sender and item.is_scheduled is True and item.sent_at == scheduled_text.fire_time(millis)
+            and item.text == params.text and item.media is None and item.forward_from is None
+            and (item.reply_to is None if params.reply_to is None else
+                 item.reply_to is not None and item.reply_to.chat_id == params.chat_id
+                 and item.reply_to.message_id == params.reply_to.message_id))
 
 
 @dataclass(frozen=True)
@@ -198,6 +214,8 @@ class MaxPlugin(Plugin):
 
     def get_capabilities(self) -> dict[str, Any]:
         capabilities = super().get_capabilities()
+        if self._scheduled_text_enabled():
+            capabilities["send.schedule"] = True
         if self._voice_enabled():
             capabilities["send.voice"] = True
         if self._video_note_enabled():
@@ -225,16 +243,19 @@ class MaxPlugin(Plugin):
             capabilities["history.sample_before"] = True
         return capabilities
 
-    def _recording_adapter_enabled(self) -> bool:
+    def _native_adapter_enabled(self) -> bool:
         return (self.core_api_version is not None and self.core_api_version[0] == 1
                 and self.manifest is not None and self.manifest.id == "max"
                 and self.manifest.api_version == self.api_version and self.adapter_factory is PyMaxAdapter)
 
+    def _scheduled_text_enabled(self) -> bool:
+        return self._native_adapter_enabled() and scheduled_text.supported()
+
     def _voice_enabled(self) -> bool:
-        return self._recording_adapter_enabled() and voice.supported()
+        return self._native_adapter_enabled() and voice.supported()
 
     def _video_note_enabled(self) -> bool:
-        return self._recording_adapter_enabled() and video_note.supported()
+        return self._native_adapter_enabled() and video_note.supported()
 
     def _albums_enabled(self) -> bool:
         core = self.core_api_version
@@ -1779,16 +1800,43 @@ class MaxPlugin(Plugin):
         if not params.text:
             raise InvalidParams("Text must not be empty", field="text")
         reply = numeric_id(params.reply_to.message_id, "reply_to.message_id") if params.reply_to else None
+        millis = None
+        if params.schedule_at is not None:
+            if not self._scheduled_text_enabled():
+                raise NotSupported("MAX scheduled text requires the pinned native client", capability="send.schedule")
+            if (params.account_id != account.id or self.accounts.get(account.id) is not account):
+                raise InvalidParams("The original MAX account was not selected", field="account_id")
+            if (params.comment_to is not None or params.silent is not None or params.no_webpage is not None
+                    or params.effect_id is not None or params.reply_to is not None and not bare_reply(params)):
+                raise NotSupported("MAX scheduling supports plain text and plain replies")
+            millis = scheduled_text.deadline(params.schedule_at)
+            adapter, own_current = self._operation_owner(account, state)
+            sender = str(adapter.me)
+
+            def current():
+                own_current()
+                if self.accounts.get(account.id) is not account:
+                    raise Unavailable("MAX account changed during the scheduled send")
+
         payload = {"chat": chat, "text": params.text, "reply": reply}
+        if millis is not None:
+            payload["schedule_at"] = millis
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         key = hashlib.sha256(params.client_id.encode()).hexdigest() if params.client_id is not None else None
         async with state.send_lock:
+            if millis is not None:
+                current()
             if key is not None:
                 previous = state.store.ledger.get(key)
                 if previous:
                     if previous["digest"] != digest:
                         raise InvalidParams("client_id was already used with another message", field="client_id")
                     if previous["outcome"] == "confirmed":
+                        if millis is not None:
+                            if not scheduled_confirmation(previous.get("message"), params, millis, sender):
+                                raise PluginError("Previous MAX scheduled confirmation is unavailable; automatic retry is unsafe",
+                                                  code="NETWORK", outcome="unknown", retry_safe=False)
+                            return {"message": previous["message"]}
                         if bare_reply(params) and not reply_confirmation(previous.get("message"), params.chat_id, params.reply_to.message_id):
                             raise PluginError("Previous MAX reply confirmation is unavailable; automatic retry is unsafe",
                                               code="NETWORK", outcome="unknown", retry_safe=False)
@@ -1806,21 +1854,32 @@ class MaxPlugin(Plugin):
                                       code="NETWORK", outcome="unknown", retry_safe=False)
                 if len(state.store.ledger) >= 10000:
                     raise NotSupported("MAX confirmation journal is full; automatic eviction is unsafe")
+            if millis is not None:
+                scheduled_text.require_future(millis)
+            if key is not None:
                 state.store.ledger[key] = {"digest": digest, "outcome": "unknown"}
                 state.store.write("sends.json", state.store.ledger)
             try:
-                result = await state.adapter.send(chat, params.text, reply)
+                if millis is not None:
+                    result = await adapter.send_scheduled(chat, params.text, reply, millis)
+                    current()
+                else:
+                    result = await state.adapter.send(chat, params.text, reply)
                 wire = to_wire(result)
                 if wire.get("chat_id") != params.chat_id or wire.get("direction") != "out":
                     raise PluginError("MAX did not confirm the outgoing message")
-                if bare_reply(params) and not reply_confirmation(wire, params.chat_id, params.reply_to.message_id):
+                if millis is not None:
+                    if not scheduled_confirmation(wire, params, millis, sender):
+                        raise PluginError("MAX did not confirm the requested scheduled message")
+                elif bare_reply(params) and not reply_confirmation(wire, params.chat_id, params.reply_to.message_id):
                     raise PluginError("MAX did not confirm the requested reply")
                 if params.client_id is not None:
                     wire = correlated_confirmation(wire, params.client_id)
                     result = from_wire(T.Message, wire)
             except asyncio.CancelledError:
-                if bare_reply(params):
-                    raise PluginError("MAX reply outcome is unknown; automatic retry is unsafe",
+                if millis is not None or bare_reply(params):
+                    kind = "scheduled send" if millis is not None else "reply"
+                    raise PluginError(f"MAX {kind} outcome is unknown; automatic retry is unsafe",
                                       code="NETWORK", outcome="unknown", retry_safe=False) from None
                 raise
             except Exception:
@@ -1829,5 +1888,6 @@ class MaxPlugin(Plugin):
             if key is not None:
                 state.store.ledger[key] = {"digest": digest, "outcome": "confirmed", "message": wire}
                 state.store.write("sends.json", state.store.ledger)
-            await account.messages_upsert([result])
+            if millis is None:
+                await account.messages_upsert([result])
             return {"message": result}

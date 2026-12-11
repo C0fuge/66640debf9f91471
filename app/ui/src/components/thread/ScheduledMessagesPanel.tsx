@@ -56,7 +56,7 @@ export function ScheduledMessagesPanel({ client, thread, available, canEdit, can
     onCancel={event => { event.preventDefault(); if (confirmation) cancel(); else close(); }}>
     <header><h2 id={heading}>{t("Scheduled messages")}</h2></header>
     <div className="account-dialog-body">
-      <p>{t("Whole-chat scheduled queue, including all topics. Created in another Telegram client.")}</p>
+      <p>{t("Whole-chat scheduled queue, including all topics.")}</p>
       <p>{t("Refresh explicitly to inspect the queue. Planned times use your device time zone.")}</p>
       {!watching?.watching && !watching?.failed && <p role="status">{t("Watching account changes…")}</p>}
       {watching?.failed && <p role="status">{t("Could not watch the scheduled source. Close and reopen this panel.")}</p>}

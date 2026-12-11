@@ -26,6 +26,8 @@ enum OrdinaryPublication {
     Read(Arc<crate::runtime::read_receipts::ReadFrame>),
     #[cfg(target_os = "linux")]
     Forward(Arc<ForwardPublication>),
+    #[cfg(target_os = "linux")]
+    Schedule(Arc<crate::outbox::ScheduledTextFrame>),
     QueuedSilentText,
 }
 
@@ -767,6 +769,17 @@ impl HostHandle {
     }
 
     #[cfg(target_os = "linux")]
+    pub(crate) async fn call_scheduled_text(
+        &self, frame: Arc<crate::outbox::ScheduledTextFrame>, cancel: CancellationToken,
+        request_id: Arc<OnceLock<i64>>,
+    ) -> Result<Value, HostError> {
+        if !frame.live() { return Err(HostError::ShuttingDown); }
+        let plugin = frame.plugin().to_owned();
+        self.call_raw_owned(&plugin, "messages.send", frame.wire().clone(), Some(cancel),
+            Some(request_id), Some(OrdinaryPublication::Schedule(frame))).await
+    }
+
+    #[cfg(target_os = "linux")]
     pub(crate) async fn call_read_receipt(
         &self,
         receipt: Arc<crate::runtime::read_receipts::ReadFrame>,
@@ -908,10 +921,11 @@ impl HostHandle {
         let _ = REQUIRED_METHODS; // documented in ch-protocol; every plugin has them
         let queued_silent_text = matches!(&publication, Some(OrdinaryPublication::QueuedSilentText));
         #[cfg(target_os = "linux")]
-        let (receipt, forward) = match publication {
-            Some(OrdinaryPublication::Read(receipt)) => (Some(receipt), None),
-            Some(OrdinaryPublication::Forward(forward)) => (None, Some(forward)),
-            Some(OrdinaryPublication::QueuedSilentText) | None => (None, None),
+        let (receipt, forward, scheduled) = match publication {
+            Some(OrdinaryPublication::Read(receipt)) => (Some(receipt), None, None),
+            Some(OrdinaryPublication::Forward(forward)) => (None, Some(forward), None),
+            Some(OrdinaryPublication::Schedule(frame)) => (None, None, Some(frame)),
+            Some(OrdinaryPublication::QueuedSilentText) | None => (None, None, None),
         };
         #[cfg(target_os="linux")]
         let ordinary = if receipt.is_some() {
@@ -921,7 +935,7 @@ impl HostHandle {
             self.ordinary_send_lease(plugin_id, method, &params)?
         };
         #[cfg(target_os = "linux")]
-        if forward.is_some() && ordinary.is_none() {
+        if (forward.is_some() || scheduled.is_some()) && ordinary.is_none() {
             return Err(HostError::ShuttingDown);
         }
         #[cfg(target_os = "linux")]
@@ -948,6 +962,7 @@ impl HostHandle {
             #[cfg(target_os="linux")] album: None,
             #[cfg(target_os="linux")] receipt,
             #[cfg(target_os="linux")] forward,
+            #[cfg(target_os="linux")] scheduled,
             #[cfg(target_os = "linux")]
             input,
             method: method.to_owned(),
@@ -978,6 +993,7 @@ impl HostHandle {
             #[cfg(target_os="linux")] album:None,
             #[cfg(target_os="linux")] receipt:None,
             #[cfg(target_os="linux")] forward:None,
+            #[cfg(target_os="linux")] scheduled:None,
             #[cfg(target_os="linux")] input:None,
             request_id:None,method:"stickers.send".into(),params,cancel:Some(cancel),queued_silent_text:false,reply,
         }).await.map_err(|_|HostError::ShuttingDown)?;
@@ -996,7 +1012,7 @@ impl HostHandle {
         let (reply, receive) = oneshot::channel();
         cmd.send(Command::Call {
             sign_out_work: Some(sign_out_work), ordinary: Some(send), album: Some(album),
-            receipt: None, forward: None, sticker: None, input: None, request_id: None, method: "messages.send_album".into(),
+            receipt: None, forward: None, scheduled: None, sticker: None, input: None, request_id: None, method: "messages.send_album".into(),
             params, cancel: None, queued_silent_text: false, reply,
         }).await.map_err(|_| HostError::ShuttingDown)?;
         receive.await.map_err(|_| HostError::ShuttingDown)?

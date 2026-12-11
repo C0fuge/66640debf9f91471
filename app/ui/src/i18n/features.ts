@@ -738,7 +738,26 @@ export const featureMessages = {
 
   "Scheduled": {en:"Scheduled",ru:"Отложенные"},
   "Scheduled messages": {en:"Scheduled messages",ru:"Отложенные сообщения"},
-  "Whole-chat scheduled queue, including all topics. Created in another Telegram client.": {en:"Whole-chat scheduled queue, including all topics. Created in another Telegram client.",ru:"Очередь всего чата, включая все темы. Сообщения созданы в другом клиенте Telegram."},
+  "Whole-chat scheduled queue, including all topics.": {en:"Whole-chat scheduled queue, including all topics.",ru:"Очередь всего чата, включая все темы."},
+  "Schedule message": { en: "Schedule message", ru: "Запланировать сообщение" },
+  "Confirm scheduled send": { en: "Confirm scheduled send", ru: "Подтвердить отложенную отправку" },
+  "Scheduled for": { en: "Scheduled for", ru: "Время отправки" },
+  "Scheduled for delivery": { en: "Scheduled for delivery", ru: "Запланировано" },
+  "Choose a time at least one minute ahead. The time shown uses your device time zone.": {
+    en: "Choose a time at least one minute ahead. The time shown uses your device time zone.",
+    ru: "Выберите время не менее чем через минуту. Время указано в часовом поясе устройства." },
+  "Scheduling here supports plain text and plain replies.": {
+    en: "Scheduling here supports plain text and plain replies.", ru: "Здесь можно запланировать текст и ответы без форматирования." },
+  "Submitting scheduled message…": { en: "Submitting scheduled message…", ru: "Постановка сообщения в очередь…" },
+  "Message accepted for scheduling.": { en: "Message accepted for scheduling.", ru: "Сообщение принято для отложенной отправки." },
+  "The schedule request could not be confirmed. Your draft was kept.": {
+    en: "The schedule request could not be confirmed. Your draft was kept.", ru: "Не удалось подтвердить отложенную отправку. Черновик сохранён." },
+  "Could not schedule the message. Your draft was kept.": {
+    en: "Could not schedule the message. Your draft was kept.", ru: "Не удалось запланировать сообщение. Черновик сохранён." },
+  "Check outbox": { en: "Check outbox", ru: "Проверить очередь отправки" },
+  "Open scheduled messages": { en: "Open scheduled messages", ru: "Открыть отложенные сообщения" },
+  "Scheduling could not be confirmed for this outbox item.": {
+    en: "Scheduling could not be confirmed for this outbox item.", ru: "Не удалось подтвердить отложенную отправку этого сообщения." },
   "Refresh explicitly to inspect the queue. Planned times use your device time zone.": {en:"Refresh explicitly to inspect the queue. Planned times use your device time zone.",ru:"Нажмите «Обновить», чтобы просмотреть очередь. Время указано в часовом поясе устройства."},
   "Could not watch the scheduled source. Close and reopen this panel.": {en:"Could not watch the scheduled source. Close and reopen this panel.",ru:"Не удалось отслеживать источник очереди. Закройте и откройте панель."},
   "Checking scheduled queue action…": {en:"Checking scheduled queue action…",ru:"Выполняется операция с очередью…"},

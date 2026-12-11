@@ -290,3 +290,7 @@ async fn formatted_text_preserves_live_capability_and_utf16_validation_gates() {
 
 #[path = "text_admission_silent_tests.rs"]
 mod silent;
+
+#[cfg(target_os = "linux")]
+#[path = "text_admission_schedule_tests.rs"]
+mod scheduling;

@@ -16,6 +16,9 @@ if mode.startswith("create-poll-"):
     if mode.startswith("create-poll-mode-"):
         caps["polls.create"].update(anonymous=True, multiple=True, quiz=True)
     caps["topics"] = True
+text_schedule = mode.startswith("text-schedule-")
+if text_schedule and mode != "text-schedule-unsupported":
+    caps["send.schedule"] = {"fixture": True} if mode == "text-schedule-params" else True
 text_count = 0
 silent_disabled = Path(os.environ["CH_ACTION_TRACE"] + ".silent-off") if mode.startswith("text-silent-") else None
 if silent_disabled is not None:
@@ -57,14 +60,40 @@ def handle(frame):
     if method in ("ping", "account.start", "account.stop", "shutdown"):
         write({"id": key, "result": {}})
         connected_text = silent_disabled is not None and (mode != "text-silent-offline" or silent_disabled.exists())
-        if method == "account.start" and (mode.startswith("create-poll-") or connected_text):
+        if method == "account.start" and (mode.startswith("create-poll-") or connected_text or text_schedule):
             write({"method": "status", "params": {"account_id": params["account_id"], "state": "connected",
                   "me": {"id": "1", "display_name": "Fixture owner"}}})
-        if method == "shutdown" and silent_disabled is not None:
+        if method == "shutdown" and (silent_disabled is not None or text_schedule):
             sys.exit(0)
         return
     with open(os.environ["CH_ACTION_TRACE"], "a", encoding="utf-8") as trace:
         trace.write(json.dumps({"method": method, "params": params}) + "\n")
+    if method == "messages.send" and text_schedule:
+        assert caps["send.schedule"] is True and "silent" not in params
+        if mode == "text-schedule-lost":
+            write({"id": key, "error": {"code": -32006, "message": "Fixture lost final response",
+                                       "data": {"code": "NETWORK", "reason": "outcome_unknown"}}})
+            return
+        scheduled = {"id": "42", "chat_id": params["chat_id"], "direction": "out",
+                     "sent_at": params["schedule_at"], "text": params["text"], "is_scheduled": True}
+        for field in ("topic_id", "reply_to", "entities"):
+            if field in params:
+                scheduled[field] = params[field]
+        if mode == "text-schedule-immediate":
+            scheduled["is_scheduled"] = False
+        elif mode == "text-schedule-wrong-date":
+            scheduled["sent_at"] = "2026-01-01T00:00:00Z"
+        elif mode == "text-schedule-wrong-topic":
+            scheduled["topic_id"] = "foreign"
+        elif mode == "text-schedule-photo":
+            scheduled["media"] = {"kind": "photo"}
+        elif mode == "text-schedule-forward":
+            scheduled["forward_from"] = {"chat_id": "original-source", "message_id": "33"}
+        elif mode == "text-schedule-good":
+            scheduled["link_preview"] = {"url": "https://example.test", "title": "Fixture preview",
+                                         "media": {"kind": "photo"}}
+        write({"id": key, "result": {"message": scheduled}})
+        return
     if method == "messages.send" and silent_disabled is not None:
         assert "silent" not in params or (params["silent"] is True and "send.silent" in caps), params
         text_count += 1

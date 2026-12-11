@@ -5,7 +5,7 @@ from contact_hub_sdk import METHODS, Plugin, errors as rpc, method, current_requ
 from contact_hub_sdk import types as dto
 from telethon.sessions import SQLiteSession
 
-from . import live_updates, round_video_transport
+from . import live_updates, round_video_transport, scheduled_create
 from . import sign_out, sign_out_boundary, sign_out_session, chat_leave, chat_leave_boundary, pinned_order, pinned_order_boundary, folder_rules, folder_rules_boundary
 from . import account_controls, actions, activity, bot_replies, chat_flags, clear_history, clear_history_boundary, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, group_join, group_join_boundary, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, profile_photos, profile_photo_boundary, own_profile_update, own_profile_update_boundary, reactions, saved_gifs, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from . import emoji_media, ghost, gif_search, gif_send, paid_reactions, reaction_effects
@@ -25,7 +25,7 @@ class TelegramPlugin(Plugin):
             "send_sticker_group", "embed_links", "send_polls", "send_reactions"]},
         "group.invite_link": True, "group.edit": True, "group.slow_mode": {"choices": [0, 5, 10, 30, 60, 300, 900, 3600]},
         "chat.sync": True, "contacts.list": True, "history.jump_to_date": True, "history.fill_gap": True,
-        "send.entities": {"types": SEND_ENTITY_TYPES}, "send.silent": True, "send.no_webpage": True,
+        "send.entities": {"types": SEND_ENTITY_TYPES}, "send.silent": True, "send.schedule": True, "send.no_webpage": True,
         "messages.get": True, "edit": True, "edit.caption": True, "delete": True, "delete.for_me": True,
         "forward": True, "forward.drop_author": True, "pin": True, "unpin": True,
         "scheduled": True, "scheduled.edit": True,
@@ -66,6 +66,7 @@ class TelegramPlugin(Plugin):
             self.capabilities["ghost_mode"] = dict(ghost.CAPABILITY)
         if not round_video_transport.supported():
             self.capabilities.pop("send.video_note", None)
+            self.capabilities.pop(scheduled_create.CAPABILITY, None)
         for key, available in (
             ("gifs", saved_gifs.supported()),
             ("gifs.search", saved_gifs.supported() and gif_search.supported()),
@@ -613,6 +614,7 @@ class TelegramPlugin(Plugin):
     @method("stickers.send")
     async def sticker_send(self, account, params):
         sign_out.handler_admission(self,account,'stickers.send')
+        scheduled_create.require_immediate(params)
         return await sticker_send.invoke(self, account, self.ready(account), params)
 
     @method("profile.photos")
@@ -879,7 +881,11 @@ class TelegramPlugin(Plugin):
     async def send(self, account, params):
         sign_out.handler_admission(self,account,'messages.send')
         with platform_errors():
-            result = await send(self.ready(account), params)
+            client = self.ready(account)
+            if params.schedule_at is not None:
+                current = self._original_send_scope(account, params, client, scheduled_create.CAPABILITY)
+                return await scheduled_create.create(account, client, params, current)
+            result = await send(client, params)
             # Link the outbox echo even when the stdio response is lost after dispatch.
             if params.client_id is not None:
                 await account.messages_upsert([result.message])
@@ -910,6 +916,7 @@ class TelegramPlugin(Plugin):
     @method("messages.forward")
     async def forward(self, account, params):
         sign_out.handler_admission(self,account,'messages.forward')
+        scheduled_create.require_immediate(params)
         with platform_errors():
             result = await actions.forward(self.ready(account), params)
             polls.observe(account, result.messages)
@@ -1007,32 +1014,41 @@ class TelegramPlugin(Plugin):
     @method("messages.send_file")
     async def send_file(self, account, params):
         sign_out.handler_admission(self,account,'messages.send_file')
+        scheduled_create.require_immediate(params)
         with platform_errors():
             client = self.ready(account)
             if params.kind != "video_note":
                 return await uploads.send_file(account, client, params)
-            if params.account_id != account.id:
-                raise rpc.InvalidParams(field="account_id")
-            ctx = current_request()
-            data = account.data
-
-            def current():
-                if (self.accounts.get(account.id) is not account or account.data is not data or not account.running
-                        or self.ready(account) is not client
-                        or (ctx is not None and (ctx.account is not account or ctx.cancelled or ctx.conn.closed))):
-                    raise rpc.Unavailable("The original video note sender is unavailable.")
-
+            current = self._original_send_scope(account, params, client, "send.video_note")
             return await uploads.send_file(account, client, params, current=current)
+
+    def _original_send_scope(self, account, params, client, capability):
+        if params.account_id != account.id:
+            raise rpc.InvalidParams(field="account_id")
+        if self.capabilities.get(capability) is not True:
+            raise rpc.NotSupported(capability=capability)
+        ctx = current_request()
+        data = account.data
+
+        def current():
+            if (self.accounts.get(account.id) is not account or account.data is not data or not account.running
+                    or self.ready(account) is not client or self.capabilities.get(capability) is not True
+                    or (ctx is not None and (ctx.account is not account or ctx.cancelled or ctx.conn.closed))):
+                raise rpc.Unavailable("The original Telegram sender is unavailable.")
+
+        return current
 
     @method("messages.send_album")
     async def send_album(self, account, params):
         sign_out.handler_admission(self,account,'messages.send_album')
+        scheduled_create.require_immediate(params)
         with platform_errors():
             return await uploads.send_album(account, self.ready(account), params)
 
     @method("polls.create")
     async def create_poll(self, account, params):
         sign_out.handler_admission(self,account,'polls.create')
+        scheduled_create.require_immediate(params)
         with platform_errors():
             return await polls.create(account, self.ready(account), params)
 

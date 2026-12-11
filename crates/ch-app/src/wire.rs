@@ -16,6 +16,16 @@ pub type Object = Map<String, Value>;
 pub(crate) type Result<T> = std::result::Result<T, Failure>;
 
 // For opt-in literals, default is only applied when the member is absent.
+fn text_schedule_date<'de, D: serde::Deserializer<'de>>(deserializer: D)
+    -> std::result::Result<Option<ch_protocol::common::Timestamp>, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    let bad = || serde::de::Error::custom("invalid scheduled text date");
+    let ms = value.parse::<i64>().map_err(|_| bad())?;
+    if ms <= 0 || ms.to_string() != value || ms % 1_000 != 0 {
+        return Err(bad());
+    }
+    ch_protocol::common::Timestamp::from_unix_millis(ms).map(Some).ok_or_else(bad)
+}
 fn only_true<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<bool, D::Error> {
     if bool::deserialize(deserializer)? {
         Ok(true)
@@ -341,6 +351,8 @@ pub(crate) enum Request {
         reply_to: Option<crate::replies::Selection>,
         #[serde(default, deserialize_with = "only_true")]
         silent: bool,
+        #[serde(default, deserialize_with = "text_schedule_date")]
+        schedule_at: Option<ch_protocol::common::Timestamp>,
     },
     SearchMedia {thread:Thread,kind:ch_protocol::methods::MediaSearchKind,
         #[serde(deserialize_with="Option::deserialize")] query:Option<String>,limit:u32,
@@ -798,6 +810,31 @@ pub(crate) fn valid_file_import_transport_frame(raw: &str) -> bool {
     value.as_object().is_some_and(|members| members.len() == 2)
         && value["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 128)
         && valid_file_import_request(&value["request"])
+}
+
+fn scheduled_text_raw_present(raw: &str) -> bool {
+    use ch_protocol::group_create::RawMembers;
+    serde_json::from_str::<RawMembers<'_>>(raw).is_ok_and(|fields| {
+        fields.0.iter().any(|(name, value)| name == "method"
+            && serde_json::from_str::<String>(value.get()).is_ok_and(|method| method == "enqueueText"))
+        && fields.0.iter().any(|(name, value)| name == "params"
+            && serde_json::from_str::<RawMembers<'_>>(value.get())
+                .is_ok_and(|params| params.0.iter().any(|(key, _)| key == "scheduleAt")))
+    })
+}
+
+pub(crate) fn valid_scheduled_text_transport_frame(raw: &str) -> bool {
+    use ch_protocol::group_create::RawMembers;
+    let present = serde_json::from_str::<RawMembers<'_>>(raw).is_ok_and(|fields| {
+        fields.0.iter().any(|(name, value)| name == "request" && scheduled_text_raw_present(value.get()))
+    });
+    if !present { return true; }
+    if raw.len() > 128 * 1024 { return false; }
+    let Ok(value) = raw_value(raw) else { return false; };
+    value.as_object().is_some_and(|members| members.len() == 2)
+        && value["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 128)
+        && matches!(serde_json::from_value::<Request>(value["request"].clone()),
+            Ok(Request::EnqueueText { schedule_at: Some(_), silent: false, .. }))
 }
 
 pub(crate) fn raw_value(raw:&str)->Result<Value> {serde_json::from_str::<Unique>(raw).map(|v|v.0).map_err(|_|Failure::Invalid)}

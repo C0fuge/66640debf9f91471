@@ -58,7 +58,7 @@ impl SentV1 {
         kind:self.kind,
         state:self.state,
         attempts:self.attempts,
-        next_attempt_at:self.next_attempt_at,
+        next_attempt_at:self.next_attempt_at,schedule_at:None,
         last_error:self.last_error,
         echo_message_id:self.echo_message_id,
         result_message_ids:self.result_message_ids,

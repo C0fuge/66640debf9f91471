@@ -1,4 +1,5 @@
 import type { CoreClient, ScheduledMessagesView, ScheduledRow, ThreadKey } from "../../core";
+import { scheduledTime, validSchedulePlan } from "../../core/textSchedule";
 import { outcomeUnknown } from "./actions";
 import { failureCode, failureText, threadId } from "./shared";
 
@@ -6,11 +7,7 @@ const object = (value: unknown): value is Record<string, unknown> => value !== n
 const exact = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const nullableText = (value: unknown) => value === null || typeof value === "string";
 export const scheduledId = (value: unknown): value is string => typeof value === "string" && /^[1-9]\d{0,9}$/.test(value) && BigInt(value) <= 2147483647n;
-export function scheduledTime(value: unknown): value is string {
-  if (typeof value !== "string" || !/^[1-9]\d{0,12}$/.test(value)) return false;
-  const time = BigInt(value);
-  return time % 1000n === 0n && time <= 2147483647000n && time !== 2147483646000n;
-}
+export { scheduledTime };
 export function scheduledText(value: string) {
   if (!value.length || [...value].length > 4096) return false;
   for (let i = 0; i < value.length; ++i) {
@@ -72,7 +69,7 @@ export class ScheduledMessages {
     const text = this.state.text === row.text ? null : this.state.text;
     const scheduleAt = this.state.localTime === localScheduledTime(row.scheduledAt) ? null : parseScheduledTime(this.state.localTime);
     if (text !== null && !scheduledText(text) || scheduleAt === null && this.state.localTime !== localScheduledTime(row.scheduledAt)
-      || scheduleAt !== null && Number(scheduleAt) < Date.now() + 60000 || text === null && scheduleAt === null) return null;
+      || scheduleAt !== null && !validSchedulePlan(scheduleAt) || text === null && scheduleAt === null) return null;
     return { kind: "edit", text, scheduleAt };
   }
   async refresh(current: () => boolean) {

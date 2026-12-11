@@ -1,4 +1,4 @@
-"""One original round-video final on the pinned Telegram writer.
+"""One original round-video or scheduled text final on the pinned writer.
 
 Telethon can requeue RequestState after loss even when its waiter is cancelled.
 Tag this final through that original queue and gate its physical writer handoff.
@@ -16,7 +16,7 @@ from telethon.network.connection.tcpfull import ConnectionTcpFull, FullPacketCod
 from telethon.network.mtprotosender import MTProtoSender
 from telethon.network.mtprotostate import MTProtoState
 from telethon.network.requeststate import RequestState
-from telethon.tl.functions.messages import SendMediaRequest
+from telethon.tl.functions.messages import SendMediaRequest, SendMessageRequest
 
 from . import raw_transport
 
@@ -56,7 +56,7 @@ def _original(owner, cls, name):
 
 
 def _unavailable():
-    return rpc.Unavailable("The original video note sender is unavailable.")
+    return rpc.Unavailable("The original Telegram sender is unavailable.")
 
 
 class _Final:
@@ -73,7 +73,7 @@ class _Final:
 
 
 def _final(state):
-    return getattr(state.request, "_ch_round_video_final", None)
+    return getattr(state.request, "_ch_original_send_final", None)
 
 
 class _Packer:
@@ -118,25 +118,28 @@ class _Packer:
             queue.popleft()
             self.packer._deque = deque((state,))
             try:
-                batch, data = await self.original_get()
-            finally:
-                self.packer._deque = queue
-            if batch != [state] or not data or state.msg_id in wire.pending:
-                raise _unavailable()
-            data = wire.state.encrypt_message_data(data)
-            final.check()
-            wire.pending[state.msg_id] = state
-            final.attempted = True
-            try:
+                try:
+                    batch, data = await self.original_get()
+                finally:
+                    self.packer._deque = queue
+                if batch != [state] or not data or state.msg_id in wire.pending:
+                    raise _unavailable()
+                data = wire.state.encrypt_message_data(data)
+                final.check()
+                wire.pending[state.msg_id] = state
+                final.attempted = True
                 # The original physical writer handoff. No await or reusable
                 # encrypted Connection queue entry after the last owner check.
                 wire.connection._send(data)
             except Exception as error:
-                wire.pending.pop(state.msg_id, None)
-                # The codec may have advanced the TCP sequence before write
-                # failed. Mirror the sender's I/O failure path. Its synchronous
-                # fence stops ordinary dequeue, and auto-reconnect is disabled.
-                wire.sender._start_reconnect(error)
+                if wire.pending.get(state.msg_id) is state:
+                    wire.pending.pop(state.msg_id)
+                # Packing may already have consumed an MTProto sequence, and
+                # encoding may have consumed a TCP sequence. Fence the original
+                # writer before ordinary dequeue even if no bytes were written.
+                if (wire.sender._connection is wire.connection and wire.sender._state is wire.state
+                        and wire.sender._send_loop_handle is wire.tasks[0]):
+                    wire.sender._start_reconnect(error)  # Native close, without auto-reconnect.
                 raise
             final.written = True
         except asyncio.CancelledError:
@@ -215,14 +218,24 @@ class Writer:
         return self
 
     async def send(self, request, check_file):
+        if type(request) is not SendMediaRequest:
+            raise _unavailable()
+        return await self._send(request, check_file, exact_result=False)
+
+    async def send_scheduled_text(self, request, check_date):
+        if type(request) is not SendMessageRequest or request.schedule_date is None:
+            raise _unavailable()
+        return await self._send(request, check_date, exact_result=True)
+
+    async def _send(self, request, check_input, *, exact_result):
         self.check()
-        if type(request) is not SendMediaRequest or getattr(request, "_ch_round_video_final", None) is not None:
+        if getattr(request, "_ch_original_send_final", None) is not None:
             raise _unavailable()
 
         def check():
             if final.check is None or final.state is None or final.state.future.done():
                 raise _unavailable()
-            check_file()
+            check_input()
             return self.check()
 
         final = _Final(check)
@@ -233,12 +246,13 @@ class Writer:
                     or reader.tell_position() != 0 or len(reader.stream) > 1024 * 1024):
                 raise _unavailable()
             result = original_decode(reader)
-            if reader.tell_position() != len(reader.stream):
+            if (reader.tell_position() != len(reader.stream)
+                    or exact_result and bytes(result) != reader.stream):
                 raise _unavailable()
             final.received = result
             return result
 
-        request._ch_round_video_final = final
+        request._ch_original_send_final = final
         request.read_result = decode
         try:
             future = self.sender.send(request)

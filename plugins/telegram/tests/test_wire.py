@@ -278,7 +278,8 @@ def test_send(core):
     assert empty_key["ext"]["telegram"]["client_id"] == ""
     assert core.call("messages.send", {**p, "client_id": "another"})["message"]["id"] != sent["id"]
     assert core.error("messages.send", {**p, "entities": [{"type": "bold", "offset": 1, "length": 1}]})["data"]["field"] == "entities"
-    assert core.error("messages.send", {**p, "schedule_at": "2025-04-03T12:00:00Z"})["data"]["code"] == "NOT_SUPPORTED"
+    stale = core.error("messages.send", {**p, "schedule_at": "2025-04-03T12:00:00Z"})["data"]
+    assert stale["code"] == "INVALID_PARAMS" and stale["field"] == "schedule_at"
     assert core.error("messages.send", {**p, "text": "wait"})["data"] == {"code": "FLOOD_WAIT", "seconds": 23}
     error = core.error("messages.send", {**p, "text": "explode"})
     assert error["data"]["code"] == "NETWORK"

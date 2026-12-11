@@ -24,6 +24,9 @@ pub struct TextAdmissionLifetime {
     pub app_closed: CancellationToken,
     /// Original negotiated capability snapshot captured for a silent text intent.
     pub silent_capabilities: Option<Arc<Capabilities>>,
+    /// Original connected interval when this is scheduled text.
+    #[cfg(target_os = "linux")]
+    pub schedule: Option<TextSchedule>,
 }
 
 /// Definite rejection or a commit whose outcome could not be established.
@@ -41,7 +44,7 @@ impl From<ch_db::Error> for TextAdmissionError {
 }
 
 impl TextAdmissionTarget {
-    fn validate(&self, conn: &rusqlite::Connection, params: &MessagesSendParams) -> Result<()> {
+    pub(super) fn validate(&self, conn: &rusqlite::Connection, params: &MessagesSendParams) -> Result<()> {
         let owner = &self.owner;
         let expected = &self.conversation;
         if !is_valid_id(&params.account_id) || !is_valid_id(&params.chat_id)
@@ -49,7 +52,7 @@ impl TextAdmissionTarget {
             || params.account_id != owner.account_id || expected.account_id != owner.account_id
             || params.chat_id != expected.chat_id || params.text.trim().is_empty()
             || params.comment_to.is_some() || params.silent == Some(false)
-            || params.schedule_at.is_some() || params.no_webpage.is_some() || params.effect_id.is_some()
+            || params.no_webpage.is_some() || params.effect_id.is_some()
         {
             return Err(OutboxError::InvalidRequest("invalid checked text destination or options".into()));
         }
@@ -120,6 +123,14 @@ impl Outbox {
     ) -> std::result::Result<OutboxItem, TextAdmissionError> {
         let plugin_id = &target.owner.plugin_id;
         let silent = params.silent == Some(true);
+        #[cfg(target_os = "linux")]
+        if match (&lifetime.schedule, params.schedule_at) {
+            (None, None) => false,
+            (Some(original), Some(_)) => !original.matches(&params, target),
+            _ => true,
+        } { return Err(OutboxError::AdmissionConflict.into()); }
+        #[cfg(not(target_os = "linux"))]
+        if params.schedule_at.is_some() { return Err(OutboxError::ManagedUnavailable.into()); }
         lifetime.check(self, plugin_id, silent)?;
         params.client_id = None;
         let account = &target.owner.account_id;
@@ -134,8 +145,22 @@ impl Outbox {
             let inserted = self.insert_in(&ingest, &tx, account, &client_id, &request, sender.as_ref())?;
             #[cfg(test)] self.at_text("before-commit");
             lifetime.check(self, plugin_id, silent)?;
+            #[cfg(target_os = "linux")]
+            let scheduled = lifetime.schedule.as_ref().map(|original| -> Result<_> {
+                let frame = ScheduledTextFrame::new(&self.inner, original, target, &params, &inserted.1)?;
+                let mut pending = scheduled_text::lock(&self.inner.scheduled_text);
+                pending.retain(|_, frame| frame.live());
+                if !frame.live() || pending.len() >= scheduled_text::CAPACITY {
+                    return Err(OutboxError::ManagedUnavailable);
+                }
+                Ok((frame, pending))
+            }).transpose()?;
             #[cfg(test)] self.at_text("linearized");
             tx.commit().map_err(|_| TextAdmissionError::CommitUnknown)?;
+            #[cfg(target_os = "linux")]
+            if let Some((frame, mut pending)) = scheduled {
+                pending.insert(client_id, frame);
+            }
             inserted
         };
         #[cfg(test)] self.at_text("committed");

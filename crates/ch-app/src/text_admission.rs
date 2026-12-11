@@ -2,7 +2,7 @@
 use crate::{App, bridge::validate_spans, events, projection, wire::{Failure, Result, Span, Thread}};
 use ch_core::{outbox::{Outbox, TextAdmissionError, TextAdmissionLifetime, TextAdmissionTarget}, runtime::Core};
 use ch_db::Db;
-use ch_protocol::{common::is_valid_id, dto::Entity, methods::MessagesSendParams};
+use ch_protocol::{common::{Timestamp, is_valid_id}, dto::Entity, methods::MessagesSendParams};
 use futures_util::FutureExt;
 use serde_json::Value;
 use std::{panic::AssertUnwindSafe, sync::{Arc, Mutex, MutexGuard}};
@@ -18,6 +18,7 @@ struct Intent {
     spans: Vec<Span>,
     reply: Option<crate::replies::Selection>,
     silent: bool,
+    schedule_at: Option<Timestamp>,
 }
 #[derive(Default)]
 struct State { closed: bool, jobs: Vec<JoinHandle<()>> }
@@ -58,7 +59,10 @@ impl Service {
         tokio::task::spawn_blocking(move|| { let _life=life; f(&lock(&db)) }).await.map_err(|_|Failure::Internal)?
     }
     async fn enqueue(self: &Arc<Self>, intent: Intent) -> Result<Value> {
-        let Intent { thread, text, reply, .. } = &intent;
+        let Intent { thread, text, reply, silent, schedule_at, .. } = &intent;
+        if schedule_at.is_some_and(|at| *silent || !ch_core::outbox::valid_text_schedule(at, ch_db::now_millis())) {
+            return Err(Failure::Invalid);
+        }
         if !is_valid_id(&thread.account_id) || !is_valid_id(&thread.chat_id)
             || thread.topic_id.as_deref().is_some_and(|id|!is_valid_id(id)) || text.trim().is_empty()
         { return Err(Failure::Invalid); }
@@ -83,7 +87,9 @@ impl Service {
     }
     async fn work(self:&Arc<Self>, intent: Intent,
         original:Option<ch_core::runtime::AccountStorageObservation>,life:Arc<Lifetime>)->Result<Value> {
-        let Intent { thread, text, spans, reply, silent } = intent;
+        let Intent { thread, text, spans, reply, silent, schedule_at } = intent;
+        #[cfg(not(target_os = "linux"))]
+        if schedule_at.is_some() { return Err(Failure::Unsupported); }
         if self.stop.is_cancelled() { return Err(Failure::Unavailable); }
         let binding=match original {
             Some(owner)=>self.core.accounts().storage_binding_for_observation(&owner).await?,
@@ -125,9 +131,16 @@ impl Service {
             let entities=spans.into_iter().map(Entity::from).collect::<Vec<_>>();
             validate_spans(&text,&entities)?; Some(entities)
         };
+        #[cfg(target_os = "linux")]
+        let schedule = match schedule_at {
+            Some(date) => Some(self.outbox.capture_text_schedule(guard.observation(), date)
+                .await.map_err(|error| Failure::from(&error))?),
+            None => None,
+        };
         let params=MessagesSendParams { account_id:thread.account_id, chat_id:thread.chat_id, topic_id:thread.topic_id,
-            text, entities, silent: silent.then_some(true), reply_to:reply.map(|selection|ch_protocol::methods::ReplyTarget {message_id:selection.message_id,..Default::default()}), ..Default::default() };
-        let lifetime=TextAdmissionLifetime { owner_revoked, app_closed:self.stop.clone(), silent_capabilities };
+            text, entities, schedule_at, silent: silent.then_some(true), reply_to:reply.map(|selection|ch_protocol::methods::ReplyTarget {message_id:selection.message_id,..Default::default()}), ..Default::default() };
+        let lifetime=TextAdmissionLifetime { owner_revoked, app_closed:self.stop.clone(), silent_capabilities,
+            #[cfg(target_os = "linux")] schedule };
         let service=self.clone();
         let sink=self.core.ingest().clone();
         let writer=tokio::spawn(async move {sink.with_metadata(move|| std::panic::catch_unwind(AssertUnwindSafe(move|| {
@@ -147,8 +160,8 @@ impl Service {
 }
 
 impl App {
-    pub(crate) async fn enqueue_text(&self, thread:Thread, text:String, entities:Vec<Span>,reply:Option<crate::replies::Selection>, silent:bool)->Result<Value> {
-        self.text_admissions.enqueue(Intent { thread, text, spans:entities, reply, silent }).await
+    pub(crate) async fn enqueue_text(&self, thread:Thread, text:String, entities:Vec<Span>,reply:Option<crate::replies::Selection>, silent:bool, schedule_at:Option<Timestamp>)->Result<Value> {
+        self.text_admissions.enqueue(Intent { thread, text, spans:entities, reply, silent, schedule_at }).await
     }
 }
 
