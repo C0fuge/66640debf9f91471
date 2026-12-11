@@ -624,7 +624,8 @@ mod tests {
         let after = trun + word(CAPTURE, trun) as usize;
         assert_eq!(after - entries, sample_count as usize * 12);
         let mut bytes = CAPTURE[..entries].to_vec();
-        for (index, entry) in CAPTURE[entries..after].chunks_exact(12).enumerate() {
+        let (samples, _) = CAPTURE[entries..after].as_chunks::<12>();
+        for (index, entry) in samples.iter().enumerate() {
             bytes.extend(entry);
             bytes.extend(if index == 0 { delta } else { 0 }.to_be_bytes());
         }

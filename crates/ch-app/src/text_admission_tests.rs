@@ -40,12 +40,34 @@ async fn seed(app:&App,thread:&Thread) {
 async fn send(app:&App,thread:&Thread)->Value { app.request(json!({"method":"enqueueText","params":{"thread":thread,"text":" original 😀 "}})).await }
 async fn reply_request(app:&App,thread:&Thread)->Value {
     let scope=thread.clone();
-    let row=app.read(move|db| {
-        let conversation=ch_db::get_conversation(db.conn(),&scope.account_id,&scope.chat_id)?.unwrap();
-        Ok(ch_db::insert_message(db.conn(),&ch_db::MessageRow {conversation_id:conversation.id,
-            message_id:"parent".into(),topic_id:scope.topic_id,direction:"in".into(),sent_at:1,
-            created_at:1,updated_at:1,text:Some("Parent message".into()),..Default::default()})?)
-    }).await.unwrap();
+    // Share the fixture writer with account.start's asynchronous status ingestion.
+    let row = app
+        .core
+        .ingest()
+        .with_ingest(move |ingest| -> ch_db::Result<i64> {
+            let tx = ingest.db().transaction()?;
+            let conversation = ch_db::get_conversation(&tx, &scope.account_id, &scope.chat_id)?
+                .expect("seeded reply conversation");
+            let row = ch_db::insert_message(
+                &tx,
+                &ch_db::MessageRow {
+                    conversation_id: conversation.id,
+                    message_id: "parent".into(),
+                    topic_id: scope.topic_id,
+                    direction: "in".into(),
+                    sent_at: 1,
+                    created_at: 1,
+                    updated_at: 1,
+                    text: Some("Parent message".into()),
+                    ..Default::default()
+                },
+            )?;
+            tx.commit()?;
+            Ok(row)
+        })
+        .await
+        .expect("run reply parent seed on the fixture ingest writer")
+        .expect("commit fixture reply parent");
     let history=app.request(json!({"method":"history","params":{"thread":thread,"window":{"kind":"latest"},"limit":32}})).await;
     assert_eq!(history["ok"],true,"{history}");
     assert!(history["value"]["ownerContext"].is_object(),"{history}");

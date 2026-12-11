@@ -315,6 +315,7 @@ impl App {
         // The authoritative UI read still fails; native titles retain safe EN defaults.
         let _=preferences.get().await;
         let pump = tokio::spawn(events::pump(
+            core.host().clone(),
             core.subscribe(),
             outbox.subscribe(),
             steps.clone(),

@@ -1,5 +1,5 @@
 use ch_core::{
-    host::{AccountPhase, StateChange},
+    host::{AccountInfo, AccountPhase, HostHandle, PluginState, StateChange},
     ingest::{Applied, Change},
     outbox::OutboxChange,
     runtime::{AccountChange, CoreChange},
@@ -7,9 +7,10 @@ use ch_core::{
 use ch_protocol::{
     common::is_valid_id,
     dto::{AuthStep, PresenceAction},
+    events::AccountState,
 };
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio_util::sync::CancellationToken;
@@ -76,9 +77,73 @@ fn reset_activity(tx: &broadcast::Sender<Invalidation>, active: &mut BTreeMap<St
     }
 }
 
-fn reset_account_activity(tx: &broadcast::Sender<Invalidation>, active: &mut BTreeMap<String, ActivityWindow>, account_id: &str, now: i64) {
-    reset_activity(tx, active, account_id, now);
-    let _ = tx.send(Invalidation::AccountVoiceCaptureReset { account_id: account_id.into() });
+#[derive(Default)]
+struct RecordingAccounts {
+    plugins: BTreeSet<String>,
+    connected: BTreeMap<String, String>,
+}
+
+impl RecordingAccounts {
+    fn snapshot(host: &HostHandle) -> Self {
+        let mut recording = Self::default();
+        for plugin in host.plugins() {
+            if !Self::supported(&plugin.state) {
+                continue;
+            }
+            recording.plugins.insert(plugin.info.id);
+            for account in plugin.accounts.into_iter().filter(Self::live) {
+                recording.connected.insert(account.account_id, account.plugin_id);
+            }
+        }
+        recording
+    }
+
+    fn supported(state: &PluginState) -> bool {
+        state.capabilities().is_some_and(|caps| {
+            ["send.voice", "send.video_note"].into_iter().any(|name| {
+                matches!(caps.get(name), Some(ch_protocol::Flag::Bool(true)))
+            })
+        })
+    }
+
+    fn live(account: &AccountInfo) -> bool {
+        account.phase == AccountPhase::Running && account.state == AccountState::Connected && !account.reconnecting
+    }
+
+    fn observe(&mut self, tx: &broadcast::Sender<Invalidation>, account: &AccountInfo) {
+        if Self::live(account) && self.plugins.contains(&account.plugin_id) {
+            self.connected.insert(account.account_id.clone(), account.plugin_id.clone());
+        } else {
+            self.remove(tx, &account.account_id);
+        }
+    }
+
+    fn remove(&mut self, tx: &broadcast::Sender<Invalidation>, account_id: &str) {
+        if self.connected.remove(account_id).is_some() {
+            Self::notify(tx, account_id);
+        }
+    }
+
+    fn notify(tx: &broadcast::Sender<Invalidation>, account_id: &str) {
+        let _ = tx.send(Invalidation::AccountVoiceCaptureReset { account_id: account_id.into() });
+    }
+
+    fn plugin(&mut self, tx: &broadcast::Sender<Invalidation>, plugin_id: String, state: &PluginState) {
+        if Self::supported(state) {
+            self.plugins.insert(plugin_id);
+            return;
+        }
+        self.plugins.remove(&plugin_id);
+        self.connected.retain(|account_id, plugin| {
+            if plugin.as_str() != plugin_id {
+                return true;
+            }
+            if state.is_running() {
+                Self::notify(tx, account_id);
+            }
+            false
+        });
+    }
 }
 
 fn notify_applied(tx:&broadcast::Sender<Invalidation>,a:&Applied,notify_empty:bool,reject_expiry_through:i64) -> i64 {
@@ -154,6 +219,7 @@ fn applied(steps: &Steps, plugin: &str, a: &Applied) {
 
 #[allow(clippy::too_many_arguments)] // The two event streams fan out to independent scoped app services.
 pub(crate) async fn pump(
+    host: HostHandle,
     mut core: broadcast::Receiver<CoreChange>,
     mut outbox: broadcast::Receiver<OutboxChange>,
     steps: Steps,
@@ -167,6 +233,7 @@ pub(crate) async fn pump(
     let mut media_tick=tokio::time::interval(std::time::Duration::from_millis(250));
     media_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut activity = BTreeMap::<String, ActivityWindow>::new();
+    let mut recording = RecordingAccounts::snapshot(&host);
     let mut reset_expiry_through = 0;
     loop {
         tokio::select! {
@@ -182,6 +249,7 @@ pub(crate) async fn pump(
                 Ok(CoreChange::StorageUnavailable)=>{
                     ingress.close();media.close();reactions.close();
                     activity.clear();
+                    recording = RecordingAccounts::default();
                     reset_expiry_through = ch_db::now_millis() + ACTIVITY_TTL_MS;
                     let _=tx.send(Invalidation::StorageUnavailable);
                 }
@@ -210,12 +278,14 @@ pub(crate) async fn pump(
                     if matches!(a.phase,AccountPhase::Stopped|AccountPhase::Stopping) {
                         steps.lock().unwrap_or_else(|e|e.into_inner()).remove(&a.account_id);
                     }
-                    if a.phase != AccountPhase::Running || a.state.as_str() != "connected" || a.reconnecting {
-                        reset_account_activity(&tx, &mut activity, &a.account_id, ch_db::now_millis());
+                    if !RecordingAccounts::live(&a) {
+                        reset_activity(&tx, &mut activity, &a.account_id, ch_db::now_millis());
                     }
+                    recording.observe(&tx, &a);
                     notify(&tx,&a.account_id);
                 }
                 Ok(CoreChange::Host(StateChange::Plugin{plugin_id,state}))=>{
+                    recording.plugin(&tx, plugin_id.clone(), &state);
                     if !state.is_running() {
                         activity.clear();
                         reset_expiry_through = ch_db::now_millis() + ACTIVITY_TTL_MS;
@@ -229,18 +299,23 @@ pub(crate) async fn pump(
                     let id=match change {
                         AccountChange::Added{account_id,..}=>account_id,
                         AccountChange::SettingsChanged{account_id}=>{
-                            reset_account_activity(&tx, &mut activity, &account_id, ch_db::now_millis());
+                            reset_activity(&tx, &mut activity, &account_id, ch_db::now_millis());
+                            if recording.connected.contains_key(&account_id) {
+                                RecordingAccounts::notify(&tx, &account_id);
+                            }
                             account_id
                         },
                         AccountChange::Enabled{account_id,enabled}=>{
                             if !enabled {
-                                reset_account_activity(&tx, &mut activity, &account_id, ch_db::now_millis());
+                                reset_activity(&tx, &mut activity, &account_id, ch_db::now_millis());
+                                recording.remove(&tx, &account_id);
                                 media.cancel_account(&account_id);reactions.invalidate_account(&account_id);
                             }
                             account_id
                         },
                         AccountChange::Removed{account_id,..}=>{
-                            reset_account_activity(&tx, &mut activity, &account_id, ch_db::now_millis());
+                            reset_activity(&tx, &mut activity, &account_id, ch_db::now_millis());
+                            recording.remove(&tx, &account_id);
                             pinned.sticker_account_removed(&account_id);
                             media.cancel_account(&account_id);
                             reactions.invalidate_account(&account_id);
@@ -256,6 +331,7 @@ pub(crate) async fn pump(
                     ingress.reset_progress();
                     reactions.invalidate_all();
                     activity.clear();
+                    recording = RecordingAccounts::snapshot(&host);
                     reset_expiry_through = ch_db::now_millis() + ACTIVITY_TTL_MS;
                     steps.lock().unwrap_or_else(|e|e.into_inner()).clear();
                     let _=tx.send(Invalidation::Reset);
@@ -284,10 +360,31 @@ mod activity_tests {
     use ch_protocol::Timestamp;
 
     #[test]
-    fn account_lifecycle_stops_voice_capture_without_existing_chat_activity() {
+    fn account_lifecycle_stops_only_a_previously_available_recording() {
         let (send, mut receive) = broadcast::channel(8);
-        let mut active = BTreeMap::new();
-        reset_account_activity(&send, &mut active, "owner", 1_000);
+        let mut recording = RecordingAccounts::default();
+        recording.plugins.insert("recorder".into());
+        let mut account = AccountInfo {
+            plugin_id: "recorder".into(), account_id: "owner".into(), wanted: true,
+            phase: AccountPhase::Starting, state: AccountState::Connected,
+            detail: None, reconnecting: false, me: None,
+        };
+        recording.observe(&send, &account);
+        let mut unrelated = account.clone();
+        unrelated.account_id = "other".into();
+        unrelated.plugin_id = "plain".into();
+        unrelated.phase = AccountPhase::Running;
+        recording.observe(&send, &unrelated);
+        unrelated.reconnecting = true;
+        recording.observe(&send, &unrelated);
+        assert!(receive.try_recv().is_err());
+
+        account.phase = AccountPhase::Running;
+        recording.observe(&send, &account);
+        assert!(receive.try_recv().is_err());
+        account.reconnecting = true;
+        recording.observe(&send, &account);
+        recording.observe(&send, &account);
         assert_eq!(
             serde_json::to_value(receive.try_recv().unwrap()).unwrap(),
             serde_json::json!({"kind":"accountVoiceCaptureReset","accountId":"owner"})

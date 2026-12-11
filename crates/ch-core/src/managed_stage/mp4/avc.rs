@@ -246,8 +246,10 @@ mod tests {
         bits.push(1);
         bits.resize(bits.len().next_multiple_of(8), 0);
         let mut record = vec![0x67, 66, 0, 30];
+        let (octets, _) = bits.as_chunks::<8>();
         record.extend(
-            bits.chunks_exact(8)
+            octets
+                .iter()
                 .map(|byte| byte.iter().fold(0, |sum, bit| sum * 2 + bit)),
         );
         record
