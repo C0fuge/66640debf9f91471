@@ -237,10 +237,7 @@ async fn stale_source_and_wrong_native_ack_never_gain_a_second_attempt() {
         let rejected = app.request(request.clone()).await;
         assert_eq!(rejected["ok"], false, "{mode}: {rejected}");
         if mode != "good" {
-            assert_eq!(
-                rejected["error"]["code"], "outcome_unknown",
-                "{mode}: {rejected}"
-            );
+            assert_comment_outcome_unknown(&rejected, mode);
         }
         assert_eq!(app.request(request).await["error"]["code"], "conflict");
         assert_eq!(
@@ -281,16 +278,20 @@ async fn original_comment_ack_requires_exact_formatting_and_only_plain_detected_
                 ])
             );
         } else {
-            assert_eq!(
-                result["error"]["code"], "outcome_unknown",
-                "{mode}: {result}"
-            );
+            assert_comment_outcome_unknown(&result, mode);
         }
         assert_eq!(app.request(request).await["error"]["code"], "conflict");
         assert_eq!(count_calls(&root, "messages.send"), 1);
         no_echo_or_discussion(&app).await;
         app.shutdown().await;
     }
+}
+
+fn assert_comment_outcome_unknown(reply: &Value, mode: &str) {
+    assert_eq!(reply["ok"], false, "{mode}: {reply}");
+    assert_eq!(reply["error"]["code"], "unavailable", "{mode}: {reply}");
+    assert_eq!(reply["error"]["outcomeUnknown"], true, "{mode}: {reply}");
+    assert_eq!(reply["error"]["retrySafe"], false, "{mode}: {reply}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
