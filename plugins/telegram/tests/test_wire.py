@@ -401,7 +401,7 @@ def test_file_and_album_upload_wire(core, tmp_path):
                            "items": [{"path": str(path)}, {"path": str(path)}],
                            "schedule_at": "2027-01-01T00:00:00Z"})
     assert scheduled["data"]["code"] == "NOT_SUPPORTED"
-    assert core.error("messages.send_file", {**p, "kind": "video_note"})["data"]["code"] == "NOT_SUPPORTED"
+    assert core.error("messages.send_file", {**p, "kind": "video_note"})["data"]["field"] == "as_file"
     assert core.error("messages.send_file", {"account_id": "a", "chat_id": "17", "path": str(path),
                     "kind": "video"})["data"]["field"] == "path"
     assert core.error("messages.send_file", {**p, "duration": 3})["data"]["field"] == "duration"
@@ -1260,3 +1260,15 @@ def test_contact_lookup_edit_capabilities_gate_before_account_or_native_input_lo
         assert not caps.get(cap)
         assert core.error(method,{"account_id":"missing",**params})["data"]=={"code":"NOT_SUPPORTED","capability":cap}
     assert core.shutdown()==0
+
+
+def test_round_video_requires_an_original_sender_on_the_registered_wire(core, tmp_path):
+    assert core.initialize()["capabilities"]["send.video_note"] is True
+    start(core)
+    fixture = Path(__file__).resolve().parents[3] / "sdk/python/tests/fixtures/webkitgtk-round-video.mp4"
+    source = tmp_path / "round.mp4"
+    source.write_bytes(fixture.read_bytes())
+    intent = {"account_id": "a", "chat_id": "17", "path": str(source), "kind": "video_note",
+              "mime": "video/mp4", "duration": 1}
+    assert core.error("messages.send_file", intent)["data"] == {"code": "UNAVAILABLE"}
+    assert core.shutdown() == 0

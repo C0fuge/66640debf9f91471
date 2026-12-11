@@ -243,7 +243,7 @@ impl Outbox {
                 scope.check().map_err(|_| OutboxError::ManagedUnavailable)?;
                 domain.check_in(tx, &observation, &request)?;
                 target.check(tx, &observation, &request)?;
-                if !identity.manifest().check_voice_reply(tx)? {
+                if !identity.manifest().check_recording_reply(tx)? {
                     return Err(OutboxError::AdmissionConflict);
                 }
                 Ok(())

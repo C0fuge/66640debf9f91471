@@ -2,7 +2,7 @@ import { BellOff } from "lucide-react";
 import { useLocale } from "../i18n";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AccountSummary,ChatSummary, ComposerProps, CoreChange, CoreClient, OutboxItem,PluginSummary } from "../core";
-import { maxVoiceBytes } from "../core/fileImport";
+import { maxVideoNoteBytes, maxVoiceBytes } from "../core/fileImport";
 import { changeOutbox, checkAcceptance, draftFor, editDraftEntities, sendDraft } from "./composer/drafts";
 import { draftBoundary } from "../core/composerDraft";
 import { RichText } from "./thread/RichText";
@@ -14,7 +14,7 @@ import { useAccountReads } from "./thread/useAccountReads";
 import { fileSendMaxBytes, uploadNotice } from "./composer/fileIngress";
 import { maxFilesPerImport, type FileImportInput } from "./composer/fileImport";
 import { FileComposer } from "./composer/FileComposer";
-import { VoiceComposer } from "./composer/VoiceComposer";
+import { RecordingComposer } from "./composer/RecordingComposer";
 import { SavedGifsPanel, savedGifsAvailable } from "./accounts/SavedGifsPanel";
 import { StickerComposer } from "./composer/StickerComposer";
 import { PollComposer } from "./composer/PollComposer";
@@ -42,9 +42,9 @@ function offeredFiles(data: DataTransfer): ArrayLike<File> {
   return files;
 }
 
-function SelectedComposer({ client, chat, account, plugin, silentText, importFile, voiceUpload }: {
+function SelectedComposer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload }: {
   client: CoreClient; chat: ChatSummary; account?: AccountSummary | null; plugin?: PluginSummary | null;
-  silentText?: boolean; importFile?: boolean; voiceUpload?: boolean;
+  silentText?: boolean; importFile?: boolean; voiceUpload?: boolean; videoNoteUpload?: boolean;
 }) {
   const { t, renderNotice, locale, formatNumber } = useLocale();
   const { thread } = chat;
@@ -57,15 +57,15 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
   const [fileActive, setFileActive] = useState(false);
   const [stickerActive, setStickerActive] = useState(false);
   const [pollActive, setPollActive] = useState(false);
-  const [voiceBusy, setVoiceBusy] = useState(false);
-  const [voiceSession, setVoiceSession] = useState<string | null>(null);
+  const [recordingBusy, setRecordingBusy] = useState(false);
+  const [recordingSession, setRecordingSession] = useState<string | null>(null);
   const outboxGeneration = useRef(0);
   const [observedOutbox, setObservedOutbox] = useState(-1);
   const [confirmItem, setConfirmItem] = useState<string | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const composer = useRef<HTMLElement>(null);
   const fileImportInput = useRef<FileImportInput | null>(null);
-  const cancelVoice = useRef<(() => void) | null>(null);
+  const cancelRecording = useRef<(() => void) | null>(null);
   const connectedFiles = account?.accountId === thread.accountId && account.enabled
     && account.phase === "running" && account.state === "connected" && !account.reconnecting
     && plugin?.pluginId === account.pluginId && plugin.phase === "running";
@@ -107,7 +107,7 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
     }
     if (change.kind === "reset" || change.kind === "storageUnavailable" || change.kind === "inventory"
       || change.kind === "appLockChanged" || change.kind === "accountVoiceCaptureReset" && sameAccount
-      || (change.kind === "historyClear" || change.kind === "topics" && thread.topicId !== null) && sameChat) cancelVoice.current?.();
+      || (change.kind === "historyClear" || change.kind === "topics" && thread.topicId !== null) && sameChat) cancelRecording.current?.();
   }
   const outbox = useAccountReads(client, thread.accountId, async active => {
     const generation = outboxGeneration.current;
@@ -144,22 +144,24 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
   const restricted = chat.canPost === false;
   const hasGifSend = account && plugin && plugin.capabilities?.["gifs.send"] === true
     && typeof client.listThreadGifs === "function" && typeof client.sendGif === "function";
-  const canSendGif = !!(hasGifSend && !restricted && !voiceBusy && savedGifsAvailable(account, plugin));
+  const canSendGif = !!(hasGifSend && !restricted && !recordingBusy && savedGifsAvailable(account, plugin));
   const outboxLocked = outbox.busy || !!outbox.error || draft.outboxPhase !== null;
-  const canSend = !restricted && !voiceBusy && draft.outboxPhase !== "reconcile" && outbox.subscribed && !draft.pending && !!draft.text.trim()
+  const canSend = !restricted && !recordingBusy && draft.outboxPhase !== "reconcile" && outbox.subscribed && !draft.pending && !!draft.text.trim()
     && (draft.replyMessageId === null || draft.reply !== null);
   const entityCapability = plugin?.capabilities?.["send.entities"];
   const supportedStyles = entityCapability === true ? formatting :
     formatting.filter(([style]) => entityCapability && typeof entityCapability === "object"
       && Array.isArray(entityCapability.types) && entityCapability.types.includes(style));
-  const canEdit = !restricted && !voiceBusy && !draft.pending && draft.uncertain === null && draft.storage !== "loading";
-  const voiceLimit = fileSendMaxBytes(plugin?.capabilities?.["send.file"]);
-  const voiceEnabled = voiceUpload === true && !restricted && connectedFiles && voiceLimit !== null
-    && plugin.negotiatedApi?.major === 1 && plugin.capabilities?.["send.voice"] === true;
-  const watchAttachmentActivity = supportsSilent || voiceEnabled;
-  const canRecordVoice = canEdit && !outboxLocked && outbox.subscribed && observedOutbox >= 0
-    && !fileActive && !stickerActive && !pollActive && !gifsOpen;
-  const otherMediaChat = voiceBusy ? { ...chat, canPost: false } : chat;
+  const canEdit = !restricted && !recordingBusy && !draft.pending && draft.uncertain === null && draft.storage !== "loading";
+  const recordingLimit = fileSendMaxBytes(plugin?.capabilities?.["send.file"]);
+  const canLoadRecording = !restricted && connectedFiles && recordingLimit !== null && plugin.negotiatedApi?.major === 1;
+  const voiceEnabled = voiceUpload === true && canLoadRecording && plugin.capabilities?.["send.voice"] === true;
+  const videoNoteEnabled = videoNoteUpload === true && canLoadRecording && plugin.capabilities?.["send.video_note"] === true;
+  const recordingEnabled = voiceEnabled || videoNoteEnabled;
+  const watchAttachmentActivity = supportsSilent || recordingEnabled;
+  const canRecord = canEdit && !outboxLocked && outbox.subscribed && observedOutbox >= 0
+    && (draft.replyMessageId === null || draft.reply !== null) && !fileActive && !stickerActive && !pollActive && !gifsOpen;
+  const otherMediaChat = recordingBusy ? { ...chat, canPost: false } : chat;
   const suggestions = useComposerSuggestions({
     client, thread, draft, latestDraft: entry.snapshot, textarea, editable: canEdit,
     allowMentions: outbox.subscribed && supportsMentionSuggestions(client, chat, account, plugin),
@@ -288,7 +290,7 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
     {restricted && <div className="composer-status">{t("This conversation is read-only.")}</div>}
     <FileComposer client={client} chat={chat} importEnabled={importEnabled} importInput={fileImportInput}
       nativeDropEnabled={connectedFiles && canEdit} composer={composer} onActivity={watchAttachmentActivity ? setFileActive : undefined}
-      blocked={voiceBusy} onVoiceSession={voiceEnabled ? setVoiceSession : undefined} />
+      blocked={recordingBusy} onRecordingSession={recordingEnabled ? setRecordingSession : undefined} />
     {draft.reply && <div className="composer-reply" aria-label={t("Selected reply")}>
       <div><strong>{t("Reply to message")}</strong><div dir="auto"><MessagePreview>
         {draft.reply.previewLabel ? renderNotice(draft.reply.previewLabel) : draft.reply.preview}
@@ -312,9 +314,10 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
     </div>
     {suggestions.popup}
     <div className="composer-inputs">
-    <VoiceComposer client={client} thread={thread} entry={entry} enabled={voiceEnabled}
-      canStart={canRecordVoice} sessionId={voiceSession} limit={Math.min(voiceLimit ?? 0, maxVoiceBytes)}
-      cancelRef={cancelVoice} onActivity={setVoiceBusy} onAccepted={() => { setOpen(true); outbox.reload(); }} />
+    <RecordingComposer client={client} thread={thread} entry={entry} canStart={canRecord} sessionId={recordingSession}
+      limits={{ voice: voiceEnabled ? Math.min(recordingLimit, maxVoiceBytes) : null,
+        video_note: videoNoteEnabled ? Math.min(recordingLimit, maxVideoNoteBytes) : null }}
+      cancelRef={cancelRecording} onActivity={setRecordingBusy} onAccepted={() => { setOpen(true); outbox.reload(); }} />
     <form className="composer-form" onSubmit={event => { event.preventDefault(); send(); }}>
       <textarea ref={textarea} rows={1} aria-label={t("Message")} placeholder={restricted ? t("Read-only conversation") : t("Write a message…")}
         disabled={restricted} readOnly={!canEdit}
@@ -354,9 +357,9 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
   </section>;
 }
 
-export function Composer({ client, chat, account, plugin, silentText, importFile, voiceUpload }: ComposerProps) {
+export function Composer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload }: ComposerProps) {
 
   if (!chat) return null;
   return <SelectedComposer key={threadId(chat.thread)} client={client} chat={chat} account={account} plugin={plugin}
-    silentText={silentText} importFile={importFile} voiceUpload={voiceUpload} />;
+    silentText={silentText} importFile={importFile} voiceUpload={voiceUpload} videoNoteUpload={videoNoteUpload} />;
 }

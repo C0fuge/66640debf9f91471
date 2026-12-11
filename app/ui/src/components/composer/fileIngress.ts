@@ -1,6 +1,7 @@
 import { translate, type Locale } from "../../i18n";
 import type { CoreClient, FileStage, FileStagePage, Inventory, OutboxItem, ThreadKey } from "../../core";
 import { isObject } from "../../core/adapters/client";
+import { recordingStageKind } from "../../core/fileImport";
 import { failureCode, threadId } from "../thread/shared";
 
 const states = new Set(["choosing", "copying", "ready", "verifying", "enqueuing", "enqueued", "admissionUnknown", "cancelling", "cancelled", "failed", "albumSending", "albumSent", "albumUnknown"]);
@@ -25,7 +26,8 @@ const actionKey = (s: Pick<FileStage, "sessionId" | "thread" | "stageId">) => JS
 export const fileInProgress = (s: FileStage) => ["choosing", "copying", "verifying", "enqueuing", "cancelling", "albumSending"].includes(s.state);
 
 export function isFileStage(v: unknown): v is FileStage {
-  if (!isObject(v) || Object.hasOwn(v, "voice") && v.voice !== true || !isObject(v.thread) || !hex(v.stageId) || !hex(v.sessionId)
+  if (!isObject(v) || Object.hasOwn(v, "voice") && v.voice !== true || Object.hasOwn(v, "videoNote") && v.videoNote !== true
+    || v.voice === true && v.videoNote === true || !isObject(v.thread) || !hex(v.stageId) || !hex(v.sessionId)
     || !(v.requestKey === null || key(v.requestKey)) || !opaque(v.thread.accountId) || !opaque(v.thread.chatId)
     || !(v.thread.topicId === null || opaque(v.thread.topicId)) || !(typeof v.state === "string" && states.has(v.state))) return false;
   if (!(v.name === null || typeof v.name === "string" && v.name.length > 0 && new TextEncoder().encode(v.name).length <= 255
@@ -130,7 +132,7 @@ export function fileAccess(inventory: Inventory | null, thread: ThreadKey) {
     canChoose: inventory?.composerAccess?.chooseFile === true, canImport: inventory?.composerAccess?.importFile === true, maxBytes, asFile: enabled("send.as_file"), spoiler: enabled("send.spoiler") };
 }
 export function isAlbumStage(stage: FileStage, plugin: "max" | "telegram" | null, mp4Video = true) {
-  if (plugin === null || stage.voice === true) return false;
+  if (plugin === null || recordingStageKind(stage)) return false;
   return (mp4Video && stage.format === "mp4") || (stage.format === "jpeg" || stage.format === "png")
     && stage.bytes !== null && (plugin === "telegram" || BigInt(stage.bytes) <= 16n * 1024n * 1024n);
 }

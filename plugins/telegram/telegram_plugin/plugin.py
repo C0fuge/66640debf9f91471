@@ -5,7 +5,7 @@ from contact_hub_sdk import METHODS, Plugin, errors as rpc, method, current_requ
 from contact_hub_sdk import types as dto
 from telethon.sessions import SQLiteSession
 
-from . import live_updates
+from . import live_updates, round_video_transport
 from . import sign_out, sign_out_boundary, sign_out_session, chat_leave, chat_leave_boundary, pinned_order, pinned_order_boundary, folder_rules, folder_rules_boundary
 from . import account_controls, actions, activity, bot_replies, chat_flags, clear_history, clear_history_boundary, group_member_invite, group_member_ban, group_member_admin, join_requests, group_photo, group_photo_upload, group_photo_upload_wire, group_create, group_create_wire, group_join, group_join_boundary, contact_edit, downloads, folders, history, media_search, members, mentions, message_extras, pins, polls, profiles, profile_photos, profile_photo_boundary, own_profile_update, own_profile_update_boundary, reactions, saved_gifs, scheduled, sessions, sticker_clips, sticker_favorites, sticker_manage, sticker_packs, sticker_send, sticker_thumbs, stickers, sticker_writes, sync, topic_manage, topics, unread_reactions, uploads, user_lists
 from . import emoji_media, ghost, gif_search, gif_send, paid_reactions, reaction_effects
@@ -33,7 +33,7 @@ class TelegramPlugin(Plugin):
         "media.download": True, "avatars": True, "media.search": {"kinds": list(media_search.FILTERS)}, "topics": True,
         "topics.manage": True, "topics.pin": True,
         "send.file": {"max_bytes": 2 * 1024**3, "source_release": "on_success", "mp4_video": True}, "send.as_file": True, "send.spoiler": True,
-        "send.voice": True, "send.ttl": True, "send.album": {"max": 10, "layout": "grouped_messages"},
+        "send.voice": True, "send.video_note": True, "send.ttl": True, "send.album": {"max": 10, "layout": "grouped_messages"},
         "polls.create": {"quiz": True, "multiple": True, "anonymous": True, "max_options": polls.MAX_OPTIONS},
         "polls.vote": True, "polls.close": True,
         "reactions.set": {"max": reactions.MAX_SELECTION}, "reactions.custom": True, "reactions.who": True,
@@ -64,6 +64,8 @@ class TelegramPlugin(Plugin):
     async def on_initialize(self, params):
         if ghost.supported(self):
             self.capabilities["ghost_mode"] = dict(ghost.CAPABILITY)
+        if not round_video_transport.supported():
+            self.capabilities.pop("send.video_note", None)
         for key, available in (
             ("gifs", saved_gifs.supported()),
             ("gifs.search", saved_gifs.supported() and gif_search.supported()),
@@ -1006,7 +1008,21 @@ class TelegramPlugin(Plugin):
     async def send_file(self, account, params):
         sign_out.handler_admission(self,account,'messages.send_file')
         with platform_errors():
-            return await uploads.send_file(account, self.ready(account), params)
+            client = self.ready(account)
+            if params.kind != "video_note":
+                return await uploads.send_file(account, client, params)
+            if params.account_id != account.id:
+                raise rpc.InvalidParams(field="account_id")
+            ctx = current_request()
+            data = account.data
+
+            def current():
+                if (self.accounts.get(account.id) is not account or account.data is not data or not account.running
+                        or self.ready(account) is not client
+                        or (ctx is not None and (ctx.account is not account or ctx.cancelled or ctx.conn.closed))):
+                    raise rpc.Unavailable("The original video note sender is unavailable.")
+
+            return await uploads.send_file(account, client, params, current=current)
 
     @method("messages.send_album")
     async def send_album(self, account, params):

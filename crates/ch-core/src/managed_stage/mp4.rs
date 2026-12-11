@@ -1,5 +1,9 @@
 //! Bounded Telegram video admission, mirroring the native upload's mp4.py.
 //! Read only metadata from the verified stage, skipping all media payloads.
+mod avc;
+mod round;
+pub(super) use round::video_note_duration;
+
 use std::{fs::File, os::unix::fs::FileExt};
 
 #[derive(Clone, Copy)]

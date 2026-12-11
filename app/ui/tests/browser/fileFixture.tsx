@@ -13,13 +13,14 @@ import { defaultPreferencesView } from "../../src/preferences/model";
 import { draftFor } from "../../src/components/composer/drafts";
 import { fileDraft } from "../../src/components/composer/fileIngress";
 import type { ChatSummary, CoreChange, CoreClient, CoreRequest, FileStage, OutboxItem, PluginSummary, ThreadKey } from "../../src/core";
-import type { BeginFileImport, FileImportTarget } from "../../src/core/fileImport";
+import { recordingStageKind, type BeginFileImport, type FileImportTarget, type RecordingEnqueue } from "../../src/core/fileImport";
 import "../../src/styles.css";
 
 const options = new URLSearchParams(location.search);
 const importSupport = options.has("import");
 const nativeSupport = options.has("nativeDrop");
 const voiceSupport = options.has("voice");
+const videoNoteSupport = options.has("videoNote");
 const voiceLock = options.has("voiceLock");
 
 // Typed synthetic receipts. The import scenario alone receives disposable fixture bytes.
@@ -27,7 +28,8 @@ const sessionId = "1".repeat(32);
 const plugin: PluginSummary = { pluginId: importSupport ? "telegram" : "fixture", name: "Fixture", brandColor: null, phase: "running",
   capabilities: { "send.text": true, "send.file": true, "send.as_file": true, "send.spoiler": true,
     ...(importSupport ? { "send.album": { layout: "grouped_messages", max: 10 }, "send.entities": { types: ["bold", "mention"] } } : {}),
-    ...(voiceSupport && !options.has("noVoiceCap") ? { "send.voice": true } : {}) },
+    ...(voiceSupport && !options.has("noVoiceCap") ? { "send.voice": true } : {}),
+    ...(videoNoteSupport && !options.has("noVideoNoteCap") ? { "send.video_note": true } : {}) },
   ...(importSupport ? { negotiatedApi: { major: 1, minor: 17 } } : {}), authMethods: [], settingsSchema: null };
 const accounts = ["Alpha", "Beta"].map(accountId => ({ accountId, pluginId: plugin.pluginId, label: accountId,
   enabled: true, phase: "running" as const, state: "connected", reconnecting: false }));
@@ -126,6 +128,32 @@ function chat(accountId: string): ChatSummary {
     pinned: false, muted: false, isForum: null, canPost: true, unreadCount: 0, markedUnread: false, lastMessageAt: "0", lastMessagePreview: null, lastMessageKind: null };
 }
 const unused = async () => { throw { code: "unsupported" }; };
+async function enqueueRecording(method: "enqueueVoice" | "enqueueVideoNote", params: RecordingEnqueue) {
+  requests.push(structuredClone({ method, params }));
+  const stage = stages.find(row => row.stageId === params.stageId && row.sessionId === params.sessionId && equal(row.thread, params.thread));
+  if (!stage || stage.state !== "ready" || recordingStageKind(stage) !== (method === "enqueueVoice" ? "voice" : "video_note")) {
+    throw { code: "conflict" };
+  }
+  if (holdVoice) {
+    holdVoice = false;
+    await new Promise<void>(resolve => { releaseVoice = resolve; });
+    releaseVoice = null;
+  }
+  stage.outboxId = (++serial).toString(16).padStart(32, "0");
+  if (lostVoice) {
+    lostVoice = false;
+    stage.state = "admissionUnknown";
+    stage.outboxRow = "missing";
+    stage.error = { code: "unavailable", reason: "admissionUnknown", outcomeUnknown: true };
+    emit(params.thread.accountId);
+    throw { code: "unavailable", outcomeUnknown: true };
+  }
+  stage.state = "enqueued";
+  stage.outboxRow = "present";
+  emit(params.thread.accountId);
+  return structuredClone(stage);
+}
+
 const client: CoreClient = {
   ...(voiceLock ? {
     getAppLock: async () => lockView(),
@@ -223,7 +251,8 @@ const client: CoreClient = {
   inventory: async () => {
     if (new URLSearchParams(location.search).has("storageFailed")) throw { code: "unavailable", reason: "storageUnavailable" };
     return structuredClone({ plugins: [plugin], accounts, mediaAccess: { saveCopy: false }, composerAccess: { chooseFile: true,
-      ...(importSupport ? { importFile: true as const } : {}), ...(voiceSupport ? { voiceUpload: true as const } : {}) } });
+      ...(importSupport ? { importFile: true as const } : {}), ...(voiceSupport ? { voiceUpload: true as const } : {}),
+      ...(videoNoteSupport ? { videoNoteUpload: true as const } : {}) } });
   },
   listChats: async ({ accountId }) => [chat(accountId)],
   history: async ({ thread }) => ({ items: importSupport ? [{ kind: "message", message: { rowKey: "1", messageId: "reply-target", topicId: thread.topicId,
@@ -268,12 +297,17 @@ const client: CoreClient = {
     imports.delete(params.importId);
     const png = item.bytes.slice(0, 8).join(",") === "137,80,78,71,13,10,26,10";
     const voice = item.start.purpose === "voice";
+    const videoNote = item.start.purpose === "video_note";
     if (voice && (!voiceSupport || item.start.name !== "voice.ogg" || item.bytes.slice(0, 4).join(",") !== "79,103,103,83")) {
       throw { code: "invalid_request" };
     }
+    if (videoNote && (!videoNoteSupport || item.start.name !== "video-note.mp4" || item.bytes.slice(4, 8).join(",") !== "102,116,121,112")) {
+      throw { code: "invalid_request" };
+    }
     const stage: FileStage = { thread: params.thread, sessionId, requestKey: item.start.requestKey, stageId: params.importId, state: "ready",
-      name: item.start.name, bytes: item.start.size, copiedBytes: item.start.size, format: png ? "png" : "other",
-      outboxId: null, outboxRow: null, error: null, ...(voice ? { voice: true as const } : {}) };
+      name: item.start.name, bytes: item.start.size, copiedBytes: item.start.size, format: png ? "png" : videoNote ? "mp4" : "other",
+      outboxId: null, outboxRow: null, error: null, ...(voice ? { voice: true as const } : {}),
+      ...(videoNote ? { videoNote: true as const } : {}) };
     stages.unshift(stage);
     emit(params.thread.accountId);
     await transferPause("finish");
@@ -291,35 +325,13 @@ const client: CoreClient = {
     emit(params.thread.accountId);
     return null;
   },
-  enqueueVoice: async params => {
-    requests.push(structuredClone({ method: "enqueueVoice", params }));
-    const stage = stages.find(row => row.stageId === params.stageId && row.sessionId === params.sessionId && equal(row.thread, params.thread));
-    if (!stage || stage.state !== "ready" || stage.voice !== true) throw { code: "conflict" };
-    if (holdVoice) {
-      holdVoice = false;
-      await new Promise<void>(resolve => { releaseVoice = resolve; });
-      releaseVoice = null;
-    }
-    if (lostVoice) {
-      lostVoice = false;
-      stage.state = "admissionUnknown";
-      stage.outboxId = (++serial).toString(16).padStart(32, "0");
-      stage.outboxRow = "missing";
-      stage.error = { code: "unavailable", reason: "admissionUnknown", outcomeUnknown: true };
-      emit(params.thread.accountId);
-      throw { code: "unavailable", outcomeUnknown: true };
-    }
-    stage.state = "enqueued";
-    stage.outboxId = (++serial).toString(16).padStart(32, "0");
-    stage.outboxRow = "present";
-    emit(params.thread.accountId);
-    return structuredClone(stage);
-  },
+  enqueueVoice: params => enqueueRecording("enqueueVoice", params),
+  enqueueVideoNote: params => enqueueRecording("enqueueVideoNote", params),
   sendStagedAlbum: async params => {
     requests.push(structuredClone({ method: "sendStagedAlbum", params }));
     for (const id of params.stageIds) {
       const stage = stages.find(row => row.stageId === id && row.sessionId === params.sessionId && equal(row.thread, params.thread));
-      if (!stage || stage.state !== "ready") throw { code: "conflict" };
+      if (!stage || stage.state !== "ready" || recordingStageKind(stage)) throw { code: "conflict" };
       stage.state = "albumSent";
     }
     emit(params.thread.accountId);
@@ -339,7 +351,7 @@ const client: CoreClient = {
   enqueueFile: async params => {
     requests.push(structuredClone({ method: "enqueueFile", params }));
     const stage = stages.find(s => s.stageId === params.stageId && equal(s.thread, params.thread) && s.sessionId === params.sessionId);
-    if (!stage || stage.state !== "ready" || stage.voice === true) throw { code: "conflict" };
+    if (!stage || stage.state !== "ready" || recordingStageKind(stage)) throw { code: "conflict" };
     stage.outboxId = (serial + 100).toString(16).padStart(32, "0"); stage.outboxRow = "missing";
     stage.state = mode === "unknown" ? "admissionUnknown" : "enqueued";
     stage.error = mode === "unknown" ? { code: "unavailable", reason: "admissionUnknown", outcomeUnknown: true } : null;

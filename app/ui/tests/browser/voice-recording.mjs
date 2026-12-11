@@ -53,14 +53,17 @@ try {
     await page.getByRole("heading", { name:`${account} files`, exact:true }).waitFor();
     await field.waitFor();
   }
-  async function record(labels) {
+  async function record(labels, holdStopEnter = false) {
     await button(labels.start).click();
     await button(labels.stop).waitFor();
     await page.waitForFunction(() => {
       const displayed = document.querySelector(".composer-voice time")?.textContent;
       return !!displayed && displayed !== "0:00";
     });
-    await button(labels.stop).click();
+    if (holdStopEnter) {
+      await button(labels.stop).focus();
+      await page.keyboard.down("Enter");
+    } else await button(labels.stop).click();
     await button(labels.send).waitFor();
     await tracksEnded();
     await page.waitForFunction(() => {
@@ -120,10 +123,19 @@ try {
 
   await open();
   assert.equal(await field.inputValue(), "Keep the reply draft");
-  await record(en);
+  const startsBeforeReview = (await calls("beginFileImport")).length;
+  await record(en, true);
+  assert.equal(await button(en.send).evaluate(element => element === document.activeElement), true);
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  assert.equal((await calls("beginFileImport")).length, startsBeforeReview);
+  assert.deepEqual(await calls("enqueueVoice"), []);
+  await page.keyboard.up("Enter");
+  assert.equal((await calls("beginFileImport")).length, startsBeforeReview);
   await page.evaluate(() => window.fileFixture.holdVoice());
-  await button(en.send).click();
+  await page.keyboard.press("Enter");
   await page.waitForFunction(() => window.fileFixture.voiceHeld());
+  assert.equal((await calls("beginFileImport")).length, startsBeforeReview + 1);
   await open("Beta");
   assert.equal(await voice.getByText("The original voice send is still pending.", { exact:true }).count(), 0);
   await open();

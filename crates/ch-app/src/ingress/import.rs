@@ -1,9 +1,9 @@
 //! One original clipboard/drop byte stream. No renderer path ever enters this service.
 use super::{storage::{StageTarget, budget}, *};
-use crate::FileImportOrigin;
+use crate::{FileImportOrigin, wire::FileImportPurpose};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ch_core::{
-    managed_stage::{CopyDescription, ImportSpool, MAX_VOICE_BYTES, manifest::sanitize},
+    managed_stage::{CopyDescription, ImportSpool, manifest::sanitize},
     runtime::AccountStorageObservation,
 };
 use futures_util::FutureExt;
@@ -59,7 +59,7 @@ pub(super) struct Transfer {
     deadline: watch::Sender<Instant>,
     name: String,
     size: u64,
-    voice: bool,
+    recording: Option<RecordingKind>,
     finishing: AtomicBool,
     spool: Mutex<Option<ImportSpool>>,
     _scan: OwnedSemaphorePermit,
@@ -118,7 +118,7 @@ fn canonical_chunk(value: &str) -> Result<Vec<u8>> {
 fn failure(error: fs::Error) -> Failure {
     use fs::Error::*;
     match error {
-        UnsafeSource | Integrity | InvalidVoice => Failure::Invalid,
+        UnsafeSource | Integrity | InvalidVoice | InvalidVideoNote => Failure::Invalid,
         TooLarge => Failure::Unsupported,
         Storage => Failure::Unavailable,
         Unknown => Failure::OutcomeUnknown,
@@ -137,10 +137,14 @@ impl Service {
         session: String,
         key: String,
         description: (String, String),
-        voice: bool,
+        purpose: Option<FileImportPurpose>,
         origin: FileImportOrigin,
     ) -> Result<Value> {
         let (name, size) = description;
+        let recording = purpose.map(|kind| match kind {
+            FileImportPurpose::Voice => RecordingKind::Voice,
+            FileImportPurpose::VideoNote => RecordingKind::VideoNote,
+        });
         self.session(&session)?;
         if origin.is_closed() {
             return Err(Failure::Conflict);
@@ -153,7 +157,7 @@ impl Service {
         if size == 0 {
             return Err(Failure::Invalid);
         }
-        let byte_limit = if voice { MAX_VOICE_BYTES } else { fs::MAX_BYTES };
+        let byte_limit = recording.map_or(fs::MAX_BYTES, RecordingKind::max_bytes);
         if size > byte_limit {
             return Err(Failure::Unsupported);
         }
@@ -170,7 +174,7 @@ impl Service {
                             && t.origin.same(&origin)
                             && t.name == name
                             && t.size == size
-                            && t.voice == voice
+                            && t.recording == recording
                             && t.check().is_ok()
                     })
                     .ok_or(Failure::Conflict)?;
@@ -211,7 +215,7 @@ impl Service {
         let (target, caps, scan) = blocking(move || {
             let target = setup.stage_target(&selected)?;
             let (limit, caps) = setup.eligible(&owner, &selected, None)?;
-            if voice && !super::voice::supported(&caps) {
+            if recording.is_some_and(|kind| !kind.supported(&caps)) {
                 return Err(Failure::Unsupported);
             }
             if size > limit {
@@ -260,7 +264,7 @@ impl Service {
             generation: original.revocation(),
             retired: false,
             import_origin: Some(origin.clone()),
-            voice,
+            recording,
             state: State::Copying,
             name: Some(name.clone()),
             bytes: Some(size),
@@ -289,7 +293,7 @@ impl Service {
             deadline,
             name,
             size,
-            voice,
+            recording,
             finishing: AtomicBool::new(false),
             spool: Mutex::new(Some(spool)),
             _scan: scan,
@@ -488,7 +492,7 @@ impl Service {
             mp4_video: t.caps.file_picker_mp4_video(),
         };
         let service = self.clone();
-        let voice = t.voice.then(|| t.clone());
+        let recording = t.recording.map(|kind| (kind, t.clone()));
         let checkpoint = move |n| {
             t.check()?;
             if n == 0 || n == t.size {
@@ -501,19 +505,22 @@ impl Service {
             Ok(())
         };
         let publisher = self.core.stage_publisher();
-        if let Some(original) = voice {
+        if let Some((kind, original)) = recording {
             #[cfg(test)]
             let service = self.clone();
             let live = move || {
                 original.check()?;
                 #[cfg(test)]
                 {
-                    service.at("voice-validation")?;
+                    service.at(match kind {
+                        RecordingKind::Voice => "voice-validation",
+                        RecordingKind::VideoNote => "video-note-validation",
+                    })?;
                     original.check()?;
                 }
                 Ok(())
             };
-            publisher.copy_voice_import(binding, description, spool, checkpoint, live).await
+            publisher.copy_recording_import(binding, description, spool, kind, checkpoint, live).await
         } else {
             publisher.copy(binding, description, spool, checkpoint).await
         }
@@ -524,7 +531,7 @@ impl Service {
         let (limit, caps) = self
             .eligible(t.owner.owner(), &t.thread, None)
             .map_err(|_| fs::Error::TargetChanged)?;
-        if !Arc::ptr_eq(&t.caps, &caps) || t.voice && !super::voice::supported(&caps)
+        if !Arc::ptr_eq(&t.caps, &caps) || t.recording.is_some_and(|kind| !kind.supported(&caps))
             || self.stage_target(&t.thread).ok().as_ref() != Some(&t.target)
         {
             return Err(fs::Error::TargetChanged);

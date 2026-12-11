@@ -1,7 +1,7 @@
 import type { ChatNotificationMethod, NotificationExceptionsPage, NotificationExceptionsParams, NotificationModeView,
   NotificationThread, SetChatNotificationMode } from "./chatNotifications";
 import type { NativeFileDrop } from "./nativeFileDrop";
-import type { AppendFileImport, BeginFileImport, FileImportMethod, FileImportTarget, VoiceEnqueue } from "./fileImport";
+import type { AppendFileImport, BeginFileImport, FileImportMethod, FileImportTarget, RecordingEnqueue } from "./fileImport";
 import type { ConversationRead } from "./conversationRead";
 import type { ForwardBatchRequest, ForwardBatchResult, ForwardReview } from "./messageForward";
 import type { AppPreferences, PreferencesView } from "../preferences/model";
@@ -51,7 +51,7 @@ export interface Inventory {
   plugins: PluginSummary[];
   accounts: AccountSummary[];
   mediaAccess: MediaAccess;
-  composerAccess: { chooseFile: boolean; batchForward?: true; silentText?: true; importFile?: true; voiceUpload?: true };
+  composerAccess: { chooseFile: boolean; batchForward?: true; silentText?: true; importFile?: true; voiceUpload?: true; videoNoteUpload?: true };
 }
 
 export interface MediaAccess { saveCopy: boolean }
@@ -95,6 +95,7 @@ export type IngressState = "choosing" | "copying" | "ready" | "verifying" | "enq
   | "albumSending" | "albumSent" | "albumUnknown";
 export interface FileStage {
   voice?: true;
+  videoNote?: true;
   stageId: string;
   sessionId: string;
   requestKey: string | null;
@@ -729,7 +730,8 @@ export interface CoreOperations {
   listFileStages(params: InThread & { requestKey: string | null; cursor: string | null }): Promise<FileStagePage>;
   cancelFileSelection(params: InThread & { sessionId: string; stageId: string }): Promise<FileStage>;
   enqueueFile(params: InThread & { sessionId: string; stageId: string; caption: string; asFile: boolean; spoiler: boolean }): Promise<FileStage>;
-  enqueueVoice(params: VoiceEnqueue): Promise<FileStage>;
+  enqueueVoice(params: RecordingEnqueue): Promise<FileStage>;
+  enqueueVideoNote(params: RecordingEnqueue): Promise<FileStage>;
   sendStagedAlbum(params: InThread & { sessionId: string; stageIds: string[]; caption: string }): Promise<{ status: "sent"; messageId: string }>;
   listOutbox(params: InThread): Promise<OutboxItem[]>;
   cancelOutbox(params: OutboxTarget): Promise<OutboxItem>;
@@ -754,7 +756,7 @@ export type ProfileStoriesView = {
   accountId:string; userId:string;
   items:{storyId:string;kind:"photo"|"video";caption:string|null;postedAt:number;expiresAt:number}[];
 };
-type OptionalOperation = ChatNotificationMethod | FileImportMethod | "enqueueVoice" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
+type OptionalOperation = ChatNotificationMethod | FileImportMethod | "enqueueVoice" | "enqueueVideoNote" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
 export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
   Partial<Pick<CoreOperations, OptionalOperation>> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;
@@ -789,4 +791,4 @@ export interface ThreadPaneProps {
   batchForward?: boolean;
 }
 
-export type ComposerProps = ThreadPaneProps & { silentText?: boolean; importFile?: boolean; voiceUpload?: boolean };
+export type ComposerProps = ThreadPaneProps & { silentText?: boolean; importFile?: boolean; voiceUpload?: boolean; videoNoteUpload?: boolean };

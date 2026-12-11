@@ -1,4 +1,4 @@
-use super::{Error, MAX_BYTES, Result};
+use super::{Error, MAX_BYTES, RecordingKind, Result};
 fn uid() -> u32 {
     // SAFETY: geteuid has no preconditions.
     unsafe { libc::geteuid() }
@@ -37,21 +37,21 @@ pub struct Intent {
     pub caption: String,
     pub as_file: bool,
     pub spoiler: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub voice_reply: Option<VoiceReply>,
+    #[serde(default, rename = "voice_reply", skip_serializing_if = "Option::is_none")]
+    pub recording_reply: Option<RecordingReply>,
 }
 
 /// Exact cached incoming/outgoing message selected from History.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct VoiceReply {
+pub struct RecordingReply {
     row_id: i64,
     created_at: i64,
     sent_at: i64,
     message_id: String,
 }
 
-impl VoiceReply {
+impl RecordingReply {
     pub fn capture(conn: &rusqlite::Connection, scope: &Scope, row: i64, id: &str) -> ch_db::Result<Option<Self>> {
         let Some(chat) = ch_db::get_conversation(conn, &scope.account, &scope.chat)? else {
             return Ok(None);
@@ -229,6 +229,8 @@ pub struct Manifest {
     pub image: Option<PhotoImage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice_duration: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_note_duration: Option<u64>,
 }
 // Distinct strict wire structs preserve v1 decoding while keeping every v2 field
 // required and every photo literal a STRING (serde unit enums also accept maps).
@@ -238,6 +240,7 @@ struct FileManifestWire {
     version:u8,stage_id:String,client_id:String,scope:Scope,created:i64,name:String,size:u64,
     format:Format,fingerprint:Fingerprint,sha256:String,phase:Phase,
     voice_duration:Option<u64>,
+    video_note_duration:Option<u64>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -274,12 +277,12 @@ impl<'de> Deserialize<'de> for Manifest {
         let result=match Wire::deserialize(d)? {
             Wire::File(v)=>Self {version:v.version,stage_id:v.stage_id,client_id:v.client_id,scope:v.scope,
                 created:v.created,name:v.name,size:v.size,format:v.format,fingerprint:v.fingerprint,
-                sha256:v.sha256,phase:v.phase,purpose:None,image:None,voice_duration:v.voice_duration},
+                sha256:v.sha256,phase:v.phase,purpose:None,image:None,voice_duration:v.voice_duration,video_note_duration:v.video_note_duration},
             Wire::Photo(v)=>{
                 if v.version!=2 || v.purpose!="group_photo" || v.format!="png" {return Err(serde::de::Error::custom("invalid photo purpose/version/format"));}
                 Self {version:2,stage_id:v.stage_id,client_id:v.client_id,scope:v.scope,created:v.created,
                     name:v.name,size:v.size,format:Format::Png,fingerprint:v.fingerprint,sha256:v.sha256,
-                    phase:v.phase.phase().map_err(serde::de::Error::custom)?,purpose:Some(PhotoPurpose::GroupPhoto),image:Some(v.image),voice_duration:None}
+                    phase:v.phase.phase().map_err(serde::de::Error::custom)?,purpose:Some(PhotoPurpose::GroupPhoto),image:Some(v.image),voice_duration:None,video_note_duration:None}
             },
         };
         result.check().map_err(|_|serde::de::Error::custom("invalid managed manifest"))?;Ok(result)
@@ -309,12 +312,22 @@ pub fn sanitize(name: Option<&str>) -> String {
     }
 }
 impl Manifest {
-    pub fn is_voice(&self) -> bool { self.voice_duration.is_some() }
+    pub fn recording_kind(&self) -> Option<RecordingKind> {
+        match (self.voice_duration, self.video_note_duration) {
+            (Some(_), None) => Some(RecordingKind::Voice),
+            (None, Some(_)) => Some(RecordingKind::VideoNote),
+            _ => None,
+        }
+    }
 
-    pub(crate) fn check_voice_reply(&self, conn: &rusqlite::Connection) -> ch_db::Result<bool> {
+    pub(super) fn recording_duration(&self) -> Option<u64> {
+        self.voice_duration.or(self.video_note_duration)
+    }
+
+    pub(crate) fn check_recording_reply(&self, conn: &rusqlite::Connection) -> ch_db::Result<bool> {
         let (Phase::Claimed(intent) | Phase::Consumed(intent)) = &self.phase else { return Ok(false); };
-        let Some(reply) = &intent.voice_reply else { return Ok(true); };
-        Ok(VoiceReply::capture(conn, &self.scope, reply.row_id, &reply.message_id)?.as_ref() == Some(reply))
+        let Some(reply) = &intent.recording_reply else { return Ok(true); };
+        Ok(RecordingReply::capture(conn, &self.scope, reply.row_id, &reply.message_id)?.as_ref() == Some(reply))
     }
 
     pub fn is_group_photo(&self)->bool { self.version==2 && self.purpose==Some(PhotoPurpose::GroupPhoto) }
@@ -327,13 +340,13 @@ impl Manifest {
 
     pub(super) fn check_intent(&self, intent: &Intent) -> Result<()> {
         intent.check()?;
-        if self.is_voice() {
+        if self.recording_kind().is_some() {
             if !intent.caption.is_empty() || intent.as_file || intent.spoiler
-                || intent.voice_reply.as_ref().is_some_and(|r| !r.bounded())
+                || intent.recording_reply.as_ref().is_some_and(|r| !r.bounded())
             {
                 return Err(Error::Integrity);
             }
-        } else if intent.voice_reply.is_some() {
+        } else if intent.recording_reply.is_some() {
             return Err(Error::Integrity);
         }
         Ok(())
@@ -374,11 +387,13 @@ impl Manifest {
             },
             _=>return Err(Error::Integrity),
         }
-        if let Some(duration) = self.voice_duration
-            && (self.version != 1 || self.size > super::MAX_VOICE_BYTES || self.format != Format::Other
-                || !(1..=super::voice::MAX_VOICE_SECONDS).contains(&duration))
-        {
-            return Err(Error::Integrity);
+        if let Some(duration) = self.recording_duration() {
+            let kind = self.recording_kind().ok_or(Error::Integrity)?;
+            if self.version != 1 || self.size > kind.max_bytes() || self.format != Format::Other
+                || !(1..=kind.max_seconds()).contains(&duration)
+            {
+                return Err(Error::Integrity);
+            }
         }
         if let Phase::Claimed(intent) | Phase::Consumed(intent) = &self.phase {
             self.check_intent(intent)?;
@@ -394,7 +409,7 @@ mod tests {
 
     #[test]
     fn v1_phase_and_nullable_topic_wire_shape_is_unchanged() {
-        let intent = Intent { caption: " literal ".into(), as_file: true, spoiler: false, voice_reply: None };
+        let intent = Intent { caption: " literal ".into(), as_file: true, spoiler: false, recording_reply: None };
         assert_eq!(serde_json::to_value(Phase::Ready).unwrap(), json!("ready"));
         assert_eq!(serde_json::to_value(Phase::Claimed(intent.clone())).unwrap(),
             json!({"claimed":{"caption":" literal ","as_file":true,"spoiler":false}}));

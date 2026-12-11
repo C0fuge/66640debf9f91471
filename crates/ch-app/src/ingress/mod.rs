@@ -3,7 +3,7 @@ mod storage;
 mod work;
 mod album;
 mod import;
-mod voice;
+mod recording;
 pub(crate) mod photo;
 pub(crate) use work::DropAuthority;
 
@@ -13,6 +13,7 @@ use crate::{
     wire::{Failure, Result, Thread},
 };
 use ch_core::{
+    managed_stage::RecordingKind,
     outbox::{Outbox, OutboxItem, OutboxKind, OutboxState},
     runtime::Core,
 };
@@ -113,6 +114,7 @@ impl From<fs::Error> for Problem {
             SourceChanged => Self::new("conflict", "sourceChanged"),
             StageChanged => Self::new("conflict", "stageChanged"),
             InvalidVoice => Self::new("invalid_request", "invalidVoice"),
+            InvalidVideoNote => Self::new("invalid_request", "invalidVideoNote"),
             TooLarge => Self::new("unsupported", "tooLarge"),
             Integrity => Self::new("conflict", "integrity"),
             Storage => Self::new("unavailable", "storage"),
@@ -139,7 +141,7 @@ struct Entry {
     generation: CancellationToken,
     retired: bool,
     import_origin: Option<crate::FileImportOrigin>,
-    voice: bool,
+    recording: Option<RecordingKind>,
     state: State,
     name: Option<String>,
     bytes: Option<u64>,
@@ -167,7 +169,11 @@ impl Entry {
         let mut stage = json!({"sessionId":session,"stageId":self.stage,"requestKey":self.key,"thread":self.thread,
             "state":self.state,"name":self.name,"bytes":self.bytes.map(|n|n.to_string()),"format":self.format,
             "copiedBytes":self.copied.map(|n|n.to_string()),"outboxId":id,"outboxRow":self.outbox_row,"error":self.problem});
-        if self.voice { stage["voice"] = json!(true); }
+        match self.recording {
+            Some(RecordingKind::Voice) => stage["voice"] = json!(true),
+            Some(RecordingKind::VideoNote) => stage["videoNote"] = json!(true),
+            None => (),
+        }
         stage
     }
     fn bind(&mut self, binding: Binding) {
@@ -175,7 +181,7 @@ impl Entry {
         self.name = Some(m.name.clone());
         self.bytes = Some(m.size);
         self.format = Some(m.format);
-        self.voice = m.is_voice();
+        self.recording = m.recording_kind();
         self.copied = Some(m.size);
         match &m.phase {
             fs::Phase::Ready => {

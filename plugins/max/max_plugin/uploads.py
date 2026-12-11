@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from contact_hub_sdk import InvalidParams, NotSupported, PluginError
 
-from . import media, voice
+from . import media, video_note, voice
 
 MAX_UPLOAD_BYTES = 2 * 1024**3
 
@@ -32,6 +32,15 @@ class Opened(NamedTuple):
     kind: str
     image: str | None
     duration_ms: int | None
+
+
+def require_recording_response(frame, opcode) -> None:
+    from pymax.protocol import Command, InboundFrame
+
+    # The pinned pending resolver matches command and sequence, but not opcode.
+    if (type(frame) is not InboundFrame or frame.opcode != opcode
+            or frame.cmd != Command.RESPONSE or frame.seq is None):
+        raise PluginError("MAX returned an unrelated recording response")
 
 
 def same_source(handle, original):
@@ -68,10 +77,10 @@ def upload_source(params, *, album=False):
         image = ("image/jpeg" if prefix.startswith(b"\xff\xd8\xff") else
                  "image/png" if prefix.startswith(b"\x89PNG\r\n\x1a\n") else None)
         kind = params.kind or "auto"
-        if kind not in {"auto", "photo", "document", "video", "voice"}:
-            raise NotSupported("MAX upload supports photos, videos, voice notes and documents")
-        if kind == "voice" and params.as_file:
-            raise InvalidParams("A voice note cannot be sent as a document", field="as_file")
+        if kind not in {"auto", "photo", "document", "video", "voice", "video_note"}:
+            raise NotSupported("MAX upload supports photos, videos, recordings and documents")
+        if kind in {"voice", "video_note"} and params.as_file:
+            raise InvalidParams("A recording cannot be sent as a document", field="as_file")
         if params.as_file or kind == "auto":
             if album and not params.as_file and prefix[4:8] == b"ftyp":
                 kind = "video"
@@ -83,25 +92,39 @@ def upload_source(params, *, album=False):
             raise InvalidParams("Select a JPEG or PNG of at most 16 MiB", field="path")
         if kind == "video" and prefix[4:8] != b"ftyp":
             raise InvalidParams("Select an MP4 video", field="path")
-        duration = voice.duration_ms(handle, info.st_size, params.duration) if kind == "voice" else None
-        if kind == "voice" and not same_source(handle, info):
+        duration = None
+        if kind in {"voice", "video_note"}:
+            recording = voice if kind == "voice" else video_note
+            duration = recording.duration_ms(handle, info.st_size, params.duration)
+        if duration is not None and not same_source(handle, info):
             raise InvalidParams("The selected file changed before upload", field="path")
         yield Opened(handle, info, name, kind, image, duration)
+
+
+async def bounded_receipt(response, check, upload_kind: str) -> bytearray:
+    content = bytearray()
+    async for part in response.content.iter_chunked(8192):
+        check()
+        content.extend(part)
+        if len(content) > 65536:
+            raise PluginError(f"MAX did not return a bounded {upload_kind} upload receipt")
+    return content
 
 
 async def upload(adapter, invoke, check, source, progress, response_id):
     import aiohttp
     from pymax.api.response import require_payload_dict
-    from pymax.api.uploads.payloads import UploadPayload, VoiceAttachPayload
+    from pymax.api.uploads.payloads import UploadPayload, VideoNoteAttachPayload, VoiceAttachPayload
     from pymax.protocol import Opcode
 
     handle, info, name, kind, image, duration_ms = source
-    opcode = {"photo": Opcode.PHOTO_UPLOAD, "video": Opcode.VIDEO_UPLOAD,
+    opcode = {"photo": Opcode.PHOTO_UPLOAD, "video": Opcode.VIDEO_UPLOAD, "video_note": Opcode.VIDEO_UPLOAD,
               "voice": Opcode.VIDEO_UPLOAD, "document": Opcode.FILE_UPLOAD}[kind]
-    request = UploadPayload(type=2, uploader_type=1) if kind == "voice" else UploadPayload()
+    recording_type = {"video_note": 1, "voice": 2}.get(kind)
+    request = UploadPayload(type=recording_type, uploader_type=1) if recording_type is not None else UploadPayload()
     response = await invoke(opcode, request.to_payload())
-    if kind == "voice":
-        voice.require_response(response, Opcode.VIDEO_UPLOAD)
+    if recording_type is not None:
+        require_recording_response(response, Opcode.VIDEO_UPLOAD)
     envelope = require_payload_dict(response)
     check()
     tls = adapter.client._app.api.uploads.ssl_ctx
@@ -119,12 +142,7 @@ async def upload(adapter, invoke, check, source, progress, response_id):
                 check()
                 if response.status != 200:
                     raise PluginError("MAX rejected the photo upload")
-                content = bytearray()
-                async for part in response.content.iter_chunked(8192):
-                    check()
-                    content.extend(part)
-                    if len(content) > 65536:
-                        raise PluginError("MAX did not return a bounded photo upload receipt")
+                content = await bounded_receipt(response, check, "photo")
                 await response.wait_for_close()
                 check()
         receipt = json.loads(content)
@@ -144,23 +162,23 @@ async def upload(adapter, invoke, check, source, progress, response_id):
     if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
         raise PluginError("MAX did not return one upload destination")
     row = rows[0]
-    native_kind, identity = {"video": ("VIDEO", "videoId"), "voice": ("AUDIO", "videoId"),
-                             "document": ("FILE", "fileId")}[kind]
+    native_kind, identity = {"video": ("VIDEO", "videoId"), "video_note": ("VIDEO", "videoId"),
+                             "voice": ("AUDIO", "videoId"), "document": ("FILE", "fileId")}[kind]
     ident = response_id(row.get(identity))
     url = media.https_url(row.get("url"))
     attachment = {"_type": native_kind, identity: ident}
+    token = row.get("token")
     if kind == "video":
-        token = row.get("token")
         if not isinstance(token, str) or not token:
             raise PluginError("MAX did not return a video upload token")
         attachment.update(token=token, videoType=0)
-    if kind == "voice":
-        token = row.get("token")
+    if recording_type is not None:
         if ident == 0 or not isinstance(token, str) or not 0 < len(token) <= 4096 or duration_ms is None:
-            raise PluginError("MAX did not return a valid voice upload destination")
-        # Pinned VoiceAttachPayload uses AUDIO and the upload token, not videoId.
-        attachment = VoiceAttachPayload(video_id=ident, token=token, duration=duration_ms,
-                                        wave=bytes(80)).to_payload()
+            raise PluginError("MAX did not return a valid recording upload destination")
+        if kind == "voice":
+            # Pinned VoiceAttachPayload uses AUDIO and the upload token, not videoId.
+            attachment = VoiceAttachPayload(video_id=ident, token=token, duration=duration_ms,
+                                            wave=bytes(80)).to_payload()
 
     # The pinned file/video uploader waits for notification 136 as well as
     # the HTTP receipt. Its callback models discard the optional error field.
@@ -189,6 +207,7 @@ async def upload(adapter, invoke, check, source, progress, response_id):
         agent = config.device.user_agent
         headers["User-Agent"] = quote(f"OKMessages/{config.app_version} ({agent.os_version};"
                                       f" {agent.device_name}; {agent.screen})")
+    if recording_type is not None:
         headers["Connection"] = "keep-alive"
     if key in adapter._upload_ready:
         raise PluginError("MAX returned an upload identity already in use")
@@ -198,14 +217,19 @@ async def upload(adapter, invoke, check, source, progress, response_id):
             async with http.post(url, data=chunks(), headers=headers, ssl=tls, allow_redirects=False) as response:
                 if response.status != 200:
                     raise PluginError("MAX rejected the media upload")
+                if kind == "video_note":
+                    content = await bounded_receipt(response, check, "round-video")
+                    thumbhash = video_note.thumbhash(content, ident, token, response_id)
+                    attachment = VideoNoteAttachPayload(video_id=ident, token=token, duration=duration_ms,
+                                                        thumbhash=thumbhash).to_payload()
                 await response.wait_for_close()
         check()
         if sent != info.st_size or not same_source(handle, info):
             raise InvalidParams("The selected file changed during upload", field="path")
-        # The pinned voice path can take a successful HTTP upload directly to
-        # one send. An already observed matching rejection vetoes it. Missing
-        # readiness is allowed only for voice, and never confirms a send.
-        if kind != "voice" or waiter.done():
+        # The pinned recording profiles go from successful HTTP to one send.
+        # An observed matching rejection vetoes it. Neither HTTP nor an
+        # optional readiness notification confirms the message itself.
+        if recording_type is None or waiter.done():
             if await asyncio.wait_for(waiter, timeout=60) is not True:
                 raise PluginError("MAX could not process the uploaded media")
         check()

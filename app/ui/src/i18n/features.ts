@@ -1127,6 +1127,36 @@ export const featureMessages = {
   "The original voice send is still pending.": {
     en: "The original voice send is still pending.", ru: "Отправка голосового сообщения ещё выполняется." },
   "Check voice send status": { en: "Check voice send status", ru: "Проверить отправку голосового сообщения" },
+  "Record a round video message": { en: "Record a round video message", ru: "Записать круглое видео" },
+  "This browser cannot record round video in the required MP4 format.": {
+    en: "This browser cannot record round video in the required MP4 format.",
+    ru: "Этот браузер не может записывать круглое видео в нужном формате MP4." },
+  "Opening camera and microphone…": { en: "Opening camera and microphone…", ru: "Подключение камеры и микрофона…" },
+  "Recording round video message…": { en: "Recording round video message…", ru: "Запись круглого видео…" },
+  "Review round video message": { en: "Review round video message", ru: "Просмотрите круглое видео" },
+  "Play recorded round video message": { en: "Play recorded round video message", ru: "Воспроизвести круглое видео" },
+  "Send round video message": { en: "Send round video message", ru: "Отправить круглое видео" },
+  "Cancel video recording": { en: "Cancel video recording", ru: "Отменить запись видео" },
+  "Preparing round video message for sending…": {
+    en: "Preparing round video message for sending…", ru: "Подготовка круглого видео к отправке…" },
+  "The original video send is still pending.": {
+    en: "The original video send is still pending.", ru: "Отправка круглого видео ещё выполняется." },
+  "Check video send status": { en: "Check video send status", ru: "Проверить отправку круглого видео" },
+  "Could not record from the camera and microphone.": {
+    en: "Could not record from the camera and microphone.", ru: "Не удалось записать видео со звуком." },
+  "No usable round video was captured.": {
+    en: "No usable round video was captured.", ru: "Не удалось получить круглое видео для отправки." },
+  "Round video message accepted for processing.": {
+    en: "Round video message accepted for processing.", ru: "Круглое видео принято в обработку." },
+  "Could not send the round video message.": {
+    en: "Could not send the round video message.", ru: "Не удалось отправить круглое видео." },
+  "Video preparation could not be confirmed. Check the prepared files.": {
+    en: "Video preparation could not be confirmed. Check the prepared files.",
+    ru: "Не удалось подтвердить подготовку видео. Проверьте подготовленные файлы." },
+  "The video send could not be confirmed. Check the conversation and outbox before recording again.": {
+    en: "The video send could not be confirmed. Check the conversation and outbox before recording again.",
+    ru: "Не удалось подтвердить отправку видео. Перед повторной записью проверьте переписку и очередь." },
+  "Round video recording": { en: "Round video recording", ru: "Запись круглого видео" },
   "File import cancelled.": { en: "File import cancelled.", ru: "Добавление файла отменено." },
   "Could not import the file.": { en: "Could not import the file.", ru: "Не удалось добавить файл." },
   "File import could not be confirmed. Check the prepared files before importing again.": { en: "File import could not be confirmed. Check the prepared files before importing again.", ru: "Не удалось подтвердить добавление файла. Проверьте подготовленные файлы перед повторным добавлением." },

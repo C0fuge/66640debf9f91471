@@ -1,19 +1,16 @@
 use super::*;
-use ch_core::managed_stage::manifest::VoiceReply;
-
-pub(super) fn supported(caps: &ch_protocol::Capabilities) -> bool {
-    matches!(caps.get("send.voice"), Some(ch_protocol::Flag::Bool(true)))
-}
+use ch_core::managed_stage::manifest::RecordingReply;
 
 impl crate::App {
-    pub(crate) async fn enqueue_voice(
+    pub(crate) async fn enqueue_recording(
         &self,
         thread: Thread,
         session: String,
         stage: String,
         selection: Option<crate::replies::Selection>,
+        kind: RecordingKind,
     ) -> Result<Value> {
-        let voice_reply = match selection {
+        let recording_reply = match selection {
             Some(selection) => {
                 let owner = self
                     .text_admissions
@@ -43,8 +40,9 @@ impl crate::App {
                         {
                             return Err(Failure::Conflict);
                         }
-                        let exact = VoiceReply::capture(conn, &scope, row, &selection.message_id)?
-                            .ok_or(Failure::Conflict)?;
+                        let exact =
+                            RecordingReply::capture(conn, &scope, row, &selection.message_id)?
+                                .ok_or(Failure::Conflict)?;
                         if binding.is_revoked() {
                             return Err(Failure::Conflict);
                         }
@@ -59,10 +57,10 @@ impl crate::App {
             caption: String::new(),
             as_file: false,
             spoiler: false,
-            voice_reply,
+            recording_reply,
         };
         self.ingress
-            .send_intent(thread, session, stage, intent, true)
+            .send_intent(thread, session, stage, intent, Some(kind))
             .await
     }
 }

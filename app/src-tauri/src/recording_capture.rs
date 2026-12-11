@@ -10,8 +10,8 @@ use crate::cached_media::trusted_window;
 
 pub(crate) fn permission(webview: Webview, kind: PermissionKind) -> PermissionResponse {
     match kind {
-        PermissionKind::Microphone => {
-            // Only the visible, focused local app window can request a microphone.
+        PermissionKind::Microphone | PermissionKind::Camera => {
+            // Only the visible, focused local app window can capture a recording.
             let allowed = webview.label() == "main"
                 && webview.window().label() == "main"
                 && webview.get_webview_window("main").is_some_and(|window| {
@@ -21,7 +21,7 @@ pub(crate) fn permission(webview: Webview, kind: PermissionKind) -> PermissionRe
                         && !window.is_minimized().unwrap_or(true)
                         && window
                             .try_state::<Arc<App>>()
-                            .is_some_and(|app| app.can_capture_voice())
+                            .is_some_and(|app| app.can_capture_recording())
                 });
             if allowed {
                 PermissionResponse::Allow
@@ -29,7 +29,7 @@ pub(crate) fn permission(webview: Webview, kind: PermissionKind) -> PermissionRe
                 PermissionResponse::Deny
             }
         }
-        PermissionKind::Camera | PermissionKind::DisplayCapture => PermissionResponse::Deny,
+        PermissionKind::DisplayCapture => PermissionResponse::Deny,
         _ => PermissionResponse::Default,
     }
 }

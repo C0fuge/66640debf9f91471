@@ -107,6 +107,9 @@
 .composer-voice[data-expanded="true"] { order: -1; flex-basis: 100%; }
 .composer-voice > span { min-width: 0; overflow-wrap: anywhere; }
 .composer-voice audio { width: min(100%, 300px); height: 38px; }
+.composer-voice video { width: min(100%, 144px); aspect-ratio: 1; background: var(--control-bg); border-radius: 9px; }
+.composer-voice .composer-live-camera { width: 96px; height: 96px; object-fit: cover; border-radius: 50%; }
+.composer-live-camera[data-inspecting="true"] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .composer-voice time { color: var(--accent-text); font-variant-numeric: tabular-nums; }
 .composer-voice button { min-height: 34px; }
 .composer-voice .composer-voice-start { width: 38px; min-height: 38px; display: grid; place-items: center; color: var(--accent-text); }

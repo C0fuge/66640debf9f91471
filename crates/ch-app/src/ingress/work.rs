@@ -229,7 +229,7 @@ impl Service {
             generation,
             retired: false,
             import_origin: None,
-            voice: false,
+            recording: None,
             state,
             name: None,
             bytes: None,
@@ -254,19 +254,19 @@ impl Service {
         spoiler: bool,
     ) -> Result<Value> {
         self.send_intent(thread, session, id, fs::Intent {
-            caption, as_file, spoiler, voice_reply: None,
-        }, false).await
+            caption, as_file, spoiler, recording_reply: None,
+        }, None).await
     }
 
     pub(super) async fn send_intent(self: &Arc<Self>, thread: Thread, session: String, id: String,
-        intent: fs::Intent, voice: bool) -> Result<Value> {
+        intent: fs::Intent, recording: Option<RecordingKind>) -> Result<Value> {
         self.session(&session)?;
         intent.check().map_err(|_| Failure::Invalid)?;
         let owner = self.owner(&thread).await?;
         let existing = |l: &Ledger| -> Result<Option<Value>> {
             let n = Self::sequence(l, &id, &thread, &owner)?;
             let e = &l.entries[&n];
-            if e.voice != voice {
+            if e.recording != recording {
                 return Err(Failure::Unsupported);
             }
             if let Some(frozen) = &e.intent {
@@ -317,7 +317,7 @@ impl Service {
         let handshake = self
             .gates(owner.clone(), thread.clone(), Some(intent.clone()))
             .await?;
-        if voice && !super::voice::supported(&handshake.capabilities) {
+        if recording.is_some_and(|kind| !kind.supported(&handshake.capabilities)) {
             return Err(Failure::Unsupported);
         }
         let mut l = lock(&self.ledger);
@@ -679,8 +679,14 @@ impl Job {
         let stage = self.stage(store, owner)?;
         let limit = self.effective(Some(i))?;
         let m = stage.manifest();
-        if m.is_voice() && !self.run.as_ref().is_some_and(|run| super::voice::supported(&run.capabilities)) {
-            return Err(Problem::new("unsupported", "voiceUnavailable"));
+        if let Some(kind) = m.recording_kind()
+            && !self.run.as_ref().is_some_and(|run| kind.supported(&run.capabilities))
+        {
+            let reason = match kind {
+                RecordingKind::Voice => "voiceUnavailable",
+                RecordingKind::VideoNote => "videoNoteUnavailable",
+            };
+            return Err(Problem::new("unsupported", reason));
         }
         if !matches!(m.phase, fs::Phase::Ready)
             || self

@@ -1,15 +1,19 @@
 """Validated local file handles and explicit MTProto media/caption flags."""
+import asyncio
 import mimetypes
 import os
 import re
 import stat
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from math import ceil, isfinite
 from pathlib import Path
 
 from contact_hub_sdk import errors as rpc, types as dto
+from contact_hub_sdk.round_video import MAX_ROUND_VIDEO_SECONDS, RoundVideoError, RoundVideoMetadata, round_video_metadata
 from telethon import functions, types as tl, utils
 
+from . import round_video_transport
 from .actions import fetch
 from .cache import MAX_BYTES
 from .mapping import entities_to_tl, identifier, message, resolve_chat
@@ -28,6 +32,7 @@ class Upload:
     force_file: bool | None
     ttl: int | None
     fingerprint: tuple
+    round_video: RoundVideoMetadata | None = None
 
 
 @contextmanager
@@ -62,13 +67,32 @@ def local_file(path):
         yield stream, info.st_size, selected.name
 
 
-def specification(stream, size, basename, p):
+def fingerprint(info, round_note):
+    parts = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    return (*parts, info.st_ctime_ns, info.st_nlink) if round_note else parts
+
+
+def round_options(p):
+    for name in ("as_file", "caption", "entities", "spoiler", "waveform", "ttl_seconds", "schedule_at"):
+        value = getattr(p, name, None)
+        if value is not None and (name in ("waveform", "ttl_seconds", "schedule_at") or value):
+            raise rpc.InvalidParams("This option cannot be used with a video note.", field=name)
+    if p.reply_to and (p.reply_to.quote_text is not None or p.reply_to.quote_offset is not None):
+        raise rpc.InvalidParams("Video note replies do not include a quote.", field="reply_to")
+
+
+def specification(stream, size, basename, p, *, allow_round=False):
     kind = p.kind or "auto"
     if kind not in ("auto", "photo", "document", "voice", "video", "video_note"):
         raise rpc.InvalidParams(field="kind")
-    if kind == "video_note":
-        raise rpc.NotSupported("Uploading video notes is not available.", capability="send.video_note")
+    round_note = kind == "video_note"
+    if round_note and not allow_round:
+        raise rpc.NotSupported("Video notes are available only as individual messages.", capability="send.video_note")
     before = os.fstat(stream.fileno())
+    if round_note:
+        round_options(p)
+        if before.st_nlink != 1:
+            raise rpc.InvalidParams("Select an original recording without additional file links.", field="path")
     header = stream.read(12)
     stream.seek(0)
     image = header.startswith(b"\xff\xd8\xff") or header.startswith(b"\x89PNG\r\n\x1a\n")
@@ -88,7 +112,7 @@ def specification(stream, size, basename, p):
     if supplied_mime is not None and not re.fullmatch(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+", supplied_mime):
         raise rpc.InvalidParams(field="mime")
     duration, samples = getattr(p, "duration", None), getattr(p, "waveform", None)
-    if kind != "voice" and (duration is not None or samples is not None):
+    if kind not in ("voice", "video_note") and (duration is not None or samples is not None):
         raise rpc.InvalidParams("Duration and waveform are currently supported for voice notes.", field="duration" if duration is not None else "waveform")
     if kind == "photo" and supplied_mime is not None:
         raise rpc.InvalidParams("Telegram assigns the MIME type of uploaded photos; use a document to set it.", field="mime")
@@ -103,6 +127,19 @@ def specification(stream, size, basename, p):
             raise rpc.InvalidParams("MP4 videos use the video/mp4 MIME type.", field="mime")
         mime = "video/mp4"
         attributes.append(tl.DocumentAttributeVideo(seconds, width, height))
+    round_video = None
+    if round_note:
+        try:
+            round_video = round_video_metadata(stream, size)
+        except (RoundVideoError, OSError):
+            raise rpc.InvalidParams("Select a square AVC/AAC MP4 recording up to one minute.", field="path") from None
+        if supplied_mime is not None and supplied_mime != "video/mp4":
+            raise rpc.InvalidParams("Video notes use the video/mp4 MIME type.", field="mime")
+        if duration is not None and (type(duration) is not int or duration != round_video.duration_seconds):
+            raise rpc.InvalidParams("The video note duration does not match the recording.", field="duration")
+        mime = "video/mp4"
+        attributes.append(tl.DocumentAttributeVideo(round_video.duration_seconds, round_video.width, round_video.height,
+                                                    round_message=True, video_codec="h264"))
     if kind == "voice":
         if duration is None or type(duration) is not int or not 0 <= duration < 2**31:
             raise rpc.InvalidParams("Supply the voice note duration in seconds.", field="duration")
@@ -118,10 +155,11 @@ def specification(stream, size, basename, p):
     if ttl is not None and (type(ttl) is not int or not 0 <= ttl < 2**31):
         raise rpc.InvalidParams(field="ttl_seconds")
     info = os.fstat(stream.fileno())
-    fingerprint = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
-    if info.st_size != size or fingerprint != (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns):
+    original = fingerprint(info, round_note)
+    if info.st_size != size or original != fingerprint(before, round_note):
         raise rpc.InvalidParams("The selected file changed before upload.", field="path")
-    return Upload(stream, size, filename, kind, mime, attributes, p.spoiler, p.as_file or kind == "document", ttl, fingerprint)
+    return Upload(stream, size, filename, kind, mime, attributes, p.spoiler, p.as_file or kind == "document",
+                  ttl, original, round_video)
 
 
 def caption(text, entities):
@@ -138,9 +176,13 @@ def reply_header(p):
     return tl.InputReplyToMessage(reply_to_msg_id=reply, top_msg_id=topic) if reply else None
 
 
-async def upload_media(account, client, spec, *, offset=0, total=None):
+async def upload_media(account, client, spec, *, offset=0, total=None, current=None):
     async def progress(done, _):
+        if current is not None:
+            current()
         await account.progress(offset + int(done), total or spec.size, direction="upload")
+        if current is not None:
+            current()
     # Pass a validated, held descriptor; Telethon never reopens a mutable path,
     # treats it as a URL, or infers a different user-visible filename.
     # A held descriptor's .name is an integer. Give Telethon a transport extension
@@ -149,14 +191,14 @@ async def upload_media(account, client, spec, *, offset=0, total=None):
     transport_name = spec.filename
     if spec.kind == "photo" and Path(transport_name).suffix.lower() not in (".jpg", ".jpeg", ".png"):
         transport_name += ".jpg"
-    elif spec.kind == "video" and Path(transport_name).suffix.lower() != ".mp4":
+    elif spec.kind in ("video", "video_note") and Path(transport_name).suffix.lower() != ".mp4":
         transport_name += ".mp4"
     elif not Path(transport_name).suffix:
         transport_name += ".bin"
     handle = await client.upload_file(spec.stream, file_size=spec.size, file_name=transport_name,
                                       progress_callback=progress)
     info = os.fstat(spec.stream.fileno())
-    if (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns) != spec.fingerprint:
+    if fingerprint(info, spec.round_video is not None) != spec.fingerprint:
         raise rpc.InvalidParams("The selected file changed during upload.", field="path")
     if isinstance(handle, (tl.InputFile, tl.InputFileBig)):
         if spec.kind == "photo":
@@ -244,7 +286,123 @@ def album_confirmations(p, response, inputs, expected_media):
     return result
 
 
-async def send_file(account, client, p):
+def exact_round_document(media, spec):
+    if not isinstance(media, tl.MessageMediaDocument) or not isinstance(media.document, tl.Document):
+        return False
+    document = media.document
+    video = [attribute for attribute in document.attributes if isinstance(attribute, tl.DocumentAttributeVideo)]
+    if (len(video) != 1 or type(document.id) is not int or not document.id or document.mime_type != "video/mp4" or document.size != spec.size
+            or media.spoiler or media.voice or media.ttl_seconds
+            or any(isinstance(attribute, (tl.DocumentAttributeAnimated, tl.DocumentAttributeAudio))
+                   for attribute in document.attributes)):
+        return False
+    attribute = video[0]
+    duration = attribute.duration
+    return (attribute.round_message is True and not attribute.nosound and (attribute.w, attribute.h) == (spec.round_video.width, spec.round_video.height)
+            and attribute.video_codec in (None, "h264") and type(duration) in (float, int) and isfinite(duration)
+            and 0 < duration <= MAX_ROUND_VIDEO_SECONDS and ceil(duration) == spec.round_video.duration_seconds
+            and (duration == spec.round_video.duration_seconds or abs(duration * 1000 - spec.round_video.duration_ms) <= 1))
+
+
+def short_round_document(media, spec):
+    """Report partial evidence from the original short response only."""
+    if exact_round_document(media, spec):
+        return True, media.document.id
+    if (not isinstance(media, tl.MessageMediaDocument) or media.spoiler or media.voice or media.ttl_seconds
+            or media.alt_documents is not None or media.video_cover is not None or media.video_timestamp is not None
+            or media.nopremium or media.video and media.round is not True):
+        return False, None
+    document = media.document
+    if document is None and media.round is True:
+        return True, None
+    if isinstance(document, tl.DocumentEmpty) and type(document.id) is int and document.id > 0:
+        return True, document.id
+    return False, None
+
+
+async def original_round_result(client, peer, params, request, response, spec, current):
+    current()
+    error = "Telegram did not confirm the original video note."
+    raw, item = None, None
+    short_document_id = None
+    if isinstance(response, tl.UpdateShortSentMessage):
+        if response.out is not True:
+            raise rpc.Internal(error)
+        message_id = response.id
+        if response.media is not None:
+            consistent, short_document_id = short_round_document(response.media, spec)
+            if not consistent:
+                raise rpc.Internal(error)
+    else:
+        updates = getattr(response, "updates", [])
+        ids = [row.id for row in updates if isinstance(row, tl.UpdateMessageID) and row.random_id == request.random_id]
+        if len(ids) != 1:
+            raise rpc.Internal(error)
+        message_id = ids[0]
+        candidates = [row.message for row in updates
+                      if isinstance(row, (tl.UpdateNewMessage, tl.UpdateNewChannelMessage))
+                      and row.message.id == message_id]
+        if len(candidates) > 1:
+            raise rpc.Internal(error)
+        if candidates:
+            raw = candidates[0]
+            item = message(raw)
+    if type(message_id) is not int or not 0 < message_id < 2**31:
+        raise rpc.Internal(error)
+    if raw is None:
+        raw, item = await fetch(client, peer, params.chat_id, message_id)
+        current()
+    if (item is None or item.id != str(message_id) or item.chat_id != params.chat_id or item.topic_id != params.topic_id
+            or item.direction != "out" or item.grouped_id is not None or item.text or item.entities
+            or getattr(raw, "from_scheduled", False) or not exact_round_document(raw.media, spec)
+            or short_document_id is not None and raw.media.document.id != short_document_id
+            or item.media is None or item.media.kind != "video_note"):
+        raise rpc.Internal(error)
+    expected_reply = params.reply_to.message_id if params.reply_to else params.topic_id
+    if ((params.reply_to and item.reply_to is None)
+            or item.reply_to and (item.reply_to.message_id != expected_reply
+                                  or item.reply_to.chat_id not in (None, params.chat_id))):
+        raise rpc.Internal(error)
+    return replace(item, media=replace(item.media, duration=spec.round_video.duration_seconds))
+
+
+async def send_round_file(account, client, p, current, send_final):
+    current()
+    reply = reply_header(p)
+    with local_file(p.path) as (stream, size, filename):
+        spec = specification(stream, size, filename, p, allow_round=True)
+        if send_final is None:
+            writer = round_video_transport.Writer(client, current)
+            current = writer.check
+            send_final = writer.send
+        peer = await resolve_chat(client, p.chat_id)
+        current()
+        await account.progress(0, size, direction="upload", force=True)
+        current()
+        media = await upload_media(account, client, spec, current=current)
+        current()
+        request = functions.messages.SendMediaRequest(peer=peer, media=media, message="", reply_to=reply, silent=p.silent)
+
+        def check_file():
+            if fingerprint(os.fstat(spec.stream.fileno()), True) != spec.fingerprint:
+                raise rpc.InvalidParams("The selected file changed during upload.", field="path")
+
+        try:
+            received = await send_final(request, check_file)
+            result = await original_round_result(client, peer, p, request, received, spec, current)
+            await account.progress(size, size, direction="upload", force=True)
+            current()
+        except (Exception, asyncio.CancelledError):
+            raise rpc.NetworkError("The original video note may have been sent. Check the conversation.",
+                                   outcome="unknown", retry_safe=False) from None
+        return dto.MessageResult(message=result)
+
+
+async def send_file(account, client, p, *, current=None, send_final=None):
+    if p.kind == "video_note":
+        if current is None:
+            raise rpc.Unavailable("The original video note sender is unavailable.")
+        return await send_round_file(account, client, p, current, send_final)
     text, entities = caption(p.caption, p.entities)
     reply = reply_header(p)
     with local_file(p.path) as (stream, size, filename):
@@ -282,8 +440,8 @@ async def send_album(account, client, p):
                     entities = p.entities
             text, entities = caption(text, entities)
             stream, size, filename = stack.enter_context(local_file(item.path))
-            if item.kind == "voice":
-                raise rpc.NotSupported("Voice notes cannot be sent in this album.", capability="send.album")
+            if item.kind in ("voice", "video_note"):
+                raise rpc.NotSupported("Voice and video notes cannot be sent in albums.", capability="send.album")
             prepared.append((specification(stream, size, filename, item), text, entities))
         kinds = {spec.kind for spec, _, _ in prepared}
         if "document" in kinds and len(kinds) != 1:

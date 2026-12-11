@@ -8,14 +8,24 @@ export type FileImportMethod = (typeof fileImportMethods)[number];
 export type FileImportClient = CoreClient & Pick<CoreOperations, FileImportMethod>;
 export interface FileImportSession { thread: ThreadKey; sessionId: string }
 export interface FileImportTarget extends FileImportSession { importId: string }
-export interface BeginFileImport extends FileImportSession { requestKey: string; name: string; size: string; purpose?: "voice" }
+export interface BeginFileImport extends FileImportSession { requestKey: string; name: string; size: string; purpose?: RecordingKind }
 export interface AppendFileImport extends FileImportTarget { offset: string; chunk: string }
-export interface VoiceEnqueue extends FileImportSession { stageId: string; replyTo?: ReplySelection | null }
+export interface RecordingEnqueue extends FileImportSession { stageId: string; replyTo?: ReplySelection | null }
+export const recordingKinds = ["voice", "video_note"] as const;
+export type RecordingKind = typeof recordingKinds[number];
+export const recordingFileNames = { voice: "voice.ogg", video_note: "video-note.mp4" } as const;
+const recordingFlags = { voice: "voice", video_note: "videoNote" } as const;
 
 export const fileImportChunkSize = 48 * 1024;
 export const fileImportMaxBytes = 2 ** 31;
 export const maxVoiceBytes = 32 * 1024 * 1024;
 export const maxVoiceDuration = 15 * 60 * 1000;
+export const maxVideoNoteBytes = 32 * 1024 * 1024;
+export const maxVideoNoteDuration = 60 * 1000;
+
+export function recordingStageKind(stage: { voice?: unknown; videoNote?: unknown }): RecordingKind | null {
+  return stage.voice === true ? "voice" : stage.videoNote === true ? "video_note" : null;
+}
 const base64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const token = (value: unknown): value is string => typeof value === "string" && value.length === 32 && /^[0-9a-f]{32}$/u.test(value);
 const decimal = (value: unknown): value is string => typeof value === "string" && /^(0|[1-9][0-9]{0,9})$/u.test(value)
@@ -45,12 +55,14 @@ export function validFileImportParams(method: FileImportMethod, value: unknown):
   const fields = method === "beginFileImport" ? [...identity, "requestKey", "name", "size"]
     : method === "appendFileImport" ? [...identity, "importId", "offset", "chunk"] : [...identity, "importId"];
   const withPurpose = method === "beginFileImport" && closed(value, [...fields, "purpose"]);
-  if (!closed(value, withPurpose ? [...fields, "purpose"] : fields) || (withPurpose && value.purpose !== "voice")
+  if (!closed(value, withPurpose ? [...fields, "purpose"] : fields)
     || !mediaThread(value.thread) || value.thread.chatId.startsWith("local:") || !token(value.sessionId)) return false;
   if (method === "beginFileImport") {
+    const purpose = withPurpose ? value.purpose : null;
     return typeof value.requestKey === "string" && value.requestKey.length >= 1 && value.requestKey.length <= 64 && !/[^A-Za-z0-9_-]/u.test(value.requestKey)
       && validFileImportName(value.name) && decimal(value.size) && value.size !== "0"
-      && (!withPurpose || value.name === "voice.ogg" && Number(value.size) <= maxVoiceBytes);
+      && (!withPurpose || (purpose === "voice" || purpose === "video_note") && value.name === recordingFileNames[purpose]
+        && Number(value.size) <= (purpose === "voice" ? maxVoiceBytes : maxVideoNoteBytes));
   }
   if (!token(value.importId)) return false;
   if (method !== "appendFileImport") return true;
@@ -66,7 +78,7 @@ export function validFileImportOffset(value: unknown, next: number): value is { 
   return closed(value, ["nextOffset"]) && value.nextOffset === String(next);
 }
 
-export function validVoiceEnqueue(value: unknown): value is VoiceEnqueue {
+export function validRecordingEnqueue(value: unknown): value is RecordingEnqueue {
   const scope = ["thread", "sessionId", "stageId"];
   if ((!closed(value, scope) && !closed(value, [...scope, "replyTo"])) || !mediaThread(value.thread)
     || value.thread.chatId.startsWith("local:") || !token(value.sessionId) || !token(value.stageId)) return false;
@@ -82,8 +94,9 @@ function exactStage(value: Record<string, unknown>, target: StageIdentity) {
     && value.thread.topicId === target.thread.topicId;
 }
 
-export function validVoiceOutcome(value: unknown, target: StageIdentity) {
-  return closed(value, [...fileStageFields, "voice"]) && value.voice === true && exactStage(value, target)
+export function validRecordingOutcome(value: unknown, target: StageIdentity, kind: RecordingKind) {
+  const flag = recordingFlags[kind];
+  return closed(value, [...fileStageFields, flag]) && value[flag] === true && exactStage(value, target)
     && (value.state === "verifying" || value.state === "enqueuing" || value.state === "enqueued" || value.state === "admissionUnknown"
       || (value.state === "ready" || value.state === "failed") && value.error !== null);
 }
@@ -93,7 +106,8 @@ export function validFileImportReply(method: FileImportMethod, value: unknown, i
   if (method === "cancelFileImport") return value === null;
   if (method === "finishFileImport") {
     const target = input as FileImportTarget;
-    return (closed(value, fileStageFields) || closed(value, [...fileStageFields, "voice"]) && value.voice === true)
+    return (closed(value, fileStageFields) || closed(value, [...fileStageFields, "voice"]) && value.voice === true
+      || closed(value, [...fileStageFields, "videoNote"]) && value.videoNote === true)
       && exactStage(value, { ...target, stageId: target.importId });
   }
   const { offset, chunk } = input as AppendFileImport;

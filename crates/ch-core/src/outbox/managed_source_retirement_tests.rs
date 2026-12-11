@@ -74,7 +74,7 @@ async fn three_hundred_actual_native_send_and_gc_cycles_bound_active_resources_w
   },memory_copy(b"synthetic bytes"),|_|Ok(())).await.unwrap();
   let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
   let claim=VerifiedStageBinding::verify_ready(&binding,&stage,1024,|_|Ok(())).unwrap()
-   .claim(Intent {caption:" literal cycle caption ".into(),as_file:true,spoiler:false, voice_reply: None }).unwrap();drop(binding);
+   .claim(Intent {caption:" literal cycle caption ".into(),as_file:true,spoiler:false, recording_reply: None }).unwrap();drop(binding);
   let path=f.core.host().config().upload_dir("owner").join(&stage).join("bytes");let inode=std::fs::metadata(&path).unwrap();
   let item=f.outbox.enqueue_managed_file_checked(claim).await.unwrap();assert!(item.id>last);last=item.id;
   wait_native_state(&f,item.id,OutboxState::Sent).await;cleaned(&f,&stage).await;
@@ -123,7 +123,7 @@ async fn parallel_native_batch_waits_for_actual_reader_quiescence_and_reclaims_e
  for stage in &stages {
   let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
   let claim=VerifiedStageBinding::verify_ready(&binding,stage,1024,|_|Ok(())).unwrap()
-   .claim(Intent {caption:"batch".into(),as_file:true,spoiler:false, voice_reply: None }).unwrap();
+   .claim(Intent {caption:"batch".into(),as_file:true,spoiler:false, recording_reply: None }).unwrap();
   items.push(f.outbox.enqueue_managed_file_checked(claim).await.unwrap());
  }
  for item in &items {wait_native_state(&f,item.id,OutboxState::Sent).await;}
@@ -263,7 +263,7 @@ async fn published_source_waits_for_actual_admission_claim_drop_before_existing_
  }).await.unwrap();
  let binding=f.core.accounts().storage_binding_for("owner").await.unwrap();
  let claim=VerifiedStageBinding::verify_ready(&binding,stage,1024,|_|Ok(())).unwrap()
-  .claim(Intent {caption:"second exact native send".into(),as_file:true,spoiler:false, voice_reply: None }).unwrap();drop(binding);
+  .claim(Intent {caption:"second exact native send".into(),as_file:true,spoiler:false, recording_reply: None }).unwrap();drop(binding);
  let client=claim.manifest().client_id.clone();
  let (release,paused,entered)=pause("committed");
  let idle=Arc::new(AtomicUsize::new(0));let idle_work=idle.clone();let wake=Arc::new(Notify::new());let wake_work=wake.clone();

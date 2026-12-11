@@ -916,3 +916,74 @@ async fn lost_original_caller_and_idle_deadline_inside_voice_validation_publish_
         app.shutdown().await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn video_note_stage_recovery_never_downgrades_and_sends_exact_capture_once() {
+    use sha2::{Digest, Sha256};
+    let bytes = include_bytes!("../../../../sdk/python/tests/fixtures/webkitgtk-round-video.mp4");
+    let mut capabilities = caps();
+    capabilities["send.video_note"] = json!(true);
+    let (f, app) = Fixture::new(capabilities).await;
+    connected(&app).await;
+    let origin = FileImportOrigin::default();
+    let mut params = begin(&f, &app, "round-video", bytes.len());
+    params["purpose"] = json!("video_note");
+    params["name"] = json!("video-note.mp4");
+    let received = call(&app, &origin, "beginFileImport", params).await;
+    assert_eq!(received["ok"], true, "{received}");
+    let id = received["value"]["importId"].as_str().unwrap();
+    let part = call(&app, &origin, "appendFileImport", chunk(&f, &app, id, 0, bytes)).await;
+    assert_eq!(part["ok"], true, "{part}");
+    let ready = call(&app, &origin, "finishFileImport", next(&f, &app, id)).await;
+    assert_eq!(ready["ok"], true, "{ready}");
+    assert_eq!(ready["value"]["videoNote"], true);
+    assert_eq!(ready["value"]["state"], "ready");
+    assert!(f.calls().is_empty());
+    assert!(app.outbox.list("fixture").unwrap().is_empty());
+    app.shutdown().await;
+    drop(app);
+    let app = f.reopen().await;
+    connected(&app).await;
+    let recovered = f.page(&app, None).await;
+    assert_eq!(recovered["items"][0]["stageId"], id);
+    assert_eq!(recovered["items"][0]["videoNote"], true);
+    assert!(recovered["items"][0].get("voice").is_none());
+    let refused = super::call(&app, "enqueueFile", f.enqueue(&app, id)).await;
+    assert_eq!(refused["error"]["code"], "unsupported", "{refused}");
+
+    let thread = f.thread.clone();
+    let row = app.read(move |db| {
+        let c = ch_db::get_conversation(db.conn(), &thread.account_id, &thread.chat_id)?.unwrap();
+        Ok(ch_db::insert_message(db.conn(), &ch_db::MessageRow {
+            conversation_id: c.id, message_id: "note-parent".into(), topic_id: thread.topic_id,
+            direction: "in".into(), sent_at: 1, created_at: 1, text: Some("Reply here".into()),
+            ..Default::default()
+        })?)
+    }).await.unwrap();
+    let history = super::call(&app, "history", json!({"thread":f.thread,"window":{"kind":"latest"},"limit":32})).await;
+    assert!(history["value"]["ownerContext"].is_object(), "{history}");
+    let mut final_params = f.scope(&app);
+    final_params["stageId"] = json!(id);
+    final_params["replyTo"] = json!({"messageId":"note-parent", "rowKey":row.to_string(),
+        "ownerContext":history["value"]["ownerContext"]});
+    assert_eq!(super::call(&app, "enqueueVoice", final_params.clone()).await["error"]["code"], "unsupported");
+    let mut forged = final_params.clone();
+    forged["duration"] = json!(10);
+    assert_eq!(super::call(&app, "enqueueVideoNote", forged).await["error"]["code"], "invalid_request");
+    assert!(f.calls().is_empty());
+    let accepted = super::call(&app, "enqueueVideoNote", final_params.clone()).await;
+    assert_eq!(accepted["value"]["videoNote"], true, "{accepted}");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !app.outbox.list("fixture").unwrap().iter().any(|item| item.state == ch_core::outbox::OutboxState::Sent) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("original video note native settlement");
+    let expected = json!({"account_id":"fixture","chat_id":"chat","topic_id":"topic",
+        "filename":"video-note.mp4","kind":"video_note","mime":"video/mp4","duration":1,
+        "bodyHash":format!("{:x}",Sha256::digest(bytes)),"reply_to":{"message_id":"note-parent"}});
+    assert_eq!(f.calls(), vec![expected]);
+    let repeated = super::call(&app, "enqueueVideoNote", final_params).await;
+    assert_eq!(repeated["value"]["state"], "enqueued", "{repeated}");
+    assert_eq!(f.calls().len(), 1);
+    app.shutdown().await;
+}

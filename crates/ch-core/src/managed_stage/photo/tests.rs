@@ -119,7 +119,7 @@ async fn exact_v2_wire_requires_photo_shape_and_preserves_v1_encoding() {
     let raw=serde_json::to_string(&claimed).unwrap();
     assert!(serde_json::from_str::<Manifest>(&raw.replacen("\"operation\":\"replace\"","\"operation\":\"replace\",\"operation\":\"set\"",1)).is_err());
     let mut file=manifest;file.version=1;file.purpose=None;file.image=None;
-    file.phase=Phase::Claimed(Intent {caption:" literal ".into(),as_file:true,spoiler:false, voice_reply: None });
+    file.phase=Phase::Claimed(Intent {caption:" literal ".into(),as_file:true,spoiler:false, recording_reply: None });
     let file_value=serde_json::to_value(&file).unwrap();
     assert!(file_value.get("purpose").is_none() && file_value.get("image").is_none());
     assert_eq!(file_value["phase"],json!({"claimed":{"caption":" literal ","as_file":true,"spoiler":false}}));

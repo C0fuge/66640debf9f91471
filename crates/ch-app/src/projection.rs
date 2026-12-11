@@ -85,6 +85,7 @@ impl App {
         if self.ingress.import_available() {
             composer_access.insert("importFile".into(), json!(true));
             composer_access.insert("voiceUpload".into(), json!(true));
+            composer_access.insert("videoNoteUpload".into(), json!(true));
         }
         Ok(json!({"plugins":plugins.into_values().collect::<Vec<_>>(),"accounts":rows,"mediaAccess":{"saveCopy":self.media.save_available()},"composerAccess":composer_access}))
     }

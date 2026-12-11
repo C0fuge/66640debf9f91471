@@ -114,6 +114,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   const topic = hasTopics && selectedTopic && validTopic(selectedTopic,parent.thread) ? selectedTopic : null;
   const topicKey = topic ? threadId(topic.thread) : "";
   const chat = parent && topic ? topicChat(parent,topic,topicChecked) : parent;
+  const recordingAvailable = !error && showThread && inventory?.composerAccess?.importFile === true && !panel && !topicsOpen && !globalSearchOpen;
   const remoteTopics = hasTopics && account?.enabled === true && account.phase === "running" && account.state === "connected"
     && !account.reconnecting && platform?.phase === "running" && platform.capabilities?.topics === true;
   useEffect(() => {
@@ -313,8 +314,8 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
         <Composer client={client} chat={chat} account={account} plugin={platform}
           silentText={!error && inventory?.composerAccess?.silentText === true}
           importFile={!error && inventory?.composerAccess?.importFile === true}
-          voiceUpload={!error && showThread && inventory?.composerAccess?.voiceUpload === true
-            && inventory.composerAccess.importFile === true && !panel && !topicsOpen && !globalSearchOpen} />
+          voiceUpload={recordingAvailable && inventory?.composerAccess.voiceUpload === true}
+          videoNoteUpload={recordingAvailable && inventory?.composerAccess.videoNoteUpload === true} />
       </div>
     </div>
     </ChatActivityProvider>

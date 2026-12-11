@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 from contact_hub_sdk import errors as rpc, types as dto
 from telethon import functions, types as tl
+from telethon.extensions import BinaryReader
 
 from stub import NOW, document, photo, row
 from telegram_plugin import uploads
@@ -253,3 +254,197 @@ def test_original_mixed_album_matches_every_native_update_in_submission_order(tm
             asyncio.run(uploads.send_album(owner, value, params))
     assert sum(isinstance(call.args[0], functions.messages.SendMultiMediaRequest)
                for call in value.await_args_list) == 1
+
+
+def final_response(client):
+    async def send(request, check_file):
+        check_file()
+        return await client(request)
+    return send
+
+
+ROUND_FIXTURE = Path(__file__).resolve().parents[3] / "sdk/python/tests/fixtures/webkitgtk-round-video.mp4"
+
+
+@pytest.mark.parametrize("damage", [None, "mapping", "duplicate", "foreign", "wrong_kind", "shape", "size", "reply", "duration", "fraction", "partial"])
+def test_original_video_note_owns_upload_send_and_exact_reply(tmp_path, damage):
+    source = ROUND_FIXTURE.read_bytes()
+    selected = tmp_path / "bytes"
+    selected.write_bytes(source)
+    value, owner = client(), SimpleNamespace(progress=AsyncMock())
+    value.get_input_entity.return_value = tl.InputPeerChannel(8, 1)
+    held = []
+    original = value.upload_file.side_effect
+
+    async def open_original(stream, **kwargs):
+        assert stream.read() == source
+        stream.seek(0)
+        assert kwargs["file_name"] == "recording.mp4"
+        held.append(stream)
+        return await original(stream, **kwargs)
+
+    async def response(request):
+        assert isinstance(request, functions.messages.SendMediaRequest)
+        assert request.peer.channel_id == 8 and request.silent is True
+        assert request.reply_to.reply_to_msg_id == 9 and request.reply_to.top_msg_id == 42
+        assert request.message == "" and not request.entities and not request.schedule_date
+        assert not request.media.force_file and not request.media.spoiler
+        assert request.media.mime_type == "video/mp4" and held and not held[0].closed
+        name, sent = request.media.attributes
+        assert name.file_name == "recording.mp4"
+        assert (sent.round_message, sent.w, sent.h, sent.duration, sent.video_codec) == (True, 360, 360, 1, "h264")
+        received = tl.DocumentAttributeVideo(0.709, 360, 360, round_message=True, video_codec="h264")
+        if damage == "wrong_kind":
+            received.round_message = False
+        elif damage == "shape":
+            received.w = 352
+        elif damage == "duration":
+            received.duration = 2
+        elif damage == "fraction":
+            received.duration = 0.5
+        peer = tl.PeerChannel(9 if damage == "foreign" else 8)
+        header = tl.MessageReplyHeader(reply_to_msg_id=10 if damage == "reply" else 9,
+                                       reply_to_top_id=42, forum_topic=True)
+        body = document(name, received, mime=request.media.mime_type,
+                        size=len(source) - (damage == "size"))
+        raw = row(213, peer, out=True, media=tl.MessageMediaDocument(
+            round=True, document=None if damage == "partial" else body), reply_to=header)
+        raw.message = ""
+        mapping = tl.UpdateMessageID(213, request.random_id + (damage == "mapping"))
+        updates = [mapping, tl.UpdateNewChannelMessage(raw, 1, 1)]
+        if damage == "duplicate":
+            updates.append(mapping)
+        return tl.Updates(updates, [], [], NOW, 1)
+
+    value.upload_file.side_effect = open_original
+    value.side_effect = response
+    params = dto.MessagesSendFileParams(account_id="a", chat_id="-1000000000008", path=str(selected),
+                                        kind="video_note", mime="video/mp4", filename="recording.mp4", duration=1,
+                                        silent=True, topic_id="42", reply_to=dto.ReplyTarget(message_id="9"))
+    if damage is None:
+        result = asyncio.run(uploads.send_file(owner, value, params, current=lambda: None, send_final=final_response(value))).message
+        assert (result.id, result.topic_id, result.reply_to.message_id) == ("213", "42", "9")
+        assert (result.media.kind, result.media.width, result.media.height, result.media.bytes, result.media.duration) == (
+            "video_note", 360, 360, len(source), 1)
+        assert result.media.path is None
+    else:
+        with pytest.raises(rpc.NetworkError) as failure:
+            asyncio.run(uploads.send_file(owner, value, params, current=lambda: None, send_final=final_response(value)))
+        assert failure.value.data == {"outcome": "unknown", "retry_safe": False}
+    assert held[0].closed
+    assert value.await_count == 1
+    assert value.get_messages.await_count == 0
+
+
+def test_round_preflight_and_original_sender_loss_never_dispatch_media(tmp_path):
+    selected = tmp_path / "fixture.mp4"
+    source = ROUND_FIXTURE.read_bytes()
+    selected.write_bytes(source)
+    value, owner = client(), SimpleNamespace(progress=AsyncMock())
+    current = lambda: None
+    for extra, field in [
+        ({"duration": 2}, "duration"), ({"caption": "text"}, "caption"), ({"as_file": True}, "as_file"),
+        ({"spoiler": True}, "spoiler"), ({"mime": "video/webm"}, "mime"), ({"schedule_at": NOW}, "schedule_at"),
+    ]:
+        p = dto.MessagesSendFileParams(account_id="a", chat_id="17", path=str(selected), kind="video_note", **extra)
+        with pytest.raises(rpc.InvalidParams) as failure:
+            asyncio.run(uploads.send_file(owner, value, p, current=current, send_final=final_response(value)))
+        assert failure.value.data["field"] == field
+    p = dto.MessagesSendFileParams(account_id="a", chat_id="17", path=str(selected), kind="video_note")
+    album = dto.MessagesSendAlbumParams(account_id="a", chat_id="17",
+                                         items=[dto.AlbumItem(path=str(selected), kind="video_note")] * 2)
+    with pytest.raises(rpc.NotSupported):
+        asyncio.run(uploads.send_album(owner, value, album))
+    selected.write_bytes(source[:-1])
+    with pytest.raises(rpc.InvalidParams, match="square AVC/AAC"):
+        asyncio.run(uploads.send_file(owner, value, p, current=current, send_final=final_response(value)))
+    selected.write_bytes(source)
+    alias = tmp_path / "linked.mp4"
+    os.link(selected, alias)
+    with pytest.raises(rpc.InvalidParams, match="additional file links"):
+        asyncio.run(uploads.send_file(owner, value, p, current=current, send_final=final_response(value)))
+    alias.unlink()
+    value.get_input_entity.assert_not_awaited()
+    value.upload_file.assert_not_awaited()
+
+    original = value.upload_file.side_effect
+    ownership = True
+
+    async def lose_original(stream, **options):
+        nonlocal ownership
+        result = await original(stream, **options)
+        ownership = False
+        return result
+
+    def protected_current():
+        if not ownership:
+            raise rpc.Unavailable()
+
+    value.upload_file.side_effect = lose_original
+    with pytest.raises(rpc.Unavailable):
+        asyncio.run(uploads.send_file(owner, value, p, current=protected_current, send_final=final_response(value)))
+    value.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("shape", "replaced_document", "refused", "reads"), [
+    ("complete", False, False, 1),
+    ("complete", True, True, 1),
+    ("round-only", False, False, 1),
+    ("empty-doc", False, False, 1),
+    ("empty-doc", True, True, 1),
+    ("missing-round", False, True, 0),
+    ("nonpositive-doc-id", False, True, 0),
+    ("voice-contradiction", False, True, 0),
+    ("malformed-complete", False, True, 0),
+])
+def test_short_video_note_ack_reads_the_exact_original_round_row(tmp_path, shape, replaced_document, refused, reads):
+    source = ROUND_FIXTURE.read_bytes()
+    selected = tmp_path / "round.mp4"
+    selected.write_bytes(source)
+    given, owner = client(), SimpleNamespace(progress=AsyncMock())
+
+    async def send(request):
+        assert isinstance(request, functions.messages.SendMediaRequest)
+        original = document(*request.media.attributes, mime="video/mp4", size=len(source))
+        fetched = document(*request.media.attributes, mime="video/mp4", size=len(source))
+        fetched.id += replaced_document
+        actual = row(213, out=True, media=tl.MessageMediaDocument(document=fetched))
+        actual.message = ""
+        given.get_messages.return_value = actual
+        if shape == "complete":
+            media = tl.MessageMediaDocument(document=original)
+        elif shape == "round-only":
+            media = tl.MessageMediaDocument(round=True)
+        elif shape == "empty-doc":
+            media = tl.MessageMediaDocument(document=tl.DocumentEmpty(original.id))
+        elif shape == "missing-round":
+            media = tl.MessageMediaDocument()
+        elif shape == "nonpositive-doc-id":
+            media = tl.MessageMediaDocument(round=True, document=tl.DocumentEmpty(-1))
+        elif shape == "voice-contradiction":
+            media = tl.MessageMediaDocument(round=True, voice=True)
+        else:
+            original.size += 1
+            media = tl.MessageMediaDocument(round=True, document=original)
+        short = tl.UpdateShortSentMessage(213, 1, 1, NOW, out=True, media=media)
+        payload = bytes(short)
+        with BinaryReader(payload) as reader:
+            observed = reader.tgread_object()
+            assert isinstance(observed, tl.UpdateShortSentMessage) and bytes(observed) == payload
+            assert reader.tell_position() == len(payload)
+            return observed
+
+    given.side_effect = send
+    params = dto.MessagesSendFileParams(account_id="a", chat_id="17", path=str(selected), kind="video_note")
+    if refused:
+        with pytest.raises(rpc.NetworkError) as failure:
+            asyncio.run(uploads.send_file(owner, given, params, current=lambda: None, send_final=final_response(given)))
+        assert failure.value.data == {"outcome": "unknown", "retry_safe": False}
+    else:
+        sent = asyncio.run(uploads.send_file(owner, given, params, current=lambda: None, send_final=final_response(given))).message
+        assert sent.id == "213" and sent.media.kind == "video_note"
+    if reads:
+        given.get_messages.assert_awaited_once_with(tl.InputPeerUser(17, 0), ids=213)
+    else:
+        given.get_messages.assert_not_awaited()
+    given.assert_awaited_once()

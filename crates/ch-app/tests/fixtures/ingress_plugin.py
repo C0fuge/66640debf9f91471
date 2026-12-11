@@ -1,4 +1,5 @@
 """Isolated stdlib file admission fixture using only its temporary account and trace."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -35,12 +36,16 @@ for line in sys.stdin:
     elif method == "messages.send_file":
         path = Path(p["path"])
         assert path.name == "bytes" and path.parent.parent == roots[p["account_id"]]
+        limit = 128 * 1024 if p["kind"] == "video_note" else 4096
         with path.open("rb") as data:
-            content = data.read(4097)
-        assert len(content) <= 4096
+            content = data.read(limit + 1)
+        assert len(content) <= limit
         sequence += 1
         trace = {k: v for k, v in p.items() if k != "path"}
-        trace["body"] = content.hex() if p["kind"] == "voice" else content.decode("ascii")
+        if p["kind"] == "video_note":
+            trace["bodyHash"] = hashlib.sha256(content).hexdigest()
+        else:
+            trace["body"] = content.hex() if p["kind"] == "voice" else content.decode("ascii")
         with open(os.environ["CH_FIXTURE_TRACE"], "a", encoding="utf-8") as out:
             out.write(json.dumps(trace) + "\n")
         if Path(os.environ["CH_FIXTURE_TRACE"]).with_name("lose-reply").is_file():
@@ -49,7 +54,7 @@ for line in sys.stdin:
                    "topic_id": p.get("topic_id"), "direction": "out", "sent_at": "2026-01-01T00:00:00.000Z",
                    "text": p.get("caption", ""), "media": {"kind": p["kind"],
                    "filename": p.get("filename"), "bytes": len(content)}}
-        if p["kind"] == "voice":
+        if p["kind"] in {"voice", "video_note"}:
             message["media"].update(duration=p["duration"], mime=p["mime"])
             if "reply_to" in p:
                 message["reply_to"] = p["reply_to"]

@@ -265,7 +265,7 @@ impl Service {
                 generation,
                 retired: false,
                 import_origin: None,
-                voice: m.is_voice(),
+                recording: m.recording_kind(),
                 state: State::Ready,
                 name: None,
                 bytes: None,

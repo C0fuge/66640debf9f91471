@@ -73,7 +73,7 @@ impl App {
             Request::ListFileStages {thread,request_key,cursor}=>self.ingress.list(thread,request_key,cursor).await,
             Request::CancelFileSelection {thread,session_id,stage_id}=>self.ingress.cancel(thread,session_id,stage_id).await,
             #[cfg(target_os = "linux")]
-            Request::BeginFileImport {thread,session_id,request_key,name,size,purpose}=>self.ingress.begin_import(thread,session_id,request_key,(name,size),purpose.is_some(),admission.import_origin.clone().ok_or(Failure::Unavailable)?).await,
+            Request::BeginFileImport {thread,session_id,request_key,name,size,purpose}=>self.ingress.begin_import(thread,session_id,request_key,(name,size),purpose,admission.import_origin.clone().ok_or(Failure::Unavailable)?).await,
             #[cfg(target_os = "linux")]
             Request::AppendFileImport {thread,session_id,import_id,offset,chunk}=>self.ingress.append_import(thread,session_id,import_id,offset,chunk,admission.import_origin.as_ref().ok_or(Failure::Unavailable)?).await,
             #[cfg(target_os = "linux")]
@@ -88,9 +88,11 @@ impl App {
             Request::FinishFileImport {thread,session_id,import_id}|Request::CancelFileImport {thread,session_id,import_id}=>{let _=(thread,session_id,import_id);Err(Failure::Unsupported)},
             Request::EnqueueFile {thread,session_id,stage_id,caption,as_file,spoiler}=>self.ingress.send(thread,session_id,stage_id,caption,as_file,spoiler).await,
             #[cfg(target_os = "linux")]
-            Request::EnqueueVoice {thread,session_id,stage_id,reply_to}=>self.enqueue_voice(thread,session_id,stage_id,reply_to).await,
+            Request::EnqueueVoice {thread,session_id,stage_id,reply_to}=>self.enqueue_recording(thread,session_id,stage_id,reply_to,ch_core::managed_stage::RecordingKind::Voice).await,
+            #[cfg(target_os = "linux")]
+            Request::EnqueueVideoNote {thread,session_id,stage_id,reply_to}=>self.enqueue_recording(thread,session_id,stage_id,reply_to,ch_core::managed_stage::RecordingKind::VideoNote).await,
             #[cfg(not(target_os = "linux"))]
-            Request::EnqueueVoice {thread,session_id,stage_id,reply_to}=>{let _=(thread,session_id,stage_id,reply_to);Err(Failure::Unsupported)},
+            Request::EnqueueVoice {thread,session_id,stage_id,reply_to} | Request::EnqueueVideoNote {thread,session_id,stage_id,reply_to}=>{let _=(thread,session_id,stage_id,reply_to);Err(Failure::Unsupported)},
             #[cfg(target_os = "linux")]
             Request::SendStagedAlbum {thread,session_id,stage_ids,caption}=>self.ingress.send_album(thread,session_id,stage_ids,caption).await,
             #[cfg(not(target_os = "linux"))]

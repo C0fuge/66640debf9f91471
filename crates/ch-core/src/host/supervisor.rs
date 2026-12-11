@@ -722,7 +722,7 @@ struct PendingOwner {
     #[cfg(target_os = "linux")]
     origin: Option<Arc<LogicalOwnerObservation>>,
     #[cfg(target_os = "linux")]
-    voice: Option<Arc<VoicePublication>>,
+    recording: Option<Arc<RecordingPublication>>,
 }
 struct Pending {
     owner: PendingOwner,
@@ -754,7 +754,8 @@ trait FramePublication: Send + Sync {
 }
 
 #[cfg(target_os = "linux")]
-struct VoicePublication {
+struct RecordingPublication {
+    kind: crate::managed_stage::RecordingKind,
     connection: std::sync::Weak<Conn>,
     producer: super::NativeProducer,
     cancel: CancellationToken,
@@ -766,30 +767,30 @@ struct VoicePublication {
 #[cfg(target_os = "linux")]
 struct LateManagedFile {
     completion: Box<crate::outbox::ManagedCompletion>,
-    voice: Option<Arc<VoicePublication>>,
+    recording: Option<Arc<RecordingPublication>>,
 }
 
 #[cfg(target_os = "linux")]
-impl FramePublication for VoicePublication {
+impl FramePublication for RecordingPublication {
     fn publication_gate(&self) -> Option<&Mutex<()>> { Some(&self.publication) }
 
     fn admit(&self) -> bool {
         let Some(conn) = self.connection.upgrade() else { return false; };
         let mut pending = conn.pending();
         let Some(record) = pending.get(&self.id).filter(|record|
-            record.owner.voice.as_ref().is_some_and(|voice| std::ptr::eq(voice.as_ref(), self))
+            record.owner.recording.as_ref().is_some_and(|recording| std::ptr::eq(recording.as_ref(), self))
         ) else { return false; };
         if !self.cancel.is_cancelled() && Instant::now() < record.deadline
-            && self.producer.supports_voice() && self.producer.same_connection(&conn.producer)
+            && self.producer.supports_recording(self.kind) && self.producer.same_connection(&conn.producer)
         {
             return true;
         }
-        let original = pending.remove(&self.id).expect("same original pending voice");
+        let original = pending.remove(&self.id).expect("same original pending recording");
         drop(pending);
         if let PendingKind::ManagedFile(completion) = original.kind {
             completion.no_wire();
         }
-        let _ = original.reply.send(Err(ErrorObject::new(ErrorCode::Cancelled, "voice frame was not published")));
+        let _ = original.reply.send(Err(ErrorObject::new(ErrorCode::Cancelled, "recording frame was not published")));
         false
     }
 
@@ -951,27 +952,27 @@ impl Conn {
     fn with_response_owner<T>(&self, id: i64,
         response: impl FnOnce(&mut HashMap<i64, Pending>, &mut HashMap<i64, LateManagedFile>) -> T,
     ) -> Option<T> {
-        let voice = {
+        let recording = {
             let pending = self.pending();
             match pending.get(&id) {
-                Some(record) => record.owner.voice.clone(),
-                None => self.late().get(&id).and_then(|record| record.voice.clone()),
+                Some(record) => record.owner.recording.clone(),
+                None => self.late().get(&id).and_then(|record| record.recording.clone()),
             }
         };
         // Same lock order as actual byte zero and timeout hand-off. A match from
         // the first lookup alone cannot grant authority over a newer entry.
-        let _publication = voice.as_ref().map(|voice| voice.publication.lock()
+        let _publication = recording.as_ref().map(|recording| recording.publication.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner));
-        if voice.as_ref().is_some_and(|voice| !voice.published.load(Ordering::Acquire)) {
+        if recording.as_ref().is_some_and(|recording| !recording.published.load(Ordering::Acquire)) {
             return None;
         }
         let mut pending = self.pending();
         let mut late = self.late();
         let current = match pending.get(&id) {
-            Some(record) => record.owner.voice.as_ref(),
-            None => late.get(&id).and_then(|record| record.voice.as_ref()),
+            Some(record) => record.owner.recording.as_ref(),
+            None => late.get(&id).and_then(|record| record.recording.as_ref()),
         };
-        let same = match (voice.as_ref(), current) {
+        let same = match (recording.as_ref(), current) {
             (None, None) => true,
             (Some(original), Some(current)) => Arc::ptr_eq(original, current),
             _ => false,
@@ -988,9 +989,9 @@ impl Conn {
                 && let PendingKind::ManagedFile(completion) = p.kind
             {
                 completion.timeout();
-                let voice = p.owner.voice;
-                if voice.is_none() || late.len() < 4 {
-                    late.insert(id, LateManagedFile { completion, voice });
+                let recording = p.owner.recording;
+                if recording.is_none() || late.len() < 4 {
+                    late.insert(id, LateManagedFile { completion, recording });
                 }
                 notify = Some(p.reply);
                 true
@@ -1011,13 +1012,13 @@ impl Conn {
 
     #[cfg(target_os = "linux")]
     async fn watch_managed_cancel(self: Arc<Self>, id: i64, cancel: CancellationToken,
-        done: oneshot::Receiver<()>, voice: Option<Arc<VoicePublication>>) {
+        done: oneshot::Receiver<()>, recording: Option<Arc<RecordingPublication>>) {
         tokio::select! {
             _ = cancel.cancelled() => {
-                let allowed = if let Some(voice) = voice {
-                    let _publication = voice.publication.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    voice.published.load(Ordering::Acquire) && self.pending().get(&id).is_some_and(|p|
-                        p.owner.voice.as_ref().is_some_and(|current| Arc::ptr_eq(&voice, current)))
+                let allowed = if let Some(recording) = recording {
+                    let _publication = recording.publication.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    recording.published.load(Ordering::Acquire) && self.pending().get(&id).is_some_and(|p|
+                        p.owner.recording.as_ref().is_some_and(|current| Arc::ptr_eq(&recording, current)))
                 } else {
                     self.pending().contains_key(&id)
                 };
@@ -1028,22 +1029,22 @@ impl Conn {
     }
 
     #[cfg(target_os = "linux")]
-    fn expire_voices(&self, now: Instant) {
+    fn expire_recordings(&self, now: Instant) {
         let overdue = self.pending().values().filter(|p| p.deadline <= now)
-            .filter_map(|p| p.owner.voice.clone()).collect::<Vec<_>>();
-        for voice in overdue {
+            .filter_map(|p| p.owner.recording.clone()).collect::<Vec<_>>();
+        for recording in overdue {
             // Same order as writer and reader. Keep Pending locked until the
             // positively published observer is inserted in the bounded late map.
-            let _publication = voice.publication.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _publication = recording.publication.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut pending = self.pending();
-            let Some(p) = pending.remove(&voice.id) else { continue; };
-            let published = voice.published.load(Ordering::Acquire);
+            let Some(p) = pending.remove(&recording.id) else { continue; };
+            let published = recording.published.load(Ordering::Acquire);
             if let PendingKind::ManagedFile(completion) = p.kind {
                 if published {
                     completion.timeout();
                     let mut late = self.late();
                     if late.len() < 4 {
-                        late.insert(voice.id, LateManagedFile { completion, voice: Some(voice.clone()) });
+                        late.insert(recording.id, LateManagedFile { completion, recording: Some(recording.clone()) });
                     }
                 } else {
                     completion.no_wire();
@@ -1051,7 +1052,7 @@ impl Conn {
             }
             drop(pending);
             if published {
-                self.send_cancel(voice.id);
+                self.send_cancel(recording.id);
             }
             let _ = p.reply.send(Err(timeout_error(p.method)));
         }
@@ -1366,23 +1367,24 @@ impl Supervisor {
         if request_id.set(id).is_err() {
             completion.no_wire();let _=reply.send(Err(HostError::ShuttingDown));return;
         }
-        let voice = (grant.params()["kind"] == "voice").then(|| Arc::new(VoicePublication {
-            connection: Arc::downgrade(conn), producer: permit_producer,
-            cancel: cancel.clone(), id, publication: Mutex::new(()), published: AtomicBool::new(false),
-        }));
+        let recording = grant.params()["kind"].as_str().and_then(crate::managed_stage::RecordingKind::from_wire)
+            .map(|kind| Arc::new(RecordingPublication { kind,
+                connection: Arc::downgrade(conn), producer: permit_producer,
+                cancel: cancel.clone(), id, publication: Mutex::new(()), published: AtomicBool::new(false),
+            }));
         let frame=match encode(&Request::new(id,"messages.send_file",grant.params())) {
             Ok(frame)=>frame,Err(error)=>{completion.no_wire();let _=reply.send(Err(HostError::Json(error)));return;}
         };
         let (tx,rx)=oneshot::channel();let (done_tx,done_rx)=oneshot::channel();
         let timeout=self.config.request_timeout("messages.send_file");
-        conn.pending().insert(id,Pending {owner:PendingOwner { voice: voice.clone(), ..Default::default() },
+        conn.pending().insert(id,Pending {owner:PendingOwner { recording: recording.clone(), ..Default::default() },
             kind:PendingKind::ManagedFile(Box::new(completion)),
             method:"messages.send_file",deadline:Instant::now()+timeout,timeout,reply:tx,_done:Some(done_tx)});
         if !grant.publish(|producer| {
             if cancel.is_cancelled() || !producer.same_connection(&conn.producer) {
                 return false;
             }
-            if let Some(gate) = &voice {
+            if let Some(gate) = &recording {
                 conn.send_owned_frame(frame, gate.clone(), gate.clone())
             } else {
                 conn.send_frame(frame)
@@ -1392,7 +1394,7 @@ impl Supervisor {
                 && let PendingKind::ManagedFile(completion)=pending.kind {completion.no_wire();}
             let _=reply.send(Err(HostError::code(ErrorCode::Internal,"managed frame was not queued")));return;
         }
-        tokio::spawn(conn.clone().watch_managed_cancel(id, cancel, done_rx, voice));
+        tokio::spawn(conn.clone().watch_managed_cancel(id, cancel, done_rx, recording));
         tokio::spawn(async move {
             let result=match rx.await {Ok(Ok(value))=>Ok(value),Ok(Err(error))=>Err(HostError::rpc(error)),Err(_)=>Err(HostError::ShuttingDown)};
             let _=reply.send(result);
@@ -2188,14 +2190,14 @@ impl Supervisor {
     fn sweep(&self, conn: &Arc<Conn>) -> Option<String> {
         let now = Instant::now();
         #[cfg(target_os = "linux")]
-        conn.expire_voices(now);
+        conn.expire_recordings(now);
         let expired: Vec<(i64, Pending)> = {
             let mut g = conn.pending();
             let ids: Vec<i64> = g
                 .iter()
                 .filter(|(_, p)| {
                     #[cfg(target_os = "linux")]
-                    if p.owner.voice.is_some() { return false; }
+                    if p.owner.recording.is_some() { return false; }
                     p.deadline <= now
                 })
                 .map(|(id, _)| *id)
@@ -2260,7 +2262,7 @@ impl Supervisor {
                     completion.timeout();
                     // Keep the exact actual observer after the ordinary RPC
                     // deadline. No re-read/re-send or replacement producer.
-                    if conn.late().len()<4 {conn.late().insert(id,LateManagedFile {completion,voice:None});}
+                    if conn.late().len()<4 {conn.late().insert(id,LateManagedFile {completion,recording:None});}
                     let _=p.reply.send(Err(timeout_error(p.method)));
                 }
                 PendingKind::Ping => {

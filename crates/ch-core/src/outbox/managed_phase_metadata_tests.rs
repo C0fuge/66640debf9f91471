@@ -44,7 +44,7 @@ async fn overlapping_actual_phase_scopes_preserve_negative_origins_until_real_qu
  f.core.stage_publisher().check_capacity(&owner,1).await.unwrap();
  let first=f.claim().await;
  let second=VerifiedStageBinding::verify_ready(&owner,&other,1024,|_|Ok(())).unwrap()
-     .claim(Intent {caption:String::new(),as_file:true,spoiler:false, voice_reply: None }).unwrap();
+     .claim(Intent {caption:String::new(),as_file:true,spoiler:false, recording_reply: None }).unwrap();
  // The filesystem may reuse an old metadata inode while both real phase scopes
  // overlap. A scan must retain its negative and wait, never permanently poison
  // the newly named stage from that temporary identity transition.

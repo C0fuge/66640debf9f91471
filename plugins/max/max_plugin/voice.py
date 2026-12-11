@@ -1,5 +1,5 @@
-"""Original MAX voice response and recording checks."""
-from contact_hub_sdk import InvalidParams, NotSupported, PluginError
+"""Duration of one reviewed Ogg Opus recording, in the native MAX unit."""
+from contact_hub_sdk import InvalidParams, NotSupported
 
 MAX_BYTES = 32 * 1024**2
 MAX_SECONDS = 900
@@ -16,15 +16,6 @@ def supported() -> bool:
         return False
     return (__version__ == "2.5.0" and Voice.__module__ == "pymax.files.voice"
             and VoiceAttachPayload.__module__ == "pymax.api.uploads.payloads")
-
-
-def require_response(frame, opcode) -> None:
-    from pymax.protocol import Command, InboundFrame
-
-    # The pinned pending resolver matches command and sequence, but not opcode.
-    if (type(frame) is not InboundFrame or frame.opcode != opcode
-            or frame.cmd != Command.RESPONSE or frame.seq is None):
-        raise PluginError("MAX returned an unrelated voice response")
 
 
 def duration_ms(handle, size: int, seconds: int | None) -> int:

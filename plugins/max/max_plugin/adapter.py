@@ -17,7 +17,7 @@ from typing import Any
 
 from contact_hub_sdk import AuthRequired, Forbidden, InvalidParams, NotFound, NotSupported, PluginError, Unavailable
 
-from . import groups, mapping, media, message_actions, profiles, typing_receive, uploads, voice
+from . import groups, mapping, media, message_actions, profiles, typing_receive, uploads, video_note
 from .discovery import drain_chat_pages, marker
 from .editing import EditPolicy, EditTarget, plain_message, writable_chat
 
@@ -1067,21 +1067,30 @@ class PyMaxAdapter:
 
         invoke, me, check = self._session()
         cid = self._next_cid()
-        message = {"text": text, "cid": cid, "elements": [], "attaches": [item.payload for item in attachments]}
+        parts_to_send = [item.payload for item in attachments]
+        recording_kind = None
+        if len(attachments) == 1:
+            item = attachments[0]
+            if item.kind == "AUDIO":
+                recording_kind = "voice"
+            elif item.kind == "VIDEO" and item.payload.get("videoType") == 1:
+                recording_kind = "video_note"
+                connection = getattr(self.client._app, "connection", None)
+                parts_to_send[0] = video_note.send_payload(item.payload, getattr(connection, "protocol", None))
+        message = {"text": text, "cid": cid, "elements": [], "attaches": parts_to_send}
         if reply_to is not None:
             message["link"] = {"type": "REPLY", "messageId": reply_to}
         if dispatch is not None:
             dispatch()
         response = await invoke(Opcode.MSG_SEND, {"chatId": chat_id, "notify": True, "message": message})
         check()
-        is_voice = len(attachments) == 1 and attachments[0].kind == "AUDIO"
-        if is_voice:
-            voice.require_response(response, Opcode.MSG_SEND)
+        if recording_kind is not None:
+            uploads.require_recording_response(response, Opcode.MSG_SEND)
         envelope = require_payload_dict(response)
         payload = envelope
         if "message" in payload:
             echoed_chat = payload.get("chatId")
-            if ((not is_voice or echoed_chat is not None) and response_id(echoed_chat) != chat_id
+            if ((recording_kind is None or echoed_chat is not None) and response_id(echoed_chat) != chat_id
                     or payload.get("postId") is not None):
                 raise PluginError("MAX returned an attachment confirmation for another conversation")
             payload = payload["message"]
@@ -1096,15 +1105,16 @@ class PyMaxAdapter:
         if len(attachments) == 1:
             attachment = attachments[0]
             kind = attachment.kind
-            if is_voice:
-                # Missing or null echoes do not weaken the original response
-                # waiter or the required sender and exact AUDIO receipt.
-                if (result.media is None or result.media.kind != "voice" or reply_to is None and raw.link is not None
+            if recording_kind is not None:
+                # A nullable chat or cid echo is optional on the original
+                # response. The exact sender and attachment still bind it.
+                if (result.media is None or result.media.kind != recording_kind or reply_to is None and raw.link is not None
                         or payload.get("chatId") is not None and response_id(payload["chatId"]) != chat_id
                         or payload.get("cid") is not None and response_id(payload["cid"]) != cid
                         or payload is not envelope and envelope.get("cid") is not None and response_id(envelope["cid"]) != cid):
-                    raise PluginError("MAX did not confirm the requested voice message")
-                result.media.duration = uploads.voice_receipt(parts[0], attachment, response_id)
+                    raise PluginError("MAX did not confirm the requested recording")
+                receipt = uploads.voice_receipt if recording_kind == "voice" else video_note.receipt
+                result.media.duration = receipt(parts[0], attachment, response_id)
             else:
                 identity = {"PHOTO": "photoId", "FILE": "fileId", "VIDEO": "videoId"}[kind]
                 if (not isinstance(parts[0], dict) or parts[0].get("_type") != kind

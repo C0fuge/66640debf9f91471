@@ -121,8 +121,9 @@ def make_client(path, api_id, api_hash, proxy):
         client = TelegramClient(str(path), api_id, api_hash, proxy=proxy, base_logger=logger,
                                 auto_reconnect=False, connection_retries=0, request_retries=0,
                                 flood_sleep_threshold=0, sequential_updates=True, catch_up=True)
-        from .live_updates import install
-        install(client)
+        from . import live_updates, round_video_transport
+        live_updates.install(client)
+        round_video_transport.install(client)
         try:
             if path.name == "telegram.session":
                 sign_out_session.tracked(client, path, space, directory_fd)

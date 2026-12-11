@@ -445,7 +445,7 @@ pub(crate) fn is_control(value: &Value) -> bool {
 }
 impl App {
     #[cfg(target_os = "linux")]
-    pub fn can_capture_voice(&self) -> bool {
+    pub fn can_capture_recording(&self) -> bool {
         !self.app_lock.expired()
             && !self.app_lock.is_locked()
             && !self.stop.is_cancelled()

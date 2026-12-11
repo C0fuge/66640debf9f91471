@@ -52,8 +52,8 @@ impl StagePublisher {
         self.copy_purpose(binding,description,input,checkpoint,super::copy::Kind::Photo).await
     }
     /// Validate exactly the just-copied private recording before its durable Ready birth.
-    pub async fn copy_voice_import<C, L>(&self, binding: AccountStorageBinding, description: CopyDescription,
-        input: super::ImportSpool, checkpoint: C, live: L) -> Result<Manifest>
+    pub async fn copy_recording_import<C, L>(&self, binding: AccountStorageBinding, description: CopyDescription,
+        input: super::ImportSpool, kind: super::RecordingKind, checkpoint: C, live: L) -> Result<Manifest>
     where C: FnMut(u64) -> Result<()> + Send + 'static,
         L: Fn() -> Result<()> + Send + Sync + 'static {
         let stopped = self.jobs.stopped();
@@ -62,7 +62,7 @@ impl StagePublisher {
             if stopped.is_cancelled() || revoked.is_cancelled() { return Err(Error::Cancelled); }
             live()
         });
-        self.copy_purpose(binding, description, input, checkpoint, super::copy::Kind::Voice(live)).await
+        self.copy_purpose(binding, description, input, checkpoint, super::copy::Kind::Recording(kind, live)).await
     }
 
     async fn copy_purpose<I,C>(&self,binding:AccountStorageBinding,description:CopyDescription,
@@ -80,7 +80,7 @@ impl StagePublisher {
             super::copy::copy_ready_stage(&binding,description,&mut counted.input,&kind,|count| {
                 if stopped.is_cancelled() {return Err(Error::Cancelled);}
                 checkpoint(count)
-            },|dir,manifest|journal.record(&binding,dir,manifest,kind.voice_liveness().cloned()))
+            },|dir,manifest|journal.record(&binding,dir,manifest,kind.recording().map(|(_, live)| live.clone())))
         }).await.map_err(|error|match error {
             crate::managed_sources::Error::Busy=>Error::Busy,
             crate::managed_sources::Error::Closed=>Error::Cancelled,
@@ -196,7 +196,7 @@ impl StagePublisher {
     }
 
     fn record(&self,binding:&AccountStorageBinding,dir:&super::fd::Dir,manifest:&Manifest,
-        live: Option<super::copy::VoiceLiveness>)
+        live: Option<super::copy::RecordingLiveness>)
         ->std::result::Result<(),PublicationWriteError> {
         self.protection.check(binding).map_err(PublicationWriteError::Refused)?;
         let identity=super::PublicationIdentity::capture(binding,dir,manifest).map_err(PublicationWriteError::Refused)?;

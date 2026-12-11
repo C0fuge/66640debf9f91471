@@ -467,7 +467,7 @@ async fn claimed_before_core_and_damaged_bytes_recover_without_inserting() {
         caption: " literal  ".into(),
         as_file: true,
         spoiler: false,
-        voice_reply: None,
+        recording_reply: None,
     };
     let claim = stage
         .verify(fs::MAX_BYTES, |_| Ok(()))

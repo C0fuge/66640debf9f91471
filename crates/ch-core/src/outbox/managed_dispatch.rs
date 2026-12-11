@@ -119,7 +119,8 @@ impl Settlement {fn unchanged()->Self {Self {changes:vec![],matched:None}}}
 impl Completion {
     // Exercise the real Host observer and proof reservation in isolation, with
     // no durable dispatch row (the App integration fixture covers settlement).
-    pub(crate) fn for_voice_transport_test(core: &crate::runtime::Core, producer: NativeProducer) -> Self {
+    pub(crate) fn for_recording_transport_test(core: &crate::runtime::Core, producer: NativeProducer,
+        kind: crate::managed_stage::RecordingKind) -> Self {
         let proofs = core.managed_proofs().clone();
         let ticket = proofs.reserve_native().unwrap();
         let db = core.open_db().unwrap();
@@ -127,7 +128,7 @@ impl Completion {
         let send_lease = core.ingest().shared_ingest().lock().unwrap().ordinary_send_fence()
             .send(producer.account(), "chat").unwrap();
         let row = OutboxRow { id: -1, chat_id: "chat".into(), account_id: owner.account_id.clone(),
-            params: serde_json::json!({"kind":"voice"}), ..Default::default() };
+            params: serde_json::json!({"kind":kind.file_kind()}), ..Default::default() };
         let attempt = Attempt { id: -1, nonce: "transport-test".into(), source: -1,
             stage: "transport-test".into(), fingerprint: String::new(), row, owner,
             producer_nonce: producer.nonce().into(), releases_source: false, origin: producer.origin(),
@@ -218,16 +219,16 @@ fn validated_message(attempt:&Attempt,value:&serde_json::Value)->Result<ch_proto
     let mut message=result.message;
     let expected=match attempt.row.params.get("kind").and_then(serde_json::Value::as_str) {
         Some("photo")=>MediaKind::Photo,Some("document")=>MediaKind::Document,
-        Some("video")=>MediaKind::Video,Some("voice")=>MediaKind::Voice,
+        Some("video")=>MediaKind::Video,Some("voice")=>MediaKind::Voice,Some("video_note")=>MediaKind::VideoNote,
         _=>return Err(OutboxError::AdmissionConflict),
     };
     if message.id.is_empty() || message.id.len()>4096 || message.id.starts_with("local:") || message.direction!=Direction::Out
         || message.chat_id!=attempt.row.chat_id || message.topic_id!=attempt.row.topic_id
         || message.media.as_ref().is_none_or(|media|media.kind!=expected)
-        || expected == MediaKind::Voice
+        || matches!(expected, MediaKind::Voice | MediaKind::VideoNote)
             && attempt.row.params.pointer("/reply_to/message_id").and_then(serde_json::Value::as_str)
                 != message.reply_to.as_ref().map(|reply| reply.message_id.as_str())
-        || expected == MediaKind::Voice
+        || matches!(expected, MediaKind::Voice | MediaKind::VideoNote)
             && message.reply_to.as_ref().and_then(|reply| reply.chat_id.as_ref())
                 .is_some_and(|chat| chat != &attempt.row.chat_id)
     {return Err(OutboxError::AdmissionConflict);}
@@ -413,7 +414,7 @@ pub(super) async fn dispatch(inner:Arc<Inner>,row:OutboxRow,input:SourceInput,
     if producer.account()!=owner.account_id || producer.plugin()!=owner.plugin_id || !producer.live() {
         return Err(OutboxError::AdmissionConflict);
     }
-    if identity.manifest().is_voice() && !producer.supports_voice() {
+    if identity.manifest().recording_kind().is_some_and(|kind| !producer.supports_recording(kind)) {
         return Err(OutboxError::ManagedUnavailable);
     }
     let scope=context.host.file_admission_scope(&owner.plugin_id,&owner.account_id,&canonical,identity.manifest().size)
@@ -473,7 +474,7 @@ pub(super) async fn dispatch(inner:Arc<Inner>,row:OutboxRow,input:SourceInput,
         if let Some(topic)=&current.topic_id
             && !ch_db::get_topic(tx,target.id,topic)?.is_some_and(|topic|!topic.closed && !topic.is_gone)
         {return Err(OutboxError::AdmissionConflict);}
-        if !identity.manifest().check_voice_reply(tx)? {
+        if !identity.manifest().check_recording_reply(tx)? {
             return Err(OutboxError::AdmissionConflict);
         }
         let intent=serde_json::to_string(&canonical)?;

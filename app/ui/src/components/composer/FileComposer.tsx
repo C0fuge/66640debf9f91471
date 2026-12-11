@@ -3,7 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type 
 import type { ChatSummary, CoreChange, CoreClient, FileStage, FileStagePage, Inventory } from "../../core";
 import { useNativeFileDrop, type NativeDropOffer } from "./useNativeFileDrop";
 import { nativeDropBusy, nativeDropChanges, stageNativeBatch, type NativeDropResult } from "./nativeDropTransfer";
-import { fileImportAvailable, validFileImportName } from "../../core/fileImport";
+import { fileImportAvailable, recordingStageKind, validFileImportName } from "../../core/fileImport";
 import { fileImportQueue, maxFilesPerImport, type FileImportInput, type FileImportSource } from "./fileImport";
 import { failureText, threadId } from "../thread/shared";
 import { useAccountReads } from "../thread/useAccountReads";
@@ -33,14 +33,15 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album }: {
     if (!rememberFileDraft(client, stage, next)) { setDraftError("File draft storage is full. Reopen the app before editing another file caption."); return; }
     setDraftError(null); setDraft(next);
   }
-  const editable = stage.voice !== true && stage.state === "ready" && !action && !album?.checked;
+  const recording = recordingStageKind(stage);
+  const editable = !recording && stage.state === "ready" && !action && !album?.checked;
   const tooLarge = access.maxBytes !== null && stage.bytes !== null && BigInt(stage.bytes) > BigInt(access.maxBytes);
   const send = editable && !busy && !restricted && access.canSend && !tooLarge && validCaption(draft.caption)
     && (!draft.asFile || access.asFile) && (!draft.spoiler || access.spoiler);
   const canCancel = ["choosing", "copying", "ready", "verifying", "albumSent"].includes(stage.state) && !action?.pending && action?.kind !== "cancel";
   const notice = stageNotice(stage);
   return <li className="composer-file-stage">
-    <div className="composer-outbox-row"><strong>{stage.voice === true ? t("Voice recording") : stage.name ?? t("Selected file")}</strong><span>{renderNotice(labels[stage.state])}</span></div>
+    <div className="composer-outbox-row"><strong>{recording === "voice" ? t("Voice recording") : recording === "video_note" ? t("Round video recording") : stage.name ?? t("Selected file")}</strong><span>{renderNotice(labels[stage.state])}</span></div>
     {stage.bytes !== null && <div className="composer-file-meta">{size(stage.bytes, locale)}
       {stage.format !== null && <span> · {stage.format === "other" ? t("File") : t("{format} header", { format: stage.format.toUpperCase() })}</span>}</div>}
     {stage.state === "copying" && <div className="composer-status">{stage.copiedBytes === null ? t("Copy progress unavailable.") : stage.bytes === null ? t("Copied {done}", { done: size(stage.copiedBytes, locale) }) : t("Copied {done} of {total}", { done: size(stage.copiedBytes, locale), total: size(stage.bytes, locale) })}</div>}
@@ -52,7 +53,7 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album }: {
     {album && stage.state === "ready" && <label><input type="checkbox" checked={album.checked}
       disabled={busy || restricted || tooLarge || !!action || album.full && !album.checked}
       onChange={album.toggle} /> {t("Add to album")}</label>}
-    {stage.voice !== true && stage.state === "ready" && !album?.checked && <div className="composer-file-review">
+    {!recording && stage.state === "ready" && !album?.checked && <div className="composer-file-review">
       <label>{t("File caption")}<textarea rows={2} aria-label={t("File caption")} value={draft.caption} readOnly={!editable}
         onChange={e => update({ caption: e.target.value })} /></label>
       {!validCaption(draft.caption) && <span role="status">{t("Caption is too long (up to 1,024 characters).")}</span>}
@@ -66,12 +67,12 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album }: {
 }
 
 export function FileComposer({ client, chat, importEnabled = false, importInput, nativeDropEnabled, composer, onActivity,
-  blocked = false, onVoiceSession }: {
+  blocked = false, onRecordingSession }: {
   client: CoreClient; chat: ChatSummary; importEnabled?: boolean; importInput?: RefObject<FileImportInput | null>;
   nativeDropEnabled?: boolean; composer?: RefObject<HTMLElement | null>;
   onActivity?: (active: boolean) => void;
   blocked?: boolean;
-  onVoiceSession?: (sessionId: string | null) => void;
+  onRecordingSession?: (sessionId: string | null) => void;
 }) {
   const { t, renderNotice, formatNumber } = useLocale();
   const [inventory, setInventory] = useState<Inventory | null>(null);
@@ -85,7 +86,8 @@ export function FileComposer({ client, chat, importEnabled = false, importInput,
   const { thread } = chat;
   const imports = useMemo(() => fileImportQueue(client), [client]);
   const activeImport = useSyncExternalStore(imports.subscribe, imports.snapshot);
-  const ownImport = activeImport && activeImport.source !== "voice" && threadId(activeImport.thread) === threadId(thread) ? activeImport : null;
+  const ownImport = activeImport && (activeImport.source === "paste" || activeImport.source === "drop")
+    && threadId(activeImport.thread) === threadId(thread) ? activeImport : null;
   const nativeChanges = useMemo(nativeDropChanges, [client, thread.accountId, thread.chatId, thread.topicId]);
   const nativeRun = useRef<NativeDropOffer | null>(null);
   const [nativeProgress, setNativeProgress] = useState<{ source: "drop"; position: number; total: number; cancelling: boolean } | null>(null);
@@ -170,9 +172,9 @@ export function FileComposer({ client, chat, importEnabled = false, importInput,
   const fileActive = !!progress || reads.busy || hasActive || unsettled || starts.length > 0
     || (page?.items.some(stage => stage.state === "ready" || stage.state === "admissionUnknown" || stage.state === "albumUnknown") ?? false);
   useLayoutEffect(() => { onActivity?.(fileActive); }, [fileActive, onActivity]);
-  const voiceSession = reads.subscribed && !reads.error && observedImport === importEpoch.current
+  const recordingSession = reads.subscribed && !reads.error && observedImport === importEpoch.current
     && page && (blocked || page.remainingRequestKeys > 0) ? page.sessionId : null;
-  useLayoutEffect(() => { onVoiceSession?.(voiceSession); }, [voiceSession, onVoiceSession]);
+  useLayoutEffect(() => { onRecordingSession?.(recordingSession); }, [recordingSession, onRecordingSession]);
   const choose = !blocked && access.canChoose && access.canSend && chat.canPost !== false && page !== null && page.remainingRequestKeys > 0
     && starts.length === 0 && !hasActive && !unsettled && reads.subscribed && !reads.busy && !reads.error;
   const nativeReady = nativeDropEnabled && !!client.nativeFileDrop && access.canSend && chat.canPost !== false
@@ -267,7 +269,7 @@ export function FileComposer({ client, chat, importEnabled = false, importInput,
     });
   }
   function mutate(stage: FileStage, kind: "send" | "cancel", intent?: FileSend) {
-    if (blocked || kind === "send" && stage.voice === true) return;
+    if (blocked || kind === "send" && recordingStageKind(stage)) return;
     setNotice(null);
     reads.run(async active => {
       try {

@@ -1,6 +1,6 @@
 import { chatNotificationMethods, validChatNotificationParams, validChatNotificationView, validNotificationExceptions,
   type ChatNotificationMethod, type SetChatNotificationMode } from "../chatNotifications";
-import { fileImportMethods, validFileImportParams, validFileImportReply, validVoiceEnqueue, validVoiceOutcome, type FileImportMethod } from "../fileImport";
+import { fileImportMethods, validFileImportParams, validFileImportReply, validRecordingEnqueue, validRecordingOutcome, type FileImportMethod } from "../fileImport";
 import { validChatActivityChange } from "../chatActivity";
 import { validChatPreviewFields } from "../chatPreview";
 import { validConversationRead } from "../conversationRead";
@@ -155,8 +155,8 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
   authorityAdmissions.add("setMaxChatFolderRules");
   function method<K extends keyof CoreOperations>(name: K) {
     const call=async (params: Parameters<CoreOperations[K]>[0]): Promise<Awaited<ReturnType<CoreOperations[K]>>> => {
-      if (name === "enqueueVoice") {
-        if (!validVoiceEnqueue(params)) throw { ...failure("invalid_request"), retrySafe: false };
+      if (name === "enqueueVoice" || name === "enqueueVideoNote") {
+        if (!validRecordingEnqueue(params)) throw { ...failure("invalid_request"), retrySafe: false };
         const input = structuredClone(params);
         const unknown = { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
         let reply: unknown;
@@ -168,7 +168,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
           if (isObject(cause)) throw { ...cause, retrySafe: false };
           throw unknown;
         }
-        if (!closed(reply, ["ok", "value"]) || !validVoiceOutcome(value, input)) throw unknown;
+        if (!closed(reply, ["ok", "value"]) || !validRecordingOutcome(value, input, name === "enqueueVoice" ? "voice" : "video_note")) throw unknown;
         return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
       }
       if (fileImportMethods.includes(name as FileImportMethod)) {
@@ -866,6 +866,7 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     cancelFileSelection: method("cancelFileSelection"),
     enqueueFile: method("enqueueFile"),
     enqueueVoice: method("enqueueVoice"),
+    enqueueVideoNote: method("enqueueVideoNote"),
     sendStagedAlbum: method("sendStagedAlbum"),
     listOutbox: method("listOutbox"),
     cancelOutbox: method("cancelOutbox"),
