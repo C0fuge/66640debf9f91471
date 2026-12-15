@@ -2,7 +2,7 @@
 use super::{Applied, Change, Ingest, IngestError, Result, merge};
 use crate::runtime::{AccountStorageBinding, AccountStorageObservation};
 use ch_db::{ConversationRow, MessageRow, TopicRow, ts_to_millis};
-use ch_protocol::{common::is_valid_id, dto::{Direction, Entity, Message}};
+use ch_protocol::{common::is_valid_id, dto::{Direction, Entity, MediaKind, Message}};
 use rusqlite::Connection;
 use std::collections::BTreeSet;
 use tokio_util::sync::CancellationToken;
@@ -16,6 +16,28 @@ pub struct MessageActionTarget {
     pub topic: Option<TopicRow>,
     /// One to one hundred unique selected original message incarnations.
     pub messages: Vec<MessageRow>,
+}
+
+impl MessageActionTarget {
+    /// A specific outgoing text message or a captionable media message.
+    pub fn editable(row: &MessageRow, caption: bool) -> bool {
+        row.direction == "out" && row.action.is_none() && row.poll.is_none()
+            && row.location.is_none() && row.contact_card.is_none() && row.dice.is_none()
+            && row.deleted_at.is_none() && !row.is_scheduled
+            && if caption {
+                row.media.as_ref().is_some_and(|media| matches!(
+                    media.kind, MediaKind::Photo | MediaKind::Video | MediaKind::Gif
+                    | MediaKind::Music | MediaKind::Document | MediaKind::Voice
+                ))
+            } else {
+                row.text.is_some() && row.media.is_none()
+            }
+    }
+
+    /// Cache path changes do not replace the message attachment.
+    pub fn same_attachment(original: &MessageRow, current: &MessageRow) -> bool {
+        original.grouped_id == current.grouped_id && merge::media_content_eq(&original.media, &current.media)
+    }
 }
 
 /// The one confirmed native effect; the target itself supplies all selected IDs.
@@ -53,10 +75,7 @@ impl Affected {
 fn eligible(row: &MessageRow, effect: &MessageActionEffect<'_>) -> bool {
     !matches!(row.delivery.as_deref(),Some("sending"|"failed"))
         && match effect {
-            MessageActionEffect::Edited(_) => row.direction=="out" && row.text.is_some()
-                && row.media.is_none() && row.action.is_none() && row.poll.is_none()
-                && row.location.is_none() && row.contact_card.is_none() && row.dice.is_none()
-                && row.deleted_at.is_none() && !row.is_scheduled,
+            MessageActionEffect::Edited(_) => MessageActionTarget::editable(row, row.media.is_some()),
             MessageActionEffect::Pinned(_) => row.deleted_at.is_none(),
             MessageActionEffect::Deleted => true,
         }
@@ -106,6 +125,13 @@ fn validate(target: &MessageActionTarget, effect: &MessageActionEffect<'_>) -> R
             || observed.direction.as_str()!=row.direction || ts_to_millis(observed.sent_at)!=row.sent_at
             || row.sender_id.as_ref().zip(observed.sender_id.as_ref()).is_some_and(|(a,b)|a!=b)
             || !matches!(observed.direction,Direction::Out) {return Err(refused());}
+        if let Some(media) = &row.media
+            && (observed.media.as_ref().map(|m| &m.kind) != Some(&media.kind)
+                || observed.grouped_id != row.grouped_id || observed.text.is_none()
+                || observed.entities.is_none())
+        {
+            return Err(refused());
+        }
     }
     Ok(())
 }
@@ -124,7 +150,11 @@ fn rows(conn: &Connection, target: &MessageActionTarget, effect: &MessageActionE
         if !same_message(original,&current) || !eligible(&current,effect) {return Err(refused());}
         match effect {
             MessageActionEffect::Edited(observed)=> {
-                if current.sender_id.as_ref().zip(observed.sender_id.as_ref()).is_some_and(|(a,b)|a!=b) {return Err(refused());}
+                if current.sender_id.as_ref().zip(observed.sender_id.as_ref()).is_some_and(|(a,b)|a!=b)
+                    || !MessageActionTarget::same_attachment(original, &current)
+                {
+                    return Err(refused());
+                }
                 let actual=Affected::from(&current);let confirmed=Affected::confirmed(original,observed);
                 if actual!=confirmed && (post || actual!=Affected::from(original)) {return Err(refused());}
                 if merge::is_stale_edit(&current,observed) && actual!=confirmed {return Err(refused());}
@@ -193,6 +223,11 @@ impl Ingest {
         binding: &AccountStorageBinding, stop: &CancellationToken, target: &MessageActionTarget,
         effect: MessageActionEffect<'_>, check: impl Fn(&Connection)->Result<()>) -> Result<Applied> {
         validate(target,&effect)?;
+        if matches!(&effect, MessageActionEffect::Edited(_))
+            && target.messages[0].media.is_some() && owner.owner().plugin_id != "telegram"
+        {
+            return Err(refused());
+        }
         let tx=self.db.transaction()?;let now=ch_db::now_millis();
         let mut applied=Applied::new(&owner.owner().account_id,"local.message_action");
         authority(&tx,owner,binding,stop,target)?;check(&tx)?;

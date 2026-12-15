@@ -153,6 +153,10 @@ def handle(frame):
                    "edited": True, "edited_at": "2026-11-02T00:00:00.000Z"}
         if params["message_id"] == "topic-message":
             message["topic_id"] = "closed"
+        if mode.startswith("caption-"):
+            assert params["message_id"] == "photo" and "path" not in params
+            message["media"] = {"kind": "video" if mode == "caption-wrong-attachment" else "photo"}
+            message["grouped_id"] = "album"
         result = {"message": message}
         event = ("message.edited", {"account_id": params["account_id"], "message": message})
         if mode == "missing":

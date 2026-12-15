@@ -6,7 +6,7 @@ import pytest
 from contact_hub_sdk import errors as rpc, types as dto
 from telethon import errors as tg, functions, types as tl
 
-from stub import NOW, row
+from stub import NOW, photo, row
 from telegram_plugin import actions, activity
 from telegram_plugin.session import translated
 
@@ -103,6 +103,31 @@ def test_edit_without_text_preserves_original_entities():
         await actions.edit(value, dto.MessagesEditParams(account_id="a", chat_id="17", message_id="4", no_webpage=False))
         req = value.await_args.args[0]
         assert req.message == "Row 4" and req.entities == original.entities and req.no_webpage is False
+    asyncio.run(exercise())
+
+
+def test_caption_edits_send_only_text_and_preserve_the_original_album_photo():
+    async def exercise():
+        value = client()
+        original = row(4, out=True, media=tl.MessageMediaPhoto(photo=photo()), grouped_id=123)
+        original.message = ""
+        value.get_messages.return_value = original
+
+        async def edit_caption(req):
+            assert isinstance(req, functions.messages.EditMessageRequest)
+            assert req.id == 4 and req.media is None
+            original.message, original.entities, original.edit_date = req.message, req.entities, NOW
+            return tl.Updates([tl.UpdateEditMessage(original, 1, 1)], [], [], NOW, 1)
+
+        value.side_effect = edit_caption
+        for caption in ("New caption", ""):
+            result = await actions.edit(value, dto.MessagesEditParams(
+                account_id="a", chat_id="17", message_id="4", text=caption, entities=[],
+            ))
+            assert result.message.text == caption and result.message.entities == []
+            assert result.message.media.kind == "photo" and result.message.grouped_id == "123"
+        assert value.await_count == 2
+
     asyncio.run(exercise())
 
 

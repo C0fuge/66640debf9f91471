@@ -435,7 +435,14 @@ pub(crate) enum Request {
     GetOwnProfile {account_id:String},
     GetSenderProfile {thread:Thread,selection:crate::replies::Selection},
     ListPinnedMessages {thread:Thread,limit:u32,cursor:Option<String>},
-    EditText { thread: Thread, message_id: String, text: String, entities: Vec<Span> },
+    EditText {
+        thread: Thread,
+        message_id: String,
+        text: String,
+        entities: Vec<Span>,
+        #[serde(default)]
+        caption: bool,
+    },
     DeleteMessages { thread: Thread, message_ids: Vec<String>, revoke: bool },
     PinMessage { thread: Thread, message_id: String, silent: bool },
     UnpinMessage { thread: Thread, message_id: String },

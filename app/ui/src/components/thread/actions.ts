@@ -2,23 +2,31 @@ import type { CoreClient, Message, PluginSummary, TextEntity, ThreadKey } from "
 import { failureText } from "./shared";
 
 export type MessageAction =
-  | { kind: "edit"; messageId: string; text: string; entities: TextEntity[] }
+  | { kind: "edit"; messageId: string; text: string; entities: TextEntity[]; caption?: true }
   | { kind: "delete"; messageIds: string[]; revoke: boolean }
   | { kind: "pin"; messageId: string; silent: boolean }
   | { kind: "unpin"; messageId: string };
+
+const captionKinds = ["photo", "video", "gif", "music", "document", "voice"];
 
 export function messageActions(client: CoreClient, plugin: PluginSummary | null | undefined, message: Message) {
   const has = (key: string) => plugin?.phase === "running" &&
     (plugin.capabilities?.[key] === true || typeof plugin.capabilities?.[key] === "object" && plugin.capabilities[key] !== null);
   const confirmed = !message.messageId.startsWith("local:") && !["sending", "failed"].includes(message.delivery ?? "");
+  const canEdit = typeof client.editText === "function" && has("edit") && has("send.entities") &&
+    message.direction === "out" && !message.poll && !message.deleted;
+  const editText = canEdit && message.text !== null && message.mediaKind === null;
+  const editCaption = canEdit && plugin?.pluginId === "telegram" && confirmed && !!message.messageId &&
+    !Object.hasOwn(message, "serviceAction") &&
+    message.mediaKind !== null && captionKinds.includes(message.mediaKind);
   return {
-    showEdit: typeof client.editText === "function" && has("edit") && has("send.entities") && message.direction === "out" && message.text !== null && message.mediaKind === null && !message.poll && !message.deleted,
+    showEdit: editText || editCaption,
     showDelete: typeof client.deleteMessages === "function" && has("delete"),
     showPin: typeof client.pinMessage === "function" && has("pin") && !message.deleted,
     showUnpin: typeof client.unpinMessage === "function" && has("unpin") && !message.deleted,
     // Bundled UI/core versions must match; method checks also protect fixture/older clients.
-    edit: typeof client.editText === "function" && has("edit") && has("send.entities") && confirmed &&
-      message.direction === "out" && message.text !== null && message.mediaKind === null && !message.poll && !message.deleted,
+    edit: editText && confirmed || editCaption,
+    editCaption,
     delete: typeof client.deleteMessages === "function" && has("delete") && confirmed,
     deleteForMe: has("delete.for_me"),
     pin: typeof client.pinMessage === "function" && has("pin") && confirmed && !message.deleted,
@@ -43,7 +51,10 @@ export function actionSession(client: CoreClient, thread: ThreadKey) {
       const target = { ...thread, topicId };
       try {
         switch (action.kind) {
-          case "edit": await client.editText({ thread: target, messageId: action.messageId, text: action.text, entities: action.entities }); break;
+          case "edit": await client.editText({
+            thread: target, messageId: action.messageId, text: action.text, entities: action.entities,
+            ...(action.caption ? { caption: true } : {}),
+          }); break;
           case "delete": await client.deleteMessages({ thread: target, messageIds: action.messageIds, revoke: action.revoke }); break;
           case "pin": await client.pinMessage({ thread: target, messageId: action.messageId, silent: action.silent }); break;
           case "unpin": await client.unpinMessage({ thread: target, messageId: action.messageId }); break;

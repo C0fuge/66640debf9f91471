@@ -9,12 +9,15 @@ impl App {
         thread_lock(&self.action_locks, &thread.account_id, &thread.chat_id, thread.topic_id.as_deref())
     }
 
-    pub(crate) async fn edit_text(&self, thread: Thread, id: String, text: String, spans: Vec<Span>) -> Result<Value> {
-        if text.trim().is_empty() { return Err(Failure::Invalid); }
+    pub(crate) async fn edit_text(&self, thread: Thread, id: String, mut text: String, spans: Vec<Span>, caption: bool) -> Result<Value> {
+        if text.trim().is_empty() {
+            if !caption { return Err(Failure::Invalid); }
+            text.clear();
+        }
         let entities: Vec<Entity> = spans.into_iter().map(Entity::from).collect();
         validate_spans(&text, &entities)?;
         let guard=self.action_lock(&thread).await?;
-        self.pinned.ordinary_action(thread,crate::pinned::OrdinaryIntent::Edit {id,text,entities},guard,self.changes.clone()).await
+        self.pinned.ordinary_action(thread,crate::pinned::OrdinaryIntent::Edit {id,text,entities,caption},guard,self.changes.clone()).await
     }
 
     pub(crate) async fn delete_messages(&self, thread: Thread, ids: Vec<String>, revoke: bool) -> Result<Value> {

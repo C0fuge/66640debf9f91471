@@ -155,3 +155,45 @@ test("delete dialog requires an explicit supported scope and edit text stays out
   assert.match(deletion, /type="submit" disabled=""/); assert.match(dialog("delete", true), /Only me/);
   assert.match(dialog("edit", false), /<textarea[^>]*>original 😀<\/textarea>/);
 });
+
+test("Telegram caption editing is limited to confirmed outgoing media and accepts empty captions", async () => {
+  const requests: CoreRequest[] = [];
+  const core = createNativeClient(async (_, args) => {
+    requests.push(JSON.parse(args.raw as string) as CoreRequest);
+    return { ok: true, value: null };
+  });
+  const telegram = { ...plugin, pluginId: "telegram" };
+  const photo: Message = { ...message, mediaKind: "photo", text: null, entities: [] };
+  for (const mediaKind of ["photo", "video", "gif", "music", "document", "voice"]) {
+    assert.equal(messageActions(core, telegram, { ...photo, mediaKind }).editCaption, true, mediaKind);
+  }
+  for (const row of [
+    { ...photo, direction: "in" as const }, { ...photo, deleted: true },
+    { ...photo, serviceAction: { kind: "other" as const } }, { ...photo, mediaKind: "sticker" },
+    { ...photo, messageId: "local:photo" }, { ...photo, delivery: "failed" },
+  ]) {
+    assert.equal(messageActions(core, telegram, row).showEdit, false);
+  }
+  assert.equal(messageActions(core, { ...plugin, pluginId: "max" }, photo).showEdit, false);
+  assert.equal(messageActions(core, { ...telegram, capabilities: { edit: true } }, photo).showEdit, false);
+  assert.match(renderToStaticMarkup(createElement(MessageActionButtons, {
+    client: core, plugin: telegram, message: photo, disabled: false, select() {},
+  })), />Edit caption</);
+
+  const dialog = (source: Message, caption?: true) => renderToStaticMarkup(createElement(MessageActionDialog, {
+    selection: { kind: "edit", message: source, deleteForMe: false, caption }, busy: false, close() {}, submit() {},
+  }));
+  assert.match(dialog(photo, true), /Caption<textarea/);
+  assert.match(dialog({ ...photo, text: "Old caption" }, true), /<textarea[^>]*>Old caption<\/textarea>/);
+  assert.match(dialog(photo, true), /type="submit">Edit caption</);
+  assert.match(dialog({ ...message, text: "" }), /type="submit" disabled="">Edit message</);
+
+  const session = actionSession(core, thread);
+  const captions = ["New caption", "Changed caption", ""];
+  for (const text of captions) {
+    assert.equal((await session.perform({ kind: "edit", messageId: photo.messageId, text, entities: [], caption: true })).ok, true);
+  }
+  assert.deepEqual(requests, captions.map(text => ({
+    method: "editText", params: { thread, messageId: photo.messageId, text, entities: [], caption: true },
+  })));
+});

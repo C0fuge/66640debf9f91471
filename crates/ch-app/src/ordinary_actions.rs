@@ -8,17 +8,18 @@ use tokio::sync::{OwnedMutexGuard,broadcast};
 
 #[derive(Clone)]
 pub(crate) enum Intent {
-    Edit {id:String,text:String,entities:Vec<Entity>},
+    Edit {id:String,text:String,entities:Vec<Entity>,caption:bool},
     Delete {ids:Vec<String>,revoke:bool},
     Pin {id:String,silent:Option<bool>},
 }
 impl Intent {
+    fn edits_caption(&self) -> bool { matches!(self, Self::Edit { caption: true, .. }) }
     fn ids(&self)->&[String] {match self {Self::Edit {id,..}|Self::Pin {id,..}=>std::slice::from_ref(id),Self::Delete {ids,..}=>ids}}
     fn method(&self)->&'static str {match self {Self::Edit {..}=>"messages.edit",Self::Delete {..}=>"messages.delete",Self::Pin {silent:Some(_),..}=>"messages.pin",Self::Pin {silent:None,..}=>"messages.unpin"}}
     fn params(&self,thread:&Thread)->Result<Value> {
         let account_id=thread.account_id.clone();let chat_id=thread.chat_id.clone();
         match self {
-            Self::Edit {id,text,entities}=>serde_json::to_value(MessagesEditParams {account_id,chat_id,message_id:id.clone(),text:Some(text.clone()),entities:Some(entities.clone()),..Default::default()}),
+            Self::Edit {id,text,entities,..}=>serde_json::to_value(MessagesEditParams {account_id,chat_id,message_id:id.clone(),text:Some(text.clone()),entities:Some(entities.clone()),..Default::default()}),
             Self::Delete {ids,revoke}=>serde_json::to_value(MessagesDeleteParams {account_id,chat_id,message_ids:ids.clone(),revoke:*revoke}),
             Self::Pin {id,silent:Some(silent)}=>serde_json::to_value(MessagesPinParams {account_id,chat_id,message_id:id.clone(),silent:Some(*silent),for_me_only:None}),
             Self::Pin {id,silent:None}=>serde_json::to_value(MessagesUnpinParams {account_id,chat_id,message_id:Some(id.clone())}),
@@ -52,9 +53,7 @@ fn valid(thread:&Thread,intent:&Intent)->bool {
 fn eligible(row:&MessageRow,intent:&Intent)->Result<()> {
     if row.action.is_some() || matches!(row.delivery.as_deref(),Some("sending"|"failed")) {return Err(Failure::Conflict);}
     match intent {
-        Intent::Edit {..} if row.direction!="out" || row.text.is_none() || row.media.is_some()
-            || row.poll.is_some() || row.location.is_some() || row.contact_card.is_some() || row.dice.is_some()
-            || row.deleted_at.is_some() || row.is_scheduled=>Err(Failure::Conflict),
+        Intent::Edit {caption,..} if !MessageActionTarget::editable(row, *caption)=>Err(Failure::Conflict),
         Intent::Pin {..} if row.deleted_at.is_some()=>Err(Failure::Conflict),
         _=>Ok(()),
     }
@@ -76,7 +75,9 @@ fn recheck(db:&Db,thread:&Thread,intent:&Intent,target:&MessageActionTarget)->Re
     let current=capture(db,thread,intent)?;
     if current.chat.id!=target.chat.id || current.chat.created_at!=target.chat.created_at || current.chat.kind!=target.chat.kind
         || current.topic.as_ref().map(|row|(row.id,row.created_at))!=target.topic.as_ref().map(|row|(row.id,row.created_at))
-        || !target.messages.iter().zip(&current.messages).all(|(old,row)|same_message(old,row)) {return Err(Failure::Conflict);}
+        || !target.messages.iter().zip(&current.messages).all(|(old,row)| {
+            same_message(old,row) && (!intent.edits_caption() || MessageActionTarget::same_attachment(old,row))
+        }) {return Err(Failure::Conflict);}
     Ok(())
 }
 fn native_unknown(error:&HostError)->bool {
@@ -113,6 +114,7 @@ impl Service {
         if self.stop.is_cancelled() {return Err(Failure::Unavailable);}
         let owner=self.core.accounts().storage_observation_for(&action.thread.account_id).await?;
         let plugin=owner.owner().plugin_id.clone();
+        if action.intent.edits_caption() && plugin != "telegram" { return Err(Failure::Unsupported); }
         let caps=self.core.host().plugin_state(&plugin).and_then(|state|state.capabilities().cloned()).ok_or(Failure::Unavailable)?;
         let run=self.core.host().running_account_token(&plugin,&action.thread.account_id).ok_or(Failure::Unavailable)?;
         let original=Original {owner,run,caps,method:action.intent.method(),params:action.intent.params(&action.thread)?};
@@ -142,9 +144,14 @@ impl Service {
         }.map_err(|error|if definite(&error) {Failure::from(&error)} else {action.unknown()})?;
         #[cfg(test)] self.at("ordinary_reply");
         original.live(&self.core,&self.stop).map_err(|_|action.unknown())?;
-        let edited=if matches!(&action.intent,Intent::Edit {..}) {
+        let edited=if let Intent::Edit {caption,text,..}=&action.intent {
             let result:MessagesEditResult=serde_json::from_value(raw).map_err(|_|action.unknown())?;
             if result.message.id!=action.intent.ids()[0] || result.message.chat_id!=action.thread.chat_id || result.message.topic_id!=action.thread.topic_id {return Err(action.unknown());}
+            if *caption && (result.message.text.is_none()
+                || text.is_empty() && result.message.text.as_deref() != Some(""))
+            {
+                return Err(action.unknown());
+            }
             Some(result.message)
         } else {
             if !raw.is_object() {return Err(action.unknown());}

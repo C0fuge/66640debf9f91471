@@ -167,7 +167,7 @@ impl App {
             Request::VotePoll { thread, message_id, option_ids } => self.poll_action(thread, message_id, crate::polls::Operation::Vote(option_ids)).await,
             Request::ClosePoll { thread, message_id } => self.poll_action(thread, message_id, crate::polls::Operation::Close).await,
             Request::RefreshPoll { thread, message_id } => self.poll_action(thread, message_id, crate::polls::Operation::Refresh).await,
-            Request::EditText { thread, message_id, text, entities } => self.edit_text(thread, message_id, text, entities).await,
+            Request::EditText { thread, message_id, text, entities, caption } => self.edit_text(thread, message_id, text, entities, caption).await,
             Request::DeleteMessages { thread, message_ids, revoke } => self.delete_messages(thread, message_ids, revoke).await,
             Request::PinMessage { thread, message_id, silent } => self.pin_message(thread, message_id, Some(silent)).await,
             Request::UnpinMessage { thread, message_id } => self.pin_message(thread, message_id, None).await,

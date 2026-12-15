@@ -34,10 +34,11 @@ fn seed_fixture(db: &ch_db::Db, account: String) -> std::result::Result<(), Stri
 
 async fn fixture(mode: &str) -> (App, Thread) {
     let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path().join("plugins/action_fixture");
+    let plugin = if mode.starts_with("caption-") { "telegram" } else { "action_fixture" };
+    let dir = temp.path().join("plugins").join(plugin);
     std::fs::create_dir_all(&dir).unwrap();
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/action_plugin.py");
-    let manifest = json!({"id":"action_fixture","name":"Actions fixture","version":"0.0.1","api_version":"1.0.0",
+    let manifest = json!({"id":plugin,"name":"Actions fixture","version":"0.0.1","api_version":"1.0.0",
         "entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]});
     std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
     let mut config = CoreConfig::new(temp.path(), Arc::new(MemorySecretStore::new()));
@@ -49,7 +50,7 @@ async fn fixture(mode: &str) -> (App, Thread) {
         config.host.env.insert(key.into(), path.to_string_lossy().into_owned());
     }
     let app = App::open(config, Some(temp)).await.unwrap();
-    let account = app.core.accounts().add(NewAccount::new("action_fixture").no_start()).await.unwrap().account_id;
+    let account = app.core.accounts().add(NewAccount::new(plugin).no_start()).await.unwrap().account_id;
     let key = Thread { account_id: account.clone(), chat_id: "chat".into(), topic_id: None };
     // Seed on the original writer before the fixture plugin ingests its startup status.
     app.core.ingest().with_ingest(move |ingest| seed_fixture(ingest.db(), account))
@@ -117,6 +118,59 @@ async fn four_actions_commit_and_echo_orders_converge() {
         assert_eq!(calls(&app)[0]["params"]["entities"][0]["length"], 2);
         assert_eq!(calls(&app)[1]["params"]["silent"], false);
         assert!(!calls(&app)[1]["params"].as_object().unwrap().contains_key("for_me_only"));
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn telegram_caption_changes_preserve_cached_album_media() {
+    for mode in ["caption-good", "caption-wrong-attachment", "good"] {
+        let (app, thread) = fixture(mode).await;
+        let account = thread.account_id.clone();
+        let media: ch_protocol::dto::Media = serde_json::from_value(
+            json!({"kind":"photo","path":"/fixture/cached.jpg","width":120,"height":80}),
+        ).unwrap();
+        let original_media = media.clone();
+        app.core.ingest().with_ingest(move |ingest| {
+            let conn = ingest.db().conn();
+            let chat = ch_db::conversation_rowid(conn, &account, "chat").unwrap().unwrap();
+            ch_db::insert_message(conn, &MessageRow {
+                conversation_id: chat, message_id: "photo".into(), direction: "out".into(),
+                grouped_id: Some("album".into()), media: Some(media), sent_at: 1793491200000,
+                ..Default::default()
+            }).unwrap();
+        }).await.unwrap();
+
+        assert_eq!(edit(&app, &thread, "photo").await["ok"], false);
+        assert!(calls(&app).is_empty());
+        let add = request(&app, "editText", json!({
+            "thread":thread,"messageId":"photo","text":"New caption","entities":[],"caption":true
+        })).await;
+        if mode == "caption-good" {
+            assert_eq!(add["ok"], true, "{add}");
+            let added = stored(&app, &thread, "photo").await.unwrap();
+            assert_eq!(added.text.as_deref(), Some("New caption"));
+            assert_eq!(added.media.as_ref(), Some(&original_media));
+            let remove = request(&app, "editText", json!({
+                "thread":thread,"messageId":"photo","text":"","entities":[],"caption":true
+            })).await;
+            assert_eq!(remove["ok"], true, "{remove}");
+        } else if mode == "caption-wrong-attachment" {
+            assert_eq!(add["error"]["outcomeUnknown"], true, "{add}");
+        } else {
+            assert_eq!(add["error"]["code"], "unsupported", "{add}");
+        }
+        let row = stored(&app, &thread, "photo").await.unwrap();
+        assert_eq!(row.text.as_deref(), (mode == "caption-good").then_some(""));
+        assert_eq!(row.media.as_ref(), Some(&original_media));
+        assert_eq!(row.grouped_id.as_deref(), Some("album"));
+        let wire = calls(&app);
+        let expected = match mode { "caption-good" => 2, "caption-wrong-attachment" => 1, _ => 0 };
+        assert_eq!(wire.len(), expected);
+        for call in &wire {
+            assert_eq!(call["method"], "messages.edit");
+            assert!(call["params"].get("path").is_none());
+        }
         app.shutdown().await;
     }
 }

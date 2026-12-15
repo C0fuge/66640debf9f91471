@@ -727,7 +727,7 @@ export interface CoreOperations {
   getComposerDraft(params: InThread): Promise<import("./composerDraft").ComposerDraftView>;
   saveComposerDraft(params: InThread & { expectedRevision: string; edit: import("./composerDraft").ComposerDraftEdit }): Promise<import("./composerDraft").ComposerDraftView>;
   syncComposerDraft(params: InThread & { expectedRevision: string }): Promise<null>;
-  editText(params: InThread & { messageId: string; text: string; entities: TextEntity[] }): Promise<null>;
+  editText(params: InThread & { messageId: string; text: string; entities: TextEntity[]; caption?: boolean }): Promise<null>;
   deleteMessages(params: InThread & { messageIds: string[]; revoke: boolean }): Promise<null>;
   pinMessage(params: InThread & { messageId: string; silent: boolean }): Promise<null>;
   unpinMessage(params: InThread & { messageId: string }): Promise<null>;

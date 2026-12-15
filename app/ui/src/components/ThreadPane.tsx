@@ -724,7 +724,15 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     if (settlement) await submitRead(input, originalPage, readEpoch, active, stillOwner, settlement);
   }
 
+  function captionEditAvailable(selection: ActionSelection) {
+    const source = selection.message;
+    return page?.items.some(item => item.kind === "message" && item.message.rowKey === source.rowKey
+      && item.message.messageId === source.messageId && item.message.topicId === source.topicId
+      && messageActions(client, plugin, item.message).editCaption) === true;
+  }
+
   function submitAction(mutation: MessageAction) {
+    if (action?.caption && !captionEditAvailable(action)) return;
     const origin = action && galleryOrigins.current.get(action);
     if (origin && action) {
       const current = currentGalleryAction(origin, "delete");
@@ -1296,7 +1304,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       onBatchAttempt={begun => { startedForwardBatch.current = begun ? forwardSource : null; }}
       close={() => { startedForwardBatch.current = null; setForwardSource(null); }}/>}
     {action && <MessageActionDialog selection={action} busy={actionBusy}
-      unavailable={!gallerySelectionCurrent(action, "delete", galleryActionDetails)} close={() => setAction(null)} submit={submitAction} />}
+      unavailable={action.caption ? !captionEditAvailable(action) : !gallerySelectionCurrent(action, "delete", galleryActionDetails)}
+      close={() => setAction(null)} submit={submitAction} />}
   </section>;
 }
 
