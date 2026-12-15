@@ -123,10 +123,10 @@ fn save_definitions(conn: &Connection, expected: &str, edits: Vec<Edit>) -> Resu
         .collect();
     let mut kept = BTreeSet::new();
     for edit in &edits {
-        if let Some(id) = &edit.id {
-            if !kept.insert(id.as_str()) || !old.contains_key(id.as_str()) {
-                return Err(Failure::Invalid);
-            }
+        if let Some(id) = &edit.id
+            && (!kept.insert(id.as_str()) || !old.contains_key(id.as_str()))
+        {
+            return Err(Failure::Invalid);
         }
     }
     let reordered = edits
