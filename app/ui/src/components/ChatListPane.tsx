@@ -89,7 +89,8 @@ export function ChatListPane(props: Props) {
   const { client } = props;
   const enabled = props.localAvailable !== false && !!client.listLocalFolders && !!client.listLocalFolderChats;
   const definitions = useLocalFolders(client, enabled);
-  const folders = enabled ? definitions.data?.folders ?? [] : [];
+  const supported = enabled && definitions.data !== null;
+  const folders = supported ? definitions.data?.folders ?? [] : [];
   const selected = folders.some(folder => folder.id === active) ? active : null;
   const chats = useLocalFolderChats(client, selected, query, streamerMode);
   useEffect(() => {
@@ -99,7 +100,7 @@ export function ChatListPane(props: Props) {
     setManage(false);
     manageOpener.current?.focus();
   }
-  const manager = enabled && <>
+  const manager = supported && <>
     {!!client.saveLocalFolders && <button type="button" className="local-folders-entry" ref={manageOpener}
       aria-haspopup="dialog" disabled={!definitions.data || definitions.error}
       onClick={() => setManage(true)}>{t("Manage local folders")}</button>}
@@ -113,7 +114,7 @@ export function ChatListPane(props: Props) {
       <div className="pane-message"><MessageCircle aria-hidden="true" /><p>{t(props.inventory ? "No accounts configured" : "Select an account to see its chats.")}</p></div>
     </section> : <AccountChats key={JSON.stringify([props.plugin?.pluginId, accountId])} {...props} accountId={accountId}
       categoryId={categoryId} setCategoryId={setCategoryId} local={local}/>}
-    {enabled && manage && definitions.data && <LocalFoldersPanel client={client} view={definitions.data}
+    {supported && manage && definitions.data && <LocalFoldersPanel client={client} view={definitions.data}
       refreshed={definitions.retry} close={closeManager}/>}
   </>;
 }

@@ -13,7 +13,7 @@ import { accentNames,accentPresets,isThemeId,namedPaletteIds,namedPalettes,palet
 import type { CoreChange } from "../core";
 import { useSnapshot } from "../components/useSnapshot";
 import { RelationshipCategoriesDialog } from "../components/relationships/RelationshipCategoriesDialog";
-import { defaultQuietHours, validNotificationTime, type NotificationPreferences } from "./model";
+import { defaultNotificationChatKinds, defaultQuietHours, validNotificationTime, type NotificationPreferences } from "./model";
 import "./preferences.css";
 const inventoryChanged=(change:CoreChange)=>change.kind==="inventory"||change.kind==="account"||change.kind==="reset";
 export function AppSettings({client}: {client?: CoreClient} = {}){const {state}=useAppPreferences();return state.open?<PreferencesDialog client={client}/>:null;}
@@ -119,11 +119,21 @@ function NotificationSettings({ children }: { children?: ReactNode }){
   const {data:inventory,error,retry}=useSnapshot(client,read,inventoryChanged);
   const settings=state.draft.notifications;
   const quietHours=settings.quietHours??defaultQuietHours;
+  const chatKinds=settings.chatKinds??defaultNotificationChatKinds;
+  const kindControls = [
+    ["privateChats", "notify-private-chats", "Notify for private chats"],
+    ["groups", "notify-groups", "Notify for groups"],
+    ["channels", "notify-channels", "Notify for channels"],
+  ] as const;
   const text=(en:string,ru:string)=>locale==="ru"?ru:en;
   const edit=(change:Partial<NotificationPreferences>)=>store.edit({notifications:{...settings,...change}});
   return <section className="preferences-notifications" aria-labelledby="notification-settings-heading">
     <h3 id="notification-settings-heading" {...settingAnchor("notifications")}>{t("Desktop notifications")}</h3>
     <label className="preferences-check" {...settingAnchor("notifications-enabled")}><input type="checkbox" checked={settings.enabled} onChange={event=>edit({enabled:event.target.checked})}/>{t("Enable notifications")}</label>
+    {kindControls.map(([kind, target, label]) => <label key={kind} className="preferences-check" {...settingAnchor(target)}>
+      <input type="checkbox" checked={chatKinds[kind]} disabled={!settings.enabled}
+        onChange={event=>edit({chatKinds:{...chatKinds,[kind]:event.target.checked}})}/>{t(label)}
+    </label>)}
     <label className="preferences-check" {...settingAnchor("reaction-notifications")}><input type="checkbox" checked={settings.reactions} disabled={!settings.enabled} onChange={event=>edit({reactions:event.target.checked})}/>{t("Reaction notifications")}</label>
     <label className="preferences-check" {...settingAnchor("notification-sound")}><input type="checkbox" checked={settings.sound} disabled={!settings.enabled} onChange={event=>edit({sound:event.target.checked})}/>{t("Notification sound")}</label>
     <label className="preferences-check" {...settingAnchor("muted-notifications")}><input type="checkbox" checked={settings.mentionMuted??false} disabled={!settings.enabled}

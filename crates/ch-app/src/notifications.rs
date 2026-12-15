@@ -329,6 +329,9 @@ fn delivery_rule(
         return Ok(Rule::Suppress);
     }
     let always = mode == Mode::Always;
+    if !always && !prefs.allows_kind(&chat.kind) {
+        return Ok(Rule::Suppress);
+    }
     let mention_exception = !always
         && !reaction
         && prefs.mention_muted == Some(true)
@@ -724,6 +727,47 @@ mod tests {
         assert!(!enabled_for(&prefs, "owner", false));
         prefs.enabled = false;
         assert!(!enabled_for(&prefs, "other", false));
+    }
+
+    #[test]
+    fn disabled_chat_kinds_block_mentions_unless_the_chat_is_explicitly_enabled() {
+        let db = Db::open_in_memory().unwrap();
+        let mut chat = ConversationRow::default();
+        let message = MessageRow {
+            direction: "in".into(),
+            mentioned: Some(true),
+            ..Default::default()
+        };
+        let prefs = NotificationPreferences {
+            mention_muted: Some(true),
+            chat_kinds: Some(crate::preferences::NotificationChatKinds {
+                private_chats: false,
+                groups: false,
+                channels: false,
+            }),
+            quiet_hours: Some(NotificationQuietHours {
+                enabled: true,
+                start: "22:00".into(),
+                end: "08:00".into(),
+            }),
+            ..Default::default()
+        };
+        let rule = |chat: &ConversationRow, time| {
+            delivery_rule(db.conn(), chat, &message, false, &prefs, &clock(time, 0)).unwrap()
+        };
+        for kind in ["dm", "group", "channel"] {
+            chat.kind = kind.into();
+            chat.notify_override = None;
+            assert_eq!(rule(&chat, "12:00"), Rule::Suppress);
+            chat.notify_override = Some("on".into());
+            assert_eq!(rule(&chat, "12:00"), Rule::Notify);
+            assert_eq!(rule(&chat, "23:00"), Rule::Silent);
+        }
+        chat.kind = "unknown".into();
+        chat.notify_override = None;
+        assert_eq!(rule(&chat, "12:00"), Rule::Notify);
+        chat.notify_override = Some("off".into());
+        assert_eq!(rule(&chat, "12:00"), Rule::Suppress);
     }
 
     #[test]

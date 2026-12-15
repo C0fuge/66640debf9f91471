@@ -31,11 +31,22 @@ pub struct NotificationPreferences {
     pub(crate) quiet_hours: Option<NotificationQuietHours>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub(crate) mention_muted: Option<bool>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub(crate) chat_kinds: Option<NotificationChatKinds>,
 }
 impl Default for NotificationPreferences {
-    fn default()->Self {Self {enabled:true,reactions:true,sound:true,excluded_accounts:Vec::new(),quiet_hours:None,mention_muted:None}}
+    fn default()->Self {Self {enabled:true,reactions:true,sound:true,excluded_accounts:Vec::new(),quiet_hours:None,mention_muted:None,chat_kinds:None}}
 }
 impl NotificationPreferences {
+    pub(crate) fn allows_kind(&self, kind: &str) -> bool {
+        self.chat_kinds.as_ref().is_none_or(|kinds| match kind {
+            "dm" => kinds.private_chats,
+            "group" => kinds.groups,
+            "channel" => kinds.channels,
+            _ => true,
+        })
+    }
+
     fn validate(&self)->Result<()> {
         if self.excluded_accounts.len()>64 || self.excluded_accounts.iter().any(|id|!ch_protocol::common::is_valid_id(id))
             || self.excluded_accounts.iter().enumerate().any(|(i,id)|self.excluded_accounts[..i].contains(id))
@@ -43,6 +54,14 @@ impl NotificationPreferences {
                 || !crate::relationship::valid_time(&hours.end)) {return Err(Failure::Invalid);}
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct NotificationChatKinds {
+    pub(crate) private_chats: bool,
+    pub(crate) groups: bool,
+    pub(crate) channels: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,6 +300,7 @@ impl Service {
                     next_preferences.mark_read_on_open.or(preferences.mark_read_on_open);
                 next_preferences.notifications.quiet_hours = next_preferences.notifications.quiet_hours.or(preferences.notifications.quiet_hours);
                 next_preferences.notifications.mention_muted = next_preferences.notifications.mention_muted.or(preferences.notifications.mention_muted);
+                next_preferences.notifications.chat_kinds = next_preferences.notifications.chat_kinds.or(preferences.notifications.chat_kinds);
                 let record=Stored::from_parts(next,next_preferences.clone());
                 if serde_json::to_vec(&record).map_err(|_|Failure::Internal)?.len()>=MAX_DOCUMENT {return Err(Failure::Invalid);}
                 self.check()?;ch_db::set_setting(&tx,KEY,&record)?;

@@ -1,6 +1,6 @@
 import { defaultChatAppearance } from "./appearance";
 import type { CoreClient } from "../core";
-import { defaultPreferences,defaultQuietHours,samePreferences,validPreferences,normalizePreferencesView,type AppPreferences,type PreferencesView } from "./model";
+import { defaultNotificationChatKinds,defaultPreferences,defaultQuietHours,samePreferences,validPreferences,normalizePreferencesView,type AppPreferences,type PreferencesView } from "./model";
 export type PreferencesNotice = "Could not read app preferences. Save is disabled." | "Read latest preferences before saving."
   | "Preferences changed elsewhere. Reread latest before saving." | "The save response was lost. Reread latest before saving."
   | "Latest preferences loaded. Review your draft before saving." | "Preferences saved." | "Could not watch app preferences. Close and reopen the app." | "";
@@ -73,6 +73,7 @@ export class PreferencesStore {
     this.edit({...defaultPreferences,
       notifications:{...defaultPreferences.notifications,
         ...(draft.notifications.quietHours || saved?.quietHours ? {quietHours:defaultQuietHours} : {}),
+        ...(draft.notifications.chatKinds || saved?.chatKinds ? {chatKinds:defaultNotificationChatKinds} : {}),
         ...(draft.notifications.mentionMuted !== undefined || saved?.mentionMuted !== undefined ? {mentionMuted:false} : {})},
       ...(draft.appearance ? {appearance:{...defaultChatAppearance}} : {}),
       ...(draft.streamerMode === undefined ? {} : {streamerMode:false}),

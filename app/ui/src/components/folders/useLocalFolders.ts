@@ -1,13 +1,20 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { CoreChange, CoreClient } from "../../core";
 import { LOCAL_FOLDER_QUERY_LIMIT, type LocalFolderPage } from "../../core/localFolders";
-import { threadId } from "../thread/shared";
+import { failureCode, threadId } from "../thread/shared";
 import { useSnapshot } from "../useSnapshot";
 
 export const localFolderChange = (e: CoreChange) => e.kind === "localFolders" || e.kind === "reset";
 
 export function useLocalFolders(client: CoreClient, enabled: boolean) {
-  const read = useCallback(() => client.listLocalFolders!({}), [client]);
+  const read = useCallback(async () => {
+    try {
+      return await client.listLocalFolders!({});
+    } catch (error) {
+      if (failureCode(error) === "unsupported") return null;
+      throw error;
+    }
+  }, [client]);
   return useSnapshot(client, read, localFolderChange, undefined, enabled);
 }
 

@@ -1,6 +1,7 @@
 import { sameChatAppearance, validChatAppearance, type ChatAppearance } from "./appearance";
 import { isThemeId,type ThemeId } from "./palettes";
 export interface QuietHours { enabled: boolean; start: string; end: string }
+export interface NotificationChatKinds { privateChats: boolean; groups: boolean; channels: boolean }
 export interface NotificationPreferences {
   enabled: boolean;
   reactions: boolean;
@@ -8,8 +9,10 @@ export interface NotificationPreferences {
   excludedAccounts: string[];
   quietHours?: QuietHours;
   mentionMuted?: boolean;
+  chatKinds?: NotificationChatKinds;
 }
 export const defaultQuietHours: QuietHours = { enabled: false, start: "22:00", end: "08:00" };
+export const defaultNotificationChatKinds: NotificationChatKinds = { privateChats: true, groups: true, channels: true };
 export interface AppPreferences {
   theme: ThemeId; accent: string; incomingBubble: string | null; outgoingBubble: string | null; locale: "en" | "ru"; notifications:NotificationPreferences;
   appearance?: ChatAppearance;
@@ -39,6 +42,12 @@ export function validNotifications(value:unknown):value is NotificationPreferenc
   if (Object.hasOwn(value, "mentionMuted")) {
     if (typeof value.mentionMuted !== "boolean") return false;
     keys.push("mentionMuted");
+  }
+  if (Object.hasOwn(value, "chatKinds")) {
+    const kinds = value.chatKinds;
+    if (!object(kinds) || !exact(kinds, ["privateChats", "groups", "channels"])
+      || !Object.values(kinds).every(choice => typeof choice === "boolean")) return false;
+    keys.push("chatKinds");
   }
   return exact(value, keys)&&typeof value.enabled==="boolean"&&typeof value.reactions==="boolean"&&typeof value.sound==="boolean"
     &&Array.isArray(value.excludedAccounts)&&value.excludedAccounts.length<=64
@@ -73,6 +82,8 @@ export function validPreferencesView(value:unknown):value is PreferencesView{
 export function samePreferences(left:AppPreferences,right:AppPreferences){
   const leftHours = left.notifications.quietHours ?? defaultQuietHours;
   const rightHours = right.notifications.quietHours ?? defaultQuietHours;
+  const leftKinds = left.notifications.chatKinds ?? defaultNotificationChatKinds;
+  const rightKinds = right.notifications.chatKinds ?? defaultNotificationChatKinds;
   return left.theme===right.theme&&left.accent===right.accent
   &&left.incomingBubble===right.incomingBubble&&left.outgoingBubble===right.outgoingBubble&&left.locale===right.locale
   &&sameChatAppearance(left.appearance,right.appearance)
@@ -81,6 +92,7 @@ export function samePreferences(left:AppPreferences,right:AppPreferences){
   &&(left.markReadOnOpen??false)===(right.markReadOnOpen??false)
   &&left.notifications.enabled===right.notifications.enabled&&left.notifications.reactions===right.notifications.reactions
   &&(left.notifications.mentionMuted??false)===(right.notifications.mentionMuted??false)
+  &&leftKinds.privateChats===rightKinds.privateChats&&leftKinds.groups===rightKinds.groups&&leftKinds.channels===rightKinds.channels
   &&leftHours.enabled===rightHours.enabled&&leftHours.start===rightHours.start&&leftHours.end===rightHours.end
   &&left.notifications.sound===right.notifications.sound&&left.notifications.excludedAccounts.length===right.notifications.excludedAccounts.length
   &&left.notifications.excludedAccounts.every(id=>right.notifications.excludedAccounts.includes(id));}

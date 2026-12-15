@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CoreChange,CoreClient,PreferencesView } from "../src/core";
-import { defaultPreferences,defaultPreferencesView,defaultQuietHours,samePreferences,validPreferences,validPreferencesView } from "../src/preferences/model";
+import { defaultNotificationChatKinds,defaultPreferences,defaultPreferencesView,defaultQuietHours,samePreferences,validPreferences,validPreferencesView } from "../src/preferences/model";
 import { defaultChatAppearance } from "../src/preferences/appearance";
 import { PreferencesStore } from "../src/preferences/store";
 import { contrast,themeTokens } from "../src/preferences/theme";
@@ -63,13 +63,19 @@ test("read defaults never save; Cancel restores latest committed document rather
 });
 test("restore defaults sends explicit notification opt-outs when committed policy has overrides",async()=>{
   const f=fixture(),store=new PreferencesStore(f.client),stop=store.connect();
-  const prior={...defaultPreferences.notifications,mentionMuted:true,quietHours:{enabled:true,start:"23:45",end:"06:10"}};
+  const chatKinds={privateChats:false,groups:true,channels:false};
+  const prior={...defaultPreferences.notifications,mentionMuted:true,quietHours:{enabled:true,start:"23:45",end:"06:10"},chatKinds};
+  assert.equal(samePreferences(defaultPreferences,{...defaultPreferences,notifications:{...defaultPreferences.notifications,chatKinds:defaultNotificationChatKinds}}),true);
+  assert.equal(validPreferences({...defaultPreferences,notifications:prior}),true);
+  for(const invalid of [null,{privateChats:false,groups:true},{...chatKinds,channels:"false"},{...chatKinds,unknown:true}]){
+    assert.equal(validPreferences({...defaultPreferences,notifications:{...prior,chatKinds:invalid}}),false);
+  }
   f.set({revision:"7",preferences:{...defaultPreferences,notifications:prior}});
   await tick();store.open();store.defaults();
   assert.equal(store.canSave(),true);
   await store.save();await tick();
   assert.deepEqual(f.saves,[{expectedRevision:"7",preferences:{...defaultPreferences,
-    notifications:{...defaultPreferences.notifications,quietHours:defaultQuietHours,mentionMuted:false}}}]);
+    notifications:{...defaultPreferences.notifications,quietHours:defaultQuietHours,mentionMuted:false,chatKinds:defaultNotificationChatKinds}}}]);
   assert.equal(store.canSave(),false);
   stop();
 });

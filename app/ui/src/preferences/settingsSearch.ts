@@ -28,6 +28,9 @@ const settings = {
   relationships: { label: "Manage relationship categories", keywords: { en: "contacts tags people labels", ru: "контакты метки категории отношений" } },
   notifications: { label: "Desktop notifications", keywords: { en: "alerts", ru: "оповещения" } },
   "notifications-enabled": { label: "Enable notifications" },
+  "notify-private-chats": { label: "Notify for private chats" },
+  "notify-groups": { label: "Notify for groups" },
+  "notify-channels": { label: "Notify for channels" },
   "notification-exceptions": { label: "Notification exceptions", keywords: {
     en: "per chat always never notify", ru: "исключения отдельные чаты всегда никогда уведомления",
   } },
