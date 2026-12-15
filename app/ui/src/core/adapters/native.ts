@@ -80,7 +80,12 @@ export function createNativeClient(invokeCore: (command: string, args: Record<st
     const stop=await listenCore("desktop-notification-open",()=>{void take();});
     void take();
     return ()=>{active=false;stop();};
-  },async cachedMediaSource(input:CachedMediaDescriptor){
+  }, async copyCachedImage(input: CachedMediaDescriptor) {
+    if (!validCachedMedia(input) || input.kind !== "image") throw failure("unsupported");
+    try {
+      await invokeCore("copy_cached_image", { sessionId: input.sessionId });
+    } catch { throw failure("unavailable"); }
+  }, async cachedMediaSource(input:CachedMediaDescriptor){
     const descriptor={...input};
     if(!validCachedMedia(descriptor))throw failure("unsupported");
     if(descriptor.kind==="image")return nativeImageSource(descriptor);

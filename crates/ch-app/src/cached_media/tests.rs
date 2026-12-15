@@ -336,7 +336,11 @@ async fn old_open_media_generation_is_rejected_even_when_original_file_and_messa
     let (app,params)=fixture().await;
     let opened=open(&app,&params).await;let id=phase_id(&opened,"original media generation");
     let generation=opened["value"]["historyGeneration"].as_str().unwrap().to_owned();assert!(generation.ends_with(":0"));
+    let copied = std::cell::Cell::new(false);
+    wait_for(|| app.publish_cached_image(&id, || copied.set(true))).await;
+    assert!(copied.get());
     app.core.ingest().with_ingest(|ingest| {ingest.db().conn().execute("UPDATE conversation_clear_state SET generation=generation+1",[]).unwrap();}).await.unwrap();
+    assert!(!app.publish_cached_image(&id, || panic!("stale photo reached the clipboard")));
     assert_ne!(bytes(&app,&id,Some("bytes=0-7"),false).await.status,200,"actual descriptor must check its original durable generation before and after read");app.shutdown().await;
 }
 

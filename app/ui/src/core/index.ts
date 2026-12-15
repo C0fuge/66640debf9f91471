@@ -789,6 +789,7 @@ type OptionalOperation = LocalFolderMethod | "openChatThumbnail" | "openServiceP
 export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
   Partial<Pick<CoreOperations, OptionalOperation>> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;
+  copyCachedImage?(descriptor: CachedMediaDescriptor): Promise<void>;
   nativeFileDrop?: NativeFileDrop;
   subscribe(onChange: (change: CoreChange) => void): Promise<() => void>;
   onNotificationOpen?(listener: (thread: ThreadKey) => void): Promise<() => void>;

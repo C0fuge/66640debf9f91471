@@ -98,6 +98,14 @@ impl IngestSink {
         }).await
     }
 
+    /// Inspect the current database without waiting behind the ingest writer.
+    /// Keep a synchronous publication inside this callback when it must precede
+    /// any later writer commit. The callback must not re-enter Core or enqueue work.
+    pub fn try_read_db<R>(&self, read: impl FnOnce(&ch_db::Db) -> R) -> Option<R> {
+        let ingest = self.ingest.try_lock().ok()?;
+        Some(read(ingest.db()))
+    }
+
     /// Run finite synchronous service metadata work without holding the ingest
     /// mutex. The callback may take that mutex itself (for example via Outbox).
     /// Linux uses the same actual bounded worker owner, queue and closed admission

@@ -30,6 +30,16 @@ mod linux {
     }
     #[tauri::command]
     async fn core_request(request:Value,app:tauri::State<'_,Arc<App>>)->Result<Value,()> {Ok(app.request(request).await)}
+    #[tauri::command]
+    fn smoke_clipboard_dimensions(window: tauri::WebviewWindow) -> Result<(i32, i32), ()> {
+        use gtk::prelude::WidgetExt;
+        if !transport::trusted_window(&window) {
+            return Err(());
+        }
+        let display = window.gtk_window().map_err(|_| ())?.display();
+        let image = gtk::Clipboard::default(&display).ok_or(())?.wait_for_image().ok_or(())?;
+        Ok((image.width(), image.height()))
+    }
     static THUMB_PROBES:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
     static CHAT_THUMB_PROBES:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
     static PHOTO_PROBES:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
@@ -64,7 +74,7 @@ mod linux {
     }
     fn report(diagnostic:&Value,handle:&tauri::AppHandle,counter_failure:bool) {
         let stage=if counter_failure {"native_counters"} else {tag(diagnostic,"stage",&[
-            "boot","location","open","descriptor","image_decode","image_dimensions",
+            "boot","location","open","descriptor","image_decode","image_dimensions","image_copy","closed_copy",
             "untrusted_location","untrusted_decode","restore_location","metadata","duration",
             "untrusted_binary","bad_binary_expectations","range_probe","binary","binary_length","blob_create","blob_dispose","revoked_blob",
             "controls","playing","seek","seek_position","replay","close","closed_decode","closed_native","complete",
@@ -144,7 +154,7 @@ mod linux {
                 });
                 Ok(())
             })
-            .invoke_handler(tauri::generate_handler![core_request,transport::cached_media_bytes,smoke_media_probe,smoke_trace,smoke_result])
+            .invoke_handler(tauri::generate_handler![core_request,transport::cached_media_bytes,transport::copy_cached_image,smoke_clipboard_dimensions,smoke_media_probe,smoke_trace,smoke_result])
             .build(context)?;
         eprintln!("native-media-smoke: stage=run_webkit");
         let code=app.run_return(|handle,event| {

@@ -704,6 +704,46 @@ impl Service {
 }
 impl Drop for Service {fn drop(&mut self) {self.stop.cancel();}}
 impl App {
+    /// Only a live history-view photo can be published to the native clipboard.
+    #[cfg(target_os = "linux")]
+    pub fn can_copy_cached_image(&self, id: &str) -> bool {
+        if self.app_lock.is_locked() || !valid_token(id) {
+            return false;
+        }
+        let service = &self.cached_media;
+        let session = lock(&service.state).entries.get(id).cloned();
+        session.is_some_and(|session| {
+            matches!(&session.target, Target::History(target) if target.media.kind.as_str() == "photo")
+                && session.format.kind == "image"
+                && session.io_control(service).is_ok()
+                && session.source.file.check_unchanged().is_ok()
+        })
+    }
+
+    /// Publish on the caller's native thread while the original history
+    /// session and its current writer snapshot still authorize the image.
+    #[cfg(target_os = "linux")]
+    pub fn publish_cached_image(&self, id: &str, publish: impl FnOnce()) -> bool {
+        let service = &self.cached_media;
+        let state = lock(&service.state);
+        let Some(session) = state.entries.get(id) else { return false; };
+        if !matches!(&session.target, Target::History(target) if target.media.kind.as_str() == "photo")
+            || session.format.kind != "image"
+        {
+            return false;
+        }
+        self.core.ingest().try_read_db(|db| {
+            if self.app_lock.is_locked() || session.io_control(service).is_err()
+                || session.target.check(db, &session.binding).is_err()
+                || session.source.file.check_unchanged().is_err()
+            {
+                return false;
+            }
+            publish();
+            true
+        }).unwrap_or(false)
+    }
+
     /// Read only bytes from a genuine opened cached-media session. The actual
     /// finite read survives loss of this caller; shutdown drains it before Core.
     pub async fn cached_media_response(&self,request:CachedMediaRequest)->CachedMediaResponse {

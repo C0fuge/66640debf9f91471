@@ -39,6 +39,9 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
   const fullscreen = useCachedFullscreen(controller);
   const [, render] = useState(0);
   const [watching, setWatching] = useState(false);
+  const copying = useRef<CachedMediaDescriptor | null>(null);
+  const [copy, setCopy] = useState<{ descriptor: CachedMediaDescriptor; status: "pending" | "copied" | "failed" }>();
+
   const state = controller.snapshot();
   const { clear: clearPlayer, retain: retainPlayer } = useMemo(() => cachedMediaPlayer(() => controller.snapshot().source), [controller]);
 
@@ -110,7 +113,11 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
     return () => { disposed = true; stop?.(); clearPlayer(); controller.invalidate(controller.snapshot().notice); };
   }, [client, controller]);
 
-  function closeViewer() { revoke(); close(); }
+  function closeViewer() {
+    if (copying.current) return;
+    revoke();
+    close();
+  }
   function failed() {
     if (controller.snapshot().descriptor !== state.descriptor) return;
     fullscreen.leave();
@@ -123,7 +130,7 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
   const previous = index < 0 ? undefined : gallery[index - 1];
   const next = index < 0 ? undefined : gallery[index + 1];
   function canMove(to: CachedMediaTarget | undefined): to is CachedMediaTarget {
-    return !!to && watching && !state.busy && !handingOff.current && !state.navigationBlocked && !revoked.current
+    return !!to && watching && !state.busy && !copying.current && !handingOff.current && !state.navigationBlocked && !revoked.current
       && history.current(page) && cachedMediaMoveObserved(state.target, to, page);
   }
   function navigate(to: CachedMediaTarget | undefined, keepPlaying = false) {
@@ -143,7 +150,7 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
   }
   const { descriptor, source } = state;
   function canHandoff() {
-    return live.current && !revoked.current && watching && !state.busy && !pending.current && !handingOff.current
+    return live.current && !revoked.current && watching && !state.busy && !pending.current && !copying.current && !handingOff.current
       && !!descriptor && !!source && controller.snapshot().descriptor === descriptor
       && history.current(observed.current) && cachedMediaObserved(state.target, observed.current, true);
   }
@@ -164,6 +171,22 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
   function currentVisualMedia() {
     return live.current && !revoked.current && watching && !state.busy && !!source && !!descriptor
       && (descriptor.kind === "image" || descriptor.kind === "video") && controller.snapshot().descriptor === descriptor;
+  }
+  const canCopy = !!client.copyCachedImage && descriptor?.kind === "image" && currentVisualMedia();
+  const copyStatus = copy?.descriptor === descriptor ? copy?.status : undefined;
+  async function copyImage() {
+    if (!descriptor || !canCopy || !currentVisualMedia() || copying.current === descriptor
+      || !history.current(observed.current) || !cachedMediaObserved(state.target, observed.current, true)) return;
+    copying.current = descriptor;
+    setCopy({ descriptor, status: "pending" });
+    try {
+      await client.copyCachedImage!(descriptor);
+      if (currentVisualMedia()) setCopy({ descriptor, status: "copied" });
+    } catch {
+      if (currentVisualMedia()) setCopy({ descriptor, status: "failed" });
+    } finally {
+      if (copying.current === descriptor) copying.current = null;
+    }
   }
   useLayoutEffect(() => {
     if (!state.busy && !descriptor) fullscreen.leave();
@@ -232,6 +255,8 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
         {!watching && !state.notice && <p role="status">{t("Preparing the cached viewer…")}</p>}
         {state.busy && <p role="status">{t(handingOff.current ? "Closing saved attachment…" : "Opening saved attachment…")}</p>}
         {state.notice && <p role="status">{renderNotice(state.notice)}</p>}
+        {copyStatus === "copied" && <p role="status">{t("Image copied")}</p>}
+        {copyStatus === "failed" && <p role="status">{t("Could not copy the image.")}</p>}
         {fullscreen.failed && descriptor && source && <p role="status">{t("Could not enter full screen.")}</p>}
         {descriptor && source && <>
           <p>{t(descriptor.kind === "image" ? "Saved image" : descriptor.kind === "audio" ? "Saved audio" : "Saved video")} · {attachmentBytes(descriptor.byteLength, locale)}</p>
@@ -251,7 +276,9 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
         </>}
       </div>
       <footer>
-        {availableActions.length > 0 && <div className="cached-media-actions">
+        {(availableActions.length > 0 || canCopy) && <div className="cached-media-actions">
+          {canCopy && <button type="button" disabled={copyStatus === "pending"}
+            onClick={event => { if (event.nativeEvent.isTrusted) void copyImage(); }}>{t("Copy image")}</button>}
           {availableActions.map(action => <button type="button" key={action} onClick={() => void handoff(action)}>
             {t(actionLabels[action])}
           </button>)}
@@ -264,7 +291,7 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
           aria-disabled={fullscreen.busy} onClick={() => fullscreen.toggle(currentVisualMedia)}>
           {t(fullscreen.active ? "Exit full screen" : "Full screen")}
         </button>}
-        <button type="button" onClick={closeViewer}>{t("Close viewer")}</button>
+        <button type="button" disabled={copyStatus === "pending"} onClick={closeViewer}>{t("Close viewer")}</button>
       </footer>
     </div>
   </dialog>;

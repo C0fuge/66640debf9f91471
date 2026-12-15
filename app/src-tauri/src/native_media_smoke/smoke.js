@@ -103,6 +103,10 @@
         await at('image_decode');
         await event(image, 'load', () => { image.src = url; });
         await at('image_dimensions'); check(image.naturalWidth > 0 && image.naturalHeight > 0);
+        await at('image_copy');
+        await invoke('copy_cached_image', { sessionId: active });
+        const [width, height] = await invoke('smoke_clipboard_dimensions');
+        check(width === image.naturalWidth && height === image.naturalHeight);
         image.removeAttribute('src'); image.remove();
         // Exercise the production current-URL check with a real permitted
         // same-document fragment change; main label and live token stay equal.
@@ -167,6 +171,10 @@
       await at('closed_native');
       check(await invoke('smoke_media_probe', { sessionId: closed, assetIndex: i, closed: true }) === null);
       if (i === 0) {
+        await at('closed_copy');
+        let refused = false;
+        try { await invoke('copy_cached_image', { sessionId: closed }); } catch (_) { refused = true; }
+        check(refused);
         // Preserve the real closed-token image route404/decode refusal too.
         const stale = document.createElement('img'); document.body.append(stale);
         await at('closed_decode');

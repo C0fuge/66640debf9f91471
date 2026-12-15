@@ -44,6 +44,60 @@ pub(crate) async fn cached_media_bytes(window:tauri::WebviewWindow,app:tauri::St
     Ok(tauri::ipc::Response::new(body))
 }
 
+#[tauri::command]
+pub(crate) async fn copy_cached_image(
+    window: tauri::WebviewWindow,
+    app: tauri::State<'_, Arc<App>>,
+    session_id: String,
+) -> Result<(), &'static str> {
+    use gtk::{gdk_pixbuf::{PixbufLoader, prelude::PixbufLoaderExt}, prelude::WidgetExt};
+
+    let available = |window: &tauri::WebviewWindow| {
+        trusted_window(window) && window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true)
+    };
+    if !available(&window) || !app.can_copy_cached_image(&session_id)
+    {
+        return Err(UNAVAILABLE);
+    }
+    let body = app.cached_media_response(CachedMediaRequest {
+        session_id: session_id.clone(), range: None, head: false,
+    }).await;
+    if body.status != 200 || body.content_range.is_some()
+        || !matches!(body.content_type, "image/png" | "image/jpeg" | "image/webp")
+        || body.content_length != body.body.len() as u64 || body.body.is_empty()
+        || body.content_length > BYTE_LIMIT
+    {
+        return Err(UNAVAILABLE);
+    }
+
+    let app = app.inner().clone();
+    let main = window.clone();
+    let (send, receive) = tokio::sync::oneshot::channel();
+    window.run_on_main_thread(move || {
+        let copy = || {
+            if send.is_closed() || !available(&main) || !app.can_copy_cached_image(&session_id)
+            {
+                return Err(UNAVAILABLE);
+            }
+            let display = main.gtk_window().map_err(|_| UNAVAILABLE)?.display();
+            let clipboard = gtk::Clipboard::default(&display).ok_or(UNAVAILABLE)?;
+            let loader = PixbufLoader::with_mime_type(body.content_type).map_err(|_| UNAVAILABLE)?;
+            let written = loader.write(&body.body);
+            let closed = loader.close();
+            written.and(closed).map_err(|_| UNAVAILABLE)?;
+            let pixbuf = loader.pixbuf().ok_or(UNAVAILABLE)?;
+            if send.is_closed() || !available(&main) {
+                return Err(UNAVAILABLE);
+            }
+            app.publish_cached_image(&session_id, || clipboard.set_image(&pixbuf))
+                .then_some(()).ok_or(UNAVAILABLE)
+        };
+        let result = copy();
+        let _ = send.send(result);
+    }).map_err(|_| UNAVAILABLE)?;
+    receive.await.map_err(|_| UNAVAILABLE)?
+}
+
 fn trusted_origin(url:&url::Url)->Option<&'static str> {
     if !url.username().is_empty() || url.password().is_some()
         || url.query().is_some() || url.fragment().is_some()
