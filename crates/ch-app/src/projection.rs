@@ -90,6 +90,7 @@ impl App {
         #[cfg(target_os = "linux")]
         if self.ingress.import_available() {
             composer_access.insert("importFile".into(), json!(true));
+            composer_access.insert("silentFile".into(), json!(true));
             composer_access.insert("voiceUpload".into(), json!(true));
             composer_access.insert("videoNoteUpload".into(), json!(true));
         }

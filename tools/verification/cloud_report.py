@@ -140,15 +140,24 @@ def verdict(run: dict, artifacts: dict) -> str:
 
 
 def collect(repo: str, run_id: int, out: Path, wait: bool, timeout: int) -> dict:
-    start = time.monotonic()
+    deadline = time.monotonic() + timeout
+    failed_reads = 0
     while True:
-        run = gh("run", "view", str(run_id), "--repo", repo, "--json",
-                 "status,conclusion,headSha,jobs,url,headBranch")
-        if run["status"] == "completed" or not wait:
+        try:
+            run = gh("run", "view", str(run_id), "--repo", repo, "--json",
+                     "status,conclusion,headSha,jobs,url,headBranch")
+        except (RuntimeError, subprocess.TimeoutExpired):
+            failed_reads += 1
+            remaining = deadline - time.monotonic()
+            if not wait or failed_reads >= 3 or remaining <= 0:
+                raise
+            time.sleep(min(5, remaining))
+            continue
+        failed_reads = 0
+        remaining = deadline - time.monotonic()
+        if run["status"] == "completed" or not wait or remaining <= 0:
             break
-        if time.monotonic() - start >= timeout:
-            break
-        time.sleep(min(30, max(0, timeout - (time.monotonic() - start))))
+        time.sleep(min(30, remaining))
     report = {"schema": 1, "runId": run_id, "sha": run["headSha"],
               "url": run["url"], "status": "pending", "artifacts": {}, "failures": []}
     if run["status"] == "completed":

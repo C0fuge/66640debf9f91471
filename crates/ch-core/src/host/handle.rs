@@ -102,6 +102,7 @@ pub(crate) struct FileAdmissionScope {
     plugin: String,
     account: String,
     recording: Option<crate::managed_stage::RecordingKind>,
+    silent_capabilities: Option<Arc<ch_protocol::Capabilities>>,
 }
 
 #[cfg(target_os = "linux")]
@@ -122,6 +123,11 @@ impl FileAdmissionScope {
             && !entry.state.capabilities().is_some_and(|caps| kind.supported(caps))
         {
             return Err(HostError::rpc(ErrorObject::not_supported(kind.capability())));
+        }
+        if let Some(original) = &self.silent_capabilities
+            && !entry.state.capabilities().is_some_and(|caps| Arc::ptr_eq(original, caps))
+        {
+            return Err(HostError::ShuttingDown);
         }
         Ok(())
     }
@@ -306,6 +312,10 @@ impl HostHandle {
         if let Some(gate) = method.missing_capabilities(params, |cap| capabilities.has(cap)).next() {
             return Err(HostError::rpc(ErrorObject::not_supported(gate.capability)));
         }
+        let silent = params["silent"] == true;
+        if silent && !matches!(capabilities.get("send.silent"), Some(ch_protocol::Flag::Bool(true))) {
+            return Err(HostError::rpc(ErrorObject::not_supported("send.silent")));
+        }
         if params["kind"] == "video" && !capabilities.file_picker_mp4_video() {
             return Err(HostError::rpc(ErrorObject::not_supported("send.file")));
         }
@@ -324,7 +334,8 @@ impl HostHandle {
         // A process/account replacement between snapshots permanently revokes the
         // captured old interval. Never substitute a newer run with matching IDs.
         let scope = FileAdmissionScope { run, host: self.clone(), plugin: plugin.into(), account: account.into(),
-            recording: params["kind"].as_str().and_then(crate::managed_stage::RecordingKind::from_wire) };
+            recording: params["kind"].as_str().and_then(crate::managed_stage::RecordingKind::from_wire),
+            silent_capabilities: silent.then_some(capabilities) };
         scope.check()?;
         Ok(scope)
     }

@@ -82,7 +82,7 @@ export async function selectFile(client: CoreClient, thread: ThreadKey, page: Fi
   } catch (cause) { if (definite(cause)) l.starts.delete(requestKey); throw cause; }
   finally { intent.pending = false; }
 }
-export interface FileSend { caption: string; asFile: boolean; spoiler: boolean }
+export interface FileSend { caption: string; asFile: boolean; spoiler: boolean; silent?: boolean }
 export function fileDraft(client: CoreClient, stage: FileStage): FileSend {
   return ledger(client).drafts.get(actionKey(stage)) ?? { caption: "", asFile: false, spoiler: false };
 }
@@ -102,7 +102,10 @@ export async function changeFile(client: CoreClient, stage: FileStage, kind: "se
   l.actions.set(id, a);
   const target = { thread: a.thread, sessionId: a.sessionId, stageId: a.stageId };
   try {
-    const s = kind === "send" ? await client.enqueueFile({ ...target, ...intent }) : await client.cancelFileSelection(target);
+    const { silent, ...options } = intent;
+    const s = kind === "send"
+      ? await client.enqueueFile({ ...target, ...options, ...(silent === true ? { silent } : {}) })
+      : await client.cancelFileSelection(target);
     if (!bounded(s) || !isFileStage(s) || actionKey(s) !== id) throw unknown();
     l.actions.delete(id); return s;
   } catch (cause) { if (definite(cause)) { if (previous) l.actions.set(id, previous); else l.actions.delete(id); } throw cause; }
@@ -129,6 +132,7 @@ export function fileAccess(inventory: Inventory | null, thread: ThreadKey) {
     && album.layout === albumLayout && typeof album.max === "number" && Number.isInteger(album.max)
     && album.max >= 2 && album.max <= 10 ? album.max : null;
   return { albumMax, albumPlugin, albumVideo: isObject(cap) && cap.mp4_video === true, canSend: !!a?.enabled && a.phase === "running" && p?.phase === "running" && maxBytes !== null,
+    silent: inventory?.composerAccess?.silentFile === true && p?.capabilities?.["send.silent"] === true,
     canChoose: inventory?.composerAccess?.chooseFile === true, canImport: inventory?.composerAccess?.importFile === true, maxBytes, asFile: enabled("send.as_file"), spoiler: enabled("send.spoiler") };
 }
 export function isAlbumStage(stage: FileStage, plugin: "max" | "telegram" | null, mp4Video = true) {

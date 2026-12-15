@@ -13,7 +13,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
   const errors = []; page.on("pageerror", e => errors.push(e.name + ": " + e.message));
   await page.route("**/src/main.tsx", route => route.fulfill({ contentType: "text/javascript", body: 'import "/tests/browser/fileFixture.tsx";' }));
-  await page.goto(server.resolvedUrls.local[0]);
+  await page.goto(new URL("?silentFile", server.resolvedUrls.local[0]).href);
   const chooseChat = async account => {
     await page.getByRole("button", { name: `${account}, Fixture, connected`, exact: true }).click();
     await page.getByRole("button").filter({ hasText: `${account} files` }).click();
@@ -38,6 +38,7 @@ try {
   assert.equal(await page.getByRole("button", { name: "Retry", exact: true }).count(), 0, "failed files have no retry control");
   await page.evaluate(() => window.fileFixture.ready("Alpha"));
   await files().getByLabel("File caption", { exact: true }).fill(" literal file caption ");
+  await files().getByRole("checkbox", { name: "Send without sound", exact: true }).check();
   assert.equal(await count("enqueueFile"), 0, "review and options are local only");
   assert.equal(await files().locator("report").count(), 0, "filename remains escaped text");
   assert.equal(await files().getByText("The connection is unavailable.", { exact: true }).count(), 0, "a recovered receipt clears the stale transport notice");
@@ -47,6 +48,7 @@ try {
   assert.match(await files().textContent(), /sending again could duplicate/i);
   assert.equal(await count("enqueueFile"), 1);
   assert.equal(await page.evaluate(() => window.fileFixture.requests().find(r => r.method === "enqueueFile").params.caption), " literal file caption ");
+  assert.equal(await page.evaluate(() => window.fileFixture.requests().find(r => r.method === "enqueueFile").params.silent), true);
   assert.equal(await page.getByLabel("Message", { exact: true }).inputValue(), "Preserve this text draft");
   await files().getByRole("button", { name: "Reload file status", exact: true }).click();
   assert.equal(await count("enqueueFile"), 1);
@@ -58,6 +60,7 @@ try {
   await files().getByRole("button", { name: "Send file", exact: true }).click();
   await files().getByText("Added to outbox. Delivery record unavailable.", { exact: true }).waitFor();
   assert.equal(await count("enqueueFile"), 2);
+  assert.equal(await page.evaluate(() => "silent" in window.fileFixture.requests().filter(r => r.method === "enqueueFile").at(-1).params), false);
   await chooseChat("Beta"); await page.evaluate(() => window.fileFixture.hold());
   await page.getByRole("button", { name: "Choose file", exact: true }).click();
   await chooseChat("Alpha"); await page.evaluate(() => window.fileFixture.release());

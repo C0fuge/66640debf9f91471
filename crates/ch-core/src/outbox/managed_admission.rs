@@ -123,6 +123,12 @@ impl Outbox {
     /// Fresh admission requires the exclusive creator's durable publication fact.
     /// A retained exact receipt remains lookup-first, including legacy receipts.
     pub async fn enqueue_managed_file_checked(&self, claim: LiveStageClaim) -> AdmissionResult {
+        self.enqueue_managed_file_checked_for_run(claim, None).await
+    }
+
+    /// Also preserve the app's original account interval across fresh local admission.
+    pub async fn enqueue_managed_file_checked_for_run(&self, claim: LiveStageClaim,
+        original_run: Option<CancellationToken>) -> AdmissionResult {
         // Intrinsic composition identity precedes every lookup. This is not a
         // fresh run/posting/byte eligibility check that could hide an old receipt.
         let context = self.inner.managed.clone().ok_or(ManagedAdmissionError::Unavailable)?;
@@ -137,7 +143,7 @@ impl Outbox {
         let host = context.host;
         let owned_domain = domain.clone();
         let runtime = tokio::runtime::Handle::current();
-        match context.sources.run(move || outbox.admit_managed_owned(claim, &sources, &host, owned_domain, &runtime)).await {
+        match context.sources.run(move || outbox.admit_managed_owned(claim, &sources, &host, owned_domain, &runtime, original_run)).await {
             Ok(result) => result,
             Err(managed_sources::Error::Task) => Err(ManagedAdmissionError::Unknown),
             Err(_) => {
@@ -178,7 +184,7 @@ impl Outbox {
     }
 
     fn admit_managed_owned(&self, claim: LiveStageClaim, sources: &Arc<ManagedSources>,
-        host: &HostHandle, domain: Domain, runtime: &tokio::runtime::Handle) -> AdmissionResult {
+        host: &HostHandle, domain: Domain, runtime: &tokio::runtime::Handle, original_run: Option<CancellationToken>) -> AdmissionResult {
         let owner = claim.owner_binding().owner().clone();
         let client = claim.manifest().client_id.clone();
         let stage = claim.manifest().stage_id.clone();
@@ -239,6 +245,9 @@ impl Outbox {
             let fresh = || -> Result<()> {
                 if stopped.is_cancelled() || outbox.inner.stopping.is_cancelled() {
                     return Err(OutboxError::Stopped);
+                }
+                if original_run.as_ref().is_some_and(CancellationToken::is_cancelled) {
+                    return Err(OutboxError::ManagedUnavailable);
                 }
                 scope.check().map_err(|_| OutboxError::ManagedUnavailable)?;
                 domain.check_in(tx, &observation, &request)?;

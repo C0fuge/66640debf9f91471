@@ -215,13 +215,13 @@ impl ForwardPublication {
 
     #[cfg(test)]
     pub(crate) fn service_pin_for_host_test(
-        core: &Core,
+        ingest: Arc<Mutex<Ingest>>,
         chat: &str,
         message: &str,
         not_after: Timestamp,
     ) -> Arc<Self> {
         Self::new(
-            core.ingest().shared_ingest(),
+            ingest,
             Box::new(|_| true),
             Purpose::ServicePin {
                 chat: chat.into(),

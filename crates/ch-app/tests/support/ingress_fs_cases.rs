@@ -120,6 +120,7 @@ fn intent() -> Intent {
         caption: "  💬\n".into(),
         as_file: true,
         spoiler: false,
+        silent: false,
         recording_reply: None,
     }
 }

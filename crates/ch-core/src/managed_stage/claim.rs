@@ -150,6 +150,7 @@ pub fn checked_file_request(m: &Manifest, intent: &Intent, path: &std::path::Pat
         reply_to: intent.recording_reply.as_ref().map(super::manifest::RecordingReply::target),
         caption: (!intent.caption.is_empty()).then(|| intent.caption.clone()),
         as_file: intent.as_file.then_some(true), spoiler: intent.spoiler.then_some(true),
+        silent: intent.silent.then_some(true),
         ..Default::default()
     }))
 }
@@ -232,7 +233,7 @@ mod tests {
         }
         async fn close(self) { self.outbox.shutdown().await; self.core.shutdown().await; }
     }
-    fn intent() -> Intent { Intent { caption:" literal ".into(),as_file:true,spoiler:true, recording_reply: None } }
+    fn intent() -> Intent { Intent { caption:" literal ".into(),as_file:true,spoiler:true, silent: false, recording_reply: None } }
     fn fail_directory(file:&File,directory:bool)->io::Result<()> {
         if directory { Err(io::Error::other("synthetic sync failure")) } else { file.sync_all() }
     }
@@ -366,7 +367,7 @@ mod tests {
                 for caption in ["", " literal 🦀 "] {
                     let f = Fixture::with_format(format).await;
                     let spoiler = !caption.is_empty();
-                    let options = Intent { caption: caption.into(), as_file, spoiler, recording_reply: None };
+                    let options = Intent { caption: caption.into(), as_file, spoiler, silent: false, recording_reply: None };
                     let mut claim = f.proof().await.claim(options.clone()).unwrap();
                     let path = claim.checked_path().unwrap();
                     let kind = match (format, as_file) {

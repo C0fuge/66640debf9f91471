@@ -7,6 +7,7 @@ import tempfile
 import sys
 import subprocess
 import unittest
+from unittest.mock import patch
 import zipfile
 
 import cloud_report as report
@@ -38,6 +39,27 @@ def archive(names=("ch", "contact-hub"), *, machine=62, link=False):
 
 
 class ReportTests(unittest.TestCase):
+    def test_wait_recovers_from_consecutive_transport_errors(self):
+        failed = RuntimeError("GitHub read failed: run view")
+        run = {"status": "in_progress", "headSha": "a" * 40, "url": "https://example.test/1"}
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(report, "gh", side_effect=[failed, subprocess.TimeoutExpired("gh", 120), run]) as read, \
+                patch.object(report.time, "monotonic", side_effect=[0, 1, 2, 60]), \
+                patch.object(report.time, "sleep") as pause:
+            data = report.collect("example/repo", 1, Path(temp), True, 60)
+        self.assertEqual(data["status"], "pending")
+        self.assertEqual(read.call_count, 3)
+        self.assertEqual([call.args for call in pause.call_args_list], [(5,), (5,)])
+
+    def test_three_failed_reads_and_unrequested_wait_still_refuse(self):
+        for wait, attempts in ((False, 1), (True, 3)):
+            with self.subTest(wait=wait), tempfile.TemporaryDirectory() as temp, \
+                    patch.object(report, "gh", side_effect=RuntimeError("GitHub read failed: run view")) as read, \
+                    patch.object(report.time, "sleep"):
+                with self.assertRaises(RuntimeError):
+                    report.collect("example/repo", 1, Path(temp), wait, 60)
+                self.assertEqual(read.call_count, attempts)
+
     def test_runner_keeps_full_success_log_out_of_stdout(self):
         with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as out:
             log = Path(temp) / "check.log"

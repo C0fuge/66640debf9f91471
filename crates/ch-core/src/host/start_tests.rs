@@ -834,6 +834,11 @@ async fn service_pin_settlement_releases_read_bookkeeping_but_retains_actual_flu
 
     let (_temp, core) = fixture().await;
     let registry = core.host().test_registry();
+    // Exercise the real SQLite publication gate without unrelated Core
+    // maintenance competing for its intentional first-write try_lock.
+    let ingest = Arc::new(Mutex::new(crate::ingest::Ingest::new(
+        ch_db::Db::open_in_memory().unwrap(), crate::ingest::IngestOptions::default(),
+    )));
     for mode in ["not-found", "wrong-target", "deadline", "positive"] {
         let (conn, queued) = connection(&registry);
         let fence = SendFence::default();
@@ -848,7 +853,7 @@ async fn service_pin_settlement_releases_read_bookkeeping_but_retains_actual_flu
                 lease: Arc::new(fence.send("owner", "-42").unwrap()),
                 sign_out_work: Some(registry.sign_out_lanes.admit("fixture", "owner").unwrap()),
                 album: None, receipt: None,
-                forward: Some(ForwardPublication::service_pin_for_host_test(&core,"-42","10",at)),
+                forward: Some(ForwardPublication::service_pin_for_host_test(ingest.clone(),"-42","10",at)),
                 scheduled: None, attention: None,
             });
         let (send, mut received) = oneshot::channel();
@@ -861,7 +866,12 @@ async fn service_pin_settlement_releases_read_bookkeeping_but_retains_actual_flu
         let (entered, at_flush) = oneshot::channel();
         let (release, resume) = oneshot::channel();
         let writer = tokio::spawn(writer_loop(HeldFlush {entered:Some(entered), resume:Some(resume)}, queued));
-        tokio::time::timeout(timeout, at_flush).await.unwrap().unwrap();
+        tokio::time::timeout(timeout, async {
+            tokio::select! {
+                entry = at_flush => entry.expect("controlled writer dropped before flush"),
+                answer = &mut received => panic!("{mode}: service pin refused before flush: {answer:?}"),
+            }
+        }).await.expect("controlled writer did not reach flush");
         let answer = |message_id: &str| json!({"message":{"id":message_id,"chat_id":"-42","direction":"in","sent_at":at}});
         let raw = match mode {
             "not-found" => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32004,"message":"Synthetic not found","data":{"code":"NOT_FOUND"}}}).to_string(),

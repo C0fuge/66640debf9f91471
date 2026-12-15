@@ -85,7 +85,9 @@ impl Service {
             .ok_or(Failure::Unavailable)?;
         let caps = state.capabilities().ok_or(Failure::Unavailable)?;
         if intent.is_some_and(|i| {
-            (i.as_file && !caps.has("send.as_file")) || (i.spoiler && !caps.has("send.spoiler"))
+            (i.as_file && !caps.has("send.as_file"))
+                || (i.spoiler && !caps.has("send.spoiler"))
+                || (i.silent && !matches!(caps.get("send.silent"), Some(Flag::Bool(true))))
         }) {
             return Err(Failure::Unsupported);
         }

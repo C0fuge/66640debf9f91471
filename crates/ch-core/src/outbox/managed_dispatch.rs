@@ -417,6 +417,9 @@ pub(super) async fn dispatch(inner:Arc<Inner>,row:OutboxRow,input:SourceInput,
     if identity.manifest().recording_kind().is_some_and(|kind| !producer.supports_recording(kind)) {
         return Err(OutboxError::ManagedUnavailable);
     }
+    if canonical["silent"] == true && !producer.supports_silent() {
+        return Err(OutboxError::ManagedUnavailable);
+    }
     let scope=context.host.file_admission_scope(&owner.plugin_id,&owner.account_id,&canonical,identity.manifest().size)
         .map_err(|_error| {
             #[cfg(any(test, feature = "test-diagnostics"))] eprintln!("managed dispatch refused: boundary=host_admission; rpc_code={:?}; shutting_down={}",

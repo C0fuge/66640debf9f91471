@@ -167,6 +167,30 @@ test("draft capacity refuses an edit visibly and sending uses the displayed capt
 });
 
 
+test("silent attachments require the new bridge flag and retain only an explicit silent send", async () => {
+  const view: Inventory = { mediaAccess: { saveCopy: false }, composerAccess: { chooseFile: true, silentText: true },
+    accounts: [{ accountId: thread.accountId, pluginId: "telegram", enabled: true, label: null, phase: "running", state: "connected", reconnecting: false }],
+    plugins: [{ pluginId: "telegram", name: "Telegram", phase: "running", negotiatedApi: { major: 1, minor: 17 },
+      capabilities: { "send.file": true, "send.silent": true }, brandColor: null, authMethods: [], settingsSchema: null }] };
+  assert.equal(fileAccess(view, thread).silent, false);
+  view.composerAccess.silentFile = true;
+  assert.equal(fileAccess(view, thread).silent, true);
+  view.plugins[0].capabilities!["send.silent"] = { enabled: true };
+  assert.equal(fileAccess(view, thread).silent, false);
+
+  const requests: Parameters<CoreClient["enqueueFile"]>[0][] = [];
+  const client = core({ enqueueFile: async input => {
+    requests.push(input);
+    return { ...ready, stageId: input.stageId, state: "verifying" };
+  } });
+  const explicit = { caption: "caption", asFile: false, spoiler: false, silent: true };
+  assert.equal(rememberFileDraft(client, ready, explicit), true);
+  await changeFile(client, ready, "send", fileDraft(client, ready));
+  await changeFile(client, { ...ready, stageId: "9".repeat(32) }, "send", { ...explicit, silent: false });
+  assert.equal(requests[0].silent, true);
+  assert.equal(Object.hasOwn(requests[1], "silent"), false);
+});
+
 test("MAX albums require the exact negotiated capability, cap photo size, and surface lost delivery", async () => {
   const albumThread = { ...thread, topicId: null };
   const inventory: Inventory = { mediaAccess: { saveCopy: false }, composerAccess: { chooseFile: true },

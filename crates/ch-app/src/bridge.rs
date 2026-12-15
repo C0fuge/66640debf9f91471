@@ -86,7 +86,16 @@ impl App {
             Request::AppendFileImport {thread,session_id,import_id,offset,chunk}=>{let _=(thread,session_id,import_id,offset,chunk);Err(Failure::Unsupported)},
             #[cfg(not(target_os = "linux"))]
             Request::FinishFileImport {thread,session_id,import_id}|Request::CancelFileImport {thread,session_id,import_id}=>{let _=(thread,session_id,import_id);Err(Failure::Unsupported)},
-            Request::EnqueueFile {thread,session_id,stage_id,caption,as_file,spoiler}=>self.ingress.send(thread,session_id,stage_id,caption,as_file,spoiler).await,
+            #[cfg(target_os = "linux")]
+            Request::EnqueueFile { thread, session_id, stage_id, caption, as_file, spoiler, silent } => {
+                let intent = crate::ingress_fs::Intent { caption, as_file, spoiler, silent, recording_reply: None };
+                self.ingress.send(thread, session_id, stage_id, intent).await
+            }
+            #[cfg(not(target_os = "linux"))]
+            Request::EnqueueFile { thread, session_id, stage_id, caption, as_file, spoiler, silent } => {
+                let _ = (thread, session_id, stage_id, caption, as_file, spoiler, silent);
+                Err(Failure::Unsupported)
+            }
             #[cfg(target_os = "linux")]
             Request::EnqueueVoice {thread,session_id,stage_id,reply_to}=>self.enqueue_recording(thread,session_id,stage_id,reply_to,ch_core::managed_stage::RecordingKind::Voice).await,
             #[cfg(target_os = "linux")]

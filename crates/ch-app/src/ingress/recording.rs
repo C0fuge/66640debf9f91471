@@ -57,6 +57,7 @@ impl crate::App {
             caption: String::new(),
             as_file: false,
             spoiler: false,
+            silent: false,
             recording_reply,
         };
         self.ingress

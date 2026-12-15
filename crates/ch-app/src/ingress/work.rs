@@ -249,13 +249,9 @@ impl Service {
         thread: Thread,
         session: String,
         id: String,
-        caption: String,
-        as_file: bool,
-        spoiler: bool,
+        intent: fs::Intent,
     ) -> Result<Value> {
-        self.send_intent(thread, session, id, fs::Intent {
-            caption, as_file, spoiler, recording_reply: None,
-        }, None).await
+        self.send_intent(thread, session, id, intent, None).await
     }
 
     pub(super) async fn send_intent(self: &Arc<Self>, thread: Thread, session: String, id: String,
@@ -747,8 +743,13 @@ impl Job {
         #[cfg(test)]
         self.s.at("claimed")?;
         self.check(life)?;
+        let original_run = if i.silent {
+            Some(self.run.as_ref().ok_or(fs::Error::TargetChanged)?.token.clone())
+        } else {
+            None
+        };
         let claim=claim.into_core()?;
-        tokio::runtime::Handle::current().block_on(self.s.outbox.enqueue_managed_file_checked(claim))
+        tokio::runtime::Handle::current().block_on(self.s.outbox.enqueue_managed_file_checked_for_run(claim, original_run))
             .map_err(|_|Problem::unknown())?;
         self.update(|e| {
             e.proven = true;

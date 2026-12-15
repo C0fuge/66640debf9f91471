@@ -37,7 +37,7 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album }: {
   const editable = !recording && stage.state === "ready" && !action && !album?.checked;
   const tooLarge = access.maxBytes !== null && stage.bytes !== null && BigInt(stage.bytes) > BigInt(access.maxBytes);
   const send = editable && !busy && !restricted && access.canSend && !tooLarge && validCaption(draft.caption)
-    && (!draft.asFile || access.asFile) && (!draft.spoiler || access.spoiler);
+    && (!draft.asFile || access.asFile) && (!draft.spoiler || access.spoiler) && (!draft.silent || access.silent);
   const canCancel = ["choosing", "copying", "ready", "verifying", "albumSent"].includes(stage.state) && !action?.pending && action?.kind !== "cancel";
   const notice = stageNotice(stage);
   return <li className="composer-file-stage">
@@ -59,6 +59,8 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album }: {
       {!validCaption(draft.caption) && <span role="status">{t("Caption is too long (up to 1,024 characters).")}</span>}
       {(access.asFile || draft.asFile) && <label><input type="checkbox" checked={draft.asFile} disabled={!editable} onChange={e => update({ asFile: e.target.checked })} /> {t("Send as file")}</label>}
       {(access.spoiler || draft.spoiler) && <label><input type="checkbox" checked={draft.spoiler} disabled={!editable} onChange={e => update({ spoiler: e.target.checked })} /> {t("Spoiler")}</label>}
+      {(access.silent || draft.silent) && <label><input type="checkbox" checked={draft.silent === true}
+        disabled={!editable} onChange={event => update({ silent: event.target.checked })} /> {t("Send without sound")}</label>}
       {tooLarge && <span role="status">{t("This file exceeds the current account limit.")}</span>}
       <button type="button" disabled={!send} onClick={() => mutate(stage, "send", { ...draft })}>{t("Send file")}</button>
     </div>}

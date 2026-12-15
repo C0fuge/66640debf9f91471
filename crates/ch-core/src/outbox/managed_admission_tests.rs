@@ -93,7 +93,7 @@ impl Fixture {
     async fn claim(&self) -> LiveStageClaim {
         let binding = self.core.accounts().storage_binding_for("owner").await.unwrap();
         VerifiedStageBinding::verify_ready(&binding, STAGE, crate::managed_stage::MAX_BYTES, |_| Ok(())).unwrap()
-            .claim(Intent { caption:" exact caption ".into(),as_file:true,spoiler:false, recording_reply: None }).unwrap()
+            .claim(Intent { caption:" exact caption ".into(),as_file:true,spoiler:false, silent: false, recording_reply: None }).unwrap()
     }
     fn count(&self, table: &str) -> i64 {
         self.core.open_db().unwrap().conn().query_row(&format!("SELECT count(*) FROM {table}"), [], |r|r.get(0)).unwrap()
@@ -1260,7 +1260,7 @@ async fn actual_other_owner_claim_invalidates_final_delete_epoch_but_not_folder_
     // No raw epoch, capability, caller proof or fake mutation-completion boolean.
     let binding=f.core.accounts().storage_binding_for("other").await.unwrap();
     let claim=VerifiedStageBinding::verify_ready(&binding,id,crate::managed_stage::MAX_BYTES,|_|Ok(())).unwrap()
-        .claim(Intent {caption:String::new(),as_file:true,spoiler:false, recording_reply: None }).unwrap();
+        .claim(Intent {caption:String::new(),as_file:true,spoiler:false, silent: false, recording_reply: None }).unwrap();
     drop(binding);release.release();
     assert!(matches!(tokio::time::timeout(Duration::from_secs(5),deleting).await.unwrap().unwrap(),Err(RuntimeError::SourceInUse)));
     assert!(f.core.accounts().get("owner").await.unwrap().is_some());
@@ -1339,7 +1339,7 @@ async fn cancellation_after_actual_birth_retains_bytes_and_reports_unknown_inste
     let again=core.stage_publisher().recover_ready(binding.retain_binding(),STAGE.into()).await.unwrap();
     assert!(again==recovered);f.assert_no_admission();f.assert_no_wire();
     let proof=VerifiedStageBinding::verify_ready(&binding,STAGE,1024,|_|Ok(())).unwrap();
-    let claimed=proof.claim(Intent {caption:String::new(),as_file:true,spoiler:false, recording_reply: None }).unwrap();drop(claimed);
+    let claimed=proof.claim(Intent {caption:String::new(),as_file:true,spoiler:false, silent: false, recording_reply: None }).unwrap();drop(claimed);
     let prior=std::fs::read(f.stage().join("manifest.json")).unwrap();
     assert!(core.stage_publisher().recover_ready(binding.retain_binding(),STAGE.into()).await.is_err());
     assert_eq!(std::fs::read(f.stage().join("manifest.json")).unwrap(),prior);

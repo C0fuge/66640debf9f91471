@@ -37,6 +37,8 @@ pub struct Intent {
     pub caption: String,
     pub as_file: bool,
     pub spoiler: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub silent: bool,
     #[serde(default, rename = "voice_reply", skip_serializing_if = "Option::is_none")]
     pub recording_reply: Option<RecordingReply>,
 }
@@ -341,7 +343,7 @@ impl Manifest {
     pub(super) fn check_intent(&self, intent: &Intent) -> Result<()> {
         intent.check()?;
         if self.recording_kind().is_some() {
-            if !intent.caption.is_empty() || intent.as_file || intent.spoiler
+            if !intent.caption.is_empty() || intent.as_file || intent.spoiler || intent.silent
                 || intent.recording_reply.as_ref().is_some_and(|r| !r.bounded())
             {
                 return Err(Error::Integrity);
@@ -409,7 +411,7 @@ mod tests {
 
     #[test]
     fn v1_phase_and_nullable_topic_wire_shape_is_unchanged() {
-        let intent = Intent { caption: " literal ".into(), as_file: true, spoiler: false, recording_reply: None };
+        let intent = Intent { caption: " literal ".into(), as_file: true, spoiler: false, silent: false, recording_reply: None };
         assert_eq!(serde_json::to_value(Phase::Ready).unwrap(), json!("ready"));
         assert_eq!(serde_json::to_value(Phase::Claimed(intent.clone())).unwrap(),
             json!({"claimed":{"caption":" literal ","as_file":true,"spoiler":false}}));

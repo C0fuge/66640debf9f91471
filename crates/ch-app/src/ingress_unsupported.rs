@@ -77,17 +77,6 @@ impl Service {
     pub(crate) async fn start(&self, _: Thread, _: String, _: String) -> Result<Value> {
         Err(Failure::Unsupported)
     }
-    pub(crate) async fn send(
-        &self,
-        _: Thread,
-        _: String,
-        _: String,
-        _: String,
-        _: bool,
-        _: bool,
-    ) -> Result<Value> {
-        Err(Failure::Unsupported)
-    }
     pub(crate) async fn cancel(&self, _: Thread, _: String, _: String) -> Result<Value> {
         Err(Failure::Missing)
     }

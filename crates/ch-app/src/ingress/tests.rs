@@ -18,14 +18,18 @@ struct Fixture {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn picker_mp4_delivers_the_reviewed_kind_and_settles_exact_native_receipt() {
     let bytes = b"\0\0\0\x10ftypmp42\0\0\0\0";
-    for (mp4_video, as_file, format, kind) in [
-        (true, false, "mp4", "video"),
-        (true, true, "mp4", "document"),
-        (false, false, "other", "document"),
+    for (mp4_video, as_file, format, kind, silent_capability, silent) in [
+        (true, false, "mp4", "video", None, None),
+        (true, true, "mp4", "document", Some(json!({})), Some(false)),
+        (false, false, "other", "document", Some(json!(true)), Some(true)),
     ] {
         let mut capabilities = caps();
         capabilities["send.file"]["mp4_video"] = json!(mp4_video);
+        if let Some(value) = silent_capability {
+            capabilities["send.silent"] = value;
+        }
         let (f, app) = Fixture::new(capabilities).await;
+        assert_eq!(call(&app, "inventory", json!({})).await["value"]["composerAccess"]["silentFile"], true);
         std::fs::write(f.source.path().join("report.txt"), bytes).unwrap();
         assert_eq!(f.start(&app, "mp4").await["ok"], true);
         let ready = f.state(&app, "mp4", "ready").await;
@@ -41,7 +45,16 @@ async fn picker_mp4_delivers_the_reviewed_kind_and_settles_exact_native_receipt(
         }).await.unwrap();
         let mut request = f.enqueue(&app, stage);
         request["asFile"] = json!(as_file);
-        assert_eq!(call(&app, "enqueueFile", request).await["ok"], true);
+        if silent != Some(true) {
+            let mut unsupported = request.clone();
+            unsupported["silent"] = json!(true);
+            assert_eq!(call(&app, "enqueueFile", unsupported).await["error"]["code"], "unsupported");
+            assert!(f.calls().is_empty());
+        }
+        if let Some(silent) = silent {
+            request["silent"] = json!(silent);
+        }
+        assert_eq!(call(&app, "enqueueFile", request.clone()).await["ok"], true);
         let accepted = f.state(&app, "mp4", "enqueued").await;
         let id = accepted["outboxId"].as_str().unwrap();
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -59,6 +72,18 @@ async fn picker_mp4_delivers_the_reviewed_kind_and_settles_exact_native_receipt(
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0]["kind"], kind);
         assert_eq!(calls[0]["body"].as_str().unwrap().as_bytes(), bytes);
+        let expected_silent = (silent == Some(true)).then_some(Value::Bool(true));
+        assert_eq!(calls[0].get("silent"), expected_silent.as_ref());
+        let row = ch_db::get_outbox_by_client_id(app.core.open_db().unwrap().conn(), id).unwrap().unwrap();
+        assert_eq!(row.params.get("silent"), expected_silent.as_ref());
+        let manifest_path = app.core.host().config().upload_dir("fixture").join(stage).join("manifest.json");
+        let manifest: Value = serde_json::from_slice(&std::fs::read(manifest_path).unwrap()).unwrap();
+        assert!(manifest["phase"]["consumed"].is_object());
+        assert_eq!(manifest["phase"]["consumed"].get("silent"), expected_silent.as_ref());
+        if silent == Some(true) {
+            request["silent"] = json!(false);
+            assert_eq!(call(&app, "enqueueFile", request).await["error"]["code"], "conflict");
+        }
         app.shutdown().await;
     }
 }
@@ -467,6 +492,7 @@ async fn claimed_before_core_and_damaged_bytes_recover_without_inserting() {
         caption: " literal  ".into(),
         as_file: true,
         spoiler: false,
+        silent: false,
         recording_reply: None,
     };
     let claim = stage

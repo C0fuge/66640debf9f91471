@@ -29,6 +29,7 @@ pub(crate) struct NativeProducer {
     origin:LogicalOwnerObservation,
     run:CancellationToken,
     releases_source:bool,
+    supports_silent: bool,
     supports_voice: bool,
     supports_text_schedule: bool,
     supports_unread_attention: (bool, bool),
@@ -43,6 +44,7 @@ impl NativeProducer {
         if origin.is_revoked() || run.is_cancelled() {return None;}
         use crate::managed_stage::RecordingKind;
         Some(Self {instance:instance.clone()?,origin,run,releases_source:promised,
+            supports_silent: matches!(capabilities.get("send.silent"), Some(ch_protocol::Flag::Bool(true))),
             supports_voice: RecordingKind::Voice.supported(capabilities),
             supports_text_schedule: matches!(capabilities.get("send.schedule"), Some(ch_protocol::Flag::Bool(true))),
             supports_unread_attention: (
@@ -51,6 +53,7 @@ impl NativeProducer {
             ),
             supports_video_note: RecordingKind::VideoNote.supported(capabilities)})
     }
+    pub(crate) fn supports_silent(&self) -> bool { self.supports_silent }
     pub(crate) fn supports_text_schedule(&self) -> bool { self.supports_text_schedule }
     pub(crate) fn supports_attention(&self, kind: crate::runtime::AttentionKind) -> bool {
         use crate::runtime::AttentionKind;
