@@ -53,6 +53,20 @@ test("native image resource has one fixed token route and plain JSON client has 
     assert.equal(cachedMediaToken(token),false);await assert.rejects(native.cachedMediaSource({...descriptor(),sessionId:token}));}
   assert.equal(createClient(async()=>({ok:true,value:null}),async()=>()=>{}).cachedMediaSource,undefined);
 });
+test("desktop viewer commands send only a current descriptor's opaque session", async () => {
+  const calls: unknown[] = [];
+  const client = createNativeClient(async (command, args) => { calls.push({ command, args }); return null; });
+  const image = descriptor();
+  await client.copyCachedImage(image);
+  await client.showCachedMediaFolder(descriptor("audio"));
+  await assert.rejects(client.copyCachedImage(descriptor("video")));
+  await assert.rejects(client.showCachedMediaFolder({ ...image, sessionId: "/fixture/foreign-file" }));
+  assert.deepEqual(calls, [
+    { command: "copy_cached_image", args: { sessionId: image.sessionId } },
+    { command: "show_cached_media_folder", args: { sessionId: image.sessionId } },
+  ]);
+});
+
 test("open is one exact read, source is adapter-local, and invalidation requests idempotent native close",async()=>{
   const calls:unknown[]=[],closed:string[]=[];const client=core({openCachedMedia:async params=>{calls.push(params);return descriptor();},closeCachedMedia:async({sessionId})=>{closed.push(sessionId);return null;}});
   const viewer=cachedMediaView(client,target());await viewer.open(()=>true);assert.deepEqual(calls,[{thread,selection:target().selection}]);

@@ -41,7 +41,7 @@ tags belong to the person linked to those chats.
 | Automatic read receipts | Enable the Privacy preference and open a chat or topic with its latest incoming target visible. The same receipt selection applies to an original live incoming message and when returning to the same visible conversation. Keep automatic receipts off until enabled and suspend them in ghost mode. |
 | Channel comments | Open the comment strip below a Telegram post, including an empty discussion. Send formatted text to the exact reviewed group and root message. Show the resulting comment in the discussion panel after confirmation, keeping the channel history intact. |
 | Service messages | Show typed Telegram and MAX events as separate timeline rows and use the exact latest saved event in chat previews. Open a verified pin target from its original thread. Import the legacy service details together with the original archived message. |
-| Saved photo clipboard | Copy the open saved photo as an image from the Linux desktop viewer. Keep the viewer open and reject a closed attachment session. |
+| Saved photo clipboard | Copy the open saved photo as an image and open a saved attachment's original folder from the Linux desktop viewer. Keep the viewer open and reject a closed attachment session. |
 | Telegram media captions | Add, edit or remove the caption of an outgoing photo, video, GIF, audio or document. Keep the original file, album membership and locally downloaded bytes. |
 | Desktop notification policy | Apply global quiet hours and the optional exception for verified incoming mentions or replies. A separate silent category still suppresses sound when the mention bypasses another category's suppression. Toggle direct, group and channel notifications independently. An explicit per-chat opt-in still respects quiet hours. |
 | Desktop notification exceptions | Choose the general setting, always notify, or never notify in the original chat's options. Review and edit the same modes under Settings → Notifications → Exceptions. Keep the platform mute and custom sound on mode changes. Reject a saved form for a replaced chat. |
@@ -53,7 +53,7 @@ tags belong to the person linked to those chats.
 | Area | Work to verify or complete from the old UI |
 |---|---|
 | Composer and message actions | File-manager clipboard formats, scheduled attachments and management of formatted or link-preview entries in the Telegram queue, silent media and album replies, linked mentions for members without a public username, and forwarding a selection of messages. |
-| Media | Show the exact saved file in its folder, uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |
+| Media | Uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |
 | Desktop and privacy | Per-chat notification sounds and notification reply and mark-read actions. Review passcode, tray, activity history and cache controls against the old workflows. |
 | Appearance and installation | Per-chat wallpaper, configurable shortcuts and a standalone AppImage. |
 | Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |

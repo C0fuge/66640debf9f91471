@@ -910,6 +910,8 @@ export const featureMessages = {
   "Saved image": {en:"Saved image",ru:"Сохранённое изображение"},
   "Copy image": {en:"Copy image",ru:"Копировать изображение"},
   "Image copied": {en:"Image copied",ru:"Изображение скопировано"},
+  "Show in folder": {en:"Show in folder",ru:"Показать в папке"},
+  "Could not open the saved folder.": {en:"Could not open the saved folder.",ru:"Не удалось открыть папку."},
   "Could not copy the image.": {en:"Could not copy the image.",ru:"Не удалось скопировать изображение."},
   "Saved audio": {en:"Saved audio",ru:"Сохранённое аудио"},
   "Saved video": {en:"Saved video",ru:"Сохранённое видео"},

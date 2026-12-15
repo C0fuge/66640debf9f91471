@@ -44,6 +44,10 @@ pub(crate) async fn cached_media_bytes(window:tauri::WebviewWindow,app:tauri::St
     Ok(tauri::ipc::Response::new(body))
 }
 
+fn available(window: &tauri::WebviewWindow) -> bool {
+    trusted_window(window) && window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true)
+}
+
 #[tauri::command]
 pub(crate) async fn copy_cached_image(
     window: tauri::WebviewWindow,
@@ -52,9 +56,6 @@ pub(crate) async fn copy_cached_image(
 ) -> Result<(), &'static str> {
     use gtk::{gdk_pixbuf::{PixbufLoader, prelude::PixbufLoaderExt}, prelude::WidgetExt};
 
-    let available = |window: &tauri::WebviewWindow| {
-        trusted_window(window) && window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true)
-    };
     if !available(&window) || !app.can_copy_cached_image(&session_id)
     {
         return Err(UNAVAILABLE);
@@ -94,6 +95,40 @@ pub(crate) async fn copy_cached_image(
         };
         let result = copy();
         let _ = send.send(result);
+    }).map_err(|_| UNAVAILABLE)?;
+    receive.await.map_err(|_| UNAVAILABLE)?
+}
+
+#[tauri::command]
+pub(crate) async fn show_cached_media_folder(
+    window: tauri::WebviewWindow,
+    app: tauri::State<'_, Arc<App>>,
+    session_id: String,
+) -> Result<(), &'static str> {
+    use gtk::gio::{AppInfo, AppLaunchContext, Cancellable};
+
+    if !available(&window) {
+        return Err(UNAVAILABLE);
+    }
+    let app = app.inner().clone();
+    let main = window.clone();
+    let (send, receive) = tokio::sync::oneshot::channel();
+    window.run_on_main_thread(move || {
+        let mut send = Some(send);
+        if available(&main) {
+            app.show_cached_media_folder(&session_id, |folder| {
+                let Ok(uri) = url::Url::from_directory_path(folder) else { return false; };
+                let Some(response) = send.take() else { return false; };
+                if response.is_closed() { return false; }
+                AppInfo::launch_default_for_uri_async(uri.as_str(), None::<&AppLaunchContext>, None::<&Cancellable>, move |result| {
+                    let _ = response.send(result.map_err(|_| UNAVAILABLE));
+                });
+                true
+            });
+        }
+        if let Some(send) = send {
+            let _ = send.send(Err(UNAVAILABLE));
+        }
     }).map_err(|_| UNAVAILABLE)?;
     receive.await.map_err(|_| UNAVAILABLE)?
 }

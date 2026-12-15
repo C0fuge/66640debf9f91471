@@ -85,6 +85,11 @@ export function createNativeClient(invokeCore: (command: string, args: Record<st
     try {
       await invokeCore("copy_cached_image", { sessionId: input.sessionId });
     } catch { throw failure("unavailable"); }
+  }, async showCachedMediaFolder(input: CachedMediaDescriptor) {
+    if (!validCachedMedia(input) || input.kind === "animation") throw failure("unsupported");
+    try {
+      await invokeCore("show_cached_media_folder", { sessionId: input.sessionId });
+    } catch { throw failure("unavailable"); }
   }, async cachedMediaSource(input:CachedMediaDescriptor){
     const descriptor={...input};
     if(!validCachedMedia(descriptor))throw failure("unsupported");

@@ -339,8 +339,14 @@ async fn old_open_media_generation_is_rejected_even_when_original_file_and_messa
     let copied = std::cell::Cell::new(false);
     wait_for(|| app.publish_cached_image(&id, || copied.set(true))).await;
     assert!(copied.get());
+    let expected_folder = app.core.host().config().cache_dir("owner");
+    wait_for(|| app.show_cached_media_folder(&id, |folder| {
+        assert_eq!(folder, expected_folder.as_path());
+        true
+    })).await;
     app.core.ingest().with_ingest(|ingest| {ingest.db().conn().execute("UPDATE conversation_clear_state SET generation=generation+1",[]).unwrap();}).await.unwrap();
     assert!(!app.publish_cached_image(&id, || panic!("stale photo reached the clipboard")));
+    assert!(!app.show_cached_media_folder(&id, |_| panic!("stale attachment reached the file manager")));
     assert_ne!(bytes(&app,&id,Some("bytes=0-7"),false).await.status,200,"actual descriptor must check its original durable generation before and after read");app.shutdown().await;
 }
 
@@ -456,7 +462,9 @@ async fn chat_thumbnail_uses_the_same_offline_inbox_archive_folder_and_protected
     assert_eq!(configured["ok"], true, "{configured}");
     let locked = app.request_raw(json!({"method":"lockApp","params":{}}).to_string()).await;
     assert_eq!(locked["value"]["locked"], true, "{locked}");
-    assert_eq!(open_thumbnail(&app, &thread, &thumbnail).await["error"]["code"], "locked");
+    let refused = open_thumbnail(&app, &thread, &thumbnail).await;
+    assert_eq!(refused["error"]["code"], "unavailable");
+    assert_eq!(refused["error"]["reason"], "appLocked");
     assert_eq!(bytes(&app, &active, None, false).await.status, 423);
     app.shutdown().await;
 }

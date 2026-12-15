@@ -724,14 +724,28 @@ impl App {
     /// session and its current writer snapshot still authorize the image.
     #[cfg(target_os = "linux")]
     pub fn publish_cached_image(&self, id: &str, publish: impl FnOnce()) -> bool {
+        self.with_current_history_file(id, |target, session| {
+            if target.media.kind.as_str() != "photo" || session.format.kind != "image" {
+                return false;
+            }
+            publish();
+            true
+        })
+    }
+
+    /// Hand off the original validated attachment's parent to a native file manager.
+    #[cfg(target_os = "linux")]
+    pub fn show_cached_media_folder(&self, id: &str, show: impl FnOnce(&std::path::Path) -> bool) -> bool {
+        self.with_current_history_file(id, |target, _| target.path.parent().is_some_and(show))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn with_current_history_file(&self, id: &str, publish: impl FnOnce(&HistoryTarget, &Session) -> bool) -> bool {
+        if !valid_token(id) { return false; }
         let service = &self.cached_media;
         let state = lock(&service.state);
         let Some(session) = state.entries.get(id) else { return false; };
-        if !matches!(&session.target, Target::History(target) if target.media.kind.as_str() == "photo")
-            || session.format.kind != "image"
-        {
-            return false;
-        }
+        let Target::History(target) = &session.target else { return false; };
         self.core.ingest().try_read_db(|db| {
             if self.app_lock.is_locked() || session.io_control(service).is_err()
                 || session.target.check(db, &session.binding).is_err()
@@ -739,8 +753,7 @@ impl App {
             {
                 return false;
             }
-            publish();
-            true
+            publish(target, session)
         }).unwrap_or(false)
     }
 
