@@ -1,3 +1,4 @@
+import { validLocalFolders, validLocalFolderMembership, validLocalFolderPage } from "../localFolders";
 import { chatNotificationMethods, validChatNotificationParams, validChatNotificationView, validNotificationExceptions,
   type ChatNotificationMethod, type SetChatNotificationMode } from "../chatNotifications";
 import { fileImportMethods, validFileImportParams, validFileImportReply, validRecordingEnqueue, validRecordingOutcome, type FileImportMethod } from "../fileImport";
@@ -70,7 +71,7 @@ export function isChange(value: unknown): value is CoreChange {
   if (isObject(value) && value.kind === "composerDraft") return closed(value, ["kind", "accountId", "chatId", "topicId"])
     && pinnedAccount(value.accountId) && pinnedAccount(value.chatId)
     && (value.topicId === null || pinnedAccount(value.topicId));
-  if(isObject(value)&&value.kind==="relationshipCategories")return closed(value,["kind"]);
+  if(isObject(value)&&(value.kind==="relationshipCategories"||value.kind==="localFolders"))return closed(value,["kind"]);
   if(isObject(value)&&value.kind==="accountSignOutInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="folderRulesInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="pinnedOrderInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
@@ -119,11 +120,11 @@ function unpack(reply: unknown, mutation: boolean, nonreplayable = false, invite
   throw { ...failure("unavailable"), ...(mutation ? { outcomeUnknown: true, ...(nonreplayable ? { retrySafe: false } : {}) } : {}) };
 }
 
-const nonreplayableMetadata = new Set<keyof CoreOperations>(["createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats", "setMaxChatFolderRules"]);
+const nonreplayableMetadata = new Set<keyof CoreOperations>(["createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "setGroupPermissions", "setGroupTitle", "setGroupAbout", "setGroupSlowMode","createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats", "setMaxChatFolderRules", "saveLocalFolders", "setLocalFolderMembership"]);
 const nonreplayable = (name:keyof CoreOperations)=>name==="markUnreadAttentionRead"||name==="markConversationRead"||name==="sendStagedAlbum"||name==="forwardMessage"||name==="forwardMessageToChats"||name==="setAccountPrivacy"||name==="setAccountTwoFactor"||name==="answerGroupJoinRequest"||name==="setGroupMemberAdmin"||name==="setGroupMemberBan"||name==="inviteGroupMember"||nonreplayableMetadata.has(name)||name==="useGroupInviteLink";
 const messageMutations = new Set<keyof CoreOperations>(["markUnreadAttentionRead", "markConversationRead", "forwardMessage", "forwardMessageToChats", "createPoll", "pressBotButton", "joinGroupByLink", "createGroup", "uploadGroupPhoto", "removeGroupPhoto", "answerGroupJoinRequest", "setGroupMemberAdmin", "setGroupMemberBan", "inviteGroupMember", "setGroupPermissions", "useGroupInviteLink", "enqueueText", "editText", "deleteMessages", "pinMessage", "unpinMessage", "votePoll", "closePoll",
   "sendMessagePaidReaction", "startMediaDownload", "startMediaSave", "cancelMediaJob", "setChatFlag", "setChatAutoDelete", "setMessageReactions", "startFileSelection", "cancelFileSelection", "enqueueFile", "sendStagedAlbum",
-  "setAccountPrivacy", "setAccountTwoFactor", "setGhostMode", "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats", "setMaxChatFolderRules"]);
+  "setAccountPrivacy", "setAccountTwoFactor", "setGhostMode", "editScheduledMessage", "deleteScheduledMessage", "sendScheduledMessageNow", "createChatTopic", "editChatTopic", "pinChatTopic", "setUserBlocked", "setContact", "terminateAccountSessions", "setStickerFavorite", "setStickerPackInstalled", "enqueueSticker", "setGroupTitle", "setGroupAbout", "setGroupSlowMode", "createChatFolder", "renameChatFolder", "deleteChatFolder", "setChatFolderChats", "setMaxChatFolderRules", "saveLocalFolders", "setLocalFolderMembership"]);
 
 export function createClient(send: Request, subscribe: CoreClient["subscribe"]): CoreClient {
   const photoWrapperOwner={};
@@ -704,12 +705,13 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
           throw { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
         }
       }
+      const localFolderMutation = name === "saveLocalFolders" || name === "setLocalFolderMembership";
       let value: unknown;
       try {
         // A batch settles with an ordered receipt, unlike the legacy null ACK.
-        value=unpack(reply, messageMutations.has(name), nonreplayable(name) && name !== "forwardMessageToChats", name==="useGroupInviteLink", name==="inviteGroupMember", name==="uploadGroupPhoto");
+        value=unpack(reply, messageMutations.has(name), nonreplayable(name) && name !== "forwardMessageToChats" && !localFolderMutation, name==="useGroupInviteLink", name==="inviteGroupMember", name==="uploadGroupPhoto");
       } catch(error) {
-        if((name==="sendMessagePaidReaction"||name==="forwardMessageToChats")&&isObject(error)&&error.outcomeUnknown===true) throw {...error,retrySafe:false};
+        if((name==="sendMessagePaidReaction"||name==="forwardMessageToChats"||localFolderMutation)&&isObject(error)&&error.outcomeUnknown===true) throw {...error,retrySafe:false};
         throw error;
       }
       if(reactionExtra){const input=params as unknown as {count:string;anonymous:boolean};
@@ -751,6 +753,22 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         && isObject(value) && Array.isArray(value.items) && value.items.some(item =>
           isObject(item) && item.kind === "message" && isObject(item.message)
           && Object.hasOwn(item.message, "serviceAction") && !validServiceAction(item.message.serviceAction))) throw failure("unavailable");
+      if (name === "listLocalFolders" || name === "saveLocalFolders") {
+        if (!validLocalFolders(value)) throw name === "saveLocalFolders"
+          ? { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false } : failure("unavailable");
+      }
+      if (name === "listLocalFolderChats") {
+        const input = params as Parameters<CoreOperations["listLocalFolderChats"]>[0];
+        if (!validLocalFolderPage(value, input.folderId, input.cursor)) throw failure("unavailable");
+      }
+      if (name === "getLocalFolderMembership" || name === "setLocalFolderMembership") {
+        const input = params as Parameters<CoreOperations["setLocalFolderMembership"]>[0];
+        if (!validLocalFolderMembership(value, input.thread)
+          || name === "setLocalFolderMembership" && value.folderIds.includes(input.folderId) !== input.member) {
+          throw name === "setLocalFolderMembership"
+            ? { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false } : failure("unavailable");
+        }
+      }
       if (name === "listChats" && (!Array.isArray(value) || !value.every(row => isObject(row) && validChatPreviewFields(row)))) throw failure("unavailable");
       if (name === "reviewMessageForward" && !validForwardReview(value, params as ForwardSource)) throw failure("unavailable");
       if (name === "forwardMessageToChats") {
@@ -878,6 +896,11 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
     listPersonCategories: method("listPersonCategories"),
     setPersonCategories: method("setPersonCategories"),
     listRelationshipChats: method("listRelationshipChats"),
+    listLocalFolders: method("listLocalFolders"),
+    saveLocalFolders: method("saveLocalFolders"),
+    listLocalFolderChats: method("listLocalFolderChats"),
+    getLocalFolderMembership: method("getLocalFolderMembership"),
+    setLocalFolderMembership: method("setLocalFolderMembership"),
     inventory: method("inventory"),
     listChats: method("listChats"),
     listChatFolders: method("listChatFolders"),

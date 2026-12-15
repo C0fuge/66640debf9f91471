@@ -26,6 +26,7 @@ tags belong to the person linked to those chats.
 | Cached audio playlist | Start a saved voice note or song explicitly. Advance to the next observed track of the same kind after playback ends, or use the track buttons. Keep playback inside the current unchanged topic and stop when the next attachment is unavailable. |
 | Chat-list activity | Show separately cached unread message, mention and reaction counts. Display the saved chat draft or the sender of the exact latest cached group message in the inbox, archive, category views and account folders. Hide draft text and sender labels in streamer mode. |
 | Chat-list thumbnails | Preview the exact latest cached photo, video, GIF, video note or sticker ahead of its caption. Exercise the same thumbnail in the inbox, archive, categories and account folders. Hide media spoilers and omit thumbnails in streamer mode. |
+| Shared local folders | Create, rename, reorder and remove local folders. Save a batch of edits or cancel it. Add a saved Telegram or MAX chat from its own chat menu, then open it in its original account from the shared tab. Archived members appear alongside the other saved members. |
 | Inbound composing indicators | Show received composing actions in the correct account and chat for at most six seconds from receipt. A Telegram group row names its latest composing member when the same account has that name saved. The open thread shows only its exact topic. Telegram can cancel an individual person's indicator. MAX uses its original chat-level typing event. Streamer mode uses generic labels. The view sends no status updates. |
 | Composer send keys | Keep Enter as the default send key. Save the Ctrl+Enter-only mode and verify plain Enter inserts a line break until the setting is changed again. |
 | Composer suggestions | Complete Unicode emoji from legacy shortcodes. Complete public usernames from the exact selected group when its connector supports mentions. Apply the result to the draft at the current caret and preserve its formatting. |
@@ -49,7 +50,6 @@ tags belong to the person linked to those chats.
 
 | Area | Work to verify or complete from the old UI |
 |---|---|
-| Chat list and navigation | Shared local folders. |
 | Composer and message actions | File-manager clipboard formats and dropping files over the message history, scheduled attachments and management of formatted or link-preview entries in the Telegram queue, silent media and album replies, linked mentions for members without a public username, forwarding a selection of messages, and media caption edits. |
 | Media | Copy an image or show the exact saved file in its folder, uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |
 | Desktop and privacy | Per-chat notification sounds, notification reply and mark-read actions, and global switches by chat kind. Review passcode, tray, activity history and cache controls against the old workflows. |
@@ -60,6 +60,14 @@ Keep the old app and its sessions available during the transition. A passing
 synthetic run verifies the build and its exercised workflows.
 
 ## Verified Linux checkpoint
+
+Run `48711665148` passed the UI, Python, Rust and native WebKit checks for
+source `e3507787`. The run covers scheduled text, unread targets and automatic
+read receipts, Telegram channel comments, imported service messages and
+navigation to their saved pin targets. The Linux package verified 162 files
+and both executable entrypoints. With an isolated desktop account, dropping
+two files and pasting one image prepared attachments without adding an outbox
+entry.
 
 Run `48697777344` passed the UI, Python, Rust and native WebKit checks for
 source `d1d598f9`, including recording and attachment preparation. The release

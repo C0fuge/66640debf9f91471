@@ -20,6 +20,7 @@ mod ghost_mode;
 #[cfg(target_os="linux")]
 mod notifications;
 mod relationship;
+mod local_folders;
 #[cfg(target_os="linux")]
 pub use notifications::{
     DesktopNotification, NotificationDelivery, NotificationEvents, NotificationSuppression,
@@ -575,7 +576,7 @@ impl App {
         }
         let mut admission=RequestAdmission::new();
         admission.transport_origin=Some(TransportAdmission {
-            authority_neutral:wire::retained_lookup_raw(raw)||wire::local_chat_notification_raw(raw),
+            authority_neutral:wire::retained_lookup_raw(raw)||wire::local_chat_notification_raw(raw)||wire::local_folders_raw(raw),
             sign_out_scope:wire::account_sign_out_raw_scope(raw),
             scope:wire::pinned_order_raw_scope(raw),
         });

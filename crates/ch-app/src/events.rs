@@ -28,6 +28,7 @@ pub enum Invalidation {
     Inventory,
     Preferences,
     RelationshipCategories,
+    LocalFolders,
     GhostMode,
     PinnedOrderInvalidated {account_id:String},
     FolderRulesInvalidated {account_id:String},

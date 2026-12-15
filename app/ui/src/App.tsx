@@ -8,7 +8,7 @@ import { PinnedOrderPanel,pinnedOrderAvailable } from "./components/accounts/Pin
 import { pinnedSupported } from "./core/pinnedOrder";
 import { prepareCreatedGroupNavigation } from "./components/groups/groupCreate";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, LogIn, MessagesSquare, PanelsTopLeft, Plus, Search, Settings, Shield, Star, UserRound } from "lucide-react";
+import { ArrowLeft, LogIn, MessagesSquare, Plus, Search, Settings, Shield, Star, UserRound } from "lucide-react";
 import type { AccountSummary, ChatSummary, CoreChange, CoreClient, TopicSummary, ThreadKey } from "./core";
 import { ChatListPane, initials } from "./components/ChatListPane";
 import { ThreadPane } from "./components/ThreadPane";
@@ -42,7 +42,7 @@ import { AppSettings } from "./preferences/AppSettings";
 import "./components/accounts/accounts.css";
 
 type AccountPanel = { kind: "add" } | { kind: "settings" | "auth" | "profile" | "blocked" | "lookup" | "sessions" | "privacy" | "accountSignOut" | "pinnedOrder" | "stickers" | "packs" | "savedGifs" | "emojiMedia" | "stickerHistory"; id: string };
-const anyChange = (change: CoreChange) => change.kind !== "incomingReadTarget" && change.kind !== "preferences" && change.kind !== "ghostMode" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated" && change.kind !== "folderRulesInvalidated" && change.kind !== "accountSignOutInvalidated" && change.kind !== "relationshipCategories" && change.kind !== "chatActivity" && change.kind !== "accountActivityReset" && change.kind !== "accountVoiceCaptureReset";
+const anyChange = (change: CoreChange) => change.kind !== "incomingReadTarget" && change.kind !== "preferences" && change.kind !== "ghostMode" && change.kind !== "profileInvalidated" && change.kind !== "chatInvalidated" && change.kind !== "pinnedOrderInvalidated" && change.kind !== "folderRulesInvalidated" && change.kind !== "accountSignOutInvalidated" && change.kind !== "relationshipCategories" && change.kind !== "localFolders" && change.kind !== "chatActivity" && change.kind !== "accountActivityReset" && change.kind !== "accountVoiceCaptureReset";
 
 function accountStatus(account: AccountSummary) {
   if (!account.enabled) return "Disabled";
@@ -225,8 +225,13 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   }, [cancelOpenRead]);
 
   function openChatFromList(row: ChatSummary) {
+    const switchingAccount = row.thread.accountId !== accountId;
+    if (switchingAccount) {
+      if (!inventory?.accounts.some(origin => origin.accountId === row.thread.accountId)) return;
+      setChosenAccount(row.thread.accountId);
+    }
     selectChat(row);
-    armOpenRead(row);
+    if (!switchingAccount) armOpenRead(row);
   }
 
   function showGlobalHit(destination: GlobalDestination) {
@@ -340,8 +345,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
         {error && <div className="pane-error" role="status"><span>{missingToken ? t("Open the development URL with its #token fragment to connect.") : t("Could not connect to the core.")}</span>
           {!missingToken && <button onClick={retry}>{t("Retry")}</button>}</div>}
         {!inventory && !error ? <div className="pane-message" role="status">{t("Loading accounts…")}</div>
-          : inventory && !inventory.accounts.length ? <div className="pane-message"><PanelsTopLeft /><p>{t("No accounts configured")}</p></div>
-          : <ChatListPane account={error ? null : account} plugin={platform} mediaAccess={inventory?.mediaAccess} client={client} accountId={accountId} selectedThread={chat?.thread ?? null}
+          : <ChatListPane account={error ? null : account} plugin={platform} mediaAccess={inventory?.mediaAccess} inventory={inventory} localAvailable={!error} client={client} accountId={accountId} selectedThread={chat?.thread ?? null}
               accountName={account?.label || accountId || undefined} platformName={platform?.name} platformColor={pluginColor(platform?.brandColor)}
               onSnapshot={reconcile} onSelectChat={openChatFromList} prepareOpenThread={thread=>prepareCreatedGroupNavigation(client,thread,()=>activeAccount.current===thread.accountId,selectChat)} />}
       </div>

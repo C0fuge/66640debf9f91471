@@ -1,3 +1,4 @@
+import type { LocalFolderEdit, LocalFolderMembershipView, LocalFolderMethod, LocalFolderPage, LocalFoldersView } from "./localFolders";
 import type { ChatNotificationMethod, NotificationExceptionsPage, NotificationExceptionsParams, NotificationModeView,
   NotificationThread, SetChatNotificationMode } from "./chatNotifications";
 import type { NativeFileDrop } from "./nativeFileDrop";
@@ -512,6 +513,7 @@ export type CoreChange =
   | { kind: "profileInvalidated";accountId:string;userId:string }
   | { kind: "preferences" }
   | { kind: "relationshipCategories" }
+  | { kind: "localFolders" }
   | { kind: "ghostMode" };
 
 export interface CoreFailure {
@@ -553,6 +555,11 @@ export interface ChatFlagContext extends InThread {
 
 export interface AppLockState { configured:boolean; locked:boolean; idleSeconds:number; retryAfterMs:number }
 export interface CoreOperations {
+  listLocalFolders(params: Record<string, never>): Promise<LocalFoldersView>;
+  saveLocalFolders(params: {revision: string; folders: LocalFolderEdit[]}): Promise<LocalFoldersView>;
+  listLocalFolderChats(params: {folderId: string; query: string; cursor: string | null}): Promise<LocalFolderPage>;
+  getLocalFolderMembership(params: InThread): Promise<LocalFolderMembershipView>;
+  setLocalFolderMembership(params: InThread & {folderId: string; revision: string; member: boolean}): Promise<LocalFolderMembershipView>;
   listRelationshipCategories(params: Record<string, never>): Promise<RelationshipCategories>;
   saveRelationshipCategories(params: SaveRelationshipCategories): Promise<RelationshipCategories>;
   listPersonCategories(params: CategoryTarget): Promise<PersonCategories>;
@@ -778,7 +785,7 @@ export type ProfileStoriesView = {
   accountId:string; userId:string;
   items:{storyId:string;kind:"photo"|"video";caption:string|null;postedAt:number;expiresAt:number}[];
 };
-type OptionalOperation = "openChatThumbnail" | "openServicePin" | "sendChannelComment" | UnreadAttentionMethod | ChatNotificationMethod | FileImportMethod | "enqueueVoice" | "enqueueVideoNote" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
+type OptionalOperation = LocalFolderMethod | "openChatThumbnail" | "openServicePin" | "sendChannelComment" | UnreadAttentionMethod | ChatNotificationMethod | FileImportMethod | "enqueueVoice" | "enqueueVideoNote" | RelationshipMethod | "markConversationRead" | "getComposerDraft" | "saveComposerDraft" | "syncComposerDraft" | "searchAll" | "listMessageEditHistory" | "sampleHistoryBefore" | "sendStagedAlbum" | "reviewMessageForward" | "forwardMessage" | "forwardMessageToChats" | "getAppLock" | "lockApp" | "appLockActivity" | "unlockApp" | "configureAppLock" | "getPaidReactionBalance" | "refreshMessagePaidReaction" | "sendMessagePaidReaction" | "openMessageReactionEffect" | AccountControlMethods | "exportChat" | "transcribeMessage" | "pressBotButton" | "listProfileStories" | "openProfileStory" | "openChatAvatar" | "listThreadGifs" | "searchGifs" | "sendGif" | "listEmojiPacks" | "openEmojiPack" | "openEmojiMedia" | "createPoll" | "setMaxChatFolderRules";
 export interface CoreClient extends Omit<CoreOperations, OptionalOperation>,
   Partial<Pick<CoreOperations, OptionalOperation>> {
   cachedMediaSource?(descriptor:CachedMediaDescriptor):Promise<CachedMediaSource>;

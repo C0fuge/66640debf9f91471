@@ -27,3 +27,14 @@
 .manual-folder-receipts > div { border-left: 2px solid var(--border); margin: 10px 0; padding-left: 8px; }
 .manual-folders-panel :is(button,input,select):focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 @media (max-width: 600px) { .manual-folders-panel { padding: 12px; } .manual-folders-panel button,.manual-folder-rows label,.manual-folder-drafts label,.max-folder-filter-options label { min-height: 44px; } }
+
+.local-folder-drafts { list-style: none; margin: 0; padding: 0; }
+.local-folder-drafts > li { display: grid; gap: 6px; margin-bottom: 12px; }
+.local-folder-drafts label { display: grid; gap: 4px; }
+.local-folder-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.local-folders-panel fieldset { display: grid; gap: 8px; min-width: 0; }
+.local-folder-member { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.local-folder-origin { max-width: 35%; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.local-folder-pages { padding: 0 15px 8px; }
+.local-folder-drafts .account-field { margin: 0; }
+.local-folders-panel .local-folder-actions { margin-top: 8px; }

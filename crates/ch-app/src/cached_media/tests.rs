@@ -1,12 +1,12 @@
 //! Actual isolated cache files, original Accounts leases and finite reader jobs.
 use super::*;
 use std::sync::{Condvar,atomic::{AtomicUsize,Ordering}};
-const PNG:&[u8]=&[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,4,0,0,0,181,28,12,2,0,0,0,11,73,68,65,84,120,218,99,252,255,31,0,3,3,2,0,239,163,69,153,0,0,0,0,73,69,78,68,174,66,96,130];
+const PNG:&[u8]=&[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,1,0,0,0,1,8,4,0,0,0,181,28,12,2,0,0,0,11,73,68,65,84,120,218,99,252,255,31,0,3,3,2,0,239,162,167,91,0,0,0,0,73,69,78,68,174,66,96,130];
 async fn fixture()->(Arc<App>,Value) {let (app,mut selections)=fixtures::build(&[("image",PNG)]).await.unwrap();(Arc::new(app),selections.remove(0))}
 async fn open(app:&App,params:&Value)->Value {app.request(json!({"method":"openCachedMedia","params":params})).await}
 async fn close(app:&App,id:&str)->Value {app.request(json!({"method":"closeCachedMedia","params":{"sessionId":id}})).await}
 async fn bytes(app:&App,id:&str,range:Option<&str>,head:bool)->CachedMediaResponse {app.cached_media_response(CachedMediaRequest {session_id:id.into(),range:range.map(str::to_owned),head}).await}
-fn id(value:&Value)->String {assert_eq!(value["ok"],true,"{value}");value["value"]["sessionId"].as_str().unwrap().to_owned()}
+fn id(value:&Value)->String {assert_eq!(value["ok"],true,"{value}");value["value"]["sessionId"].as_str().unwrap_or_else(|| panic!("missing session ID: {value}")).to_owned()}
 fn phase_id(value:&Value,phase:&str)->String {assert_eq!(value["ok"],true,"{phase}: {value}");id(value)}
 async fn wait_for(mut ready:impl FnMut()->bool) {tokio::time::timeout(Duration::from_secs(5),async {while !ready() {tokio::time::sleep(Duration::from_millis(5)).await;}}).await.unwrap();}
 async fn footprint(app:&App)->Vec<i64> {app.read(|db| {let mut rows=Vec::new();for table in ["message","message_version","media_file","outbox"] {rows.push(db.conn().query_row(&format!("SELECT count(*) FROM {table}"),[],|row|row.get(0)).map_err(ch_db::Error::from)?);}rows.push(db.conn().query_row("SELECT total_changes()",[],|row|row.get(0)).map_err(ch_db::Error::from)?);Ok(rows)}).await.unwrap()}
@@ -593,6 +593,7 @@ async fn original_socket_loss_revokes_both_pending_and_installed_chat_thumbnails
     use tokio_tungstenite::tungstenite::Message;
 
     let (app,thread) = thumbnail_fixture().await;
+    assert_eq!(static_image::recognize(PNG).unwrap().mime, "image/png");
     let thumbnail = chat_thumbnail(&app,false).await;
     let frame = json!({"id":"preview","request":{"method":"openChatThumbnail","params":{"thread":thread,"thumbnail":thumbnail}}}).to_string();
     let operations = crate::development_transport::Operations::new();

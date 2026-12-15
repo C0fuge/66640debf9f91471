@@ -1,7 +1,7 @@
 import type { ChatSummary } from "../core";
 
-export function chatStep(rows: ChatSummary[], current: string | null, direction: 1 | -1, unreadOnly: boolean) {
-  const selected = rows.findIndex(row => row.thread.chatId === current);
+export function chatStep(rows: ChatSummary[], current: string | null, direction: 1 | -1, unreadOnly: boolean, key = (row: ChatSummary) => row.thread.chatId) {
+  const selected = rows.findIndex(row => key(row) === current);
   const from = selected >= 0 ? selected : direction > 0 ? -1 : rows.length;
   for (let index = from + direction; index >= 0 && index < rows.length; index += direction) {
     const row = rows[index];

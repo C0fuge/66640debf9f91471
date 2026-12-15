@@ -313,6 +313,16 @@ pub(crate) enum Request {
     SetChatFolderChats {account_id:String,folder_id:String,context:String,add_choice_ids:Vec<String>,remove_member_ids:Vec<String>},
     SetMaxChatFolderRules {account_id:String,folder_id:String,context:String,rules:MaxFolderRules},
     ListChatFolders {account_id:String},
+    ListLocalFolders {},
+    SaveLocalFolders { revision: String, folders: Vec<crate::local_folders::Edit> },
+    ListLocalFolderChats {
+        folder_id: String,
+        query: String,
+        #[serde(deserialize_with = "Option::deserialize")]
+        cursor: Option<String>,
+    },
+    GetLocalFolderMembership { thread: Thread },
+    SetLocalFolderMembership { thread: Thread, folder_id: String, revision: String, member: bool },
     RefreshChatFolders {account_id:String,context:String},
     ListFolderChats {account_id:String,folder_id:String,context:String,query:String},
     ListChats {
@@ -938,6 +948,22 @@ pub(crate) fn leave_lookup_raw(raw:&str)->bool {raw_methods_all(raw,pure_authori
 pub(crate) fn retained_lookup_raw(raw:&str)->bool {
     raw_methods_all(raw,|name|cached_thumbnail_read_or_cleanup(name)||matches!(name,"getGhostMode"|"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|"ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"|"accountSignOutStatus"|"discardAccountSignOut"))
 }
+fn local_folder_name(name: &str) -> bool {
+    matches!(name, "listLocalFolders" | "saveLocalFolders" | "listLocalFolderChats"
+        | "getLocalFolderMembership" | "setLocalFolderMembership")
+}
+
+pub(crate) fn local_folders_raw(raw: &str) -> bool {
+    if raw.len() > 256 * 1024 || !raw_methods_all(raw, local_folder_name) {
+        return false;
+    }
+    let Ok(value) = raw_value(raw) else { return false; };
+    value.as_object().is_some_and(|members| members.len() == 2)
+        && value["id"].as_str().is_some_and(|id| !id.is_empty() && id.len() <= 128)
+        && value["request"]["method"].as_str().is_some_and(local_folder_name)
+        && serde_json::from_value::<Request>(value["request"].clone()).is_ok()
+}
+
 fn cached_thumbnail_read_or_cleanup(name:&str)->bool {matches!(name,"openChatThumbnail"|"closeCachedMedia")}
 /// Only an exact, closed local request can bypass remote authority admission.
 pub(crate) fn local_chat_notification_raw(raw: &str) -> bool {
@@ -1009,7 +1035,7 @@ pub(crate) fn pinned_order_method(value: &Value) -> bool {
         "reviewPinnedOrder"|"discardPinnedOrder"|"reorderPinnedChats"|"pinnedOrderStatus"))
 }
 pub(crate) fn pure_authority_name(name: &str) -> bool {
-    cached_thumbnail_read_or_cleanup(name)||matches!(name,"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|
+    local_folder_name(name) || cached_thumbnail_read_or_cleanup(name)||matches!(name,"chatLeaveStatus"|"discardChatLeave"|"clearHistoryStatus"|
         "ownProfileUpdateStatus"|"discardOwnProfileUpdate"|"pinnedOrderStatus"|"discardPinnedOrder"|"folderRulesStatus"|"discardFolderRules"|"accountSignOutStatus"|"discardAccountSignOut"|
         "discardGroupPhotoSelection"|"listStickerSendReceipts")
 }

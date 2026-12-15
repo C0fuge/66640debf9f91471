@@ -178,6 +178,12 @@ impl App {
             Request::SetChatFolderChats {account_id,folder_id,context,add_choice_ids,remove_member_ids}=>self.pinned.mutate_folder(account_id,context,crate::pinned::FolderMutation::Set {folder:folder_id,add:add_choice_ids,remove:remove_member_ids},admission).await,
             Request::SetMaxChatFolderRules {account_id,folder_id,context,rules}=>self.pinned.mutate_folder(account_id,context,crate::pinned::FolderMutation::Rules {folder:folder_id,rules},admission).await,
             Request::ListChatFolders {account_id}=>self.pinned.list_chat_folders(account_id).await,
+            Request::ListLocalFolders {} => self.list_local_folders().await,
+            Request::SaveLocalFolders { revision, folders } => self.save_local_folders(revision, folders).await,
+            Request::ListLocalFolderChats { folder_id, query, cursor } => self.list_local_folder_chats(folder_id, query, cursor).await,
+            Request::GetLocalFolderMembership { thread } => self.get_local_folder_membership(thread).await,
+            Request::SetLocalFolderMembership { thread, folder_id, revision, member } =>
+                self.set_local_folder_membership(thread, folder_id, revision, member).await,
             Request::RefreshChatFolders {account_id,context}=>self.pinned.refresh_chat_folders(account_id,context,admission).await,
             Request::ListFolderChats {account_id,folder_id,context,query}=>self.pinned.list_folder_chats(account_id,folder_id,context,query).await,
             Request::ListChats {
