@@ -172,9 +172,11 @@
       check(await invoke('smoke_media_probe', { sessionId: closed, assetIndex: i, closed: true }) === null);
       if (i === 0) {
         await at('closed_copy');
-        let refused = false;
-        try { await invoke('copy_cached_image', { sessionId: closed }); } catch (_) { refused = true; }
-        check(refused);
+        for (const command of ['copy_cached_image', 'show_cached_media_folder']) {
+          let refused = false;
+          try { await invoke(command, { sessionId: closed }); } catch (_) { refused = true; }
+          check(refused);
+        }
         // Preserve the real closed-token image route404/decode refusal too.
         const stale = document.createElement('img'); document.body.append(stale);
         await at('closed_decode');

@@ -133,6 +133,8 @@ export function fileAccess(inventory: Inventory | null, thread: ThreadKey) {
     && album.max >= 2 && album.max <= 10 ? album.max : null;
   return { albumMax, albumPlugin, albumVideo: isObject(cap) && cap.mp4_video === true, canSend: !!a?.enabled && a.phase === "running" && p?.phase === "running" && maxBytes !== null,
     silent: inventory?.composerAccess?.silentFile === true && p?.capabilities?.["send.silent"] === true,
+    silentAlbum: inventory?.composerAccess?.silentAlbum === true && p?.capabilities?.["send.silent"] === true,
+    albumReply: inventory?.composerAccess?.albumReply === true,
     canChoose: inventory?.composerAccess?.chooseFile === true, canImport: inventory?.composerAccess?.importFile === true, maxBytes, asFile: enabled("send.as_file"), spoiler: enabled("send.spoiler") };
 }
 export function isAlbumStage(stage: FileStage, plugin: "max" | "telegram" | null, mp4Video = true) {

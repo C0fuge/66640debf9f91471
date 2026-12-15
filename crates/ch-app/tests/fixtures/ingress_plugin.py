@@ -61,6 +61,10 @@ for line in sys.stdin:
         write({"id": key, "result": {"message": message}})
     elif method == "messages.send_album":
         trace = {"caption": p.get("caption"), "files": []}
+        if "silent" in p:
+            trace["silent"] = p["silent"]
+        if "reply_to" in p:
+            trace["replyTo"] = p["reply_to"]["message_id"]
         attachments = []
         messages = []
         reverse_ids = Path(os.environ["CH_FIXTURE_TRACE"]).with_name("mixed-watermark").is_file()
@@ -91,6 +95,9 @@ for line in sys.stdin:
             messages = [{"id": "100", "chat_id": p["chat_id"],
                          "direction": "out", "sent_at": "2026-01-01T00:00:00.000Z", "text": p.get("caption"),
                          "ext": {"max": {"attachments": attachments}}}]
+        if "replyTo" in trace:
+            for message in messages:
+                message["reply_to"] = {"message_id": trace["replyTo"]}
         write({"id": key, "result": {"messages": messages}})
     elif method in ("ping", "shutdown", "account.stop"):
         write({"id": key, "result": {}})

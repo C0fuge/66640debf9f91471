@@ -516,7 +516,15 @@ pub(crate) enum Request {
         #[serde(default)] silent: bool },
     EnqueueVoice { thread: Thread, session_id: String, stage_id: String, reply_to: Option<crate::replies::Selection> },
     EnqueueVideoNote { thread: Thread, session_id: String, stage_id: String, reply_to: Option<crate::replies::Selection> },
-    SendStagedAlbum { thread: Thread, session_id: String, stage_ids: Vec<String>, caption: String },
+    SendStagedAlbum {
+        thread: Thread,
+        session_id: String,
+        stage_ids: Vec<String>,
+        caption: String,
+        #[serde(default)]
+        silent: bool,
+        reply_to: Option<crate::replies::Selection>,
+    },
     StartMediaDownload { thread: Thread, message_id: String, session_id: String, request_key: String, attachment_id: Option<String> },
     StartMediaSave { thread: Thread, message_id: String, session_id: String, request_key: String, attachment_id: Option<String> },
     ListMediaJobs { thread: Thread, #[serde(deserialize_with = "Option::deserialize")] cursor: Option<String>, #[serde(deserialize_with = "Option::deserialize")] request_key: Option<String> },

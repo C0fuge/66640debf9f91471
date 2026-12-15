@@ -8,20 +8,50 @@ use ch_core::{
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 
+impl crate::App {
+    pub(crate) async fn send_staged_album(
+        &self, thread: Thread, session: String, stage_ids: Vec<String>,
+        caption: String, silent: bool, selection: Option<crate::replies::Selection>,
+    ) -> Result<Value> {
+        let reply = if let Some(selection) = selection {
+            let owner = self.text_admissions.replies.resolve(&thread.account_id, &selection)?;
+            let binding = self.core.accounts().storage_binding_for_observation(&owner).await?;
+            let scope = fs::Scope {
+                account: thread.account_id.clone(),
+                plugin: owner.owner().plugin_id.clone(),
+                account_created: owner.owner().created_at,
+                chat: thread.chat_id.clone(),
+                topic: thread.topic_id.clone(),
+            };
+            let row = selection.row_key.parse().map_err(|_| Failure::Invalid)?;
+            Some(self.read(move |db| {
+                if binding.is_revoked() { return Err(Failure::Conflict); }
+                let reply = album_sends::Reply::capture(db.conn(), owner, scope, selection.message_id, row)
+                    .map_err(|_| Failure::Conflict)?;
+                if binding.is_revoked() { return Err(Failure::Conflict); }
+                Ok(reply)
+            }).await?)
+        } else {
+            None
+        };
+        self.ingress.send_album(thread, session, stage_ids, album_sends::Intent { caption, silent, reply }).await
+    }
+}
+
 impl Service {
     pub(crate) async fn send_album(
         self: &Arc<Self>,
         thread: Thread,
         session: String,
         stage_ids: Vec<String>,
-        caption: String,
+        intent: album_sends::Intent,
     ) -> Result<Value> {
         self.session(&session)?;
         let count = stage_ids.len();
         if !(2..=album_sends::MAX_ITEMS).contains(&count)
             || stage_ids.iter().collect::<BTreeSet<_>>().len() != count
-            || caption.len() > 4096
-            || caption.chars().count() > 1024
+            || intent.caption.len() > 4096
+            || intent.caption.chars().count() > 1024
         {
             return Err(Failure::Invalid);
         }
@@ -36,11 +66,11 @@ impl Service {
         let run = host
             .running_account_token(&owner.plugin_id, &owner.account_id)
             .ok_or(Failure::Unavailable)?;
-        if !host
-            .plugin_state(&owner.plugin_id)
-            .as_ref()
-            .and_then(|state| album_sends::album_limit(&owner.plugin_id, state))
+        let state = host.plugin_state(&owner.plugin_id);
+        if !state.as_ref().and_then(|state| album_sends::album_limit(&owner.plugin_id, state))
             .is_some_and(|max| count <= max)
+            || intent.silent && !state.as_ref().and_then(|state| state.capabilities())
+                .is_some_and(|caps| matches!(caps.get("send.silent"), Some(ch_protocol::Flag::Bool(true))))
         {
             return Err(Failure::Unsupported);
         }
@@ -96,7 +126,7 @@ impl Service {
             events::notify(&self.changes, &owner.account_id);
             let service = self.clone();
             ledger.tasks.push(tokio::spawn(async move {
-                let work = service.run_album(&thread, binding, &entries, caption, run, active);
+                let work = service.run_album(&thread, binding, &entries, intent, run, active);
                 let resolved = AssertUnwindSafe(work)
                     .catch_unwind()
                     .await
@@ -129,7 +159,7 @@ impl Service {
         thread: &Thread,
         binding: AccountStorageBinding,
         entries: &[(u64, Binding)],
-        caption: String,
+        intent: album_sends::Intent,
         run: CancellationToken,
         active: CancellationToken,
     ) -> Result<String> {
@@ -182,7 +212,7 @@ impl Service {
                 .collect::<Result<Vec<VerifiedStageBinding>>>()
         })
         .await?;
-        album_sends::execute(self.core.clone(), proofs, caption, run, active)
+        album_sends::execute(self.core.clone(), proofs, intent, run, active)
             .await
             .map_err(|error| match error {
                 album_sends::Error::Unknown => Failure::OutcomeUnknown,

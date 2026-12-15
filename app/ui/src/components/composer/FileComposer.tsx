@@ -1,6 +1,6 @@
 import { useLocale, translate, type Locale } from "../../i18n";
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import type { ChatSummary, CoreChange, CoreClient, FileStage, FileStagePage, Inventory } from "../../core";
+import type { ChatSummary, CoreChange, CoreClient, FileStage, FileStagePage, Inventory, ReplySelection } from "../../core";
 import { useNativeFileDrop, type NativeDropOffer } from "./useNativeFileDrop";
 import { nativeDropBusy, nativeDropChanges, stageNativeBatch, type NativeDropResult } from "./nativeDropTransfer";
 import { fileImportAvailable, recordingStageKind, validFileImportName } from "../../core/fileImport";
@@ -18,6 +18,13 @@ function size(n: string | null, locale: Locale) {
   return n === null ? translate(locale, "Size unknown") : translate(locale, "{count} bytes", { count: new Intl.NumberFormat(locale === "ru" ? "ru-RU" : "en-US").format(BigInt(n)) });
 }
 type Access = ReturnType<typeof fileAccess>;
+interface AlbumDraft { pageKey: string; ids: string[]; caption: string; silent: boolean; replyTo: ReplySelection | null }
+function sameReply(a: ReplySelection, b: ReplySelection) {
+  return a.messageId === b.messageId && a.rowKey === b.rowKey
+    && a.ownerContext.accountId === b.ownerContext.accountId && a.ownerContext.sessionId === b.ownerContext.sessionId
+    && a.ownerContext.contextToken === b.ownerContext.contextToken;
+}
+
 
 function StageRow({ client, stage, access, restricted, busy, mutate, album }: {
   client: CoreClient; stage: FileStage; access: Access; restricted: boolean; busy: boolean;
@@ -68,9 +75,9 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album }: {
   </li>;
 }
 
-export function FileComposer({ client, chat, importEnabled = false, importInput, nativeDropEnabled, composer, historyDropSurface, onActivity,
+export function FileComposer({ client, chat, reply, importEnabled = false, importInput, nativeDropEnabled, composer, historyDropSurface, onActivity,
   blocked = false, onRecordingSession }: {
-  client: CoreClient; chat: ChatSummary; importEnabled?: boolean; importInput?: RefObject<FileImportInput | null>;
+  client: CoreClient; chat: ChatSummary; reply?: ReplySelection | null; importEnabled?: boolean; importInput?: RefObject<FileImportInput | null>;
   nativeDropEnabled?: boolean; composer?: RefObject<HTMLElement | null>; historyDropSurface?: RefObject<HTMLElement | null>;
   onActivity?: (active: boolean) => void;
   blocked?: boolean;
@@ -82,7 +89,7 @@ export function FileComposer({ client, chat, importEnabled = false, importInput,
   const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [, changed] = useState(0);
-  const [album, setAlbum] = useState<{ pageKey: string; ids: string[]; caption: string } | null>(null);
+  const [album, setAlbum] = useState<AlbumDraft | null>(null);
   const sending = useRef(false);
   const cursor = useRef<string | null>(null);
   const { thread } = chat;
@@ -140,16 +147,23 @@ export function FileComposer({ client, chat, importEnabled = false, importInput,
   const albumIds = (albumDraft?.ids ?? []).filter(id => page?.items.some(stage => stage.stageId === id && stage.state === "ready" && isAlbumStage(stage, access.albumPlugin, access.albumVideo)));
   const albumAvailable = !!client.sendStagedAlbum && page !== null && (access.canChoose || access.canImport && importEnabled || nativeDropEnabled && !!client.nativeFileDrop)
     && access.canSend && access.albumMax !== null;
+  const albumReply = albumDraft?.replyTo;
+  const staleAlbumReply = !!albumReply && (!access.albumReply || !reply || !sameReply(albumReply, reply));
+  function editAlbum(change: Partial<Omit<AlbumDraft, "pageKey">>) {
+    setAlbum({ pageKey, ids: albumIds, caption: albumDraft?.caption ?? "", silent: albumDraft?.silent ?? false,
+      replyTo: albumReply ?? null, ...change });
+  }
   function toggleAlbum(id: string) {
-    const next = albumIds.includes(id) ? albumIds.filter(item => item !== id) : [...albumIds, id];
-    setAlbum({ pageKey, ids: next, caption: albumDraft?.caption ?? "" });
+    editAlbum({ ids: albumIds.includes(id) ? albumIds.filter(item => item !== id) : [...albumIds, id] });
   }
   function sendAlbum() {
     const send = client.sendStagedAlbum;
     if (blocked || !page || !send || !albumAvailable || sending.current || albumIds.length < 2
-      || albumIds.length > (access.albumMax ?? 0) || !validCaption(albumDraft?.caption ?? "")) return;
+      || albumIds.length > (access.albumMax ?? 0) || !validCaption(albumDraft?.caption ?? "")
+      || albumDraft?.silent && !access.silentAlbum || staleAlbumReply) return;
     sending.current = true;
-    const input = { thread, sessionId: page.sessionId, stageIds: [...albumIds], caption: albumDraft?.caption ?? "" };
+    const input = { thread, sessionId: page.sessionId, stageIds: [...albumIds], caption: albumDraft?.caption ?? "",
+      ...(albumDraft?.silent ? { silent: true as const } : {}), ...(albumReply ? { replyTo: albumReply } : {}) };
     setNotice(null);
     const started = reads.run(async active => {
       try {
@@ -316,10 +330,17 @@ export function FileComposer({ client, chat, importEnabled = false, importInput,
       {albumAvailable && albumIds.length > 0 && <div className="composer-file-review">
         <p className="composer-file-meta">{t("Photos and videos will be sent in the order you select them.")}</p>
         <label>{t("Album caption")}<textarea rows={2} value={albumDraft?.caption ?? ""} disabled={reads.busy}
-          onChange={event => setAlbum({ pageKey, ids: albumIds, caption: event.target.value })} /></label>
+          onChange={event => editAlbum({ caption: event.target.value })} /></label>
+        {(access.silentAlbum || albumDraft?.silent) && <label><input type="checkbox" checked={albumDraft?.silent === true}
+          disabled={reads.busy} onChange={event => editAlbum({ silent: event.target.checked })} /> {t("Send without sound")}</label>}
+        {(access.albumReply && reply || albumReply) && <label><input type="checkbox" checked={!!albumReply}
+          disabled={reads.busy} onChange={event => editAlbum({ replyTo: event.target.checked && reply
+            ? { messageId: reply.messageId, rowKey: reply.rowKey, ownerContext: { ...reply.ownerContext } } : null })} />
+          {t("Use selected reply")}</label>}
+        {staleAlbumReply && <span role="status">{t("Review the reply target again.")}</span>}
         {!validCaption(albumDraft?.caption ?? "") && <span role="status">{t("Caption is too long (up to 1,024 characters).")}</span>}
         <button type="button" disabled={blocked || albumIds.length < 2 || reads.busy || chat.canPost === false || !reads.subscribed
-          || !validCaption(albumDraft?.caption ?? "")} onClick={sendAlbum}>{t("Send album")}</button>
+          || !validCaption(albumDraft?.caption ?? "") || albumDraft?.silent && !access.silentAlbum || staleAlbumReply} onClick={sendAlbum}>{t("Send album")}</button>
       </div>}
       <ul className="composer-file-list">{page?.items.map(stage => <StageRow key={JSON.stringify([stage.sessionId, stage.stageId])}
         client={client} stage={stage} access={access} restricted={chat.canPost === false} busy={blocked || reads.busy || !reads.subscribed} mutate={mutate}

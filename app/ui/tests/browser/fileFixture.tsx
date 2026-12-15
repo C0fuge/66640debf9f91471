@@ -23,13 +23,14 @@ const voiceSupport = options.has("voice");
 const videoNoteSupport = options.has("videoNote");
 const voiceLock = options.has("voiceLock");
 const silentFileSupport = options.has("silentFile");
+const silentAlbumSupport = options.has("silentAlbum");
 
 // Typed synthetic receipts. The import scenario alone receives disposable fixture bytes.
 const sessionId = "1".repeat(32);
 const plugin: PluginSummary = { pluginId: importSupport ? "telegram" : "fixture", name: "Fixture", brandColor: null, phase: "running",
   capabilities: { "send.text": true, "send.file": true, "send.as_file": true, "send.spoiler": true,
     ...(importSupport ? { "send.album": { layout: "grouped_messages", max: 10 }, "send.entities": { types: ["bold", "mention"] } } : {}),
-    ...(silentFileSupport ? { "send.silent": true } : {}),
+    ...(silentFileSupport || silentAlbumSupport ? { "send.silent": true } : {}),
     ...(voiceSupport && !options.has("noVoiceCap") ? { "send.voice": true } : {}),
     ...(videoNoteSupport && !options.has("noVideoNoteCap") ? { "send.video_note": true } : {}) },
   ...(importSupport ? { negotiatedApi: { major: 1, minor: 17 } } : {}), authMethods: [], settingsSchema: null };
@@ -254,7 +255,8 @@ const client: CoreClient = {
     if (new URLSearchParams(location.search).has("storageFailed")) throw { code: "unavailable", reason: "storageUnavailable" };
     return structuredClone({ plugins: [plugin], accounts, mediaAccess: { saveCopy: false }, composerAccess: { chooseFile: true,
       ...(importSupport ? { importFile: true as const } : {}), ...(voiceSupport ? { voiceUpload: true as const } : {}),
-      ...(videoNoteSupport ? { videoNoteUpload: true as const } : {}), ...(silentFileSupport ? { silentFile: true as const } : {}) } });
+      ...(videoNoteSupport ? { videoNoteUpload: true as const } : {}), ...(silentFileSupport ? { silentFile: true as const } : {}),
+      ...(silentAlbumSupport ? { silentAlbum: true as const, albumReply: true as const } : {}) } });
   },
   listChats: async ({ accountId }) => [chat(accountId)],
   history: async ({ thread }) => ({ items: importSupport ? [{ kind: "message", message: { rowKey: "1", messageId: "reply-target", topicId: thread.topicId,

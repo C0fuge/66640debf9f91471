@@ -154,7 +154,7 @@ mod linux {
                 });
                 Ok(())
             })
-            .invoke_handler(tauri::generate_handler![core_request,transport::cached_media_bytes,transport::copy_cached_image,smoke_clipboard_dimensions,smoke_media_probe,smoke_trace,smoke_result])
+            .invoke_handler(tauri::generate_handler![core_request,transport::cached_media_bytes,transport::copy_cached_image,transport::show_cached_media_folder,smoke_clipboard_dimensions,smoke_media_probe,smoke_trace,smoke_result])
             .build(context)?;
         eprintln!("native-media-smoke: stage=run_webkit");
         let code=app.run_return(|handle,event| {

@@ -103,9 +103,14 @@ impl App {
             #[cfg(not(target_os = "linux"))]
             Request::EnqueueVoice {thread,session_id,stage_id,reply_to} | Request::EnqueueVideoNote {thread,session_id,stage_id,reply_to}=>{let _=(thread,session_id,stage_id,reply_to);Err(Failure::Unsupported)},
             #[cfg(target_os = "linux")]
-            Request::SendStagedAlbum {thread,session_id,stage_ids,caption}=>self.ingress.send_album(thread,session_id,stage_ids,caption).await,
+            Request::SendStagedAlbum { thread, session_id, stage_ids, caption, silent, reply_to } => {
+                self.send_staged_album(thread, session_id, stage_ids, caption, silent, reply_to).await
+            }
             #[cfg(not(target_os = "linux"))]
-            Request::SendStagedAlbum {thread,session_id,stage_ids,caption}=>{let _=(thread,session_id,stage_ids,caption);Err(Failure::Unsupported)},
+            Request::SendStagedAlbum { thread, session_id, stage_ids, caption, silent, reply_to } => {
+                let _ = (thread, session_id, stage_ids, caption, silent, reply_to);
+                Err(Failure::Unsupported)
+            }
             Request::Inventory {} => self.inventory().await,
             Request::GetAppPreferences {} => self.preferences.get().await,
             Request::ListRelationshipCategories {} => self.list_relationship_categories().await,

@@ -88,7 +88,7 @@ try {
     await page.screenshot({path:join(process.env.CH_SCREENSHOT_DIR,`file-import-${locale}.png`)});
   }
 
-  await page.goto(new URL("?import", base).href);
+  await page.goto(new URL("?import&silentAlbum", base).href);
   await open();
   await page.getByRole("button", {name:"Reply", exact:true}).click();
   await field.fill("Hello ");
@@ -129,9 +129,16 @@ try {
   await stages.nth(1).check();
   await stages.nth(0).check();
   assert.deepEqual(await calls("sendStagedAlbum"), []);
+  await panel.getByRole("checkbox", { name: "Send without sound", exact: true }).check();
+  await panel.getByRole("checkbox", { name: "Use selected reply", exact: true }).check();
   await panel.getByRole("button", {name:"Send album", exact:true}).click();
   await panel.getByText("Album sent", {exact:true}).first().waitFor();
   assert.deepEqual((await calls("sendStagedAlbum")).map(call => call.stageIds), [(await calls("finishFileImport")).map(call => call.importId)]);
+  assert.equal((await calls("sendStagedAlbum"))[0].silent, true);
+  const albumReply = (await calls("sendStagedAlbum"))[0].replyTo;
+  assert.equal(albumReply.messageId, "reply-target");
+  assert.equal(albumReply.rowKey, "1");
+  assert.equal(albumReply.ownerContext.accountId, scope.accountId);
 
   await field.focus();
   await field.press("Enter");

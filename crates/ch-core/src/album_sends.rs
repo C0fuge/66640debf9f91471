@@ -1,15 +1,15 @@
 //! One native MAX or Telegram album from originally managed photo/video sources.
 use crate::{
     host::{NativeProducer, PluginState},
-    managed_stage::{PublicationIdentity, VerifiedStageBinding, manifest::Format},
-    runtime::{AccountStorageBinding, Core, ManagedProofError},
+    managed_stage::{PublicationIdentity, VerifiedStageBinding, manifest::{Format, Scope}},
+    runtime::{AccountStorageBinding, AccountStorageObservation, Core, ManagedProofError},
     sticker_sends::Target,
 };
 use ch_protocol::{
     Capabilities, Flag,
     common::is_valid_id,
     dto::{Direction, Message},
-    methods::{AlbumItem, FileKind, MessagesResult, MessagesSendAlbumParams},
+    methods::{AlbumItem, FileKind, MessagesResult, MessagesSendAlbumParams, ReplyTarget},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{collections::BTreeSet, sync::Arc};
@@ -156,6 +156,7 @@ impl Frame {
             && !self.run.is_cancelled()
             && !self.owner.is_revoked()
             && self.producer.live()
+            && (self.params.silent != Some(true) || self.producer.supports_silent())
             && self
                 .core
                 .host()
@@ -247,6 +248,18 @@ fn confirmed(
     }
 }
 
+fn confirmed_reply(request: &MessagesSendAlbumParams, message: &Message, allow_topic: bool) -> bool {
+    let explicit = request.reply_to.as_ref().map(|reply| &reply.message_id);
+    match &message.reply_to {
+        Some(reply) => {
+            let expected = explicit.or(if allow_topic { request.topic_id.as_ref() } else { None });
+            expected == Some(&reply.message_id)
+                && reply.chat_id.as_ref().is_none_or(|chat| chat == &request.chat_id)
+        }
+        None => explicit.is_none(),
+    }
+}
+
 fn confirmed_telegram(
     request: &MessagesSendAlbumParams,
     messages: Vec<Message>,
@@ -287,13 +300,7 @@ fn confirmed_telegram(
             || message.grouped_id.as_deref() != Some(group)
             || message.is_scheduled == Some(true)
             || message.text.as_deref().unwrap_or_default() != text
-            || message.reply_to.as_ref().is_some_and(|reply| {
-                Some(&reply.message_id) != request.topic_id.as_ref()
-                    || reply
-                        .chat_id
-                        .as_ref()
-                        .is_some_and(|chat| chat != &request.chat_id)
-            })
+            || !confirmed_reply(request, message, true)
             || media.kind.as_str() != kind
             || media.path.is_some()
             || media.thumb_path.is_some()
@@ -319,7 +326,7 @@ fn confirmed_max(request: &MessagesSendAlbumParams, mut messages: Vec<Message>) 
             != request.caption.as_deref().unwrap_or_default()
         || message.media.is_some()
         || message.grouped_id.is_some()
-        || message.reply_to.is_some()
+        || !confirmed_reply(request, &message, false)
     {
         return None;
     }
@@ -389,15 +396,46 @@ fn preparation(
     Ok((originals, items))
 }
 
+/// The original selected reply row and its chat/topic incarnation.
+pub struct Reply {
+    scope: Scope,
+    owner: AccountStorageObservation,
+    target: Target,
+    message_id: String,
+}
+
+impl Reply {
+    /// Capture the exact row before verifying staged file bytes.
+    pub fn capture(db: &Connection, owner: AccountStorageObservation, scope: Scope,
+        message_id: String, row: i64) -> Result<Self> {
+        if owner.owner().account_id != scope.account || owner.owner().plugin_id != scope.plugin
+            || owner.owner().created_at != scope.account_created || !is_valid_id(&message_id)
+        {
+            return Err(Error::Conflict);
+        }
+        let target = Target::capture(db, &owner, &scope.chat, scope.topic.as_deref(),
+            Some((&message_id, row))).map_err(|_| Error::Conflict)?;
+        Ok(Self { scope, owner, target, message_id })
+    }
+}
+
+/// User-reviewed delivery options for an individual staged album.
+pub struct Intent {
+    pub caption: String,
+    pub silent: bool,
+    pub reply: Option<Reply>,
+}
+
 /// Admit an ordered album of original stages, send it once, and commit its exact
 /// confirmed messages. Only a fresh invocation that commits all stages may send.
 pub async fn execute(
     core: Arc<Core>,
     stages: Vec<VerifiedStageBinding>,
-    caption: String,
+    intent: Intent,
     run: CancellationToken,
     stop: CancellationToken,
 ) -> Result<String> {
+    let Intent { caption, silent, reply } = intent;
     if !(2..=MAX_ITEMS).contains(&stages.len())
         || caption.len() > 4096
         || caption.chars().count() > 1024
@@ -411,6 +449,7 @@ pub async fn execute(
         || (scope.plugin == "max" && scope.topic.is_some())
         || run.is_cancelled()
         || !core.accounts().owns_storage_observation(&observed)
+        || reply.as_ref().is_some_and(|reply| reply.scope != scope || reply.owner != observed)
         || stages.iter().any(|stage| {
             stage.manifest().scope != scope || stage.original_owner().observation() != observed
         })
@@ -422,7 +461,7 @@ pub async fn execute(
         .source_producer(&scope.plugin, &scope.account)
         .await
         .map_err(|_| Error::Unavailable)?;
-    if run.is_cancelled() || producer.account() != scope.account {
+    if run.is_cancelled() || producer.account() != scope.account || silent && !producer.supports_silent() {
         return Err(Error::Unavailable);
     }
     let plugin = scope.plugin.clone();
@@ -432,12 +471,17 @@ pub async fn execute(
     })
     .await
     .map_err(|_| Error::Unavailable)??;
+    let (reviewed_target, reply_to) = reply.map_or((None, None), |reply| {
+        (Some(reply.target), Some(ReplyTarget { message_id: reply.message_id, ..Default::default() }))
+    });
     let request = MessagesSendAlbumParams {
         account_id: scope.account,
         chat_id: scope.chat,
         topic_id: scope.topic,
         items,
         caption: (!caption.is_empty()).then_some(caption),
+        silent: silent.then_some(true),
+        reply_to,
         ..Default::default()
     };
     let attempt = crate::host::managed_nonce().ok_or(Error::Unavailable)?;
@@ -452,14 +496,11 @@ pub async fn execute(
                     .send(&request.account_id, &request.chat_id)
                     .map_err(|_| Error::Conflict)?,
             );
-            let target = Target::capture(
-                tx,
-                &observed,
-                &request.chat_id,
-                request.topic_id.as_deref(),
-                None,
-            )
-            .map_err(|_| Error::Conflict)?;
+            let target = match reviewed_target {
+                Some(target) => target,
+                None => Target::capture(tx, &observed, &request.chat_id, request.topic_id.as_deref(), None)
+                    .map_err(|_| Error::Conflict)?,
+            };
             let frame = Frame {
                 stages,
                 owner,
@@ -653,5 +694,16 @@ mod tests {
                 "{field}"
             );
         }
+
+        let mut replied = request;
+        replied.reply_to = Some(ReplyTarget { message_id: "17".into(), ..Default::default() });
+        let mut members = vec![first, second];
+        assert!(confirmed("telegram", &replied, members.clone()).is_none());
+        for member in &mut members {
+            member.reply_to = Some(serde_json::from_value(json!({"message_id":"17"})).unwrap());
+        }
+        assert!(confirmed("telegram", &replied, members.clone()).is_some());
+        members[1].reply_to.as_mut().unwrap().message_id = "42".into();
+        assert!(confirmed("telegram", &replied, members).is_none());
     }
 }

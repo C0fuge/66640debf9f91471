@@ -1402,9 +1402,11 @@ async fn album_adopts_original_stages_together_and_never_replays_a_lost_reply() 
         ("grouped_messages", false, true),
     ] {
         let telegram = layout == "grouped_messages";
+        let silent = telegram && !lose_reply && !cutoff;
         let (mut f, app) = Fixture::new(json!({
             "send.file": {"mp4_video":true},
             "send.album": {"max":10,"layout":layout},
+            "send.silent": telegram,
         })).await;
         let unknown = lose_reply || cutoff;
         if cutoff {
@@ -1438,6 +1440,38 @@ async fn album_adopts_original_stages_together_and_never_replays_a_lost_reply() 
         assert_eq!(count("managed_album_member"), 0);
         for key in ["photo", "video"] { assert_eq!(f.page(&app, Some(key)).await["items"][0]["state"], "ready"); }
         request["stageIds"] = json!([ids[1], ids[0]]);
+        if !telegram {
+            let mut denied = request.clone();
+            denied["silent"] = json!(true);
+            let result = call(&app, "sendStagedAlbum", denied).await;
+            assert_eq!(result["error"]["code"], "unsupported", "{result}");
+            assert!(f.calls().is_empty());
+        }
+        if silent { request["silent"] = json!(true); }
+        if !unknown {
+            let topic = f.thread.topic_id.clone();
+            app.core.ingest().with_ingest(move |ingest| {
+                let db = ingest.db().conn();
+                let chat = ch_db::get_conversation(db, "fixture", "chat").unwrap().unwrap();
+                ch_db::insert_message(db, &ch_db::MessageRow {
+                    conversation_id: chat.id, topic_id: topic, message_id: "17".into(), direction: "in".into(),
+                    text: Some("Original reply".into()), created_at: 20, sent_at: 20,
+                    ..Default::default()
+                }).unwrap();
+            }).await.unwrap();
+            let page = call(&app, "history", json!({
+                "thread":{"accountId":f.thread.account_id,"chatId":f.thread.chat_id,"topicId":f.thread.topic_id},
+                "window":{"kind":"latest"},"limit":20
+            })).await;
+            let source = page["value"]["items"].as_array().unwrap().iter()
+                .find(|row| row["message"]["messageId"] == "17").unwrap();
+            request["replyTo"] = json!({"messageId":"17","rowKey":source["message"]["rowKey"],
+                "ownerContext":page["value"]["ownerContext"]});
+            let mut denied = request.clone();
+            denied["replyTo"]["rowKey"] = json!("9999");
+            assert_eq!(call(&app, "sendStagedAlbum", denied).await["error"]["code"], "conflict");
+            assert!(f.calls().is_empty());
+        }
         if lose_reply { std::fs::write(f.root.path().join("lose-reply"), b"").unwrap(); }
         let first = call(&app, "sendStagedAlbum", request.clone()).await;
         if unknown {
@@ -1483,6 +1517,8 @@ async fn album_adopts_original_stages_together_and_never_replays_a_lost_reply() 
             native["files"][0]["filename"] = json!("report.txt");
             native["files"][1]["filename"] = json!("report.txt");
         }
+        if silent { native["silent"] = json!(true); }
+        if !unknown { native["replyTo"] = json!("17"); }
         assert_eq!(f.calls(), vec![native]);
         drop(db);
         app.shutdown().await;
