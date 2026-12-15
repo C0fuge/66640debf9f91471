@@ -69,14 +69,14 @@ struct Definitions {
 
 impl Definitions {
     fn read(conn: &Connection) -> Result<Self> {
-        let count: usize = conn
+        let count: i64 = conn
             .query_row(
                 "SELECT count(*) FROM folder WHERE account_id=''",
                 [],
                 |row| row.get(0),
             )
             .map_err(ch_db::Error::from)?;
-        if count > MAX_FOLDERS {
+        if count > MAX_FOLDERS as i64 {
             return Err(Failure::Unsupported);
         }
         let rows = ch_db::list_folders(conn, "")?;

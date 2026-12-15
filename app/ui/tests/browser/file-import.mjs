@@ -65,14 +65,15 @@ try {
     await field.focus();
     await page.keyboard.press("Control+v");
   }
-  async function drop(...files) {
-    await field.scrollIntoViewIfNeeded();
-    const box = await field.boundingBox();
+  async function dropTo(surface, ...files) {
+    await surface.scrollIntoViewIfNeeded();
+    const box = await surface.boundingBox();
     assert.ok(box);
     const data = { items: [], files, dragOperationsMask: 1 };
     const position = { x: box.x + box.width / 2, y: box.y + box.height / 2, data };
     for (const type of ["dragEnter", "dragOver", "drop"]) await cdp.send("Input.dispatchDragEvent", { type, ...position });
   }
+  const drop = (...files) => dropTo(field, ...files);
   async function snapshot(locale) {
     if (!process.env.CH_SCREENSHOT_DIR) return;
     await mkdir(process.env.CH_SCREENSHOT_DIR, { recursive: true });
@@ -121,7 +122,7 @@ try {
   const png = Buffer.from((await calls("appendFileImport"))[0].chunk, "base64");
   assert.deepEqual(Array.from(png.subarray(0,8)), [137,80,78,71,13,10,26,10]);
 
-  await drop(image);
+  await dropTo(page.locator(".thread-scroll"), image);
   await panel.getByText("drop-fixture.png", {exact:true}).waitFor();
   const stages = panel.getByLabel("Add to album", {exact:true});
   assert.equal(await stages.count(), 2);

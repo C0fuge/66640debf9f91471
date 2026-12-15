@@ -15,7 +15,7 @@ export interface NativeDropOffer {
   done(): void;
 }
 
-function composerBounds(element: HTMLElement): NativeDropBounds | null {
+function surfaceBounds(element: HTMLElement): NativeDropBounds | null {
   const doc = element.ownerDocument, view = doc.defaultView;
   if (!view || !element.isConnected || doc.visibilityState !== "visible") return null;
   const rect = element.getBoundingClientRect();
@@ -25,7 +25,7 @@ function composerBounds(element: HTMLElement): NativeDropBounds | null {
 }
 
 function actualHit(element: HTMLElement, x: number, y: number) {
-  const bounds = composerBounds(element);
+  const bounds = surfaceBounds(element);
   if (!bounds || !nativeDropContains(bounds, x, y)) return false;
   const hit = element.ownerDocument.elementFromPoint(x, y);
   return hit !== null && element.contains(hit) && !hit.closest("dialog[open]");
@@ -43,8 +43,9 @@ interface View {
   spent: Set<string>;
 }
 
-export function useNativeFileDrop({ desktop, composer, thread, sessionId, epoch, onOffer }: {
-  desktop: NativeFileDrop | undefined; composer?: RefObject<HTMLElement | null>; thread: ThreadKey;
+export function useNativeFileDrop({ desktop, composer, historyDropSurface, thread, sessionId, epoch, onOffer }: {
+  desktop: NativeFileDrop | undefined; composer?: RefObject<HTMLElement | null>;
+  historyDropSurface?: RefObject<HTMLElement | null>; thread: ThreadKey;
   sessionId: string | null; epoch: number; onOffer: (offer: NativeDropOffer) => boolean;
 }) {
   const callback = useRef(onOffer);
@@ -54,6 +55,7 @@ export function useNativeFileDrop({ desktop, composer, thread, sessionId, epoch,
   useLayoutEffect(() => {
     const element = composer?.current;
     if (!desktop || !element || !sessionId) return;
+    const history = historyDropSurface?.current;
     const view = element.ownerDocument.defaultView!;
     const document = element.ownerDocument;
     let mounted = true, watching = false;
@@ -69,8 +71,15 @@ export function useNativeFileDrop({ desktop, composer, thread, sessionId, epoch,
     }
     function measure(force = false) {
       if (!mounted || !watching) return;
-      const bounds = composerBounds(element!);
-      if (!bounds) { if (current) release(current); return; }
+      const editorBounds = surfaceBounds(element!);
+      if (!editorBounds) { if (current) release(current); return; }
+      const historyBounds = history ? surfaceBounds(history) : null;
+      // The window admits a single bounding rectangle. The original hit is
+      // checked against the two actual DOM surfaces before claiming any file.
+      const bounds = historyBounds ? {
+        left: Math.min(editorBounds.left, historyBounds.left), top: Math.min(editorBounds.top, historyBounds.top),
+        right: Math.max(editorBounds.right, historyBounds.right), bottom: Math.max(editorBounds.bottom, historyBounds.bottom),
+      } : editorBounds;
       const owner = current ??= { scope: { thread: { ...thread }, sessionId: sessionId!, viewId: crypto.randomUUID().replaceAll("-", "") },
         life: new AbortController(), bounds: null, confirmed: false, scale: 0, active: null, receiving: null, spent: new Set() };
       if (!force && owner.bounds && owner.scale === view.devicePixelRatio && JSON.stringify(owner.bounds) === JSON.stringify(bounds)) return;
@@ -85,7 +94,7 @@ export function useNativeFileDrop({ desktop, composer, thread, sessionId, epoch,
       if (!mounted || !owner?.confirmed || owner.scope.viewId !== notice.viewId || owner.spent.has(notice.batchId)
         || owner.spent.size >= 4096) return;
       const discard = (batchId: string) => { void desktop!.discard(owner.scope.viewId, batchId).catch(() => {}); };
-      if (!actualHit(element!, notice.x, notice.y)) {
+      if (!actualHit(element!, notice.x, notice.y) && !(history && actualHit(history, notice.x, notice.y))) {
         owner.spent.add(notice.batchId);
         if (owner.receiving?.batchId === notice.batchId) owner.receiving = null;
         discard(notice.batchId);
@@ -114,7 +123,7 @@ export function useNativeFileDrop({ desktop, composer, thread, sessionId, epoch,
       // Coordinates admit the original gesture. A claimed batch remains tied
       // to the same visible composer, even if its layout moves afterwards.
       const guard = () => mounted && current === owner && owner.active === batch
-        && !owner.life.signal.aborted && composerBounds(element!) !== null;
+        && !owner.life.signal.aborted && surfaceBounds(element!) !== null;
       owner.active = batch;
       if (!callback.current({ scope: owner.scope, dropIds: Array.from({ length: batch.total }, (_, index) => batch.tokens.get(index)!),
         current: guard, signal: owner.life.signal, cancel: () => release(owner), discard: () => discard(batch.batchId),
@@ -128,6 +137,7 @@ export function useNativeFileDrop({ desktop, composer, thread, sessionId, epoch,
     const updateWindow = () => measure(true);
     const resize = new ResizeObserver(updateGeometry);
     resize.observe(element);
+    if (history) resize.observe(history);
     resize.observe(document.documentElement);
     view.addEventListener("resize", updateWindow);
     view.visualViewport?.addEventListener("resize", updateWindow);
@@ -152,6 +162,6 @@ export function useNativeFileDrop({ desktop, composer, thread, sessionId, epoch,
     }
     installed.current = dispose;
     return () => { if (installed.current === dispose) installed.current = null; dispose(); };
-  }, [composer, desktop, epoch, sessionId, thread.accountId, thread.chatId, thread.topicId]);
+  }, [composer, historyDropSurface, desktop, epoch, sessionId, thread.accountId, thread.chatId, thread.topicId]);
   return invalidate;
 }

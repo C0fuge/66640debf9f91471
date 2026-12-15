@@ -79,6 +79,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   const [topicAttempt, setTopicAttempt] = useState(0);
   const [topicsOpen, setTopicsOpen] = useState(false);
   const [showThread, setShowThread] = useState(false);
+  const historyDropSurface = useRef<HTMLDivElement>(null);
   const [panel, setPanel] = useState<AccountPanel | null>(null);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [globalFocus, setGlobalFocus] = useState<GlobalDestination | null>(null);
@@ -359,6 +360,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
         {topicNotice && <div className="thread-status" role="status"><span>{renderNotice(topicNotice)}</span>
           {topic && <button type="button" onClick={()=>setTopicAttempt(value=>value+1)}>{t("Recheck topic")}</button>}</div>}
         <ThreadPane client={client} chat={chat} plugin={platform} account={account} mediaAccess={inventory?.mediaAccess}
+          historyDropSurface={historyDropSurface}
           batchForward={!error && inventory?.composerAccess?.batchForward === true}
           readOnOpen={originalThreadVisible ? openRead : null}
           automaticRead={automaticVisible ? checkAutomaticRead : null}
@@ -369,6 +371,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
           focusedPage={globalFocus && chat && threadId(globalFocus.topic?.thread ?? globalFocus.parent.thread) === threadId(chat.thread)
             ? globalFocus.page : null} />
         <Composer client={client} chat={chat} account={account} plugin={platform}
+          historyDropSurface={historyDropSurface}
           silentText={!error && inventory?.composerAccess?.silentText === true}
           scheduleText={!error && inventory?.composerAccess?.scheduleText === true}
           importFile={!error && inventory?.composerAccess?.importFile === true}

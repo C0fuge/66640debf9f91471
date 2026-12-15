@@ -1,6 +1,6 @@
 import { BellOff, CalendarClock } from "lucide-react";
 import { useLocale } from "../i18n";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { AccountSummary,ChatSummary, ComposerProps, CoreChange, CoreClient, OutboxItem,PluginSummary } from "../core";
 import { maxVideoNoteBytes, maxVoiceBytes } from "../core/fileImport";
 import { scheduledTextOutboxStatus, scheduledTime } from "../core/textSchedule";
@@ -40,9 +40,10 @@ function offeredFiles(data: DataTransfer): ArrayLike<File> {
   return files;
 }
 
-function SelectedComposer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload, scheduleText }: {
+function SelectedComposer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload, scheduleText, historyDropSurface }: {
   client: CoreClient; chat: ChatSummary; account?: AccountSummary | null; plugin?: PluginSummary | null;
   silentText?: boolean; importFile?: boolean; voiceUpload?: boolean; videoNoteUpload?: boolean; scheduleText?: boolean;
+  historyDropSurface?: RefObject<HTMLDivElement | null>;
 }) {
   const { t, renderNotice, locale, formatNumber } = useLocale();
   const { thread } = chat;
@@ -158,6 +159,37 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
     && (draft.replyMessageId === null || draft.reply !== null);
   const supportedStyles = supportedDraftFormatting(plugin?.capabilities?.["send.entities"]);
   const canEdit = !restricted && !recordingBusy && !draft.pending && !scheduleUnknown && draft.uncertain === null && draft.storage !== "loading";
+  const dragOverFiles = useCallback((event: DragEvent) => {
+    const data = event.dataTransfer;
+    if (!event.isTrusted || !data || event.defaultPrevented) return;
+    if (!data.types.includes("Files") && !(client.nativeFileDrop && data.types.includes("text/uri-list"))) return;
+    event.preventDefault();
+    data.dropEffect = canEdit && (client.nativeFileDrop ? connectedFiles : fileImportInput.current?.available())
+      ? "copy" : "none";
+  }, [canEdit, client.nativeFileDrop, connectedFiles]);
+  const dropFiles = useCallback((event: DragEvent) => {
+    const data = event.dataTransfer;
+    if (!event.isTrusted || !data || event.defaultPrevented) return;
+    if (client.nativeFileDrop) {
+      // Desktop attachment bytes enter through the original native drop notice.
+      if (data.types.some(type => type === "Files" || type === "text/uri-list")) event.preventDefault();
+      return;
+    }
+    const files = offeredFiles(data);
+    if (!files.length && !data.types.includes("Files")) return;
+    event.preventDefault();
+    if (canEdit && files.length && fileImportInput.current?.receive(files, "drop")) textarea.current?.focus({ preventScroll: true });
+  }, [canEdit, client.nativeFileDrop]);
+  useLayoutEffect(() => {
+    const history = historyDropSurface?.current;
+    if (!history) return;
+    history.addEventListener("dragover", dragOverFiles);
+    history.addEventListener("drop", dropFiles);
+    return () => {
+      history.removeEventListener("dragover", dragOverFiles);
+      history.removeEventListener("drop", dropFiles);
+    };
+  }, [historyDropSurface, dragOverFiles, dropFiles]);
   const recordingLimit = fileSendMaxBytes(plugin?.capabilities?.["send.file"]);
   const canLoadRecording = !restricted && connectedFiles && recordingLimit !== null && plugin.negotiatedApi?.major === 1;
   const voiceEnabled = voiceUpload === true && canLoadRecording && plugin.capabilities?.["send.voice"] === true;
@@ -225,26 +257,7 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
 
   const attention = items.filter(item => item.state === "failed" || item.state === "queued" || item.state === "sending").length;
   return <section ref={composer} className="thread-composer" aria-label={t("Message composer")}
-    onDragOver={event => {
-      if (!event.nativeEvent.isTrusted) return;
-      const types = event.dataTransfer.types;
-      if (!types.includes("Files") && !(client.nativeFileDrop && types.includes("text/uri-list"))) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = canEdit && (client.nativeFileDrop ? connectedFiles : fileImportInput.current?.available())
-        ? "copy" : "none";
-    }}
-    onDrop={event => {
-      if (!event.nativeEvent.isTrusted) return;
-      if (client.nativeFileDrop) {
-        // The desktop drop action receives only an opaque main-webview notice.
-        if (event.dataTransfer.types.some(type => type === "Files" || type === "text/uri-list")) event.preventDefault();
-        return;
-      }
-      const files = offeredFiles(event.dataTransfer);
-      if (!files.length && !event.dataTransfer.types.includes("Files")) return;
-      event.preventDefault();
-      if (canEdit && files.length && fileImportInput.current?.receive(files, "drop")) textarea.current?.focus({ preventScroll: true });
-    }}>
+    onDragOver={event => dragOverFiles(event.nativeEvent)} onDrop={event => dropFiles(event.nativeEvent)}>
     <div className="composer-auxiliary" role="region" tabIndex={0} aria-label={t("Composer details")}>
     <StickerComposer client={client} chat={otherMediaChat} account={account} plugin={plugin} reply={draft.reply} onActivity={watchAttachmentActivity ? setStickerActive : undefined}/>
     <PollComposer client={client} chat={otherMediaChat} account={account} plugin={plugin} onActivity={watchAttachmentActivity ? setPollActive : undefined}/>
@@ -323,7 +336,8 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
     </div>}
     {restricted && <div className="composer-status">{t("This conversation is read-only.")}</div>}
     <FileComposer client={client} chat={chat} importEnabled={importEnabled} importInput={fileImportInput}
-      nativeDropEnabled={connectedFiles && canEdit} composer={composer} onActivity={watchAttachmentActivity ? setFileActive : undefined}
+      nativeDropEnabled={connectedFiles && canEdit} composer={composer} historyDropSurface={historyDropSurface}
+      onActivity={watchAttachmentActivity ? setFileActive : undefined}
       blocked={recordingBusy} onRecordingSession={recordingEnabled ? setRecordingSession : undefined} />
     {draft.reply && <div className="composer-reply" aria-label={t("Selected reply")}>
       <div><strong>{t("Reply to message")}</strong><div dir="auto"><MessagePreview>
@@ -402,9 +416,11 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
   </section>;
 }
 
-export function Composer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload, scheduleText }: ComposerProps) {
+export function Composer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload, scheduleText, historyDropSurface }:
+  ComposerProps & { historyDropSurface?: RefObject<HTMLDivElement | null> }) {
 
   if (!chat) return null;
   return <SelectedComposer key={threadId(chat.thread)} client={client} chat={chat} account={account} plugin={plugin}
-    silentText={silentText} importFile={importFile} voiceUpload={voiceUpload} videoNoteUpload={videoNoteUpload} scheduleText={scheduleText} />;
+    silentText={silentText} importFile={importFile} voiceUpload={voiceUpload} videoNoteUpload={videoNoteUpload}
+    scheduleText={scheduleText} historyDropSurface={historyDropSurface} />;
 }

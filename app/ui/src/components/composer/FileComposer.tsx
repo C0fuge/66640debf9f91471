@@ -66,10 +66,10 @@ function StageRow({ client, stage, access, restricted, busy, mutate, album }: {
   </li>;
 }
 
-export function FileComposer({ client, chat, importEnabled = false, importInput, nativeDropEnabled, composer, onActivity,
+export function FileComposer({ client, chat, importEnabled = false, importInput, nativeDropEnabled, composer, historyDropSurface, onActivity,
   blocked = false, onRecordingSession }: {
   client: CoreClient; chat: ChatSummary; importEnabled?: boolean; importInput?: RefObject<FileImportInput | null>;
-  nativeDropEnabled?: boolean; composer?: RefObject<HTMLElement | null>;
+  nativeDropEnabled?: boolean; composer?: RefObject<HTMLElement | null>; historyDropSurface?: RefObject<HTMLElement | null>;
   onActivity?: (active: boolean) => void;
   blocked?: boolean;
   onRecordingSession?: (sessionId: string | null) => void;
@@ -181,7 +181,7 @@ export function FileComposer({ client, chat, importEnabled = false, importInput,
     && reads.subscribed && observedImport === importEpoch.current;
   const nativeCurrent = useRef({ ready: nativeReady, sessionId: page?.sessionId });
   useLayoutEffect(() => { nativeCurrent.current = { ready: nativeReady, sessionId: page?.sessionId }; }, [nativeReady, page?.sessionId]);
-  const invalidateNativeDrop = useNativeFileDrop({ desktop: client.nativeFileDrop, composer, thread, epoch: observedImport,
+  const invalidateNativeDrop = useNativeFileDrop({ desktop: client.nativeFileDrop, composer, historyDropSurface, thread, epoch: observedImport,
     sessionId: nativeReady ? page?.sessionId ?? null : null, onOffer: receiveNative });
 
   function receiveNative(offer: NativeDropOffer) {

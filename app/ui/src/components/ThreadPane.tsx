@@ -15,7 +15,7 @@ import { AccountDialog } from "./accounts/AccountDialog";
 import { emojiId, emojiSupported, type EmojiSource } from "../core/emojiMedia";
 import { formatCommentCount, useLocale } from "../i18n";
 import { hasGhostMode, ThreadGhostMode } from "../preferences/GhostModeControl";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import type { AccountSummary, ChatSummary, CoreChange, CoreClient, HistoryItem, HistoryPage, MediaAccess, Message, PluginSummary, ReplyOwnerContext, ReplySelection, ThreadKey, ThreadPaneProps, UnreadAttentionKind } from "../core";
 import { draftFor, replySelection } from "./composer/drafts";
@@ -207,11 +207,12 @@ type ScrollTarget = { bottom: true } | { key: string; inset: number } | { unread
 
 const readHistoryStaleNotice = "Saved history changed. Reload it before marking the conversation read.";
 
-function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead, servicePins }: {
+function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead, servicePins, historyDropSurface }: {
   client: CoreClient; chat: ChatSummary; plugin?: PluginSummary | null; account?: AccountSummary | null; mediaAccess?: MediaAccess; focusedPage?: HistoryPage|null;
   batchForward?: boolean; unreadAttention?: boolean; readOnOpen?: AutomaticReadIntent | null;
   automaticRead?: (() => boolean) | null;
   servicePins?: ServicePinMode;
+  historyDropSurface?: RefObject<HTMLDivElement | null>;
 }) {
   const { t, renderNotice, locale, formatNumber } = useLocale();
   const { thread } = chat;
@@ -370,7 +371,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const [actionBusy, setActionBusy] = useState(false);
   const [reloadRequired, setReloadRequired] = useState(false);
   const actions = useMemo(() => actionSession(client, thread), [client, thread.accountId, thread.chatId, thread.topicId]);
-  const scroller = useRef<HTMLDivElement>(null);
+  const ownScroller = useRef<HTMLDivElement>(null);
+  const scroller = historyDropSurface ?? ownScroller;
   const scrollTarget = useRef<ScrollTarget | null>({ bottom: true });
   const lastScroll = useRef(0);
   const [floatingDate, setFloatingDate] = useState<string | null>(null);
@@ -1298,9 +1300,10 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   </section>;
 }
 
-export function ThreadPane({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead, servicePins }:
-  ThreadPaneProps & { readOnOpen?: AutomaticReadIntent | null; automaticRead?: (() => boolean) | null; servicePins?: ServicePinMode }) {
+export function ThreadPane({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead, servicePins, historyDropSurface }:
+  ThreadPaneProps & { readOnOpen?: AutomaticReadIntent | null; automaticRead?: (() => boolean) | null;
+    servicePins?: ServicePinMode; historyDropSurface?: RefObject<HTMLDivElement | null> }) {
   const { t } = useLocale();
   if (!chat) return <section className="thread-pane thread-empty" aria-label={t("Conversation")}>{t("Select a conversation")}</section>;
-  return <SelectedThread key={threadId(chat.thread)} client={client} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} focusedPage={focusedPage} batchForward={batchForward} unreadAttention={unreadAttention} readOnOpen={readOnOpen} automaticRead={automaticRead} servicePins={servicePins} />;
+  return <SelectedThread key={threadId(chat.thread)} client={client} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} focusedPage={focusedPage} batchForward={batchForward} unreadAttention={unreadAttention} readOnOpen={readOnOpen} automaticRead={automaticRead} servicePins={servicePins} historyDropSurface={historyDropSurface} />;
 }

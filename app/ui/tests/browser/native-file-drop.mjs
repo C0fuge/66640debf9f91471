@@ -45,8 +45,8 @@ try {
     await field.waitFor();
     await currentArm(account);
   }
-  async function gesture(arm, n, total = 1) {
-    const rect = await field.boundingBox();
+  async function gesture(arm, n, total = 1, surface = field) {
+    const rect = await surface.boundingBox();
     assert.ok(rect);
     return Array.from({ length: total }, (_, index) => ({ viewId:arm.viewId, batchId:id(n),
       dropId:id(n * 16 + index + 900), total, index, x:rect.x + rect.width / 2, y:rect.y + rect.height / 2 }));
@@ -92,7 +92,9 @@ try {
   assert.deepEqual(await stages(), []);
 
 
-  const batch = await gesture(await currentArm(), 6, 2);
+  const history = page.locator(".thread-scroll");
+  const batch = await gesture(await currentArm(), 6, 2, history);
+  assert.ok(batch[0].y >= arm.bounds.top && batch[0].y < arm.bounds.bottom);
   await emit(batch[1]);
   assert.deepEqual(await stages(), []);
   await emit(batch[0]);
