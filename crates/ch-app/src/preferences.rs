@@ -120,6 +120,28 @@ fn explicit_bool<'de, D: serde::Deserializer<'de>>(input: D) -> std::result::Res
     bool::deserialize(input).map(Some)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TrayPreferences {
+    pub close_to_tray: bool,
+    pub start_hidden: bool,
+    pub escape_to_tray: bool,
+    pub unread_badge: bool,
+    pub count_muted: bool,
+}
+
+impl Default for TrayPreferences {
+    fn default() -> Self {
+        Self {
+            close_to_tray: true,
+            start_hidden: false,
+            escape_to_tray: false,
+            unread_badge: true,
+            count_muted: false,
+        }
+    }
+}
+
 #[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub(crate) struct Preferences {
@@ -138,9 +160,11 @@ pub(crate) struct Preferences {
     send_with_ctrl_enter:Option<bool>,
     #[serde(default, deserialize_with = "explicit_bool", skip_serializing_if = "Option::is_none")]
     mark_read_on_open:Option<bool>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    tray: Option<TrayPreferences>,
 }
 impl Default for Preferences {
-    fn default()->Self {Self {theme:Theme::Dark,accent:"#9dd6c4".into(),incoming_bubble:None,outgoing_bubble:None,locale:Locale::En,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None,mark_read_on_open:None}}
+    fn default()->Self {Self {theme:Theme::Dark,accent:"#9dd6c4".into(),incoming_bubble:None,outgoing_bubble:None,locale:Locale::En,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None,mark_read_on_open:None,tray:None}}
 }
 impl Preferences {
     fn validate(&mut self)->Result<()> {
@@ -172,12 +196,14 @@ struct Stored {
     send_with_ctrl_enter:Option<bool>,
     #[serde(default, deserialize_with = "explicit_bool", skip_serializing_if = "Option::is_none")]
     mark_read_on_open:Option<bool>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    tray: Option<TrayPreferences>,
 }
 impl Stored {
     fn from_parts(revision:u64,p:Preferences)->Self {Self {version:2,revision,theme:p.theme,accent:p.accent,
-        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:p.notifications,appearance:p.appearance,streamer_mode:p.streamer_mode,send_with_ctrl_enter:p.send_with_ctrl_enter,mark_read_on_open:p.mark_read_on_open}}
+        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:p.notifications,appearance:p.appearance,streamer_mode:p.streamer_mode,send_with_ctrl_enter:p.send_with_ctrl_enter,mark_read_on_open:p.mark_read_on_open,tray:p.tray}}
     fn into_parts(self)->(u64,Preferences) {(self.revision,Preferences {theme:self.theme,accent:self.accent,
-        incoming_bubble:self.incoming_bubble,outgoing_bubble:self.outgoing_bubble,locale:self.locale,notifications:self.notifications,appearance:self.appearance,streamer_mode:self.streamer_mode,send_with_ctrl_enter:self.send_with_ctrl_enter,mark_read_on_open:self.mark_read_on_open})}
+        incoming_bubble:self.incoming_bubble,outgoing_bubble:self.outgoing_bubble,locale:self.locale,notifications:self.notifications,appearance:self.appearance,streamer_mode:self.streamer_mode,send_with_ctrl_enter:self.send_with_ctrl_enter,mark_read_on_open:self.mark_read_on_open,tray:self.tray})}
 }
 // Probe only the bounded discriminator, then deserialize the ORIGINAL JSON.
 // Both full structs reject duplicate/unknown fields and require nullable values.
@@ -195,7 +221,7 @@ struct StoredV1 {
 impl From<StoredV1> for Stored {
     fn from(p:StoredV1)->Self {Self {version:p.version,revision:p.revision,
         theme:match p.theme {LegacyTheme::Dark=>Theme::Dark,LegacyTheme::Light=>Theme::Light},accent:p.accent,
-        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None,mark_read_on_open:None}}
+        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None,mark_read_on_open:None,tray:None}}
 }
 fn revision(value:&str)->Result<u64> {
     if value.is_empty() || value.len()>20 || !value.bytes().all(|byte|byte.is_ascii_digit()) {return Err(Failure::Invalid);}
@@ -238,6 +264,8 @@ pub(crate) struct Service {
     core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,changes:broadcast::Sender<Invalidation>,
     state:Mutex<State>,reads:Arc<Semaphore>,save:Arc<Semaphore>,stop:CancellationToken,
     locale:NativeDialogLocale,
+    #[cfg(target_os = "linux")]
+    native_tray: Mutex<TrayPreferences>,
     #[cfg(test)] checkpoint:Mutex<Option<Arc<Checkpoint>>>,
 }
 enum Operation {Read,Save(u64,Preferences)}
@@ -245,6 +273,8 @@ impl Service {
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,changes:broadcast::Sender<Invalidation>)->Arc<Self> {
         Arc::new(Self {core,db,directory,changes,state:Mutex::default(),reads:Arc::new(Semaphore::new(READS as usize)),
             save:Arc::new(Semaphore::new(1)),stop:CancellationToken::new(),locale:NativeDialogLocale::default(),
+            #[cfg(target_os = "linux")]
+            native_tray: Mutex::default(),
             #[cfg(test)] checkpoint:Mutex::default()})
     }
     pub(crate) fn locale(&self)->NativeDialogLocale {self.locale.clone()}
@@ -288,7 +318,7 @@ impl Service {
         let tx=db.conn().unchecked_transaction().map_err(ch_db::Error::from)?;
         let (current,preferences)=read(&tx)?;
         let result=match operation {
-            Operation::Read=>{self.check()?;tx.commit().map_err(ch_db::Error::from)?;self.locale.set(preferences.locale);snapshot(current,&preferences)}
+            Operation::Read=>{self.check()?;tx.commit().map_err(ch_db::Error::from)?;self.apply_native(&preferences);snapshot(current,&preferences)}
             Operation::Save(expected,mut next_preferences)=>{
                 if current!=expected {return Err(Failure::Conflict);}
                 let next=current.checked_add(1).ok_or(Failure::Conflict)?;
@@ -298,6 +328,7 @@ impl Service {
                     next_preferences.send_with_ctrl_enter.or(preferences.send_with_ctrl_enter);
                 next_preferences.mark_read_on_open =
                     next_preferences.mark_read_on_open.or(preferences.mark_read_on_open);
+                next_preferences.tray = next_preferences.tray.or(preferences.tray);
                 next_preferences.notifications.quiet_hours = next_preferences.notifications.quiet_hours.or(preferences.notifications.quiet_hours);
                 next_preferences.notifications.mention_muted = next_preferences.notifications.mention_muted.or(preferences.notifications.mention_muted);
                 next_preferences.notifications.chat_kinds = next_preferences.notifications.chat_kinds.or(preferences.notifications.chat_kinds);
@@ -307,16 +338,32 @@ impl Service {
                 #[cfg(test)] self.at("before_commit");
                 self.check()?;tx.commit().map_err(ch_db::Error::from)?;
                 // Physical commit is authoritative even when the IPC waiter disappeared.
-                self.locale.set(next_preferences.locale);let _=self.changes.send(Invalidation::Preferences);
+                self.apply_native(&next_preferences);let _=self.changes.send(Invalidation::Preferences);
                 #[cfg(test)] self.at("committed");
                 snapshot(next,&next_preferences)
             }
         };Ok(result)
     }
+    fn apply_native(&self, preferences: &Preferences) {
+        self.locale.set(preferences.locale);
+        #[cfg(target_os = "linux")]
+        {
+            *self.native_tray.lock().unwrap_or_else(|error| error.into_inner()) =
+                preferences.tray.unwrap_or_default();
+        }
+    }
+
     #[cfg(test)]
     fn at(&self,phase:&str) {let hook=self.checkpoint.lock().unwrap_or_else(|e|e.into_inner()).clone();if let Some(hook)=hook {hook(phase);}}
 }
 impl crate::App {pub fn dialog_locale(&self)->NativeDialogLocale {self.preferences.locale()}}
+
+#[cfg(target_os = "linux")]
+impl crate::App {
+    pub fn tray_preferences(&self) -> TrayPreferences {
+        *self.preferences.native_tray.lock().unwrap_or_else(|error| error.into_inner())
+    }
+}
 
 #[cfg(test)]
 #[path="preferences_tests.rs"]

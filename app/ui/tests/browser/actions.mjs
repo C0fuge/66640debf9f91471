@@ -147,6 +147,12 @@ try {
   await outgoing().getByRole("button", {name:"Reply",exact:true}).click();
   await page.getByLabel("Selected reply", {exact:true}).waitFor();
   assert.equal(await composer.inputValue(),"Alpha draft stays");
+  await composer.focus();
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Selected reply", {exact:true}).waitFor({state:"hidden"});
+  assert.equal(await composer.inputValue(),"Alpha draft stays");
+  assert.equal(await composer.evaluate(element => element === document.activeElement), true);
+  await outgoing().getByRole("button", {name:"Reply",exact:true}).click();
   await button("Remove reply").click();
   assert.equal(await composer.inputValue(),"Alpha draft stays");
   await outgoing().getByRole("button", {name:"Reply",exact:true}).click();

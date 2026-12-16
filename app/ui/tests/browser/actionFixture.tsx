@@ -1077,12 +1077,12 @@ const client: CoreClient = {
     cachedOpenCalls.push(structuredClone({method:"openCachedMessage",params}));const mode=nextCachedOpen;nextCachedOpen="normal";
     const context=params.context?(searchContexts.get(params.context)??previewContexts.get(params.context)):undefined;
     const row=cachedRows(params.thread).find(item=>item.messageId===params.messageId);
-    if(!context||JSON.stringify(context.thread)!==JSON.stringify(params.thread)||context.generation!==(searchGenerations.get(params.thread.accountId)??0)
-      ||!row||context.targets.get(params.messageId)!==row.rowKey)throw {code:"conflict"};
+    if(!row||params.context&&(!context||JSON.stringify(context.thread)!==JSON.stringify(params.thread)
+      ||context.generation!==(searchGenerations.get(params.thread.accountId)??0)||context.targets.get(params.messageId)!==row.rowKey))throw {code:"conflict"};
     const rows=cachedRows(params.thread),index=rows.findIndex(item=>item.rowKey===row.rowKey);
     const result=actualHistory(params.thread,rows.slice(Math.max(0,index-20),index+21),params.messageId);
     if(mode==="hold"||mode==="holdError")await new Promise<void>(resolve=>{releaseCachedOpen=resolve;});
-    if(context.generation!==(searchGenerations.get(params.thread.accountId)??0)||!cachedRows(params.thread).some(item=>item.messageId===params.messageId&&item.rowKey===row.rowKey))throw {code:"conflict"};
+    if(context&&context.generation!==(searchGenerations.get(params.thread.accountId)??0)||!cachedRows(params.thread).some(item=>item.messageId===params.messageId&&item.rowKey===row.rowKey))throw {code:"conflict"};
     if(mode==="error"||mode==="holdError")throw {code:"not_found",message:"private exact target"};
     if(mode==="missing")return {...result,items:result.items.filter(item=>item.kind!=="message"||item.message.messageId!==params.messageId)};
     if(mode==="malformed")return {...result,ownerContext:null};
@@ -1226,6 +1226,7 @@ Object.assign(window, { actionFixture: {
     if(remove)row.deleted=true;else row.attachment={...row.attachment!,name:"Changed literal <file>.fixture"};publish(accountId);},
   viewerUnrelated(accountId:string){const row=records.get(accountId)!.find(message=>message.messageId==="viewer-image")!;row.text="Unrelated text edit while media remains identical";row.edited=true;publish(accountId);},
   viewerReset(){listeners.forEach(listener=>listener({kind:"reset"}));},
+  viewerAudioChange(change: CoreChange){listeners.forEach(listener=>listener(change));},
   viewerReplaceOwner(accountId:string,restore=false){if(restore)viewerOwnerTokens.delete(accountId);else viewerOwnerTokens.set(accountId,(65536+(++viewerOwnerSerial)).toString(16).padStart(32,"0"));publish(accountId);},
   userControls(enabled:boolean){userControlsEnabled=enabled;userContexts.clear();controlsProfileMode="normal";
     if(enabled&&!originalUserCapabilities){originalUserCapabilities={};for(const key of ["profile","contacts.info","common_chats","blocked"]){originalUserCapabilities[key]=plugin.capabilities![key];plugin.capabilities![key]=true;}}

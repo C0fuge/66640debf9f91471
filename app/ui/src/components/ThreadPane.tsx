@@ -16,7 +16,7 @@ import { AccountDialog } from "./accounts/AccountDialog";
 import { emojiId, emojiSupported, type EmojiSource } from "../core/emojiMedia";
 import { formatCommentCount, useLocale } from "../i18n";
 import { hasGhostMode, ThreadGhostMode } from "../preferences/GhostModeControl";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import type { AccountSummary, ChatSummary, CoreChange, CoreClient, HistoryItem, HistoryPage, MediaAccess, MentionSelection, Message, PluginSummary, ReplyOwnerContext, ReplySelection, ThreadKey, ThreadPaneProps, UnreadAttentionKind } from "../core";
 import { draftFor, replySelection } from "./composer/drafts";
@@ -50,6 +50,7 @@ import { PinnedPanel } from "./thread/PinnedPanel";
 import { CachedSearchPanel } from "./thread/CachedSearchPanel";
 import { validCachedHistory } from "./thread/cachedSearch";
 import { CachedMediaViewer, type CachedViewerAction } from "./thread/CachedMediaViewer";
+import type { persistentAudio } from "./thread/persistentAudio";
 import { cachedGalleryHistory,cachedMediaGallery,cachedMediaMessage,cachedMediaObserved,cachedMediaOwnerChanged,
   cachedMediaTarget,cachedMediaWork,type CachedMediaTarget } from "./thread/cachedMedia";
 import { mediaPermissions } from "./thread/mediaJobs";
@@ -227,12 +228,13 @@ type DownloadHistoryHold = { deferred: number; covered: number; pending?: Promis
 
 const readHistoryStaleNotice = "Saved history changed. Reload it before marking the conversation read.";
 
-function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead, servicePins, historyDropSurface }: {
-  client: CoreClient; chat: ChatSummary; plugin?: PluginSummary | null; account?: AccountSummary | null; mediaAccess?: MediaAccess; focusedPage?: HistoryPage|null;
+function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead, servicePins, historyDropSurface, dismissEscape }: {
+  client: CoreClient; audioPlayer: ReturnType<typeof persistentAudio>; chat: ChatSummary; plugin?: PluginSummary | null; account?: AccountSummary | null; mediaAccess?: MediaAccess; focusedPage?: HistoryPage|null;
   batchForward?: boolean; unreadAttention?: boolean; readOnOpen?: AutomaticReadIntent | null;
   automaticRead?: (() => boolean) | null;
   servicePins?: ServicePinMode;
   historyDropSurface?: RefObject<HTMLDivElement | null>;
+  dismissEscape?: Ref<() => boolean>;
 }) {
   const { t, renderNotice, locale, formatNumber } = useLocale();
   const { thread } = chat;
@@ -281,6 +283,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const [pinned, setPinned] = useState(false);
   const [scheduledOpen, setScheduledOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const searchButton = useRef<HTMLButtonElement>(null);
   const focusSearchOnOpen = useRef(false);
   const [cachedFocus, setCachedFocus] = useState(false);
   useLayoutEffect(() => {
@@ -1299,6 +1302,18 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     );
   }
 
+  useImperativeHandle(dismissEscape, () => () => {
+    if (searchOpen) {
+      clearSearchHighlight();
+      setSearchOpen(false);
+      searchButton.current?.focus();
+      return true;
+    }
+    if (!forwardSelections.length) return false;
+    setForwardSelections([]);
+    return true;
+  });
+
   return <section className={"thread-pane"+(cachedFocus?" thread-pane-cached-focus":"")} aria-label={t("Conversation")}>
     {unknownClear&&<p role="status" className="thread-notice">{t("Cached messages may be stale after an unknown history clear.")}</p>}
     <header className={'thread-header' + (typeof client.openCachedMessage === "function" || requestsAccess.read || hasMembers || hasMediaSearch || thread.topicId !== null && mediaAccess?.saveCopy === true || plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" ? ' thread-header-with-pins' : '')}>
@@ -1315,7 +1330,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       {requestsAccess.read&&<button type="button" className="thread-action" onClick={()=>setRequestsOpen(true)}>{t("Requests")}</button>}
       {hasMembers && <button type="button" className="thread-action" disabled={!canReadMembers} onClick={() => setMembersOpen(true)}>{t("Members")}</button>}
       {hasMediaSearch && <button type="button" className="thread-action" disabled={!canSearchMedia} onClick={() => setSharedMediaOpen(true)}>{t("Shared media")}</button>}
-      {typeof client.search === "function" && typeof client.openCachedMessage === "function" && <button type="button" className="thread-action thread-search-button"
+      {typeof client.search === "function" && typeof client.openCachedMessage === "function" && <button type="button" ref={searchButton} className="thread-action thread-search-button"
         onClick={() => { if (searchOpen) clearSearchHighlight(); setSearchOpen(value => !value); }}>{t("Search saved messages")}</button>}
       {typeof client.listMediaJobs === "function" && <button type="button" className="thread-action" onClick={() => setMedia({ thread, message: null })}>{t("Attachment jobs")}</button>}
       {plugin?.capabilities?.["pins.list"] === true && typeof client.listPinnedMessages === "function" &&
@@ -1456,7 +1471,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     </AccountDialog>}
     {viewer && <CachedMediaViewer key={viewer.id} client={client} target={viewer.target} gallery={viewer.gallery} page={page} history={galleryHistory}
       actions={target => galleryActionDetails(target)?.allowed ?? []} prepareAction={prepareGalleryAction}
-      prepareDownload={prepareViewerDownload} close={closeViewer} />}
+      prepareDownload={prepareViewerDownload} close={closeViewer} audioPlayer={audioPlayer} chatTitle={chat.title ?? ""} />}
     {reaction && <ReactionPanel selection={reaction} client={client} plugin={plugin} account={account} unavailable={reactionUnavailable} close={() => setReaction(null)} />}
     {forwardSource && forwardSupported(client) && <ForwardMessageDialog client={client} source={forwardSource} additionalSources={additionalForwards}
       available={canForward && reads.subscribed && !reloadRequired && gallerySelectionCurrent(forwardSource, "forward", galleryActionDetails)}
@@ -1477,10 +1492,10 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   </section>;
 }
 
-export function ThreadPane({ client, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead, servicePins, historyDropSurface }:
-  ThreadPaneProps & { readOnOpen?: AutomaticReadIntent | null; automaticRead?: (() => boolean) | null;
-    servicePins?: ServicePinMode; historyDropSurface?: RefObject<HTMLDivElement | null> }) {
+export function ThreadPane({ client, audioPlayer, chat, plugin, account, mediaAccess, focusedPage, batchForward, unreadAttention, readOnOpen, automaticRead, servicePins, historyDropSurface, dismissEscape }:
+  ThreadPaneProps & { audioPlayer: ReturnType<typeof persistentAudio>; readOnOpen?: AutomaticReadIntent | null; automaticRead?: (() => boolean) | null;
+    servicePins?: ServicePinMode; historyDropSurface?: RefObject<HTMLDivElement | null>; dismissEscape?: Ref<() => boolean> }) {
   const { t } = useLocale();
   if (!chat) return <section className="thread-pane thread-empty" aria-label={t("Conversation")}>{t("Select a conversation")}</section>;
-  return <SelectedThread key={threadId(chat.thread)} client={client} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} focusedPage={focusedPage} batchForward={batchForward} unreadAttention={unreadAttention} readOnOpen={readOnOpen} automaticRead={automaticRead} servicePins={servicePins} historyDropSurface={historyDropSurface} />;
+  return <SelectedThread key={threadId(chat.thread)} client={client} audioPlayer={audioPlayer} chat={chat} plugin={plugin} account={account} mediaAccess={mediaAccess} focusedPage={focusedPage} batchForward={batchForward} unreadAttention={unreadAttention} readOnOpen={readOnOpen} automaticRead={automaticRead} servicePins={servicePins} historyDropSurface={historyDropSurface} dismissEscape={dismissEscape} />;
 }

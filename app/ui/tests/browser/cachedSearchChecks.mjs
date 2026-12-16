@@ -65,6 +65,12 @@ export async function checkCachedSearch({ page, screenshotDir, chooseTopic, show
   await panel().waitFor({ state: "hidden" });
   assert.equal(await page.locator(".thread-search-button").evaluate(element => element === document.activeElement), true);
   await openPanel();
+  await composer.focus();
+  await page.keyboard.press("Escape");
+  await panel().waitFor({ state: "hidden" });
+  assert.equal(await composer.inputValue(), draft);
+  assert.equal(await page.locator(".thread-search-button").evaluate(element => element === document.activeElement), true);
+  await openPanel();
   const beforeEmpty = (await searches()).length;
   await query().fill("  "); await submit().click(); assert.equal((await searches()).length, beforeEmpty, "empty queries issue no read");
   const date = panel().getByLabel("Messages through date", { exact: true });

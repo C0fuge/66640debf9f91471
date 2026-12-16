@@ -11,7 +11,7 @@ use std::{
 
 use ch_app::{App, DesktopNotification, NotificationDelivery, NotificationEvents, NotificationThread};
 use futures_util::{StreamExt, future::join_all};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use zbus::{Proxy, proxy::CacheProperties, zvariant::Value};
 
 const SERVICE: &str = "org.freedesktop.Notifications";
@@ -229,11 +229,10 @@ async fn serve(
                         // would be lost while its listener was not mounted.
                         if app.queue_notification_open(&entry.candidate, compose).await {
                             let _ = handle.emit("desktop-notification-open", ());
-                            if let Some(window) = handle.get_webview_window("main") {
-                                let _ = window.show();
-                                let _ = window.unminimize();
-                                let _ = window.set_focus();
-                            }
+                            let window_handle = handle.clone();
+                            let _ = handle.run_on_main_thread(move || {
+                                crate::tray::show_window(&window_handle, true);
+                            });
                         }
                         close_all(&session.proxy, [id]).await;
                     }

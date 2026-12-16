@@ -13,12 +13,18 @@ export interface NotificationPreferences {
 }
 export const defaultQuietHours: QuietHours = { enabled: false, start: "22:00", end: "08:00" };
 export const defaultNotificationChatKinds: NotificationChatKinds = { privateChats: true, groups: true, channels: true };
+export const defaultTrayPreferences = {
+  closeToTray: true, startHidden: false, escapeToTray: false, unreadBadge: true, countMuted: false,
+};
+export type TrayPreferences = typeof defaultTrayPreferences;
+const trayKeys = Object.keys(defaultTrayPreferences) as (keyof TrayPreferences)[];
 export interface AppPreferences {
   theme: ThemeId; accent: string; incomingBubble: string | null; outgoingBubble: string | null; locale: "en" | "ru"; notifications:NotificationPreferences;
   appearance?: ChatAppearance;
   streamerMode?: boolean;
   sendWithCtrlEnter?: boolean;
   markReadOnOpen?: boolean;
+  tray?: TrayPreferences;
 }
 export interface PreferencesView { revision: string; preferences: AppPreferences }
 export const defaultPreferences: AppPreferences = {theme:"dark",accent:"#9dd6c4",incomingBubble:null,outgoingBubble:null,locale:"en",notifications:{enabled:true,reactions:true,sound:true,excludedAccounts:[]}};
@@ -65,6 +71,11 @@ export function validPreferences(value:unknown):value is AppPreferences{
     if (typeof value.streamerMode !== "boolean") return false;
     keys.push("streamerMode");
   }
+  if (Object.hasOwn(value, "tray")) {
+    const tray = value.tray;
+    if (!object(tray) || !exact(tray, trayKeys) || !trayKeys.every(key => typeof tray[key] === "boolean")) return false;
+    keys.push("tray");
+  }
   for (const key of ["sendWithCtrlEnter", "markReadOnOpen"]) {
     if (!Object.hasOwn(value, key)) continue;
     if (typeof value[key] !== "boolean") return false;
@@ -90,6 +101,7 @@ export function samePreferences(left:AppPreferences,right:AppPreferences){
   &&(left.streamerMode??false)===(right.streamerMode??false)
   &&(left.sendWithCtrlEnter??false)===(right.sendWithCtrlEnter??false)
   &&(left.markReadOnOpen??false)===(right.markReadOnOpen??false)
+  &&trayKeys.every(key=>(left.tray??defaultTrayPreferences)[key]===(right.tray??defaultTrayPreferences)[key])
   &&left.notifications.enabled===right.notifications.enabled&&left.notifications.reactions===right.notifications.reactions
   &&(left.notifications.mentionMuted??false)===(right.notifications.mentionMuted??false)
   &&leftKinds.privateChats===rightKinds.privateChats&&leftKinds.groups===rightKinds.groups&&leftKinds.channels===rightKinds.channels

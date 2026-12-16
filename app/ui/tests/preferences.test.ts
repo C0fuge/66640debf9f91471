@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CoreChange,CoreClient,PreferencesView } from "../src/core";
-import { defaultNotificationChatKinds,defaultPreferences,defaultPreferencesView,defaultQuietHours,samePreferences,validPreferences,validPreferencesView } from "../src/preferences/model";
+import { defaultNotificationChatKinds,defaultPreferences,defaultPreferencesView,defaultQuietHours,defaultTrayPreferences,samePreferences,validPreferences,validPreferencesView } from "../src/preferences/model";
 import { defaultChatAppearance } from "../src/preferences/appearance";
 import { PreferencesStore } from "../src/preferences/store";
 import { contrast,themeTokens } from "../src/preferences/theme";
@@ -99,6 +99,35 @@ test("automatic read is off for omitted snapshots and changes only after revisio
   store.defaults();
   assert.equal(store.snapshot().draft.markReadOnOpen, false);
   assert.equal(store.snapshot().committed?.preferences.markReadOnOpen, true);
+  stop();
+});
+test("tray options are committed together, cancelled, and reset to the legacy defaults", async () => {
+  const tray = { closeToTray: false, startHidden: true, escapeToTray: true, unreadBadge: false, countMuted: true };
+  for (const invalid of [null, { escapeToTray: true }, { ...tray, countMuted: "true" }, { ...tray, icon: true }]) {
+    assert.equal(validPreferences({ ...defaultPreferences, tray: invalid }), false);
+  }
+  assert.equal(samePreferences(defaultPreferences, { ...defaultPreferences, tray: defaultTrayPreferences }), true);
+  assert.equal(samePreferences(defaultPreferences, { ...defaultPreferences, tray }), false);
+
+  const f = fixture(), store = new PreferencesStore(f.client), stop = store.connect();
+  await tick();
+  store.open();
+  store.edit({ tray });
+  assert.equal(store.snapshot().committed?.preferences.tray, undefined);
+  store.cancel();
+  await tick();
+  assert.equal(store.snapshot().draft.tray, undefined);
+  assert.equal(f.saves.length, 0);
+
+  store.open();
+  store.edit({ tray });
+  await store.save();
+  await tick();
+  assert.deepEqual(store.snapshot().committed?.preferences.tray, tray);
+  store.defaults();
+  await store.save();
+  await tick();
+  assert.deepEqual(store.snapshot().committed?.preferences.tray, defaultTrayPreferences);
   stop();
 });
 test("streamer shortcut saves once outside settings and the settings preview can be cancelled",async()=>{

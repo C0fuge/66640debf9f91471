@@ -1,6 +1,6 @@
 import { defaultChatAppearance } from "./appearance";
 import type { CoreClient } from "../core";
-import { defaultNotificationChatKinds,defaultPreferences,defaultQuietHours,samePreferences,validPreferences,normalizePreferencesView,type AppPreferences,type PreferencesView } from "./model";
+import { defaultNotificationChatKinds,defaultPreferences,defaultQuietHours,defaultTrayPreferences,samePreferences,validPreferences,normalizePreferencesView,type AppPreferences,type PreferencesView } from "./model";
 export type PreferencesNotice = "Could not read app preferences. Save is disabled." | "Read latest preferences before saving."
   | "Preferences changed elsewhere. Reread latest before saving." | "The save response was lost. Reread latest before saving."
   | "Latest preferences loaded. Review your draft before saving." | "Preferences saved." | "Could not watch app preferences. Close and reopen the app." | "";
@@ -78,7 +78,8 @@ export class PreferencesStore {
       ...(draft.appearance ? {appearance:{...defaultChatAppearance}} : {}),
       ...(draft.streamerMode === undefined ? {} : {streamerMode:false}),
       ...(draft.sendWithCtrlEnter === undefined ? {} : {sendWithCtrlEnter:false}),
-      ...(draft.markReadOnOpen === undefined ? {} : {markReadOnOpen:false})});
+      ...(draft.markReadOnOpen === undefined ? {} : {markReadOnOpen:false}),
+      ...(draft.tray || this.state.committed?.preferences.tray ? {tray:defaultTrayPreferences} : {})});
   };
   toggleStreamer=()=>{
     const state=this.state;

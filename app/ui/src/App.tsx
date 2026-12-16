@@ -7,11 +7,13 @@ import { accountSignOutSupported } from "./core/accountSignOut";
 import { PinnedOrderPanel,pinnedOrderAvailable } from "./components/accounts/PinnedOrderPanel";
 import { pinnedSupported } from "./core/pinnedOrder";
 import { prepareCreatedGroupNavigation } from "./components/groups/groupCreate";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, LogIn, MessagesSquare, Plus, Search, Settings, Shield, Star, UserRound } from "lucide-react";
 import type { AccountSummary, ChatSummary, CoreChange, CoreClient, TopicSummary, ThreadKey } from "./core";
 import { ChatListPane, initials } from "./components/ChatListPane";
 import { ThreadPane } from "./components/ThreadPane";
+import { PersistentAudioBar } from "./components/thread/PersistentAudioBar";
+import { persistentAudio } from "./components/thread/persistentAudio";
 import type { AutomaticReadIntent } from "./components/thread/openRead";
 import { conversationReadSupport } from "./core/conversationRead";
 import { Composer } from "./components/Composer";
@@ -71,6 +73,11 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   }, []);
   const read = useCallback(() => client.inventory({}), [client]);
   const { data: inventory, error, retry } = useSnapshot(client, read, anyChange, failed);
+  const audioPlayer = useMemo(() => persistentAudio(client), [client]);
+  useLayoutEffect(() => {
+    audioPlayer.setInventory(error || storageUnavailable ? null : inventory ?? null);
+  }, [audioPlayer, inventory, error, storageUnavailable]);
+  useLayoutEffect(() => () => audioPlayer.setWatching(false), [audioPlayer]);
   const [chosenAccount, setChosenAccount] = useState<string | null>(null);
   const [selection, setSelection] = useState<ChatSummary | null>(null);
   const [selectedTopic, setSelectedTopic] = useState<TopicSummary | null>(null);
@@ -80,6 +87,8 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   const [topicsOpen, setTopicsOpen] = useState(false);
   const [showThread, setShowThread] = useState(false);
   const historyDropSurface = useRef<HTMLDivElement>(null);
+  const dismissThreadEscape = useRef<(() => boolean) | null>(null);
+  const dismissComposerEscape = useRef<(() => boolean) | null>(null);
   const [panel, setPanel] = useState<AccountPanel | null>(null);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [globalFocus, setGlobalFocus] = useState<GlobalDestination | null>(null);
@@ -99,14 +108,18 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     let unsubscribe: (() => void) | undefined;
     setStorageUnavailable(false);
     void client.subscribe(change => {
+      if (!disposed) audioPlayer.observe(change);
       if (!disposed && change.kind === "storageUnavailable") setStorageUnavailable(true);
       if (!disposed && (change.kind === "reset" || change.kind === "historyClear" || change.kind === "inventory")) {
         setGlobalFocus(current => change.kind !== "historyClear"
           || current?.parent.thread.accountId === change.accountId && current.parent.thread.chatId === change.chatId ? null : current);
       }
-    }).then(stop => { if (disposed) stop(); else unsubscribe = stop; }).catch(() => {});
+    }).then(stop => {
+      if (disposed) stop();
+      else { unsubscribe = stop; audioPlayer.setWatching(true); }
+    }).catch(() => {});
     return () => { disposed = true; unsubscribe?.(); };
-  }, [client]);
+  }, [client, audioPlayer]);
   const [notificationTarget, setNotificationTarget] = useState<{thread: ThreadKey; compose: boolean} | null>(null);
   const [notificationCompose, setNotificationCompose] = useState<ThreadKey | null>(null);
   useEffect(()=>{
@@ -186,7 +199,18 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
-      if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === "w" && chat) {
+      const plainEscape = event.key === "Escape" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+      if (plainEscape) {
+        if (event.repeat || panel || globalSearchOpen || topicsOpen || preferencesState.open
+          || document.querySelector('[role="dialog"]')) return;
+        if (dismissThreadEscape.current?.() || dismissComposerEscape.current?.()) {
+          event.preventDefault();
+          return;
+        }
+        if (!client.escapeToTray) return;
+      }
+      const closeChat = event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === "w";
+      if ((closeChat || plainEscape) && chat) {
         event.preventDefault();
         cancelOpenRead();
         setSelection(null);
@@ -195,6 +219,11 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
         setTopicNotice("");
         setGlobalFocus(null);
         setShowThread(false);
+        return;
+      }
+      if (plainEscape && !storageUnavailable && preferencesState.ready && preferencesState.committed?.preferences.tray?.escapeToTray) {
+        event.preventDefault();
+        void client.escapeToTray?.().catch(() => {});
         return;
       }
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key === ",") {
@@ -217,7 +246,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [client, preferences, chat, cancelOpenRead]);
+  }, [client, preferences, chat, cancelOpenRead, panel, globalSearchOpen, topicsOpen, preferencesState, storageUnavailable]);
   const reconcile = useCallback((rows: ChatSummary[]) => {
     setSelection(prev => {
       if (!prev || prev.thread.accountId !== accountId) return prev;
@@ -296,6 +325,10 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
           <Search size={18}/><span>{t("Search messages")}</span></button>}
         <AppLockButton/><button type="button" className="app-settings-button" aria-label={t("App settings")} onClick={preferences.open}><Settings size={18}/><span>{t("App settings")}</span></button></div>
     </header>
+    <PersistentAudioBar player={audioPlayer} show={() => {
+      const navigation = automaticNavigation.current;
+      void audioPlayer.show(() => navigation === automaticNavigation.current, showGlobalHit);
+    }} />
     <ChatActivityProvider client={client} accountId={activityAccountId} source={platform?.pluginId}>
     <div className="workspace">
       <nav className="account-rail" aria-label={t("Accounts")}>
@@ -377,8 +410,9 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
         </nav>}
         {topicNotice && <div className="thread-status" role="status"><span>{renderNotice(topicNotice)}</span>
           {topic && <button type="button" onClick={()=>setTopicAttempt(value=>value+1)}>{t("Recheck topic")}</button>}</div>}
-        <ThreadPane client={client} chat={chat} plugin={platform} account={account} mediaAccess={inventory?.mediaAccess}
+        <ThreadPane client={client} audioPlayer={audioPlayer} chat={chat} plugin={platform} account={account} mediaAccess={inventory?.mediaAccess}
           historyDropSurface={historyDropSurface}
+          dismissEscape={dismissThreadEscape}
           batchForward={!error && inventory?.composerAccess?.batchForward === true}
           readOnOpen={originalThreadVisible ? openRead : null}
           automaticRead={automaticVisible ? checkAutomaticRead : null}
@@ -389,6 +423,7 @@ function Application({ client, missingToken = false }: { client: CoreClient; mis
           focusedPage={globalFocus && chat && threadId(globalFocus.topic?.thread ?? globalFocus.parent.thread) === threadId(chat.thread)
             ? globalFocus.page : null} />
         <Composer client={client} chat={chat} account={account} plugin={platform}
+          dismissEscape={dismissComposerEscape}
           focusFromNotification={showThread && !panel && !topicsOpen && !globalSearchOpen && !preferencesState.open
             && chat && notificationCompose && threadId(chat.thread) === threadId(notificationCompose)
             ? () => setNotificationCompose(null) : undefined}

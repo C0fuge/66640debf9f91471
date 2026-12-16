@@ -1,6 +1,6 @@
 import { BellOff, CalendarClock } from "lucide-react";
 import { useLocale } from "../i18n";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from "react";
 import type { AccountSummary,ChatSummary, ComposerProps, CoreChange, CoreClient, OutboxItem,PluginSummary } from "../core";
 import { maxVideoNoteBytes, maxVoiceBytes } from "../core/fileImport";
 import { scheduledTextOutboxStatus, scheduledTime } from "../core/textSchedule";
@@ -40,17 +40,25 @@ function offeredFiles(data: DataTransfer): ArrayLike<File> {
   return files;
 }
 
-function SelectedComposer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload, scheduleText, historyDropSurface, focusFromNotification }: {
+function SelectedComposer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload, scheduleText, historyDropSurface, focusFromNotification, dismissEscape }: {
   client: CoreClient; chat: ChatSummary; account?: AccountSummary | null; plugin?: PluginSummary | null;
   silentText?: boolean; importFile?: boolean; voiceUpload?: boolean; videoNoteUpload?: boolean; scheduleText?: boolean;
   historyDropSurface?: RefObject<HTMLDivElement | null>;
   focusFromNotification?: () => void;
+  dismissEscape?: Ref<() => boolean>;
 }) {
   const { t, renderNotice, locale, formatNumber } = useLocale();
   const { thread } = chat;
   const sendWithCtrlEnter = useSendWithCtrlEnter();
   const entry = draftFor(client, thread);
   const draft = useSyncExternalStore(entry.subscribe, entry.snapshot);
+  useImperativeHandle(dismissEscape, () => () => {
+    const current = entry.snapshot();
+    if (current.replyMessageId === null && !current.reply) return false;
+    if (!current.reply || !current.pending && current.uncertain === null) entry.update({ reply: null });
+    return true;
+  }, [entry]);
+
   const [items, setItems] = useState<OutboxItem[]>([]);
   const [open, setOpen] = useState(false);
   const [gifsOpen, setGifsOpen] = useState(false);
@@ -425,11 +433,11 @@ function SelectedComposer({ client, chat, account, plugin, silentText, importFil
   </section>;
 }
 
-export function Composer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload, scheduleText, historyDropSurface, focusFromNotification }:
-  ComposerProps & { historyDropSurface?: RefObject<HTMLDivElement | null>; focusFromNotification?: () => void }) {
+export function Composer({ client, chat, account, plugin, silentText, importFile, voiceUpload, videoNoteUpload, scheduleText, historyDropSurface, focusFromNotification, dismissEscape }:
+  ComposerProps & { historyDropSurface?: RefObject<HTMLDivElement | null>; focusFromNotification?: () => void; dismissEscape?: Ref<() => boolean> }) {
 
   if (!chat) return null;
   return <SelectedComposer key={threadId(chat.thread)} client={client} chat={chat} account={account} plugin={plugin}
     silentText={silentText} importFile={importFile} voiceUpload={voiceUpload} videoNoteUpload={videoNoteUpload}
-    scheduleText={scheduleText} historyDropSurface={historyDropSurface} focusFromNotification={focusFromNotification} />;
+    scheduleText={scheduleText} historyDropSurface={historyDropSurface} focusFromNotification={focusFromNotification} dismissEscape={dismissEscape} />;
 }

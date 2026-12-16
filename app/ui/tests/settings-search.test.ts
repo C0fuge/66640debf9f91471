@@ -9,7 +9,9 @@ test("settings search ranks field labels first and covers localized sections, la
   assert.deepEqual(targets("quiet hours start"), ["quiet-start"]);
   assert.deepEqual(targets("do not disturb"), ["quiet-hours"]);
   assert.deepEqual(targets("DAY BLUE"), ["theme"]);
-  assert.deepEqual(targets("keyboard shortcut"), ["send-keys"]);
+  assert.deepEqual(targets("keyboard shortcut"), ["send-keys", "escape-to-tray"]);
+  assert.deepEqual(targets("start hidden"), ["start-hidden"]);
+  assert.deepEqual(targets("счётчик непрочитанных", "ru"), ["tray-badge", "badge-count-muted"]);
   assert.deepEqual(targets("automatic opening"), ["mark-read-on-open"]);
   assert.deepEqual(targets("автоматически при открытии", "ru"), ["mark-read-on-open"]);
   assert.deepEqual(targets("font"), ["messageTextSize"]);
@@ -26,4 +28,5 @@ test("blank queries, account data and unavailable controls produce no false matc
   assert.deepEqual(searchSettings("категории отношений", "ru", ["relationships"]), []);
   assert.deepEqual(searchSettings("язык", "ru", ["language"]), []);
   assert.deepEqual(searchSettings("ghost mode", "ru", []), []);
+  assert.deepEqual(searchSettings("start hidden", "en", ["start-hidden"]), []);
 });

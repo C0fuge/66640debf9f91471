@@ -99,6 +99,38 @@ async fn optional_boolean_preferences_survive_legacy_saves_and_reopen() {
     reopened.shutdown().await;
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn tray_choices_apply_after_commit_and_survive_legacy_saves_and_reopen() {
+    let (temp, app) = fixture().await;
+    assert_eq!(app.tray_preferences(), TrayPreferences::default());
+    let saved_tray = TrayPreferences {
+        close_to_tray: false, start_hidden: true, escape_to_tray: true,
+        unread_badge: false, count_muted: true,
+    };
+    for bad in [Value::Null, json!({"closeToTray": false}), json!({
+        "closeToTray": true, "startHidden": false, "escapeToTray": false,
+        "unreadBadge": true, "countMuted": false, "icon": true
+    })] {
+        let mut input = defaults();
+        input["tray"] = bad;
+        assert_eq!(save(&app, "0", input).await["error"]["code"], "invalid_request");
+    }
+    assert_eq!(app.tray_preferences(), TrayPreferences::default());
+
+    let mut input = defaults();
+    input["tray"] = json!(saved_tray);
+    assert_eq!(save(&app, "0", input).await["value"]["preferences"]["tray"], json!(saved_tray));
+    assert_eq!(app.tray_preferences(), saved_tray);
+    let from_older_client = save(&app, "1", chosen()).await;
+    assert_eq!(from_older_client["value"]["preferences"]["tray"], json!(saved_tray));
+    app.shutdown().await;
+    drop(app);
+    let reopened = App::open(config(temp.path()), None).await.unwrap();
+    assert_eq!(reopened.tray_preferences(), saved_tray);
+    reopened.shutdown().await;
+}
+
 #[tokio::test]
 async fn strict_wire_bounds_required_nullable_colors_and_unknown_keys_never_write() {
     let (_temp,app)=fixture().await;let mut events=app.subscribe();

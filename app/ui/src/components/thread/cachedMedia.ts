@@ -62,6 +62,13 @@ export function cachedMediaObserved(target: CachedMediaTarget, page: HistoryPage
   return observed?.fingerprint === target.fingerprint;
 }
 
+export function cachedMediaScopeInvalidated(thread: ThreadKey, change: CoreChange) {
+  return change.kind === "reset" || change.kind === "storageUnavailable"
+    || change.kind === "accountSignOutInvalidated" && change.accountId === thread.accountId
+    || (change.kind === "historyClear" || change.kind === "chatInvalidated")
+      && change.accountId === thread.accountId && change.chatId === thread.chatId;
+}
+
 export function cachedMediaMessage(target: CachedMediaTarget, page: HistoryPage | null) {
   if (!page || !cachedMediaObserved(target, page, true)) return null;
   const row = page.items[galleryRow(target, page)];

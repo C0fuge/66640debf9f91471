@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { checkCachedAudioPlaylist } from "./cachedAudioPlaylistChecks.mjs";
+import { checkPersistentAudio } from "./persistentAudioChecks.mjs";
 import { checkCachedGalleryActions } from "./cachedGalleryActionsChecks.mjs";
 import { checkCachedImageControls } from "./cachedImageControlsChecks.mjs";
 import { checkCachedFullscreen, checkStaleFullscreenSettlement, ownsCachedFullscreen } from "./cachedFullscreenChecks.mjs";
@@ -268,6 +269,8 @@ export async function checkCachedMedia({page,screenshotDir,chooseTopic}){
     const finalResources=await resources();assert.equal(finalResources.created,finalResources.disposed);assert.equal(finalResources.unsafeRevocations,0);assert.deepEqual(await snapshot(),original);
     await checkCachedGalleryActions({page,scope,open,close,ready,screenshotDir});
     await checkCachedAudioPlaylist({page,scope,ready});
+    await checkPersistentAudio({page,scope,ready,screenshotDir});
+    await files();
     assert.deepEqual(await snapshot(),original);
   }finally{
     if(await dialog().count())await close();await page.evaluate(({scope,preferences})=>{window.actionFixture.releaseViewer();window.actionFixture.releaseViewerSource();window.actionFixture.releaseViewerClose();window.actionFixture.releaseViewerHistory();window.actionFixture.releaseSubscriptions();window.actionFixture.subscriptionMode("normal");

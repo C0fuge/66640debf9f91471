@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CachedMediaDescriptor, CoreClient, HistoryPage } from "../../core";
 import { useLocale, type MessageKey } from "../../i18n";
 import { attachmentBytes } from "./AttachmentSummary";
-import { cachedMediaMoveObserved, cachedMediaObserved, cachedMediaView, type CachedMediaTarget, type cachedGalleryHistory } from "./cachedMedia";
+import { cachedMediaMoveObserved, cachedMediaObserved, cachedMediaScopeInvalidated, cachedMediaView, type CachedMediaTarget, type cachedGalleryHistory } from "./cachedMedia";
 import { CachedImageCanvas } from "./CachedImageCanvas";
 import { cachedMediaPlayer } from "./cachedMediaPlayer";
 import { mediaJobError, mediaJobProgress, terminalMediaStates } from "./mediaJobs";
+import type { persistentAudio } from "./persistentAudio";
 import { useCachedFullscreen } from "./useCachedFullscreen";
 import { viewerDownload, type ViewerDownloadSelection, type ViewerDownloadStatus } from "./viewerDownload";
 import "./cached-media.css";
@@ -24,13 +25,17 @@ interface ViewerProps {
   prepareAction: (action: CachedViewerAction, target: CachedMediaTarget) => (() => boolean) | null;
   prepareDownload: (target: CachedMediaTarget) => ViewerDownloadSelection | null;
   close: () => void;
+  audioPlayer: ReturnType<typeof persistentAudio>;
+  chatTitle: string;
 }
 
-export function CachedMediaViewer({ client, target, gallery, page, history, actions, prepareAction, prepareDownload, close }: ViewerProps) {
+export function CachedMediaViewer({ client, target, gallery, page, history, actions, prepareAction, prepareDownload, close, audioPlayer, chatTitle }: ViewerProps) {
   const { t, renderNotice, locale } = useLocale();
   const heading = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const live = useRef(false);
+  const transferred = useRef(false);
+  const { available: barAvailable } = useSyncExternalStore(audioPlayer.subscribe, audioPlayer.snapshot);
   const revoked = useRef(false);
   const observed = useRef(page);
   const handingOff = useRef(false);
@@ -64,6 +69,7 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
     continuousAudio.current = null;
   }
   function revoke(notice?: string) {
+    if (transferred.current) return;
     revoked.current = true;
     download.detach();
     setDownloadStatus(null);
@@ -96,7 +102,13 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
     live.current = true;
     element.showModal();
     fullscreen.stage.current?.focus();
-    return () => { live.current = false; download.detach(); disarmAudio(); clearPlayer(); element.close(); };
+    return () => {
+      live.current = false;
+      download.detach();
+      disarmAudio();
+      if (!transferred.current) clearPlayer();
+      element.close();
+    };
   }, [clearPlayer, download, fullscreen.stage]);
 
   useEffect(() => controller.subscribe(() => render(value => value + 1)), [controller]);
@@ -107,10 +119,9 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
     void (async () => {
       try {
         const unsubscribe = await client.subscribe(change => {
-          if (disposed) return;
+          if (disposed || !live.current || transferred.current) return;
           // Account/run events alone do not revoke this offline cached attachment.
-          if (change.kind === "reset" || change.kind === "storageUnavailable"
-            || change.kind === "historyClear" && change.accountId === target.thread.accountId && change.chatId === target.thread.chatId) {
+          if (cachedMediaScopeInvalidated(target.thread, change)) {
             revoke("The cached viewer is no longer available. Close it and open the attachment again.");
           } else download.observe(change);
         });
@@ -122,7 +133,11 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
         if (!disposed) revoke("Could not watch the cached viewer. Close it and open the attachment again.");
       }
     })();
-    return () => { disposed = true; stop?.(); clearPlayer(); controller.invalidate(controller.snapshot().notice); };
+    return () => {
+      disposed = true;
+      stop?.();
+      if (!transferred.current) { clearPlayer(); controller.invalidate(controller.snapshot().notice); }
+    };
   }, [client, controller, download]);
 
   function closeViewer() {
@@ -198,7 +213,7 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
       : downloadJob.state === "cancelled" ? "Cancelled" : downloadJob.cancelRequested ? "Cancellation requested; waiting for completion"
       : downloadJob.state === "queued" ? "Queued" : "Downloading");
   function canHandoff() {
-    return live.current && !revoked.current && watching && !state.busy && !pending.current && !nativePending.current && !handingOff.current
+    return live.current && !revoked.current && !transferred.current && watching && !state.busy && !pending.current && !nativePending.current && !handingOff.current
       && !!descriptor && !!source && controller.snapshot().descriptor === descriptor
       && history.current(observed.current) && cachedMediaObserved(state.target, observed.current, true);
   }
@@ -216,6 +231,14 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
     } finally { handingOff.current = false; }
   }
   const availableActions = canHandoff() ? actions(state.target) : [];
+  function keepAudio() {
+    const proof = observed.current, element = audio.current;
+    if (!barAvailable || !canHandoff() || !proof || !element || !audioCurrent(element)) return;
+    if (!audioPlayer.adopt(controller, element, gallery, proof, chatTitle)) return;
+    transferred.current = true;
+    disarmAudio();
+    close();
+  }
   function currentMedia() {
     return live.current && !revoked.current && watching && !state.busy && !!source && !!descriptor
       && controller.snapshot().descriptor === descriptor;
@@ -259,7 +282,7 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
     return true;
   }
   function audioCurrent(element: HTMLAudioElement) {
-    return live.current && !revoked.current && audio.current === element && state.target.audioKind !== undefined && descriptor?.kind === "audio"
+    return live.current && !revoked.current && !transferred.current && audio.current === element && descriptor?.kind === "audio"
       && controller.snapshot().descriptor === descriptor && source !== null && element.getAttribute("src") === source;
   }
   function playingAudio() {
@@ -267,14 +290,14 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
   }
   useEffect(() => {
     const continuation = continuousAudio.current;
-    const element = audio.current;
-    if (!continuation || !element || continuation.to !== state.target || descriptor?.kind !== "audio") return;
-    // The passive StrictMode pass can detach/re-attach a new host ref. The
-    // player clears src during replay, which would abort an earlier play.
+    if (!continuation || continuation.to !== state.target || descriptor?.kind !== "audio") return;
+    // StrictMode can recreate the child audio element during effect replay.
+    // Resolve the current element once its layout and ownership have settled.
     queueMicrotask(() => {
       if (continuousAudio.current !== continuation) return;
       continuousAudio.current = null;
-      if (!continuation.valid() || !audioCurrent(element)) return;
+      const element = audio.current;
+      if (!element || !continuation.valid() || !audioCurrent(element)) return;
       // A platform policy can refuse autoplay; leave native Play available.
       void element.play().catch(() => {});
     });
@@ -320,18 +343,20 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
         {descriptor && source && <>
           <p>{t(descriptor.kind === "image" ? "Saved image" : descriptor.kind === "audio" ? "Saved audio" : "Saved video")} · {attachmentBytes(descriptor.byteLength, locale)}</p>
           {descriptor.kind === "image" ? <CachedImageCanvas key={`${descriptor.sessionId}:${state.target.fingerprint}`} source={source} retainPlayer={retainPlayer} onError={failed}/>
-            : descriptor.kind === "audio" ? <audio key={descriptor.sessionId} ref={retainAudio} src={source} controls preload="metadata" autoPlay={false}
-              aria-label={t("Saved audio")} onError={failed}
-              onPlay={event => {
-                if (event.nativeEvent.isTrusted && audioCurrent(event.currentTarget) && history.current(observed.current)
+            : descriptor.kind === "audio" ? <ViewerAudio key={descriptor.sessionId} retain={retainAudio} label={t("Saved audio")} onError={failed}
+              onPlay={(event, element) => {
+                if (!event.isTrusted || !audioCurrent(element)) return;
+                audioPlayer.close();
+                if (state.target.audioKind && history.current(observed.current)
                   && cachedMediaObserved(state.target, observed.current, true)) playedAudio.current = descriptor;
               }}
-              onEnded={event => {
-                if (!event.nativeEvent.isTrusted || !event.currentTarget.ended || descriptor !== playedAudio.current || !audioCurrent(event.currentTarget)) return;
+              onEnded={(event, element) => {
+                if (!event.isTrusted || !element.ended || descriptor !== playedAudio.current || !audioCurrent(element)) return;
                 playedAudio.current = null;
                 navigate(next, true);
               }}/>
-            : <video ref={retainPlayer} src={source} controls preload="metadata" autoPlay={false} playsInline aria-label={t("Saved video")} onError={failed}/>}
+            : <video ref={retainPlayer} src={source} controls preload="metadata" autoPlay={false} playsInline aria-label={t("Saved video")} onError={failed}
+              onPlay={event => { if (event.nativeEvent.isTrusted && currentVisualMedia()) audioPlayer.close(); }}/>}
         </>}
       </div>
       <footer>
@@ -359,8 +384,49 @@ export function CachedMediaViewer({ client, target, gallery, page, history, acti
           aria-disabled={fullscreen.busy} onClick={() => fullscreen.toggle(currentVisualMedia)}>
           {t(fullscreen.active ? "Exit full screen" : "Full screen")}
         </button>}
+        {barAvailable && descriptor?.kind === "audio" && canHandoff() && <button type="button"
+          onClick={event => { if (event.nativeEvent.isTrusted) keepAudio(); }}>{t("Keep in audio player")}</button>}
         <button type="button" disabled={currentNativeAction?.status === "pending"} onClick={closeViewer}>{t("Close viewer")}</button>
       </footer>
     </div>
   </dialog>;
+}
+
+// Keep the media element itself when handing playback to the app bar. The
+// viewer owns the host, so moving its child does not change React's DOM tree.
+function ViewerAudio(props: {
+  retain: (element: HTMLAudioElement | null) => void;
+  label: string;
+  onError: () => void;
+  onPlay: (event: Event, element: HTMLAudioElement) => void;
+  onEnded: (event: Event, element: HTMLAudioElement) => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const current = useRef(props);
+  useLayoutEffect(() => {
+    current.current = props;
+    host.current?.firstElementChild?.setAttribute("aria-label", props.label);
+  });
+  useLayoutEffect(() => {
+    const container = host.current!;
+    const element = container.ownerDocument.createElement("audio");
+    element.controls = true;
+    element.preload = "metadata";
+    element.setAttribute("aria-label", current.current.label);
+    const failed = () => current.current.onError();
+    const play = (event: Event) => current.current.onPlay(event, element);
+    const ended = (event: Event) => current.current.onEnded(event, element);
+    element.addEventListener("error", failed);
+    element.addEventListener("play", play);
+    element.addEventListener("ended", ended);
+    container.append(element);
+    props.retain(element);
+    return () => {
+      element.removeEventListener("error", failed);
+      element.removeEventListener("play", play);
+      element.removeEventListener("ended", ended);
+      if (element.parentElement === container) { props.retain(null); element.remove(); }
+    };
+  }, [props.retain]);
+  return <div ref={host} />;
 }

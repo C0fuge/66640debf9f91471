@@ -281,6 +281,19 @@ function AccountChats({ accountId, selectedThread, onSelectChat, onSnapshot, pre
     chooseChat(row);
   }
   useEffect(() => {
+    if (!client.escapeToTray || !query) return;
+    function clearSearch(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.repeat
+        || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+        || document.querySelector('dialog[open], [role="dialog"]')) return;
+      event.preventDefault();
+      setQuery("");
+    }
+    // Clear the search before the window shortcut reaches the chat or tray.
+    document.addEventListener("keydown", clearSearch);
+    return () => document.removeEventListener("keydown", clearSearch);
+  }, [client, query, setQuery]);
+  useEffect(() => {
     function keyboard(event: KeyboardEvent) {
       if (error || menu !== null || document.querySelector("dialog[open]")) return;
       const folderNumber = chatFolderKey(event);

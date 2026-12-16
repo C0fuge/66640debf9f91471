@@ -26,6 +26,17 @@ const settings = {
   streamer: { label: "Streamer mode", keywords: { en: "privacy hide previews screen sharing", ru: "приватность скрыть сообщения демонстрация экрана" } },
   "send-keys": { label: "Send messages with Ctrl+Enter", keywords: { en: "keyboard shortcut send keys return", ru: "клавиатура отправка клавиши сочетание" } },
   relationships: { label: "Manage relationship categories", keywords: { en: "contacts tags people labels", ru: "контакты метки категории отношений" } },
+  "close-to-tray": { label: "Keep running in the tray when closed", keywords: {
+    en: "window quit minimize minimise", ru: "окно закрытие сворачивание выход трей",
+  } },
+  "start-hidden": { label: "Start hidden in the tray", keywords: {
+    en: "window startup minimize minimise", ru: "окно запуск сворачивание трей",
+  } },
+  "escape-to-tray": { label: "Escape minimises to the tray", keywords: {
+    en: "window keyboard shortcut minimize", ru: "окно клавиша сворачивание трей",
+  } },
+  "tray-badge": { label: "Unread count on the tray icon", aliases: ["Unread badge"] },
+  "badge-count-muted": { label: "Count muted chats", aliases: ["Unread badge"] },
   notifications: { label: "Desktop notifications", keywords: { en: "alerts", ru: "оповещения" } },
   "notifications-enabled": { label: "Enable notifications" },
   "notify-private-chats": { label: "Notify for private chats" },

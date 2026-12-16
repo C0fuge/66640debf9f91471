@@ -13,6 +13,8 @@ mod launch;
 #[cfg(target_os = "linux")]
 mod tray;
 #[cfg(target_os = "linux")]
+mod tray_badge;
+#[cfg(target_os = "linux")]
 mod notifications;
 #[cfg(target_os = "linux")]
 mod native_file_drop;
@@ -80,7 +82,7 @@ fn main() {
     let builder = builder.on_permission_request(recording_capture::permission);
     #[cfg(target_os = "linux")]
     let builder=builder.invoke_handler(tauri::generate_handler![
-        core_request, clear_history_request, take_notification_open, cached_media::cached_media_bytes, cached_media::copy_cached_image,
+        core_request, clear_history_request, take_notification_open, tray::escape_to_tray, cached_media::cached_media_bytes, cached_media::copy_cached_image,
         cached_media::show_cached_media_folder,
         native_file_drop::native_file_drop_document, native_file_drop::arm_native_file_drop, native_file_drop::disarm_native_file_drop,
         native_file_drop::stage_native_file_drop, native_file_drop::discard_native_file_drop_batch,
@@ -91,6 +93,16 @@ fn main() {
     #[cfg(target_os = "linux")]
     let builder = builder.on_window_event(tray::window_event)
         .on_window_event(native_file_drop::window_event);
+    let mut context = tauri::generate_context!();
+    if cfg!(target_os = "linux") {
+        // The native tray registration check can keep the first window
+        // unmapped. Other targets retain Tauri's usual initial visibility.
+        for window in &mut context.config_mut().app.windows {
+            if window.label == "main" {
+                window.visible = false;
+            }
+        }
+    }
     let app=builder
         .setup(move|tauri_app|{
             let plugins = match &options.plugins_dir {
@@ -110,10 +122,6 @@ fn main() {
                 app.set_save_dialog(provider.clone());
                 app.set_open_file_dialog(provider);
             }
-            #[cfg(target_os = "linux")]
-            if options.close_to_tray && tray::install(tauri_app, &app).is_err() {
-                eprintln!("Contact Hub could not create a tray icon. Closing the window will exit.");
-            }
             let mut rx=app.subscribe_renderer();
             let stop=app.shutdown_signal();
             let handle=tauri_app.handle().clone();
@@ -132,6 +140,19 @@ fn main() {
             let app=Arc::new(app);
             tauri_app.manage(app.clone());
             #[cfg(target_os = "linux")]
+            let start_hidden = {
+                let start_hidden = !options.start_minimized && app.tray_preferences().start_hidden;
+                match tray::install(tauri_app, &app, options.close_to_tray, start_hidden) {
+                    Ok(()) => start_hidden,
+                    Err(_) => {
+                        if options.close_to_tray || start_hidden {
+                            eprintln!("Contact Hub could not create a tray icon.");
+                        }
+                        false
+                    }
+                }
+            };
+            #[cfg(target_os = "linux")]
             if !is_demo {notifications::start(tauri_app.handle().clone(),app);}
             if let Some(window) = tauri_app.get_webview_window("main") {
                 #[cfg(target_os = "linux")]
@@ -139,6 +160,9 @@ fn main() {
                     let handle = tauri_app.handle().clone();
                     window_shortcuts::install(&window.gtk_window()?, move || handle.exit(0));
                     window_clipboard::install(&window)?;
+                    if !start_hidden {
+                        window.show()?;
+                    }
                 }
                 if options.start_minimized {
                     let _ = window.minimize();
@@ -146,7 +170,7 @@ fn main() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!());
+        .build(context);
     let app = match app {
         Ok(app) => app,
         Err(e) => {

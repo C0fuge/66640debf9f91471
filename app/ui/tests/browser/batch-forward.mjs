@@ -190,10 +190,15 @@ try {
   } }]);
   await page.goto(new URL("?selection", base).href);
   await selectSource();
-  for (const id of ["42", "41", "43"]) {
-    await page.locator(`.thread-row[data-message-id="${id}"]`).getByRole("button", { name: "Select for forwarding", exact: true }).click();
-  }
+  const selectForForwarding = id => page.locator(`.thread-row[data-message-id="${id}"]`)
+    .getByRole("button", { name: "Select for forwarding", exact: true }).click();
   const selectedMessages = page.getByRole("group", { name: "Selected messages", exact: true });
+  await selectForForwarding("42");
+  await selectedMessages.waitFor();
+  await page.keyboard.press("Escape");
+  await selectedMessages.waitFor({ state: "hidden" });
+  assert.deepEqual(await forwards(), []);
+  for (const id of ["42", "41", "43"]) await selectForForwarding(id);
   await selectedMessages.getByText("Selected messages: 3", { exact: true }).waitFor();
   await selectedMessages.getByRole("button", { name: "Forward selected messages", exact: true }).click();
   await check("Shared name · beta").check();

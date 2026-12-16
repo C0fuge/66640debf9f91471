@@ -13,12 +13,23 @@ import { accentNames,accentPresets,isThemeId,namedPaletteIds,namedPalettes,palet
 import type { CoreChange } from "../core";
 import { useSnapshot } from "../components/useSnapshot";
 import { RelationshipCategoriesDialog } from "../components/relationships/RelationshipCategoriesDialog";
-import { defaultNotificationChatKinds, defaultQuietHours, validNotificationTime, type NotificationPreferences } from "./model";
+import { defaultNotificationChatKinds, defaultQuietHours, defaultTrayPreferences, validNotificationTime, type NotificationPreferences, type TrayPreferences } from "./model";
 import "./preferences.css";
+const windowSettings = [
+  ["closeToTray", "close-to-tray", "Keep running in the tray when closed"],
+  ["startHidden", "start-hidden", "Start hidden in the tray"],
+  ["escapeToTray", "escape-to-tray", "Escape minimises to the tray"],
+] as const;
+const badgeSettings = [
+  ["unreadBadge", "tray-badge", "Unread count on the tray icon"],
+  ["countMuted", "badge-count-muted", "Count muted chats"],
+] as const;
+const trayTargets = [...windowSettings, ...badgeSettings].map(([, target]) => target);
 const inventoryChanged=(change:CoreChange)=>change.kind==="inventory"||change.kind==="account"||change.kind==="reset";
 export function AppSettings({client}: {client?: CoreClient} = {}){const {state}=useAppPreferences();return state.open?<PreferencesDialog client={client}/>:null;}
 function PreferencesDialog({client}: {client?: CoreClient}){
   const {store,state,system}=useAppPreferences(),{t,renderNotice}=useLocale();const dialog=useRef<HTMLDialogElement>(null),heading=useId();
+  const trayAvailable = !!client?.escapeToTray;
   const preferences=state.draft,defaults=themeTokens({...preferences,incomingBubble:null,outgoingBubble:null},system);
   const palette = resolvePalette(preferences.theme, system);
   const suggestions=accentPresets(palette),selectedAccent=suggestions.indexOf(preferences.accent);
@@ -34,6 +45,7 @@ function PreferencesDialog({client}: {client?: CoreClient}){
   if (!categoryAvailable) unavailable.push("relationships");
   if (!exceptionsAvailable) unavailable.push("notification-exceptions");
   if (!ghostAvailable) unavailable.push("ghost");
+  if (!trayAvailable) unavailable.push(...trayTargets);
   useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
@@ -81,10 +93,12 @@ function PreferencesDialog({client}: {client?: CoreClient}){
         onChange={event=>store.edit({sendWithCtrlEnter:event.target.checked})}/>{t("Send messages with Ctrl+Enter")}</label>
       {categoryAvailable && <button className="preferences-palette-accent" type="button" data-setting="relationships"
         ref={categoryOpener} aria-haspopup="dialog" onClick={() => setCategoriesOpen(true)}>{t("Manage relationship categories")}</button>}
+      {trayAvailable && <TraySettings legend="Window" controls={windowSettings}/>}
       <NotificationSettings>
         {exceptionsAvailable && <button type="button" className="preferences-palette-accent" data-setting="notification-exceptions"
           ref={exceptionsOpener} aria-haspopup="dialog" onClick={() => setExceptionsOpen(true)}>{t("Notification exceptions")}</button>}
       </NotificationSettings>
+      {trayAvailable && <TraySettings legend="Unread badge" controls={badgeSettings}/>}
     </fieldset>
     <fieldset className="preferences-notifications" disabled={state.saving}>
       <legend>{t("Privacy")}</legend>
@@ -111,6 +125,23 @@ function PreferencesDialog({client}: {client?: CoreClient}){
     setExceptionsOpen(false);
     queueMicrotask(() => exceptionsOpener.current?.focus());
   }}/>}</>;
+}
+
+function TraySettings({ legend, controls }: {
+  legend: "Window" | "Unread badge";
+  controls: typeof windowSettings | typeof badgeSettings;
+}) {
+  const { store, state } = useAppPreferences();
+  const { t } = useLocale();
+  const tray = state.draft.tray ?? defaultTrayPreferences;
+  const edit = (key: keyof TrayPreferences, checked: boolean) => store.edit({ tray: { ...tray, [key]: checked } });
+  return <section className="preferences-notifications" aria-label={t(legend)}>
+    <h3>{t(legend)}</h3>
+    {controls.map(([key, target, label]) => <label key={key} className="preferences-check" {...settingAnchor(target)}>
+      <input type="checkbox" checked={tray[key]} disabled={key === "countMuted" && !tray.unreadBadge}
+        onChange={event => edit(key, event.target.checked)}/>{t(label)}
+    </label>)}
+  </section>;
 }
 
 function NotificationSettings({ children }: { children?: ReactNode }){

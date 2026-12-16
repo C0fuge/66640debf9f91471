@@ -27,6 +27,10 @@ pub use notifications::{
     NotificationSuppression, NotificationThread,
 };
 pub use preferences::NativeDialogLocale;
+#[cfg(target_os = "linux")]
+pub use preferences::TrayPreferences;
+#[cfg(target_os = "linux")]
+mod tray_unread;
 mod cache_file;
 mod cache_read;
 mod cached_media;
