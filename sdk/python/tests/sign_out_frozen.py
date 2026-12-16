@@ -34,9 +34,13 @@ pub struct StoriesListParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub story_id: Option<Id>,
 }'''
-LIVE_EVENT_CLASSES = frozenset({
-    "MessagesUpsertEvent", "ReactionChangedEvent", "MessageEditedEvent", "ReadOutboxEvent", "PresenceEvent",
-})
+LIVE_EVENT_CLASSES = {
+    "messages.upsert": "MessagesUpsertEvent",
+    "reaction.changed": "ReactionChangedEvent",
+    "message.edited": "MessageEditedEvent",
+    "read.outbox": "ReadOutboxEvent",
+    "presence": "PresenceEvent",
+}
 LIVE_FIELD = ast.dump(ast.parse("live: bool = False").body[0], include_attributes=False)
 MP4_FIELD = ast.dump(ast.parse("mp4_video: bool | None = None").body[0], include_attributes=False)
 MAX_LEAVE_PROFILE_FIELD = ast.dump(ast.parse("review_profile: Literal[1, 2]").body[0], include_attributes=False)
@@ -88,7 +92,7 @@ def class_node(node):
         for index, field in enumerate(node.body):
             if ast.dump(field, include_attributes=False) == MAX_JOIN_KIND_FIELD:
                 node.body[index] = ast.parse("kind: Literal['supergroup'] | None = field(metadata={'wire_null': True})").body[0]
-    if node.name in LIVE_EVENT_CLASSES and len(node.body) > 1:
+    if node.name in LIVE_EVENT_CLASSES.values() and len(node.body) > 1:
         if ast.dump(node.body[1], include_attributes=False) == LIVE_FIELD:
             del node.body[1]
     if node.name=="SecretsDeleteParams":

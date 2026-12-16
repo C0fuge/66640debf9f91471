@@ -280,16 +280,24 @@ impl Frame {
                 return Err(Error::Conflict);
             }
         }
-        let saved: Option<(i64, String, Option<String>, Option<String>, i64, String, bool)> = db.query_row(
-            "SELECT account_created_at,chat_id,topic_id,reply_id,schedule_at,stage_ids_json,result_ids_json IS NULL
-             FROM managed_scheduled_album WHERE attempt_id=?1",
-            [&self.attempt], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?)),
-        ).optional().map_err(ch_db::Error::from)?;
-        if let Some(schedule) = &self.scheduled {
-            let expected = (schedule.scope.account_created, self.params.chat_id.clone(), self.params.topic_id.clone(),
-                self.params.reply_to.as_ref().map(|reply| reply.message_id.clone()), schedule.date.unix_millis(), self.stage_ids_json()?, true);
-            if saved != Some(expected) { return Err(Error::Conflict); }
-        } else if saved.is_some() { return Err(Error::Conflict); }
+        let matches: bool = if let Some(schedule) = &self.scheduled {
+            db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM managed_scheduled_album WHERE attempt_id=?1
+                 AND account_created_at=?2 AND chat_id=?3 AND topic_id IS ?4 AND reply_id IS ?5
+                 AND schedule_at=?6 AND stage_ids_json=?7 AND result_ids_json IS NULL)",
+                params![self.attempt, schedule.scope.account_created, self.params.chat_id, self.params.topic_id,
+                    self.params.reply_to.as_ref().map(|reply| reply.message_id.as_str()),
+                    schedule.date.unix_millis(), self.stage_ids_json()?],
+                |row| row.get(0),
+            )
+        } else {
+            db.query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM managed_scheduled_album WHERE attempt_id=?1)",
+                [&self.attempt],
+                |row| row.get(0),
+            )
+        }.map_err(ch_db::Error::from)?;
+        if !matches { return Err(Error::Conflict); }
         Ok(())
     }
 

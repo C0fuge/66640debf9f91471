@@ -41,13 +41,23 @@ def test_notification_live_fields_are_optional_false_booleans():
     payloads = {
         "messages.upsert": {"account_id": "demo", "messages": []},
         "reaction.changed": {"account_id": "demo", "chat_id": "42", "message_id": "7", "reactions": []},
+        "message.edited": {"account_id": "demo", "message": {
+            "id": "7", "chat_id": "42", "direction": "in", "sent_at": "2026-01-01T00:00:00Z"
+        }},
+        "read.outbox": {"account_id": "demo", "chat_id": "42", "max_message_id": "7"},
+        "presence": {"account_id": "demo", "user_id": "7", "chat_id": "42", "action": "typing"},
     }
     for event, name in LIVE_EVENT_CLASSES.items():
         assert "live" not in defs[event]["required"]
+        description = (
+            "True only for a live platform callback; false for snapshots, history and action results. A hint, not notification authority."
+            if event in {"messages.upsert", "reaction.changed"}
+            else "True only for a current live platform callback."
+        )
         assert defs[event]["properties"]["live"] == {
             "type": "boolean",
             "default": False,
-            "description": "True only for a live platform callback; false for snapshots, history and action results. A hint, not notification authority.",
+            "description": description,
         }
         assert ast.dump(classes[name].body[1], include_attributes=False) == LIVE_FIELD
         assert from_wire(getattr(dto, name), payloads[event]).live is False

@@ -63,7 +63,7 @@ def test_live_max_typing_uses_exact_chat_and_never_replays_startup_activity(core
     core.call("messages.fetch_recent", {**A, "chat_id": "10", "limit": 1})
     incoming = core.event("presence")
     expires = datetime.fromisoformat(incoming.pop("expires_at"))
-    assert incoming == {"account_id": "max", "user_id": "2", "chat_id": "10", "action": "typing"}
+    assert incoming == {"account_id": "max", "user_id": "2", "chat_id": "10", "action": "typing", "live": True}
     assert before + timedelta(seconds=5) < expires <= datetime.now(UTC) + timedelta(seconds=6)
     assert len([event for event in core.all_events if event["method"] == "presence"]) == 1
     core.stop()

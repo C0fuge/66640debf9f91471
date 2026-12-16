@@ -399,6 +399,7 @@ def test_bounded_download_requires_stable_core_and_plugin_then_returns_receipt(c
 
 
 def test_file_and_album_upload_wire(core, tmp_path):
+    assert "send.schedule_album" not in core.initialize(api_version="1.19.0")["capabilities"]
     start(core)
     path = tmp_path / "fixture.bin"
     path.write_bytes(b"fixture")
