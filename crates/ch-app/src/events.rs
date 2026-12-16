@@ -306,7 +306,7 @@ pub(crate) async fn pump(
     let mut recording = RecordingAccounts::snapshot(host);
     let mut reset_expiry_through = 0;
     #[cfg(target_os = "linux")]
-    let mut reset_read_through = None;
+    let mut reset_live_through = None;
     loop {
         tokio::select! {
             _=stop.cancelled()=>break,
@@ -318,9 +318,16 @@ pub(crate) async fn pump(
             event=core.recv()=>match event {
                 #[cfg(target_os="linux")]
                 Ok(CoreChange::DesktopIncoming(source))=>{
+                    if !runtime.storage_failed() && !stop.is_cancelled() {
+                        for target in source.media_targets().iter().filter(|target| {
+                            reset_live_through.is_none_or(|reset| target.accepted_at() > reset)
+                        }) {
+                            media.offer_automatic(target.clone());
+                        }
+                    }
                     if source.read_targets().is_empty() || runtime.storage_failed() { continue; }
                     let targets = source.read_targets().iter().filter(|target| {
-                        target.is_current() && reset_read_through.is_none_or(|reset| target.accepted_at() > reset)
+                        target.is_current() && reset_live_through.is_none_or(|reset| target.accepted_at() > reset)
                     }).cloned().collect::<Vec<_>>();
                     if targets.is_empty() { continue; }
                     let current = runtime.ingest().with_ingest(move |ingest| {
@@ -344,7 +351,7 @@ pub(crate) async fn pump(
                     recording = RecordingAccounts::default();
                     reset_expiry_through = ch_db::now_millis() + ACTIVITY_TTL_MS;
                     #[cfg(target_os = "linux")]
-                    { reset_read_through = Some(std::time::Instant::now()); }
+                    { reset_live_through = Some(std::time::Instant::now()); }
                     let _=tx.send(Invalidation::StorageUnavailable);
                 }
                 Ok(CoreChange::Ingested{plugin_id,applied:a})=>{
@@ -384,7 +391,7 @@ pub(crate) async fn pump(
                         activity.clear();
                         reset_expiry_through = ch_db::now_millis() + ACTIVITY_TTL_MS;
                         #[cfg(target_os = "linux")]
-                        { reset_read_through = Some(std::time::Instant::now()); }
+                        { reset_live_through = Some(std::time::Instant::now()); }
                         reactions.invalidate_plugin(&plugin_id);
                         steps.lock().unwrap_or_else(|e|e.into_inner()).retain(|_,(owner,_)|owner!=&plugin_id);
                         let _=tx.send(Invalidation::Reset);
@@ -430,7 +437,7 @@ pub(crate) async fn pump(
                     recording = RecordingAccounts::snapshot(host);
                     reset_expiry_through = ch_db::now_millis() + ACTIVITY_TTL_MS;
                     #[cfg(target_os = "linux")]
-                    { reset_read_through = Some(std::time::Instant::now()); }
+                    { reset_live_through = Some(std::time::Instant::now()); }
                     steps.lock().unwrap_or_else(|e|e.into_inner()).clear();
                     let _=tx.send(Invalidation::Reset);
                 }
@@ -445,7 +452,7 @@ pub(crate) async fn pump(
                     activity.clear();
                     reset_expiry_through = ch_db::now_millis() + ACTIVITY_TTL_MS;
                     #[cfg(target_os = "linux")]
-                    { reset_read_through = Some(std::time::Instant::now()); }
+                    { reset_live_through = Some(std::time::Instant::now()); }
                     let _=tx.send(Invalidation::Reset);
                 }
                 Err(RecvError::Closed)=>break,

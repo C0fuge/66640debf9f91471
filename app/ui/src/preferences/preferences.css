@@ -35,6 +35,15 @@
 .preferences-quiet-times input { width: 100%; min-width: 0; min-height: 36px; box-sizing: border-box; padding: 6px; border: 1px solid var(--control-border); border-radius: 7px; background: var(--control-bg); color: var(--text); color-scheme: inherit; }
 .preferences-quiet-times input:disabled { opacity: .6; }
 
+.preferences-dialog .preferences-auto-download { margin-block: 10px 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+.preferences-auto-download legend { font-weight: 650; }
+.preferences-auto-download table { width: 100%; table-layout: fixed; border-spacing: 0; font-size: .85rem; }
+.preferences-auto-download th { padding: 4px; text-align: start; overflow-wrap: anywhere; }
+.preferences-auto-download thead th:first-child { width: 31%; }
+.preferences-auto-download tbody th { font-weight: 400; }
+.preferences-auto-download td { padding: 4px; }
+.preferences-auto-download input { width: 100%; min-width: 0; min-height: 36px; padding: 3px; border: 1px solid var(--control-border); border-radius: 7px; background: var(--control-bg); color: var(--text); font: inherit; }
+
 .preferences-dialog .preferences-chat-appearance { border-top: 1px solid var(--border); padding-top: 10px; }
 .preferences-chat-appearance legend { font-weight: 650; }
 .preferences-dialog .preferences-range { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; }

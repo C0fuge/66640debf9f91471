@@ -1394,7 +1394,7 @@ async fn generic_original_terminal_requires_publication_and_keeps_same_actual_wo
     let registry = conn.registry.upgrade().unwrap();
     let id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
     let actual = registry.sign_out_lanes.admit("fixture", "owner").unwrap();
-    let record = OrdinaryCall::new(&conn, id, "chats.get", actual);
+    let record = OrdinaryCall::new(&conn, id, "chats.get", actual, None);
     conn.original_calls().insert(id, record.clone());
     let (reply, _) = oneshot::channel();
     conn.pending().insert(

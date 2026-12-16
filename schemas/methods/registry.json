@@ -144,7 +144,10 @@
     { "name": "history.fill_gap", "direction": "core_to_plugin", "schema": "history.json", "capability": "history.fill_gap", "timeout_seconds": 120 },
 
     { "name": "media.download", "direction": "core_to_plugin", "schema": "media.json", "capability": "media.download", "timeout_seconds": 600, "progress": true,
-      "gated_params": [{"param": "attachment_id", "capability": "media.attachments"}] },
+      "gated_params": [
+        {"param": "attachment_id", "capability": "media.attachments"},
+        {"param": "max_bytes", "capability": "media.download_bounded"}
+      ] },
     { "name": "media.search", "direction": "core_to_plugin", "schema": "media.json", "capability": "media.search", "timeout_seconds": 120 },
     { "name": "avatars.download", "direction": "core_to_plugin", "schema": "media.json", "capability": "avatars" },
 

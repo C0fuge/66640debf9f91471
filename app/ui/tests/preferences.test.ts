@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CoreChange,CoreClient,PreferencesView } from "../src/core";
-import { defaultNotificationChatKinds,defaultPreferences,defaultPreferencesView,defaultQuietHours,defaultTrayPreferences,samePreferences,validPreferences,validPreferencesView } from "../src/preferences/model";
+import { defaultAutoDownloadPreferences,defaultNotificationChatKinds,defaultPreferences,defaultPreferencesView,defaultQuietHours,defaultTrayPreferences,samePreferences,validPreferences,validPreferencesView } from "../src/preferences/model";
 import { defaultChatAppearance } from "../src/preferences/appearance";
 import { PreferencesStore } from "../src/preferences/store";
 import { contrast,themeTokens } from "../src/preferences/theme";
@@ -99,6 +99,39 @@ test("automatic read is off for omitted snapshots and changes only after revisio
   store.defaults();
   assert.equal(store.snapshot().draft.markReadOnOpen, false);
   assert.equal(store.snapshot().committed?.preferences.markReadOnOpen, true);
+  stop();
+});
+test("auto-download limits are strict optional preferences and reset to zero", async () => {
+  const defaults = defaultAutoDownloadPreferences;
+  const limits = { ...defaults, privateChats: { ...defaults.privateChats, photos: 1 }, channels: { ...defaults.channels, audio: 4000 } };
+  assert.equal(samePreferences(defaultPreferences, { ...defaultPreferences, autoDownload: defaults }), true);
+  assert.equal(validPreferences({ ...defaultPreferences, autoDownload: limits }), true);
+  for (const invalid of [null, undefined, { privateChats: defaults.privateChats }, { ...defaults, other: defaults.groups },
+    { ...defaults, groups: { photos: 0, videos: 0, files: 0 } }, { ...defaults, groups: { ...defaults.groups, stickers: 0 } },
+    ...[-1, 0.5, 4001, "10", null].map(audio => ({ ...defaults, channels: { ...defaults.channels, audio } }))]) {
+    assert.equal(validPreferences({ ...defaultPreferences, autoDownload: invalid }), false);
+  }
+
+  const f = fixture(), store = new PreferencesStore(f.client), stop = store.connect();
+  await tick();
+  store.open();
+  assert.equal(store.canSave(), false);
+  store.edit({ autoDownload: limits });
+  store.cancel();
+  await tick();
+  assert.equal(store.snapshot().draft.autoDownload, undefined);
+  assert.equal(f.saves.length, 0);
+  store.open();
+  store.edit({ autoDownload: limits });
+  await store.save();
+  await tick();
+  assert.deepEqual(f.saves[0], { expectedRevision: "0", preferences: { ...defaultPreferences, autoDownload: limits } });
+  store.edit({ accent: "#112233" });
+  await store.save();
+  assert.deepEqual(f.get().preferences.autoDownload, limits);
+  store.defaults();
+  await store.save();
+  assert.deepEqual(f.get().preferences.autoDownload, defaults);
   stop();
 });
 test("tray options are committed together, cancelled, and reset to the legacy defaults", async () => {

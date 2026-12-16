@@ -796,6 +796,22 @@ fn envelope_method_names_include_the_v1_vendor_namespace() {
 }
 
 #[test]
+fn media_download_size_limit_is_optional_and_bounded() {
+    let schema = Schemas::load();
+    let validator = schema.validator("methods/media.json#/$defs/media.download.params");
+    let mut request = json!({"account_id":"a","chat_id":"c","message_id":"m","what":"full"});
+    assert!(validator.is_valid(&request));
+    for size in [json!(null), json!(1), json!(2_147_483_648_u64)] {
+        request["max_bytes"] = size;
+        assert!(validator.is_valid(&request));
+    }
+    for size in [json!(0), json!(-1), json!(2_147_483_649_u64), json!(true)] {
+        request["max_bytes"] = size;
+        assert!(!validator.is_valid(&request));
+    }
+}
+
+#[test]
 fn scheduled_file_capability_is_known_and_boolean() {
     let schema = Schemas::load();
     let validator = schema.validator("capabilities.json#/$defs/Capabilities");

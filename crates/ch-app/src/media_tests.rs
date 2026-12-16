@@ -5,13 +5,16 @@ use ch_db::types::{ConversationRow,MessageRow,TopicRow};
 use std::{path::Path,sync::atomic::AtomicUsize};
 
 async fn fixture(mode:&str)->(App,Thread) {
+    fixture_for(mode, if mode=="album" {"max"} else {"media_fixture"}).await
+}
+async fn fixture_for(mode:&str, plugin: &str)->(App,Thread) {
     let album=mode=="album";
-    let plugin=if album {"max"} else {"media_fixture"};
-    let version=if album {ch_protocol::API_VERSION} else {"1.0.0"};
+    let version=if album || mode.starts_with("automatic") {ch_protocol::API_VERSION} else {"1.0.0"};
     let temp=tempfile::tempdir().unwrap();let dir=temp.path().join("plugins").join(plugin);std::fs::create_dir_all(&dir).unwrap();
     let script=Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/media_plugin.py");
     std::fs::write(dir.join("plugin.json"),json!({"id":plugin,"name":"Media fixture","version":"0.0.1","api_version":version,"entry":["python3","-B","-s",script,mode],"brand_color":"#123456","multi_account":true,"auth_methods":["none"]}).to_string()).unwrap();
     let mut config=CoreConfig::new(temp.path(),Arc::new(MemorySecretStore::new()));
+    if mode == "automatic-timeout" { config.host.timeout_scale = 0.01; }
     config.host.env.insert("CH_MEDIA_TRACE".into(),temp.path().join("trace.jsonl").to_string_lossy().into_owned());
     config.host.env.insert("CH_DATA_DIR".into(),temp.path().to_string_lossy().into_owned());
     for key in ["XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_STATE_HOME","XDG_CACHE_HOME","XDG_RUNTIME_DIR"] { let p=temp.path().join(key);std::fs::create_dir(&p).unwrap();config.host.env.insert(key.into(),p.to_string_lossy().into_owned()); }
@@ -19,6 +22,7 @@ async fn fixture(mode:&str)->(App,Thread) {
     let account=app.core.accounts().add(NewAccount::new(plugin)).await.unwrap().account_id;
     let thread=Thread{account_id:account.clone(),chat_id:"chat".into(),topic_id:None};
     let root=app.core.host().config().cache_dir(&account);let cached=root.join("cached.bin");std::fs::write(&cached,b"isolated attachment").unwrap();
+    if mode.starts_with("automatic") { return (app, thread); }
     app.read(move|db|{let c=ch_db::insert_conversation(db.conn(),&ConversationRow{account_id:account.clone(),chat_id:"chat".into(),kind:"group".into(),..Default::default()})?;
         ch_db::insert_conversation(db.conn(),&ConversationRow{account_id:account,chat_id:"other".into(),kind:"group".into(),..Default::default()})?;
         ch_db::insert_topic(db.conn(),&TopicRow{conversation_id:c,topic_id:"topic".into(),title:"Topic".into(),..Default::default()})?;
@@ -51,6 +55,363 @@ async fn wait_rpc(app:&App) {tokio::time::timeout(Duration::from_secs(5),async{w
 async fn release(app:&App,thread:&Thread) {let _:Value=app.core.host().call("media_fixture","messages.fetch_recent",
     &json!({"account_id":thread.account_id,"chat_id":"fixture-release","limit":1})).await.unwrap();}
 async fn cancel(app:&App,thread:&Thread,key:&str)->Value {let j=job(app,thread,key).await;call(app,"cancelMediaJob",json!({"thread":thread,"sessionId":app.media.session,"jobId":j["id"]})).await}
+
+#[cfg(target_os = "linux")]
+async fn media_event(app: &App, thread: &Thread, plugin: &str, name: &str, payload: Value) {
+    app.core.host().call_raw(plugin, "messages.fetch_recent",
+        json!({"account_id":thread.account_id,"chat_id":"fixture-event","limit":1,
+            "event":name,"payload":payload}), None).await.unwrap();
+}
+
+#[cfg(target_os = "linux")]
+fn media_message(id: &str, chat_id: &str, media: Value) -> Value {
+    json!({"id":id,"chat_id":chat_id,"direction":"in","sent_at":"2026-01-01T00:00:00.000Z","media":media})
+}
+
+#[cfg(target_os = "linux")]
+async fn automatic_rules(app: &App) {
+    let view = call(app, "getAppPreferences", json!({})).await;
+    let mut preferences = view["value"]["preferences"].clone();
+    preferences["autoDownload"] = json!({
+        "privateChats":{"photos":1,"videos":0,"files":0,"audio":0},
+        "groups":{"photos":0,"videos":0,"files":1,"audio":0},
+        "channels":{"photos":0,"videos":0,"files":0,"audio":0}
+    });
+    let reply = call(app, "saveAppPreferences",
+        json!({"expectedRevision":view["value"]["revision"],"preferences":preferences})).await;
+    assert_eq!(reply["ok"], true, "{reply}");
+}
+
+#[cfg(target_os = "linux")]
+async fn auto_cached(app: &App, thread: &Thread, chat: &str, id: &str) -> bool {
+    let (account, chat, id) = (thread.account_id.clone(), chat.to_owned(), id.to_owned());
+    app.read(move |db| {
+        let chat = ch_db::conversation_rowid(db.conn(), &account, &chat)?.unwrap();
+        Ok(ch_db::get_message(db.conn(), chat, &id)?.and_then(|row| row.media)
+            .and_then(|media| media.path).is_some())
+    }).await.unwrap()
+}
+
+#[cfg(target_os = "linux")]
+fn auto_requests(app: &App) -> Vec<String> {
+    trace(app).into_iter().filter(|entry| entry["method"] == "media.download")
+        .map(|entry| entry["params"]["message_id"].as_str().unwrap().to_owned()).collect()
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_download_uses_live_cached_chat_kind_and_no_receipt_slots() {
+    for (plugin, private) in [("telegram", "17"), ("max", "0")] {
+        let (app, thread) = fixture_for("automatic", plugin).await;
+        media_event(&app, &thread, plugin, "conversations.upsert",
+            json!({"conversations":[{"id":private,"kind":"dm"},{"id":"-20","kind":"group"},{"id":"-30","kind":"channel"}]})).await;
+        let blocked = media_message("99", "-20", json!({"kind":"document","bytes":19}));
+        media_event(&app, &thread, plugin, "messages.upsert", json!({"live":true,"messages":[blocked]})).await;
+        automatic_rules(&app).await;
+        app.core.host().set_ghost_mode(true).await;
+        media_event(&app, &thread, plugin, "messages.upsert", json!({"live":true,"messages":[
+            media_message("98", "-20", json!({"kind":"document","bytes":19})),
+        ]})).await;
+        app.core.host().set_ghost_mode(false).await;
+        media_event(&app, &thread, plugin, "messages.upsert", json!({"live":false,"messages":[
+            media_message("100", "-20", json!({"kind":"document","bytes":19})),
+        ]})).await;
+        let mut allowed = media_message("108", "-20", json!({"kind":"document","bytes":19}));
+        allowed["direction"] = json!("out");
+        let source = if plugin == "telegram" {
+            media_message("107", private, json!({"kind":"photo","bytes":19}))
+        } else {
+            media_message("107", private, json!({"kind":"photo"}))
+        };
+        media_event(&app, &thread, plugin, "messages.upsert", json!({"live":true,"messages":[
+            media_message("100", "-20", json!({"kind":"document","bytes":19})),
+            media_message("101", "-20", json!({"kind":"document"})),
+            media_message("102", "-20", json!({"kind":"document","bytes":0})),
+            media_message("103", "-20", json!({"kind":"document","bytes":1048577})),
+            media_message("104", "-30", json!({"kind":"document","bytes":19})),
+            media_message("105", "-20", json!({"kind":"photo","bytes":19})),
+            media_message("local:106", "-20", json!({"kind":"document","bytes":19})),
+            media_message("109", "-20", json!({"kind":"document","bytes":19,
+                "path":app.core.host().config().cache_dir(&thread.account_id).join("cached.bin")})),
+            source, allowed.clone(),
+        ]})).await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !auto_cached(&app, &thread, "-20", "108").await
+                || plugin == "telegram" && !auto_cached(&app, &thread, private, "107").await {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        media_event(&app, &thread, plugin, "messages.upsert", json!({"live":true,"messages":[allowed]})).await;
+        let mut requests = auto_requests(&app);
+        requests.sort();
+        assert_eq!(requests, if plugin == "telegram" { vec!["107", "108"] } else { vec!["108"] });
+        let page = page(&app, &Thread { chat_id: "-20".into(), ..thread.clone() }).await;
+        assert_eq!(page["remainingRequestKeys"], MAX_KEYS);
+        assert_eq!(page["jobs"], json!([]));
+        app.shutdown().await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_download_vetoes_old_media_and_queued_work_across_account_replacement() {
+    let plugin = "telegram";
+    let (app, thread) = fixture_for("automatic-held", plugin).await;
+    automatic_rules(&app).await;
+    media_event(&app, &thread, plugin, "conversations.upsert",
+        json!({"conversations":[{"id":"-20","kind":"group"}]})).await;
+    let first = media_message("110", "-20", json!({"kind":"document","bytes":19}));
+    media_event(&app, &thread, plugin, "messages.upsert", json!({"live":true,"messages":[first]})).await;
+    wait_rpc(&app).await;
+    media_event(&app, &thread, plugin, "message.edited", json!({"message":
+        media_message("110", "-20", json!({"kind":"document","bytes":20,"filename":"replacement.bin"})),
+    })).await;
+    let release = json!({"account_id":thread.account_id,"chat_id":"fixture-release","limit":1});
+    app.core.host().call_raw(plugin, "messages.fetch_recent", release.clone(), None).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !lock(&app.media.ledger).automatic.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }).await.unwrap();
+    assert!(!auto_cached(&app, &thread, "-20", "110").await);
+
+    let running = media_message("111", "-20", json!({"kind":"document","bytes":19}));
+    let queued = media_message("112", "-20", json!({"kind":"document","bytes":19}));
+    media_event(&app, &thread, plugin, "messages.upsert",
+        json!({"live":true,"messages":[running,queued]})).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while auto_requests(&app).len() != 2 || lock(&app.media.ledger).automatic.len() != 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }).await.unwrap();
+    app.core.accounts().set_enabled(&thread.account_id, false).await.unwrap();
+    app.core.accounts().set_enabled(&thread.account_id, true).await.unwrap();
+    app.core.host().call_raw(plugin, "messages.fetch_recent", release, None).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !lock(&app.media.ledger).automatic.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }).await.unwrap();
+    assert_eq!(auto_requests(&app).len(), 2);
+    assert!(!auto_cached(&app, &thread, "-20", "111").await);
+    assert!(!auto_cached(&app, &thread, "-20", "112").await);
+    app.shutdown().await;
+}
+
+#[cfg(target_os = "linux")]
+async fn auto_group(mode: &str) -> (App, Thread) {
+    let (app, mut thread) = fixture_for(mode, "telegram").await;
+    automatic_rules(&app).await;
+    thread.chat_id = "-20".into();
+    media_event(&app, &thread, "telegram", "conversations.upsert",
+        json!({"conversations":[{"id":thread.chat_id,"kind":"group"}]})).await;
+    (app, thread)
+}
+
+#[cfg(target_os = "linux")]
+async fn live_documents(app: &App, thread: &Thread, ids: &[&str]) {
+    let messages: Vec<_> = ids.iter().map(|id| {
+        media_message(id, &thread.chat_id, json!({"kind":"document","bytes":19}))
+    }).collect();
+    media_event(app, thread, "telegram", "messages.upsert",
+        json!({"live":true,"messages":messages})).await;
+}
+
+#[cfg(target_os = "linux")]
+async fn release_auto(app: &App, thread: &Thread) {
+    app.core.host().call_raw("telegram", "messages.fetch_recent",
+        json!({"account_id":thread.account_id,"chat_id":"fixture-release","limit":1}), None).await.unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_download_cannot_publish_while_a_rule_save_holds_the_database_writer() {
+    let (app, thread) = auto_group("automatic-held").await;
+    let app = Arc::new(app);
+    let transfers = app.media.downloads.clone().acquire_many_owned(2).await.unwrap();
+    live_documents(&app, &thread, &["120"]).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while lock(&app.media.ledger).automatic.is_empty() { tokio::time::sleep(Duration::from_millis(5)).await; }
+    }).await.unwrap();
+    let view = call(&app, "getAppPreferences", json!({})).await;
+    let mut preferences = view["value"]["preferences"].clone();
+    preferences["autoDownload"]["groups"]["files"] = json!(0);
+    let (entered, saving) = oneshot::channel();
+    let (commit, resume) = std::sync::mpsc::channel();
+    let enter = Mutex::new(Some((entered, resume)));
+    app.preferences.set_test_checkpoint(move |phase| {
+        if phase == "before_commit" && let Some((entered, resume)) = lock(&enter).take() {
+            let _ = entered.send(());
+            let _ = resume.recv();
+        }
+    });
+    let owner = app.clone();
+    let save = tokio::spawn(async move {
+        call(&owner, "saveAppPreferences", json!({
+            "expectedRevision":view["value"]["revision"],"preferences":preferences,
+        })).await
+    });
+    tokio::time::timeout(Duration::from_secs(3), saving).await.unwrap().unwrap();
+    drop(transfers);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !lock(&app.media.ledger).automatic.is_empty() { tokio::time::sleep(Duration::from_millis(5)).await; }
+    }).await.unwrap();
+    assert!(auto_requests(&app).is_empty());
+    commit.send(()).unwrap();
+    assert_eq!(save.await.unwrap()["ok"], true);
+    assert!(!auto_cached(&app, &thread, &thread.chat_id, "120").await);
+    app.shutdown().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_download_success_settles_the_waiting_explicit_receipt() {
+    let (app, thread) = auto_group("automatic-held").await;
+    live_documents(&app, &thread, &["121"]).await;
+    wait_rpc(&app).await;
+    let receipt = start(&app, &thread, "manual", Kind::Download, "121").await;
+    assert_eq!(receipt["value"]["state"], "queued", "{receipt}");
+    assert_eq!(auto_requests(&app), ["121"]);
+    release_auto(&app, &thread).await;
+    let completed = wait_state(&app, &thread, "manual", "succeeded").await;
+    assert_eq!(completed["doneBytes"], "19");
+    assert_eq!(auto_requests(&app), ["121"]);
+    assert_eq!(trace(&app)[0]["params"]["max_bytes"], 19);
+    app.shutdown().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_download_timeout_retains_original_transfer_while_other_admissions_expire() {
+    let (app, thread) = auto_group("automatic-timeout").await;
+    live_documents(&app, &thread, &["122"]).await;
+    wait_rpc(&app).await;
+    live_documents(&app, &thread, &["123"]).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while lock(&app.media.ledger).automatic.len() != 2 { tokio::time::sleep(Duration::from_millis(5)).await; }
+    }).await.unwrap();
+    let receipt = start(&app, &thread, "fallback", Kind::Download, "122").await;
+    assert_eq!(receipt["value"]["state"], "queued", "{receipt}");
+    tokio::time::timeout(Duration::from_secs(11), async {
+        while !trace(&app).iter().any(|entry| entry.get("cancel").is_some())
+            || lock(&app.media.ledger).automatic.len() != 1
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
+    assert_eq!(auto_requests(&app), ["122"]);
+    assert_eq!(job(&app, &thread, "fallback").await["state"], "queued");
+    release_auto(&app, &thread).await;
+    wait_state(&app, &thread, "fallback", "succeeded").await;
+    let requests: Vec<_> = trace(&app).into_iter().filter(|entry| entry["method"] == "media.download").collect();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1]["params"]["message_id"], "122");
+    assert!(requests[1]["params"].get("max_bytes").is_none());
+    assert!(!auto_cached(&app, &thread, &thread.chat_id, "123").await);
+    app.shutdown().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_download_quarantine_releases_manual_receipts_and_unrelated_work_before_native_drain() {
+    let (app, thread) = auto_group("automatic-timeout").await;
+    live_documents(&app, &thread, &["124"]).await;
+    wait_rpc(&app).await;
+    let receipt = start(&app, &thread, "stalled", Kind::Download, "124").await;
+    assert_eq!(receipt["value"]["state"], "queued", "{receipt}");
+    tokio::time::timeout(Duration::from_secs(16), async {
+        loop {
+            if job(&app, &thread, "stalled").await["state"] == "unknown"
+                && app.media.automatic.serial_available() { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
+    assert_eq!(app.media.downloads.available_permits(), 1);
+    assert_eq!(lock(&app.media.ledger).automatic.len(), 1);
+    assert_eq!(start(&app, &thread, "stalled", Kind::Download, "124").await["value"]["state"], "unknown");
+    let queued = start(&app, &thread, "still-owned", Kind::Download, "124").await;
+    assert_eq!(queued["ok"], true);
+    wait_state(&app, &thread, "still-owned", "unknown").await;
+    assert_eq!(auto_requests(&app), ["124"]);
+
+    media_event(&app, &thread, "telegram", "messages.upsert", json!({
+        "live":false,"messages":[media_message("125", &thread.chat_id, json!({"kind":"document","bytes":19}))]
+    })).await;
+    assert_eq!(start(&app, &thread, "unrelated", Kind::Download, "125").await["ok"], true);
+    wait_state(&app, &thread, "unrelated", "succeeded").await;
+    assert_eq!(auto_requests(&app), ["124", "125"]);
+    assert_eq!(app.media.downloads.available_permits(), 1);
+
+    release_auto(&app, &thread).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !lock(&app.media.ledger).automatic.is_empty() || app.media.downloads.available_permits() != 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }).await.unwrap();
+    assert_eq!(job(&app, &thread, "stalled").await["state"], "unknown");
+    assert!(!auto_cached(&app, &thread, &thread.chat_id, "124").await);
+    assert_eq!(auto_requests(&app), ["124", "125"]);
+    app.shutdown().await;
+}
+
+#[cfg(target_os = "linux")]
+fn pause_auto_adoption(app: &App, phase: &'static str) -> (oneshot::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    let (entered, reached) = oneshot::channel();
+    let (resume, wait) = std::sync::mpsc::channel();
+    let pause = Mutex::new(Some((entered, wait)));
+    app.media.automatic.set_adoption_checkpoint(Arc::new(move |current| {
+        if current == phase && let Some((entered, wait)) = lock(&pause).take() {
+            let _ = entered.send(());
+            let _ = wait.recv();
+        }
+    }));
+    (reached, resume)
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_download_final_cache_adoption_rechecks_after_validation_and_reserves_the_writer() {
+    for revocation in ["ghost", "rules", "account", "none"] {
+        let (app, thread) = auto_group("automatic-held").await;
+        let competing_writer = app.core.open_db().unwrap();
+        competing_writer.conn().busy_timeout(Duration::ZERO).unwrap();
+        let mut changes = app.core.subscribe();
+        let phase = if revocation == "none" { "before_index" } else { "validated" };
+        let (waiting, resume) = pause_auto_adoption(&app, phase);
+        live_documents(&app, &thread, &["126"]).await;
+        wait_rpc(&app).await;
+        release_auto(&app, &thread).await;
+        tokio::time::timeout(Duration::from_secs(3), waiting).await.unwrap().unwrap();
+        match revocation {
+            "ghost" => app.core.host().set_ghost_mode(true).await,
+            "rules" => {
+                let view = call(&app, "getAppPreferences", json!({})).await;
+                let mut preferences = view["value"]["preferences"].clone();
+                preferences["autoDownload"]["groups"]["files"] = json!(0);
+                assert_eq!(call(&app, "saveAppPreferences", json!({
+                    "expectedRevision":view["value"]["revision"],"preferences":preferences,
+                })).await["ok"], true);
+            }
+            "account" => app.core.accounts().set_enabled(&thread.account_id, false).await.unwrap(),
+            _ => {
+                let failure = competing_writer.transaction().unwrap_err();
+                assert!(matches!(failure, ch_db::Error::Sqlite(ch_db::rusqlite::Error::SqliteFailure(error, _))
+                    if error.code == ch_db::rusqlite::ErrorCode::DatabaseBusy));
+            }
+        }
+        resume.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !lock(&app.media.ledger).automatic.is_empty() { tokio::time::sleep(Duration::from_millis(5)).await; }
+        }).await.unwrap();
+        assert_eq!(auto_cached(&app, &thread, &thread.chat_id, "126").await, revocation == "none");
+        let mut published = false;
+        while let Ok(change) = changes.try_recv() {
+            published |= matches!(change, ch_core::runtime::CoreChange::Local {service:"media-jobs", ..});
+        }
+        assert_eq!(published, revocation == "none");
+        app.shutdown().await;
+    }
+}
 
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn download_receipt_is_recoverable_idempotent_and_scoped() {

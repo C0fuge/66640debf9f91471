@@ -2989,6 +2989,7 @@ class MediaDownloadParams:
     attachment_id: str | None = None
     what: MediaWhat | str
     priority: int | None = None
+    max_bytes: int | None = None
 
 
 @dataclass(kw_only=True, slots=True)

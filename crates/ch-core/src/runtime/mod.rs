@@ -29,6 +29,10 @@ pub(crate) use accounts::{LogicalOwnerObservation, LogicalOwners};
 #[cfg(target_os = "linux")]
 pub(crate) use accounts::HostStorageView;
 mod bus;
+#[cfg(target_os = "linux")]
+pub(crate) mod auto_download;
+#[cfg(target_os = "linux")]
+pub use auto_download::{AutoDownloadDispatch, AutoDownloadTarget};
 mod error;
 mod directory_lock;
 #[cfg(target_os = "linux")]

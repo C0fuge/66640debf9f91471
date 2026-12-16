@@ -13,6 +13,10 @@ from .mapping import identifier, resolve_chat
 from .media_info import media_info, photo_size
 
 
+BOUNDED_CAPABILITY = "media.download_bounded"
+BOUNDED_API = (1, 19, 0)
+
+
 class DownloadQueue:
     """One active transfer per account; larger priorities lead queued transfers."""
     def __init__(self):
@@ -61,6 +65,14 @@ def attachment(raw, what):
 async def download(account, client, p):
     if p.what not in ("full", "thumb"):
         raise rpc.InvalidParams(field="what")
+    maximum = p.max_bytes
+    if maximum is not None:
+        if type(maximum) is not int or not 1 <= maximum <= MAX_BYTES:
+            raise rpc.InvalidParams(field="max_bytes")
+        if p.what != "full":
+            raise rpc.InvalidParams("A download size limit requires the full attachment.", field="what")
+        if p.attachment_id is not None:
+            raise rpc.NotSupported(capability=BOUNDED_CAPABILITY)
     queue = account.data.setdefault("download_queue", DownloadQueue())
     async with queue.slot(p.priority or 0):
         peer = await resolve_chat(client, p.chat_id)
@@ -76,6 +88,9 @@ async def download(account, client, p):
             expected = max(selected.sizes, default=0)
         elif isinstance(selected, tl.PhotoCachedSize):
             expected = len(selected.bytes)
+        if maximum is not None and (type(expected) is not int or not 1 <= expected <= maximum):
+            raise rpc.NotSupported("Telegram could not confirm a full attachment within the download limit.",
+                                   capability=BOUNDED_CAPABILITY)
         if expected is not None and expected > MAX_BYTES:
             raise rpc.NotSupported("This attachment exceeds the download size limit.", capability="media.download")
         mime = "image/jpeg" if p.what == "thumb" else info.mime
@@ -83,7 +98,8 @@ async def download(account, client, p):
         async def progress(done, total):
             await account.progress(int(done), int(total) if total is not None else None, direction="download")
 
-        with atomic_file(account.cache_dir, ".jpg" if mime == "image/jpeg" else ".bin") as (stream, publish):
+        with atomic_file(account.cache_dir, ".jpg" if mime == "image/jpeg" else ".bin",
+                         limit=expected if maximum is not None else MAX_BYTES) as (stream, publish):
             await account.progress(0, None, direction="download", force=True)
             # An explicit static photo size avoids accidentally downloading a
             # Photo.video_sizes entry as the requested thumbnail/full image.
@@ -95,7 +111,8 @@ async def download(account, client, p):
             path = publish()
             size = stream.size
         await account.progress(size, size, direction="download", force=True)
-        await account.media_ready(p.chat_id, p.message_id, **{"path" if p.what == "full" else "thumb_path": path})
+        if maximum is None:
+            await account.media_ready(p.chat_id, p.message_id, **{"path" if p.what == "full" else "thumb_path": path})
         return dto.MediaDownloadResult(path=path, mime=mime, bytes=size)
 
 

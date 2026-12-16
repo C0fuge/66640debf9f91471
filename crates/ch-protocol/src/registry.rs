@@ -376,7 +376,10 @@ pub const METHODS: &[MethodInfo] = &[
         capability: Some("media.download"),
         timeout_seconds: 600,
         progress: true,
-        gated_params: &[GatedParam { param: "attachment_id", capability: "media.attachments", equals: None }],
+        gated_params: &[
+            GatedParam { param: "attachment_id", capability: "media.attachments", equals: None },
+            GatedParam { param: "max_bytes", capability: "media.download_bounded", equals: None },
+        ],
     },
     MethodInfo {
         name: "media.search",

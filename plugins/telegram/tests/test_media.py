@@ -133,6 +133,57 @@ def test_download_rejects_external_media_and_uses_static_thumbnails(tmp_path):
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("kind,size,maximum,what", [
+    ("document", 7, 6, "full"), ("document", 0, 7, "full"),
+    ("photo", 7, 6, "full"), ("document", 7, 7, "thumb"),
+    ("document", 7, 0, "full"), ("document", 7, True, "full"),
+    ("document", 7, 2**31 + 1, "full"),
+])
+def test_bounded_download_refuses_before_progress_or_cache(tmp_path, kind, size, maximum, what):
+    async def exercise():
+        media = tl.MessageMediaPhoto(photo=photo()) if kind == "photo" else tl.MessageMediaDocument(document=document(size=size))
+        value, owner = client(row(100, media=media)), account(tmp_path)
+        p = dto.MediaDownloadParams(account_id="a", chat_id="17", message_id="100", what=what, max_bytes=maximum)
+        with pytest.raises((rpc.NotSupported, rpc.InvalidParams)):
+            await downloads.download(owner, value, p)
+        value.download_media.assert_not_awaited()
+        owner.progress.assert_not_awaited()
+        owner.media_ready.assert_not_awaited()
+        assert not owner.cache_dir.exists()
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("transfer", ["bounded", "overrun", "manual"])
+def test_bounded_download_writes_only_exact_photo_variant(tmp_path, transfer):
+    async def exercise():
+        stored = photo()
+        full = stored.sizes[-1]
+        value, owner = client(row(100, media=tl.MessageMediaPhoto(photo=stored))), account(tmp_path)
+        p = dto.MediaDownloadParams(account_id="a", chat_id="17", message_id="100", what="full",
+                                    max_bytes=None if transfer == "manual" else 7)
+
+        async def chunks(raw, *, file, thumb, progress_callback):
+            assert thumb is full
+            file.write(b"fix")
+            file.write(b"ture!" if transfer == "overrun" else b"ture")
+            await progress_callback(7, 7)
+            return file
+
+        value.download_media.side_effect = chunks
+        if transfer == "overrun":
+            with pytest.raises(rpc.NotSupported):
+                await downloads.download(owner, value, p)
+            assert not list((owner.cache_dir / "telegram-media").iterdir())
+        else:
+            result = await downloads.download(owner, value, p)
+            assert result.bytes == 7 and Path(result.path).read_bytes() == b"fixture"
+            if transfer == "manual":
+                owner.media_ready.assert_awaited_once_with("17", "100", path=result.path)
+                return
+        owner.media_ready.assert_not_awaited()
+    asyncio.run(exercise())
+
+
 def test_download_queue_priority_and_cancelled_waiter():
     async def exercise():
         queue, order = downloads.DownloadQueue(), []

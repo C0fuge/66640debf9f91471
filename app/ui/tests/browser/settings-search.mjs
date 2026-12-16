@@ -99,6 +99,16 @@ try {
   await input.fill("font");
   await input.press("Enter");
   await focused(dialog.getByRole("slider", { name: "Message text size", exact: true }));
+  await input.fill("data and storage");
+  await input.press("Enter");
+  const downloads = dialog.getByRole("table", { name: "Automatic media download", exact: true });
+  const privatePhotos = downloads.getByRole("spinbutton", { name: "Private chats Photos", exact: true });
+  await focused(privatePhotos);
+  await dialog.getByText(/2048 MiB per file/).waitFor();
+  assert.deepEqual(await downloads.getByRole("spinbutton").evaluateAll(inputs => inputs.map(input => input.value)), Array(12).fill("0"));
+  await privatePhotos.fill("20");
+  await privatePhotos.fill("4001");
+  assert.equal(await privatePhotos.inputValue(), "20");
   await input.fill("ghost mode");
   await input.press("Enter");
   await focused(check("Ghost mode"));
@@ -127,6 +137,24 @@ try {
   await results().getByRole("button", { name: "Перейти к настройке «Тихие часы»", exact: true }).click();
   await focused(check("Тихие часы"));
   assert.equal(await dialog.getByLabel("Начало тихих часов", { exact: true }).inputValue(), "23:45");
+  await input.fill("автозагрузка медиа");
+  await input.press("Enter");
+  const russianDownloads = dialog.getByRole("table", { name: "Автозагрузка медиа", exact: true });
+  const russianPhotos = russianDownloads.getByRole("spinbutton", { name: "Личные чаты Фото", exact: true });
+  await focused(russianPhotos);
+  await dialog.getByText(/2048 МиБ/).waitFor();
+  assert.equal(await russianPhotos.inputValue(), "20");
+  assert.equal(await russianDownloads.evaluate(element => {
+    const table = element.getBoundingClientRect();
+    const dialog = element.closest("dialog");
+    const bounds = dialog.getBoundingClientRect();
+    return table.left >= bounds.left && table.right <= bounds.right && dialog.scrollWidth <= dialog.clientWidth + 1
+      && Array.from(element.querySelectorAll("input")).every(input => {
+        const { width, height } = input.getBoundingClientRect();
+        return width >= 36 && height >= 36;
+      });
+  }), true);
+  if (process.env.CH_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.CH_SCREENSHOT_DIR, "settings-auto-download-ru-375.png") });
   await page.evaluate(() => window.settingsSearchFixture.externalPreferences({ accent: "#112233" }));
   await page.waitForFunction(() => Array.from(document.querySelectorAll(".preferences-actions button")).at(-1).disabled);
   assert.equal((await calls()).filter(call => call.method === "saveAppPreferences").length, 0);
@@ -136,15 +164,29 @@ try {
   assert.equal((await preferences()).preferences.accent, "#112233");
   await open("App settings");
   assert.equal(await input.inputValue(), "");
+  assert.equal(await privatePhotos.inputValue(), "0");
   assert.equal(await check("Quiet hours").isChecked(), false);
   assert.equal(await check("Send messages with Ctrl+Enter").isChecked(), false);
   await input.fill("keyboard shortcut");
   await input.press("Enter");
   await focused(check("Send messages with Ctrl+Enter"));
   await page.keyboard.press("Space");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await input.fill("auto-download");
+  await input.press("Enter");
+  await focused(privatePhotos);
+  await privatePhotos.fill("50");
+  const channelAudio = downloads.getByRole("spinbutton", { name: "Channels Voice messages and music", exact: true });
+  await channelAudio.fill("4000");
+  if (process.env.CH_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.CH_SCREENSHOT_DIR, "settings-auto-download-en-1280.png") });
   await button("Save preferences").click();
   await dialog.getByText("Preferences saved.", { exact: true }).waitFor();
   assert.equal((await preferences()).preferences.sendWithCtrlEnter, true);
+  assert.deepEqual((await preferences()).preferences.autoDownload, {
+    privateChats: { photos: 50, videos: 0, files: 0, audio: 0 },
+    groups: { photos: 0, videos: 0, files: 0, audio: 0 },
+    channels: { photos: 0, videos: 0, files: 0, audio: 4000 },
+  });
 
   await page.goto(new URL("?withoutExtras", base).href);
   await open("App settings");

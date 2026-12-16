@@ -47,13 +47,14 @@ pub struct DesktopIncoming {
     applied: Arc<Applied>,
     observed_at: std::time::Instant,
     read_targets: Arc<[super::IncomingReadTarget]>,
+    media_targets: Arc<[super::AutoDownloadTarget]>,
 }
 
 #[cfg(target_os = "linux")]
 impl DesktopIncoming {
     pub(super) fn new(owner: super::LogicalOwnerObservation, applied: Arc<Applied>, observed_at: std::time::Instant,
-        read_targets: Vec<super::IncomingReadTarget>) -> Self {
-        Self { owner, applied, observed_at, read_targets: read_targets.into() }
+        read_targets: Vec<super::IncomingReadTarget>, media_targets: Vec<super::AutoDownloadTarget>) -> Self {
+        Self { owner, applied, observed_at, read_targets: read_targets.into(), media_targets: media_targets.into() }
     }
 
     /// The persisted change that prompted notification consideration.
@@ -66,6 +67,8 @@ impl DesktopIncoming {
     pub fn is_current(&self) -> bool { !self.owner.is_revoked() }
     /// The bounded exact live inbound refresh hints from this same commit.
     pub fn read_targets(&self) -> &[super::IncomingReadTarget] { &self.read_targets }
+    /// The bounded original media sources from this same commit.
+    pub fn media_targets(&self) -> &[super::AutoDownloadTarget] { &self.media_targets }
 }
 
 /// Something changed in the core. Published after the change is persisted, so a subscriber
@@ -76,7 +79,7 @@ impl DesktopIncoming {
 // Same trade-off as `StateChange` itself: matching on the variant beats boxing it.
 #[allow(clippy::large_enum_variant)]
 pub enum CoreChange {
-    /// A live change from an original owner, for desktop notification consideration.
+    /// A live change from its original owner for desktop features.
     #[cfg(target_os = "linux")]
     DesktopIncoming(DesktopIncoming),
     /// A possibly pending durable file window could not be safely persisted.

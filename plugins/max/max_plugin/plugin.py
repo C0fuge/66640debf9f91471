@@ -24,6 +24,19 @@ from .settings import Settings
 from .state import PrivateState
 
 
+_STABLE_API = re.compile(r"1\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
+
+
+def stable_api(value):
+    match = _STABLE_API.fullmatch(value) if type(value) is str else None
+    if match is None:
+        return None
+    try:
+        return 1, int(match[1]), int(match[2])
+    except ValueError:
+        return None
+
+
 def numeric_id(value: str, field: str) -> int:
     if not re.fullmatch(r"-?(0|[1-9][0-9]{0,19})", value):
         raise InvalidParams("MAX identifiers must be canonical integers", field=field)
@@ -176,7 +189,7 @@ class Runtime:
 
 class MaxPlugin(Plugin):
     version = "0.1.0"
-    api_version = "1.18.0"
+    api_version = "1.19.0"
     # Required send/recent/auth have handlers. Full chat/history reconciliation
     # cannot be promised from timestamp-only library pages; those caps stay absent.
     capabilities: dict[str, Any] = {"auth.interactive": True, "delete": True, "delete.for_me": True,
@@ -214,6 +227,8 @@ class MaxPlugin(Plugin):
 
     def get_capabilities(self) -> dict[str, Any]:
         capabilities = super().get_capabilities()
+        if self._bounded_media_enabled():
+            capabilities[media.BOUNDED_CAPABILITY] = True
         if self._scheduled_text_enabled():
             capabilities["send.schedule"] = True
         if self._voice_enabled():
@@ -247,6 +262,14 @@ class MaxPlugin(Plugin):
         return (self.core_api_version is not None and self.core_api_version[0] == 1
                 and self.manifest is not None and self.manifest.id == "max"
                 and self.manifest.api_version == self.api_version and self.adapter_factory is PyMaxAdapter)
+
+    def _bounded_media_enabled(self) -> bool:
+        if not self._native_adapter_enabled() or self.init_params is None:
+            return False
+        core = stable_api(self.init_params.api_version)
+        own = stable_api(self.api_version)
+        return (core is not None and own is not None and core == self.core_api_version
+                and core >= (1, 19, 0) and own >= (1, 19, 0))
 
     def _scheduled_text_enabled(self) -> bool:
         return self._native_adapter_enabled() and scheduled_text.supported()
@@ -678,8 +701,18 @@ class MaxPlugin(Plugin):
         mid = numeric_id(params.message_id, "message_id")
         if params.what not in {"full", "thumb"}:
             raise InvalidParams(field="what")
+        maximum = params.max_bytes
+        if maximum is not None:
+            if not self._bounded_media_enabled():
+                raise NotSupported(capability=media.BOUNDED_CAPABILITY)
+            if type(maximum) is not int or not 1 <= maximum <= media.MAX_DOWNLOAD_BYTES:
+                raise InvalidParams(field="max_bytes")
+            if params.what != "full":
+                raise InvalidParams("A download size limit requires the full attachment", field="what")
         attachment = params.attachment_id
         if attachment is not None:
+            if maximum is not None:
+                raise NotSupported(capability=media.BOUNDED_CAPABILITY)
             kind, separator, ident = attachment.partition(":")
             if not separator or kind not in {"photo", "video"}:
                 raise InvalidParams("Select an original MAX album item", field="attachment_id")
@@ -690,7 +723,9 @@ class MaxPlugin(Plugin):
 
         async def transfer(adapter, current):
             current()
-            if attachment is None:
+            if maximum is not None:
+                source = await adapter.media_source(chat, mid, params.what, max_bytes=maximum)
+            elif attachment is None:
                 source = await adapter.media_source(chat, mid, params.what)
             else:
                 source = await adapter.media_source(chat, mid, params.what, attachment_id=attachment)
@@ -699,7 +734,7 @@ class MaxPlugin(Plugin):
             async def progress(done, total):
                 await account.progress(done, total, direction="download")
 
-            result = await media.download(account.cache_dir, source, current, progress)
+            result = await media.download(account.cache_dir, source, current, progress, max_bytes=maximum)
             current()
             # The App attaches a full download to its original target after
             # verifying the held cache file and message revision itself.

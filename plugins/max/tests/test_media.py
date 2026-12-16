@@ -3,6 +3,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from contact_hub_sdk import PluginError
@@ -309,6 +310,115 @@ def test_download_publishes_only_complete_files(tmp_path, monkeypatch, bytes_ret
             assert list((tmp_path / "max-media").iterdir()) == []
 
     asyncio.run(run())
+
+
+def bounded_plugin(core_version="1.19.0"):
+    plugin = MaxPlugin()
+    root = Path(__file__).resolve().parents[1]
+    plugin._load_manifest(root)
+    plugin.init_params = T.InitializeParams(api_version=core_version, core_version="fixture",
+                                           plugin_dir=str(root), locale="en-US", log_level="debug")
+    plugin.core_api_version = tuple(map(int, core_version.split("+")[0].split("-")[0].split(".")))
+    return plugin
+
+
+@pytest.mark.parametrize("version,enabled", [
+    ("1.18.0", False), ("1.19.0-rc.1", False), ("1.20.0-alpha", False), ("1.19.0+build", True),
+])
+def test_bounded_media_requires_stable_core_and_own_manifest(version, enabled):
+    plugin = bounded_plugin(version)
+    assert (plugin.get_capabilities().get(media.BOUNDED_CAPABILITY) is True) == enabled
+    plugin.api_version = plugin.manifest.api_version = "1.18.0"
+    assert media.BOUNDED_CAPABILITY not in plugin.get_capabilities()
+
+
+@pytest.mark.parametrize("variant", ["oversize", "zero", "coerced", "unknown", "wrong-row", "album", "thumb"])
+def test_bounded_max_rejects_unverified_native_size_before_opening_http(tmp_path, monkeypatch, variant):
+    async def exercise():
+        calls = []
+        sizes = {"oversize": 4, "zero": 0, "coerced": "3"}
+        part = dict(FILE, size=sizes.get(variant, 3)) if variant != "unknown" else PHOTO
+        message = dict(ROW, attaches=[part], id=21 if variant == "wrong-row" else 20)
+
+        async def invoke(opcode, payload):
+            calls.append(opcode)
+            assert opcode == Opcode.MSG_GET
+            return SimpleNamespace(payload={"messages": [message]})
+
+        def unexpected_http():
+            pytest.fail("The bounded request opened HTTP without a known allowed size")
+
+        monkeypatch.setattr(media, "session", unexpected_http)
+        owner = adapter(invoke)
+        state = Runtime(owner.store, Settings(30, None), adapter=owner, ready=True)
+        account = SimpleNamespace(running=True, state="connected", data={"max": state}, cache_dir=tmp_path,
+                                  progress=AsyncMock(), media_ready=AsyncMock())
+        params = T.MediaDownloadParams(account_id="max", chat_id="10", message_id="20", max_bytes=3,
+                                      what="thumb" if variant == "thumb" else "full",
+                                      attachment_id="photo:44" if variant == "album" else None)
+        with pytest.raises(PluginError):
+            await bounded_plugin().download(account, params)
+        assert calls == ([] if variant in ("album", "thumb") else [Opcode.MSG_GET])
+        assert not list(tmp_path.iterdir())
+        account.progress.assert_not_awaited()
+        account.media_ready.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("variant", ["manual", "bounded", "header", "partial", "body"])
+def test_bounded_max_checks_headers_and_writes_only_the_exact_native_size(tmp_path, monkeypatch, variant):
+    async def exercise():
+        calls, reads = [], []
+
+        async def invoke(opcode, payload):
+            calls.append(opcode)
+            if opcode == Opcode.MSG_GET:
+                return SimpleNamespace(payload={"messages": [ROW]})
+            assert opcode == Opcode.FILE_DOWNLOAD
+            return SimpleNamespace(payload={"url": "https://cdn.example.invalid/file", "unsafe": False})
+
+        class Content:
+            async def iter_chunked(self, size):
+                reads.append(size)
+                yield b"abc"
+                if variant == "body":
+                    yield b"x"
+
+        @asynccontextmanager
+        async def get(url, allow_redirects):
+            assert not allow_redirects and url == "https://cdn.example.invalid/file"
+            headers = {"Content-Range": "bytes 0-2/9"} if variant == "partial" else {}
+            yield SimpleNamespace(status=200, headers=headers, content_type="application/octet-stream",
+                                  content_length=4 if variant == "header" else None, content=Content())
+
+        @asynccontextmanager
+        async def session():
+            yield SimpleNamespace(get=get)
+
+        monkeypatch.setattr(media, "session", session)
+        owner = adapter(invoke)
+        state = Runtime(owner.store, Settings(30, None), adapter=owner, ready=True)
+        account = SimpleNamespace(running=True, state="connected", data={"max": state}, cache_dir=tmp_path,
+                                  progress=AsyncMock(), media_ready=AsyncMock())
+        params = T.MediaDownloadParams(account_id="max", chat_id="10", message_id="20", what="full",
+                                      max_bytes=None if variant == "manual" else 3)
+        plugin = bounded_plugin()
+        if variant in ("manual", "bounded"):
+            result = await plugin.download(account, params)
+            assert result.bytes == 3 and Path(result.path).read_bytes() == b"abc"
+            account.progress.assert_awaited_once_with(3, 3, direction="download")
+        else:
+            with pytest.raises(PluginError):
+                await plugin.download(account, params)
+            assert not list(tmp_path.glob("max-media/*"))
+            if variant != "body":
+                account.progress.assert_not_awaited()
+        assert reads == ([] if variant in ("header", "partial") else [media.CHUNK_BYTES])
+        assert calls == [Opcode.MSG_GET, Opcode.FILE_DOWNLOAD]
+        account.media_ready.assert_not_awaited()
+
+    asyncio.run(exercise())
 
 
 def test_media_targets_disallow_ambient_or_private_destinations():

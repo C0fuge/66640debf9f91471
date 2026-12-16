@@ -142,6 +142,53 @@ impl Default for TrayPreferences {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AutoDownload {
+    private_chats: MediaLimits,
+    groups: MediaLimits,
+    channels: MediaLimits,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MediaLimits {
+    photos: u16,
+    videos: u16,
+    files: u16,
+    audio: u16,
+}
+
+impl AutoDownload {
+    fn validate(self) -> Result<()> {
+        for limits in [self.private_chats, self.groups, self.channels] {
+            if [limits.photos, limits.videos, limits.files, limits.audio].into_iter().any(|limit| limit > 4000) {
+                return Err(Failure::Invalid);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn limit_bytes(self, chat: &str, media: &ch_protocol::dto::MediaKind) -> u64 {
+        use ch_protocol::dto::MediaKind::*;
+        let limits = match chat {
+            "dm" => self.private_chats,
+            "group" => self.groups,
+            "channel" => self.channels,
+            _ => return 0,
+        };
+        let limit = match media {
+            Photo => limits.photos,
+            Video | Gif | VideoNote => limits.videos,
+            Document => limits.files,
+            Voice | Music => limits.audio,
+            _ => 0,
+        };
+        (u64::from(limit) * 1024 * 1024).min(crate::cache_file::MAX_CACHE_FILE_BYTES)
+    }
+}
+
 #[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub(crate) struct Preferences {
@@ -162,9 +209,11 @@ pub(crate) struct Preferences {
     mark_read_on_open:Option<bool>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     tray: Option<TrayPreferences>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    auto_download: Option<AutoDownload>,
 }
 impl Default for Preferences {
-    fn default()->Self {Self {theme:Theme::Dark,accent:"#9dd6c4".into(),incoming_bubble:None,outgoing_bubble:None,locale:Locale::En,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None,mark_read_on_open:None,tray:None}}
+    fn default()->Self {Self {theme:Theme::Dark,accent:"#9dd6c4".into(),incoming_bubble:None,outgoing_bubble:None,locale:Locale::En,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None,mark_read_on_open:None,tray:None,auto_download:None}}
 }
 impl Preferences {
     fn validate(&mut self)->Result<()> {
@@ -175,6 +224,7 @@ impl Preferences {
         color(&mut self.accent)?;
         for value in [&mut self.incoming_bubble,&mut self.outgoing_bubble].into_iter().flatten() {color(value)?;}
         if let Some(appearance) = self.appearance { appearance.validate()?; }
+        if let Some(auto_download) = self.auto_download { auto_download.validate()?; }
         self.notifications.validate()
     }
 }
@@ -198,12 +248,14 @@ struct Stored {
     mark_read_on_open:Option<bool>,
     #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     tray: Option<TrayPreferences>,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    auto_download: Option<AutoDownload>,
 }
 impl Stored {
     fn from_parts(revision:u64,p:Preferences)->Self {Self {version:2,revision,theme:p.theme,accent:p.accent,
-        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:p.notifications,appearance:p.appearance,streamer_mode:p.streamer_mode,send_with_ctrl_enter:p.send_with_ctrl_enter,mark_read_on_open:p.mark_read_on_open,tray:p.tray}}
+        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:p.notifications,appearance:p.appearance,streamer_mode:p.streamer_mode,send_with_ctrl_enter:p.send_with_ctrl_enter,mark_read_on_open:p.mark_read_on_open,tray:p.tray,auto_download:p.auto_download}}
     fn into_parts(self)->(u64,Preferences) {(self.revision,Preferences {theme:self.theme,accent:self.accent,
-        incoming_bubble:self.incoming_bubble,outgoing_bubble:self.outgoing_bubble,locale:self.locale,notifications:self.notifications,appearance:self.appearance,streamer_mode:self.streamer_mode,send_with_ctrl_enter:self.send_with_ctrl_enter,mark_read_on_open:self.mark_read_on_open,tray:self.tray})}
+        incoming_bubble:self.incoming_bubble,outgoing_bubble:self.outgoing_bubble,locale:self.locale,notifications:self.notifications,appearance:self.appearance,streamer_mode:self.streamer_mode,send_with_ctrl_enter:self.send_with_ctrl_enter,mark_read_on_open:self.mark_read_on_open,tray:self.tray,auto_download:self.auto_download})}
 }
 // Probe only the bounded discriminator, then deserialize the ORIGINAL JSON.
 // Both full structs reject duplicate/unknown fields and require nullable values.
@@ -221,7 +273,7 @@ struct StoredV1 {
 impl From<StoredV1> for Stored {
     fn from(p:StoredV1)->Self {Self {version:p.version,revision:p.revision,
         theme:match p.theme {LegacyTheme::Dark=>Theme::Dark,LegacyTheme::Light=>Theme::Light},accent:p.accent,
-        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None,mark_read_on_open:None,tray:None}}
+        incoming_bubble:p.incoming_bubble,outgoing_bubble:p.outgoing_bubble,locale:p.locale,notifications:NotificationPreferences::default(),appearance:None,streamer_mode:None,send_with_ctrl_enter:None,mark_read_on_open:None,tray:None,auto_download:None}}
 }
 fn revision(value:&str)->Result<u64> {
     if value.is_empty() || value.len()>20 || !value.bytes().all(|byte|byte.is_ascii_digit()) {return Err(Failure::Invalid);}
@@ -245,6 +297,10 @@ fn read(conn:&Connection)->Result<(u64,Preferences)> {
     Ok((revision,preferences))
 }
 pub(crate) fn notification_preferences(conn:&Connection)->Result<NotificationPreferences> {Ok(read(conn)?.1.notifications)}
+#[cfg(target_os = "linux")]
+pub(crate) fn auto_download(conn: &Connection) -> Result<AutoDownload> {
+    Ok(read(conn)?.1.auto_download.unwrap_or_default())
+}
 fn snapshot(revision:u64,preferences:&Preferences)->Value {json!({"revision":revision.to_string(),"preferences":preferences})}
 
 /// App-owned title locale, captured by a native dialog when it opens.
@@ -266,18 +322,28 @@ pub(crate) struct Service {
     locale:NativeDialogLocale,
     #[cfg(target_os = "linux")]
     native_tray: Mutex<TrayPreferences>,
+    #[cfg(target_os = "linux")]
+    automatic: Mutex<Option<(std::time::Instant, AutoDownload)>>,
     #[cfg(test)] checkpoint:Mutex<Option<Arc<Checkpoint>>>,
 }
-enum Operation {Read,Save(u64,Preferences)}
+enum Operation {Read,Save(u64,Box<Preferences>)}
 impl Service {
     pub(crate) fn new(core:Arc<Core>,db:Arc<Mutex<Db>>,directory:DirectoryLifetime,changes:broadcast::Sender<Invalidation>)->Arc<Self> {
         Arc::new(Self {core,db,directory,changes,state:Mutex::default(),reads:Arc::new(Semaphore::new(READS as usize)),
             save:Arc::new(Semaphore::new(1)),stop:CancellationToken::new(),locale:NativeDialogLocale::default(),
             #[cfg(target_os = "linux")]
             native_tray: Mutex::default(),
+            #[cfg(target_os = "linux")]
+            automatic: Mutex::default(),
             #[cfg(test)] checkpoint:Mutex::default()})
     }
     pub(crate) fn locale(&self)->NativeDialogLocale {self.locale.clone()}
+    #[cfg(target_os = "linux")]
+    pub(crate) fn automatic_rules(&self, accepted_at: std::time::Instant) -> Option<AutoDownload> {
+        self.automatic.lock().unwrap_or_else(|error| error.into_inner())
+            .filter(|(changed_at, rules)| *changed_at <= accepted_at && *rules != AutoDownload::default())
+            .map(|(_, rules)| rules)
+    }
     pub(crate) fn close(&self) {self.state.lock().unwrap_or_else(|e|e.into_inner()).closed=true;self.stop.cancel();}
     pub(crate) async fn drain(&self) {
         self.close();let jobs=std::mem::take(&mut self.state.lock().unwrap_or_else(|e|e.into_inner()).jobs);
@@ -287,7 +353,7 @@ impl Service {
     }
     pub(crate) async fn get(self:&Arc<Self>)->Result<Value> {self.admit(Operation::Read).await}
     pub(crate) async fn save(self:&Arc<Self>,expected:String,mut preferences:Preferences)->Result<Value> {
-        let expected=revision(&expected)?;preferences.validate()?;self.admit(Operation::Save(expected,preferences)).await
+        let expected=revision(&expected)?;preferences.validate()?;self.admit(Operation::Save(expected,Box::new(preferences))).await
     }
     async fn admit(self:&Arc<Self>,operation:Operation)->Result<Value> {
         let (send,receive)=oneshot::channel();
@@ -315,11 +381,15 @@ impl Service {
         self.check()?;
         #[cfg(test)] self.at("before_lock");
         let db=self.db.lock().unwrap_or_else(|e|e.into_inner());self.check()?;
-        let tx=db.conn().unchecked_transaction().map_err(ch_db::Error::from)?;
+        let tx = match &operation {
+            Operation::Read => db.conn().unchecked_transaction().map_err(ch_db::Error::from)?,
+            Operation::Save(..) => db.transaction()?,
+        };
         let (current,preferences)=read(&tx)?;
         let result=match operation {
             Operation::Read=>{self.check()?;tx.commit().map_err(ch_db::Error::from)?;self.apply_native(&preferences);snapshot(current,&preferences)}
-            Operation::Save(expected,mut next_preferences)=>{
+            Operation::Save(expected,next_preferences)=>{
+                let mut next_preferences = *next_preferences;
                 if current!=expected {return Err(Failure::Conflict);}
                 let next=current.checked_add(1).ok_or(Failure::Conflict)?;
                 next_preferences.appearance = next_preferences.appearance.or(preferences.appearance);
@@ -329,6 +399,7 @@ impl Service {
                 next_preferences.mark_read_on_open =
                     next_preferences.mark_read_on_open.or(preferences.mark_read_on_open);
                 next_preferences.tray = next_preferences.tray.or(preferences.tray);
+                next_preferences.auto_download = next_preferences.auto_download.or(preferences.auto_download);
                 next_preferences.notifications.quiet_hours = next_preferences.notifications.quiet_hours.or(preferences.notifications.quiet_hours);
                 next_preferences.notifications.mention_muted = next_preferences.notifications.mention_muted.or(preferences.notifications.mention_muted);
                 next_preferences.notifications.chat_kinds = next_preferences.notifications.chat_kinds.or(preferences.notifications.chat_kinds);
@@ -350,11 +421,20 @@ impl Service {
         {
             *self.native_tray.lock().unwrap_or_else(|error| error.into_inner()) =
                 preferences.tray.unwrap_or_default();
+            let rules = preferences.auto_download.unwrap_or_default();
+            let mut automatic = self.automatic.lock().unwrap_or_else(|error| error.into_inner());
+            if automatic.as_ref().is_none_or(|(_, current)| *current != rules) {
+                *automatic = Some((std::time::Instant::now(), rules));
+            }
         }
     }
 
     #[cfg(test)]
     fn at(&self,phase:&str) {let hook=self.checkpoint.lock().unwrap_or_else(|e|e.into_inner()).clone();if let Some(hook)=hook {hook(phase);}}
+    #[cfg(test)]
+    pub(crate) fn set_test_checkpoint(&self, checkpoint: impl Fn(&str) + Send + Sync + 'static) {
+        *self.checkpoint.lock().unwrap_or_else(|error| error.into_inner()) = Some(Arc::new(checkpoint));
+    }
 }
 impl crate::App {pub fn dialog_locale(&self)->NativeDialogLocale {self.preferences.locale()}}
 

@@ -30,6 +30,8 @@ enum OrdinaryPublication {
     Schedule(Arc<crate::outbox::ScheduledTextFrame>),
     #[cfg(target_os = "linux")]
     Attention(Arc<crate::runtime::unread_attention::AttentionFrame>),
+    #[cfg(target_os = "linux")]
+    AutoDownload(Arc<crate::runtime::auto_download::AutoDownloadFrame>),
     QueuedSilentText,
 }
 
@@ -486,11 +488,30 @@ impl HostHandle {
         self.0.ghost_delivery_incomplete.load(Ordering::Acquire)
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn with_auto_download_commit<T>(&self, commit: impl FnOnce() -> Option<T>) -> Option<T> {
+        // The metadata worker already owns the ingest connection. The writer
+        // takes these guards first, so never wait for them from this side.
+        let ghost = self.0.registry.ghost.try_lock().ok()?;
+        if *ghost == Some(true) { return None; }
+        let _accounts = self.0.registry.plugins.try_lock().ok()?;
+        commit()
+    }
+
     /// Set the host veto immediately and update every eligible original running
     /// account. Failures never remove the host-side suppression.
     pub async fn set_ghost_mode(&self, enabled: bool) {
         let _transition = self.0.ghost_transition.lock().await;
-        *self.0.registry.ghost.lock().unwrap_or_else(|e| e.into_inner()) = Some(enabled);
+        {
+            let mut ghost = self.0.registry.ghost.lock().unwrap_or_else(|e| e.into_inner());
+            *ghost = Some(enabled);
+            #[cfg(target_os = "linux")]
+            if enabled {
+                let mut epoch = self.0.registry.auto_download_epoch.lock().unwrap_or_else(|e| e.into_inner());
+                epoch.cancel();
+                *epoch = CancellationToken::new();
+            }
+        }
         let mut outcomes = tokio::task::JoinSet::new();
         for plugin in self.plugins() {
             if !plugin.state.capabilities().is_some_and(|caps| caps.has("ghost_mode")) {
@@ -832,6 +853,16 @@ impl HostHandle {
     }
 
     #[cfg(target_os = "linux")]
+    pub(crate) async fn call_auto_download(
+        &self, plugin: &str, params: ch_protocol::methods::MediaDownloadParams,
+        cancel: CancellationToken, request_id: Arc<OnceLock<i64>>,
+        frame: Arc<crate::runtime::auto_download::AutoDownloadFrame>,
+    ) -> Result<Value, HostError> {
+        self.call_raw_owned(plugin, "media.download", serde_json::to_value(params)?,
+            Some(cancel), Some(request_id), Some(OrdinaryPublication::AutoDownload(frame))).await
+    }
+
+    #[cfg(target_os = "linux")]
     pub(crate) async fn call_read_receipt(
         &self,
         receipt: Arc<crate::runtime::read_receipts::ReadFrame>,
@@ -974,12 +1005,13 @@ impl HostHandle {
         let _ = REQUIRED_METHODS; // documented in ch-protocol; every plugin has them
         let queued_silent_text = matches!(&publication, Some(OrdinaryPublication::QueuedSilentText));
         #[cfg(target_os = "linux")]
-        let (receipt, forward, scheduled, attention) = match publication {
-            Some(OrdinaryPublication::Read(receipt)) => (Some(receipt), None, None, None),
-            Some(OrdinaryPublication::Forward(forward)) => (None, Some(forward), None, None),
-            Some(OrdinaryPublication::Schedule(frame)) => (None, None, Some(frame), None),
-            Some(OrdinaryPublication::Attention(frame)) => (None, None, None, Some(frame)),
-            Some(OrdinaryPublication::QueuedSilentText) | None => (None, None, None, None),
+        let (receipt, forward, scheduled, attention, auto_download) = match publication {
+            Some(OrdinaryPublication::Read(receipt)) => (Some(receipt), None, None, None, None),
+            Some(OrdinaryPublication::Forward(forward)) => (None, Some(forward), None, None, None),
+            Some(OrdinaryPublication::Schedule(frame)) => (None, None, Some(frame), None, None),
+            Some(OrdinaryPublication::Attention(frame)) => (None, None, None, Some(frame), None),
+            Some(OrdinaryPublication::AutoDownload(frame)) => (None, None, None, None, Some(frame)),
+            Some(OrdinaryPublication::QueuedSilentText) | None => (None, None, None, None, None),
         };
         #[cfg(target_os="linux")]
         let ordinary = if receipt.is_some() || attention.is_some() || forward.as_ref().is_some_and(|frame| frame.requires_raw_reply()) {
@@ -1018,6 +1050,7 @@ impl HostHandle {
             #[cfg(target_os="linux")] forward,
             #[cfg(target_os="linux")] scheduled,
             #[cfg(target_os="linux")] attention,
+            #[cfg(target_os="linux")] auto_download,
             #[cfg(target_os = "linux")]
             input,
             method: method.to_owned(),
@@ -1050,6 +1083,7 @@ impl HostHandle {
             #[cfg(target_os="linux")] forward:None,
             #[cfg(target_os="linux")] scheduled:None,
             #[cfg(target_os="linux")] attention:None,
+            #[cfg(target_os="linux")] auto_download:None,
             #[cfg(target_os="linux")] input:None,
             request_id:None,method:"stickers.send".into(),params,cancel:Some(cancel),queued_silent_text:false,reply,
         }).await.map_err(|_|HostError::ShuttingDown)?;
@@ -1068,7 +1102,7 @@ impl HostHandle {
         let (reply, receive) = oneshot::channel();
         cmd.send(Command::Call {
             sign_out_work: Some(sign_out_work), ordinary: Some(send), album: Some(album),
-            receipt: None, forward: None, scheduled: None, attention: None, sticker: None, input: None, request_id: None, method: "messages.send_album".into(),
+            receipt: None, forward: None, scheduled: None, attention: None, auto_download: None, sticker: None, input: None, request_id: None, method: "messages.send_album".into(),
             params, cancel: None, queued_silent_text: false, reply,
         }).await.map_err(|_| HostError::ShuttingDown)?;
         receive.await.map_err(|_| HostError::ShuttingDown)?

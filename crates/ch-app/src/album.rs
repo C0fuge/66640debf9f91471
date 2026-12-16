@@ -78,16 +78,14 @@ fn cache_path(db: &Db, account: &str, row: i64, kind: &str) -> Result<Option<Str
     ).optional().map_err(ch_db::Error::from)?)
 }
 
-pub(crate) fn save_cache_index(db: &Db, file: &MediaFileRow) -> Result<()> {
-    let tx = db.transaction()?;
+pub(crate) fn save_cache_index(tx: &ch_db::Transaction<'_>, file: &MediaFileRow) -> Result<()> {
     let conflict: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM media_file WHERE path=?1
          AND (account_id IS NOT ?2 OR message_id IS NOT ?3 OR kind IS NOT ?4))",
         params![file.path, file.account_id, file.message_id, file.kind], |r| r.get(0),
     ).map_err(ch_db::Error::from)?;
     if conflict { return Err(Failure::Conflict); }
-    ch_db::upsert_media_file(&tx, file)?;
-    tx.commit().map_err(ch_db::Error::from)?;
+    ch_db::upsert_media_file(tx, file)?;
     Ok(())
 }
 

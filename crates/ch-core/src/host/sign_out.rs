@@ -1560,6 +1560,7 @@ pub(super) struct OrdinaryCall {
     id: i64,
     method: &'static str,
     _actual: Arc<super::super::sign_out_fence::Work>,
+    auto_download: Option<Arc<crate::runtime::auto_download::AutoDownloadFrame>>,
     published: AtomicBool,
     publication: Mutex<()>,
 }
@@ -1569,15 +1570,30 @@ impl OrdinaryCall {
         id: i64,
         method: &'static str,
         actual: Arc<super::super::sign_out_fence::Work>,
+        auto_download: Option<Arc<crate::runtime::auto_download::AutoDownloadFrame>>,
     ) -> Arc<Self> {
         Arc::new(Self {
             conn: Arc::downgrade(conn),
             id,
             method,
             _actual: actual,
+            auto_download,
             published: AtomicBool::new(false),
             publication: Mutex::new(()),
         })
+    }
+
+    pub(super) fn is_automatic(&self) -> bool {
+        self.auto_download.is_some()
+    }
+
+    pub(super) fn matches_media_ready(&self, event: &ch_protocol::events::MediaReadyEvent) -> bool {
+        self.auto_download.as_ref().is_some_and(|frame| frame.matches(event))
+    }
+
+    pub(super) fn was_published(&self) -> bool {
+        let _publication = self.publication.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.published.load(Ordering::Acquire)
     }
 }
 impl FramePublication for OrdinaryCall {
@@ -1588,6 +1604,9 @@ impl FramePublication for OrdinaryCall {
         let Some(conn) = self.conn.upgrade() else {
             return false;
         };
+        if self.is_automatic() && conn.registry.upgrade().is_none() {
+            return false;
+        }
         let valid = conn.pending().get(&self.id).is_some_and(|p| {
             p.method == self.method
                 && matches!(p.kind, PendingKind::Call)
@@ -1600,6 +1619,19 @@ impl FramePublication for OrdinaryCall {
     }
     fn published(&self) {
         self.published.store(true, Ordering::Release);
+    }
+
+    fn auto_download(&self) -> Option<(&crate::runtime::auto_download::AutoDownloadFrame, Arc<Registry>)> {
+        Some((self.auto_download.as_deref()?, self.conn.upgrade()?.registry.upgrade()?))
+    }
+
+    fn refuse_publication(&self) {
+        if let Some(conn) = self.conn.upgrade() {
+            conn.original_calls().remove(&self.id);
+            if let Some(pending) = conn.pending().remove(&self.id) {
+                let _ = pending.reply.send(Err(ErrorObject::new(ErrorCode::Cancelled, "media source changed")));
+            }
+        }
     }
 }
 /// Only an original strict terminal frame or actual process/task teardown

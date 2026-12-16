@@ -169,6 +169,10 @@ desktop uses this path only with actual Core and plugin API at least 1.19, the
 literal capability `true`, and the existing file and scheduling capabilities.
 The method registry and wire types remain unchanged.
 
+The optional `media.download_bounded` capability in 1.19 enables a particular
+transfer size limit on the existing `media.download` request. Ordinary
+requests omit the limit and retain their previous behavior.
+
 ## 1. Model and vocabulary
 
 - **Core / host**: the Contact Hub process. It spawns plugins, owns the database
@@ -1334,6 +1338,13 @@ echoes that selector in the result. Single-attachment calls omit the selector
 on both sides. The plugin uses `ext.max.attachment_count` when only the count
 of a multi-attachment message is supported.
 
+A positive `max_bytes` requires `media.download_bounded: true` and
+`what: "full"`. Values are at most 2,147,483,648 bytes. The plugin checks a
+known positive size for the selected attachment against the limit before
+starting its byte transfer, then enforces the limit throughout the transfer.
+A size refusal must leave no published cache file or ready event. An absent
+or null maximum retains the ordinary acquisition behavior.
+
 **`media.search`** (`media.search`) — params: `account_id`, `chat_id`, `topic_id?`,
 `kind: photo | video | music | voice | document | link | gif | round`, `query?:
 string`, `limit`, `cursor?`. result: `messages: [Message]`, `next_cursor?`.
@@ -2439,6 +2450,7 @@ conformance suite calls each one.
 | `history.sample_before` | `history.sample_before` | Bounded timestamp preview |
 | `history.fill_gap` | `history.fill_gap` | |
 | `media.download` | `media.download` | |
+| `media.download_bounded` | `max_bytes` on `media.download` | Boolean 1.19 capability for a verified native transfer limit. |
 | `media.search` | `media.search` | `{kinds: [photo, video, music, voice, document, link]}` |
 | `avatars` | `avatars.download` | |
 

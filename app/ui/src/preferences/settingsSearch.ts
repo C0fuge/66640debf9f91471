@@ -52,6 +52,9 @@ const settings = {
   "quiet-start": { label: "Quiet hours start", aliases: ["Quiet hours"] },
   "quiet-end": { label: "Quiet hours end", aliases: ["Quiet hours"] },
   "notify-accounts": { label: "Notify for accounts" },
+  "auto-download": { label: "Automatic media download", keywords: {
+    en: "auto download auto-download autodownload downloads limit size", ru: "автозагрузка загрузка скачивание хранение автоматически лимит размер",
+  }, aliases: ["Data and storage", "Private chats", "Groups", "Channels", "Photos", "Videos", "Files", "Voice messages and music"] },
   "mark-read-on-open": { label: "Mark chats read when opened", keywords: {
     en: "privacy automatic read receipts opening conversations unread", ru: "приватность автоматически при открытии чата уведомления о прочтении",
   } },

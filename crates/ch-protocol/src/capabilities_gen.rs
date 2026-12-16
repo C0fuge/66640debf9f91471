@@ -152,6 +152,7 @@ str_enum! {
         HistorySampleBefore = "history.sample_before",
         HistoryFillGap = "history.fill_gap",
         MediaDownload = "media.download",
+        MediaDownloadBounded = "media.download_bounded",
         MediaAttachments = "media.attachments",
         MediaSearch = "media.search",
         Avatars = "avatars",

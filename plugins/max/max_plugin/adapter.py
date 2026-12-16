@@ -678,7 +678,8 @@ class PyMaxAdapter:
             messages.append(mapping.message(raw, me, chat_id))
         return messages
 
-    async def _one_message(self, invoke, check, chat_id: int, message_id: int, *, album=False, view_service=False):
+    async def _one_message(self, invoke, check, chat_id: int, message_id: int, *, album=False, view_service=False,
+                           media_limit=None):
         from pymax.api.messages.payloads import GetMessagesPayload
         from pymax.api.response import require_payload_dict
         from pymax.protocol import Opcode
@@ -691,6 +692,13 @@ class PyMaxAdapter:
         raw = native_message(rows[0], chat_id, view_service=view_service)
         if raw.id != message_id:
             raise PluginError("MAX returned another message")
+        if media_limit is not None and raw.status != "REMOVED":
+            # The attachment model can coerce a bool or string into an integer.
+            # The scoped wire row must itself declare a positive integer size.
+            attachments = rows[0].get("attaches")
+            part = attachments[0] if type(attachments) is list and len(attachments) == 1 else None
+            expected = part.get("size") if type(part) is dict and part.get("_type") == "FILE" else None
+            media.require_bounded_size(expected, media_limit)
         if album and raw.status != "REMOVED":
             expected = media.raw_album_ids(rows[0].get("attaches"), response_id)
             if [key for key, _ in media.album_items(raw)] != expected:
@@ -711,14 +719,16 @@ class PyMaxAdapter:
                 check()
         return item
 
-    async def media_source(self, chat_id: int, message_id: int, what: str, *, attachment_id=None) -> media.Source:
+    async def media_source(self, chat_id: int, message_id: int, what: str, *, attachment_id=None,
+                           max_bytes=None) -> media.Source:
         from pymax.api.messages.payloads import GetFilePayload, GetVideoPayload
         from pymax.api.response import require_payload_dict
         from pymax.protocol import Opcode
         from urllib.parse import urlsplit, urlunsplit
 
         invoke, _, check = self._session()
-        raw = await self._one_message(invoke, check, chat_id, message_id, album=attachment_id is not None)
+        raw = await self._one_message(invoke, check, chat_id, message_id, album=attachment_id is not None,
+                                      media_limit=max_bytes)
         if raw is None:
             raise NotFound(kind="message")
         if attachment_id is None:

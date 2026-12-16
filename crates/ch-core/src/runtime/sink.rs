@@ -37,6 +37,13 @@ pub struct IngestSink {
     storage_failure:tokio_util::sync::CancellationToken,
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct LiveTargets {
+    read: Vec<super::IncomingReadTarget>,
+    media: Vec<super::AutoDownloadTarget>,
+}
+
 #[cfg(target_os="linux")]
 enum CloseState {
     Open,
@@ -192,7 +199,7 @@ impl EventSink for IngestSink {
             .await
             .map_err(|e| e.to_string())?;
         self.publish_result(plugin_id, name, r, None, None,
-            #[cfg(target_os = "linux")] Vec::new())
+            #[cfg(target_os = "linux")] LiveTargets::default())
 
     }
 }
@@ -201,7 +208,7 @@ impl EventSink for IngestSink {
 impl IngestSink {
     fn publish_result(&self, plugin_id: &str, name: &'static str,
         r: crate::ingest::Result<crate::ingest::Applied>, origin: Option<&super::LogicalOwnerObservation>, live: Option<std::time::Instant>,
-        #[cfg(target_os = "linux")] read_targets: Vec<super::IncomingReadTarget>) -> std::result::Result<(), String> {
+        #[cfg(target_os = "linux")] targets: LiveTargets) -> std::result::Result<(), String> {
         match r {
             Ok(applied) => {
                 if !applied.is_noop() && origin.is_none_or(|owner| !owner.is_revoked()) {
@@ -213,7 +220,7 @@ impl IngestSink {
                     #[cfg(target_os = "linux")]
                     if let (Some(observed_at), Some(owner)) = (live, origin) {
                         self.bus.publish(CoreChange::DesktopIncoming(
-                            super::bus::DesktopIncoming::new(owner.clone(), applied, observed_at, read_targets),
+                            super::bus::DesktopIncoming::new(owner.clone(), applied, observed_at, targets.read, targets.media),
                         ));
                     }
                     #[cfg(not(target_os = "linux"))]
@@ -243,10 +250,10 @@ impl crate::host::OwnedEventSink for IngestSink {
     async fn deliver_owned_with_source(&self, plugin_id: &str, origin: super::LogicalOwnerObservation,
         event: Event, source: Option<crate::host::OwnedEventSource>) -> std::result::Result<(), String> {
         use crate::host::OwnedEventSource;
-        let (incoming_read, activity_run) = match source {
-            Some(OwnedEventSource::IncomingRead(source)) => (Some(source), None),
-            Some(OwnedEventSource::ChatActivity(run)) => (None, Some(run)),
-            None => (None, None),
+        let (incoming_read, auto_download, activity_run) = match source {
+            Some(OwnedEventSource::LiveMessages { read, media }) => (read, media, None),
+            Some(OwnedEventSource::ChatActivity(run)) => (None, None, Some(run)),
+            None => (None, None, None),
         };
         let observed_at = std::time::Instant::now();
         if self.storage_failure.is_cancelled() {return Err("storage unavailable".into());}
@@ -265,10 +272,17 @@ impl crate::host::OwnedEventSink for IngestSink {
             let ingest = ingest.lock().unwrap_or_else(PoisonError::into_inner);
             let live = desktop_live_hint(&ingest, &event);
             let result = ingest.apply_owned(&pid, event, &domain, &checked, activity_run.as_ref(), |conn, applied| {
-                if let Some(source) = incoming_read && live {
-                    super::incoming_read::committed_targets(conn, &checked, source, applied)
-                        .unwrap_or_default()
-                } else { Vec::new() }
+                if !live { return LiveTargets::default(); }
+                LiveTargets {
+                    read: incoming_read.map(|source| {
+                        super::incoming_read::committed_targets(conn, &checked, source, applied)
+                            .unwrap_or_default()
+                    }).unwrap_or_default(),
+                    media: auto_download.map(|source| {
+                        super::auto_download::committed_targets(conn, &checked, source, applied)
+                            .unwrap_or_default()
+                    }).unwrap_or_default(),
+                }
             });
             Ok((result, live))
         }).await {
@@ -281,7 +295,7 @@ impl crate::host::OwnedEventSink for IngestSink {
         match result {
             Ok((applied, read_targets)) => self.publish_result(
                 plugin_id, name, Ok(applied), Some(&origin), live.then_some(observed_at), read_targets),
-            Err(error) => self.publish_result(plugin_id, name, Err(error), Some(&origin), None, Vec::new()),
+            Err(error) => self.publish_result(plugin_id, name, Err(error), Some(&origin), None, LiveTargets::default()),
         }
     }
 }

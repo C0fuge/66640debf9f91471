@@ -93,7 +93,7 @@ METHODS: dict[str, MethodInfo] = {
     'history.around': MethodInfo('history.around', 'core_to_plugin', 'history.jump_to_date', 120, False, T.HistoryAroundParams, T.HistoryAroundResult, 'history.json', ()),
     'history.sample_before': MethodInfo('history.sample_before', 'core_to_plugin', 'history.sample_before', 120, False, T.HistorySampleBeforeParams, T.HistorySampleBeforeResult, 'history.json', ()),
     'history.fill_gap': MethodInfo('history.fill_gap', 'core_to_plugin', 'history.fill_gap', 120, False, T.HistoryFillGapParams, T.HistoryFillGapResult, 'history.json', ()),
-    'media.download': MethodInfo('media.download', 'core_to_plugin', 'media.download', 600, True, T.MediaDownloadParams, T.MediaDownloadResult, 'media.json', (GatedParam('attachment_id', 'media.attachments'),)),
+    'media.download': MethodInfo('media.download', 'core_to_plugin', 'media.download', 600, True, T.MediaDownloadParams, T.MediaDownloadResult, 'media.json', (GatedParam('attachment_id', 'media.attachments'), GatedParam('max_bytes', 'media.download_bounded'),)),
     'media.search': MethodInfo('media.search', 'core_to_plugin', 'media.search', 120, False, T.MediaSearchParams, T.MediaSearchResult, 'media.json', ()),
     'avatars.download': MethodInfo('avatars.download', 'core_to_plugin', 'avatars', 60, False, T.AvatarsDownloadParams, T.AvatarsDownloadResult, 'media.json', ()),
     'reactions.available': MethodInfo('reactions.available', 'core_to_plugin', 'reactions.set', 60, False, T.ReactionsAvailableParams, T.ReactionsAvailableResult, 'reactions.json', ()),

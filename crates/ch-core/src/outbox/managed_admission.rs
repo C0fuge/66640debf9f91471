@@ -156,11 +156,10 @@ impl Outbox {
         // Retained receipts precede fresh service/run/rights/bytes/used-state checks.
         if let Some(item) = self.lookup_managed_receipt(&context.sources, &domain, &observation, &client, &request).await? { return Ok(item); }
         let outbox = self.clone();
-        let sources = Arc::clone(&context.sources);
-        let host = context.host;
+        let owned_context = context.clone();
         let owned_domain = domain.clone();
         let runtime = tokio::runtime::Handle::current();
-        match context.sources.run(move || outbox.admit_managed_owned(claim, &sources, &host, owned_domain, &runtime, original_run, schedule)).await {
+        match context.sources.run(move || outbox.admit_managed_owned(claim, &owned_context, owned_domain, &runtime, original_run, schedule)).await {
             Ok(result) => result,
             Err(managed_sources::Error::Task) => Err(ManagedAdmissionError::Unknown),
             Err(_) => {
@@ -200,9 +199,10 @@ impl Outbox {
         }
     }
 
-    fn admit_managed_owned(&self, claim: LiveStageClaim, sources: &Arc<ManagedSources>,
-        host: &HostHandle, domain: Domain, runtime: &tokio::runtime::Handle, original_run: Option<CancellationToken>,
+    fn admit_managed_owned(&self, claim: LiveStageClaim, context: &Context,
+        domain: Domain, runtime: &tokio::runtime::Handle, original_run: Option<CancellationToken>,
         schedule: Option<Arc<FileSchedule>>) -> AdmissionResult {
+        let Context { sources, host, .. } = context;
         let owner = claim.owner_binding().owner().clone();
         let client = claim.manifest().client_id.clone();
         let stage = claim.manifest().stage_id.clone();

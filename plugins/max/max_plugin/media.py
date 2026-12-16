@@ -15,6 +15,7 @@ from contact_hub_sdk import NotFound, NotSupported, PluginError
 from contact_hub_sdk import types as T, to_wire
 
 MAX_DOWNLOAD_BYTES = 2 * 1024**3
+BOUNDED_CAPABILITY = "media.download_bounded"
 MAX_IMAGE_BYTES = 16 * 1024**2
 MAX_ALBUM_ITEMS = 10
 ALBUM_FIELDS = {"PHOTO": ("photo_id", "photoId"), "VIDEO": ("video_id", "videoId")}
@@ -226,9 +227,18 @@ def media_type(kind, mime):
     return mime, suffix
 
 
-async def download(cache, source, check, progress=None):
+def require_bounded_size(expected, limit):
+    if type(expected) is not int or not 1 <= expected <= limit:
+        raise NotSupported("MAX could not confirm a full attachment within the download limit",
+                           capability=BOUNDED_CAPABILITY)
+
+
+async def download(cache, source, check, progress=None, *, max_bytes=None):
     limit = MAX_IMAGE_BYTES if source.kind == "image" else MAX_DOWNLOAD_BYTES
-    if source.expected is not None and not 0 <= source.expected <= limit:
+    if max_bytes is not None:
+        limit = min(limit, max_bytes)
+        require_bounded_size(source.expected, limit)
+    elif source.expected is not None and not 0 <= source.expected <= limit:
         raise NotSupported("The MAX attachment exceeds the download size limit")
     url = source.url
     async with session() as http:
@@ -245,6 +255,9 @@ async def download(cache, source, check, progress=None):
                     raise PluginError("MAX did not return a complete media object")
                 mime, suffix = media_type(source.kind, response.content_type)
                 total = response.content_length
+                if max_bytes is not None and (response.headers.get("Content-Range") is not None
+                        or total is not None and (type(total) is not int or total <= 0)):
+                    raise PluginError("MAX did not return a complete media object")
                 if total is not None and total > limit:
                     raise NotSupported("The MAX attachment exceeds the download size limit")
                 if source.expected is not None:

@@ -68,8 +68,8 @@ pub(crate) fn render(icon: &Image<'_>, count: u64) -> Option<Image<'static>> {
     let pixels = surface.data().ok()?;
     let mut rgba = Vec::with_capacity(icon.rgba().len());
     for row in pixels.chunks_exact(stride) {
-        for pixel in row[..width as usize * 4].chunks_exact(4) {
-            let [a, r, g, b] = u32::from_ne_bytes(pixel.try_into().ok()?).to_be_bytes();
+        for pixel in row[..width as usize * 4].as_chunks::<4>().0 {
+            let [a, r, g, b] = u32::from_ne_bytes(*pixel).to_be_bytes();
             let expand = |channel: u8| {
                 if a == 0 {
                     0

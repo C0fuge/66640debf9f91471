@@ -187,6 +187,8 @@ fn identity_changed(a: &AccountInfo, b: &AccountInfo) -> bool {
 
 pub(crate) struct Registry {
     pub(super) ghost: Mutex<Option<bool>>,
+    #[cfg(target_os = "linux")]
+    pub(super) auto_download_epoch: Mutex<CancellationToken>,
     #[cfg(target_os="linux")]
     pub(crate) sign_out_lanes:super::sign_out_fence::Lanes,
     account_identity_epochs: Epochs,
@@ -229,6 +231,8 @@ impl Registry {
     pub fn new() -> Self {
         Self {
             ghost: Mutex::new(None),
+            #[cfg(target_os = "linux")]
+            auto_download_epoch: Mutex::default(),
             #[cfg(target_os="linux")]
             sign_out_lanes:super::sign_out_fence::Lanes::default(),
             #[cfg(target_os="linux")]
@@ -664,6 +668,8 @@ pub(crate) enum Command {
         scheduled: Option<Arc<crate::outbox::ScheduledTextFrame>>,
         #[cfg(target_os = "linux")]
         attention: Option<Arc<crate::runtime::unread_attention::AttentionFrame>>,
+        #[cfg(target_os = "linux")]
+        auto_download: Option<Arc<crate::runtime::auto_download::AutoDownloadFrame>>,
         sticker: Option<Box<crate::sticker_sends::StickerFramePermit>>,
         #[cfg(target_os = "linux")]
         input: Option<super::inputs::InputScope>,
@@ -759,6 +765,9 @@ trait FramePublication: Send + Sync {
     }
     fn scheduled_file_publication(&self) -> Option<&crate::outbox::ScheduledFileFrame> { None }
     fn unread_attention(&self) -> Option<(&crate::runtime::unread_attention::AttentionFrame, &Registry)> {
+        None
+    }
+    fn auto_download(&self) -> Option<(&crate::runtime::auto_download::AutoDownloadFrame, Arc<Registry>)> {
         None
     }
     fn refuse_publication(&self) {}
@@ -2051,6 +2060,7 @@ impl Supervisor {
                         #[cfg(target_os="linux")] forward,
                         #[cfg(target_os="linux")] scheduled,
                         #[cfg(target_os="linux")] attention,
+                        #[cfg(target_os="linux")] auto_download,
                         #[cfg(target_os="linux")] sign_out_work,
                         #[cfg(target_os="linux")] ordinary,
                         #[cfg(target_os = "linux")] input }) => {
@@ -2132,11 +2142,18 @@ impl Supervisor {
                                 let cancel_original = ordinary.clone();
                                 #[cfg(target_os="linux")]
                                 if let Some(record)=&ordinary {conn.ordinary_sends().insert(id,record.clone());}
+                                #[cfg(target_os = "linux")]
+                                let mut automatic_record = None;
                                 #[cfg(target_os="linux")]
                                 if ordinary.is_none() && let Some(work)=&sign_out_work {
                                     let mut calls=conn.original_calls();
                                     if calls.len()>=4096 {let _=reply.send(Err(HostError::code(ErrorCode::Unavailable,"original account work capacity")));continue;}
-                                    calls.insert(id,sign_out::OrdinaryCall::new(&conn,id,name,work.clone()));
+                                    if auto_download.is_some() && calls.values().filter(|record| record.is_automatic()).take(2).count() == 2 {
+                                        let _=reply.send(Err(HostError::code(ErrorCode::Unavailable,"automatic media capacity")));continue;
+                                    }
+                                    let record = sign_out::OrdinaryCall::new(&conn,id,name,work.clone(),auto_download);
+                                    if record.is_automatic() { automatic_record = Some(record.clone()); }
+                                    calls.insert(id,record);
                                 }
                                 conn.pending().insert(id, Pending {
                                     owner: PendingOwner::default(),
@@ -2191,6 +2208,10 @@ impl Supervisor {
                                         _ = cancelled => {
                                             #[cfg(target_os = "linux")]
                                             if cancel_original.as_ref().is_some_and(|record| !record.can_request_cancel()) {
+                                                return;
+                                            }
+                                            #[cfg(target_os = "linux")]
+                                            if automatic_record.as_ref().is_some_and(|record| !record.was_published()) {
                                                 return;
                                             }
                                             if c2.pending().contains_key(&id) { c2.send_cancel(id); }
@@ -2342,7 +2363,14 @@ impl Supervisor {
                 }
                 PendingKind::Call => {
                     debug!(plugin = %self.plugin_id, id, method = p.method, "request timed out");
-                    conn.send_cancel(id);
+                    #[cfg(target_os = "linux")]
+                    let cancellable = {
+                        let record = conn.original_calls().get(&id).cloned();
+                        record.is_none_or(|record| !record.is_automatic() || record.was_published())
+                    };
+                    #[cfg(not(target_os = "linux"))]
+                    let cancellable = true;
+                    if cancellable { conn.send_cancel(id); }
                     let _ = p.reply.send(Err(timeout_error(p.method)));
                 }
             }
@@ -2906,6 +2934,14 @@ async fn writer_loop<W:tokio::io::AsyncWrite+Unpin>(mut stdin: W, mut rx: mpsc::
                         publication.refuse_publication();
                         return Poll::Ready(Ok(None));
                     }
+                    if let Some((frame, registry)) = publication.auto_download() {
+                        let _ghost = registry.ghost.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let _accounts = registry.lock();
+                        return frame.with_current(write).unwrap_or_else(|| {
+                            publication.refuse_publication();
+                            Poll::Ready(Ok(None))
+                        });
+                    }
                     if let Some(scheduled) = publication.scheduled_publication() {
                         return scheduled.with_current(write).unwrap_or_else(|| {
                             publication.refuse_publication();
@@ -3237,6 +3273,7 @@ fn resolve(
                             #[cfg(target_os="linux")] forward: None,
                             #[cfg(target_os="linux")] scheduled: None,
                             #[cfg(target_os="linux")] attention: None,
+                            #[cfg(target_os="linux")] auto_download: None,
                             #[cfg(target_os="linux")] input: None,
                         });
                     }
@@ -3413,6 +3450,8 @@ async fn handle_incoming(
                 );
             }
             Some(Ok(event)) => {
+                #[cfg(target_os = "linux")]
+                let mut event = event;
                 let account_id = params["account_id"].as_str().unwrap_or_default();
                 let phase = registry.account_phase(pid, account_id);
                 if phase == Some(AccountPhase::Starting) {
@@ -3432,6 +3471,19 @@ async fn handle_incoming(
                         )),
                     );
                     return;
+                }
+                // Telegram also announces a full download before returning it.
+                // An automatic download adopts that path only from its checked result.
+                #[cfg(target_os = "linux")]
+                if let Event::MediaReady(ready) = &mut event && ready.path.is_some() {
+                    let call = conn.original_calls().values().find(|call| call.matches_media_ready(ready)).cloned();
+                    if call.is_some_and(|call| call.was_published()) {
+                        if ready.thumb_path.is_none() {
+                            respond(id, Ok(serde_json::json!({})));
+                            return;
+                        }
+                        ready.path = None;
+                    }
                 }
                 if let Event::TransferProgress(tp) = &event
                     && let Some(RequestId::Number(n)) = &tp.request_id
@@ -3483,22 +3535,40 @@ async fn handle_incoming(
                 #[cfg(target_os = "linux")]
                 let source = origin.as_ref().and_then(|origin| {
                     use super::OwnedEventSource;
-                    let connected = || registry.connected_account_token(pid, account_id, |record| {
+                    let same_owner = |record: &AccountRecord| {
                         record.removal.can_stop_current_peer(&conn.identity)
                             && record.logical_origin().is_some_and(|current| current.same(origin))
-                    });
+                    };
                     match &event {
-                        Event::MessagesUpsert(messages) if messages.live
-                            && registry.plugin_state(pid).and_then(|state| state.capabilities().cloned())
-                                .is_some_and(|caps| matches!(caps.get("read_receipts"), Some(ch_protocol::Flag::Bool(true)))) =>
-                        {
-                            connected().map(crate::runtime::IncomingReadSource::capture)
-                                .map(OwnedEventSource::IncomingRead)
+                        Event::MessagesUpsert(messages) if messages.live => {
+                            let caps = registry.plugin_state(pid)?.capabilities()?.clone();
+                            let can_read = matches!(caps.get("read_receipts"), Some(ch_protocol::Flag::Bool(true)));
+                            let can_download = matches!(pid.as_str(), "telegram" | "max")
+                                && caps.has("media.download")
+                                && matches!(caps.get("media.download_bounded"), Some(ch_protocol::Flag::Bool(true)));
+                            if !can_read && !can_download { return None; }
+                            let ghost = registry.ghost.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                            let can_download = can_download && !registry.suppresses_activity(*ghost, pid, Some(account_id));
+                            let mut storage = None;
+                            let connected = registry.connected_account_token(pid, account_id, |record| {
+                                if !same_owner(record) { return false; }
+                                if can_download {
+                                    storage = record.start.as_ref().and_then(|start| start.owner.as_ref())
+                                        .map(|owner| Arc::new(owner.observed.clone()));
+                                }
+                                true
+                            })?;
+                            let read = can_read.then(|| crate::runtime::IncomingReadSource::capture(connected.clone()));
+                            let media = storage.map(|storage| crate::runtime::auto_download::MediaDownloadSource {
+                                storage, connected, accepted_at: Instant::now(),
+                                ghost: registry.auto_download_epoch.lock().unwrap_or_else(std::sync::PoisonError::into_inner).child_token(),
+                            });
+                            Some(OwnedEventSource::LiveMessages { read, media })
                         }
                         Event::Presence(presence) if pid == "telegram"
                             && crate::ingest::telegram_group_activity(presence, ch_db::now_millis()).is_some() =>
                         {
-                            connected().map(OwnedEventSource::ChatActivity)
+                            registry.connected_account_token(pid, account_id, same_owner).map(OwnedEventSource::ChatActivity)
                         }
                         _ => None,
                     }

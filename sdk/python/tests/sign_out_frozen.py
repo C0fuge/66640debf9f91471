@@ -104,6 +104,7 @@ def rust_view(text,name):
         text=text.replace('    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub sign_out: Option<crate::sign_out::SignOutCleanup>,\n','')
         text=text.split('\n// API1.16 additive closed preview;')[0]
     if name=="capabilities_gen":
+        text = text.replace('        SendScheduleFile = "send.schedule_file",\n', "", 1)
         text=text.replace('        SignOutPreview = "sign_out.preview",\n','')
         text=text.replace('    ("sign_out", "SignOutCapabilityParams"),\n','')
         text=text.replace('    /// Opt in to selecting supported MP4 attachments as videos on the desktop.\n    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub mp4_video: Option<bool>,\n', '', 1)

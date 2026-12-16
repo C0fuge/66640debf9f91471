@@ -62,6 +62,12 @@ class TelegramPlugin(Plugin):
         self._contact_phone_attempts = {}
         self._saved_gif_jobs = {}
 
+    def get_capabilities(self):
+        capabilities = super().get_capabilities()
+        if scheduled_create.supports_native_api(self, downloads.BOUNDED_API):
+            capabilities[downloads.BOUNDED_CAPABILITY] = True
+        return capabilities
+
     async def on_initialize(self, params):
         if ghost.supported(self):
             self.capabilities["ghost_mode"] = dict(ghost.CAPABILITY)
@@ -1010,6 +1016,8 @@ class TelegramPlugin(Plugin):
     @method("media.download")
     async def download(self, account, params):
         sign_out.handler_admission(self,account,'media.download')
+        if params.max_bytes is not None and not scheduled_create.supports_native_api(self, downloads.BOUNDED_API):
+            raise rpc.NotSupported(capability=downloads.BOUNDED_CAPABILITY)
         with platform_errors():
             return await downloads.download(account, self.ready(account), params)
 

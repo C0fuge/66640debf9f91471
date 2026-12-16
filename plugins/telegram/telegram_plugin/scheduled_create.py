@@ -16,33 +16,37 @@ FILE_CAPABILITY = "send.schedule_file"
 FILE_API = (1, 19, 0)
 _API_VERSION = re.compile(
     r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
-    r"(-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
 )
 
 
-def supported_file_version(raw):
+def stable_native_api_version(raw):
     match = _API_VERSION.fullmatch(raw) if type(raw) is str else None
     if match is None:
         return None
     try:
-        version = tuple(int(value) for value in match.groups()[:3])
+        version = tuple(int(value) for value in match.groups())
     except ValueError:
         return None
-    if version[0] == FILE_API[0] and (version > FILE_API or version == FILE_API and match[4] is None):
-        return version
-    return None
+    return version
+
+
+def supports_native_api(plugin, minimum):
+    init, manifest = plugin.init_params, plugin.manifest
+    if type(init) is not dto.InitializeParams or type(manifest) is not dto.Manifest:
+        return False
+    own = stable_native_api_version(plugin.api_version)
+    core = stable_native_api_version(init.api_version)
+    return (manifest.id == "telegram" and manifest.api_version == plugin.api_version
+            and own is not None and core is not None and core == plugin.core_api_version
+            and own[0] == core[0] == minimum[0] and own >= minimum and core >= minimum)
 
 
 def observe_file_api(plugin):
+    if not supports_native_api(plugin, FILE_API):
+        return None
     init, manifest = plugin.init_params, plugin.manifest
-    if type(init) is not dto.InitializeParams or type(manifest) is not dto.Manifest:
-        return None
-    own = plugin.api_version
-    core = supported_file_version(init.api_version)
-    if (core is None or core != plugin.core_api_version
-            or own != manifest.api_version or supported_file_version(own) is None):
-        return None
-    return init, init.api_version, core, manifest, own, plugin._conn
+    return init, init.api_version, plugin.core_api_version, manifest, plugin.api_version, plugin._conn
 
 
 def same_file_api(plugin, observed):

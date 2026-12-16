@@ -42,6 +42,7 @@ tags belong to the person linked to those chats.
 | Automatic read receipts | Enable the Privacy preference and open a chat or topic with its latest incoming target visible. The same receipt selection applies to an original live incoming message and when returning to the same visible conversation. Keep automatic receipts off until enabled and suspend them in ghost mode. |
 | Channel comments | Open the comment strip below a Telegram post, including an empty discussion. Send formatted text to the exact reviewed group and root message. Show the resulting comment in the discussion panel after confirmation, keeping the channel history intact. |
 | Service messages | Show typed Telegram and MAX events as separate timeline rows and use the exact latest saved event in chat previews. Open a verified pin target from its original thread. Import the legacy service details together with the original archived message. |
+| Automatic media download | Set separate photo, video, file and audio limits for private chats, groups and channels. The defaults are off until configured. Automatic transfers require a known size and stay below the app's per-file cap. An explicit download can reuse verified bytes from a matching automatic transfer. |
 | Persistent audio player | Keep a saved track playing in the app audio bar while opening a different chat or account. Pause, seek, choose another locally available track, return to its original message or close the player. The player releases revoked media when the original topic, chat or account becomes invalid. |
 | Saved photo clipboard | Copy the open saved photo as an image and open a saved attachment's original folder from the Linux desktop viewer. Keep the viewer open and reject a closed attachment session. |
 | Scheduled Telegram attachment | Explicitly review the time and caption of one prepared photo, video or document. A correlated queue receipt confirms scheduling. The message first appears in ordinary History after Telegram delivers it. |
@@ -61,7 +62,7 @@ tags belong to the person linked to those chats.
 | Area | Work to verify or complete from the old UI |
 |---|---|
 | Composer and message actions | Scheduling new albums, recordings and expiring attachments, explicit reply routing for newly scheduled attachments, and management of special or grouped Telegram queue entries. |
-| Media | Per-chat-kind download policies. |
+| Media | Automatic MAX downloads for photo, video, audio and album items without trusted size metadata. |
 | Desktop and privacy | Inline notification reply and mark-read actions. Direct-click tray icon toggling. Review passcode, activity history and cache controls against the old workflows. |
 | Installation | A standalone AppImage. |
 | Transition | Verify backups and an offline import from the owner's actual data. Confirm the remote identities before rebinding archived conversations. Test sign-in, sync, send and notifications on both actual accounts. |

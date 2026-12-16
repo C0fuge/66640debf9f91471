@@ -18,6 +18,15 @@ export const defaultTrayPreferences = {
 };
 export type TrayPreferences = typeof defaultTrayPreferences;
 const trayKeys = Object.keys(defaultTrayPreferences) as (keyof TrayPreferences)[];
+export const autoDownloadChatKinds = ["privateChats", "groups", "channels"] as const;
+export const autoDownloadMediaKinds = ["photos", "videos", "files", "audio"] as const;
+export const maximumAutoDownloadMiB = 4000;
+export type AutoDownloadPreferences = Record<typeof autoDownloadChatKinds[number], Record<typeof autoDownloadMediaKinds[number], number>>;
+export const defaultAutoDownloadPreferences: AutoDownloadPreferences = {
+  privateChats: { photos: 0, videos: 0, files: 0, audio: 0 },
+  groups: { photos: 0, videos: 0, files: 0, audio: 0 },
+  channels: { photos: 0, videos: 0, files: 0, audio: 0 },
+};
 export interface AppPreferences {
   theme: ThemeId; accent: string; incomingBubble: string | null; outgoingBubble: string | null; locale: "en" | "ru"; notifications:NotificationPreferences;
   appearance?: ChatAppearance;
@@ -25,16 +34,28 @@ export interface AppPreferences {
   sendWithCtrlEnter?: boolean;
   markReadOnOpen?: boolean;
   tray?: TrayPreferences;
+  autoDownload?: AutoDownloadPreferences;
 }
 export interface PreferencesView { revision: string; preferences: AppPreferences }
 export const defaultPreferences: AppPreferences = {theme:"dark",accent:"#9dd6c4",incomingBubble:null,outgoingBubble:null,locale:"en",notifications:{enabled:true,reactions:true,sound:true,excludedAccounts:[]}};
 export const defaultPreferencesView = ():PreferencesView => ({revision:"0",preferences:{...defaultPreferences}});
 const object=(value:unknown):value is Record<string,unknown>=>value!==null&&typeof value==="object"&&!Array.isArray(value);
-const exact=(value:Record<string,unknown>,keys:string[])=>Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
+const exact=(value:Record<string,unknown>,keys:readonly string[])=>Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
 export const rgb=(value:unknown):value is string=>typeof value==="string"&&/^#[0-9a-f]{6}$/.test(value);
 export const revision=(value:unknown):value is string=>typeof value==="string"&&/^(0|[1-9]\d{0,19})$/.test(value)&&BigInt(value)<=18446744073709551615n;
 export const validNotificationTime = (value: unknown): value is string =>
   typeof value === "string" && value.length === 5 && /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value);
+
+export function validAutoDownloadLimit(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= maximumAutoDownloadMiB;
+}
+
+function validAutoDownload(value: unknown): value is AutoDownloadPreferences {
+  return object(value) && exact(value, autoDownloadChatKinds) && autoDownloadChatKinds.every(chat => {
+    const limits = value[chat];
+    return object(limits) && exact(limits, autoDownloadMediaKinds) && autoDownloadMediaKinds.every(media => validAutoDownloadLimit(limits[media]));
+  });
+}
 
 export function validNotifications(value:unknown):value is NotificationPreferences {
   if (!object(value)) return false;
@@ -76,6 +97,10 @@ export function validPreferences(value:unknown):value is AppPreferences{
     if (!object(tray) || !exact(tray, trayKeys) || !trayKeys.every(key => typeof tray[key] === "boolean")) return false;
     keys.push("tray");
   }
+  if (Object.hasOwn(value, "autoDownload")) {
+    if (!validAutoDownload(value.autoDownload)) return false;
+    keys.push("autoDownload");
+  }
   for (const key of ["sendWithCtrlEnter", "markReadOnOpen"]) {
     if (!Object.hasOwn(value, key)) continue;
     if (typeof value[key] !== "boolean") return false;
@@ -95,6 +120,8 @@ export function samePreferences(left:AppPreferences,right:AppPreferences){
   const rightHours = right.notifications.quietHours ?? defaultQuietHours;
   const leftKinds = left.notifications.chatKinds ?? defaultNotificationChatKinds;
   const rightKinds = right.notifications.chatKinds ?? defaultNotificationChatKinds;
+  const leftDownloads = left.autoDownload ?? defaultAutoDownloadPreferences;
+  const rightDownloads = right.autoDownload ?? defaultAutoDownloadPreferences;
   return left.theme===right.theme&&left.accent===right.accent
   &&left.incomingBubble===right.incomingBubble&&left.outgoingBubble===right.outgoingBubble&&left.locale===right.locale
   &&sameChatAppearance(left.appearance,right.appearance)
@@ -102,6 +129,7 @@ export function samePreferences(left:AppPreferences,right:AppPreferences){
   &&(left.sendWithCtrlEnter??false)===(right.sendWithCtrlEnter??false)
   &&(left.markReadOnOpen??false)===(right.markReadOnOpen??false)
   &&trayKeys.every(key=>(left.tray??defaultTrayPreferences)[key]===(right.tray??defaultTrayPreferences)[key])
+  &&autoDownloadChatKinds.every(chat => autoDownloadMediaKinds.every(media => leftDownloads[chat][media] === rightDownloads[chat][media]))
   &&left.notifications.enabled===right.notifications.enabled&&left.notifications.reactions===right.notifications.reactions
   &&(left.notifications.mentionMuted??false)===(right.notifications.mentionMuted??false)
   &&leftKinds.privateChats===rightKinds.privateChats&&leftKinds.groups===rightKinds.groups&&leftKinds.channels===rightKinds.channels

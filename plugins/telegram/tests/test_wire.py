@@ -378,6 +378,26 @@ def test_media_downloads_and_avatars(core):
     assert core.shutdown() == 0
 
 
+@pytest.mark.parametrize("core,api,enabled", [
+    ("default", "1.18.0", False), ("default", "1.19.0-rc.1", False), ("default", "1.20.0-alpha", False),
+    ("legacy", "1.19.0", False), ("default", "1.19.0+build", True),
+], indirect=["core"])
+def test_bounded_download_requires_stable_core_and_plugin_then_returns_receipt(core, api, enabled):
+    capabilities = core.initialize(api_version=api)["capabilities"]
+    assert (capabilities.get("media.download_bounded") is True) == enabled
+    start(core)
+    target = {"account_id": "a", "chat_id": "17", "message_id": "100", "what": "full"}
+    error = core.error("media.download", {**target, "max_bytes": 6})
+    assert error["data"] == {"code": "NOT_SUPPORTED", "capability": "media.download_bounded"}
+    before = len(core.all_events)
+    if enabled:
+        result = core.call("media.download", {**target, "max_bytes": 7})
+        assert result["bytes"] == 7 and Path(result["path"]).read_bytes() == b"fixture"
+        assert not any(event["method"] == "media.ready" for event in core.all_events[before:])
+    manual = core.call("media.download", target)
+    assert Path(manual["path"]).read_bytes() == b"fixture" and core.event("media.ready")["path"] == manual["path"]
+
+
 def test_file_and_album_upload_wire(core, tmp_path):
     start(core)
     path = tmp_path / "fixture.bin"

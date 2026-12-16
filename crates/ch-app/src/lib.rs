@@ -285,7 +285,9 @@ impl App {
         let steps = Steps::default();
         let stop = CancellationToken::new();
         let db = Arc::new(Mutex::new(db));
-        let media = media::MediaJobs::new(core.clone(), db.clone(), changes.clone(), directory.clone())?;
+        let preferences=preferences::Service::new(core.clone(),db.clone(),directory.clone(),changes.clone());
+        let media = media::MediaJobs::new(core.clone(), db.clone(), changes.clone(), directory.clone(),
+            #[cfg(target_os = "linux")] preferences.clone())?;
         let cached_media=cached_media::Service::new(core.clone(),db.clone(),directory.clone(),history.clone());
         let reactions = Arc::new(reactions::Service::new()?);
         let ingress = ingress::Service::new(core.clone(), db.clone(), outbox.clone(), changes.clone()).await?;
@@ -322,7 +324,6 @@ impl App {
                 let _=renderer_sink.send(event);
             }
         });
-        let preferences=preferences::Service::new(core.clone(),db.clone(),directory.clone(),changes.clone());
         // Corrupt/future appearance data must not prevent opening the application.
         // The authoritative UI read still fails; native titles retain safe EN defaults.
         let _=preferences.get().await;

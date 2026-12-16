@@ -14,6 +14,8 @@ test("settings search ranks field labels first and covers localized sections, la
   assert.deepEqual(targets("счётчик непрочитанных", "ru"), ["tray-badge", "badge-count-muted"]);
   assert.deepEqual(targets("automatic opening"), ["mark-read-on-open"]);
   assert.deepEqual(targets("автоматически при открытии", "ru"), ["mark-read-on-open"]);
+  assert.deepEqual(targets("data and storage"), ["auto-download"]);
+  assert.deepEqual(targets("автозагрузка голосовые", "ru"), ["auto-download"]);
   assert.deepEqual(targets("font"), ["messageTextSize"]);
   assert.deepEqual(targets("Тихие часы", "ru"), ["quiet-hours", "quiet-start", "quiet-end"]);
   assert.deepEqual(targets("НЕ БЕСПОКОИТЬ", "ru"), ["quiet-hours"]);

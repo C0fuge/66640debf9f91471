@@ -99,6 +99,38 @@ async fn optional_boolean_preferences_survive_legacy_saves_and_reopen() {
     reopened.shutdown().await;
 }
 
+#[tokio::test]
+async fn auto_download_limits_are_complete_bounded_and_preserved_by_older_saves() {
+    let (temp, app) = fixture().await;
+    let limits = json!({
+        "privateChats":{"photos":1,"videos":0,"files":4000,"audio":10},
+        "groups":{"photos":0,"videos":20,"files":0,"audio":0},
+        "channels":{"photos":100,"videos":0,"files":0,"audio":0}
+    });
+    assert!(get(&app).await["value"]["preferences"].get("autoDownload").is_none());
+    for bad in [Value::Null, json!({}), json!({"privateChats":limits["privateChats"]})] {
+        let mut input = defaults();
+        input["autoDownload"] = bad;
+        assert_eq!(save(&app, "0", input).await["error"]["code"], "invalid_request");
+    }
+    for invalid in [json!(4001), json!(-1), json!(1.5), json!(true)] {
+        let mut input = defaults();
+        input["autoDownload"] = limits.clone();
+        input["autoDownload"]["groups"]["files"] = invalid;
+        assert_eq!(save(&app, "0", input).await["error"]["code"], "invalid_request");
+    }
+    let mut input = defaults();
+    input["autoDownload"] = limits.clone();
+    let saved = save(&app, "0", input).await;
+    assert_eq!(saved["value"]["preferences"]["autoDownload"], limits);
+    assert_eq!(save(&app, "1", chosen()).await["value"]["preferences"]["autoDownload"], limits);
+    app.shutdown().await;
+    drop(app);
+    let reopened = App::open(config(temp.path()), None).await.unwrap();
+    assert_eq!(get(&reopened).await["value"]["preferences"]["autoDownload"], limits);
+    reopened.shutdown().await;
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn tray_choices_apply_after_commit_and_survive_legacy_saves_and_reopen() {

@@ -277,6 +277,7 @@ def test_scheduled_file_rechecks_original_inputs_at_physical_handoff(tmp_path, m
 
 @pytest.mark.parametrize("core,api,enabled", [
     ("default", "1.18.0", False), ("default", "1.19.0-rc.1", False),
+    ("default", "1.20.0-alpha", False),
     ("legacy", "1.19.0", False), ("default", "1.19.0", True),
 ], indirect=["core"])
 def test_scheduled_file_capability_requires_compatible_core_and_plugin(core, tmp_path, api, enabled):

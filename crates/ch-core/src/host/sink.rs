@@ -26,7 +26,10 @@ pub trait EventSink: Send + Sync + 'static {
 
 #[cfg(target_os = "linux")]
 pub(crate) enum OwnedEventSource {
-    IncomingRead(crate::runtime::IncomingReadSource),
+    LiveMessages {
+        read: Option<crate::runtime::IncomingReadSource>,
+        media: Option<crate::runtime::auto_download::MediaDownloadSource>,
+    },
     ChatActivity(tokio_util::sync::CancellationToken),
 }
 

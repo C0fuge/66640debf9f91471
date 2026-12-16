@@ -2,6 +2,7 @@ import { NotificationExceptionsDialog } from "../components/notifications/Notifi
 import { SettingsSearch } from "./SettingsSearch";
 import { settingAnchor, type SettingTarget } from "./settingsSearch";
 import { AppearanceFields } from "./AppearanceFields";
+import { AutoDownloadSettings } from "./AutoDownloadSettings";
 import { defaultChatAppearance } from "./appearance";
 import type { CoreClient } from "../core";
 import { GhostModeControl, hasGhostMode } from "./GhostModeControl";
@@ -100,6 +101,7 @@ function PreferencesDialog({client}: {client?: CoreClient}){
       </NotificationSettings>
       {trayAvailable && <TraySettings legend="Unread badge" controls={badgeSettings}/>}
     </fieldset>
+    <AutoDownloadSettings value={preferences.autoDownload} disabled={state.saving} edit={autoDownload => store.edit({ autoDownload })}/>
     <fieldset className="preferences-notifications" disabled={state.saving}>
       <legend>{t("Privacy")}</legend>
       <label className="preferences-check" {...settingAnchor("mark-read-on-open")}>

@@ -414,6 +414,17 @@ impl Ingest {
         self.apply_with_owner(plugin_id, event, None, None, |_, _| ()).map(|(applied, ())| applied)
     }
 
+    /// Record a ready cache file in the caller's already authorized writer transaction.
+    /// The caller can publish the returned changes after the transaction commits.
+    pub fn apply_media_ready_in_transaction(
+        &self, tx: &ch_db::Transaction<'_>, plugin_id: &str, event: &MediaReadyEvent,
+    ) -> Result<Applied> {
+        self.check_account(tx, plugin_id, &event.account_id)?;
+        let mut applied = Applied::new(&event.account_id, "media.ready");
+        self.on_media_ready(tx, &event.account_id, event, now_millis(), &mut applied)?;
+        Ok(applied)
+    }
+
     #[cfg(target_os = "linux")]
     pub(crate) fn apply_owned<T: Default>(&self, plugin_id: &str, event: Event,
         owners: &crate::runtime::LogicalOwners, origin: &crate::runtime::LogicalOwnerObservation,

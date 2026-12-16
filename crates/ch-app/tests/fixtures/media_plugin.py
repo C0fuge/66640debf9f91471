@@ -34,13 +34,16 @@ def event(method, params):
 
 def finish(frame):
     params, key = frame["params"], frame["id"]
+    if mode == "automatic-timeout" and "max_bytes" in params:
+        write({"id": key, "error": {"code": -32000, "message": "fixture cancelled", "data": {"code": "CANCELLED"}}})
+        return
     cache, state = accounts[params["account_id"]]
     attachment = params.get("attachment_id")
     suffix = "-" + attachment.replace(":", "-") if attachment else ""
     path = (state if mode == "state-path" else cache) / (params["message_id"] + suffix + ".bin")
     path.write_bytes(b"isolated attachment")
     ready = {"account_id": params["account_id"], "chat_id": params["chat_id"], "message_id": params["message_id"], "path": str(path)}
-    if mode == "before":
+    if mode in ("before", "automatic", "automatic-held"):
         event("media.ready", ready)
     result = {"path": str(path), "bytes": 19}
     if attachment:
@@ -54,7 +57,7 @@ def handle(frame):
     method, params, key = frame.get("method"), frame.get("params", {}), frame.get("id")
     if method == "$/cancelRequest":
         record({"cancel": params["id"]})
-        if mode == "ignore-cancel":
+        if mode in ("ignore-cancel", "automatic-timeout"):
             return
         request = pending.pop(params["id"], None)
         if request is not None:
@@ -67,12 +70,21 @@ def handle(frame):
         return
     if method == "initialize":
         capabilities = {"media.download": mode != "unsupported"}
+        api_version = "1.0.0"
+        if mode.startswith("automatic"):
+            api_version = "1.19.0"
+            capabilities["media.download_bounded"] = True
         if mode == "album":
             capabilities["media.attachments"] = True
-        write({"id": key, "result": {"api_version": "1.18.0" if mode == "album" else "1.0.0", "plugin_version": "0.0.1", "capabilities": capabilities}})
+            api_version = "1.18.0"
+        write({"id": key, "result": {"api_version": api_version, "plugin_version": "0.0.1", "capabilities": capabilities}})
     elif method == "account.start":
         accounts[params["account_id"]] = (Path(params["cache_dir"]), Path(params["state_dir"]))
         write({"id": key, "result": {}})
+        if mode.startswith("automatic"):
+            write({"method": "status", "params": {
+                "account_id": params["account_id"], "state": "connected", "me": {"id": "900"},
+            }})
     elif method in ("ping", "account.stop", "shutdown"):
         write({"id": key, "result": {}})
     elif method == "messages.fetch_recent" and params.get("chat_id") == "fixture-release":
@@ -80,9 +92,14 @@ def handle(frame):
             pending.pop(request["id"], None)
             finish(request)
         write({"id": key, "result": {"messages": []}})
+    elif method == "messages.fetch_recent" and params.get("chat_id") == "fixture-event" and mode.startswith("automatic"):
+        event(params["event"], {"account_id": params["account_id"], **params["payload"]})
+        write({"id": key, "result": {"messages": []}})
     elif method == "media.download":
         record({"method": method, "params": params, "id": key})
-        if mode in ("hold", "ignore-cancel", "completion-wins", "progress-hold", "event-hold"):
+        if mode in ("hold", "ignore-cancel", "completion-wins", "progress-hold", "event-hold", "automatic-held") or (
+            mode == "automatic-timeout" and "max_bytes" in params
+        ):
             pending[key] = frame
             if mode == "progress-hold":
                 base = {"account_id": params["account_id"], "direction": "download", "chat_id": params["chat_id"], "message_id": params["message_id"], "done_bytes": 99}
