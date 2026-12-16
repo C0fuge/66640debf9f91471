@@ -10,7 +10,7 @@ import { validChannelCommentRequest, validChannelCommentReceipt } from "../chann
 import { validConversationRead, validReadScopeToken } from "../conversationRead";
 import { validUnreadAttentionList, validUnreadAttentionParams } from "../unreadAttention";
 import { scheduledTime, validTextAcceptance } from "../textSchedule";
-import { validForwardBatchRequest, validForwardBatchResult, validForwardReview, type ForwardBatchRequest, type ForwardSource } from "../messageForward";
+import { validForwardBatchRequest, validForwardBatchResult, validForwardReview, validForwardSelectionReviewRequest, type ForwardBatchRequest, type ForwardReviewRequest } from "../messageForward";
 import { validPaidReceipt,validPaidReview,paidCount,starAmount,paidToken } from "../paidReactions";
 import { isReactionKey } from "../../components/thread/reactions";
 import { lockMethods,validLockParams,validLockState } from "../appLock";
@@ -240,6 +240,13 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         }
         if (!closed(reply, ["ok", "value"]) || !validFileImportReply(method, value, input)) throw unknown;
         return structuredClone(value) as Awaited<ReturnType<CoreOperations[K]>>;
+      }
+      if (name === "reviewMessageForward") {
+        const input: unknown = params;
+        if (isObject(input) && Object.hasOwn(input, "additionalSources")) {
+          if (!validForwardSelectionReviewRequest(input)) throw failure("invalid_request");
+          params = structuredClone<ForwardReviewRequest>(input) as typeof params;
+        }
       }
       if (name === "forwardMessageToChats") {
         if (!validForwardBatchRequest(params)) throw failure("invalid_request");
@@ -778,9 +785,9 @@ export function createClient(send: Request, subscribe: CoreClient["subscribe"]):
         }
       }
       if (name === "listChats" && (!Array.isArray(value) || !value.every(row => isObject(row) && validChatPreviewFields(row)))) throw failure("unavailable");
-      if (name === "reviewMessageForward" && !validForwardReview(value, params as ForwardSource)) throw failure("unavailable");
+      if (name === "reviewMessageForward" && !validForwardReview(value, params as ForwardReviewRequest)) throw failure("unavailable");
       if (name === "forwardMessageToChats") {
-        if (!closed(reply, ["ok", "value"]) || !validForwardBatchResult(value, (params as ForwardBatchRequest).targetChatIds)) {
+        if (!closed(reply, ["ok", "value"]) || !validForwardBatchResult(value, (params as ForwardBatchRequest).targetChatIds, (params as ForwardBatchRequest).messageCount)) {
           throw { ...failure("unavailable"), outcomeUnknown: true, retrySafe: false };
         }
         value = structuredClone(value);

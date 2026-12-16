@@ -366,9 +366,9 @@ impl App {
             Request::LookupUsername {account_id,username}=>self.pinned.lookup_contact(account_id,username,false).await,
             Request::LookupPhone {account_id,phone}=>self.pinned.lookup_contact(account_id,phone,true).await,
             Request::SetContact {account_id,user_id,contact_context,change}=>self.pinned.set_contact(account_id,user_id,contact_context,change).await,
-            Request::ReviewMessageForward {thread,selection,query}=>self.pinned.review_message_forward(thread,selection,query).await,
+            Request::ReviewMessageForward {thread,selection,query,additional_sources}=>self.pinned.review_message_forward(thread,selection,query,additional_sources).await,
             Request::ForwardMessage {thread,context,target_chat_id}=>self.pinned.forward_message(thread,context,target_chat_id).await,
-            Request::ForwardMessageToChats {thread,context,target_chat_ids}=>self.pinned.forward_to_chats(thread,context,target_chat_ids,caller).await,
+            Request::ForwardMessageToChats {thread,context,target_chat_ids,drop_author,message_count}=>self.pinned.forward_to_chats(thread,context,target_chat_ids,drop_author,message_count,caller).await,
             Request::ListMessageReaders {thread,selection}=>{
                 let owner=self.text_admissions.replies.resolve(&thread.account_id,&selection)?;
                 self.pinned.message_readers(thread,selection,owner).await

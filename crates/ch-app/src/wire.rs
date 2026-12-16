@@ -34,6 +34,30 @@ fn only_true<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::
     }
 }
 
+const MAX_FORWARD_MESSAGES: usize = 16;
+
+fn forward_additional_sources<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<ForwardSource>, D::Error> {
+    let sources = Vec::deserialize(deserializer)?;
+    if (1..MAX_FORWARD_MESSAGES).contains(&sources.len()) {
+        Ok(sources)
+    } else {
+        Err(serde::de::Error::custom("expected 1 to 15 additional forward sources"))
+    }
+}
+
+fn forward_message_count<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<u8>, D::Error> {
+    let count = u8::deserialize(deserializer)?;
+    if (2..=MAX_FORWARD_MESSAGES).contains(&usize::from(count)) {
+        Ok(Some(count))
+    } else {
+        Err(serde::de::Error::custom("expected 2 to 16 forward messages"))
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Failure {
     Locked,
@@ -169,6 +193,14 @@ pub(crate) struct Thread {
     #[serde(deserialize_with = "Option::deserialize")]
     pub topic_id: Option<String>,
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ForwardSource {
+    pub thread: Thread,
+    pub selection: crate::replies::Selection,
+}
+
 impl Thread {
     pub fn chat_key(&self) -> ChatKey {
         ChatKey {
@@ -421,9 +453,23 @@ pub(crate) enum Request {
     LookupUsername {account_id:String,username:String},
     LookupPhone {account_id:String,phone:String},
     SetContact {account_id:String,user_id:String,contact_context:String,change:crate::pinned::ContactChange},
-    ReviewMessageForward {thread:Thread,selection:crate::replies::Selection,query:String},
+    ReviewMessageForward {
+        thread: Thread,
+        selection: crate::replies::Selection,
+        query: String,
+        #[serde(default, deserialize_with = "forward_additional_sources")]
+        additional_sources: Vec<ForwardSource>,
+    },
     ForwardMessage {thread:Thread,context:String,target_chat_id:String},
-    ForwardMessageToChats {thread:Thread,context:String,target_chat_ids:Vec<String>},
+    ForwardMessageToChats {
+        thread: Thread,
+        context: String,
+        target_chat_ids: Vec<String>,
+        #[serde(default, deserialize_with = "only_true")]
+        drop_author: bool,
+        #[serde(default, deserialize_with = "forward_message_count")]
+        message_count: Option<u8>,
+    },
     ListMessageReaders {thread:Thread,selection:crate::replies::Selection},
     ListMessageEditHistory {thread:Thread,selection:crate::replies::Selection,before:Option<String>},
     TranslateMessage {thread:Thread,selection:crate::replies::Selection,to_language:String},

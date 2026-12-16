@@ -30,6 +30,13 @@ const history: HistoryPage = {
     sentAt: "1700000000000", senderName: "Sample sender", text: "Saved fixture message", entities: [], mediaKind: null,
     edited: false, deleted: false, delivery: null } }],
 };
+if (flags.has("selection")) {
+  const first = history.items[0];
+  if (first.kind === "message") for (const index of [2, 3]) history.items.push({
+    kind: "message", message: { ...first.message, rowKey: String(index), messageId: String(40 + index),
+      text: `Fixture message ${index}`, sentAt: String(1700000000000 + index * 1000) },
+  });
+}
 const recipients: ForwardRecipient[] = [
   { chatId: "alpha", title: "Shared name", kind: "group" },
   { chatId: "beta", title: "Shared name", kind: "dm" },
@@ -37,7 +44,7 @@ const recipients: ForwardRecipient[] = [
   ...Array.from({ length: 14 }, (_, index): ForwardRecipient => ({ chatId: "room-" + index, title: "Desk " + index, kind: "group" })),
 ];
 let reviewSerial = 0;
-const issued = new Map<string, ForwardRecipient[]>();
+const issued = new Map<string, { recipients: ForwardRecipient[]; count: number }>();
 let mode: "partial" | "refused" | "reorder" | "lost" = "partial";
 let holdBatch = false;
 let locked = false;
@@ -63,20 +70,23 @@ const adapter = createClient(async request => {
     case "reviewMessageForward": {
       const current = request.params.query === "desk" ? recipients.slice(3) : recipients;
       const context = (++reviewSerial).toString(16).padStart(32, "0");
-      issued.set(context, current);
-      return ok({ accountId: "owner", messageId: "41", recipients: current, context, more: false });
+      const messageId = request.params.selection.messageId;
+      const messageIds = [messageId, ...(request.params.additionalSources ?? []).map(item => item.selection.messageId)];
+      issued.set(context, { recipients: current, count: messageIds.length });
+      return ok({ accountId: "owner", messageId, recipients: current, context, more: false,
+        ...(messageIds.length > 1 ? { messageIds } : {}), ...(flags.has("selection") ? { canDropAuthor: true } : {}) });
     }
     case "forwardMessage": {
       const supplied = issued.get(request.params.context);
       issued.delete(request.params.context);
-      return supplied?.some(row => row.chatId === request.params.targetChatId)
+      return supplied?.recipients.some(row => row.chatId === request.params.targetChatId)
         ? ok(null) : { ok: false, error: { code: "conflict", message: "Invalid synthetic review" } };
     }
     case "forwardMessageToChats": {
-      const { context, targetChatIds } = request.params;
+      const { context, targetChatIds, messageCount } = request.params;
       const supplied = issued.get(context);
       issued.delete(context);
-      if (!supplied || targetChatIds.some(id => !supplied.some(row => row.chatId === id))) return { ok: false, error: { code: "conflict", message: "Invalid synthetic review" } };
+      if (!supplied || supplied.count !== (messageCount ?? 1) || targetChatIds.some(id => !supplied.recipients.some(row => row.chatId === id))) return { ok: false, error: { code: "conflict", message: "Invalid synthetic review" } };
       if (holdBatch) {
         holdBatch = false;
         await new Promise<void>(resolve => { release = resolve; });
@@ -84,7 +94,9 @@ const adapter = createClient(async request => {
       if (mode === "lost") throw Error("synthetic transport loss");
       const items = targetChatIds.map((chatId, index) => {
         const status: ForwardStatus = index === 0 ? "sent" : index > 1 ? "notAttempted" : mode === "refused" ? "refused" : "unknown";
-        return { chatId, status };
+        return { chatId, status, ...(messageCount === undefined ? {} : {
+          forwarded: status === "sent" ? messageCount : status === "unknown" ? 1 : 0,
+        }) };
       });
       return ok({ items: mode === "reorder" ? items.reverse() : items });
     }
@@ -107,6 +119,7 @@ Object.assign(window, { batchForwardFixture: {
     emit({ kind: "account", accountId: "owner" });
   },
   lifecycle: () => emit({ kind: "accountActivityReset", accountId: "owner" }),
+  clearHistory: () => emit({ kind: "historyClear", accountId: "owner", chatId: "source" }),
   reauthenticate: () => {
     inventory.accounts[0].state = "auth_required";
     emit({ kind: "account", accountId: "owner" });

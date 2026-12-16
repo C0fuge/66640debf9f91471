@@ -5,9 +5,10 @@ import { messageActions, type MessageAction } from "./actions";
 
 export type ActionSelection = { kind: "edit" | "delete" | "pin" | "unpin"; message: Message; deleteForMe: boolean; caption?: true };
 
-export function MessageActionButtons({ client, plugin, message, disabled, select, reply, profile, forward }: {
+export function MessageActionButtons({ client, plugin, message, disabled, select, reply, profile, forward, forwardSelection }: {
   client: CoreClient; plugin?: PluginSummary | null; message: Message; disabled: boolean; select: (action: ActionSelection) => void;
   reply?: () => void; profile?: () => void; forward?: () => void;
+  forwardSelection?: { active: boolean; disabled: boolean; toggle: () => void };
 }) {
   const { t } = useLocale();
   const actions = messageActions(client, plugin, message);
@@ -18,6 +19,8 @@ export function MessageActionButtons({ client, plugin, message, disabled, select
     {profile && <button type="button" disabled={disabled} onClick={profile}>{t("View user profile")}</button>}
     {reply && <button type="button" disabled={disabled} onClick={reply}>{t("Reply")}</button>}
     {forward && <button type="button" disabled={disabled} onClick={forward}>{t("Forward")}</button>}
+    {forwardSelection && <button type="button" aria-pressed={forwardSelection.active}
+      disabled={disabled || forwardSelection.disabled} onClick={forwardSelection.toggle}>{t("Select for forwarding")}</button>}
     {actions.showEdit && <button type="button" disabled={disabled || !actions.edit} onClick={() => choose("edit")}>{t(actions.editCaption ? "Edit caption" : "Edit")}</button>}
     {actions.showDelete && <button type="button" disabled={disabled || !actions.delete} onClick={() => choose("delete")}>{t("Delete")}</button>}
     {message.isPinned ? actions.showUnpin && <button type="button" disabled={disabled || !actions.unpin} onClick={() => choose("unpin")}>{t("Unpin")}</button>

@@ -10,10 +10,15 @@ use std::path::Path;
 struct Fixture {
     app: Arc<App>,
     thread: Thread,
+    plugin: &'static str,
 }
 
 impl Fixture {
     async fn new(mode: &str) -> Self {
+        Self::with_plugin("max", mode).await
+    }
+
+    async fn with_plugin(plugin: &'static str, mode: &str) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let mut config = CoreConfig::new(root, Arc::new(MemorySecretStore::new()));
@@ -36,14 +41,14 @@ impl Fixture {
                 .env
                 .insert(key.into(), path.to_string_lossy().into_owned());
         }
-        let plugins = root.join("plugins/max");
+        let plugins = root.join("plugins").join(plugin);
         std::fs::create_dir_all(&plugins).unwrap();
         let script =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/batch_forward_plugin.py");
         std::fs::write(
             plugins.join("plugin.json"),
             json!({
-                "id": "max", "name": "Fixture", "version": "0.0.1", "api_version": "1.0.0",
+                "id": plugin, "name": "Fixture", "version": "0.0.1", "api_version": "1.0.0",
                 "entry": ["python3", "-B", "-s", script, mode],
                 "brand_color": "#123456", "multi_account": true, "auth_methods": ["none"],
             })
@@ -55,7 +60,7 @@ impl Fixture {
         let mut changes = app.core.subscribe();
         app.core
             .accounts()
-            .add(NewAccount::new("max").id("owner"))
+            .add(NewAccount::new(plugin).id("owner"))
             .await
             .unwrap();
         tokio::time::timeout(Duration::from_secs(8), async {
@@ -73,7 +78,7 @@ impl Fixture {
         wait_for(|| {
             app.core
                 .host()
-                .connected_account_token("max", "owner")
+                .connected_account_token(plugin, "owner")
                 .is_some()
         })
         .await;
@@ -109,6 +114,7 @@ impl Fixture {
         .unwrap();
         Self {
             app,
+            plugin,
             thread: Thread {
                 account_id: "owner".into(),
                 chat_id: "source".into(),
@@ -118,8 +124,29 @@ impl Fixture {
     }
 
     async fn review(&self, query: &str) -> Value {
+        let review = self.review_response(query).await;
+        assert_eq!(review.as_object().unwrap().len(), 5);
+        review["context"].clone()
+    }
+
+    async fn review_response(&self, query: &str) -> Value {
+        let selection = self.selection(&self.thread, "10").await;
+        let response = self
+            .app
+            .request(json!({
+                "method": "reviewMessageForward",
+                "params": {"thread": &self.thread, "query": query, "selection": selection},
+            }))
+            .await;
+        assert_eq!(response["ok"], true, "{response}");
+        let review = response["value"].clone();
+        assert!(review["context"].is_string(), "{review}");
+        review
+    }
+
+    async fn selection(&self, thread: &Thread, message_id: &str) -> Value {
         let page = self.app.request(json!({
-            "method": "history", "params": {"thread": &self.thread, "window": {"kind": "latest"}, "limit": 20},
+            "method": "history", "params": {"thread": thread, "window": {"kind": "latest"}, "limit": 20},
         })).await;
         assert_eq!(page["ok"], true, "{page}");
         let page = &page["value"];
@@ -127,19 +154,51 @@ impl Fixture {
             .as_array()
             .unwrap()
             .iter()
-            .find(|row| row["message"]["messageId"] == "10")
+            .find(|row| row["message"]["messageId"] == message_id)
             .unwrap();
-        let response = self.app.request(json!({
+        json!({
+            "messageId": message_id, "rowKey": row["message"]["rowKey"], "ownerContext": page["ownerContext"],
+        })
+    }
+
+    async fn multi_review_request(&self) -> Value {
+        self.app
+            .read(|db| {
+                let source = ch_db::get_conversation(db.conn(), "owner", "source")?.unwrap();
+                ch_db::insert_topic(
+                    db.conn(),
+                    &ch_db::TopicRow {
+                        conversation_id: source.id,
+                        topic_id: "77".into(),
+                        title: "Synthetic topic".into(),
+                        ..Default::default()
+                    },
+                )?;
+                ch_db::insert_message(
+                    db.conn(),
+                    &MessageRow {
+                        conversation_id: source.id,
+                        message_id: "11".into(),
+                        topic_id: Some("77".into()),
+                        direction: "in".into(),
+                        sent_at: 11,
+                        text: Some("synthetic additional source".into()),
+                        ..Default::default()
+                    },
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let mut topic = self.thread.clone();
+        topic.topic_id = Some("77".into());
+        let first = self.selection(&self.thread, "10").await;
+        let second = self.selection(&topic, "11").await;
+        json!({
             "method": "reviewMessageForward",
-            "params": {"thread": &self.thread, "query": query, "selection": {
-                "messageId": "10", "rowKey": row["message"]["rowKey"], "ownerContext": page["ownerContext"],
-            }},
-        })).await;
-        assert_eq!(response["ok"], true, "{response}");
-        let review = response["value"].clone();
-        assert_eq!(review.as_object().unwrap().len(), 5);
-        assert!(review["context"].is_string(), "{review}");
-        review["context"].clone()
+            "params": {"thread": &self.thread, "query": "", "selection": first,
+                "additionalSources": [{"thread": topic, "selection": second}]},
+        })
     }
 
     fn trace(&self) -> Vec<Value> {
@@ -157,7 +216,7 @@ impl Fixture {
             .core
             .host()
             .call(
-                "max",
+                self.plugin,
                 "messages.fetch_recent",
                 &MessagesFetchRecentParams {
                     account_id: self.thread.account_id.clone(),
@@ -177,6 +236,23 @@ impl Fixture {
                 let mut row = ch_db::get_conversation(db.conn(), "owner", chat)?.unwrap();
                 row.title = Some("replacement title".into());
                 ch_db::update_conversation(db.conn(), &row)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn replace_recipient(&self, chat: &'static str) {
+        self.app
+            .read(move |db| {
+                let row = ch_db::get_conversation(db.conn(), "owner", chat)?.unwrap();
+                let generation = ch_db::history_generation(db.conn(), row.id)?;
+                assert!(ch_db::delete_conversation(db.conn(), row.id)?);
+                let replacement = ch_db::insert_conversation(db.conn(), &row)?;
+                assert_ne!(
+                    ch_db::history_generation(db.conn(), replacement)?,
+                    generation
+                );
                 Ok(())
             })
             .await
@@ -210,15 +286,174 @@ fn send(thread: &Thread, context: &Value, destinations: &[&str]) -> Value {
     }})
 }
 
+fn send_multiple(thread: &Thread, context: &Value, destinations: &[&str]) -> Value {
+    let mut batch = send(thread, context, destinations);
+    batch["params"]["messageCount"] = json!(2);
+    batch
+}
+
 fn verified_trace(f: &Fixture, destinations: &[&str]) {
     let calls = f.trace();
     assert_eq!(calls.len(), destinations.len(), "{calls:?}");
     for (call, chat) in calls.iter().zip(destinations) {
-        assert_eq!(call["account_id"], "owner");
-        assert_eq!(call["from_chat_id"], "source");
-        assert_eq!(call["to_chat_id"], *chat);
-        assert_eq!(call["message_ids"], json!(["10"]));
+        assert_eq!(
+            *call,
+            json!({"account_id":"owner","from_chat_id":"source","to_chat_id":chat,"message_ids":["10"]})
+        );
     }
+}
+
+#[tokio::test]
+async fn original_literal_capability_advertises_and_writes_exact_drop_author() {
+    let f = Fixture::with_plugin("telegram", "drop_author").await;
+    let review = f.review_response("").await;
+    assert_eq!(review.as_object().unwrap().len(), 6);
+    assert_eq!(review["canDropAuthor"], true);
+    let mut batch = send(&f.thread, &review["context"], &["b", "a"]);
+    batch["params"]["dropAuthor"] = json!(true);
+    let raw = batch.to_string();
+    assert_eq!(
+        f.app.request_raw(raw.clone()).await,
+        json!({"ok":true,"value":{"items":[
+            {"chatId":"b","status":"sent"},{"chatId":"a","status":"sent"}
+        ]}})
+    );
+    assert_eq!(f.app.request_raw(raw).await["error"]["code"], "conflict");
+    assert!(f.has_sent("b", "41").await && f.has_sent("a", "42").await);
+    assert_eq!(
+        f.trace(),
+        ["b", "a"].map(|chat| json!({
+            "account_id":"owner","from_chat_id":"source","to_chat_id":chat,
+            "message_ids":["10"],"drop_author":true,
+        }))
+    );
+    f.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn absent_or_nonliteral_drop_author_capability_refuses_before_write() {
+    for (plugin, mode) in [("max", "good"), ("telegram", "drop_author_params")] {
+        let f = Fixture::with_plugin(plugin, mode).await;
+        let review = f.review_response("").await;
+        assert!(review.get("canDropAuthor").is_none(), "{review}");
+        let batch = send(&f.thread, &review["context"], &["a"]);
+        let mut hidden_author = batch.clone();
+        hidden_author["params"]["dropAuthor"] = json!(true);
+        assert_eq!(
+            f.app.request_raw(hidden_author.to_string()).await["error"]["code"],
+            "unsupported"
+        );
+        verified_trace(&f, &[]);
+        assert!(!f.has_sent("a", "41").await);
+        assert_eq!(
+            f.app.request(batch).await,
+            json!({"ok":true,"value":{"items":[{"chatId":"a","status":"sent"}]}})
+        );
+        verified_trace(&f, &["a"]);
+        f.app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn multi_review_binds_all_source_topics_and_preserves_delivery_order() {
+    let f = Fixture::new("good").await;
+    let request = f.multi_review_request().await;
+    let mut invalid = request.clone();
+    invalid["params"]["additionalSources"][0]["thread"]["accountId"] = json!("foreign");
+    assert_eq!(
+        f.app.request(invalid).await["error"]["code"],
+        "invalid_request"
+    );
+    let mut invalid = request.clone();
+    invalid["params"]["additionalSources"][0]["selection"] = request["params"]["selection"].clone();
+    assert_eq!(
+        f.app.request(invalid).await["error"]["code"],
+        "invalid_request"
+    );
+    let mut invalid = request.clone();
+    invalid["params"]["additionalSources"][0]["thread"]["topicId"] = Value::Null;
+    assert_eq!(f.app.request(invalid).await["error"]["code"], "conflict");
+    let mut empty = request.clone();
+    empty["params"]["query"] = json!("no synthetic recipient matches");
+    assert_eq!(
+        f.app.request(empty).await,
+        json!({"ok":true,"value":{
+            "accountId":"owner","messageId":"10","messageIds":["10","11"],
+            "recipients":[],"context":null,"more":false,
+        }})
+    );
+    let review = f.app.request(request).await;
+    assert_eq!(review["ok"], true, "{review}");
+    assert_eq!(review["value"]["messageIds"], json!(["10", "11"]));
+    let context = &review["value"]["context"];
+    let batch = send_multiple(&f.thread, context, &["b", "a"]);
+    for wrong in [
+        send(&f.thread, context, &["b", "a"]),
+        {
+            let mut wrong = batch.clone();
+            wrong["params"]["messageCount"] = json!(3);
+            wrong
+        },
+        json!({"method":"forwardMessage","params":{
+            "thread":&f.thread,"context":context,"targetChatId":"b",
+        }}),
+    ] {
+        assert_eq!(
+            f.app.request(wrong).await["error"]["code"],
+            "invalid_request"
+        );
+    }
+    verified_trace(&f, &[]);
+    let raw = batch.to_string();
+    assert_eq!(
+        f.app.request_raw(raw.clone()).await,
+        json!({"ok":true,"value":{"items":[
+            {"chatId":"b","status":"sent","forwarded":2},
+            {"chatId":"a","status":"sent","forwarded":2},
+        ]}})
+    );
+    assert_eq!(f.app.request_raw(raw).await["error"]["code"], "conflict");
+    assert_eq!(
+        f.trace(),
+        [("b", "10"), ("b", "11"), ("a", "10"), ("a", "11")].map(|(chat, id)| json!({
+            "account_id":"owner","from_chat_id":"source","to_chat_id":chat,"message_ids":[id],
+        }))
+    );
+    f.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn multi_receipt_counts_only_confirmed_sources_before_recipient_replacement() {
+    let f = Fixture::new("hold").await;
+    let review = f.app.request(f.multi_review_request().await).await;
+    assert_eq!(review["ok"], true, "{review}");
+    let send = send_multiple(&f.thread, &review["value"]["context"], &["a", "b"]);
+    let app = f.app.clone();
+    let once = send.clone();
+    let pending = tokio::spawn(async move { app.request(once).await });
+    wait_for(|| f.trace().len() == 2).await;
+    assert!(f.has_sent("a", "41").await);
+    f.replace_recipient("a").await;
+    f.release().await.unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(8), pending)
+            .await
+            .unwrap()
+            .unwrap(),
+        json!({"ok":true,"value":{"items":[
+            {"chatId":"a","status":"unknown","forwarded":1},
+            {"chatId":"b","status":"notAttempted","forwarded":0},
+        ]}})
+    );
+    assert!(!f.has_sent("a", "42").await);
+    assert_eq!(f.app.request(send).await["error"]["code"], "conflict");
+    assert_eq!(
+        f.trace(),
+        ["10", "11"].map(|id| json!({
+            "account_id":"owner","from_chat_id":"source","to_chat_id":"a","message_ids":[id],
+        }))
+    );
+    f.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -507,6 +742,8 @@ async fn original_socket_rejects_batch_ambiguity_before_app_admission_or_dispatc
     let hidden_batch =
         r#"{"method":"forwardMessageToCh\u0061ts","meth\u006fd":"inventory","params":{}}"#
             .to_owned();
+    let attribution =
+        |member| format!(r#"{{"method":"forwardMessageToChats","params":{{{params},{member}}}}}"#);
     for malformed in [
         duplicate_targets,
         escaped_targets,
@@ -514,6 +751,17 @@ async fn original_socket_rejects_batch_ambiguity_before_app_admission_or_dispatc
         duplicate_params,
         hidden_batch,
         request.replace(r#""accountId":"owner""#, r#""accountId":"""#),
+        attribution(r#""dropAuthor":true,"drop\u0041uthor":true"#),
+        attribution(r#""drop_author":true"#),
+        attribution(r#""dropAuthor":false"#),
+        attribution(r#""dropAuthor":null"#),
+        attribution(r#""dropAuthor":"true""#),
+        attribution(r#""messageCount":2,"messageC\u006funt":2"#),
+        attribution(r#""message_count":2"#),
+        attribution(r#""messageCount":1"#),
+        attribution(r#""messageCount":17"#),
+        attribution(r#""messageCount":2.0"#),
+        attribution(r#""messageCount":null"#),
     ] {
         let frame = format!(r#"{{"id":"batch","request":{malformed}}}"#);
         assert_eq!(original_socket_request(&f, frame, true).await, (0, 0, None));

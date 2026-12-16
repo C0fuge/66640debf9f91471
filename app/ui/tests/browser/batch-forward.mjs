@@ -188,6 +188,40 @@ try {
   assert.deepEqual(await forwards(), [{ method: "forwardMessage", params: {
     thread: { accountId: "owner", chatId: "source", topicId: null }, context: "1".padStart(32, "0"), targetChatId: "beta",
   } }]);
+  await page.goto(new URL("?selection", base).href);
+  await selectSource();
+  for (const id of ["42", "41", "43"]) {
+    await page.locator(`.thread-row[data-message-id="${id}"]`).getByRole("button", { name: "Select for forwarding", exact: true }).click();
+  }
+  const selectedMessages = page.getByRole("group", { name: "Selected messages", exact: true });
+  await selectedMessages.getByText("Selected messages: 3", { exact: true }).waitFor();
+  await selectedMessages.getByRole("button", { name: "Forward selected messages", exact: true }).click();
+  await check("Shared name · beta").check();
+  await check("Shared name · alpha").check();
+  await check("Hide sender’s name").check();
+  assert.deepEqual(await forwards(), []);
+  await snapshot("selected");
+  await page.evaluate(() => window.batchForwardFixture.next("partial", true));
+  await button("Forward to 2 chats").click();
+  await page.waitForFunction(() => window.batchForwardFixture.held());
+  const selectedReviews = await reviewCalls();
+  assert.equal(selectedReviews.length, 1);
+  assert.deepEqual([selectedReviews[0].params.selection.messageId,
+    ...selectedReviews[0].params.additionalSources.map(item => item.selection.messageId)], ["42", "41", "43"]);
+  assert.deepEqual((await forwards()).map(call => [call.params.context, call.params.targetChatIds, call.params.dropAuthor, call.params.messageCount]), [
+    ["1".padStart(32, "0"), ["alpha", "beta"], true, 3],
+  ]);
+  await page.evaluate(() => window.batchForwardFixture.clearHistory());
+  await dialog.waitFor();
+  await page.evaluate(() => window.batchForwardFixture.release());
+  await dialog.getByRole("heading", { name: "Forward results", exact: true }).waitFor();
+  assert.deepEqual(await resultRows().allTextContents(), [
+    "Shared name · alpha3 of 3 messages forwarded", "Shared name · beta1 of 3 messages forwarded · Not confirmed",
+  ]);
+  assert.equal((await forwards()).length, 1);
+  await button("Close").click();
+  await selectedMessages.waitFor({ state: "detached" });
+
   await page.goto(new URL("?withLockBoundary", base).href);
   await selectSource();
   await opener("Forward").click();

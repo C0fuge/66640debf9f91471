@@ -4,7 +4,7 @@ import type { ChatNotificationMethod, NotificationExceptionsPage, NotificationEx
 import type { NativeFileDrop } from "./nativeFileDrop";
 import type { AppendFileImport, BeginFileImport, FileImportMethod, FileImportTarget, RecordingEnqueue } from "./fileImport";
 import type { ConversationRead } from "./conversationRead";
-import type { ForwardBatchRequest, ForwardBatchResult, ForwardReview } from "./messageForward";
+import type { ForwardBatchRequest, ForwardBatchResult, ForwardReview, ForwardReviewRequest } from "./messageForward";
 import type { AppPreferences, PreferencesView } from "../preferences/model";
 import type { GifSearch, GifSearchPage, GifSend, SavedGifSelection, SavedGifs } from "./savedGifs";
 import type { EmojiPackList, EmojiPackView, EmojiSource } from "./emojiMedia";
@@ -664,7 +664,7 @@ export interface CoreOperations {
   listBotCommands(params:{source:BotCommandSource}):Promise<BotCommandsView>;
   listMessageReplies(params:InThread & {selection:ReplySelection;limit:32;cursor:string|null}):Promise<MessageRepliesView>;
   sendChannelComment(params: ChannelCommentRequest): Promise<ChannelCommentReceipt>;
-  reviewMessageForward(params:InThread & {selection:ReplySelection; query:string}):Promise<ForwardReview>;
+  reviewMessageForward(params:ForwardReviewRequest):Promise<ForwardReview>;
   forwardMessage(params:InThread & {context:string; targetChatId:string}):Promise<null>;
   forwardMessageToChats(params: ForwardBatchRequest): Promise<ForwardBatchResult>;
   listMessageReaders(params:InThread & {selection:ReplySelection}):Promise<MessageReadersView>;

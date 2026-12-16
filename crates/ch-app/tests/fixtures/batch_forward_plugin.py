@@ -24,9 +24,14 @@ for line in sys.stdin:
     method, request_id = frame.get("method"), frame.get("id")
     params = frame.get("params", {})
     if method == "initialize":
+        capabilities = {"forward": True}
+        if mode == "drop_author":
+            capabilities["forward.drop_author"] = True
+        elif mode == "drop_author_params":
+            capabilities["forward.drop_author"] = {}
         write({"id": request_id, "result": {
             "api_version": "1.0.0", "plugin_version": "0.0.1",
-            "capabilities": {"forward": True},
+            "capabilities": capabilities,
         }})
     elif method in ("account.start", "account.stop", "ping", "shutdown"):
         write({"id": request_id, "result": {}})

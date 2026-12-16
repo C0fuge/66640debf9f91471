@@ -4,7 +4,7 @@ import { validServiceAction } from "../core/serviceActions";
 import { channelCommentCount } from "../core/channelComments";
 import { chatActivityFor } from "../core/chatActivity";
 import { ChatActivityLabel, useChatActivities } from "./ChatActivity";
-import { forwardSupported, type ForwardSource } from "../core/messageForward";
+import { forwardSelectionLimit, forwardSupported, type ForwardSource } from "../core/messageForward";
 import { ForwardMessageDialog } from "./thread/ForwardMessageDialog";
 import { ChatExportButton } from "./ChatExportButton";
 import { groupActionLedger } from "./groups/groupActionLedger";
@@ -91,7 +91,11 @@ function messageEmoji(thread: ThreadKey, message: Message, context: ReplyOwnerCo
   });
 }
 
-function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile, selectMentionProfile,selectReplies,channelComments,selectReaders,selectTranslation,selectTranscription,selectBotButton,selectViewer,viewerBusy,selectEmoji,selectForward,selectEditHistory }: {
+function forwardSelectionKey(source: ForwardSource) {
+  return JSON.stringify([threadId(source.thread), source.selection.rowKey, source.selection.messageId]);
+}
+
+function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess, disabled, select, selectPoll, selectMedia, selectReactions, ownerContext, profileOwnerContext, selectProfile, selectMentionProfile,selectReplies,channelComments,selectReaders,selectTranslation,selectTranscription,selectBotButton,selectViewer,viewerBusy,selectEmoji,selectForward,selectEditHistory,forwardSelections,toggleForwardSelection }: {
   thread: ThreadKey; message: Message; date: ReturnType<typeof messageDate>; showSender: boolean;
   client: CoreClient; plugin?: PluginSummary | null; disabled: boolean; select: (action: ActionSelection) => void; selectPoll: (poll: PollSelection) => void;
   mediaAccess?: MediaAccess; selectMedia: (media: MediaSelection) => void;
@@ -108,6 +112,8 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
   selectViewer:(target:CachedMediaTarget)=>void;viewerBusy:boolean;
   selectEmoji?: (selection:MessageEmoji) => void;
   selectForward?: (source: ForwardSource) => void;
+  forwardSelections: readonly ForwardSource[];
+  toggleForwardSelection?: (source: ForwardSource) => void;
   selectEditHistory?: (selection: ReplySelection) => void;
 }) {
   const { t, renderNotice, locale } = useLocale();
@@ -116,9 +122,11 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
   const profile = senderSelection(thread, message, profileOwnerContext);
   const forwardThread = {...thread, topicId: message.topicId};
   const forwarded = selectForward ? replySelection(forwardThread, message, profileOwnerContext) : null;
-  const forward = forwarded && selectForward ? () => selectForward({thread: forwardThread, selection: {
-    messageId:forwarded.messageId, rowKey:forwarded.rowKey, ownerContext:forwarded.ownerContext,
-  }}) : undefined;
+  const forwardSource = forwarded ? { thread: forwardThread, selection: {
+    messageId: forwarded.messageId, rowKey: forwarded.rowKey, ownerContext: forwarded.ownerContext,
+  } } : null;
+  const forward = forwardSource && selectForward ? () => selectForward(forwardSource) : undefined;
+  const selected = !!forwardSource && forwardSelections.some(source => forwardSelectionKey(source) === forwardSelectionKey(forwardSource));
   const readers=selectReaders?messageExtraTarget("readers",thread,message,profileOwnerContext):null;
   const translation=selectTranslation?messageExtraTarget("translation",thread,message,profileOwnerContext):null;
   const transcription=selectTranscription?messageExtraTarget("transcription",thread,message,profileOwnerContext):null;
@@ -176,6 +184,10 @@ function Bubble({ thread, message, date, showSender, client, plugin, mediaAccess
       {message.direction === "out" && message.delivery && <span>{deliveryLabel(message.delivery, renderNotice)}</span>}
     </footer>
     <MessageActionButtons client={client} plugin={plugin} message={message} disabled={disabled} select={select} forward={forward}
+      forwardSelection={forwardSource && toggleForwardSelection ? {
+        active: selected, disabled: !selected && forwardSelections.length >= forwardSelectionLimit,
+        toggle: () => toggleForwardSelection(forwardSource),
+      } : undefined}
       profile={profile && selectProfile ? () => selectProfile(profile) : undefined} reply={reply ? () => {
       const current = draft.snapshot();
       if (!current.pending && !current.uncertain && current.storage !== "loading") draft.update({ reply, error: null });
@@ -336,15 +348,34 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
   const [notice, setNotice] = useState("");
   const [action, setAction] = useState<ActionSelection | null>(null);
   const [forwardSource, setForwardSource] = useState<ForwardSource | null>(null);
+  const [forwardSelections, setForwardSelections] = useState<ForwardSource[]>([]);
+  const [additionalForwards, setAdditionalForwards] = useState<ForwardSource[]>([]);
   const startedForwardBatch = useRef<ForwardSource | null>(null);
+  const forwardEpoch = useRef(0);
+  const selectionForwardEpoch = useRef<number | null>(null);
   const forwardNeedsAuth = account?.state === "auth_required";
   useLayoutEffect(() => {
     startedForwardBatch.current = null;
     setForwardSource(null);
+    setAdditionalForwards([]);
+    setForwardSelections([]);
   }, [client, account?.pluginId, account?.enabled, forwardNeedsAuth]);
   const canForward = forwardSupported(client) && !!plugin?.capabilities?.forward && plugin.phase === "running"
     && account?.accountId === thread.accountId && account.enabled && account.phase === "running"
     && account.state === "connected" && !account.reconnecting;
+  const canSelectForward = canForward && batchForward === true && typeof client.forwardMessageToChats === "function";
+  useLayoutEffect(() => { ++forwardEpoch.current; }, [client, canSelectForward, account?.pluginId]);
+  function toggleForwardSelection(source: ForwardSource) {
+    const key = forwardSelectionKey(source);
+    setForwardSelections(current => current.some(value => forwardSelectionKey(value) === key)
+      ? current.filter(value => forwardSelectionKey(value) !== key)
+      : current.length < forwardSelectionLimit ? [...current, source] : current);
+  }
+  function openSingleForward(source: ForwardSource) {
+    selectionForwardEpoch.current = null;
+    setAdditionalForwards([]);
+    setForwardSource(source);
+  }
   const [poll, setPoll] = useState<PollSelection | null>(null);
   const [media, setMedia] = useState<MediaSelection | null>(null);
   const [viewer, setViewer] = useState<{ id: number; target: CachedMediaTarget; gallery: CachedMediaTarget[] } | null>(null);
@@ -623,21 +654,25 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     void client.subscribe(change=>{
       if (!active) return;
       if (change.kind === "accountActivityReset" && change.accountId === thread.accountId) {
+        ++forwardEpoch.current;
         const receiptSource = startedForwardBatch.current;
         setForwardSource(current => current === receiptSource ? current : null);
+        setForwardSelections([]);
       }
       if (change.kind === "reset" || change.kind === "historyClear"
         && change.accountId === thread.accountId && change.chatId === thread.chatId) {
         ++navigationEpoch.current;
+        ++forwardEpoch.current;
         previewNav.invalidate();
         focusRow.current = null;
         scrollTarget.current = {bottom: true};
         latestLimit.current = pageSize;
-        // A transport reset revokes unused reviews. An original dispatched batch
-        // still needs to show its result or the transport's uncertainty.
-        const receiptSource = change.kind === "reset" ? startedForwardBatch.current : null;
+        // Revocation closes unused reviews. A dispatched batch still needs
+        // to show the original result, including after clearing its source.
+        const receiptSource = startedForwardBatch.current;
         startedForwardBatch.current = receiptSource;
         setForwardSource(current => current === receiptSource ? current : null);
+        setForwardSelections([]);
         setPage(null);setCachedFocus(false);setFocusedHistoryKey(null);setAction(null);setProfile(null);
         setReplySource(null);setExtraSource(null);setPoll(null);setReaction(null);setMedia(null);closeViewer();
         setSearchOpen(false);setSharedMediaOpen(false);setPinned(false);setNotice("");reads.reload();
@@ -1061,7 +1096,7 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
         const { messageId, rowKey, ownerContext } = source;
         const selection: ForwardSource = { thread: exact, selection: { messageId, rowKey, ownerContext } };
         galleryOrigins.current.set(selection, origin);
-        setForwardSource(selection);
+        openSingleForward(selection);
       } else return false;
       closeViewer();
       return true;
@@ -1157,7 +1192,8 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
         selectReaders={canReadReaders?setExtraSource:undefined} selectTranslation={canTranslate?setExtraSource:undefined}
         selectTranscription={canTranscribe?setExtraSource:undefined}
         selectBotButton={canPressBotButton?setExtraSource:undefined}
-        selectForward={canForward?setForwardSource:undefined}
+        selectForward={canForward ? openSingleForward : undefined}
+        forwardSelections={forwardSelections} toggleForwardSelection={canSelectForward ? toggleForwardSelection : undefined}
         selectEditHistory={client.listMessageEditHistory?setEditHistory:undefined}
         ownerContext={chat.canPost === false ? null : page?.ownerContext ?? null}
         disabled={reads.busy || !reads.subscribed || actionBusy || reloadRequired} select={setAction} selectPoll={setPoll} selectMedia={setMedia} selectReactions={setReaction} />
@@ -1198,6 +1234,17 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
       <button type="button" disabled={reads.busy || !reads.subscribed} onClick={() => reads.run(async active => {
         await readCached(active); if (active()) scrollTarget.current = { bottom: true };
       })}>{t("Back to latest saved messages")}</button></div>}
+    {!!forwardSelections.length && <div className="thread-status thread-forward-selection" role="group" aria-label={t("Selected messages")}>
+      <span aria-live="polite">{t("Selected messages: {count}", { count: formatNumber(forwardSelections.length) })}</span>
+      <button type="button" disabled={!canSelectForward || !reads.subscribed || reloadRequired} onClick={() => {
+        const [first, ...rest] = forwardSelections;
+        if (!first) return;
+        selectionForwardEpoch.current = forwardEpoch.current;
+        setAdditionalForwards(rest);
+        setForwardSource(first);
+      }}>{t("Forward selected messages")}</button>
+      <button type="button" onClick={() => setForwardSelections([])}>{t("Clear selection")}</button>
+    </div>}
     {attentionNotice && <div className="thread-status" role="status">{renderNotice(attentionNotice)}</div>}
     {readSupported && (markingRead || readNotice) && <div className="thread-status" role="status">
       <span>{markingRead ? t("Marking conversation read…") : renderNotice(readNotice)}</span>
@@ -1310,11 +1357,19 @@ function SelectedThread({ client, chat, plugin, account, mediaAccess, focusedPag
     {viewer && <CachedMediaViewer key={viewer.id} client={client} target={viewer.target} gallery={viewer.gallery} page={page} history={galleryHistory}
       actions={target => galleryActionDetails(target)?.allowed ?? []} prepareAction={prepareGalleryAction} close={closeViewer} />}
     {reaction && <ReactionPanel selection={reaction} client={client} plugin={plugin} account={account} unavailable={reactionUnavailable} close={() => setReaction(null)} />}
-    {forwardSource && forwardSupported(client) && <ForwardMessageDialog client={client} source={forwardSource}
+    {forwardSource && forwardSupported(client) && <ForwardMessageDialog client={client} source={forwardSource} additionalSources={additionalForwards}
       available={canForward && reads.subscribed && !reloadRequired && gallerySelectionCurrent(forwardSource, "forward", galleryActionDetails)}
-      current={() => gallerySelectionCurrent(forwardSource, "forward")} batchForward={batchForward === true}
+      current={() => gallerySelectionCurrent(forwardSource, "forward")
+        && (selectionForwardEpoch.current === null || selectionForwardEpoch.current === forwardEpoch.current)}
+      batchForward={batchForward === true}
       onBatchAttempt={begun => { startedForwardBatch.current = begun ? forwardSource : null; }}
-      close={() => { startedForwardBatch.current = null; setForwardSource(null); }}/>}
+      close={() => {
+        startedForwardBatch.current = null;
+        if (selectionForwardEpoch.current !== null) setForwardSelections([]);
+        selectionForwardEpoch.current = null;
+        setForwardSource(null);
+        setAdditionalForwards([]);
+      }}/>}
     {action && <MessageActionDialog selection={action} busy={actionBusy}
       unavailable={action.caption ? !captionEditAvailable(action) : !gallerySelectionCurrent(action, "delete", galleryActionDetails)}
       close={() => setAction(null)} submit={submitAction} />}

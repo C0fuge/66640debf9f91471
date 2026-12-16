@@ -35,7 +35,7 @@ tags belong to the person linked to those chats.
 | Round-video recording | Record square camera footage with microphone audio in the desktop recording view, watch the round preview, and explicitly send a native video note in the original Telegram or MAX chat. Cap the video at one minute. Require the local AVC/AAC recorder and free all tracks after stop, cancel or a scope change. |
 | Send text silently | Send one text message or reply without sound when the current connector advertises support. Keep the one-shot setting in the admitted outbox item and retain the draft if admission cannot be confirmed. |
 | Scheduled text and replies | Choose a local date and time for a text message or reply in Telegram or MAX. Show the pending item separately from chat history. Mark it scheduled only when the original connector returns an ID for the exact submitted time. Telegram's queue shows the remote entries. |
-| Forward to several chats | Select up to 16 reviewed chats from the source account and forward one message in displayed order. Show each recipient's result. Stop at the first refusal or unconfirmed send. |
+| Forward to several chats | Select up to 16 messages and 16 reviewed chats from the source account. Deliver messages in their selection order and report how many reached each chat. Stop at the first refusal or unconfirmed send. Telegram offers the original option to hide the sender’s name. |
 | Keyboard chat navigation | Move within the visible chat list with Ctrl+Tab, Ctrl+Page Up/Down, or the focused row's arrow keys. Use Alt+Up/Down for unread chats, Ctrl+digits for folder tabs, and Ctrl+W to close the selected chat. Open settings with Ctrl+, and toggle ghost mode with Ctrl+Shift+G. |
 | Explicit read receipt | Mark the latest displayed incoming message read with the original history selection. In ghost mode apply the choice locally. With MAX, preserve unread counters until the matching staged zero and final acknowledgement settle. |
 | Automatic read receipts | Enable the Privacy preference and open a chat or topic with its latest incoming target visible. The same receipt selection applies to an original live incoming message and when returning to the same visible conversation. Keep automatic receipts off until enabled and suspend them in ghost mode. |
@@ -54,7 +54,7 @@ tags belong to the person linked to those chats.
 
 | Area | Work to verify or complete from the old UI |
 |---|---|
-| Composer and message actions | File-manager paste through the native context menu, scheduled attachments and management of formatted or link-preview entries in the Telegram queue, and forwarding a selection of messages. |
+| Composer and message actions | File-manager paste through the native context menu, scheduled attachments and management of formatted or link-preview entries in the Telegram queue. |
 | Media | Uncached media loading, a persistent player outside the current viewer, and per-chat-kind download policies. |
 | Desktop and privacy | Inline notification reply and mark-read actions. Review passcode, tray, activity history and cache controls against the old workflows. |
 | Appearance and installation | Per-chat wallpaper and a standalone AppImage. |

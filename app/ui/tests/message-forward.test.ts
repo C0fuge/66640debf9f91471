@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { CoreRequest } from "../src/core";
 import { createClient } from "../src/core/adapters/client";
-import { validForwardBatchRequest, validForwardBatchResult, type ForwardStatus } from "../src/core/messageForward";
+import { validForwardBatchRequest, validForwardBatchResult, validForwardReview, validForwardSelectionReviewRequest, type ForwardStatus } from "../src/core/messageForward";
 
 const thread = { accountId: "owner", chatId: "source", topicId: "topic" };
 const input = { thread, context: "a".repeat(32), targetChatIds: ["b", "a", "c"] };
@@ -13,9 +13,10 @@ const off = async () => () => {};
 
 test("batch request requires one to sixteen distinct authorized-shape chat IDs and an exact source", () => {
   assert.equal(validForwardBatchRequest(input), true);
+  assert.equal(validForwardBatchRequest({ ...input, dropAuthor: true, messageCount: 2 }), true);
   assert.equal(validForwardBatchRequest({ ...input, targetChatIds: Array.from({ length: 16 }, (_, index) => String(index)) }), true);
   for (const invalid of [
-    { ...input, extra: true }, { ...input, context: "" }, { ...input, context: "A".repeat(32) },
+    { ...input, extra: true }, { ...input, dropAuthor: false }, { ...input, dropAuthor: null }, { ...input, messageCount: 1 }, { ...input, messageCount: "2" }, { ...input, context: "" }, { ...input, context: "A".repeat(32) },
     { ...input, thread: { ...thread, topicId: undefined } }, { ...input, thread: { ...thread, chatId: "local:source" } },
     { ...input, thread: { ...thread, messageId: "2" } }, { ...input, targetChatIds: [] },
     { ...input, targetChatIds: ["b", "b"] }, { ...input, targetChatIds: ["a", "local:chat"] },
@@ -24,9 +25,45 @@ test("batch request requires one to sixteen distinct authorized-shape chat IDs a
   ]) assert.equal(validForwardBatchRequest(invalid), false);
 });
 
+test("forward review only accepts literal optional author-hiding capability", () => {
+  const source = { thread, selection: { messageId: "2", rowKey: "1", ownerContext: {
+    accountId: thread.accountId, sessionId: "a".repeat(32), contextToken: "b".repeat(32),
+  } } };
+  const review = { accountId: thread.accountId, messageId: "2", recipients: [{ chatId: "a", title: "A", kind: "dm" }],
+    context: input.context, more: false };
+  assert.equal(validForwardReview(review, source), true);
+  assert.equal(validForwardReview({ ...review, canDropAuthor: true }, source), true);
+  for (const canDropAuthor of [false, null, "true", { enabled: true }]) {
+    assert.equal(validForwardReview({ ...review, canDropAuthor }, source), false);
+  }
+});
+
+test("one review binds the original ordered selection and every recipient count is exact", () => {
+  const ownerContext = { accountId: thread.accountId, sessionId: "a".repeat(32), contextToken: "b".repeat(32) };
+  const first = { thread, selection: { messageId: "42", rowKey: "2", ownerContext } };
+  const last = { thread: { ...thread, topicId: "elsewhere" }, selection: { messageId: "41", rowKey: "1", ownerContext } };
+  const request = { ...first, query: "", additionalSources: [last] };
+  assert.equal(validForwardSelectionReviewRequest(request), true);
+  for (const additionalSources of [[], [first], [{ ...last, thread: { ...last.thread, chatId: "foreign" } }]]) {
+    assert.equal(validForwardSelectionReviewRequest({ ...request, additionalSources }), false);
+  }
+  const observation = { accountId: thread.accountId, messageId: "42", messageIds: ["42", "41"], recipients: [], context: null, more: false };
+  assert.equal(validForwardReview(observation, request), true);
+  assert.equal(validForwardReview(observation, first), false);
+  assert.equal(validForwardReview({ ...observation, messageIds: ["41", "42"] }, request), false);
+  const partial = { items: [
+    { chatId: "b", status: "sent", forwarded: 2 }, { chatId: "a", status: "notAttempted", forwarded: 1 },
+    { chatId: "c", status: "notAttempted", forwarded: 0 },
+  ] };
+  assert.equal(validForwardBatchResult(partial, input.targetChatIds, 2), true);
+  assert.equal(validForwardBatchResult(partial, input.targetChatIds), false);
+  assert.equal(validForwardBatchResult({ items: [partial.items[0], partial.items[1], { ...partial.items[2], forwarded: 1 }] },
+    input.targetChatIds, 2), false);
+});
+
 test("the ordered forward receipt is exact and a stop cannot be followed by more dispatches", () => {
   for (const statuses of [
-    ["sent", "sent", "sent"], ["sent", "refused", "notAttempted"], ["unknown", "notAttempted", "notAttempted"],
+    ["sent", "sent", "sent"], ["sent", "notAttempted", "notAttempted"], ["sent", "refused", "notAttempted"], ["unknown", "notAttempted", "notAttempted"],
   ] as ForwardStatus[][]) assert.equal(validForwardBatchResult(reply(statuses), input.targetChatIds), true);
   const good = reply(["sent", "unknown", "notAttempted"]);
   for (const invalid of [
@@ -34,7 +71,7 @@ test("the ordered forward receipt is exact and a stop cannot be followed by more
     { items: [...good.items].reverse() }, { items: [good.items[0], good.items[0], good.items[2]] },
     { items: [{ ...good.items[0], messageId: "private" }, ...good.items.slice(1)] }, { items: Array(3) },
     reply(["notAttempted", "notAttempted", "notAttempted"]), reply(["unknown", "sent", "notAttempted"]),
-    reply(["refused", "unknown", "notAttempted"]), reply(["sent", "notAttempted", "notAttempted"]),
+    reply(["refused", "unknown", "notAttempted"]), reply(["sent", "notAttempted", "unknown"]),
   ]) assert.equal(validForwardBatchResult(invalid, input.targetChatIds), false);
 });
 

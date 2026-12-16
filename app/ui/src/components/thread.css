@@ -162,6 +162,8 @@
 }
 .thread-quote > summary { cursor: pointer; color: var(--muted); }
 .thread-quote > summary::after { content: attr(aria-label); }
+.thread-message-actions button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--message-accent); border-radius: 4px; }
+.thread-forward-selection { flex-wrap: wrap; }
 .thread-reference { color: var(--accent-text); }
 .thread-mention {
   background: transparent;

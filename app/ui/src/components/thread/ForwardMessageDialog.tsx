@@ -7,7 +7,7 @@ import {
 import { outcomeUnknown } from "./actions";
 
 type ForwardState = "reading" | "ready" | "readError" | "sending" | "sent" | "refused" | "unknown" | "batchDone";
-type RecipientResult = { chatId: string; label: string; status: ForwardStatus };
+type RecipientResult = { chatId: string; label: string; status: ForwardStatus; forwarded: number };
 
 const resultLabels: Record<ForwardStatus, MessageKey> = {
   sent: "Forwarded",
@@ -21,6 +21,8 @@ function recipientLabel(recipient: ForwardRecipient, recipients: ForwardRecipien
     ? `${recipient.title} · ${recipient.chatId}` : recipient.title;
 }
 
+const noAdditionalSources: readonly ForwardSource[] = [];
+
 function definiteRefusal(error: unknown) {
   return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
     && "message" in error && typeof error.message === "string"
@@ -28,18 +30,21 @@ function definiteRefusal(error: unknown) {
     && ["invalid_request", "not_found", "conflict", "unsupported", "unavailable"].includes(error.code);
 }
 
-export function ForwardMessageDialog({ client, source, available, current, batchForward = false, onBatchAttempt, close }: {
-  client: ForwardClient; source: ForwardSource; available: boolean; current?: () => boolean; batchForward?: boolean;
+export function ForwardMessageDialog({ client, source, additionalSources = noAdditionalSources, available, current, batchForward = false, onBatchAttempt, close }: {
+  client: ForwardClient; source: ForwardSource; additionalSources?: readonly ForwardSource[];
+  available: boolean; current?: () => boolean; batchForward?: boolean;
   onBatchAttempt?: (begun: boolean) => void; close: () => void;
 }) {
   const { t, formatNumber } = useLocale();
   const heading = useId(), dialog = useRef<HTMLDialogElement>(null), resultHeading = useRef<HTMLHeadingElement>(null);
   const batchSend = batchForward ? client.forwardMessageToChats : undefined;
+  const messageCount = additionalSources.length + 1;
   const [query, setQuery] = useState("");
   const [request, setRequest] = useState({ query: "" });
   const [review, setReview] = useState<ForwardReview | null>(null);
   const [targets, setTargets] = useState<string[]>([]);
   const [results, setResults] = useState<RecipientResult[]>([]);
+  const [dropAuthor, setDropAuthor] = useState(false);
   const [state, setState] = useState<ForwardState>("reading");
   const pending = useRef(false), finished = useRef(false), mounted = useRef(false);
   useLayoutEffect(() => {
@@ -58,20 +63,23 @@ export function ForwardMessageDialog({ client, source, available, current, batch
     let active = true;
     setReview(null);
     setTargets([]);
+    setDropAuthor(false);
     if (!available || current?.() === false) return;
     setState("reading");
     // Disposed mounts (including StrictMode replay) own no recipient read.
     queueMicrotask(() => {
       if (!active || current?.() === false) return;
-      void client.reviewMessageForward({...source, query:request.query}).then(value => {
+      const input = { ...source, query: request.query,
+        ...(additionalSources.length ? { additionalSources: [...additionalSources] } : {}) };
+      void client.reviewMessageForward(input).then(value => {
         if (!active || current?.() === false) return;
-        if (!validForwardReview(value, source)) { setState("readError"); return; }
+        if (!validForwardReview(value, input)) { setState("readError"); return; }
         setReview(structuredClone(value));
         setState("ready");
       }, () => { if (active && current?.() !== false) setState("readError"); });
     });
     return () => { active = false; };
-  }, [client, source, request, available, batchSend]);
+  }, [client, source, additionalSources, request, available, batchSend]);
   useLayoutEffect(() => {
     if (state === "batchDone") resultHeading.current?.focus();
   }, [state]);
@@ -79,7 +87,7 @@ export function ForwardMessageDialog({ client, source, available, current, batch
   const terminal = state === "sent" || state === "unknown" || state === "batchDone";
   const canSearch = available && state !== "reading" && state !== "sending" && !terminal;
   const selected = review?.recipients.filter(recipient => targets.includes(recipient.chatId)) ?? [];
-  const canSend = available && state === "ready" && selected.length > 0 && !!review?.context && !pending.current;
+  const canSend = available && (messageCount === 1 || !!batchSend) && state === "ready" && selected.length > 0 && !!review?.context && !pending.current;
 
   function search(event: FormEvent) {
     event.preventDefault();
@@ -91,19 +99,26 @@ export function ForwardMessageDialog({ client, source, available, current, batch
   }
   async function send(event: FormEvent) {
     event.preventDefault();
-    if (!canSend || !review?.context || pending.current || current?.() === false) return;
+    if (!canSend || !review?.context || dropAuthor && !review.canDropAuthor || pending.current || current?.() === false) return;
     const context = review.context;
     pending.current = true;
     setState("sending");
     try {
       if (batchSend) {
-        const original = selected.map(recipient => ({ chatId: recipient.chatId, label: recipientLabel(recipient, review.recipients) }));
+        const original: RecipientResult[] = selected.map(recipient => ({
+          chatId: recipient.chatId, label: recipientLabel(recipient, review.recipients), status: "notAttempted", forwarded: 0,
+        }));
         const targetChatIds = original.map(recipient => recipient.chatId);
-        let items: ForwardBatchResult["items"] | null = null;
+        const count = messageCount > 1 ? messageCount : undefined;
+        let receipt: ForwardBatchResult | null = null;
         try {
           onBatchAttempt?.(true);
-          const receipt = await batchSend.call(client, { thread: { ...source.thread }, context, targetChatIds: [...targetChatIds] });
-          if (validForwardBatchResult(receipt, targetChatIds)) items = receipt.items;
+          const value = await batchSend.call(client, {
+            thread: { ...source.thread }, context, targetChatIds: [...targetChatIds],
+            ...(dropAuthor ? { dropAuthor: true as const } : {}),
+            ...(count === undefined ? {} : { messageCount: count }),
+          });
+          if (validForwardBatchResult(value, targetChatIds, count)) receipt = value;
         } catch (error) {
           if (definiteRefusal(error)) {
             if (mounted.current) {
@@ -113,9 +128,14 @@ export function ForwardMessageDialog({ client, source, available, current, batch
             return;
           }
         }
+        for (const [index, recipient] of original.entries()) {
+          const result = receipt?.items[index];
+          recipient.status = result?.status ?? "unknown";
+          recipient.forwarded = result?.forwarded ?? Number(result?.status === "sent");
+        }
         finished.current = true;
         if (mounted.current) {
-          setResults(original.map((recipient, index) => ({ ...recipient, status: items?.[index].status ?? "unknown" })));
+          setResults(original);
           setState("batchDone");
         }
       } else {
@@ -131,7 +151,7 @@ export function ForwardMessageDialog({ client, source, available, current, batch
 
   return <dialog ref={dialog} className="message-action-dialog forward-message-dialog" aria-labelledby={heading}
     onCancel={event => {event.preventDefault(); if (!pending.current) close();}}>
-    <h2 id={heading}>{t("Forward message")}</h2>
+    <h2 id={heading}>{messageCount > 1 ? t("Forward {count} selected messages", { count: formatNumber(messageCount) }) : t("Forward message")}</h2>
     {!terminal && <>
       <form className="forward-recipient-search" onSubmit={search}>
         <label>{t("Search recipient chats")}<input type="search" value={query} maxLength={256}
@@ -166,11 +186,15 @@ export function ForwardMessageDialog({ client, source, available, current, batch
             {recipientLabel(recipient, review.recipients)}
           </option>)}
         </select></label>}
+        {batchSend && review.canDropAuthor === true && <label>
+          <input type="checkbox" checked={dropAuthor} disabled={state !== "ready"}
+            onChange={event => setDropAuthor(event.currentTarget.checked)} />{t("Hide sender’s name")}
+        </label>}
         {review.more && <p>{t("Search to narrow the recipient list.")}</p>}
         <div className="message-action-buttons">
           <button type="button" disabled={state === "sending"} onClick={close}>{t("Cancel")}</button>
           <button type="submit" disabled={!canSend}>{state === "sending" ? t("Forwarding…") : selected.length > 1
-            ? t("Forward to {count} chats", {count: formatNumber(selected.length)}) : t("Forward message")}</button>
+            ? t("Forward to {count} chats", {count: formatNumber(selected.length)}) : t(messageCount > 1 ? "Forward selected messages" : "Forward message")}</button>
         </div>
       </form>}
     </>}
@@ -179,7 +203,12 @@ export function ForwardMessageDialog({ client, source, available, current, batch
     {state === "batchDone" && <>
       <h3 ref={resultHeading} tabIndex={-1}>{t("Forward results")}</h3>
       <ul className="forward-results" aria-label={t("Forward results")}>
-        {results.map(item => <li key={item.chatId}><bdi>{item.label}</bdi><span>{t(resultLabels[item.status])}</span></li>)}
+        {results.map(item => <li key={item.chatId}><bdi>{item.label}</bdi><span>
+          {messageCount > 1 && t("{count} of {total} messages forwarded", {
+            count: formatNumber(item.forwarded), total: formatNumber(messageCount),
+          })}{messageCount > 1 && item.status !== "sent" && " · "}
+          {(messageCount === 1 || item.status !== "sent") && t(resultLabels[item.status])}
+        </span></li>)}
       </ul>
       {results.some(item => item.status === "unknown") && <p role="alert">
         {t("Check chats with an unconfirmed result before forwarding again.")}
