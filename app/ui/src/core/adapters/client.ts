@@ -73,7 +73,8 @@ export function isChange(value: unknown): value is CoreChange {
     && pinnedAccount(value.accountId) && pinnedAccount(value.chatId)
     && (value.topicId === null || pinnedAccount(value.topicId));
   if(isObject(value)&&(value.kind==="relationshipCategories"||value.kind==="localFolders"))return closed(value,["kind"]);
-  if(isObject(value)&&value.kind==="accountSignOutInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
+  if (isObject(value) && (value.kind === "accountSignOutInvalidated" || value.kind === "accountSignOutStarted"))
+    return closed(value, ["kind", "accountId"]) && pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="folderRulesInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
   if(isObject(value)&&value.kind==="pinnedOrderInvalidated")return closed(value,["kind","accountId"])&&pinnedAccount(value.accountId);
   if (isObject(value) && value.kind === "chatWallpaperChanged")

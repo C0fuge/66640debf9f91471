@@ -25,7 +25,8 @@ fn concrete_time(time:Timestamp)->bool {
     let ms=time.unix_millis();let seconds=ms/1000;
     ms>0&&ms%1000==0&&seconds<=i64::from(i32::MAX)
 }
-fn future(time:Timestamp)->bool {concrete_time(time)&&time.unix_millis()/1000!=2147483646
+fn planned_time(time:Timestamp)->bool {concrete_time(time)&&time.unix_millis()/1000!=2147483646}
+fn future(time:Timestamp)->bool {planned_time(time)
     &&time.unix_millis()>=Timestamp::now().unix_millis()+60_000}
 fn parse_time(value:&str)->Result<Timestamp> {
     let ms=value.parse::<i64>().map_err(|_|Failure::Invalid)?;
@@ -40,28 +41,41 @@ pub(crate) struct Selection {scheduled_id:String,action_context:String}
 #[serde(rename_all="camelCase")]
 struct Row {
     scheduled_id:String,scheduled_at:Option<String>,text:Option<String>,media_kind:Option<String>,
-    unsupported_reason:Option<&'static str>,can_manage:bool,
+    unsupported_reason:Option<&'static str>,can_manage:bool,can_edit:bool,
 }
-fn manageable(row:&Message,me:Option<&Contact>)->bool {
-    // The frozen Message DTO loses raw Telegram business/repeat/etc. facts.
-    // Only the native strict classifier can attest those additional checks.
-    row.ext.as_ref().and_then(|ext|ext.get("telegram")).and_then(|ext|ext.get("scheduled_manageable"))==Some(&Value::Bool(true))
-        && row.is_scheduled==Some(true)&&row.direction==Direction::Out
+fn owned_ordinary(row:&Message,me:Option<&Contact>)->bool {
+    row.is_scheduled==Some(true)&&row.direction==Direction::Out&&future(row.sent_at)
         && me.is_some_and(|me|is_valid_id(&me.id)&&row.sender_id.as_ref().is_none_or(|sender|sender==&me.id))
-        && row.text.as_deref().is_some_and(valid_text)&&future(row.sent_at)
-        && row.entities.as_ref().is_none_or(Vec::is_empty)&&row.media.is_none()
         && row.forward_from.is_none()&&row.grouped_id.is_none()&&row.action.is_none()
         && row.poll.is_none()&&row.location.is_none()&&row.contact_card.is_none()&&row.dice.is_none()
-        && row.link_preview.is_none()&&row.buttons.as_ref().is_none_or(Vec::is_empty)
+        && row.buttons.as_ref().is_none_or(Vec::is_empty)
         && row.via_bot_id.is_none()&&row.effect_id.is_none()&&row.ttl_seconds.is_none()
+}
+fn row_actions(row:&Message,me:Option<&Contact>)->(bool,bool) {
+    if !owned_ordinary(row,me) {return (false,false);}
+    // The frozen Message DTO omits Telegram business/repeat/etc. facts. Only
+    // Native can attest to those checks for the original queued message.
+    let telegram=row.ext.as_ref().and_then(|ext|ext.get("telegram"));
+    let marker=telegram.and_then(|ext|ext.get("scheduled_editable"));
+    let can_manage=telegram.and_then(|ext|ext.get("scheduled_manageable"))==Some(&Value::Bool(true));
+    let editable_text=row.text.as_deref().is_some_and(valid_text)&&row.media.is_none();
+    let legacy_plain=editable_text&&row.entities.as_ref().is_none_or(Vec::is_empty)&&row.link_preview.is_none();
+    let can_edit=editable_text&&match marker {
+        Some(Value::Bool(editable))=>*editable,
+        None=>can_manage&&legacy_plain,
+        _=>false,
+    };
+    (can_manage,can_edit)
 }
 fn project(row:&Message,me:Option<&Contact>,caps:&Capabilities)->Row {
     let available=future(row.sent_at);
-    let supported=manageable(row,me);
-    Row {scheduled_id:row.id.clone(),scheduled_at:Some(row.sent_at.unix_millis().to_string()),text:row.text.clone(),
+    let (manageable,editable)=row_actions(row,me);
+    let can_manage=available&&manageable&&caps.has("scheduled");
+    let can_edit=available&&editable&&caps.has("scheduled.edit");
+    Row {scheduled_id:row.id.clone(),scheduled_at:planned_time(row.sent_at).then(||row.sent_at.unix_millis().to_string()),text:row.text.clone(),
         media_kind:row.media.as_ref().map(|media|media.kind.as_str().to_owned()),
-        unsupported_reason:if !available {Some("unavailableTime")}else if !supported {Some("unsupportedMessage")}else{None},
-        can_manage:supported&&caps.has("scheduled")}
+        unsupported_reason:if !available {Some("unavailableTime")}else if !can_manage&&!can_edit {Some("unsupportedMessage")}else{None},
+        can_manage,can_edit}
 }
 
 #[derive(Clone)]
@@ -119,20 +133,28 @@ impl Controls {
 struct Guard {controls:Arc<Mutex<Controls>>,account:String}
 impl Drop for Guard {fn drop(&mut self) {lock(&self.controls).busy.remove(&self.account);}}
 enum Mutation {Edit {text:Option<String>,schedule:Option<Timestamp>},Delete,SendNow}
+fn replacement<'a>(text:Option<&'a str>,row:&Message)->Option<&'a str> {
+    text.filter(|text|Some(*text)!=row.text.as_deref())
+}
 impl Mutation {
     fn method(&self)->&'static str {match self {Self::Edit {..}=>"scheduled.edit",Self::Delete=>"scheduled.delete",Self::SendNow=>"scheduled.send_now"}}
+    fn allowed(&self,row:&Message,flight:&Flight)->bool {
+        let (can_manage,can_edit)=row_actions(row,flight.me.as_ref());
+        match self {
+            Self::Edit {text,schedule}=>can_edit&&(replacement(text.as_deref(),row).is_some()||schedule.is_some_and(|time|time!=row.sent_at)),
+            Self::Delete|Self::SendNow=>can_manage,
+        }
+    }
     fn params(&self,thread:&Thread,row:&Message)->Value {
         match self {
             Self::Edit {text,schedule}=>{
                 let mut params=json!({"account_id":thread.account_id,"chat_id":thread.chat_id,"message_id":row.id,
                     "schedule_at":schedule.unwrap_or(row.sent_at)});
-                if let Some(text)=text {params["text"]=json!(text);}params
+                if let Some(text)=replacement(text.as_deref(),row) {params["text"]=json!(text);}params
             },
             Self::Delete|Self::SendNow=>json!({"account_id":thread.account_id,"chat_id":thread.chat_id,"message_ids":[row.id]}),
         }
     }
-    fn change(&self,row:&Message)->bool {match self {Self::Edit {text,schedule}=>text.as_ref().is_some_and(|text|Some(text)!=row.text.as_ref())
-        ||schedule.is_some_and(|time|time!=row.sent_at),_=>true}}
 }
 enum Intent {List {flight:Box<Flight>,scope:Option<Arc<Scope>>},Write {selection:Selection,mutation:Mutation}}
 pub(super) struct Job {thread:Thread,intent:Intent,proof:Option<Proof>,guard:Option<Arc<Guard>>,started:Instant,deadline:tokio::time::Instant}
@@ -152,7 +174,7 @@ impl Job {
                 let proof=controls.entries.get(&selection.action_context).filter(|proof|proof.thread==self.thread).cloned().ok_or(Failure::Conflict)?;
                 proof.original.current(service)?;
                 let row=proof.rows.get(&selection.scheduled_id).ok_or(Failure::Conflict)?;
-                if !manageable(row,proof.original.flight.me.as_ref())||!mutation.change(row) {return Err(Failure::Conflict);}
+                if !mutation.allowed(row,&proof.original.flight) {return Err(Failure::Conflict);}
                 proof.original.flight.require(mutation.method(),&mutation.params(&self.thread,row))?;
                 // No restoration after refusal, caller loss, unknown or restart.
                 controls.revoke(account);self.proof=Some(proof);
@@ -237,7 +259,10 @@ impl Service {
                 let expected=original.clone();let service=self.clone();let controls=self.scheduled.clone();let thread=job.thread.clone();let guard=job.guard.clone();let expires=job.started+TTL;
                 let answer=self.read("scheduled_projection",life,binding,move|db| {
                     let _guard=guard;expected.current(&service)?;target.check(db,&thread)?;
-                    let eligible=rows.values().any(|row|manageable(row,expected.flight.me.as_ref()));
+                    let eligible=rows.values().any(|row|{
+                        let (can_manage,can_edit)=row_actions(row,expected.flight.me.as_ref());
+                        can_manage||can_edit&&expected.flight.caps.has("scheduled.edit")
+                    });
                     let context=if eligible {lock(&controls).issue(Proof {original:expected.clone(),thread:thread.clone(),target,rows,expires})}else{None};
                     let value=bounded(json!({"thread":thread,"items":items,"coverage":"complete","actionContext":context}))?;
                     expected.current(&service)?;Ok(value)
@@ -247,7 +272,7 @@ impl Service {
                 let proof=job.proof.as_ref().ok_or(Failure::Internal)?;
                 self.scheduled_check(job,&proof.original,Some(proof.target.clone()),life.clone(),true).await?;
                 let row=proof.rows.get(&selection.scheduled_id).ok_or(Failure::Conflict)?;
-                if !manageable(row,proof.original.flight.me.as_ref())||!mutation.change(row) {return Err(Failure::Conflict);}
+                if !mutation.allowed(row,&proof.original.flight) {return Err(Failure::Conflict);}
                 let params=mutation.params(&job.thread,row);
                 if matches!(mutation,Mutation::Edit {..}) {
                     let time=params.get("schedule_at").cloned().and_then(|value|serde_json::from_value::<Timestamp>(value).ok()).ok_or(Failure::Invalid)?;
@@ -281,9 +306,14 @@ fn confirm_reply(mutation:&Mutation,old:&Message,raw:Value)->Result<()> {
         Mutation::Edit {text,schedule}=>{
             let result:ScheduledEditResult=serde_json::from_value(raw).map_err(|_|Failure::OutcomeUnknown)?;
             let row=result.message.ok_or(Failure::OutcomeUnknown)?;
+            let replacement=replacement(text.as_deref(),old);
+            // Native verifies the raw formatting and link preview. The App
+            // additionally checks metadata carried by the scheduled DTO.
+            let formatting_ok=if replacement.is_some() {row.entities.as_ref().is_none_or(Vec::is_empty)}
+                else {row.entities==old.entities&&row.link_preview==old.link_preview};
             if row.id!=old.id||row.chat_id!=old.chat_id||row.is_scheduled!=Some(true)||row.topic_id!=old.topic_id
-                ||row.direction!=old.direction||row.sender_id!=old.sender_id||row.text!=text.clone().or_else(||old.text.clone())
-                ||row.sent_at!=schedule.unwrap_or(old.sent_at)||row.media!=old.media||row.entities!=old.entities
+                ||row.direction!=old.direction||row.sender_id!=old.sender_id||row.text.as_deref()!=replacement.or(old.text.as_deref())
+                ||row.sent_at!=schedule.unwrap_or(old.sent_at)||row.media!=old.media||!formatting_ok
                 ||row.forward_from!=old.forward_from||row.grouped_id!=old.grouped_id||row.reply_to!=old.reply_to {
                 return Err(Failure::OutcomeUnknown);
             }Ok(())

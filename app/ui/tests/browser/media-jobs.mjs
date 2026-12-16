@@ -213,7 +213,8 @@ try {
     if (older) {
       await page.getByText("Mixed album caption", { exact: true }).waitFor();
       assert.equal(await viewerPhoto().count(), 0, "the older target is outside the latest History window");
-      await page.getByRole("button", { name: "Pinned messages", exact: true }).click();
+      await page.getByRole("button", { name: "Shared media", exact: true }).click();
+      await panel().getByRole("button", { name: "Search media", exact: true }).click();
       await panel().getByRole("button", { name: "Open saved message", exact: true }).click();
       await page.getByRole("button", { name: "Back to latest saved messages", exact: true }).waitFor();
     }
@@ -273,10 +274,9 @@ try {
   await page.evaluate(() => window.mediaJobsFixture.releaseWindowProof());
   await panel().getByRole("img", { name: "Saved image" }).waitFor();
   const olderRequests = await viewerRequests();
-  const pinnedThread = { ...originalThread, topicId: null };
-  const exactWindow = { thread: pinnedThread, messageId: "album", limit: 50 };
+  const exactWindow = { thread: { ...originalThread, topicId: null }, messageId: "album", limit: 50 };
   assert.deepEqual(olderRequests.filter(request => request.method === "openCachedMessage").map(request => request.params), [
-    { ...exactWindow, context: "fixture-pin" }, exactWindow, exactWindow,
+    { ...exactWindow, context: "fixture-shared" }, exactWindow, exactWindow,
   ]);
   assert.equal(olderRequests.filter(request => request.method === "history").length, historyReads,
     "download completion does not replace the exact window with latest History");
@@ -298,9 +298,18 @@ try {
   await closeViewer();
   await page.getByText("Updated older caption", { exact: true }).waitFor();
   const recoveredWindow = (await viewerRequests()).filter(request => request.method === "openCachedMessage");
-  assert.deepEqual(recoveredWindow.map(request => request.params), [{ ...exactWindow, context: "fixture-pin" }, exactWindow],
+  assert.deepEqual(recoveredWindow.map(request => request.params), [{ ...exactWindow, context: "fixture-shared" }, exactWindow],
     "closing a pending viewer replays the deferred refresh without another account event");
   assert.equal((await previewRequests()).length, 1, "recovering history cannot reopen the attachment");
+
+  await startViewerDownload();
+  await page.evaluate(() => {
+    window.mediaJobsFixture.signOutStarted();
+    window.mediaJobsFixture.finishAlbumDownload("photo:14");
+  });
+  await panel().getByText("The cached viewer is no longer available. Close it and open the attachment again.", { exact: true }).waitFor();
+  assert.equal((await previewRequests()).length, 1, "an admitted sign-out prevents reopening even with the matching completion");
+  await closeViewer();
 
   await openAlbumFixture("?album=1&oversized=1");
   await viewerPhoto().click();

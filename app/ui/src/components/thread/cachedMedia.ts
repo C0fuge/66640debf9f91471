@@ -64,7 +64,7 @@ export function cachedMediaObserved(target: CachedMediaTarget, page: HistoryPage
 
 export function cachedMediaScopeInvalidated(thread: ThreadKey, change: CoreChange) {
   return change.kind === "reset" || change.kind === "storageUnavailable"
-    || change.kind === "accountSignOutInvalidated" && change.accountId === thread.accountId
+    || change.kind === "accountSignOutStarted" && change.accountId === thread.accountId
     || (change.kind === "historyClear" || change.kind === "chatInvalidated")
       && change.accountId === thread.accountId && change.chatId === thread.chatId;
 }

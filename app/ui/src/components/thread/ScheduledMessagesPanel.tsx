@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncEx
 import type { CoreClient, ThreadKey } from "../../core";
 import { useLocale } from "../../i18n";
 import { watchDiscovery } from "./discoveryReads";
-import { scheduledMessagesFor, scheduledUnknownNotice, type ScheduledAction } from "./scheduledMessages";
+import { canEditScheduledRow, scheduledMessagesFor, scheduledUnknownNotice, type ScheduledAction } from "./scheduledMessages";
 import { threadId } from "./shared";
 import "./scheduled-messages.css";
 
@@ -37,16 +37,19 @@ export function ScheduledMessagesPanel({ client, thread, available, canEdit, can
     // Transfer that default focus once, preserving any deliberate interaction.
     if (!disabled && !interacted.current && document.activeElement === closeButton.current) refreshButton.current?.focus();
   }, [watching?.watching, disabled]);
-  const row = manager.selected(), editable = manager.canAct() && !disabled, edit = manager.edit();
-  const actionAllowed = (action: ScheduledAction) => action.kind === "edit" ? canEdit : action.kind === "delete" ? canDelete : canSendNow;
+  const row = manager.selected(), edit = manager.edit();
+  const actionAllowed = (kind: ScheduledAction["kind"]) => !disabled && manager.canAct(kind)
+    && (kind === "edit" ? canEdit : kind === "delete" ? canDelete : canSendNow);
+  const editable = actionAllowed("edit");
+  const showEditHelp = !!row && canEdit && canEditScheduledRow(row);
   function review(action: ScheduledAction) {
-    if (!editable || !row || !actionAllowed(action)) return;
+    if (!row || !actionAllowed(action.kind)) return;
     origin.current = document.activeElement as HTMLElement; setConfirmation({ action, id: row.scheduledId });
   }
   function cancel() { restoreOriginFocus.current = true; setConfirmation(null); }
   async function confirm() {
     const controller = watch.current;
-    if (!confirmation || !controller || disabled || !actionAllowed(confirmation.action) || manager.selected()?.scheduledId !== confirmation.id) return;
+    if (!confirmation || !controller || !actionAllowed(confirmation.action.kind) || manager.selected()?.scheduledId !== confirmation.id) return;
     const submitted = confirmation.action; setConfirmation(null);
     await manager.perform(submitted, () => allowed.current && controller.snapshot().watching);
   }
@@ -67,28 +70,29 @@ export function ScheduledMessagesPanel({ client, thread, available, canEdit, can
       <ul className="scheduled-message-list" aria-label={t("Whole-chat scheduled messages")}>{state.items.map(item => <li key={item.scheduledId}>
         <p dir="auto">{item.text ?? t("Message text unavailable")}</p><p>{date(item.scheduledAt)}</p>
         {item.mediaKind !== null && <p dir="auto">{item.mediaKind}</p>}
-        {!item.canManage && <p>{t("This scheduled message is read-only.")}</p>}
+        {!item.canManage && !canEditScheduledRow(item) && <p>{t("This scheduled message is read-only.")}</p>}
         <button type="button" disabled={disabled || !!confirmation} aria-pressed={state.selectedId === item.scheduledId}
           onClick={() => manager.select(item.scheduledId)}>{t("Select scheduled message {id}", { id: item.scheduledId })}</button>
       </li>)}</ul>
       {row && <section className="scheduled-message-editor" aria-label={t("Selected scheduled message")}>
         <p>{t("Selected scheduled message {id}", { id: row.scheduledId })}</p>
         <label htmlFor={textId}>{t("Scheduled plain text")}</label>
-        <textarea id={textId} dir="auto" value={state.text} disabled={!editable || !canEdit || !!confirmation} onChange={event => manager.draft({ text: event.target.value })} />
+        <textarea id={textId} dir="auto" value={state.text} disabled={!editable || !!confirmation} onChange={event => manager.draft({ text: event.target.value })} />
         <label htmlFor={dateId}>{t("Planned local date and time")}</label>
-        <input id={dateId} type="datetime-local" step="1" aria-describedby={helpId} value={state.localTime} disabled={!editable || !canEdit || !!confirmation}
+        <input id={dateId} type="datetime-local" step="1" aria-describedby={showEditHelp ? helpId : undefined} value={state.localTime} disabled={!editable || !!confirmation}
           onChange={event => manager.draft({ localTime: event.target.value })} />
-        <p id={helpId}>{t("Plain text: 1–4096 characters. A changed time must be at least one minute ahead.")}</p>
+        {showEditHelp && <p id={helpId}>{t("Plain text: 1–4096 characters. A changed time must be at least one minute ahead.")}</p>}
         <div className="scheduled-message-actions">
-          <button type="button" disabled={!editable || !canEdit || !edit || !!confirmation} onClick={() => edit && review(edit)}>{t("Review scheduled edit")}</button>
-          <button type="button" disabled={!editable || !canDelete || !!confirmation} onClick={() => review({ kind: "delete" })}>{t("Delete scheduled message")}</button>
-          <button type="button" disabled={!editable || !canSendNow || !!confirmation} onClick={() => review({ kind: "sendNow" })}>{t("Send scheduled message now")}</button>
+          <button type="button" disabled={!editable || !edit || !!confirmation} onClick={() => edit && review(edit)}>{t("Review scheduled edit")}</button>
+          <button type="button" disabled={!actionAllowed("delete") || !!confirmation} onClick={() => review({ kind: "delete" })}>{t("Delete scheduled message")}</button>
+          <button type="button" disabled={!actionAllowed("sendNow") || !!confirmation} onClick={() => review({ kind: "sendNow" })}>{t("Send scheduled message now")}</button>
         </div>
       </section>}
       {confirmation && <section className="scheduled-confirmation" aria-label={t("Confirm scheduled action")}>
         <p>{t(confirmation.action.kind === "edit" ? "Apply the reviewed scheduled text and time changes?" : confirmation.action.kind === "delete" ? "Delete this scheduled message from the whole-chat queue?" : "Send this scheduled message now?")}</p>
-        {confirmation.action.kind === "edit" && <><p dir="auto">{confirmation.action.text ?? row?.text}</p><p>{date(confirmation.action.scheduleAt ?? row?.scheduledAt ?? null)}</p></>}
-        <button ref={confirmButton} type="button" disabled={disabled} onClick={() => void confirm()}>{t("Confirm scheduled action")}</button>
+        {confirmation.action.kind === "edit" && <><p dir="auto">{confirmation.action.text ?? row?.text}</p><p>{date(confirmation.action.scheduleAt ?? row?.scheduledAt ?? null)}</p>
+          {confirmation.action.text !== null && <p>{t("Changing the text removes existing formatting and uses Telegram’s default link preview settings.")}</p>}</>}
+        <button ref={confirmButton} type="button" disabled={!actionAllowed(confirmation.action.kind)} onClick={() => void confirm()}>{t("Confirm scheduled action")}</button>
         <button type="button" onClick={cancel}>{t("Cancel scheduled action")}</button>
       </section>}
     </div>

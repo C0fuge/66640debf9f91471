@@ -16,7 +16,7 @@ const route = new URLSearchParams(location.search);
 const albumMode = route.has("album"), olderMode = route.has("older"), oversized = route.has("oversized");
 const plugin = { pluginId: "fixture", name: "Fixture", brandColor: null, phase: "running" as const,
   capabilities: { "media.download": true, ...(albumMode ? { "media.attachments": true } : {}),
-    ...(olderMode ? { "pins.list": true } : {}) }, authMethods: [], settingsSchema: null };
+    ...(olderMode ? { "media.search": true } : {}) }, authMethods: [], settingsSchema: null };
 const accounts = ["Alpha", "Beta"].map(accountId => ({ accountId, pluginId: "fixture", label: accountId,
   enabled: true, phase: "running" as "running" | "stopped", state: "connected", reconnecting: false }));
 const listeners = new Set<(change: CoreChange) => void>();
@@ -42,6 +42,10 @@ const ownerContext = (accountId: string) => ({ accountId, sessionId: "a".repeat(
 const topic = (accountId: string): ThreadKey => ({ accountId, chatId: "same-chat", topicId: "42" });
 const equalThread = (a: ThreadKey, b: ThreadKey) => a.accountId === b.accountId && a.chatId === b.chatId && a.topicId === b.topicId;
 const emit = (accountId: string) => listeners.forEach(listener => listener({ kind: "account", accountId }));
+// Native admission invalidates a sign-out review before dispatching these
+// requests, including the list that supplies the download's session ID.
+const invalidateSignOutReview = (accountId: string) =>
+  listeners.forEach(listener => listener({ kind: "accountSignOutInvalidated", accountId }));
 function chat(accountId: string): ChatSummary {
   return { thread: { accountId, chatId: "same-chat", topicId: null }, title: `${accountId} attachments`, kind: "group",
     archived: false, pinned: false, muted: false, isForum: null, canPost: true, unreadCount: 0, markedUnread: false,
@@ -107,6 +111,7 @@ const client: CoreClient = {
   ...(albumMode ? { cachedMediaSource: async descriptor => { ++previewSources; return blobMediaSource(descriptor, previewImage); } } : {}),
   openCachedMedia: async params => {
     requests.push({ method: "openCachedMedia", params: structuredClone(params) });
+    invalidateSignOutReview(params.thread.accountId);
     if (!albumMode || !(params.attachmentId === "photo:14" || olderMode && params.attachmentId === "photo:15")
       || !jobs.some(job => job.state === "succeeded"
       && job.thread.accountId === params.thread.accountId && job.thread.chatId === params.thread.chatId
@@ -161,16 +166,18 @@ const client: CoreClient = {
   openProfilePhoto: unused, getOwnProfile: unused, getSenderProfile: unused,
   listChatTopics: unused, getChatTopic: unused,
   listChatMembers: unused,
-  searchMedia: unused,
+  searchMedia: async params => {
+    if (!olderMode || params.kind !== "photo") return unused();
+    invalidateSignOutReview(params.thread.accountId);
+    const album = records(params.thread.accountId).at(-1)!;
+    return { thread: params.thread, kind: params.kind, query: params.query, nextCursor: null,
+      items: [{ ...album, attachment: album.attachments?.[0] ?? null, mediaKind: "photo", cachedContext: "fixture-shared" }] };
+  },
   listScheduledMessages: unused,
   editScheduledMessage: unused,
   deleteScheduledMessage: unused,
   sendScheduledMessageNow: unused,
-  listPinnedMessages: async params => {
-    if (!olderMode) return unused();
-    const album = records(params.thread.accountId).at(-1)!;
-    return { thread: params.thread, nextCursor: null, items: [{ ...album, attachment: null, cachedContext: "fixture-pin" }] };
-  },
+  listPinnedMessages: unused,
   startFileSelection: async () => { throw { code: "unsupported" }; },
   listFileStages: async () => ({ sessionId: "0".repeat(32), items: [], nextCursor: null, remainingRequestKeys: 4096 }),
   cancelFileSelection: async () => { throw { code: "unsupported" }; },
@@ -191,6 +198,7 @@ const client: CoreClient = {
   listOutbox: async () => [],
   listMediaJobs: async params => {
     requests.push(structuredClone({ method: "listMediaJobs", params }));
+    invalidateSignOutReview(params.thread.accountId);
     const filtered = jobs.filter(job => equalThread(job.thread, params.thread));
     const key = JSON.stringify(params.thread);
     let offset = 0;
@@ -210,6 +218,7 @@ const client: CoreClient = {
   },
   startMediaDownload: async params => {
     requests.push(structuredClone({ method: "startMediaDownload", params }));
+    invalidateSignOutReview(params.thread.accountId);
     if (!firstUsed) {
       firstUsed = true;
       return new Promise((_resolve, reject) => { first = { params: structuredClone(params), reject }; });
@@ -232,9 +241,10 @@ const client: CoreClient = {
   votePoll: unused, closePoll: unused, refreshPoll: unused, cancelOutbox: unused, retryOutbox: unused, search: unused,
   openCachedMessage: async params => {
     requests.push(structuredClone({ method: "openCachedMessage", params }));
+    invalidateSignOutReview(params.thread.accountId);
     const { thread, messageId, context, limit } = params;
     if (!olderMode || messageId !== "album" || thread.topicId !== null || limit !== 50
-      || context !== "fixture-pin" && context !== undefined) return unused();
+      || context !== "fixture-shared" && context !== undefined) return unused();
     const message = records(thread.accountId).at(-1)!;
     if (context === undefined && holdWindowProof) {
       holdWindowProof = false;
@@ -247,6 +257,7 @@ const client: CoreClient = {
 };
 const fixture = {
   requests: () => structuredClone(requests), copies: () => copies, previewSources: () => previewSources,
+  signOutStarted() { listeners.forEach(listener => listener({ kind: "accountSignOutStarted", accountId: "Alpha" })); },
   editOlderCaption() { olderCaption = "Updated older caption"; emit("Alpha"); },
   loseFirst() { first!.reject({ code: "unavailable", outcomeUnknown: true }); },
   admitFirst() { reserve(first!.params, "download"); }, // No notification: explicit key recovery must find it.

@@ -44,6 +44,7 @@ tags belong to the person linked to those chats.
 | Service messages | Show typed Telegram and MAX events as separate timeline rows and use the exact latest saved event in chat previews. Open a verified pin target from its original thread. Import the legacy service details together with the original archived message. |
 | Persistent audio player | Keep a saved track playing in the app audio bar while opening a different chat or account. Pause, seek, choose another locally available track, return to its original message or close the player. The player releases revoked media when the original topic, chat or account becomes invalid. |
 | Saved photo clipboard | Copy the open saved photo as an image and open a saved attachment's original folder from the Linux desktop viewer. Keep the viewer open and reject a closed attachment session. |
+| Scheduled Telegram queue | Edit the time of eligible formatted and link-preview text without losing its appearance. Replace text with a plain draft after explicit review. Send now or delete an eligible queued attachment, while keeping its content read-only. Protected special or grouped entries remain visible. |
 | Silent attachment sends | Choose to send an individual prepared file or an album without sound during attachment review. An album can use the current selected reply after explicit review. Ordinary sends retain their default delivery settings. |
 | Telegram media captions | Add, edit or remove the caption of an outgoing photo, video, GIF, audio or document. Keep the original file, album membership and locally downloaded bytes. |
 | Desktop notification policy | Apply global quiet hours and the optional exception for verified incoming mentions or replies. A separate silent category still suppresses sound when the mention bypasses another category's suppression. Toggle direct, group and channel notifications independently. An explicit per-chat opt-in still respects quiet hours. |
@@ -58,7 +59,7 @@ tags belong to the person linked to those chats.
 
 | Area | Work to verify or complete from the old UI |
 |---|---|
-| Composer and message actions | Scheduled attachments and management of formatted or link-preview entries in the Telegram queue. |
+| Composer and message actions | Scheduling new attachments and management of special or grouped Telegram queue entries. |
 | Media | Per-chat-kind download policies. |
 | Desktop and privacy | Inline notification reply and mark-read actions. Direct-click tray icon toggling. Review passcode, activity history and cache controls against the old workflows. |
 | Installation | A standalone AppImage. |
@@ -72,7 +73,10 @@ synthetic run verifies the build and its exercised workflows.
 Run `49886231613` passed 823 UI tests and the Python, Rust and native WebKit
 checks for source `68400e79`. It covers explicit download and opening of an
 unsaved photo, video, voice recording or audio track from the viewer, with
-original attachment and history checks after download.
+original attachment and history checks after download in Chromium. A later
+packaged X11 smoke in the isolated demo found that opening an uncached photo
+through Shared media could reject the download before caching the image.
+That normal packaged route still requires a passing smoke check.
 
 Run `49880272645` passed 822 UI tests and the Python, Rust and native WebKit
 checks for source `23134620`. It covers a single original review for selection

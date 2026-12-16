@@ -1311,14 +1311,15 @@ Sources: [Telegram GIFs](https://core.telegram.org/api/gifs),
 is retained verbatim as the UI origin and does not filter native results. The exact
 result is `{thread,items,coverage:'complete',actionContext:string|null}`. Each exact
 row is `{scheduledId,scheduledAt:string|null,text:string|null,mediaKind:string|null,
-unsupportedReason:'unsupportedMessage'|'unavailableTime'|null,canManage:boolean}`.
+unsupportedReason:'unsupportedMessage'|'unavailableTime'|null,canManage:boolean,canEdit:boolean}`.
 Times are canonical positive decimal Unix milliseconds, divisible by 1000 and
 within signed 32-bit seconds. The online-only sentinel is displayed read-only.
 Texts are display data and must be escaped. These rows grant no History, file,
 reply or sent-message authority. The whole response is at most 128 rows/128 KiB;
 overflow, duplicate/foreign IDs and malformed native observations refuse rather
 than truncate. Native `sent_at` is required; missing/invalid native time refuses
-the whole list. Missing text remains null and read-only.
+the whole list. Missing text remains null. `canManage` covers delete and send
+now. Only `canEdit` grants text and time edits.
 
 `editScheduledMessage({thread,selection,text:string|null,scheduleAt:string|null})`,
 `deleteScheduledMessage({thread,selection})` and
@@ -1328,13 +1329,21 @@ fields are required. Edits require an actual change and plain text of 1..4096
 UTF-16 units. `scheduleAt` uses the same canonical decimal milliseconds, excludes
 the online sentinel (2147483646 seconds), and must be at least 60 seconds ahead
 at dispatch. Text-only edits pass the exact observed concrete date to native;
-date-only edits preserve text. No entities or scheduling creation are accepted.
+date-only edits preserve text, formatting and the original link preview. A text
+replacement clears previous formatting and uses Telegram's automatic preview
+policy. A returned preview must be attributable to a detected URL in the new text.
+These operations do not accept caller-supplied entities or create queue entries.
 All three mutations are writes in transport adapters: a lost response means
 `outcomeUnknown`, never safe automatic replay.
 
-Only native `Message.ext.telegram.scheduled_manageable:true` together with App's
-own outgoing/plain-text/self/time checks grants row controls. The native marker
-attests raw Telegram facts unavailable in the frozen generic Message DTO. Full
+Native `Message.ext.telegram.scheduled_manageable:true` and App's original
+outgoing, self and time checks grant delete and send now for ordinary eligible
+text and media. Native `scheduled_editable:true` additionally grants edit for
+eligible text, including formatting and link previews. An older plain-text
+observation can use its historical marker with the old plain-text checks.
+Grouped, forwarded and special entries ineligible for these actions remain
+visible. These markers attest raw Telegram facts unavailable in the frozen
+generic Message DTO. Full
 immutable native rows, original full self, account owner, run, capability instance,
 thread and cached parent/topic identities bind the one-use view. Queue contexts
 have an independent global cap of 128 and fixed five-minute lifetime; they are

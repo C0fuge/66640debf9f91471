@@ -296,7 +296,7 @@ export interface HistoryPage {
 
 export interface ScheduledRow {
   scheduledId: string; scheduledAt: string | null; text: string | null; mediaKind: string | null;
-  unsupportedReason: "unsupportedMessage" | "unavailableTime" | null; canManage: boolean;
+  unsupportedReason: "unsupportedMessage" | "unavailableTime" | null; canManage: boolean; canEdit?: boolean;
 }
 export interface ScheduledMessagesView { thread: ThreadKey; items: ScheduledRow[]; coverage: "complete"; actionContext: string | null }
 export interface ScheduledSelection { scheduledId: string; actionContext: string }
@@ -513,6 +513,7 @@ export type CoreChange =
   | {kind:"pinnedOrderInvalidated";accountId:string}
   | {kind:"folderRulesInvalidated";accountId:string}
   | {kind:"accountSignOutInvalidated";accountId:string}
+  | { kind: "accountSignOutStarted"; accountId: string }
   | { kind: "profileInvalidated";accountId:string;userId:string }
   | { kind: "preferences" }
   | { kind: "relationshipCategories" }

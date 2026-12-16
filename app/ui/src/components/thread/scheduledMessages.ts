@@ -6,7 +6,9 @@ import { failureCode, failureText, threadId } from "./shared";
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const exact = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const nullableText = (value: unknown) => value === null || typeof value === "string";
+const rowKeys = ["scheduledId", "scheduledAt", "text", "mediaKind", "unsupportedReason", "canManage"];
 export const scheduledId = (value: unknown): value is string => typeof value === "string" && /^[1-9]\d{0,9}$/.test(value) && BigInt(value) <= 2147483647n;
+export const canEditScheduledRow = (row: ScheduledRow) => row.canEdit ?? row.canManage;
 export { scheduledTime };
 export function scheduledText(value: string) {
   if (!value.length || [...value].length > 4096) return false;
@@ -25,10 +27,14 @@ export function validScheduledView(value: unknown, thread: ThreadKey): value is 
   try { if (new TextEncoder().encode(JSON.stringify(value)).length > 128 * 1024) return false; } catch { return false; }
   const seen = new Set<string>();
   return value.items.every(row => {
-    if (!object(row) || !exact(row, ["scheduledId", "scheduledAt", "text", "mediaKind", "unsupportedReason", "canManage"])
+    if (!object(row) || !(exact(row, rowKeys) || exact(row, [...rowKeys, "canEdit"]) && typeof row.canEdit === "boolean")
       || !scheduledId(row.scheduledId) || seen.has(row.scheduledId) || !(row.scheduledAt === null || scheduledTime(row.scheduledAt))
       || !nullableText(row.text) || !nullableText(row.mediaKind) || !(row.unsupportedReason === null || row.unsupportedReason === "unsupportedMessage" || row.unsupportedReason === "unavailableTime")
-      || typeof row.canManage !== "boolean" || row.canManage && (row.scheduledAt === null || typeof row.text !== "string" || !scheduledText(row.text) || row.mediaKind !== null || row.unsupportedReason !== null)) return false;
+      || typeof row.canManage !== "boolean") return false;
+    const editable = row.canEdit ?? row.canManage, hasText = typeof row.text === "string" && scheduledText(row.text);
+    if ((editable || row.canManage) && (row.scheduledAt === null || row.unsupportedReason !== null)
+      || editable && (!hasText || row.mediaKind !== null)
+      || row.canManage && row.mediaKind === null && typeof row.text !== "string") return false;
     seen.add(row.scheduledId); return true;
   });
 }
@@ -63,9 +69,13 @@ export class ScheduledMessages {
   }
   draft(patch: { text?: string; localTime?: string }) { if (!this.work.busy) this.update(patch); }
   selected() { return this.state.items.find(row => row.scheduledId === this.state.selectedId) ?? null; }
-  canAct() { return !this.work.busy && this.proof !== null && Date.now() < this.expiresAt && this.selected()?.canManage === true; }
+  canAct(kind: ScheduledAction["kind"]) {
+    const row = this.selected();
+    return !!row && !this.work.busy && this.proof !== null && Date.now() < this.expiresAt
+      && (kind === "edit" ? canEditScheduledRow(row) : row.canManage);
+  }
   edit(): Extract<ScheduledAction, { kind: "edit" }> | null {
-    const row = this.selected(); if (!row || row.text === null || row.scheduledAt === null) return null;
+    const row = this.selected(); if (!row || !canEditScheduledRow(row) || row.text === null || row.scheduledAt === null) return null;
     const text = this.state.text === row.text ? null : this.state.text;
     const scheduleAt = this.state.localTime === localScheduledTime(row.scheduledAt) ? null : parseScheduledTime(this.state.localTime);
     if (text !== null && !scheduledText(text) || scheduleAt === null && this.state.localTime !== localScheduledTime(row.scheduledAt)
@@ -86,7 +96,7 @@ export class ScheduledMessages {
     finally { this.busy(false); }
   }
   async perform(action: ScheduledAction, current: () => boolean) {
-    if (!this.canAct() || !current()) return;
+    if (!this.canAct(action.kind) || !current()) return;
     if (action.kind === "edit" && JSON.stringify(action) !== JSON.stringify(this.edit())) return;
     const selection = { scheduledId: this.state.selectedId, actionContext: this.proof! }, submitted = structuredClone(action);
     // Consume every account observation before calling the actual mutation. The

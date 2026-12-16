@@ -1121,16 +1121,22 @@ Preflight/readback detect some races, not all lost updates or ID collisions.
 ### Scheduled queue management (ADR0055)
 
 `scheduled.list`, `scheduled.edit`, `scheduled.delete`, and `scheduled.send_now`
-manage existing chat-wide queues; `send.schedule` remains unavailable. Lists are
-complete or fail (local128 rows/1MiB), with an explicit strict
-`Message.ext.telegram.scheduled_manageable` boolean. Unsupported entries remain
-read-only. One native original snapshot/account lasts at most five minutes; a new
-list revokes the old one even on failure. One write consumes the view and compares
-an exact scheduled preflight against its immutable original TL row. No server CAS
-exists, so a concurrent external change after preflight remains possible.
+manage existing chat-wide queues. Lists are complete or fail (128 rows or 1 MiB),
+with two strict booleans in `Message.ext.telegram`. `scheduled_manageable` grants
+delete and send now for ordinary outgoing text or media. `scheduled_editable`
+grants edits to supported text, including formatted text and link previews.
+Attachment edits and special, grouped, business, repeat, and online-only rows
+stay protected. One native original snapshot per account lasts at most five
+minutes. A new list revokes the old one even on failure. One write consumes the
+view and compares an exact scheduled preflight against its immutable original TL
+row. A concurrent external change after preflight remains possible.
 
-Only ordinary outgoing plain text is writable. Editing always sends a concrete
-future schedule_date, including the original date for text-only changes. Each
+Editing always sends a concrete future `schedule_date`, including the original
+date for a text-only change. A date-only edit must preserve the exact text,
+formatting, preview and its placement. It keeps preview generation disabled when
+the observed queue entry has a URL entity and no preview. Text replacement drops
+prior formatting and uses Telegram's default link preview settings. A returned
+automatic preview must match a detected URL in the replacement text. Each
 operation sends at most one mutation, with scheduled-only exact readback. A send
 confirmation requires the actual aligned scheduled/real ID removal association;
 queue disappearance alone is unknown. Unconfirmed/lost mutations are never retried

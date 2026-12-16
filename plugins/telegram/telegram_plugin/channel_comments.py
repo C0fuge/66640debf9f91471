@@ -4,10 +4,10 @@ import asyncio
 from contact_hub_sdk import METHODS, errors as rpc, types as dto
 from telethon import functions, types as tl
 
-from . import bot_replies, scheduled_create
+from . import bot_replies
 from .mapping import entities_to_tl, identifier, message
 from .round_video_transport import Writer
-from .scheduled import stamp
+from .scheduled import observed_entities, stamp
 
 CAPABILITY = "comments.send"
 
@@ -62,7 +62,7 @@ def observed(raw, request, discussion, root, mid):
             or any(getattr(header, key, None) is not None for key in (
                 "quote_text", "quote_entities", "quote_offset", "quote_rich", "todo_item_id", "poll_option"))):
         raise unknown()
-    scheduled_create.observed_entities(raw.entities, request)
+    observed_entities(raw.entities, request.message, request.entities)
     item = message(raw)
     if item is None or item.chat_id != discussion or item.topic_id is not None or item.reply_to is None:
         raise unknown()
@@ -80,7 +80,7 @@ async def confirmation(reader, response, request, discussion, root):
                 or response.media is not None and type(response.media) is not tl.MessageMediaWebPage):
             raise unknown()
         if response.entities is not None:
-            scheduled_create.observed_entities(response.entities, request)
+            observed_entities(response.entities, request.message, request.entities)
         mid = bot_replies.number(response.id)
         date = response.date
         stamp(date)

@@ -2,6 +2,8 @@
 import asyncio
 import copy
 import json
+from collections import Counter
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import monotonic
 
@@ -20,6 +22,17 @@ TTL = 300
 ONLINE = 2147483646
 UPDATES = (tl.Updates, tl.UpdatesCombined, tl.UpdatesTooLong, tl.UpdateShort,
            tl.UpdateShortMessage, tl.UpdateShortChatMessage, tl.UpdateShortSentMessage)
+# Telegram can detect these spans without adding formatting or a hidden link destination.
+DETECTED_ENTITIES = (tl.MessageEntityUrl, tl.MessageEntityMention, tl.MessageEntityHashtag,
+                     tl.MessageEntityCashtag, tl.MessageEntityBotCommand, tl.MessageEntityEmail,
+                     tl.MessageEntityPhone, tl.MessageEntityBankCard)
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    raw: bytes
+    manageable: bool
+    editable: bool
 
 
 def invalidate(account):
@@ -104,22 +117,97 @@ def exact_peer(peer, chat_id):
     return str(utils.get_peer_id(peer)) == chat_id
 
 
-def manageable(raw):
+def observed_entities(value, text, requested):
+    rows = vector(value, 1024) if value is not None else []
+    # Telegram replaces the input mention with the received constructor.
+    remaining = Counter(
+        wire(tl.MessageEntityMentionName(entity.offset, entity.length, entity.user_id.user_id))
+        if type(entity) is tl.InputMessageEntityMentionName else wire(entity)
+        for entity in requested
+    )
+    detected, links = set(), set()
+    boundaries = {0: 0}
+    end = 0
+    for index, char in enumerate(text, start=1):
+        end += 2 if ord(char) > 0xffff else 1
+        boundaries[end] = index
+    for row in rows:
+        key = wire(row)
+        if remaining[key]:
+            remaining[key] -= 1
+            continue
+        if key in remaining or key in detected or type(row) not in DETECTED_ENTITIES:
+            raise fail()
+        end = row.offset + row.length
+        if row.offset not in boundaries or row.length <= 0 or end not in boundaries:
+            raise fail()
+        detected.add(key)
+        if type(row) is tl.MessageEntityUrl:
+            links.add(text[boundaries[row.offset]:boundaries[end]])
+    if any(remaining.values()):
+        raise fail()
+    return links
+
+
+def empty_media(media):
+    # Telethon normally decodes MessageMediaEmpty to None. It is also a native
+    # representation of text without an attachment when present on a TL object.
+    return media is None or type(media) is tl.MessageMediaEmpty
+
+
+def ordinary_media(media):
+    if empty_media(media):
+        return True
+    if type(media) is tl.MessageMediaWebPage:
+        return (type(media.webpage) in (tl.WebPage, tl.WebPageEmpty, tl.WebPagePending)
+                and not (media.force_large_media and media.force_small_media))
+    if type(media) is tl.MessageMediaPhoto:
+        return type(media.photo) is tl.Photo and media.ttl_seconds is None
+    if type(media) is tl.MessageMediaDocument:
+        return type(media.document) is tl.Document and media.ttl_seconds is None
+    if type(media) is tl.MessageMediaPoll:
+        return media.attached_media is None or (type(media.attached_media) in (
+            tl.MessageMediaPhoto, tl.MessageMediaDocument) and ordinary_media(media.attached_media))
+    if type(media) is tl.MessageMediaDice:
+        return media.game_outcome is None
+    return type(media) in (tl.MessageMediaContact, tl.MessageMediaGeo, tl.MessageMediaVenue)
+
+
+def manageable(raw, at):
     return (isinstance(raw, tl.Message) and flag(raw.out) and isinstance(raw.message, str)
-            and 1 <= len(raw.message) <= 4096 and not raw.entities
-            and all(getattr(raw, field, None) is None for field in (
-                "media", "grouped_id", "fwd_from", "via_bot_id", "via_business_bot_id",
-                "saved_peer_id", "quick_reply_shortcut_id", "rich_message", "schedule_repeat_period",
-                "reply_markup", "effect", "suggested_post", "paid_message_stars", "guestchat_via_from", "ttl_period"))
-            and not flag(raw.from_scheduled) and stamp(raw.date) != ONLINE)
+            and (bool(raw.message) or not empty_media(raw.media)) and at != ONLINE and ordinary_media(raw.media)
+            and not any(flag(getattr(raw, field)) for field in (
+                "from_scheduled", "legacy", "offline", "video_processing_pending",
+                "paid_suggested_post_stars", "paid_suggested_post_ton"))
+            and all(getattr(raw, field) is None for field in (
+                "grouped_id", "fwd_from", "via_bot_id", "via_business_bot_id", "saved_peer_id",
+                "quick_reply_shortcut_id", "rich_message", "schedule_repeat_period", "reply_markup",
+                "effect", "suggested_post", "paid_message_stars", "guestchat_via_from", "ttl_period",
+                "report_delivery_until_date", "restriction_reason")))
 
 
-def unchanged(raw):
+def unchanged(raw, replacing_text):
     # Full pinned TL bytes retain unknown/unsupported fields too. Only actual edit
     # fields and Telegram's edit timestamp may change across edit confirmation.
     value = copy.copy(raw)
-    value.message, value.date, value.entities, value.edit_date = "", None, None, None
+    value.date, value.edit_date = None, None
+    if replacing_text:
+        value.message, value.entities, value.media, value.invert_media = "", None, None, None
     return wire(value)
+
+
+def confirm_replacement(raw, request):
+    links = observed_entities(raw.entities, request.message, request.entities)
+    if raw.invert_media:
+        raise fail()
+    if not empty_media(raw.media):
+        # A default preview is optional. When returned, the native URL must be
+        # traceable to a detected URL span in the replacement, with no overrides.
+        media = raw.media
+        if (type(media) is not tl.MessageMediaWebPage or media.manual
+                or media.force_large_media or media.force_small_media
+                or getattr(media.webpage, "url", None) not in links):
+            raise fail()
 
 
 def project(raw, chat_id):
@@ -131,16 +219,20 @@ def project(raw, chat_id):
     if isinstance(raw, tl.Message) and raw.entities is not None:
         vector(raw.entities, 1024)
     out = flag(raw.out)
-    allowed = manageable(raw)
+    allowed = manageable(raw, at)
     # This display-only projection intentionally carries no reply/native media
     # handles, poll state or History authority. Unknown media remains visible.
     media = getattr(raw, "media", None)
+    if empty_media(media) or type(media) is tl.MessageMediaWebPage and text:
+        # A link preview belongs to the text. An attachment has its own row kind.
+        media = None
+    editable = allowed and media is None and 1 <= len(text) <= 4096
     kind = "photo" if isinstance(media, tl.MessageMediaPhoto) else "document" if isinstance(media, tl.MessageMediaDocument) else "other"
     item = dto.Message(id=str(mid), chat_id=chat_id, sent_at=raw.date.astimezone(UTC),
         direction="out" if out else "in", text=text, is_scheduled=True,
         media=dto.Media(kind=kind) if media is not None else None,
-        ext={"telegram": {"scheduled_manageable": allowed}})
-    return item, (wire(raw), unchanged(raw) if allowed else None, text, at, allowed)
+        ext={"telegram": {"scheduled_manageable": allowed, "scheduled_editable": editable}})
+    return item, Snapshot(wire(raw), allowed, editable)
 
 
 def rows(result, chat_id, maximum=MAX_ROWS, missing_id=None):
@@ -226,7 +318,9 @@ async def addressed(guard, peer, chat_id, mid):
     value, snapshots = rows(result, chat_id, 1, missing_id=mid)
     if value.messages and value.messages[0].id != str(mid):
         raise fail()
-    return value.messages[0] if value.messages else None, snapshots.get(str(mid))
+    if not value.messages:
+        return None, None, None
+    return value.messages[0], snapshots[str(mid)], result.messages[0]
 
 
 def updates(result):
@@ -302,23 +396,35 @@ async def execute(guard, p):
     if view is None or view["chat"] != p.chat_id or view["expires"] <= monotonic():
         raise rpc.Unavailable("Refresh the scheduled queue before another action.")
     original = view["rows"].get(str(mid))
-    if original is None or not original[4]:
+    if original is None or not original.manageable:
         raise rpc.NotSupported("This scheduled message cannot be managed.", capability=guard.capability)
-    observed, current = await addressed(guard, peer, p.chat_id, mid)
+    if guard.method == "scheduled.edit" and not original.editable:
+        raise rpc.NotSupported("This scheduled message cannot be edited.", capability=guard.capability)
+    observed, current, raw = await addressed(guard, peer, p.chat_id, mid)
     if current != original:
         raise rpc.Unavailable("The original scheduled message changed. Refresh the queue.")
     await guard.identity()
     if guard.method == "scheduled.edit":
-        text = p.text if p.text is not None else original[2]
+        replacing_text = p.text is not None and p.text != raw.message
+        text = p.text if replacing_text else raw.message
         date = date_for_write(p.schedule_at if p.schedule_at is not None else observed.sent_at)
-        if text == original[2] and stamp(date) == original[3]:
+        if not replacing_text and date == observed.sent_at:
             raise rpc.InvalidParams("Change the scheduled text or time.")
-        request = functions.messages.EditMessageRequest(peer=peer, id=mid, message=p.text,
-                    entities=[] if p.text is not None else None, schedule_date=date)
+        expected_unchanged = unchanged(raw, replacing_text)
+        # Like TDLib, keep an observed link without a preview suppressed when
+        # rescheduling. A replacement gets Telegram's default preview policy.
+        no_webpage = not replacing_text and empty_media(raw.media) and any(
+            type(entity) in (tl.MessageEntityUrl, tl.MessageEntityTextUrl) for entity in raw.entities or ())
+        request = functions.messages.EditMessageRequest(peer=peer, id=mid,
+            message=text if replacing_text else None, entities=[] if replacing_text else None,
+            no_webpage=no_webpage, invert_media=not replacing_text and flag(raw.invert_media), schedule_date=date)
         await write(guard, request)
-        item, after = await addressed(guard, peer, p.chat_id, mid)
-        if after is None or not after[4] or after[1] != original[1] or after[2:4] != (text, stamp(date)):
+        item, after, readback = await addressed(guard, peer, p.chat_id, mid)
+        if (after is None or not after.editable or item.text != text or item.sent_at != date
+                or unchanged(readback, replacing_text) != expected_unchanged):
             raise fail()
+        if replacing_text:
+            confirm_replacement(readback, request)
         await guard.identity()
         return dto.OptionalMessageResult(message=item)
     request = (functions.messages.DeleteScheduledMessagesRequest(peer=peer, id=[mid])
@@ -330,7 +436,7 @@ async def execute(guard, p):
     elif match != [None]:
         if match:  # An explicit sent mapping is not a deletion confirmation.
             raise fail()
-        item, _ = await addressed(guard, peer, p.chat_id, mid)
+        item, _, _ = await addressed(guard, peer, p.chat_id, mid)
         if item is not None:
             raise fail()
     await guard.identity()
@@ -363,7 +469,8 @@ async def invoke(plugin, account, client, p, method):
         if method == "scheduled.edit":
             mid = identifier(p.message_id, "message_id")
             if p.entities or p.entities is not None and p.text is None:
-                raise rpc.NotSupported("Only plain scheduled text is supported.", capability="scheduled.edit")
+                raise rpc.NotSupported("Scheduled text replacement does not accept formatting entities.",
+                                       capability="scheduled.edit")
             if p.text is not None and (not isinstance(p.text, str) or not 1 <= len(p.text) <= 4096):
                 raise rpc.InvalidParams(field="text")
             if p.text is None and p.schedule_at is None:

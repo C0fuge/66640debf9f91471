@@ -11,6 +11,15 @@ lists = 0
 rows = [{"id": "7", "chat_id": "-100123", "direction": "out",
          "sent_at": "2030-01-01T00:00:00.000Z", "text": "Literal <queue>",
          "is_scheduled": True, "ext": {"telegram": {"scheduled_manageable": True}}}]
+if mode in ("independent", "lost-preview"):
+    photo = dict(rows[0], media={"kind": "photo"}, text=None,
+                 ext={"telegram": {"scheduled_manageable": True, "scheduled_editable": False}})
+    rows += [dict(photo, id="8"), dict(photo, id="9", ext={"telegram": {"scheduled_manageable": True}}),
+             dict(photo, id="10", sent_at="2038-01-19T03:14:06.000Z")]
+    rows[0].update(ext={"telegram": {"scheduled_manageable": True, "scheduled_editable": True}},
+                   text="Linked https://example.test/queue",
+                   entities=[{"type": "bold", "offset": 0, "length": 6}],
+                   link_preview={"url": "https://example.test/queue"})
 
 
 def send(frame):
@@ -58,12 +67,17 @@ def finish(frame):
     elif mode == "bad-reply":
         send({"id": key, "result": []})
     elif method == "scheduled.edit":
+        row = next(row for row in rows if row["id"] == p["message_id"])
         if "text" in p:
-            rows[0]["text"] = p["text"]
-        rows[0]["sent_at"] = p["schedule_at"]
-        send({"id": key, "result": {"message": rows[0]}})
+            row["text"] = p["text"]
+            row.pop("entities", None)
+            row.pop("link_preview", None)
+        if mode == "lost-preview":
+            row.pop("link_preview", None)
+        row["sent_at"] = p["schedule_at"]
+        send({"id": key, "result": {"message": row}})
     else:
-        rows = []
+        rows = [row for row in rows if row["id"] not in p["message_ids"]]
         send({"id": key, "result": {}})
 
 

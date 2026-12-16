@@ -1,6 +1,5 @@
 """Creation of one original Telegram scheduled text message."""
 import asyncio
-from collections import Counter
 
 from contact_hub_sdk import errors as rpc, types as dto
 from telethon import functions, types as tl
@@ -12,44 +11,11 @@ from .send import random_id
 
 
 CAPABILITY = "send.schedule"
-# Telegram may add these plain text entities without a corresponding input
-# entity. A detected span cannot replace a requested formatting/link entity.
-DETECTED_ENTITIES = (tl.MessageEntityUrl, tl.MessageEntityMention, tl.MessageEntityHashtag,
-                     tl.MessageEntityCashtag, tl.MessageEntityBotCommand, tl.MessageEntityEmail,
-                     tl.MessageEntityPhone, tl.MessageEntityBankCard)
 
 
 def require_immediate(params):
     if params.schedule_at is not None:
         raise rpc.NotSupported("Telegram can schedule text in this client.", capability=CAPABILITY)
-
-
-def observed_entities(value, request):
-    rows = scheduled.vector(value, 1024) if value is not None else []
-    # Telegram replaces the input mention with the received constructor.
-    # Check that the receipt preserves the exact span and selected user.
-    remaining = Counter(
-        scheduled.wire(tl.MessageEntityMentionName(entity.offset, entity.length, entity.user_id.user_id))
-        if type(entity) is tl.InputMessageEntityMentionName else scheduled.wire(entity)
-        for entity in request.entities
-    )
-    detected = set()
-    boundary = {0}
-    end = 0
-    for char in request.message:
-        end += 2 if ord(char) > 0xffff else 1
-        boundary.add(end)
-    for row in rows:
-        key = scheduled.wire(row)
-        if remaining[key]:
-            remaining[key] -= 1
-            continue
-        if (key in remaining or key in detected or type(row) not in DETECTED_ENTITIES
-                or row.offset not in boundary or row.length <= 0 or row.offset + row.length not in boundary):
-            raise scheduled.fail()
-        detected.add(key)
-    if any(remaining.values()):
-        raise scheduled.fail()
 
 
 def observed_reply(raw, params, topic, reply):
@@ -97,7 +63,7 @@ def confirmation(response, params, request, topic, reply):
                 "suggested_post", "paid_message_stars", "guestchat_via_from", "ttl_period"))
             or raw.media is not None and (request.no_webpage or type(raw.media) is not tl.MessageMediaWebPage)):
         raise scheduled.fail()
-    observed_entities(raw.entities, request)
+    scheduled.observed_entities(raw.entities, request.message, request.entities)
     observed_reply(raw.reply_to, params, topic, reply)
     result = message(raw)
     if result is None or result.topic_id != params.topic_id:

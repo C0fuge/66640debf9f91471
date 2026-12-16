@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CachedMediaDescriptor,CoreClient,HistoryPage,Message,ThreadKey } from "../src/core";
-import { cachedGalleryHistory,cachedMediaFingerprint,cachedMediaGallery,cachedMediaMoveObserved,cachedMediaObserved,cachedMediaOwnerChanged,cachedMediaTarget,cachedMediaToken,cachedMediaView,cachedMediaWork,validCachedMedia } from "../src/components/thread/cachedMedia";
+import { cachedGalleryHistory,cachedMediaFingerprint,cachedMediaGallery,cachedMediaMoveObserved,cachedMediaObserved,cachedMediaOwnerChanged,cachedMediaScopeInvalidated,cachedMediaTarget,cachedMediaToken,cachedMediaView,cachedMediaWork,validCachedMedia } from "../src/components/thread/cachedMedia";
 import { createNativeClient } from "../src/core/adapters/native";
-import { createClient } from "../src/core/adapters/client";
+import { createClient, isChange } from "../src/core/adapters/client";
 import { binaryMediaSource,blobMediaSource,nativeImageSource,validMediaResource,disposeMediaResource } from "../src/core/mediaSource";
 import { cachedMediaPlayer } from "../src/components/thread/cachedMediaPlayer";
 const thread:ThreadKey={accountId:"owner",chatId:"chat",topicId:null},owner={accountId:"owner",sessionId:"a".repeat(32),contextToken:"b".repeat(32)};
@@ -11,6 +11,19 @@ const message:Message={rowKey:"1",messageId:"message",topicId:"topic",direction:
   attachment:{kind:"photo",name:"Literal <image>.png",mime:"image/png",bytes:"5",width:1,height:1,durationSeconds:null,hasSpoiler:false},edited:false,deleted:false,delivery:null,replyTo:null};
 const target=()=>cachedMediaTarget(thread,message,owner)!,descriptor=(kind:"image"|"audio"|"video"="image"):CachedMediaDescriptor=>({sessionId:"c".repeat(32),kind,mime:kind==="image"?"image/png":kind==="audio"?"audio/wav":"video/webm",byteLength:"5"});
 const core=(values:Partial<CoreClient>)=>({cachedMediaSource:async(value:CachedMediaDescriptor)=>nativeImageSource(value),...values}) as CoreClient;
+
+test("cached media distinguishes review invalidation from admitted account sign-out", () => {
+  const accountId = thread.accountId;
+  const review = { kind: "accountSignOutInvalidated", accountId } as const;
+  const started = { kind: "accountSignOutStarted", accountId } as const;
+  assert.equal(isChange(review), true);
+  assert.equal(isChange(started), true);
+  assert.equal(isChange({ ...started, context: "private" }), false);
+  assert.equal(cachedMediaScopeInvalidated(thread, review), false);
+  assert.equal(cachedMediaScopeInvalidated(thread, started), true);
+  assert.equal(cachedMediaScopeInvalidated(thread, { ...started, accountId: "foreign" }), false);
+  assert.equal(cachedMediaScopeInvalidated(thread, { kind: "chatInvalidated", accountId, chatId: thread.chatId }), true);
+});
 
 test("StrictMode host ref replay restores the same live image/media source, never a revoked source",async()=>{
   for(const media of [false,true]){

@@ -495,6 +495,10 @@ The exact issuer-bound local suspension transition belongs to the original final
 not a broad ignore-next-account-event rule. A foreign lifecycle event still vetoes
 before publication. Reset/lag/run/support/storage loss drops unused authority.
 No unrelated chat/composer/viewer/draft/outbox clearing or global fake cache event.
+An admitted final also publishes `accountSignOutStarted` for its original account
+before the sign-out worker starts. Cached media uses this notice to revoke its
+viewer and player. Sibling requests such as listing media jobs can still emit
+`accountSignOutInvalidated` to revoke an unused sign-out review.
 
 ## Explicit human interaction
 

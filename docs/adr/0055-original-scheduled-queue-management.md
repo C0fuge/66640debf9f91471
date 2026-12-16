@@ -118,3 +118,19 @@ non-null schedule_date for both edit shapes, foreign/changed/missing preflight,
 exact sent association and queue absence unknown, no repeat lost caller/restart,
 original proof TTL/run/adoption, held actual jobs and stop, raw update exclusion,
 explicit real UI keyboard/RU375 and preservation. No broad combinatorial audit.
+
+## Legacy queue parity extension
+
+Native now attests independent manage and edit eligibility with
+`scheduled_manageable` and `scheduled_editable` in the existing Telegram ext.
+App projects `canManage` for delete and send now, and `canEdit` for text or time
+changes. Ordinary eligible attachments get the former. Eligible formatted text
+and link previews get both. Historical plain rows keep their original fallback.
+The original queue, exact scheduled ID, full preflight observation, write count
+and distinct delete or send confirmations still bind each mutation.
+
+An edit that only changes time preserves the observed text, formatting and
+preview including suppression. A replacement submits plain text with Telegram's
+automatic preview handling. The Native confirmation accepts only attributable
+new preview URLs and the original untouched fields. An ambiguous postflight
+returns unknown. App keeps scheduled entries out of ordinary History and outbox.

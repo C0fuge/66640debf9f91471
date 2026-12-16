@@ -671,6 +671,11 @@ impl App {
                 }
                 return receipt(&state, &attempt);
             }
+            // Sibling requests invalidate reviews as well. Media consumers
+            // must only fence the original account's admitted sign-out.
+            let _ = svc.changes.send(crate::Invalidation::AccountSignOutStarted {
+                account_id: account.clone(),
+            });
             let handle = tokio::spawn(async move {
                 let result = AssertUnwindSafe(async {
                     if !work_watch.live() || !update.is_current() {

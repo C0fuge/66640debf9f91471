@@ -315,7 +315,7 @@ fn no_admission(rx: &mut broadcast::Receiver<crate::Invalidation>, accounts: &[&
     }
 }
 fn one_final_admission(rx: &mut broadcast::Receiver<crate::Invalidation>, account: &str) {
-    let (mut pinned, mut rules, mut sign_out) = (0, 0, 0);
+    let (mut pinned, mut rules, mut sign_out, mut started) = (0, 0, 0, 0);
     // Only ordinary metadata of the exact setup account may relay late. All
     // authority/cache events still require the original final's exact account.
     loop {
@@ -337,13 +337,18 @@ fn one_final_admission(rx: &mut broadcast::Receiver<crate::Invalidation>, accoun
             {
                 sign_out += 1
             }
+            Ok(crate::Invalidation::AccountSignOutStarted { account_id })
+                if account_id == account =>
+            {
+                started += 1
+            }
             Err(broadcast::error::TryRecvError::Empty) => break,
             other => panic!("unexpected final cache or scope event: {other:?}"),
         }
     }
     assert_eq!(
-        (pinned, rules, sign_out),
-        (1, 1, 1),
+        (pinned, rules, sign_out, started),
+        (1, 1, 1, 1),
         "once per original raw admission"
     );
 }
@@ -351,6 +356,24 @@ fn one_final_admission(rx: &mut broadcast::Receiver<crate::Invalidation>, accoun
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn original_sign_out_baseline_requires_durable_suspend_callbacks_authentication_and_stop() {
     let f = Fixture::new("hold_stop").await;
+    let mut changes = f.app.subscribe();
+    let listing = f.app.request_raw(json!({
+        "method": "listMediaJobs",
+        "params": {"thread": {"accountId": "owner", "chatId": "fixture-chat", "topicId": null},
+            "cursor": null, "requestKey": null}
+    }).to_string()).await;
+    assert_eq!(listing["ok"], true);
+    let mut invalidated_review = false;
+    while let Ok(change) = changes.try_recv() {
+        match change {
+            crate::Invalidation::AccountSignOutInvalidated { account_id } if account_id == "owner" => {
+                invalidated_review = true;
+            }
+            crate::Invalidation::AccountSignOutStarted { .. } => panic!("a job listing cannot start sign-out"),
+            _ => {}
+        }
+    }
+    assert!(invalidated_review);
     let original_row = f.app.core.accounts().get("owner").await.unwrap().unwrap();
     let view = f.review().await;
     assert_eq!(

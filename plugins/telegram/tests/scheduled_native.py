@@ -7,6 +7,7 @@ from telethon.extensions import BinaryReader
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 PLANNED = NOW + timedelta(days=1)
+OLD_LINK = "https://example.test/old"
 
 
 def codec(value):
@@ -19,6 +20,22 @@ def row(mid=30, peer=None, **changes):
     for name, value in changes.items():
         setattr(raw, name, value)
     return raw
+
+
+def preview(url, **options):
+    return tl.MessageMediaWebPage(tl.WebPage(1, url, url, 2, title="Fixture"), **options)
+
+
+def formatted_preview_row(mid=30):
+    prefix = "😀 old "
+    return row(mid, message=prefix + OLD_LINK, entities=[tl.MessageEntityBold(3, 3),
+               tl.MessageEntityUrl(len(prefix) + 1, len(OLD_LINK))],
+               media=preview(OLD_LINK, manual=True, force_small_media=True),
+               invert_media=True, silent=True, reply_to=tl.MessageReplyHeader(reply_to_msg_id=7))
+
+
+def photo():
+    return tl.MessageMediaPhoto(photo=tl.Photo(19, 20, b"sample", NOW, [tl.PhotoSize("s", 4, 3, 3)], 1))
 
 
 class Native:
@@ -55,6 +72,8 @@ class Native:
                 raw = self.rows[request.id]
                 if request.message is not None:
                     raw.message, raw.entities = request.message, request.entities
+                    raw.media = None
+                raw.invert_media = request.invert_media
                 raw.date, raw.edit_date = request.schedule_date, NOW
                 result = tl.Updates([tl.UpdateNewScheduledMessage(copy.deepcopy(raw))], [], [], NOW, 1)
             elif isinstance(request, (functions.messages.DeleteScheduledMessagesRequest, functions.messages.SendScheduledMessagesRequest)):

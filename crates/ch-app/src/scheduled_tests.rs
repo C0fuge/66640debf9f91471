@@ -36,7 +36,8 @@ async fn fixture(mode:&str)->(PathBuf,Arc<App>,Thread) {
 }
 async fn call(app:&App,method:&str,params:Value)->Value {app.request(json!({"method":method,"params":params})).await}
 async fn list(app:&App,thread:&Thread)->Value {call(app,"listScheduledMessages",json!({"thread":thread})).await}
-fn selection(view:&Value)->Value {json!({"scheduledId":"7","actionContext":view["value"]["actionContext"]})}
+fn selection(view:&Value)->Value {select_row(view,"7")}
+fn select_row(view:&Value,id:&str)->Value {json!({"scheduledId":id,"actionContext":view["value"]["actionContext"]})}
 async fn delete(app:&App,thread:&Thread,selection:&Value)->Value {call(app,"deleteScheduledMessage",json!({"thread":thread,"selection":selection})).await}
 fn trace(app:&App)->Vec<Value> {std::fs::read_to_string(app.core.data_dir().join("trace.jsonl")).unwrap_or_default().lines().map(|line|serde_json::from_str(line).unwrap()).collect()}
 fn calls(app:&App,method:&str)->usize {trace(app).iter().filter(|row|row["method"]==method).count()}
@@ -60,7 +61,7 @@ fn exact_wire_and_queue_scalar_validation() {
 async fn chat_wide_exact_rows_edit_shapes_and_history_id_collision() {
     let (_root,app,thread)=fixture("good").await;let view=list(&app,&thread).await;assert_eq!(view["ok"],true,"{view}");
     assert_eq!(view["value"].as_object().unwrap().len(),4);assert_eq!(view["value"]["thread"],json!(thread));assert_eq!(view["value"]["coverage"],"complete");
-    let row=&view["value"]["items"][0];assert_eq!(row.as_object().unwrap().len(),6);assert_eq!(row["scheduledAt"],"1893456000000");assert_eq!(row["text"],"Literal <queue>");assert_eq!(row["canManage"],true);
+    let row=&view["value"]["items"][0];assert_eq!(row.as_object().unwrap().len(),7);assert_eq!(row["scheduledAt"],"1893456000000");assert_eq!(row["text"],"Literal <queue>");assert_eq!(row["canManage"],true);assert_eq!(row["canEdit"],true);
     let edit=call(&app,"editScheduledMessage",json!({"thread":thread,"selection":selection(&view),"text":"Changed","scheduleAt":null})).await;assert_eq!(edit,json!({"ok":true,"value":null}));
     let first=trace(&app).into_iter().find(|row|row["method"]=="scheduled.edit").unwrap();assert_eq!(first["params"]["schedule_at"],"2030-01-01T00:00:00.000Z");assert!(first["params"].get("entities").is_none());
     let view=list(&app,&thread).await;let edit=call(&app,"editScheduledMessage",json!({"thread":thread,"selection":selection(&view),"text":null,"scheduleAt":"1893456060000"})).await;assert_eq!(edit["ok"],true,"{edit}");
@@ -70,6 +71,59 @@ async fn chat_wide_exact_rows_edit_shapes_and_history_id_collision() {
     for row in trace(&app).into_iter().filter(|row|row["method"]=="scheduled.list") {assert_eq!(row["params"],json!({"account_id":"owner","chat_id":"-100123"}));}
     app.read(|db| {let chat=ch_db::conversation_rowid(db.conn(),"owner","-100123")?.unwrap();let row=ch_db::get_message(db.conn(),chat,"7")?.unwrap();assert_eq!(row.text.as_deref(),Some("Independent History"));
         for table in ["outbox","message_version"] {let count:i64=db.conn().query_row(&format!("SELECT count(*) FROM {table}"),[],|row|row.get(0)).map_err(ch_db::Error::from)?;assert_eq!(count,0);}Ok(())}).await.unwrap();app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn media_management_and_formatted_text_edit_use_distinct_original_permissions() {
+    let (_root,app,thread)=fixture("independent").await;
+    let view=list(&app,&thread).await;
+    assert_eq!(view["ok"],true,"{view}");
+    let items=view["value"]["items"].as_array().unwrap();
+    let photo=items.iter().find(|row|row["scheduledId"]=="8").unwrap();
+    assert_eq!(photo["mediaKind"],"photo");
+    assert!(photo["text"].is_null());
+    assert_eq!(photo["canManage"],true);
+    assert_eq!(photo["canEdit"],false);
+    let online=items.iter().find(|row|row["scheduledId"]=="10").unwrap();
+    assert!(online["scheduledAt"].is_null());
+    assert_eq!(online["canManage"],false);
+    assert_eq!(online["canEdit"],false);
+    assert_eq!(delete(&app,&thread,&select_row(&view,"10")).await["ok"],false);
+
+    let photo_selection=select_row(&view,"8");
+    let denied=call(&app,"editScheduledMessage",json!({"thread":thread,"selection":photo_selection,"text":"New caption","scheduleAt":null})).await;
+    assert_eq!(denied["ok"],false);
+    assert_eq!(calls(&app,"scheduled.edit"),0);
+    assert_eq!(delete(&app,&thread,&photo_selection).await["ok"],true);
+    let view=list(&app,&thread).await;
+    assert_eq!(call(&app,"sendScheduledMessageNow",json!({"thread":thread,"selection":select_row(&view,"9")})).await["ok"],true);
+
+    let view=list(&app,&thread).await;
+    let formatted=view["value"]["items"].as_array().unwrap().iter().find(|row|row["scheduledId"]=="7").unwrap();
+    assert_eq!(formatted["canEdit"],true);
+    assert_eq!(formatted["canManage"],true);
+    let move_time=call(&app,"editScheduledMessage",json!({"thread":thread,"selection":selection(&view),
+        "text":formatted["text"],"scheduleAt":"1893456060000"})).await;
+    assert_eq!(move_time,json!({"ok":true,"value":null}));
+    let view=list(&app,&thread).await;
+    let replace_text=call(&app,"editScheduledMessage",json!({"thread":thread,"selection":selection(&view),
+        "text":"Plain replacement","scheduleAt":null})).await;
+    assert_eq!(replace_text,json!({"ok":true,"value":null}));
+    let edits=trace(&app).into_iter().filter(|row|row["method"]=="scheduled.edit").collect::<Vec<_>>();
+    assert_eq!(edits[0]["params"],json!({"account_id":"owner","chat_id":"-100123","message_id":"7","schedule_at":"2030-01-01T00:01:00.000Z"}));
+    assert_eq!(edits[1]["params"],json!({"account_id":"owner","chat_id":"-100123","message_id":"7","schedule_at":"2030-01-01T00:01:00.000Z","text":"Plain replacement"}));
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=3)]
+async fn missing_projected_link_preview_cannot_confirm_a_date_only_edit() {
+    let (_root,app,thread)=fixture("lost-preview").await;
+    let view=list(&app,&thread).await;
+    let result=call(&app,"editScheduledMessage",json!({"thread":thread,"selection":selection(&view),
+        "text":null,"scheduleAt":"1893456060000"})).await;
+    assert_eq!(result["error"]["outcomeUnknown"],true,"{result}");
+    assert_eq!(calls(&app,"scheduled.edit"),1);
+    app.shutdown().await;
 }
 
 #[tokio::test(flavor="multi_thread",worker_threads=3)]

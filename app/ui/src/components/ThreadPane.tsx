@@ -611,7 +611,7 @@ function SelectedThread({ client, audioPlayer, chat, plugin, account, mediaAcces
       ++pinNavigationEpoch.current;
       retainedTargetWindow.current = false;
     }
-    if (change.kind === "appLockChanged" || change.kind === "accountSignOutInvalidated" && change.accountId === thread.accountId
+    if (change.kind === "appLockChanged" || change.kind === "accountSignOutStarted" && change.accountId === thread.accountId
       || (change.kind === "topics" || change.kind === "historyClear") && change.accountId === thread.accountId && change.chatId === thread.chatId) {
       ++downloadEpoch.current;
     }

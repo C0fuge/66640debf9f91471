@@ -14,9 +14,12 @@ async function selected(manager: ScheduledMessages) { await manager.refresh(curr
 test("complete exact queue shapes reject overflow, duplicates, foreign origins, extra keys and invented writable nulls", () => {
   const page = view(); assert.equal(validScheduledView(page, thread), true);
   assert.equal(validScheduledView({ ...page, items: [{ ...row(), text: null, scheduledAt: null, canManage: false, unsupportedReason: "unavailableTime" }] }, thread), true);
+  const photo = { ...row(), text: null, mediaKind: "photo" };
+  assert.equal(validScheduledView({ ...page, items: [{ ...photo, canEdit: false }] }, thread), true);
   for (const invalid of [{ ...page, coverage: "prefix" }, { ...page, rowKey: "27" }, { ...page, thread: { ...thread, topicId: null } },
     { ...page, items: [row(), row()] }, { ...page, items: Array.from({ length: 129 }, (_, index) => ({ ...row(), scheduledId: String(index + 1) })) },
     { ...page, items: [{ ...row(), text: "x".repeat(128 * 1024) }] }, { ...page, items: [{ ...row(), text: null }] },
+    { ...page, items: [photo] }, { ...page, items: [{ ...photo, canEdit: true }] }, { ...page, items: [{ ...row(), canEdit: "true" }] },
     { ...page, items: [{ ...row(), scheduledAt: null }] }, { ...page, items: [{ ...row(), scheduledAt: "2147483646000" }] },
     { ...page, items: [{ ...row(), scheduledAt: "2000000000001" }] }, { ...page, items: [{ ...row(), scheduledId: "2147483648" }] },
     { ...page, items: [{ ...row(), rowKey: "history-collision" }] }, { ...page, items: [{ ...row(), unsupportedReason: "unsupportedMessage" }] }]) assert.equal(validScheduledView(invalid, thread), false);
@@ -31,9 +34,33 @@ test("construct, selection and draft changes cause no IO; explicit refresh and s
   const manager = new ScheduledMessages(core({ listScheduledMessages: async () => { ++reads; return view(); }, deleteScheduledMessage: async () => { ++writes; return null; } }), thread);
   manager.select("27"); manager.draft({ text: "not a queue action" }); await manager.perform({ kind: "delete" }, current);
   assert.equal(reads, 0); assert.equal(writes, 0);
-  await manager.refresh(current); assert.equal(manager.canAct(), false); manager.select("27"); assert.equal(manager.canAct(), true);
+  await manager.refresh(current); assert.equal(manager.canAct("delete"), false); manager.select("27"); assert.equal(manager.canAct("delete"), true);
   await manager.perform({ kind: "delete" }, current); await manager.perform({ kind: "delete" }, current);
-  assert.equal(writes, 1); assert.equal(manager.canAct(), false);
+  assert.equal(writes, 1); assert.equal(manager.canAct("delete"), false);
+});
+test("native media can be deleted or sent now from the original selection, while edits stay read-only", async () => {
+  const photo = { ...row(), text: null, mediaKind: "photo", canEdit: false };
+  const original = { ...view(), items: [photo] }, calls: unknown[] = [];
+  let reads = 0;
+  const manager = new ScheduledMessages(core({
+    listScheduledMessages: async () => { ++reads; return original; },
+    editScheduledMessage: async params => { calls.push(["edit", params]); return null; },
+    deleteScheduledMessage: async params => { calls.push(["delete", params]); return null; },
+    sendScheduledMessageNow: async params => { calls.push(["sendNow", params]); return null; },
+  }), thread);
+  for (const kind of ["delete", "sendNow"] as const) {
+    await selected(manager);
+    manager.draft({ text: "New caption" });
+    assert.equal(manager.canAct("edit"), false);
+    assert.equal(manager.edit(), null);
+    await manager.perform({ kind: "edit", text: "New caption", scheduleAt: null }, current);
+    assert.equal(manager.canAct(kind), true);
+    await manager.perform({ kind }, current);
+    assert.equal(manager.canAct(kind), false);
+  }
+  const params = { thread, selection: { scheduledId: "27", actionContext: "original-proof" } };
+  assert.equal(reads, 2);
+  assert.deepEqual(calls, [["delete", params], ["sendNow", params]]);
 });
 test("text-only and date-only edits always submit both nullable fields and preserve origin thread", async () => {
   const calls: unknown[] = [], original = view();
@@ -51,8 +78,8 @@ test("failed explicit refresh revokes every prior account view, including differ
   let fail = false, writes = 0;
   const client = core({ listScheduledMessages: async params => { if (fail) throw { code: "unsupported" }; return { ...view(), thread: params.thread }; }, deleteScheduledMessage: async () => { ++writes; return null; } });
   const one = scheduledMessagesFor(client, thread), two = scheduledMessagesFor(client, { ...thread, chatId: "other", topicId: null });
-  await selected(one); assert.equal(one.canAct(), true); await selected(two); assert.equal(one.canAct(), false); assert.equal(two.canAct(), true);
-  fail = true; await one.refresh(current); await two.perform({ kind: "delete" }, current); assert.equal(two.canAct(), false); assert.equal(writes, 0);
+  await selected(one); assert.equal(one.canAct("delete"), true); await selected(two); assert.equal(one.canAct("delete"), false); assert.equal(two.canAct("delete"), true);
+  fail = true; await one.refresh(current); await two.perform({ kind: "delete" }, current); assert.equal(two.canAct("delete"), false); assert.equal(writes, 0);
 });
 test("held actual writes fence same-account reads/writes through A-B-A while other accounts remain independent", async () => {
   let finish!: (value: null) => void, reads = 0, writes = 0;
@@ -71,7 +98,7 @@ test("late held reads cannot restore consumed rows after source change or releas
   let finish!: (value: ScheduledMessagesView) => void, reads = 0;
   const client = core({ listScheduledMessages: () => { ++reads; return new Promise(resolve => { finish = resolve; }); } }), manager = scheduledMessagesFor(client, thread);
   const pending = manager.refresh(current); manager.invalidate(); await scheduledMessagesFor(client, thread).refresh(current); assert.equal(reads, 1); assert.equal(manager.snapshot().busy, true);
-  finish(view()); await pending; assert.equal(manager.snapshot().loaded, false); assert.equal(manager.canAct(), false); assert.equal(manager.snapshot().busy, false);
+  finish(view()); await pending; assert.equal(manager.snapshot().loaded, false); assert.equal(manager.canAct("delete"), false); assert.equal(manager.snapshot().busy, false);
 });
 test("uncertainty stays honest through a fresh empty queue; malformed success is unknown; typed refusal is definite", async () => {
   for (const result of ["lost", "malformed", "refused"]) {
@@ -80,7 +107,7 @@ test("uncertainty stays honest through a fresh empty queue; malformed success is
       ++writes; if (result === "lost") throw { code: "unavailable", outcomeUnknown: true }; if (result === "refused") throw { code: "unsupported" }; return {} as unknown as null;
     } }), thread);
     await selected(manager); await manager.perform({ kind: "delete" }, current); assert.equal(manager.snapshot().unknown, result !== "refused");
-    await manager.refresh(current); assert.equal(manager.snapshot().unknown, result !== "refused"); assert.equal(writes, 1); assert.equal(manager.canAct(), false);
+    await manager.refresh(current); assert.equal(manager.snapshot().unknown, result !== "refused"); assert.equal(writes, 1); assert.equal(manager.canAct("delete"), false);
   }
 });
 test("queue actions preserve composer text, reply identity and unresolved intent by reference", async () => {

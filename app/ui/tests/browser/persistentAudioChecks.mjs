@@ -51,6 +51,8 @@ export async function checkPersistentAudio({ page, scope, ready, screenshotDir }
     await player.evaluate(audio => { audio.currentTime = 0.45; });
     await page.waitForFunction(() => document.querySelector(".persistent-audio audio")?.seeking === false);
     const source = await player.getAttribute("src");
+    await page.evaluate(accountId => window.actionFixture.viewerAudioChange({ kind: "accountSignOutInvalidated", accountId }), scope.accountId);
+    assert.equal(await player.getAttribute("src"), source, "a sign-out review notice leaves the retained source playing");
     assert.equal((await calls()).length, first + 1);
     assert.equal((await closes()).length, firstClose);
     await button(page, "Beta, Fixture, connected").click();
@@ -99,12 +101,14 @@ export async function checkPersistentAudio({ page, scope, ready, screenshotDir }
     await page.waitForFunction(() => document.documentElement.lang === "en");
 
     for (const change of [
-      { kind: "accountSignOutInvalidated", accountId: scope.accountId },
+      { kind: "accountSignOutStarted", accountId: scope.accountId },
       { kind: "chatInvalidated", accountId: scope.accountId, chatId: scope.chatId },
     ]) {
       await openViewer("voice-first");
       const keep = button(dialog, "Keep in audio player");
       await keep.waitFor();
+      await page.evaluate(accountId => window.actionFixture.viewerAudioChange({ kind: "accountSignOutInvalidated", accountId }), scope.accountId);
+      assert.equal(await keep.isVisible(), true, "ordinary review invalidation leaves the original audio available for handoff");
       await page.evaluate(change => window.actionFixture.viewerAudioChange({ ...change, accountId: "Beta" }), change);
       assert.equal(await keep.isVisible(), true);
       const before = (await calls()).length;
@@ -119,7 +123,7 @@ export async function checkPersistentAudio({ page, scope, ready, screenshotDir }
 
     for (const change of [
       { kind: "historyClear", accountId: scope.accountId, chatId: scope.chatId },
-      { kind: "accountSignOutInvalidated", accountId: scope.accountId },
+      { kind: "accountSignOutStarted", accountId: scope.accountId },
       { kind: "appLockChanged" },
       { kind: "reset" },
     ]) {

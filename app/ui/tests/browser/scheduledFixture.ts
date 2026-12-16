@@ -10,13 +10,21 @@ export function scheduledFixture(plugin: PluginSummary, listeners: Set<(change: 
   const key = (thread: ThreadKey) => JSON.stringify([thread.accountId, thread.chatId]);
   const rows = (thread: ThreadKey) => {
     const identity = key(thread); let items = queues.get(identity);
-    if (!items) { items = [{ scheduledId: "27", scheduledAt: String(Math.floor(Date.now()/1000)*1000 + 3600000), text: "Literal <scheduled> 😀", mediaKind: null, unsupportedReason: null, canManage: true },
-      { scheduledId: "28", scheduledAt: null, text: null, mediaKind: "photo", unsupportedReason: "unavailableTime", canManage: false }]; queues.set(identity, items); }
+    if (!items) {
+      const scheduledAt = String(Math.floor(Date.now()/1000)*1000 + 3600000);
+      items = [{ scheduledId: "27", scheduledAt, text: "Literal <scheduled> 😀", mediaKind: null, unsupportedReason: null, canManage: true, canEdit: true },
+        { scheduledId: "28", scheduledAt: null, text: null, mediaKind: "photo", unsupportedReason: "unavailableTime", canManage: false, canEdit: false },
+        { scheduledId: "29", scheduledAt, text: null, mediaKind: "photo", unsupportedReason: null, canManage: true, canEdit: false }];
+      queues.set(identity, items);
+    }
     return items;
   };
   async function mutate(request: Extract<CoreRequest, { method: typeof methods[1] | typeof methods[2] | typeof methods[3] }>) {
     calls.push(structuredClone(request)); const { thread, selection } = request.params, proof = proofs.get(selection.actionContext);
-    if (!enabled || request.method === "editScheduledMessage" && plugin.capabilities?.["scheduled.edit"] !== true || busy.has(thread.accountId) || !proof || proof.used || JSON.stringify(proof.thread) !== JSON.stringify(thread) || !proof.rows.find(row => row.scheduledId === selection.scheduledId && row.canManage)) throw { code: "conflict" };
+    const editing = request.method === "editScheduledMessage";
+    if (!enabled || editing && plugin.capabilities?.["scheduled.edit"] !== true || busy.has(thread.accountId) || !proof || proof.used
+      || JSON.stringify(proof.thread) !== JSON.stringify(thread)
+      || !proof.rows.find(row => row.scheduledId === selection.scheduledId && (editing ? row.canEdit : row.canManage))) throw { code: "conflict" };
     proof.used = true; busy.add(thread.accountId); const mode = writeMode; writeMode = "normal";
     try {
       if (mode === "hold") await new Promise<void>(resolve => { release = resolve; });

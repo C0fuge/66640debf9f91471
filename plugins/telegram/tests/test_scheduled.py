@@ -11,7 +11,7 @@ from contact_hub_sdk.registry import METHODS
 from contact_hub_sdk.wire import to_wire
 from telethon import errors as tg, functions, types as tl
 
-from scheduled_native import Native, NOW, PLANNED, codec, row
+from scheduled_native import Native, NOW, OLD_LINK, PLANNED, codec, formatted_preview_row, photo, preview, row
 from telegram_plugin import scheduled, sync
 from telegram_plugin.plugin import TelegramPlugin
 from test_wire import core, start
@@ -59,12 +59,26 @@ def test_list_complete_scheduled_provenance_marked_peer_and_readonly_rows():
         # use actual opaque media that survives the transport boundary.
         native.rows[33] = row(33, media=tl.MessageMediaUnsupported())
         native.rows[34] = row(34, ttl_period=60)
+        native.rows[35] = formatted_preview_row(35)
+        native.rows[36] = row(36, message="", media=photo())
+        native.rows[37] = row(37, schedule_repeat_period=3600)
+        native.rows[38] = row(38, via_business_bot_id=99)
+        native.rows[39] = row(39, grouped_id=12, media=photo())
+        native.rows[40] = row(40, media=tl.MessageMediaDocument(document=tl.Document(
+            20, 21, b"sample", NOW, "application/octet-stream", 12, 1, [])))
         result = to_wire(await listing(plugin, owner))
-        assert len(result["messages"]) == 5
+        assert len(result["messages"]) == 11
         assert all(item["chat_id"] == CHAT and item["is_scheduled"] is True for item in result["messages"])
-        assert [item["ext"]["telegram"]["scheduled_manageable"] for item in result["messages"]] == [True, False, False, False, False]
+        facts = [item["ext"]["telegram"] for item in result["messages"]]
+        assert facts == [{"scheduled_manageable": manage, "scheduled_editable": edit} for manage, edit in (
+            (True, True), (True, True), (False, False), (False, False), (False, False),
+            (True, True), (True, False), (False, False), (False, False), (False, False),
+            (True, False))]
         assert result["messages"][0]["text"] == "Literal <scheduled> 😀"
         assert result["messages"][3]["media"] == {"kind": "other", "has_spoiler": False}
+        assert "media" not in result["messages"][5] and "entities" not in result["messages"][5]
+        assert result["messages"][6]["media"] == {"kind": "photo", "has_spoiler": False}
+        assert result["messages"][10]["media"] == {"kind": "document", "has_spoiler": False}
         assert isinstance(native.calls[0], functions.messages.GetScheduledHistoryRequest)
         assert native.calls[0].peer == tl.InputPeerChannel(8, 0) and native.calls[0].hash == 0
         assert client.get_me.await_count == 2 and not writes(native)
@@ -108,12 +122,132 @@ def test_edit_uses_concrete_date_and_exact_scheduled_confirmation(shape):
         assert request.peer == tl.InputPeerChannel(8, 0) and request.id == 30
         assert request.schedule_date == (PLANNED if shape == "text" else target)
         assert request.message == (None if shape == "date" else "New 😀 <literal>")
+        assert request.entities == (None if shape == "date" else [])
+        assert request.no_webpage is False
         assert result["text"] == ("Literal <scheduled> 😀" if shape == "date" else "New 😀 <literal>")
         assert result["is_scheduled"] is True and result["chat_id"] == CHAT
         assert sum(isinstance(req, functions.messages.GetScheduledMessagesRequest) for req in native.calls) == 2
         assert not any(isinstance(req, (functions.messages.GetMessagesRequest, functions.channels.GetMessagesRequest)) for req in native.calls)
         with pytest.raises(rpc.PluginError): await mutation(plugin, owner, "edit")
         assert len(writes(native)) == 1
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("same_text", [False, True])
+def test_time_only_preserves_exact_formatted_preview_and_reply(same_text):
+    async def run():
+        plugin, owner, _, native = fixture()
+        original = formatted_preview_row()
+        native.rows[30] = copy.deepcopy(original)
+        await listing(plugin, owner)
+        target = PLANNED + timedelta(hours=1)
+        result = await mutation(plugin, owner, "edit", schedule_at=target,
+                                text=original.message if same_text else None)
+        request, = writes(native)
+        assert request.schedule_date == target
+        assert request.message is None and request.entities is None and request.media is None
+        assert request.invert_media is True and request.no_webpage is False
+        assert result.message.text == original.message and result.message.sent_at == target
+        original.date, original.edit_date = target, NOW
+        assert bytes(native.rows[30]) == bytes(original)
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("media_variant", ["absent", "decoded_empty", "explicit_empty", "changed_empty", "unexpected_preview"])
+def test_time_only_preserves_observed_link_suppression(media_variant):
+    async def run():
+        plugin, owner, _, native = fixture()
+        original = row(message=OLD_LINK, entities=[tl.MessageEntityUrl(0, len(OLD_LINK))])
+        if media_variant != "absent":
+            original.media = tl.MessageMediaEmpty()
+        if media_variant == "decoded_empty":
+            original.message = "Visit this page"
+            original.entities = [tl.MessageEntityTextUrl(0, len(original.message), OLD_LINK)]
+        assert codec(original).media is None
+        native.rows[30] = copy.deepcopy(original)
+        target = PLANNED + timedelta(hours=1)
+
+        async def hook(request, result):
+            if isinstance(request, functions.messages.EditMessageRequest):
+                if media_variant == "unexpected_preview":
+                    native.rows[30].media = preview(OLD_LINK)
+            elif media_variant in ("explicit_empty", "changed_empty"):
+                # The pinned decoder normalizes an empty constructor. Also
+                # exercise a boundary that exposes the explicit TL object.
+                for message in result.messages:
+                    if media_variant == "explicit_empty" or message.date == PLANNED:
+                        message.media = tl.MessageMediaEmpty()
+            return result
+
+        native.hook = hook
+        observed, = (await listing(plugin, owner)).messages
+        assert observed.media is None
+        assert observed.ext["telegram"] == {"scheduled_manageable": True, "scheduled_editable": True}
+        if media_variant in ("changed_empty", "unexpected_preview"):
+            with pytest.raises(rpc.PluginError) as error:
+                await mutation(plugin, owner, "edit", text=None, schedule_at=target)
+            assert error.value.data["outcome"] == "unknown" and error.value.data["retry_safe"] is False
+        else:
+            result = await mutation(plugin, owner, "edit", text=None, schedule_at=target)
+            assert result.message.text == original.message and result.message.sent_at == target
+            original.date, original.edit_date = target, NOW
+            assert bytes(native.rows[30]) == bytes(original)
+        request, = writes(native)
+        assert request.no_webpage is True
+        assert request.message is None and request.entities is None and request.media is None
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("field", ["entities", "media"])
+def test_time_only_mismatched_formatted_preview_readback_is_unknown(field):
+    async def run():
+        plugin, owner, _, native = fixture()
+        native.rows[30] = formatted_preview_row()
+        await listing(plugin, owner)
+
+        async def hook(request, result):
+            if isinstance(request, functions.messages.EditMessageRequest):
+                setattr(native.rows[30], field, None)
+            return result
+
+        native.hook = hook
+        with pytest.raises(rpc.PluginError) as error:
+            await mutation(plugin, owner, "edit", text=None, schedule_at=PLANNED + timedelta(hours=1))
+        assert error.value.data["outcome"] == "unknown" and len(writes(native)) == 1
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("outcome", ["no_preview", "automatic", "previously_suppressed", "unrelated", "manual", "formatting", "split_emoji"])
+def test_replacement_checks_default_preview_and_unformatted_readback(outcome):
+    async def run():
+        plugin, owner, _, native = fixture()
+        native.rows[30] = formatted_preview_row()
+        if outcome == "previously_suppressed":
+            native.rows[30].media = tl.MessageMediaEmpty()
+        await listing(plugin, owner)
+        link = "https://example.test/new"
+        text = f"😀 {link}"
+
+        async def hook(request, result):
+            if isinstance(request, functions.messages.EditMessageRequest) and outcome != "no_preview":
+                current = native.rows[30]
+                current.entities = [tl.MessageEntityUrl(1 if outcome == "split_emoji" else 3, len(link))]
+                if outcome == "formatting":
+                    current.entities.append(tl.MessageEntityBold(0, 2))
+                current.media = preview(OLD_LINK if outcome == "unrelated" else link, manual=outcome == "manual")
+            return result
+
+        native.hook = hook
+        if outcome in ("no_preview", "automatic", "previously_suppressed"):
+            result = await mutation(plugin, owner, "edit", text=text)
+            assert result.message.text == text and result.message.sent_at == PLANNED
+        else:
+            with pytest.raises(rpc.PluginError) as error:
+                await mutation(plugin, owner, "edit", text=text)
+            assert error.value.data["outcome"] == "unknown" and error.value.data["retry_safe"] is False
+        request, = writes(native)
+        assert request.message == text and request.entities == [] and request.media is None
+        assert request.no_webpage is False and request.invert_media is False
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
@@ -129,7 +263,7 @@ def test_edit_invalid_or_unsupported_options_never_dispatch(changes):
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-@pytest.mark.parametrize("change", ["text", "peer", "missing", "readonly", "ttl", "raw_event", "restart"])
+@pytest.mark.parametrize("change", ["text", "peer", "missing", "entities", "preview", "ttl", "raw_event", "restart"])
 def test_original_view_fences_changed_preflight_and_no_history_identity_authority(change):
     async def run():
         plugin, owner, client, native = fixture()
@@ -137,7 +271,8 @@ def test_original_view_fences_changed_preflight_and_no_history_identity_authorit
         if change == "text": native.rows[30].message = "Another client's change"
         elif change == "peer": native.rows[30].peer_id = tl.PeerChannel(9)
         elif change == "missing": native.rows.clear()
-        elif change == "readonly": native.rows[30].entities = [tl.MessageEntityBold(0, 2)]
+        elif change == "entities": native.rows[30].entities = [tl.MessageEntityBold(0, 2)]
+        elif change == "preview": native.rows[30].media = preview(OLD_LINK)
         elif change == "ttl": owner.data["scheduled_work"]["view"]["expires"] = 0
         elif change == "raw_event": await sync.raw_update(owner, tl.UpdateDeleteScheduledMessages(tl.PeerChannel(8), [30]), client)
         else: scheduled.invalidate(owner); owner.data["scheduled_ready"] = True
@@ -157,6 +292,24 @@ def test_delete_and_send_only_confirm_matching_scheduled_ack(kind):
         assert request.id == [30] and request.peer == tl.InputPeerChannel(8, 0)
         assert sum(isinstance(req, functions.messages.GetScheduledMessagesRequest) for req in native.calls) == 1
         assert all(not isinstance(req, (functions.messages.GetMessagesRequest, functions.channels.GetMessagesRequest)) for req in native.calls)
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("kind", ["delete", "send_now"])
+@pytest.mark.parametrize("content", ["formatted_preview", "photo"])
+def test_manage_original_preview_or_media_with_independent_edit_gate(kind, content):
+    async def run():
+        plugin, owner, _, native = fixture()
+        native.rows[30] = formatted_preview_row() if content == "formatted_preview" else row(message="", media=photo())
+        await listing(plugin, owner)
+        if content == "photo":
+            with pytest.raises(rpc.NotSupported):
+                await mutation(plugin, owner, "edit", text=None, schedule_at=PLANNED + timedelta(hours=1))
+            assert not writes(native)
+            await listing(plugin, owner)
+        assert to_wire(await mutation(plugin, owner, kind)) == {}
+        request, = writes(native)
+        assert request.id == [30] and request.peer == tl.InputPeerChannel(8, 0)
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
@@ -318,14 +471,21 @@ def test_four_scheduled_methods_cross_real_sdk_stdio_with_independent_creation_b
     start(core, mode=201)
     params = {"account_id": "a", "chat_id": CHAT}
     result = core.call("scheduled.list", params)
-    assert result["messages"][0]["is_scheduled"] is True
-    assert result["messages"][0]["ext"]["telegram"]["scheduled_manageable"] is True
+    rich, attachment = result["messages"]
+    assert rich["is_scheduled"] is True and attachment["is_scheduled"] is True
+    assert rich["ext"]["telegram"] == {"scheduled_manageable": True, "scheduled_editable": True}
+    assert attachment["ext"]["telegram"] == {"scheduled_manageable": True, "scheduled_editable": False}
+    schedule_at = (PLANNED + timedelta(hours=1)).isoformat()
+    moved = core.call("scheduled.edit", {**params, "message_id": "30", "schedule_at": schedule_at})
+    assert moved["message"]["text"] == rich["text"]
+    assert core.call("scheduled.list", params)["messages"][0] == moved["message"]
     updated = core.call("scheduled.edit", {**params, "message_id": "30", "text": "Wire <literal> 😀"})
     assert updated["message"]["text"] == "Wire <literal> 😀"
     # View is consumed; a new explicit list is needed before another action.
     assert "error" not in core.call("scheduled.list", params)
-    assert core.call("scheduled.send_now", {**params, "message_ids": ["30"]}) == {}
-    assert core.call("scheduled.list", params) == {"messages": []}
+    assert core.call("scheduled.send_now", {**params, "message_ids": ["31"]}) == {}
+    assert core.call("scheduled.list", params) == {"messages": [updated["message"]]}
+    assert core.call("scheduled.delete", {**params, "message_ids": ["30"]}) == {}
     start(core, mode=201, name="b")
     other = {"account_id": "b", "chat_id": CHAT}
     core.call("scheduled.list", other)

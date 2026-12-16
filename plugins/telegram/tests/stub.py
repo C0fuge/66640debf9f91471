@@ -9,7 +9,7 @@ from telethon.sessions import SQLiteSession
 from telethon.extensions import BinaryReader
 from bot_reply_native import Native as BotReplyNative
 from message_extras_native import Native as MessageExtrasNative
-from scheduled_native import Native as ScheduledNative
+from scheduled_native import Native as ScheduledNative, formatted_preview_row, photo as scheduled_photo, row as scheduled_row
 
 NOW = datetime(2025, 1, 1, tzinfo=UTC)
 PEER = tl.PeerUser(17)
@@ -56,6 +56,8 @@ class Stub:
             return result
         self.bot_reply.hook = bot_hook
         self.scheduled = ScheduledNative()
+        if self.mode == 201:
+            self.scheduled.rows = {30: formatted_preview_row(), 31: scheduled_row(31, message="", media=scheduled_photo())}
         self.message_extras = MessageExtrasNative()
         if self.mode == 81:
             self.message_extras.readers = []
